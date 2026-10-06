@@ -98,6 +98,7 @@ const {
   openExtensionConfig,
   updateConfig,
   showPluginInfo,
+  setPluginRuntime,
   reloadPlugin,
   openInstallDialog,
   handleInstallPlugin,
@@ -301,15 +302,17 @@ const togglePinnedExtension = (extension) => {
               </td>
               <td class="text-right">
                 <v-btn
-                  v-if="plugin.has_update"
+                  v-if="
+                    plugin.runtime === 'isolated' && plugin.can_change_runtime
+                  "
                   size="small"
                   variant="tonal"
-                  color="primary"
+                  color="warning"
                   class="mr-2"
-                  prepend-icon="mdi-update"
-                  @click="updateExtension(plugin.name, { failedDirName: plugin.root_dir_name })"
+                  prepend-icon="mdi-swap-horizontal"
+                  @click="setPluginRuntime(plugin.dir_name, 'in-process')"
                 >
-                  {{ tm("buttons.update") }}
+                  {{ tm("failedPlugins.switchToInProcess") }}
                 </v-btn>
                 <v-btn
                   size="small"
@@ -385,6 +388,9 @@ const togglePinnedExtension = (extension) => {
               @view-handlers="showPluginInfo(extension)"
               @open-view="openPluginView(extension)"
               @change-source="openPluginSourceBindingDialog(extension)"
+              @set-runtime="
+                (ext, runtime) => setPluginRuntime(ext.name, runtime)
+              "
             >
             </ExtensionCard>
           </v-col>
