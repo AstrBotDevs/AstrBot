@@ -443,53 +443,73 @@ class CronJobManager:
             await result
 
     async def _run_active_agent_job(self, job: CronJob, start_time: datetime) -> None:
-        payload = job.payload or {}
-        umo = str(payload.get("session") or "").strip()
-        if not umo:
-            raise ValueError(f"Cron job {job.job_id!r} has no target UMO.")
-        note = payload.get("note") or job.description or job.name
-
-        extras = {
-            "cron_job": {
-                "id": job.job_id,
-                "name": job.name,
-                "type": job.job_type,
-                "run_once": job.run_once,
-                "description": job.description,
-                "note": note,
-                "run_started_at": start_time.isoformat(),
-                "run_at": (
-                    job.payload.get("run_at") if isinstance(job.payload, dict) else None
-                ),
-                "session": umo,
-            },
-            "cron_payload": payload,
-        }
-
         from astrbot.core.agent_wakeup import wake_main_agent
 
-        cfg = self.ctx.get_config(umo=umo)
-        role = (
-            "admin"
-            if (
-                payload.get("allow_admin_role") is not False
-                and (
-                    payload.get("origin", "tool") == "api"
-                    or payload.get("sender_id") in (cfg.get("admins_id") or [])
+        payload = job.payload or {}
+        targets: list[str] = []
+        sessions = payload.get("sessions")
+        if isinstance(sessions, list):
+            for session in sessions:
+                umo = str(session or "").strip()
+                if umo and umo not in targets:
+                    targets.append(umo)
+        if not targets:
+            legacy_session = str(payload.get("session") or "").strip()
+            if legacy_session:
+                targets.append(legacy_session)
+        if not targets:
+            raise ValueError(f"Cron job {job.job_id!r} has no target UMO.")
+
+        cron_job = {
+            "id": job.job_id,
+            "name": job.name,
+            "type": job.job_type,
+            "run_once": job.run_once,
+            "description": job.description,
+            "note": payload.get("note") or job.description or job.name,
+            "run_started_at": start_time.isoformat(),
+            "run_at": payload.get("run_at"),
+        }
+        dispatch_errors: list[Exception] = []
+        for umo in targets:
+            try:
+                cfg = self.ctx.get_config(umo=umo)
+                role = (
+                    "admin"
+                    if (
+                        payload.get("allow_admin_role") is not False
+                        and (
+                            payload.get("origin", "tool") == "api"
+                            or payload.get("sender_id") in (cfg.get("admins_id") or [])
+                        )
+                    )
+                    else "member"
                 )
-            )
-            else "member"
-        )
-        await wake_main_agent(
-            self.ctx,
-            umo=umo,
-            source="cron",
-            source_id=job.job_id,
-            user_prompt=PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT.format(
-                cron_job=json.dumps(extras["cron_job"], ensure_ascii=False)
-            ),
-            role=role,
-        )
+                await wake_main_agent(
+                    self.ctx,
+                    umo=umo,
+                    source="cron",
+                    source_id=job.job_id,
+                    user_prompt=PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT.format(
+                        cron_job=json.dumps(
+                            {**cron_job, "session": umo}, ensure_ascii=False
+                        )
+                    ),
+                    role=role,
+                )
+            except Exception as exc:
+                if len(targets) == 1:
+                    raise
+                logger.exception(
+                    f"Cron job {job.job_id} could not dispatch to session {umo}."
+                )
+                dispatch_errors.append(exc)
+        if len(dispatch_errors) == len(targets):
+            first_error = dispatch_errors[0]
+            raise RuntimeError(
+                f"Cron job {job.job_id} failed to dispatch to all "
+                f"{len(targets)} delivery sessions. First error: {first_error!s}"
+            ) from first_error
 
 
 __all__ = ["CronJobManager"]

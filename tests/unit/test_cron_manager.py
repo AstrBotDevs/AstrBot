@@ -1,7 +1,7 @@
 """Tests for CronJobManager."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -667,6 +667,80 @@ class TestRunJob:
 
 class TestRunActiveAgentJob:
     """Tests for active agent cron job execution."""
+
+    @pytest.mark.asyncio
+    async def test_dispatches_each_unique_target_with_its_own_role(
+        self, cron_manager, sample_cron_job, mock_context
+    ):
+        """Queue one wakeup per target and resolve permissions per conversation."""
+        first = "test:GroupMessage:first"
+        second = "test:GroupMessage:second"
+        queue = asyncio.Queue()
+        mock_context.get_event_queue.return_value = queue
+        mock_context.get_config.side_effect = lambda *, umo: {
+            "admins_id": ["alice"] if umo == first else [],
+        }
+        cron_manager.ctx = mock_context
+        sample_cron_job.payload = {
+            "sessions": [first, f" {first} ", second],
+            "session": "test:GroupMessage:legacy",
+            "sender_id": "alice",
+        }
+
+        await cron_manager._run_active_agent_job(sample_cron_job, datetime.now(UTC))
+
+        assert queue.qsize() == 2
+        for target, role in [(first, "admin"), (second, "member")]:
+            event = queue.get_nowait()
+            assert event.unified_msg_origin == target
+            assert event.source_id == sample_cron_job.job_id
+            assert event.role == role
+            assert f'"session": "{target}"' in event.message_str
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("sessions", "error", "status"),
+        [
+            (["invalid", "test:GroupMessage:valid"], "", "dispatched"),
+            (
+                ["invalid", "missing:GroupMessage:valid"],
+                "failed to dispatch to all 2 delivery sessions",
+                "failed",
+            ),
+        ],
+    )
+    async def test_dispatch_status_with_invalid_targets(
+        self,
+        cron_manager,
+        sample_cron_job,
+        mock_context,
+        mock_db,
+        sessions,
+        error,
+        status,
+    ):
+        """An invalid target cannot prevent dispatch to other conversations."""
+        queue = asyncio.Queue()
+        mock_context.get_event_queue.return_value = queue
+        platform = mock_context.get_platform_inst.return_value
+        mock_context.get_platform_inst.side_effect = lambda platform_id: (
+            platform if platform_id == "test" else None
+        )
+        cron_manager.ctx = mock_context
+        sample_cron_job.job_type = "active_agent"
+        sample_cron_job.payload = {"sessions": sessions}
+        mock_db.get_cron_job.return_value = sample_cron_job
+
+        await cron_manager._run_job(sample_cron_job.job_id)
+
+        update = mock_db.update_cron_job.await_args.kwargs
+        assert update["status"] == status
+        if error:
+            assert error in update["last_error"]
+            assert queue.empty()
+        else:
+            assert queue.qsize() == 1
+            assert queue.get_nowait().unified_msg_origin == sessions[-1]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("allow_admin_role", [None, False, True])
