@@ -52,6 +52,10 @@
       "network": {
         "title": "Proxy & Dependency Sources"
       },
+      "mcp": {
+        "title": "MCP",
+        "subtitle": "Configure the MCP OAuth client and authorization callback."
+      },
       "webuiSecurity": {
         "title": "WebUI Security"
       },
