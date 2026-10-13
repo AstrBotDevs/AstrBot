@@ -52,6 +52,10 @@
             "network": {
                 "title": "Прокси и источники зависимостей"
             },
+            "mcp": {
+                "title": "MCP",
+                "subtitle": "Настройка клиента MCP OAuth и обратного вызова авторизации."
+            },
             "webuiSecurity": {
                 "title": "Безопасность WebUI"
             },
