@@ -871,7 +871,9 @@ class ConfigProfileService:
                 sync_default_mcp_oauth_callback_base,
             )
 
-            sync_default_mcp_oauth_callback_base(config)
+            sync_default_mcp_oauth_callback_base(
+                config, previous_config=self.acm.confs[config_id]
+            )
 
         from astrbot.dashboard.services.agent_config_service import AgentConfigService
 
