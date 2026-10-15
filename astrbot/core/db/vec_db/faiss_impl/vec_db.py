@@ -324,23 +324,24 @@ class FaissVecDB(BaseVecDB):
             raise TypeError("Specify only one of top_k and k")
 
         embedding = await self.embedding_provider.get_embedding(query)
-        scores, indices = await self.embedding_storage.search(
-            vector=np.array(embedding).astype("float32"),
-            k=fetch_k if metadata_filters else top_k,
-        )
-        if len(indices[0]) == 0 or indices[0][0] == -1:
-            return []
-        # Convert squared L2 distance of unit vectors to cosine similarity,
-        # clamping float32 rounding noise to [-1.0, 1.0].
-        scores[0] = np.clip(1.0 - (scores[0] / 2.0), -1.0, 1.0)
-        fetched_docs = await self.document_storage.get_documents(
-            metadata_filters=metadata_filters or {},
-            ids=indices[0],
-            offset=None,
-            # The ids already bound the result set. Without this, the storage
-            # default limit silently drops ranked candidates when fetch_k > 100.
-            limit=None,
-        )
+        async with self.io_lock:
+            scores, indices = await self.embedding_storage.search(
+                vector=np.array(embedding).astype("float32"),
+                k=fetch_k if metadata_filters else top_k,
+            )
+            if len(indices[0]) == 0 or indices[0][0] == -1:
+                return []
+            # Convert squared L2 distance of unit vectors to cosine similarity,
+            # clamping float32 rounding noise to [-1.0, 1.0].
+            scores[0] = np.clip(1.0 - (scores[0] / 2.0), -1.0, 1.0)
+            fetched_docs = await self.document_storage.get_documents(
+                metadata_filters=metadata_filters or {},
+                ids=indices[0],
+                offset=None,
+                # The ids already bound the result set. Without this, the storage
+                # default limit silently drops ranked candidates when fetch_k > 100.
+                limit=None,
+            )
         if not fetched_docs:
             return []
         result_docs: list[Result] = []
@@ -454,6 +455,7 @@ class FaissVecDB(BaseVecDB):
             raise RuntimeError("Document storage is not initialized")
 
         async with self.io_lock:
+
             async def _commit_delete() -> None:
                 try:
                     after_id = 0
