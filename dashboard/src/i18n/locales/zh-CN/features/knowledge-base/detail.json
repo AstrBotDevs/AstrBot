@@ -64,7 +64,12 @@
       "importing": "导入文档...",
       "chunking": "文本分块...",
       "embedding": "生成向量..."
-    }
+    },
+    "batchDelete": "批量删除",
+    "batchDeleteTitle": "确认批量删除",
+    "batchDeleteConfirm": "确定要删除所选的 {count} 个文档吗？",
+    "batchDeleteSuccess": "成功删除 {count} 个文档",
+    "batchDeleteFailed": "删除未完成。"
   },
   "upload": {
     "title": "上传文档",

@@ -64,7 +64,12 @@
       "importing": "Importing document...",
       "chunking": "Chunking text...",
       "embedding": "Generating embeddings..."
-    }
+    },
+    "batchDelete": "Batch delete",
+    "batchDeleteTitle": "Confirm batch deletion",
+    "batchDeleteConfirm": "Delete the {count} selected documents?",
+    "batchDeleteSuccess": "Deleted {count} documents",
+    "batchDeleteFailed": "Deletion did not complete."
   },
   "upload": {
     "title": "Upload Document",

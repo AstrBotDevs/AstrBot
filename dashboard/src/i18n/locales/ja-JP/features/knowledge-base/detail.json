@@ -64,7 +64,12 @@
       "importing": "ドキュメントをインポート中...",
       "chunking": "テキストをチャンク分割中...",
       "embedding": "埋め込みを生成中..."
-    }
+    },
+    "batchDelete": "一括削除",
+    "batchDeleteTitle": "一括削除の確認",
+    "batchDeleteConfirm": "選択した {count} 件の文書を削除しますか？",
+    "batchDeleteSuccess": "{count} 件の文書を削除しました",
+    "batchDeleteFailed": "削除が完了しませんでした。"
   },
   "upload": {
     "title": "ドキュメントをアップロード",
