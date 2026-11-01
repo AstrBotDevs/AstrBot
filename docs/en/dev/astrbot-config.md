@@ -41,6 +41,7 @@ The default AstrBot configuration is as follows:
             "interval": "1.5,3.5",
             "log_base": 2.6,
             "words_count_threshold": 150,
+            "max_segments": 0,
             "regex": "(?>“[^”]*”|\\[[^\\]]*\\]|「[^」]*」|（[^）]*）|[^。])*?。|[\\s\\S]+\\Z",
             "content_cleanup_rule": "[。.]+(?=\\s*\\Z)",
         },
@@ -228,6 +229,7 @@ Segmented reply settings.
 - `interval`: Interval time for segmentation. For `random`, fill in two comma-separated numbers representing min and max intervals (seconds). For `log`, fill in one number representing the log base. Default is `"1.5,3.5"`.
 - `log_base`: Log base, only applicable when `interval_method` is `log`. Default is `2.6`.
 - `words_count_threshold`: Character limit for segmented replies. Only messages shorter than this value will be segmented; longer messages will be sent directly (unsegmented). Default is `150`.
+- `max_segments`: Maximum number of segments produced from each original text segment. Content beyond the limit is merged into the final segment to avoid data loss. Set to `0` for no limit. Default is `0`.
 - `regex`: Regular expression for splitting replies. The default splits on Chinese full stops outside paired quotation marks and brackets and preserves punctuation inside the pairs.
 - `content_cleanup_rule`: Regular expression for cleaning up each segment. The default removes trailing Chinese and ASCII full stops to match common Chinese group chat style. For example, `我到了。你慢慢来。` becomes two messages, `我到了` and `你慢慢来`.
 
