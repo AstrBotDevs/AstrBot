@@ -331,7 +331,7 @@ class ProviderGoogleGenAI(Provider):
         ] or bool(_GEMINI_25_THINKING_MODEL_RE.fullmatch(model_name)):
             # The thinkingBudget parameter, introduced with the Gemini 2.5 series
             thinking_budget = thinking_settings.get("budget")
-            if thinking_budget is not None:
+            if thinking_budget not in (None, ""):
                 thinking_config = types.ThinkingConfig(
                     thinking_budget=thinking_budget,
                 )

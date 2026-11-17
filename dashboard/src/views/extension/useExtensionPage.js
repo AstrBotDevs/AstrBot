@@ -101,6 +101,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const snack_success = ref("success");
   const configDialog = ref(false);
   const configSubmitting = ref(false);
+  const pluginConfigForm = ref(null);
   const extension_config = reactive({
     metadata: {},
     config: {},
@@ -1051,6 +1052,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     if (!configDialog.value || configSubmitting.value) return;
     configSubmitting.value = true;
     try {
+      if (pluginConfigForm.value && !(await pluginConfigForm.value.validate()).valid) return;
       const res = await pluginApi.updateConfig(
         curr_namespace.value,
         extension_config.config,
@@ -2461,6 +2463,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     snack_success,
     configDialog,
     configSubmitting,
+    pluginConfigForm,
     extension_config,
     pluginMarketData,
     curr_namespace,
