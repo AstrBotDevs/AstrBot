@@ -72,6 +72,33 @@ async def test_gemini_omits_unset_or_unsupported_thinking_config(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("request_parameters", "max_output_tokens"),
+    [({}, 256), ({"maxOutputTokens": 512}, 512)],
+)
+async def test_gemini_accepts_legacy_and_native_generation_parameters(
+    request_parameters, max_output_tokens
+):
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {
+        "custom_extra_body": {
+            "max_tokens": 256,
+            "stop": ["END"],
+            "response_mime_type": "application/json",
+        },
+    }
+    provider.provider_settings = {}
+    provider.model_name = "gemini-3.7-flash"
+    provider.safety_settings = []
+
+    config = await provider._prepare_query_config(request_parameters)
+
+    assert config.max_output_tokens == max_output_tokens
+    assert config.stop_sequences == ["END"]
+    assert config.response_mime_type == "application/json"
+
+
+@pytest.mark.asyncio
 async def test_gemini_prepare_conversation_keeps_normal_user_first_history():
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
 

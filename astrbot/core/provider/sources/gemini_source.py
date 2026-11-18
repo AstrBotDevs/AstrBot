@@ -374,53 +374,36 @@ class ProviderGoogleGenAI(Provider):
                         model_name,
                     )
 
-        parameter_aliases = {
-            "temperature": ("temperature",),
-            "max_output_tokens": ("max_output_tokens", "max_tokens", "maxOutputTokens"),
-            "top_p": ("top_p", "topP"),
-            "top_k": ("top_k", "topK"),
-            "frequency_penalty": ("frequency_penalty", "frequencyPenalty"),
-            "presence_penalty": ("presence_penalty", "presencePenalty"),
-            "stop_sequences": ("stop_sequences", "stop", "stopSequences"),
-            "response_logprobs": ("response_logprobs", "responseLogprobs"),
-            "logprobs": ("logprobs",),
-            "seed": ("seed",),
-        }
-        supported_keys = {
-            key for aliases in parameter_aliases.values() for key in aliases
-        }
-        if is_gemini_4:
-            supported_keys.add("reasoning_effort")
-        unsupported_keys = extra_body.keys() - supported_keys
-        if unsupported_keys:
-            raise ValueError(
-                "Unsupported Gemini custom_extra_body parameters: "
-                + ", ".join(sorted(unsupported_keys))
-            )
-
-        generation_config = {}
-        for field, aliases in parameter_aliases.items():
-            # Gemini 4 ignores these sampling controls and may reject invalid values.
-            # Needs refactor.
-            if is_gemini_4 and field in {"temperature", "top_p", "top_k"}:
-                continue
-            # Request parameters take precedence over model settings. Within
-            # either source, prefer SDK snake_case, then OpenAI, then camelCase.
+        sdk_fields = types.GenerateContentConfig.model_fields
+        legacy_aliases = {"max_output_tokens": "max_tokens", "stop_sequences": "stop"}
+        generation_config = extra_body.copy()
+        for name, field in sdk_fields.items():
+            aliases = (name, legacy_aliases.get(name), field.alias)
+            for alias in aliases[1:]:
+                if alias is not None and alias != name:
+                    generation_config.pop(alias, None)
+            # Request values override model settings regardless of spelling.
             for source in (payloads, extra_body):
                 for alias in aliases:
-                    if alias in source:
-                        generation_config[field] = source[alias]
+                    if alias is not None and alias in source:
+                        generation_config[name] = source[alias]
                         break
                 else:
                     continue
                 break
+        if is_gemini_4:
+            generation_config.pop("reasoning_effort", None)
 
+        # The adapter owns transport settings and expects a parsed SDK response.
+        if "should_return_http_response" in sdk_fields:
+            generation_config["should_return_http_response"] = None
         conversation_headers = build_conversation_headers(conversation_id)
-        return types.GenerateContentConfig(
-            **generation_config,
-            http_options=types.HttpOptions(headers=conversation_headers)
-            if conversation_headers
-            else None,
+        generation_config.update(
+            http_options=(
+                types.HttpOptions(headers=conversation_headers)
+                if conversation_headers
+                else None
+            ),
             system_instruction=system_instruction,
             response_modalities=modalities,
             tools=cast(types.ToolListUnion | None, tool_list),
@@ -431,6 +414,7 @@ class ProviderGoogleGenAI(Provider):
                 disable=True,
             ),
         )
+        return types.GenerateContentConfig(**generation_config)
 
     async def _prepare_conversation(self, payloads: dict) -> list[types.Content]:
         """准备 Gemini SDK 的 Content 列表"""
