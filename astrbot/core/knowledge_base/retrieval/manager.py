@@ -279,6 +279,7 @@ class RetrievalManager:
         kb_id_helper_map: dict[str, KBHelper],
         top_k_fusion: int = 20,
         top_m_final: int = 5,
+        errors: list[str] | None = None,
     ) -> list[RetrievalResult]:
         """混合检索
 
@@ -293,6 +294,8 @@ class RetrievalManager:
             kb_ids: 知识库 ID 列表
             top_m_final: 最终返回数量
             enable_rerank: 是否启用 Rerank
+            errors: If given, collects embedding and rerank failures that were
+                skipped, so the caller can report them.
 
         Returns:
             List[RetrievalResult]: 检索结果列表
@@ -326,6 +329,7 @@ class RetrievalManager:
             query=query,
             kb_ids=kb_ids,
             kb_options=kb_options,
+            errors=errors,
         )
         time_end = time.time()
         logger.debug(
@@ -425,6 +429,8 @@ class RetrievalManager:
                 except Exception as e:
                     status_code = _extract_http_status(e)
                     summary = _sanitize_error_summary(e)
+                    if errors is not None:
+                        errors.append(f"Rerank failed: {type(e).__name__}: {summary}")
                     if status_code in RERANK_AUTH_BILLING_STATUS_CODES:
                         cooldown = self._record_rerank_auth_failure(
                             provider_id, first_rerank, status_code, time.monotonic()
@@ -448,6 +454,7 @@ class RetrievalManager:
         query: str,
         kb_ids: list[str],
         kb_options: dict,
+        errors: list[str] | None = None,
     ):
         """稠密检索 (向量相似度)
 
@@ -457,6 +464,7 @@ class RetrievalManager:
             query: 查询文本
             kb_ids: 知识库 ID 列表
             top_k: 返回结果数量
+            errors: If given, collects the failure of each skipped knowledge base.
 
         Returns:
             List[Result]: 检索结果列表
@@ -483,6 +491,11 @@ class RetrievalManager:
                     f"知识库 {kb_id} 稠密检索失败: {type(e).__name__}: {e}",
                     exc_info=True,
                 )
+                if errors is not None:
+                    errors.append(
+                        f"Embedding search in knowledge base {kb_id} failed: "
+                        f"{type(e).__name__}: {e}"
+                    )
                 # skip the faulty KB and continue
 
         # 按相似度排序并返回 top_k
