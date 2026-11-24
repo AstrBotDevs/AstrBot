@@ -153,8 +153,8 @@ docker exec astrbot python -m pip install uv
 
 在 WebUI 的 MCP 服务器弹窗中：
 
-1. 填写带有 `oauth2` 字段的 JSON 配置。
-2. 点击 `OAuth 2.0 登录`。
+1. 填写服务地址，在 **身份验证** 中选择 **OAuth 2.0**。如果有自定义配置，可通过 **高级设置 → 导入 JSON** 导入含 `oauth2` 字段的配置。
+2. 点击 **授权**（原 **OAuth 2.0 登录**）。如果导入的是 `client_credentials` 配置，无需交互授权，可直接测试或保存。
 3. 在新打开的授权页面完成登录。
 4. 返回 AstrBot，等待状态显示授权完成后再测试连接或保存。
 

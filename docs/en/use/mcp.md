@@ -156,8 +156,8 @@ If the server uses pre-issued client credentials, switch to `client_credentials`
 
 In the MCP server dialog inside the WebUI:
 
-1. Paste a JSON configuration that includes the `oauth2` field.
-2. Click `OAuth 2.0 Login`.
+1. Enter the server URL and select **OAuth 2.0** under **Authentication**. If you have custom settings, open **Advanced Settings → Import JSON** and import a configuration containing `oauth2`.
+2. Click **Authorize** (previously **OAuth 2.0 Login**). If you imported `client_credentials`, skip interactive authorization and test or save the server.
 3. Complete the login flow in the newly opened authorization page.
 4. Return to AstrBot, wait until authorization completes, then test or save the server.
 
