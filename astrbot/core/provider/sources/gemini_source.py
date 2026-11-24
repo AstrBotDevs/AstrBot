@@ -61,11 +61,30 @@ GEMINI_DOCUMENT_MIME_TYPES: dict[str, str] = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".ods": "application/vnd.oasis.opendocument.spreadsheet",
 }
-GEMINI_DOCUMENT_MIME_VALUES = frozenset(GEMINI_DOCUMENT_MIME_TYPES.values())
+# Supported video MIME types per Gemini Video Understanding docs.
+GEMINI_VIDEO_MIME_TYPES: dict[str, str] = {
+    ".mp4": "video/mp4",
+    ".mpeg": "video/mpeg",
+    ".mov": "video/mov",
+    ".avi": "video/avi",
+    ".flv": "video/x-flv",
+    ".mpg": "video/mpg",
+    ".webm": "video/webm",
+    ".wmv": "video/wmv",
+    ".3gp": "video/3gpp",
+    ".3gpp": "video/3gpp",
+}
+GEMINI_FILE_MIME_TYPES: dict[str, str] = {
+    **GEMINI_DOCUMENT_MIME_TYPES,
+    **GEMINI_VIDEO_MIME_TYPES,
+}
+GEMINI_FILE_MIME_VALUES = frozenset(GEMINI_FILE_MIME_TYPES.values())
 # Inline requests are capped at 20 MB total including base64 overhead (~4/3x).
 GEMINI_INLINE_FILE_MAX_BYTES = 15 * 1024 * 1024
 # Gemini Document Processing accepts up to 50 MB per document file via Files API.
 GEMINI_FILE_MAX_BYTES = 50 * 1024 * 1024
+# Gemini Files API accepts up to 2 GB per video file on the free tier.
+GEMINI_VIDEO_MAX_BYTES = 2 * 1024 * 1024 * 1024
 
 
 class SuppressNonTextPartsWarning(logging.Filter):
@@ -526,11 +545,11 @@ class ProviderGoogleGenAI(Provider):
             url = file_url_dict["url"]
             name = file_url_dict.get("name")
             mime_type = file_url_dict.get("mime_type")
-            if mime_type not in GEMINI_DOCUMENT_MIME_VALUES:
+            if mime_type not in GEMINI_FILE_MIME_VALUES:
                 suffix = Path(name).suffix.lower() if name else ""
-                if suffix not in GEMINI_DOCUMENT_MIME_TYPES:
+                if suffix not in GEMINI_FILE_MIME_TYPES:
                     suffix = Path(url).suffix.lower()
-                mime_type = GEMINI_DOCUMENT_MIME_TYPES.get(suffix)
+                mime_type = GEMINI_FILE_MIME_TYPES.get(suffix)
             if not mime_type:
                 return None
 
@@ -543,10 +562,16 @@ class ProviderGoogleGenAI(Provider):
                 return None
 
             file_size = path.stat().st_size
-            if file_size > GEMINI_FILE_MAX_BYTES:
+            max_bytes = (
+                GEMINI_VIDEO_MAX_BYTES
+                if mime_type.startswith("video/")
+                else GEMINI_FILE_MAX_BYTES
+            )
+            if file_size > max_bytes:
                 logger.warning(
-                    "Gemini file attachment exceeds 50 MB limit (%d bytes); skipping: %s",
+                    "Gemini file attachment exceeds size limit (%d > %d bytes); skipping: %s",
                     file_size,
+                    max_bytes,
                     name or path.name,
                 )
                 return None
@@ -896,11 +921,11 @@ class ProviderGoogleGenAI(Provider):
         has_file_parts = any(
             (
                 part.inline_data is not None
-                and part.inline_data.mime_type in GEMINI_DOCUMENT_MIME_VALUES
+                and part.inline_data.mime_type in GEMINI_FILE_MIME_VALUES
             )
             or (
                 part.file_data is not None
-                and part.file_data.mime_type in GEMINI_DOCUMENT_MIME_VALUES
+                and part.file_data.mime_type in GEMINI_FILE_MIME_VALUES
             )
             for content in conversation
             for part in (content.parts or ())
@@ -1018,11 +1043,11 @@ class ProviderGoogleGenAI(Provider):
         has_file_parts = any(
             (
                 part.inline_data is not None
-                and part.inline_data.mime_type in GEMINI_DOCUMENT_MIME_VALUES
+                and part.inline_data.mime_type in GEMINI_FILE_MIME_VALUES
             )
             or (
                 part.file_data is not None
-                and part.file_data.mime_type in GEMINI_DOCUMENT_MIME_VALUES
+                and part.file_data.mime_type in GEMINI_FILE_MIME_VALUES
             )
             for content in conversation
             for part in (content.parts or ())

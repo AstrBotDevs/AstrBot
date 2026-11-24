@@ -723,3 +723,82 @@ async def test_gemini_media_resolution_extra_body_override():
     }
     cleared = await provider._prepare_query_config({"model": "gemini-4-hydrogen"})
     assert "media_resolution" not in cleared.model_dump(exclude_none=True)
+
+
+@pytest.mark.asyncio
+async def test_gemini_prepare_conversation_handles_video_inline_and_files_api(
+    tmp_path,
+    monkeypatch,
+):
+    mp4_path = tmp_path / "clip.mp4"
+    mp4_bytes = b"\x00\x00\x00\x18ftypmp42"
+    mp4_path.write_bytes(mp4_bytes)
+    mov_path = tmp_path / "large.mov"
+    mov_path.write_bytes(b"0" * 128)
+
+    monkeypatch.setattr(gemini_source, "GEMINI_INLINE_FILE_MAX_BYTES", 32)
+    monkeypatch.setattr(gemini_source, "GEMINI_FILE_MAX_BYTES", 64)
+    monkeypatch.setattr(gemini_source, "GEMINI_VIDEO_MAX_BYTES", 256)
+
+    async def fake_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(gemini_source.asyncio, "sleep", fake_sleep)
+
+    async def fake_upload(*, file, config):
+        assert file == mov_path
+        assert config.mime_type == "video/mov"
+        return SimpleNamespace(
+            name="files/vid-1",
+            uri="https://generativelanguage.googleapis.com/v1beta/files/vid-1",
+            mime_type=config.mime_type,
+            state=types.FileState.PROCESSING,
+        )
+
+    async def fake_get(*, name):
+        assert name == "files/vid-1"
+        return SimpleNamespace(
+            name=name,
+            uri="https://generativelanguage.googleapis.com/v1beta/files/vid-1",
+            mime_type="video/mov",
+            state=types.FileState.ACTIVE,
+        )
+
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.timeout = 30
+    provider.client = SimpleNamespace(
+        files=SimpleNamespace(upload=fake_upload, get=fake_get),
+    )
+
+    contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Describe these videos"},
+                        {
+                            "type": "file_url",
+                            "file_url": {"url": str(mp4_path), "name": "clip.mp4"},
+                        },
+                        {
+                            "type": "file_url",
+                            "file_url": {"url": str(mov_path), "name": "large.mov"},
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+
+    assert contents[0].parts is not None
+    assert len(contents[0].parts) == 3
+    assert contents[0].parts[1].inline_data is not None
+    assert contents[0].parts[1].inline_data.mime_type == "video/mp4"
+    assert contents[0].parts[1].inline_data.data == mp4_bytes
+    assert contents[0].parts[2].file_data is not None
+    assert (
+        contents[0].parts[2].file_data.file_uri
+        == "https://generativelanguage.googleapis.com/v1beta/files/vid-1"
+    )
+    assert contents[0].parts[2].file_data.mime_type == "video/mov"

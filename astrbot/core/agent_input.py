@@ -295,7 +295,7 @@ async def prepare_input_content(
         )
     req.image_urls = normalize_and_dedupe_strings(req.image_urls)
     req.audio_urls = normalize_and_dedupe_strings(req.audio_urls)
-    if not getattr(provider, "supports_file_input", False):
+    if getattr(provider, "supports_file_input", False) is not True:
         req.extra_user_content_parts = [
             part
             for part in req.extra_user_content_parts

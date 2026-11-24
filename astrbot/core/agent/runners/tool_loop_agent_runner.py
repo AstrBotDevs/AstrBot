@@ -414,7 +414,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         modalities = self.provider.provider_config.get("modalities", None)
         supports_image = not modalities or "image" in modalities
         supports_audio = not modalities or "audio" in modalities
-        supports_file = getattr(self.provider, "supports_file_input", False)
+        supports_file = getattr(self.provider, "supports_file_input", False) is True
         has_file_parts = any(
             isinstance(part, FileURLPart) for part in request.extra_user_content_parts
         )
@@ -762,7 +762,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """Yields chunks *and* a final LLMResponse."""
         extra_user_content_parts = (
             self.req.extra_user_content_parts
-            if getattr(self.provider, "supports_file_input", False)
+            if getattr(self.provider, "supports_file_input", False) is True
             else [
                 part
                 for part in self.req.extra_user_content_parts
@@ -913,7 +913,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         contexts: list[Message] | list[dict[str, T.Any]],
     ) -> list[Message] | list[dict[str, T.Any]]:
         modalities = self.provider.provider_config.get("modalities", None)
-        supports_file = getattr(self.provider, "supports_file_input", False)
+        supports_file = getattr(self.provider, "supports_file_input", False) is True
         if not modalities and (
             supports_file
             or not any(
