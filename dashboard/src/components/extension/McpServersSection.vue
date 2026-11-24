@@ -322,55 +322,55 @@
       @authorize="authorizeOauth"
     >
       <template #oauth="{ authorize }">
-            <div class="mt-3">
-              <div class="d-flex align-center mb-2">
-                <v-icon size="small" :color="oauthFlowStatusColor" class="me-2">mdi-shield-key-outline</v-icon>
-                <span :class="oauthFlowStatusClass" class="text-caption font-weight-bold">{{ oauthFlowStatusText }}</span>
+        <div class="mt-3">
+          <div class="d-flex align-center mb-2">
+            <v-icon size="small" :color="oauthFlowStatusColor" class="me-2">mdi-shield-key-outline</v-icon>
+            <span :class="oauthFlowStatusClass" class="text-caption font-weight-bold">{{ oauthFlowStatusText }}</span>
 
-                <v-spacer></v-spacer>
-                <v-btn
-                  size="small"
-                  variant="text"
-                  color="primary"
-                  :loading="serverDialogLoading"
-                  :disabled="serverDialogLoading" || oauthFlowStatus === 'authorizing'"
-                  @click="authorize()"
-                >
-                  <v-icon start size="small">mdi-shield-key-outline</v-icon>
-                  {{
-                    oauthFlowStatus === 'completed'
-                      ? tm('mcpServers.buttons.reauthorize')
-                      : tm('mcpServers.buttons.authorize')
-                  }}
-                </v-btn>
-              </div>
+            <v-spacer></v-spacer>
+            <v-btn
+              size="small"
+              variant="text"
+              color="primary"
+              :loading="serverDialogLoading"
+              :disabled="serverDialogLoading || oauthFlowStatus === 'authorizing'"
+              @click="authorize()"
+            >
+              <v-icon start size="small">mdi-shield-key-outline</v-icon>
+              {{
+                oauthFlowStatus === 'completed'
+                  ? tm('mcpServers.buttons.reauthorize')
+                  : tm('mcpServers.buttons.authorize')
+              }}
+            </v-btn>
+          </div>
 
-              <div v-if="oauthUrl && oauthFlowStatus === 'awaiting_user'" class="mt-2 pa-3 bg-grey-lighten-4 rounded border">
-                <div class="text-caption text-grey-darken-1 mb-1">请复制以下链接在浏览器中打开：</div>
-                <div class="d-flex align-center">
-                  <v-text-field
-                    :model-value="oauthUrl"
-                    readonly
-                    density="compact"
-                    variant="plain"
-                    hide-details
-                    class="text-body-2"
-                  ></v-text-field>
-                  <v-btn icon="mdi-content-copy" size="x-small" variant="text" @click="copyOauthUrl"></v-btn>
-                </div>
-                <v-btn
-                  block
-                  color="info"
-                  variant="tonal"
-                  size="small"
-                  class="mt-3"
-                  prepend-icon="mdi-qrcode-scan"
-                  @click="showQrCodeDialog = true"
-                >
-                  扫描二维码登录
-                </v-btn>
-              </div>
+          <div v-if="oauthUrl && oauthFlowStatus === 'awaiting_user'" class="mt-2 pa-3 bg-grey-lighten-4 rounded border">
+            <div class="text-caption text-grey-darken-1 mb-1">请复制以下链接在浏览器中打开：</div>
+            <div class="d-flex align-center">
+              <v-text-field
+                :model-value="oauthUrl"
+                readonly
+                density="compact"
+                variant="plain"
+                hide-details
+                class="text-body-2"
+              ></v-text-field>
+              <v-btn icon="mdi-content-copy" size="x-small" variant="text" @click="copyOauthUrl"></v-btn>
             </div>
+            <v-btn
+              block
+              color="info"
+              variant="tonal"
+              size="small"
+              class="mt-3"
+              prepend-icon="mdi-qrcode-scan"
+              @click="showQrCodeDialog = true"
+            >
+              扫描二维码登录
+            </v-btn>
+          </div>
+        </div>
       </template>
     </McpServerDialog>
 
@@ -505,7 +505,6 @@ export default {
       batchDeleting: false,
       oauthFlowId: '',
       oauthServerName: '',
-      oauthServerName: '',
       oauthUrl: '',
       showQrCodeDialog: false,
       oauthFlowStatus: '',
@@ -621,9 +620,6 @@ export default {
     showMcpServerDialog(open) {
       if (!open) this.stopOauthPolling();
     },
-    showMcpServerDialog(open) {
-      if (!open) this.stopOauthPolling();
-    },
     filteredMcpServers(visibleServers) {
       if (!this.batchSelectionEnabled) return;
       const visibleNames = new Set(visibleServers.map(server => server.name));
@@ -661,11 +657,6 @@ export default {
         });
     },
     openServerDialog(server = null) {
-      this.stopOauthPolling();
-      this.oauthFlowId = '';
-      this.oauthUrl = '';
-      this.oauthFlowStatus = server?.oauth2_authorized ? 'completed' : '';
-      this.oauthFlowError = '';
       this.stopOauthPolling();
       this.oauthFlowId = '';
       this.oauthUrl = '';
