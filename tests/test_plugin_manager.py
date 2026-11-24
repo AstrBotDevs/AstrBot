@@ -3816,129 +3816,80 @@ async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
         _clear_star_runtime_state()
 
 
-def _write_runtime_test_metadata(
-    plugin_path: Path,
-    *,
-    schema_version: int | None = None,
-    isolated: bool = False,
-) -> None:
-    lines = [
-        "name: demo",
-        "desc: demo plugin",
-        "version: 1.0.0",
-        "author: tester",
-    ]
-    if schema_version == 2:
-        lines += ["schema_version: 2", "runtime:", "  api: sdk"]
-    elif isolated:
-        lines += ["runtime:", "  isolated: true"]
-    plugin_path.joinpath("metadata.yaml").write_text(
-        "\n".join(lines) + "\n",
-        encoding="utf-8",
-    )
+@pytest.mark.parametrize("target", ["chat_message", "chat_workbench", "chat_workbench_with_launcher"])
+def test_metadata_registers_chat_views(tmp_path, target):
+    _write_local_test_plugin(tmp_path, TEST_PLUGIN_REPO)
+    path = tmp_path / "metadata.yaml"
+    raw = yaml.safe_load(path.read_text())
+    raw["views"] = [{"name": "counter", "target": target, "title": "Counter", "description": "Count items", "actions": ["demo:increment"]}]
+    path.write_text(yaml.safe_dump(raw))
+    spec = PluginManager._load_plugin_metadata(str(tmp_path)).views[0]
+    assert spec.target == target
+    assert spec.entry == Path("views/counter/index.html")
+    assert spec.description == "Count items"
+    assert spec.actions == ["demo:increment"]
 
 
-def test_failed_plugin_record_exposes_runtime(plugin_manager_pm):
-    pm = plugin_manager_pm
-    store = Path(pm.plugin_store_path)
-
-    legacy_isolated = store / "legacy_iso"
-    legacy_isolated.mkdir()
-    _write_runtime_test_metadata(legacy_isolated, isolated=True)
-    legacy_inprocess = store / "legacy_proc"
-    legacy_inprocess.mkdir()
-    _write_runtime_test_metadata(legacy_inprocess)
-    sdk_plugin = store / "sdk_plugin"
-    sdk_plugin.mkdir()
-    _write_runtime_test_metadata(sdk_plugin, schema_version=2)
-
-    pm._runtime_overrides = {}
-
-    record = pm._build_failed_plugin_record(
-        root_dir_name="legacy_iso",
-        plugin_dir_path=str(legacy_isolated),
-        reserved=False,
-        error="boom",
-        error_trace="trace",
-    )
-    assert record["runtime"] == "isolated"
-    assert record["can_change_runtime"] is True
-
-    record = pm._build_failed_plugin_record(
-        root_dir_name="legacy_proc",
-        plugin_dir_path=str(legacy_inprocess),
-        reserved=False,
-        error="boom",
-        error_trace="trace",
-    )
-    assert record["runtime"] == "in-process"
-    assert record["can_change_runtime"] is True
-
-    # The user's runtime override wins over the metadata declaration.
-    pm._runtime_overrides = {"legacy_proc": "isolated"}
-    record = pm._build_failed_plugin_record(
-        root_dir_name="legacy_proc",
-        plugin_dir_path=str(legacy_inprocess),
-        reserved=False,
-        error="boom",
-        error_trace="trace",
-    )
-    assert record["runtime"] == "isolated"
-
-    record = pm._build_failed_plugin_record(
-        root_dir_name="sdk_plugin",
-        plugin_dir_path=str(sdk_plugin),
-        reserved=False,
-        error="boom",
-        error_trace="trace",
-    )
-    assert record["runtime"] == "isolated"
-    assert record["can_change_runtime"] is False
+@pytest.mark.parametrize("views", [None, {}, [{"name": "../escape"}], [{"name": "a", "target": "invalid"}], [{"name": "a"}, {"name": "a"}], [{"name": "a", "target": "plugin_page", "actions": ["run"]}]])
+def test_metadata_rejects_invalid_views(tmp_path, views):
+    _write_local_test_plugin(tmp_path, TEST_PLUGIN_REPO)
+    path = tmp_path / "metadata.yaml"
+    raw = yaml.safe_load(path.read_text())
+    raw["views"] = views
+    path.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ValueError):
+        PluginManager._load_plugin_metadata(str(tmp_path))
 
 
 @pytest.mark.asyncio
-async def test_set_plugin_runtime_to_in_process_removes_venv_and_failed_record(
-    plugin_manager_pm,
-    tmp_path,
-    monkeypatch,
+async def test_import_plugin_uses_install_import_guard_without_deadlocking_on_install(
+    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
 ):
-    pm = plugin_manager_pm
-    store = Path(pm.plugin_store_path)
-    plugin_dir = store / "legacy_iso"
-    plugin_dir.mkdir()
-    _write_runtime_test_metadata(plugin_dir, isolated=True)
+    requirements_path = local_updater / "requirements.txt"
+    requirements_path.write_text("networkx\n", encoding="utf-8")
+    sentinel_module = object()
+    attempts = {"count": 0}
+    events = []
 
-    data_root = tmp_path / "data"
-    venv_dir = data_root / "plugin_venvs" / "legacy_iso"
-    venv_dir.mkdir(parents=True)
-    (venv_dir / "pyvenv.cfg").write_text("", encoding="utf-8")
+    monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setattr(
-        star_manager_module,
-        "get_astrbot_data_path",
-        lambda: str(data_root),
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda requirements_path: MissingRequirementsPlan(
+            missing_names=frozenset({"networkx"}),
+            install_lines=("networkx>=3",),
+            version_mismatch_names=frozenset({"networkx"}),
+        ),
     )
 
-    preferences = {"plugin_runtime_overrides": {}}
+    async def mock_check_plugin_dept_update(*, target_plugin=None):
+        del target_plugin
+        assert not star_manager_module.pip_installer._install_lock.locked()
+        async with star_manager_module.pip_installer._install_lock:
+            events.append("install")
 
-    async def mock_global_get(key, default=None):
-        return preferences.get(key, default)
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_check_plugin_dept_update",
+        mock_check_plugin_dept_update,
+    )
 
-    async def mock_global_put(key, value):
-        preferences[key] = value
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        del name, globals, locals, fromlist, level
+        assert star_manager_module.pip_installer._install_lock.locked()
+        attempts["count"] += 1
+        events.append(f"import-{attempts['count']}")
+        if attempts["count"] == 1:
+            raise ModuleNotFoundError("networkx")
+        return sentinel_module
 
-    async def mock_load(specified_dir_name=None, ignore_version_check=False):
-        return True, None
+    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
 
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
-    monkeypatch.setattr(star_manager_module.sp, "global_put", mock_global_put)
-    monkeypatch.setattr(pm, "load", mock_load)
-    pm._sdk_plugin_manager = None
-    pm.failed_plugin_dict["legacy_iso"] = {"error": "boom"}
+    module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
+        path="data.plugins.helloworld.main",
+        module_str="main",
+        root_dir_name=TEST_PLUGIN_DIR,
+        requirements_path=str(requirements_path),
+    )
 
-    success, error = await pm.set_plugin_runtime("legacy_iso", "in-process")
-
-    assert success
-    assert error is None
-    assert not venv_dir.exists()
-    assert preferences["plugin_runtime_overrides"] == {"legacy_iso": "in-process"}
-    assert "legacy_iso" not in pm.failed_plugin_dict
+    assert module is sentinel_module
+    assert events == ["import-1", "install", "import-2"]

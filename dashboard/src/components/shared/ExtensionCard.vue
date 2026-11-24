@@ -27,7 +27,6 @@ const emit = defineEmits([
   "toggle-pin",
   "open-view",
   "change-source",
-  "set-runtime",
 ]);
 
 const loadFailed = computed(() => Boolean(props.extension?.failed));
@@ -79,49 +78,8 @@ const canChangePluginSource = computed(() => {
 
 const showUninstallDialog = ref(false);
 
-const canSwitchRuntime = computed(() => {
-  return props.extension?.runtime_switchable === true;
-});
-
-const showRuntimeDialog = ref(false);
-const selectedRuntime = ref("in-process");
-
-const supportPlatforms = computed(() => {
-  const platforms = props.extension?.support_platforms;
-  if (!Array.isArray(platforms)) {
-    return [];
-  }
-  return platforms.filter((item) => typeof item === "string");
-});
-
-const astrbotVersionRequirement = computed(() => {
-  const versionSpec = props.extension?.astrbot_version;
-  return typeof versionSpec === "string" && versionSpec.trim().length
-    ? versionSpec.trim()
-    : "";
-});
-
-const logoLoadFailed = ref(false);
-
-const logoSrc = computed(() => {
-  const logo = props.extension?.logo;
-  if (logoLoadFailed.value) {
-    return defaultPluginIcon;
-  }
-  return typeof logo === "string" && logo.trim().length
-    ? logo
-    : defaultPluginIcon;
-});
-
-const localizedName = computed(() => pluginName(props.extension));
-
-const localizedDesc = computed(() => pluginDesc(props.extension));
-
-watch(
-  () => props.extension?.logo,
-  () => {
-    logoLoadFailed.value = false;
-  },
+const updateLabel = computed(
+  () => `${tm("card.actions.updateTo")} ${props.extension.online_version}`,
 );
 
 const updateExtension = () => {
@@ -129,57 +87,7 @@ const updateExtension = () => {
 };
 
 const changePluginSource = () => {
-  if (!canChangePluginSource.value) return;
-  emit("change-source", props.extension);
-};
-
-const openRuntimeDialog = () => {
-  if (!canSwitchRuntime.value) return;
-  selectedRuntime.value =
-    props.extension?.runtime === "isolated" ? "isolated" : "in-process";
-  showRuntimeDialog.value = true;
-};
-
-const confirmRuntime = () => {
-  showRuntimeDialog.value = false;
-  if (selectedRuntime.value !== props.extension?.runtime) {
-    emit("set-runtime", props.extension, selectedRuntime.value);
-  }
-};
-
-const uninstallExtension = async () => {
-  showUninstallDialog.value = true;
-};
-
-const handleUninstallConfirm = (options: {
-  deleteConfig: boolean;
-  deleteData: boolean;
-}) => {
-  emit("uninstall", props.extension, options);
-};
-
-const toggleActivation = () => {
-  emit("toggle-activation", props.extension);
-};
-
-const viewHandlers = () => {
-  emit("view-handlers", props.extension);
-};
-
-const viewReadme = () => {
-  emit("view-readme", props.extension);
-};
-
-const viewChangelog = () => {
-  emit("view-changelog", props.extension);
-};
-
-const togglePin = () => {
-  emit("toggle-pin", props.extension);
-};
-
-const openView = () => {
-  emit("open-view", props.extension);
+  if (canChangePluginSource.value) emit("change-source", props.extension);
 };
 </script>
 
@@ -362,184 +270,19 @@ const openView = () => {
           </template>
         </v-tooltip>
 
-        <v-tooltip location="top" :text="tm('card.actions.pluginConfig')">
-          <template v-slot:activator="{ props: actionProps }">
-            <v-btn
-              v-bind="actionProps"
-              icon="mdi-cog"
-              size="small"
-              variant="tonal"
-              color="primary"
-              @click.stop="configure"
-            ></v-btn>
-          </template>
-        </v-tooltip>
-
-        <v-tooltip location="top" :text="tm('card.actions.reloadPlugin')">
-          <template v-slot:activator="{ props: actionProps }">
-            <v-btn
-              v-bind="actionProps"
-              icon="mdi-refresh"
-              size="small"
-              variant="tonal"
-              color="primary"
-              @click.stop="reloadExtension"
-            ></v-btn>
-          </template>
-        </v-tooltip>
-
-        <StyledMenu location="top end" offset="8">
-          <template #activator="{ props: menuProps }">
-            <v-btn
-              v-bind="menuProps"
-              icon="mdi-dots-horizontal"
-              size="small"
-              variant="tonal"
-              color="secondary"
-              @click.stop
-            ></v-btn>
-          </template>
-
-          <v-list-item
-            class="styled-menu-item"
-            prepend-icon="mdi-information"
-            @click.stop="viewHandlers"
-          >
-            <v-list-item-title>{{ tm("buttons.viewInfo") }}</v-list-item-title>
-          </v-list-item>
-
-          <v-tooltip
-            location="left"
-            :disabled="canUpdateExtension"
-            :text="updateDisabledReason"
-          >
-            <template v-slot:activator="{ props: tooltipProps }">
-              <div v-bind="tooltipProps">
-                <v-list-item
-                  class="styled-menu-item"
-                  prepend-icon="mdi-update"
-                  :disabled="!canUpdateExtension"
-                  @click.stop="updateExtension"
-                >
-                  <v-list-item-title>{{
-                    extension.has_update
-                      ? tm("card.actions.updateTo") +
-                        " " +
-                        extension.online_version
-                      : tm("card.actions.reinstall")
-                  }}</v-list-item-title>
-                </v-list-item>
-              </div>
-            </template>
-          </v-tooltip>
-
-          <v-tooltip
-            location="left"
-            :disabled="canChangePluginSource"
-            :text="tm('messages.changeSourceDisabled')"
-          >
-            <template v-slot:activator="{ props: tooltipProps }">
-              <div v-bind="tooltipProps">
-                <v-list-item
-                  class="styled-menu-item"
-                  prepend-icon="mdi-source-branch"
-                  :disabled="!canChangePluginSource"
-                  @click.stop="changePluginSource"
-                >
-                  <v-list-item-title>{{
-                    tm("card.actions.changeSource")
-                  }}</v-list-item-title>
-                </v-list-item>
-              </div>
-            </template>
-          </v-tooltip>
-
-          <v-tooltip
-            location="left"
-            :disabled="canSwitchRuntime"
-            :text="tm('messages.runtimeSwitchDisabled')"
-          >
-            <template v-slot:activator="{ props: tooltipProps }">
-              <div v-bind="tooltipProps">
-                <v-list-item
-                  class="styled-menu-item"
-                  prepend-icon="mdi-cog-box"
-                  :disabled="!canSwitchRuntime"
-                  @click.stop="openRuntimeDialog"
-                >
-                  <v-list-item-title>{{
-                    tm("card.actions.runtimeEnvironment")
-                  }}</v-list-item-title>
-                </v-list-item>
-              </div>
-            </template>
-          </v-tooltip>
-
-          <v-list-item
-            class="styled-menu-item"
-            prepend-icon="mdi-delete"
-            @click.stop="uninstallExtension"
-          >
-            <v-list-item-title class="text-error">{{
-              tm("card.actions.uninstallPlugin")
-            }}</v-list-item-title>
-          </v-list-item>
-        </StyledMenu>
-      </template>
-      <template v-else>
-        <v-btn color="primary" size="small" @click.stop="viewReadme">
-          {{ tm("buttons.viewDocs") }}
-        </v-btn>
-      </template>
-    </v-card-actions>
-  </v-card>
-
-  <!-- 运行环境切换对话框 -->
-  <v-dialog v-model="showRuntimeDialog" max-width="480">
-    <v-card>
-      <v-card-title class="text-h3 pa-4 pb-0 pl-6">
-        {{ tm("card.runtime.title") }}
-      </v-card-title>
-      <v-card-text class="pa-4 pl-6">
-        <v-radio-group v-model="selectedRuntime" hide-details>
-          <v-radio value="in-process">
-            <template #label>
-              <div>
-                <div>{{ tm("card.runtime.inProcess") }}</div>
-                <div class="text-caption text-medium-emphasis">
-                  {{ tm("card.runtime.inProcessDesc") }}
-                </div>
-              </div>
-            </template>
-          </v-radio>
-          <v-radio value="isolated" class="mt-2">
-            <template #label>
-              <div>
-                <div>{{ tm("card.runtime.isolated") }}</div>
-                <div class="text-caption text-medium-emphasis">
-                  {{ tm("card.runtime.isolatedDesc") }}
-                </div>
-              </div>
-            </template>
-          </v-radio>
-        </v-radio-group>
-        <v-alert class="mt-3" type="warning" variant="tonal" density="compact">
-          {{ tm("card.runtime.switchWarning") }}
-        </v-alert>
-      </v-card-text>
-      <v-card-actions class="pa-4 pt-0">
-        <v-spacer />
-        <v-btn variant="text" @click="showRuntimeDialog = false">
-          {{ tm("buttons.cancel") }}
-        </v-btn>
-        <v-btn variant="tonal" color="primary" @click.stop="confirmRuntime">
-          {{ tm("buttons.save") }}
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
-
-  <!-- 卸载确认对话框 -->
+        <v-list-item
+          class="styled-menu-item"
+          prepend-icon="mdi-delete"
+          :disabled="loadFailed && extension.reserved"
+          @click.stop="showUninstallDialog = true"
+        >
+          <v-list-item-title class="text-error">{{
+            tm("card.actions.uninstallPlugin")
+          }}</v-list-item-title>
+        </v-list-item>
+      </StyledMenu>
+    </template>
+  </PluginCard>
   <UninstallConfirmDialog
     v-model="showUninstallDialog"
     :extension="extension"
