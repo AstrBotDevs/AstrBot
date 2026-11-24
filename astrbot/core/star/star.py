@@ -98,11 +98,8 @@ class StarMetadata:
     views: list[ViewSpec] = field(default_factory=list)
     """插件注册的 Views 元数据。"""
 
-    contributors: list[PluginContributor] = field(default_factory=list)
-    links: dict[str, str | PluginFunding] = field(default_factory=dict)
-
-    services: list[str] = field(default_factory=list)
-    """Service names discovered from stubs or published during initialization."""
+    runner_view_names: frozenset[str] | None = None
+    """Entry names in the Runner manifest. None denotes a local plugin."""
 
     @property
     def plugin_id(self) -> str:
