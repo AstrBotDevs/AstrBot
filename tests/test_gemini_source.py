@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from google.genai import types
+from google.genai.errors import APIError
 
 import astrbot.core.message.components as Comp
 import astrbot.core.provider.sources.gemini_source as gemini_source
@@ -577,4 +578,93 @@ async def test_gemini_prepare_conversation_uploads_large_office_file_via_files_a
     assert (
         file_part.file_data.mime_type
         == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_gemini_falls_back_to_text_attachment_on_http_400(
+    tmp_path,
+    monkeypatch,
+    streaming,
+):
+    docx_path = tmp_path / "report.docx"
+    docx_path.write_bytes(b"PK\x03\x04fake-docx")
+    provider = _gemini_stream_provider()
+    seen_contents: list[list[types.Content]] = []
+
+    async def fake_generate_content(*, model, contents, config):
+        seen_contents.append(contents)
+        if len(seen_contents) == 1:
+            raise APIError(400, {"error": {"message": "Unsupported MIME type"}})
+        return SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(
+                        parts=[SimpleNamespace(text="ok via tool hint", thought=False, function_call=None, inline_data=None, thought_signature=None)]
+                    ),
+                    finish_reason=types.FinishReason.STOP,
+                )
+            ],
+            response_id="resp-fallback",
+            usage_metadata=None,
+        )
+
+    async def fake_generate_content_stream(*, model, contents, config):
+        seen_contents.append(contents)
+
+        async def _gen():
+            if len(seen_contents) == 1:
+                raise APIError(400, {"error": {"message": "Unsupported MIME type"}})
+            yield _gemini_stream_chunk(text="ok via tool hint")
+
+        return _gen()
+
+    provider.client = SimpleNamespace(
+        models=SimpleNamespace(
+            generate_content=fake_generate_content,
+            generate_content_stream=fake_generate_content_stream,
+        )
+    )
+
+    async def fake_retry(provider_name, request_factory, max_attempts=None):
+        return await request_factory()
+
+    monkeypatch.setattr(gemini_source, "retry_provider_request", fake_retry)
+
+    payloads = {
+        "model": "gemini-2.5-flash",
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Summarize"},
+                    {
+                        "type": "text",
+                        "text": f"[File Attachment: name report.docx, path {docx_path}]",
+                    },
+                    {
+                        "type": "file_url",
+                        "file_url": {"url": str(docx_path), "name": "report.docx"},
+                    },
+                ],
+            }
+        ],
+    }
+
+    if streaming:
+        responses = [
+            resp async for resp in provider._query_stream(payloads=payloads, tools=None)
+        ]
+        final = responses[-1]
+    else:
+        final = await provider._query(payloads=payloads, tools=None)
+
+    assert final.completion_text == "ok via tool hint"
+    assert len(seen_contents) == 2
+    assert any(p.inline_data is not None for p in seen_contents[0][0].parts or [])
+    assert all(p.inline_data is None for p in seen_contents[1][0].parts or [])
+    assert any(
+        "[File Attachment: name report.docx" in (p.text or "")
+        for p in seen_contents[1][0].parts or []
     )

@@ -437,7 +437,12 @@ class ProviderGoogleGenAI(Provider):
             ),
         )
 
-    async def _prepare_conversation(self, payloads: dict) -> list[types.Content]:
+    async def _prepare_conversation(
+        self,
+        payloads: dict,
+        *,
+        include_files: bool = True,
+    ) -> list[types.Content]:
         """准备 Gemini SDK 的 Content 列表"""
 
         def create_text_part(text: str) -> types.Part:
@@ -515,13 +520,24 @@ class ProviderGoogleGenAI(Provider):
                 inline_file_bytes += file_size
                 return types.Part.from_bytes(data=data, mime_type=mime_type)
 
-            uploaded = await self.client.files.upload(
-                file=path,
-                config=types.UploadFileConfig(
-                    mime_type=mime_type,
-                    display_name=name or path.name,
-                ),
-            )
+            try:
+                uploaded = await self.client.files.upload(
+                    file=path,
+                    config=types.UploadFileConfig(
+                        mime_type=mime_type,
+                        display_name=name or path.name,
+                    ),
+                )
+            except APIError as e:
+                if e.code == 400:
+                    logger.warning(
+                        "Gemini Files API rejected attachment with HTTP 400 (%s); "
+                        "falling back to text attachment hints: %s",
+                        e.message or "",
+                        name or path.name,
+                    )
+                    return None
+                raise
             deadline = asyncio.get_running_loop().time() + self.timeout
             while uploaded.state == types.FileState.PROCESSING:
                 if not uploaded.name:
@@ -567,9 +583,10 @@ class ProviderGoogleGenAI(Provider):
                         elif item["type"] == "audio_url":
                             parts.append(await process_audio_url(item["audio_url"]))
                         elif item["type"] == "file_url":
-                            file_part = await process_file_url(item["file_url"])
-                            if file_part is not None:
-                                parts.append(file_part)
+                            if include_files:
+                                file_part = await process_file_url(item["file_url"])
+                                if file_part is not None:
+                                    parts.append(file_part)
                     if not parts:
                         parts = [types.Part.from_text(text=" ")]
                 else:
@@ -838,7 +855,20 @@ class ProviderGoogleGenAI(Provider):
         if self.provider_config.get("gm_resp_image_modal", False):
             modalities.append("IMAGE")
 
+        include_files = True
         conversation = await self._prepare_conversation(payloads)
+        has_file_parts = any(
+            (
+                part.inline_data is not None
+                and part.inline_data.mime_type in GEMINI_DOCUMENT_MIME_VALUES
+            )
+            or (
+                part.file_data is not None
+                and part.file_data.mime_type in GEMINI_DOCUMENT_MIME_VALUES
+            )
+            for content in conversation
+            for part in (content.parts or ())
+        )
         recitation_retries = 0
 
         result: types.GenerateContentResponse | None = None
@@ -906,6 +936,18 @@ class ProviderGoogleGenAI(Provider):
                         f"{model} does not support multimodal output; falling back to TEXT modality.",
                     )
                     modalities = ["TEXT"]
+                elif include_files and has_file_parts and e.code == 400:
+                    logger.warning(
+                        "%s rejected native file attachment with HTTP 400 (%s); "
+                        "falling back to text attachment hints.",
+                        model,
+                        e.message,
+                    )
+                    include_files = False
+                    conversation = await self._prepare_conversation(
+                        payloads,
+                        include_files=False,
+                    )
                 else:
                     raise
                 continue
@@ -935,10 +977,26 @@ class ProviderGoogleGenAI(Provider):
             None,
         )
         model = payloads.get("model", self.get_model())
+        include_files = True
         conversation = await self._prepare_conversation(payloads)
+        has_file_parts = any(
+            (
+                part.inline_data is not None
+                and part.inline_data.mime_type in GEMINI_DOCUMENT_MIME_VALUES
+            )
+            or (
+                part.file_data is not None
+                and part.file_data.mime_type in GEMINI_DOCUMENT_MIME_VALUES
+            )
+            for content in conversation
+            for part in (content.parts or ())
+        )
 
-        result = None
         while True:
+            accumulated_text = ""
+            accumulated_reasoning = ""
+            final_response = None
+            streamed_any_chunk = False
             try:
                 config = await self._prepare_query_config(
                     payloads,
@@ -956,10 +1014,103 @@ class ProviderGoogleGenAI(Provider):
                         ),
                         max_attempts=request_max_retries,
                     )
+                    async for chunk in result:
+                        llm_response = LLMResponse("assistant", is_chunk=True)
+
+                        if not chunk.candidates:
+                            logger.warning(
+                                f"Gemini stream chunk has empty candidates: {chunk}"
+                            )
+                            continue
+                        if not chunk.candidates[0].content:
+                            logger.warning(
+                                f"Gemini stream chunk has empty content: {chunk}"
+                            )
+                            continue
+
+                        if chunk.candidates[0].content.parts and any(
+                            part.function_call
+                            for part in chunk.candidates[0].content.parts
+                        ):
+                            llm_response = LLMResponse("assistant", is_chunk=False)
+                            llm_response.raw_completion = chunk
+                            llm_response.result_chain = self._process_content_parts(
+                                chunk.candidates[0],
+                                llm_response,
+                                validate_output=False,
+                            )
+                            # This response replaces the whole turn in conversation
+                            # history, so keep the narration and reasoning that were
+                            # already streamed before the tool call. Dropping them made
+                            # the user-visible text missing from history.
+                            if accumulated_text or accumulated_reasoning:
+                                parts = list(llm_response.result_chain.chain or [])
+                                if accumulated_text:
+                                    parts.insert(0, Comp.Plain(accumulated_text))
+                                    llm_response.result_chain = MessageChain(
+                                        chain=parts
+                                    )
+                                if accumulated_reasoning:
+                                    # _process_content_parts already stored the reasoning
+                                    # that came with the tool-call chunk itself, so append
+                                    # to it instead of overwriting that part.
+                                    llm_response.reasoning_content = (
+                                        accumulated_reasoning
+                                        + (llm_response.reasoning_content or "")
+                                    )
+                            llm_response.id = chunk.response_id
+                            if chunk.usage_metadata:
+                                llm_response.usage = self._extract_usage(
+                                    chunk.usage_metadata
+                                )
+                            streamed_any_chunk = True
+                            yield llm_response
+                            return
+
+                        _f = False
+
+                        # 提取 reasoning content
+                        reasoning = self._extract_reasoning_content(chunk.candidates[0])
+                        if reasoning:
+                            _f = True
+                            accumulated_reasoning += reasoning
+                            llm_response.reasoning_content = reasoning
+                        if chunk.text:
+                            _f = True
+                            accumulated_text += chunk.text
+                            llm_response.result_chain = MessageChain(
+                                chain=[Comp.Plain(chunk.text)]
+                            )
+                        if _f:
+                            streamed_any_chunk = True
+                            yield llm_response
+
+                        if chunk.candidates[0].finish_reason:
+                            # Process the final chunk for potential tool calls or other content
+                            if chunk.candidates[0].content.parts:
+                                final_response = LLMResponse(
+                                    "assistant", is_chunk=False
+                                )
+                                final_response.raw_completion = chunk
+                                final_response.result_chain = (
+                                    self._process_content_parts(
+                                        chunk.candidates[0],
+                                        final_response,
+                                        validate_output=False,
+                                    )
+                                )
+                                final_response.id = chunk.response_id
+                                if chunk.usage_metadata:
+                                    final_response.usage = self._extract_usage(
+                                        chunk.usage_metadata
+                                    )
+                            break
                 break
             except APIError as e:
                 if e.message is None:
                     e.message = ""
+                if streamed_any_chunk:
+                    raise
                 if "Developer instruction is not enabled" in e.message:
                     logger.warning(
                         f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
@@ -970,91 +1121,21 @@ class ProviderGoogleGenAI(Provider):
                         f"{model} does not support function calling; removing tools automatically."
                     )
                     tools = None
+                elif include_files and has_file_parts and e.code == 400:
+                    logger.warning(
+                        "%s rejected native file attachment with HTTP 400 (%s); "
+                        "falling back to text attachment hints.",
+                        model,
+                        e.message,
+                    )
+                    include_files = False
+                    conversation = await self._prepare_conversation(
+                        payloads,
+                        include_files=False,
+                    )
                 else:
                     raise
                 continue
-
-        # Accumulate the complete response text for the final response
-        accumulated_text = ""
-        accumulated_reasoning = ""
-        final_response = None
-
-        async with self._conversation_header(conversation_id):
-            async for chunk in result:
-                llm_response = LLMResponse("assistant", is_chunk=True)
-
-                if not chunk.candidates:
-                    logger.warning(f"Gemini stream chunk has empty candidates: {chunk}")
-                    continue
-                if not chunk.candidates[0].content:
-                    logger.warning(f"Gemini stream chunk has empty content: {chunk}")
-                    continue
-
-                if chunk.candidates[0].content.parts and any(
-                    part.function_call for part in chunk.candidates[0].content.parts
-                ):
-                    llm_response = LLMResponse("assistant", is_chunk=False)
-                    llm_response.raw_completion = chunk
-                    llm_response.result_chain = self._process_content_parts(
-                        chunk.candidates[0],
-                        llm_response,
-                        validate_output=False,
-                    )
-                    # This response replaces the whole turn in conversation
-                    # history, so keep the narration and reasoning that were
-                    # already streamed before the tool call. Dropping them made
-                    # the user-visible text missing from history.
-                    if accumulated_text or accumulated_reasoning:
-                        parts = list(llm_response.result_chain.chain or [])
-                        if accumulated_text:
-                            parts.insert(0, Comp.Plain(accumulated_text))
-                            llm_response.result_chain = MessageChain(chain=parts)
-                        if accumulated_reasoning:
-                            # _process_content_parts already stored the reasoning
-                            # that came with the tool-call chunk itself, so append
-                            # to it instead of overwriting that part.
-                            llm_response.reasoning_content = accumulated_reasoning + (
-                                llm_response.reasoning_content or ""
-                            )
-                    llm_response.id = chunk.response_id
-                    if chunk.usage_metadata:
-                        llm_response.usage = self._extract_usage(chunk.usage_metadata)
-                    yield llm_response
-                    return
-
-                _f = False
-
-                # 提取 reasoning content
-                reasoning = self._extract_reasoning_content(chunk.candidates[0])
-                if reasoning:
-                    _f = True
-                    accumulated_reasoning += reasoning
-                    llm_response.reasoning_content = reasoning
-                if chunk.text:
-                    _f = True
-                    accumulated_text += chunk.text
-                    llm_response.result_chain = MessageChain(
-                        chain=[Comp.Plain(chunk.text)]
-                    )
-                if _f:
-                    yield llm_response
-
-                if chunk.candidates[0].finish_reason:
-                    # Process the final chunk for potential tool calls or other content
-                    if chunk.candidates[0].content.parts:
-                        final_response = LLMResponse("assistant", is_chunk=False)
-                        final_response.raw_completion = chunk
-                        final_response.result_chain = self._process_content_parts(
-                            chunk.candidates[0],
-                            final_response,
-                            validate_output=False,
-                        )
-                        final_response.id = chunk.response_id
-                        if chunk.usage_metadata:
-                            final_response.usage = self._extract_usage(
-                                chunk.usage_metadata
-                            )
-                    break
 
         # Yield final complete response with accumulated text
         if not final_response:
