@@ -446,3 +446,135 @@ async def test_gemini_stream_keeps_reasoning_from_tool_call_chunk(monkeypatch):
 
     final = responses[-1]
     assert final.reasoning_content == "weighing optionsdeciding to call"
+
+
+@pytest.mark.asyncio
+async def test_gemini_prepare_conversation_inlines_office_file_and_skips_unsupported(
+    tmp_path,
+):
+    docx_path = tmp_path / "hash_without_ext"
+    docx_bytes = b"PK\x03\x04fake-docx-content"
+    docx_path.write_bytes(docx_bytes)
+    zip_path = tmp_path / "archive.zip"
+    zip_path.write_bytes(b"PK\x03\x04archive")
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+
+    contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Summarize this"},
+                        {
+                            "type": "file_url",
+                            "file_url": {
+                                "url": str(docx_path),
+                                "name": "report.docx",
+                            },
+                        },
+                        {
+                            "type": "file_url",
+                            "file_url": {
+                                "url": str(zip_path),
+                                "name": "archive.zip",
+                            },
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+
+    assert contents[0].parts is not None
+    assert len(contents[0].parts) == 2
+    file_part = contents[0].parts[1]
+    assert file_part.inline_data is not None
+    assert (
+        file_part.inline_data.mime_type
+        == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    assert file_part.inline_data.data == docx_bytes
+
+
+@pytest.mark.asyncio
+async def test_gemini_prepare_conversation_uploads_large_office_file_via_files_api(
+    tmp_path,
+    monkeypatch,
+):
+    xlsx_path = tmp_path / "budget.xlsx"
+    xlsx_path.write_bytes(b"0" * 64)
+    monkeypatch.setattr(gemini_source, "GEMINI_INLINE_FILE_MAX_BYTES", 32)
+    sleep_calls: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleep_calls.append(seconds)
+
+    monkeypatch.setattr(gemini_source.asyncio, "sleep", fake_sleep)
+
+    upload_calls: list[tuple] = []
+    get_calls: list[str] = []
+
+    async def fake_upload(*, file, config):
+        upload_calls.append((file, config))
+        return SimpleNamespace(
+            name="files/abc123",
+            uri="https://generativelanguage.googleapis.com/v1beta/files/abc123",
+            mime_type=config.mime_type,
+            state=types.FileState.PROCESSING,
+        )
+
+    async def fake_get(*, name):
+        get_calls.append(name)
+        return SimpleNamespace(
+            name=name,
+            uri="https://generativelanguage.googleapis.com/v1beta/files/abc123",
+            mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            state=types.FileState.ACTIVE,
+        )
+
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.timeout = 30
+    provider.client = SimpleNamespace(
+        files=SimpleNamespace(upload=fake_upload, get=fake_get),
+    )
+
+    contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Analyze sheet"},
+                        {
+                            "type": "file_url",
+                            "file_url": {
+                                "url": str(xlsx_path),
+                                "name": "budget.xlsx",
+                            },
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+
+    assert len(upload_calls) == 1
+    assert upload_calls[0][0] == xlsx_path
+    assert (
+        upload_calls[0][1].mime_type
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert get_calls == ["files/abc123"]
+    assert sleep_calls == [1]
+    assert contents[0].parts is not None
+    file_part = contents[0].parts[1]
+    assert file_part.file_data is not None
+    assert (
+        file_part.file_data.file_uri
+        == "https://generativelanguage.googleapis.com/v1beta/files/abc123"
+    )
+    assert (
+        file_part.file_data.mime_type
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )

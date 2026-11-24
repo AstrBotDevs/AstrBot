@@ -29,6 +29,7 @@ from tenacity import (
 from astrbot import logger
 from astrbot.core.agent.event_stream import AgentEventStream
 from astrbot.core.agent.message import (
+    FileURLPart,
     ImageURLPart,
     TextPart,
     ThinkPart,
@@ -411,18 +412,28 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         request: ProviderRequest,
     ) -> dict[str, T.Any]:
         modalities = self.provider.provider_config.get("modalities", None)
-        if not modalities:  # Unconfigured (None or empty list) defaults to support all modalities for backward compatibility
-            return await request.assemble_context()
-
-        supports_image = "image" in modalities
-        supports_audio = "audio" in modalities
-        if supports_image and supports_audio:
+        supports_image = not modalities or "image" in modalities
+        supports_audio = not modalities or "audio" in modalities
+        supports_file = getattr(self.provider, "supports_file_input", False)
+        has_file_parts = any(
+            isinstance(part, FileURLPart) for part in request.extra_user_content_parts
+        )
+        if supports_image and supports_audio and (supports_file or not has_file_parts):
             return await request.assemble_context()
 
         adjusted_request = replace(
             request,
             image_urls=request.image_urls if supports_image else [],
             audio_urls=request.audio_urls if supports_audio else [],
+            extra_user_content_parts=(
+                request.extra_user_content_parts
+                if supports_file
+                else [
+                    part
+                    for part in request.extra_user_content_parts
+                    if not isinstance(part, FileURLPart)
+                ]
+            ),
         )
         context = await adjusted_request.assemble_context()
         content = context.get("content")
@@ -749,13 +760,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self, *, include_model: bool = True
     ) -> T.AsyncGenerator[LLMResponse, None]:
         """Yields chunks *and* a final LLMResponse."""
+        extra_user_content_parts = (
+            self.req.extra_user_content_parts
+            if getattr(self.provider, "supports_file_input", False)
+            else [
+                part
+                for part in self.req.extra_user_content_parts
+                if not isinstance(part, FileURLPart)
+            ]
+        )
         payload = {
             "func_tool": self._func_tool_for_provider(),
             "session_id": self.req.session_id,
             "conversation_id": (
                 self.req.conversation.cid if self.req.conversation else None
             ),
-            "extra_user_content_parts": self.req.extra_user_content_parts,  # list[ContentPart]
+            "extra_user_content_parts": extra_user_content_parts,  # list[ContentPart]
             "abort_signal": self._abort_signal,
             "request_max_retries": self.request_max_retries,
         }
@@ -893,13 +913,27 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         contexts: list[Message] | list[dict[str, T.Any]],
     ) -> list[Message] | list[dict[str, T.Any]]:
         modalities = self.provider.provider_config.get("modalities", None)
-        if (
-            not modalities
-        ):  # Unconfigured (None or empty list) defaults to support all modalities
+        supports_file = getattr(self.provider, "supports_file_input", False)
+        if not modalities and (
+            supports_file
+            or not any(
+                isinstance(part, FileURLPart)
+                or (isinstance(part, dict) and part.get("type") == "file_url")
+                for msg in contexts
+                for part in (
+                    msg.content
+                    if isinstance(msg, Message) and isinstance(msg.content, list)
+                    else msg.get("content", [])
+                    if isinstance(msg, dict) and isinstance(msg.get("content"), list)
+                    else ()
+                )
+            )
+        ):
             return contexts
         sanitized_contexts, stats = sanitize_contexts_by_modalities(
             contexts,
-            self.provider.provider_config.get("modalities", None),
+            modalities,
+            supports_file=supports_file,
         )
         log_context_sanitize_stats(stats)
         return sanitized_contexts

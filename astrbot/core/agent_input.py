@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from astrbot.core import logger
-from astrbot.core.agent.message import TextPart
+from astrbot.core.agent.message import FileURLPart, TextPart
 from astrbot.core.message.components import File, Reply
 from astrbot.core.message.mention_render import supplement_mention_display
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
@@ -295,6 +295,12 @@ async def prepare_input_content(
         )
     req.image_urls = normalize_and_dedupe_strings(req.image_urls)
     req.audio_urls = normalize_and_dedupe_strings(req.audio_urls)
+    if not getattr(provider, "supports_file_input", False):
+        req.extra_user_content_parts = [
+            part
+            for part in req.extra_user_content_parts
+            if not isinstance(part, FileURLPart)
+        ]
 
     if config.file_extract_enabled:
         try:

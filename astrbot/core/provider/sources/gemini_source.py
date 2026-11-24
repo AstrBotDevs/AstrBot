@@ -5,6 +5,7 @@ import logging
 import random
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal, cast
 
 import httpx
@@ -15,7 +16,13 @@ from google.genai.errors import APIError
 import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.api.provider import Provider
-from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
+from astrbot.core.agent.message import (
+    AudioURLPart,
+    ContentPart,
+    FileURLPart,
+    ImageURLPart,
+    TextPart,
+)
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
@@ -40,6 +47,26 @@ GEMINI_4_THINKING_LEVELS = {
     "gemini-4-hydrogen": ("LOW", "MEDIUM", "HIGH", "XHIGH"),
 }
 
+# Supported document MIME types per Gemini Document Processing docs.
+GEMINI_DOCUMENT_MIME_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".dotx": "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+    ".odt": "application/vnd.oasis.opendocument.text",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".odp": "application/vnd.oasis.opendocument.presentation",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+}
+GEMINI_DOCUMENT_MIME_VALUES = frozenset(GEMINI_DOCUMENT_MIME_TYPES.values())
+# Inline requests are capped at 20 MB total including base64 overhead (~4/3x).
+GEMINI_INLINE_FILE_MAX_BYTES = 15 * 1024 * 1024
+# Gemini Document Processing accepts up to 50 MB per document file via Files API.
+GEMINI_FILE_MAX_BYTES = 50 * 1024 * 1024
+
 
 class SuppressNonTextPartsWarning(logging.Filter):
     """过滤 Gemini SDK 中的非文本部分警告"""
@@ -56,6 +83,8 @@ logging.getLogger("google_genai.types").addFilter(SuppressNonTextPartsWarning())
     "Google Gemini Chat Completion 提供商适配器",
 )
 class ProviderGoogleGenAI(Provider):
+    supports_file_input: bool = True
+
     CATEGORY_MAPPING = {
         "harassment": types.HarmCategory.HARM_CATEGORY_HARASSMENT,
         "hate_speech": types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
@@ -449,6 +478,69 @@ class ProviderGoogleGenAI(Provider):
                 mime_type=audio_data.mime_type,
             )
 
+        inline_file_bytes = 0
+
+        async def process_file_url(file_url_dict: dict) -> types.Part | None:
+            nonlocal inline_file_bytes
+            url = file_url_dict["url"]
+            name = file_url_dict.get("name")
+            mime_type = file_url_dict.get("mime_type")
+            if mime_type not in GEMINI_DOCUMENT_MIME_VALUES:
+                suffix = Path(name).suffix.lower() if name else ""
+                if suffix not in GEMINI_DOCUMENT_MIME_TYPES:
+                    suffix = Path(url).suffix.lower()
+                mime_type = GEMINI_DOCUMENT_MIME_TYPES.get(suffix)
+            if not mime_type:
+                return None
+
+            path = Path(url)
+            if not path.is_file():
+                logger.warning(
+                    "Gemini file attachment not found on disk; skipping: %s",
+                    name or path.name,
+                )
+                return None
+
+            file_size = path.stat().st_size
+            if file_size > GEMINI_FILE_MAX_BYTES:
+                logger.warning(
+                    "Gemini file attachment exceeds 50 MB limit (%d bytes); skipping: %s",
+                    file_size,
+                    name or path.name,
+                )
+                return None
+
+            if inline_file_bytes + file_size <= GEMINI_INLINE_FILE_MAX_BYTES:
+                data = await asyncio.to_thread(path.read_bytes)
+                inline_file_bytes += file_size
+                return types.Part.from_bytes(data=data, mime_type=mime_type)
+
+            uploaded = await self.client.files.upload(
+                file=path,
+                config=types.UploadFileConfig(
+                    mime_type=mime_type,
+                    display_name=name or path.name,
+                ),
+            )
+            deadline = asyncio.get_running_loop().time() + self.timeout
+            while uploaded.state == types.FileState.PROCESSING:
+                if not uploaded.name:
+                    raise RuntimeError("Gemini file upload returned no file name.")
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise TimeoutError(
+                        f"Timed out waiting for Gemini file processing: {uploaded.name}"
+                    )
+                await asyncio.sleep(1)
+                uploaded = await self.client.files.get(name=uploaded.name)
+            if uploaded.state == types.FileState.FAILED:
+                raise RuntimeError(f"Gemini file processing failed: {uploaded.name}")
+            if not uploaded.uri:
+                raise RuntimeError("Gemini file upload returned no file URI.")
+            return types.Part.from_uri(
+                file_uri=uploaded.uri,
+                mime_type=uploaded.mime_type or mime_type,
+            )
+
         def append_or_extend(
             contents: list[types.Content],
             part: list[types.Part],
@@ -474,6 +566,12 @@ class ProviderGoogleGenAI(Provider):
                             parts.append(await process_image_url(item["image_url"]))
                         elif item["type"] == "audio_url":
                             parts.append(await process_audio_url(item["audio_url"]))
+                        elif item["type"] == "file_url":
+                            file_part = await process_file_url(item["file_url"])
+                            if file_part is not None:
+                                parts.append(file_part)
+                    if not parts:
+                        parts = [types.Part.from_text(text=" ")]
                 else:
                     parts = [create_text_part(content)]
                 append_or_extend(gemini_contents, parts, types.UserContent)
@@ -1221,6 +1319,8 @@ class ProviderGoogleGenAI(Provider):
                     audio_part = await resolve_audio_part(part.audio_url.url)
                     if audio_part:
                         content_blocks.append(audio_part)
+                elif isinstance(part, FileURLPart):
+                    content_blocks.append(part.model_dump())
                 else:
                     raise ValueError(
                         f"Unsupported extra content part type: {type(part)}"

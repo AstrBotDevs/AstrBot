@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import ImageURLPart, Message, TextPart
+from astrbot.core.agent.message import FileURLPart, ImageURLPart, Message, TextPart
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -1059,6 +1059,96 @@ async def test_runner_clears_tools_for_provider_without_tool_use(
         pass
 
     assert provider.received_func_tools == [None]
+
+
+@pytest.mark.asyncio
+async def test_runner_gates_file_parts_by_provider_file_support(
+    runner, mock_hooks, tool_set
+):
+    history_with_file = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Old turn"},
+                {
+                    "type": "file_url",
+                    "file_url": {
+                        "url": "/tmp/old.docx",
+                        "name": "old.docx",
+                        "mime_type": None,
+                    },
+                },
+            ],
+        },
+        {"role": "assistant", "content": "Done."},
+    ]
+    current_file = FileURLPart(
+        file_url=FileURLPart.FileURL(url="/tmp/new.docx", name="new.docx")
+    )
+
+    non_file_provider = CapturingProvider(modalities=[])
+    await runner.reset(
+        provider=non_file_provider,
+        request=ProviderRequest(
+            prompt="Check this",
+            extra_user_content_parts=[
+                TextPart(text="[File Attachment: name new.docx, path /tmp/new.docx]"),
+                current_file,
+            ],
+            func_tool=tool_set,
+            contexts=history_with_file,
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=MockToolExecutor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    async for _ in runner.step_until_done(1):
+        pass
+
+    sent_non_file = non_file_provider.received_contexts[0]
+    assert sent_non_file[0]["content"] == [
+        {"type": "text", "text": "Old turn"},
+        {"type": "text", "text": "[File]"},
+    ]
+    assert sent_non_file[2]["content"] == [
+        {"type": "text", "text": "Check this"},
+        {
+            "type": "text",
+            "text": "[File Attachment: name new.docx, path /tmp/new.docx]",
+        },
+    ]
+
+    file_provider = CapturingProvider(modalities=[])
+    file_provider.supports_file_input = True
+    await runner.reset(
+        provider=file_provider,
+        request=ProviderRequest(
+            prompt="Check this",
+            extra_user_content_parts=[
+                TextPart(text="[File Attachment: name new.docx, path /tmp/new.docx]"),
+                current_file,
+            ],
+            func_tool=tool_set,
+            contexts=history_with_file,
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=MockToolExecutor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    async for _ in runner.step_until_done(1):
+        pass
+
+    sent_file = file_provider.received_contexts[0]
+    assert any(
+        isinstance(part, FileURLPart) and part.file_url.name == "old.docx"
+        for part in sent_file[0].content
+    )
+    assert any(
+        isinstance(part, FileURLPart) and part.file_url.name == "new.docx"
+        for part in sent_file[2].content
+    )
 
 
 @pytest.mark.asyncio

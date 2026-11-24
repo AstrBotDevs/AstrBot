@@ -20,7 +20,7 @@ class ContentPart(BaseModel):
 
     __content_part_registry: ClassVar[dict[str, type["ContentPart"]]] = {}
 
-    type: Literal["text", "think", "image_url", "audio_url"]
+    type: Literal["text", "think", "image_url", "audio_url", "file_url"]
     _no_save: bool = PrivateAttr(default=False)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -142,6 +142,21 @@ class AudioURLPart(ContentPart):
 
     type: str = "audio_url"
     audio_url: AudioURL
+
+
+class FileURLPart(ContentPart):
+    """A file attachment reference carried in multimodal user content."""
+
+    class FileURL(BaseModel):
+        url: str
+        """Local path or URL of the file."""
+        name: str | None = None
+        """Original filename, if known."""
+        mime_type: str | None = None
+        """MIME type of the file, if known."""
+
+    type: str = "file_url"
+    file_url: FileURL
 
 
 class ToolCall(BaseModel):
