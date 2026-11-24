@@ -99,6 +99,12 @@ class ProviderGoogleGenAI(Provider):
         "BLOCK_LOW_AND_ABOVE": types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
     }
 
+    MEDIA_RESOLUTION_MAPPING = {
+        "LOW": types.MediaResolution.MEDIA_RESOLUTION_LOW,
+        "MEDIUM": types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
+        "HIGH": types.MediaResolution.MEDIA_RESOLUTION_HIGH,
+    }
+
     def __init__(
         self,
         provider_config,
@@ -394,6 +400,7 @@ class ProviderGoogleGenAI(Provider):
             "response_logprobs": ("response_logprobs", "responseLogprobs"),
             "logprobs": ("logprobs",),
             "seed": ("seed",),
+            "media_resolution": ("media_resolution", "mediaResolution"),
         }
         supported_keys = {
             key for aliases in parameter_aliases.values() for key in aliases
@@ -423,6 +430,35 @@ class ProviderGoogleGenAI(Provider):
                 else:
                     continue
                 break
+
+        if "media_resolution" in generation_config:
+            raw_resolution = generation_config["media_resolution"]
+            if isinstance(raw_resolution, str):
+                normalized_resolution = (
+                    raw_resolution.strip().upper().removeprefix("MEDIA_RESOLUTION_")
+                )
+                if normalized_resolution in {"", "AUTO", "UNSPECIFIED"}:
+                    generation_config.pop("media_resolution")
+                elif normalized_resolution in self.MEDIA_RESOLUTION_MAPPING:
+                    generation_config["media_resolution"] = (
+                        self.MEDIA_RESOLUTION_MAPPING[normalized_resolution]
+                    )
+        else:
+            raw_resolution = self.provider_config.get("gm_media_resolution")
+            if isinstance(raw_resolution, str):
+                normalized_resolution = (
+                    raw_resolution.strip().upper().removeprefix("MEDIA_RESOLUTION_")
+                )
+                if normalized_resolution not in {"", "AUTO", "UNSPECIFIED"}:
+                    resolved = self.MEDIA_RESOLUTION_MAPPING.get(normalized_resolution)
+                    if resolved is not None:
+                        generation_config["media_resolution"] = resolved
+                    else:
+                        logger.warning(
+                            "Invalid media resolution %s for %s, using model default",
+                            raw_resolution,
+                            model_name,
+                        )
 
         return types.GenerateContentConfig(
             **generation_config,

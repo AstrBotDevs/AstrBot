@@ -668,3 +668,58 @@ async def test_gemini_falls_back_to_text_attachment_on_http_400(
         "[File Attachment: name report.docx" in (p.text or "")
         for p in seen_contents[1][0].parts or []
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_config", "expected"),
+    [
+        ({"gm_media_resolution": "LOW"}, types.MediaResolution.MEDIA_RESOLUTION_LOW),
+        (
+            {"gm_media_resolution": "MEDIUM"},
+            types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
+        ),
+        ({"gm_media_resolution": "HIGH"}, types.MediaResolution.MEDIA_RESOLUTION_HIGH),
+        ({"gm_media_resolution": "AUTO"}, None),
+        ({}, None),
+        ({"gm_media_resolution": "INVALID"}, None),
+    ],
+)
+async def test_gemini_media_resolution_config_and_default_omission(
+    provider_config, expected
+):
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = provider_config
+    provider.provider_settings = {}
+    provider.model_name = "gemini-4-hydrogen"
+    provider.safety_settings = []
+
+    config = await provider._prepare_query_config({"model": "gemini-4-hydrogen"})
+    dumped = config.model_dump(exclude_none=True)
+
+    if expected is None:
+        assert "media_resolution" not in dumped
+    else:
+        assert dumped["media_resolution"] == expected
+
+
+@pytest.mark.asyncio
+async def test_gemini_media_resolution_extra_body_override():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {
+        "gm_media_resolution": "LOW",
+        "custom_extra_body": {"mediaResolution": "HIGH"},
+    }
+    provider.provider_settings = {}
+    provider.model_name = "gemini-4-hydrogen"
+    provider.safety_settings = []
+
+    config = await provider._prepare_query_config({"model": "gemini-4-hydrogen"})
+    assert config.media_resolution == types.MediaResolution.MEDIA_RESOLUTION_HIGH
+
+    provider.provider_config = {
+        "gm_media_resolution": "HIGH",
+        "custom_extra_body": {"media_resolution": "AUTO"},
+    }
+    cleared = await provider._prepare_query_config({"model": "gemini-4-hydrogen"})
+    assert "media_resolution" not in cleared.model_dump(exclude_none=True)
