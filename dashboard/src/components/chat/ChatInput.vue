@@ -194,11 +194,15 @@
           ></textarea>
         </div>
         <div v-if="!minimal" class="input-left-actions">
-          <!-- Settings Menu -->
+          <!-- Settings Menu. In ChatUI it is eager, so ConfigSelector resolves the
+               conversation's configuration on load instead of when the menu is
+               first opened; a chat bound to one configuration (the config page's
+               test chat) keeps it lazy. -->
           <StyledMenu
             offset="8"
             location="top start"
             :close-on-content-click="false"
+            :eager="!props.configId"
           >
             <template v-slot:activator="{ props: activatorProps }">
               <v-btn

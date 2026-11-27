@@ -11,7 +11,10 @@
     "streaming": "ストリーミング出力",
     "streamingHint": "生成中の回答を順次表示します。ChatUI にのみ適用されます。",
     "reasoning": "思考内容を表示",
-    "reasoningHint": "モデルが返した思考過程を表示します。ChatUI にのみ適用されます。"
+    "reasoningHint": "モデルが返した思考過程を表示します。ChatUI にのみ適用されます。",
+    "subagents": "サブエージェント",
+    "subagentsHint": "この会話で使用している設定ファイルに保存されます。",
+    "subagentsUnavailable": "この設定ファイルは AstrBot 内蔵 AI を使用していないため、サブエージェントは利用できません。"
   },
   "input": {
     "placeholder": "何でも聞いてください",

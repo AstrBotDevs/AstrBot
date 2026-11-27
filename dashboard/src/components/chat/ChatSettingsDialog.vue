@@ -73,7 +73,7 @@
             </div>
           </div>
 
-          <div v-else class="settings-list">
+          <div v-else-if="activeSection === 'chat'" class="settings-list">
             <div class="settings-item">
               <div class="settings-item-title">{{ tm("voice.sttModel") }}</div>
               <v-select
@@ -163,6 +163,63 @@
               />
             </div>
           </div>
+
+          <template v-else>
+            <div class="settings-list">
+              <div class="settings-item">
+                <div>
+                  <div class="settings-item-title">{{ tm("config.title") }}</div>
+                  <div class="settings-item-subtitle">
+                    {{ tm("settings.subagentsHint") }}
+                  </div>
+                </div>
+                <div class="text-break">{{ subagentConfigName }}</div>
+              </div>
+              <div v-if="subagentRuntime !== 'astrbot'" class="settings-item">
+                <div class="settings-item-subtitle">
+                  {{ tm("settings.subagentsUnavailable") }}
+                </div>
+              </div>
+              <template v-else>
+                <div class="settings-item settings-item-switch">
+                  <div>
+                    <div class="settings-item-title">
+                      {{ tmMeta(`${subagentKey}.enabled.description`) }}
+                    </div>
+                    <div class="settings-item-subtitle">
+                      {{ tmMeta(`${subagentKey}.enabled.hint`) }}
+                    </div>
+                  </div>
+                  <v-switch
+                    :model-value="subagents.enabled"
+                    :aria-label="tmMeta(`${subagentKey}.enabled.description`)"
+                    color="primary"
+                    inset
+                    hide-details
+                    density="compact"
+                    @update:model-value="saveSubagents({ enabled: !!$event })"
+                  />
+                </div>
+                <div v-if="subagents.enabled" class="settings-item">
+                  <div>
+                    <div class="settings-item-title">
+                      {{ tmMeta(`${subagentKey}.config_ids.description`) }}
+                    </div>
+                    <div class="settings-item-subtitle">
+                      {{ tmMeta(`${subagentKey}.config_ids.hint`) }}
+                    </div>
+                  </div>
+                  <AgentConfigSelector
+                    :model-value="subagents.config_ids"
+                    @update:model-value="saveSubagents({ config_ids: $event })"
+                  />
+                </div>
+              </template>
+            </div>
+            <v-alert v-if="subagentError" type="error" variant="tonal" class="mt-4">
+              {{ subagentError }}
+            </v-alert>
+          </template>
         </v-card-text>
       </div>
     </v-card>
@@ -170,7 +227,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import { configProfileApi } from "@/api/v1";
+import AgentConfigSelector from "@/components/shared/AgentConfigSelector.vue";
+import { getStoredSelectedChatConfigId } from "@/utils/chatConfigBinding";
 import {
   useI18n,
   useLanguageSwitcher,
@@ -179,7 +239,7 @@ import {
 import { useCustomizerStore } from "@/stores/customizer";
 import type { TransportMode } from "@/composables/useMessages";
 
-defineProps<{
+const props = defineProps<{
   modelValue: boolean;
   enableStreaming: boolean;
   enableReasoning: boolean;
@@ -187,6 +247,9 @@ defineProps<{
   transportMode: TransportMode;
   sttProvider: string;
   sttProviders: { title: string; value: string }[];
+  // The config page's test chat: its page already shows the subagent
+  // settings, and saving there would overwrite changes made here.
+  hideSubagents?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -207,6 +270,15 @@ const activeSection = ref("general");
 const sections = computed(() => [
   { id: "general", title: tm("settings.general"), icon: "mdi-cog-outline" },
   { id: "chat", title: tm("settings.chat"), icon: "mdi-message-outline" },
+  ...(props.hideSubagents
+    ? []
+    : [
+        {
+          id: "subagents",
+          title: tm("settings.subagents"),
+          icon: "mdi-sitemap-outline",
+        },
+      ]),
 ]);
 const themeOptions = computed(() => [
   { title: tm("settings.light"), value: "light" },
@@ -221,6 +293,73 @@ const transportOptions = computed(() => [
   { title: tm("transport.sse"), value: "sse" },
   { title: tm("transport.websocket"), value: "websocket" },
 ]);
+
+// Subagents are set per configuration file: this page edits the
+// `agent.config.subagents` of the configuration the conversation uses, with
+// the same labels and selector as Config -> AI -> Capabilities.
+const { tm: tmMeta } = useModuleI18n("features/config-metadata");
+const { tm: tmConfig } = useModuleI18n("features/config");
+const subagentKey = "ai_group.subagents.agent.config.subagents";
+const subagentConfigId = ref("default");
+const subagentConfigName = ref("");
+const subagentRuntime = ref("astrbot");
+const subagents = ref({ enabled: false, config_ids: [] as string[] });
+const subagentError = ref("");
+
+watch(
+  () => props.modelValue && activeSection.value === "subagents",
+  async (shown) => {
+    if (!shown) return;
+    subagentError.value = "";
+    // ConfigSelector stores the configuration resolved for the current conversation.
+    const configId = getStoredSelectedChatConfigId();
+    try {
+      const [profile, profiles] = await Promise.all([
+        configProfileApi.get(configId),
+        configProfileApi.list(),
+      ]);
+      const config = (profile.data.data as any).config || {};
+      const settings = config.agent?.config?.subagents || {};
+      subagentConfigId.value = configId;
+      subagentConfigName.value =
+        configId === "default"
+          ? tmConfig("configSelection.defaultConfig")
+          : String(
+              profiles.data.data?.info_list?.find((item) => item.id === configId)
+                ?.name || configId,
+            );
+      subagentRuntime.value = config.agent?.runtime || "astrbot";
+      subagents.value = {
+        enabled: !!settings.enabled,
+        config_ids: settings.config_ids || [],
+      };
+    } catch (err: any) {
+      subagentError.value = err.response?.data?.message || String(err);
+    }
+  },
+);
+
+async function saveSubagents(change: Partial<typeof subagents.value>) {
+  const previous = subagents.value;
+  subagents.value = { ...previous, ...change };
+  subagentError.value = "";
+  try {
+    // Read the latest content so the rest of the configuration is saved unchanged.
+    const profile = await configProfileApi.get(subagentConfigId.value);
+    const config = (profile.data.data as any).config || {};
+    config.agent ??= {};
+    config.agent.config ??= {};
+    config.agent.config.subagents = {
+      ...config.agent.config.subagents,
+      ...subagents.value,
+    };
+    const res = await configProfileApi.update(subagentConfigId.value, config);
+    if (res.data.status !== "ok") throw new Error(res.data.message || "");
+  } catch (err: any) {
+    subagents.value = previous;
+    subagentError.value = err.response?.data?.message || err.message || String(err);
+  }
+}
 </script>
 
 <style scoped>
