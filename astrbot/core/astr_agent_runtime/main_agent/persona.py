@@ -194,7 +194,7 @@ async def apply_skills(
         cfg: Session settings controlling execution and plugin availability.
         plugin_context: Host services for workspace resolution.
         event: Owner of this runtime input.
-        allowed_skills: Persona selection; None permits all, an empty list none.
+        allowed_skills: Persona selection for configurable skills.
         plugin_skills: Core-authorized contributions, or None for legacy SDK lookup.
     """
     runtime = cfg.get("computer_use_runtime", "none")
@@ -223,9 +223,17 @@ async def apply_skills(
         workspace_skills.extend(skill_manager.list_workspace_skills(workspace_root))
 
     if skills or workspace_skills:
-        by_ref = {skill.resource_ref: skill for skill in skills}
+        sandbox_presets = [
+            skill
+            for skill in skills
+            if runtime == "sandbox" and skill.source_type == "sandbox_only"
+        ]
+        configurable_skills = [
+            skill for skill in skills if skill.source_type != "sandbox_only"
+        ]
+        by_ref = {skill.resource_ref: skill for skill in configurable_skills}
         by_name = {}
-        for skill in skills:
+        for skill in configurable_skills:
             by_name.setdefault(skill.name, skill)
         explicit_names = set()
         if allowed_skills is not None:
@@ -245,7 +253,9 @@ async def apply_skills(
             for skill in workspace_skills:
                 if skill.name not in explicit_names:
                     by_name[skill.name] = skill
-        skills = [by_name[name] for name in sorted(by_name)]
+        skills = sorted(
+            [*by_name.values(), *sandbox_presets], key=lambda skill: skill.name
+        )
         if skills:
             req.system_prompt += (
                 f"\n<skills_instructions>\n{build_skills_prompt(skills)}\n"

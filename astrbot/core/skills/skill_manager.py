@@ -780,11 +780,6 @@ class SkillManager:
                 ):
                     continue
                 ref = ResourceRef("skill", "sandbox", None, skill_name)
-                active = scoped.get(ref.key, {}).get(
-                    "enabled", skill_configs.get(skill_name, {}).get("active", True)
-                )
-                if active_only and not active:
-                    continue
                 # For sandbox_only skills, show_sandbox_path is implicitly True
                 # since there is no local path to show. Always prefer the
                 # actual path from sandbox cache.
@@ -794,7 +789,7 @@ class SkillManager:
                         name=skill_name,
                         description=description,
                         path=path_str.replace("\\", "/"),
-                        active=active,
+                        active=True,
                         source_type="sandbox_only",
                         source_label="sandbox_preset",
                         local_exists=False,

@@ -127,7 +127,6 @@
     "skillCount": "已选 {selected}/{total} 个技能",
     "pluginSource": "插件",
     "localSource": "本地技能",
-    "presetSource": "沙箱预置",
     "localAndSandboxSource": "本地 + 沙箱",
     "unknownSource": "未知来源",
     "originLabel": "来源",

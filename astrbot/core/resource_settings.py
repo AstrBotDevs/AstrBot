@@ -19,7 +19,7 @@ class SourceSelectionGroup(BaseModel):
     """Persisted selection of individual or all available members of a source."""
 
     kind: Literal["tool", "skill"]
-    source: Literal["plugin", "mcp", "local", "sandbox", "astrbot"]
+    source: Literal["plugin", "mcp", "local", "astrbot"]
     source_id: str | None = None
     items: list[str] | None
 
@@ -27,7 +27,7 @@ class SourceSelectionGroup(BaseModel):
     def validate_source(self) -> SourceSelectionGroup:
         valid = {
             "tool": {"plugin", "mcp", "astrbot"},
-            "skill": {"plugin", "local", "sandbox"},
+            "skill": {"plugin", "local"},
         }
         if self.source not in valid[self.kind]:
             raise ValueError("Invalid source for this selection kind")
@@ -39,6 +39,24 @@ class SourceSelectionGroup(BaseModel):
 
 
 PersonaSelection = list[str | dict] | None
+
+
+def without_sandbox_skill_selections(selection: PersonaSelection) -> PersonaSelection:
+    """Discard persisted persona entries for sandbox presets.
+
+    Args:
+        selection: The saved selection or a selection from an older client.
+
+    Returns:
+        The selection of configurable skills, preserving all and none modes.
+    """
+    if not isinstance(selection, list):
+        return selection
+    return [
+        entry
+        for entry in selection
+        if not isinstance(entry, dict) or entry.get("source") != "sandbox"
+    ]
 
 
 @dataclass(frozen=True)

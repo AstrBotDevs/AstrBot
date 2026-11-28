@@ -47,7 +47,6 @@ const sourceLabels = computed(() => ({
   mcp: "MCP",
   plugin: tm("personaQuickPreview.pluginSource"),
   local: tm("personaQuickPreview.localSource"),
-  sandbox: tm("personaQuickPreview.presetSource"),
 }));
 const catalog = computed(() => ({
   tools: (props.availableTools ?? [])
@@ -60,7 +59,7 @@ const catalog = computed(() => ({
       label: tool.origin_display_name || tool.origin_name,
     })),
   skills: (props.availableSkills ?? [])
-    .filter((skill) => skill.resource)
+    .filter((skill) => ["local", "plugin"].includes(skill.resource?.source))
     .map((skill) => ({
       ...skill,
       ...skill.resource,
@@ -73,6 +72,25 @@ const catalog = computed(() => ({
         sourceLabels.value[skill.resource.source],
     })),
 }));
+
+const selections = computed(() => {
+  const presetNames = new Set(
+    (props.availableSkills ?? [])
+      .filter((skill) => skill.source_type === "sandbox_only")
+      .map((skill) => skill.name),
+  );
+  return {
+    tools: props.tools,
+    skills:
+      props.skills?.filter(
+        (entry) =>
+          entry?.source !== "sandbox" &&
+          (typeof entry !== "string" ||
+            !presetNames.has(entry) ||
+            catalog.value.skills.some((skill) => skill.legacyName === entry)),
+      ) ?? null,
+  };
+});
 
 function sameSource(group, item) {
   return (
@@ -97,7 +115,7 @@ function defaultItems(field) {
   return [...winners.values()];
 }
 
-function selected(field, item, value = props[field]) {
+function selected(field, item, value = selections.value[field]) {
   if (value === null)
     return defaultItems(field).some((candidate) => candidate.key === item.key);
   return (value || []).some((entry) =>
@@ -142,14 +160,14 @@ function removeItem(field, value, item) {
 }
 
 function editableSelection(field) {
-  const value = [...(props[field] || [])];
-  if (props[field] === null)
+  const value = [...(selections.value[field] || [])];
+  if (selections.value[field] === null)
     defaultItems(field).forEach((item) => addItem(value, item));
   return value;
 }
 
 function selectionMode(field) {
-  const value = props[field];
+  const value = selections.value[field];
   if (value === null) return "all";
   return value?.length ||
     editingPartial.value[field] ||
@@ -161,7 +179,7 @@ function selectionMode(field) {
 async function setSelectionMode(field, mode) {
   if (props.readonly || props.saving || mode === selectionMode(field)) return;
   if (mode === "partial") {
-    if (props[field] === null) {
+    if (selections.value[field] === null) {
       if (!catalogReady.value[field]) return;
       if (!(await applySelection(field, editableSelection(field)))) return;
     }
@@ -294,14 +312,15 @@ function toggleGroup(field, group) {
 }
 
 function openSelection(field, group) {
-  const saved = (props[field] || []).find(
+  const saved = (selections.value[field] || []).find(
     (entry) => typeof entry !== "string" && sameSource(entry, group.items[0]),
   );
   const keys = group.items
     .filter((item) => selected(field, item))
     .map((item) => item.key);
   const mode =
-    saved?.items === null || (props[field] === null && group.selected)
+    saved?.items === null ||
+    (selections.value[field] === null && group.selected)
       ? "all"
       : keys.length || saved?.items?.length
       ? "partial"
@@ -358,7 +377,9 @@ const legacy = computed(() =>
   fields.flatMap((field) =>
     [
       ...new Set(
-        (props[field] || []).filter((entry) => typeof entry === "string"),
+        (selections.value[field] || []).filter(
+          (entry) => typeof entry === "string",
+        ),
       ),
     ].map((name) => {
       const candidates = matches(field, name);
@@ -380,7 +401,7 @@ const matchedLegacy = computed(() =>
 
 const unavailable = computed(() =>
   fields.flatMap((field) =>
-    (props[field] || []).flatMap((entry) => {
+    (selections.value[field] || []).flatMap((entry) => {
       if (typeof entry === "string") {
         const candidates = matches(field, entry);
         if (candidates.length === 1 && candidates[0].active !== false)
@@ -456,7 +477,7 @@ const unavailableByField = computed(() =>
 
 async function toggleUnavailable(row) {
   const wasRemoved = removed.value.some((item) => item.id === row.id);
-  let value = [...(props[row.field] || [])];
+  let value = [...(selections.value[row.field] || [])];
   if (wasRemoved) {
     if (row.group) {
       value = value.filter(
@@ -495,7 +516,8 @@ const upgraded = computed(() => {
   const value = Object.fromEntries(
     fields.map((field) => [
       field,
-      props[field]?.filter((entry) => typeof entry !== "string") ?? null,
+      selections.value[field]?.filter((entry) => typeof entry !== "string") ??
+        null,
     ]),
   );
   for (const { id, field, candidates } of matchedLegacy.value) {
@@ -561,7 +583,7 @@ const upgradeReady = computed(
             readonly ||
             Boolean(saving) ||
             (mode === 'partial' &&
-              props[field] === null &&
+              selections[field] === null &&
               !catalogReady[field])
           "
         />

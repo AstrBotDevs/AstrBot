@@ -6884,7 +6884,7 @@ components:
         kind:
           enum: [tool, skill]
         source:
-          enum: [plugin, mcp, local, sandbox, astrbot]
+          enum: [plugin, mcp, local, astrbot]
         source_id:
           type: [string, "null"]
         items:

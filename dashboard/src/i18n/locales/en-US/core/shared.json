@@ -127,7 +127,6 @@
     "skillCount": "{selected}/{total} skills selected",
     "pluginSource": "Plugin",
     "localSource": "Local skill",
-    "presetSource": "Sandbox preset",
     "localAndSandboxSource": "Local + Sandbox",
     "unknownSource": "Unknown source",
     "originLabel": "Origin",

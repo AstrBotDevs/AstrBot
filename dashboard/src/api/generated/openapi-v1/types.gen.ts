@@ -710,14 +710,14 @@ export type SkillUploadRequest = {
 
 export type SourceSelectionGroup = {
     kind: 'tool' | 'skill';
-    source: 'plugin' | 'mcp' | 'local' | 'sandbox' | 'astrbot';
+    source: 'plugin' | 'mcp' | 'local' | 'astrbot';
     source_id?: (string) | null;
     items: Array<(string)> | null;
 };
 
 export type kind = 'tool' | 'skill';
 
-export type source = 'plugin' | 'mcp' | 'local' | 'sandbox' | 'astrbot';
+export type source = 'plugin' | 'mcp' | 'local' | 'astrbot';
 
 export type StatsDailyUsage = {
     tokens: number;

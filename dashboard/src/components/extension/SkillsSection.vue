@@ -229,7 +229,7 @@
                 </v-tooltip>
               </template>
 
-              <template v-if="!batchSelectionEnabled" #control>
+              <template v-if="!batchSelectionEnabled && !isSandboxPresetSkill(skill)" #control>
                 <v-tooltip location="top">
                   <template #activator="{ props }">
                     <v-switch
@@ -251,7 +251,6 @@
                       :loading="itemLoading[skill.resource?.key || skill.name] || false"
                       :disabled="
                         itemLoading[skill.resource?.key || skill.name] ||
-                        isSandboxPresetSkill(skill) ||
                         isInactivePluginSkill(skill)
                       "
                       @click.stop

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from astrbot.core.resource_settings import SourceSelectionGroup
+from astrbot.core.resource_settings import (
+    SourceSelectionGroup,
+    without_sandbox_skill_selections,
+)
 
 BotCleanupTarget = Literal[
     "custom_rules",
@@ -374,6 +377,11 @@ class PersonaRequest(OpenModel):
     custom_error_message: str | None = None
     folder_id: str | None = None
     sort_order: int | None = None
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def discard_sandbox_selections(cls, value: Any) -> Any:
+        return without_sandbox_skill_selections(value)
 
     @model_validator(mode="after")
     def validate_selection_kinds(self) -> PersonaRequest:

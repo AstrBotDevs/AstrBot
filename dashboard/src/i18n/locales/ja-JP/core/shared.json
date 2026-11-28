@@ -127,7 +127,6 @@
     "skillCount": "{selected}/{total} 件のスキルを選択中",
     "pluginSource": "プラグイン",
     "localSource": "ローカルスキル",
-    "presetSource": "サンドボックスのプリセット",
     "localAndSandboxSource": "ローカル + サンドボックス",
     "unknownSource": "不明なソース",
     "originLabel": "ソース",
