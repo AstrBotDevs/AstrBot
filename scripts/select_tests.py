@@ -48,11 +48,40 @@ _IGNORED_EXACT = {
     "tests/test_project_events.py",
 }
 
-_DOCS_TRIGGER_EXACT = {
-    "docs/public/openapi.json",
-    "docs/zh/use/command.md",
-    "docs/en/use/command.md",
-}
+_CROSS_LAYER_TEST_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("docs/zh/dev/openapi-scopes.md", ("tests/unit/test_openapi_scope_docs.py",)),
+    ("docs/en/dev/openapi-scopes.md", ("tests/unit/test_openapi_scope_docs.py",)),
+    (
+        "docs/public/openapi.json",
+        ("tests/unit/test_openapi_scope_docs.py", "tests/test_fastapi_v1_dashboard.py"),
+    ),
+    ("docs/zh/use/command.md", ("tests/unit/test_conversation_restart.py",)),
+    ("docs/en/use/command.md", ("tests/unit/test_conversation_restart.py",)),
+    (
+        "dashboard/src/i18n/locales/*/features/command.json",
+        ("tests/unit/test_conversation_restart.py",),
+    ),
+    (
+        "dashboard/src/i18n/locales/*/features/config-metadata.json",
+        ("tests/unit/test_conversation_restart.py",),
+    ),
+)
+
+
+def _match_cross_layer_tests(rel_path: str) -> tuple[str, ...] | None:
+    """Return explicit pytest files that validate a cross-layer non-Python repo file.
+
+    Args:
+        rel_path: POSIX-style path relative to repository root.
+
+    Returns:
+        Tuple of test file paths if ``rel_path`` is covered by a cross-layer rule,
+        otherwise None.
+    """
+    for pattern, targets in _CROSS_LAYER_TEST_RULES:
+        if fnmatch.fnmatchcase(rel_path, pattern):
+            return targets
+    return None
 
 
 def is_ignored_path(rel_path: str) -> bool:
@@ -64,6 +93,8 @@ def is_ignored_path(rel_path: str) -> bool:
     Returns:
         True if changes solely to this path can safely skip the Tests workflow.
     """
+    if _match_cross_layer_tests(rel_path) is not None:
+        return False
     if rel_path in _IGNORED_EXACT:
         return True
     if any(fnmatch.fnmatchcase(rel_path, pat) for pat in _IGNORED_TOP_LEVEL_GLOBS):
@@ -71,7 +102,7 @@ def is_ignored_path(rel_path: str) -> bool:
     if rel_path.startswith(_IGNORED_PREFIXES):
         return True
     if rel_path.startswith("docs/"):
-        return rel_path not in _DOCS_TRIGGER_EXACT and not rel_path.endswith(".py")
+        return not rel_path.endswith(".py")
     if rel_path.startswith(".github/workflows/"):
         return rel_path != ".github/workflows/tests.yml"
     return False
@@ -134,9 +165,13 @@ def _extract_module_refs(
                 if isinstance(node, ast.Try):
                     for handler in node.handlers:
                         stack.append(handler.body)
-            elif isinstance(
-                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-            ):
+            elif isinstance(node, ast.Match):
+                for case in node.cases:
+                    stack.append(case.body)
+            elif isinstance(node, ast.ClassDef):
+                # Class bodies execute at module import time, so always traverse them.
+                stack.append(node.body)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if not top_level_only:
                     stack.append(node.body)
             elif isinstance(node, ast.Import):
@@ -212,7 +247,8 @@ def select_tests(
     all_test_files = {
         rel
         for rel in all_py
-        if rel.startswith("tests/") and Path(rel).name.startswith("test_")
+        if rel.startswith("tests/")
+        and (Path(rel).name.startswith("test_") or Path(rel).name.endswith("_test.py"))
     }
     total_count = len(all_test_files)
 
@@ -250,8 +286,25 @@ def select_tests(
     # Fail open to full suite for shared infrastructure, non-Python assets, or deleted code.
     changed_astrbot_py: list[str] = []
     changed_test_py: list[str] = []
+    cross_layer_selected: set[str] = set()
     for rel in relevant:
-        if rel == "tests/conftest.py" or rel.startswith("tests/fixtures/"):
+        mapped_tests = _match_cross_layer_tests(rel)
+        if mapped_tests is not None:
+            missing = [t for t in mapped_tests if t not in all_test_files]
+            if missing:
+                return {
+                    "run_tests": True,
+                    "mode": "full",
+                    "targets": ["./tests"],
+                    "selected_count": total_count,
+                    "total_count": total_count,
+                    "reason": (
+                        f"cross-layer target(s) missing for {rel}: {', '.join(missing)}"
+                    ),
+                }
+            cross_layer_selected.update(mapped_tests)
+            continue
+        if Path(rel).name == "conftest.py" or rel.startswith("tests/fixtures/"):
             return {
                 "run_tests": True,
                 "mode": "full",
@@ -292,7 +345,10 @@ def select_tests(
             changed_astrbot_py.append(rel)
         else:
             if not exists:
-                if not Path(rel).name.startswith("test_"):
+                test_name = Path(rel).name
+                if not (
+                    test_name.startswith("test_") or test_name.endswith("_test.py")
+                ):
                     return {
                         "run_tests": True,
                         "mode": "full",
@@ -334,39 +390,60 @@ def select_tests(
                         rev_graph[target].add(rel)
                     break
 
-    # Seed BFS with changed Python files; package __init__.py also impacts its submodules.
-    queue: deque[str] = deque()
-    visited: set[str] = set()
-    for rel in changed_astrbot_py + changed_test_py:
-        if rel not in visited:
-            visited.add(rel)
-            queue.append(rel)
-        if rel.startswith("astrbot/") and rel.endswith("/__init__.py"):
-            pkg_prefix = rel[: -len("__init__.py")]
+    # Traverse reverse dependencies per changed source module so an unmapped
+    # source file cannot hide behind another mapped file in the same PR.
+    bfs_selected: set[str] = {f for f in changed_test_py if f in all_test_files}
+    for root_file in changed_astrbot_py + changed_test_py:
+        queue: deque[str] = deque([root_file])
+        visited: set[str] = {root_file}
+        if root_file.startswith("astrbot/") and root_file.endswith("/__init__.py"):
+            pkg_prefix = root_file[: -len("__init__.py")]
             for sub in all_py:
                 if sub.startswith(pkg_prefix) and sub not in visited:
                     visited.add(sub)
                     queue.append(sub)
 
-    selected: set[str] = {f for f in changed_test_py if f in all_test_files}
-    while queue:
-        cur = queue.popleft()
-        for nxt in rev_graph.get(cur, ()):
-            if nxt in all_test_files:
-                selected.add(nxt)
-            if nxt not in visited:
-                visited.add(nxt)
-                queue.append(nxt)
+        reached_tests: set[str] = {root_file} if root_file in all_test_files else set()
+        while queue:
+            cur = queue.popleft()
+            for nxt in rev_graph.get(cur, ()):
+                if nxt == "tests/conftest.py" or nxt.startswith("tests/fixtures/"):
+                    return {
+                        "run_tests": True,
+                        "mode": "full",
+                        "targets": ["./tests"],
+                        "selected_count": total_count,
+                        "total_count": total_count,
+                        "reason": (
+                            f"changed module {root_file} reaches shared fixture "
+                            f"file {nxt}; failing open to full suite"
+                        ),
+                    }
+                if nxt.startswith("tests/") and Path(nxt).name == "conftest.py":
+                    nested_prefix = nxt[: -len("conftest.py")]
+                    for sub_test in all_test_files:
+                        if sub_test.startswith(nested_prefix):
+                            reached_tests.add(sub_test)
+                if nxt in all_test_files:
+                    reached_tests.add(nxt)
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
 
-    if changed_astrbot_py and not selected:
-        return {
-            "run_tests": True,
-            "mode": "full",
-            "targets": ["./tests"],
-            "selected_count": total_count,
-            "total_count": total_count,
-            "reason": "no statically mapped tests found for changed astrbot modules; failing open",
-        }
+        if root_file.startswith("astrbot/") and not reached_tests:
+            return {
+                "run_tests": True,
+                "mode": "full",
+                "targets": ["./tests"],
+                "selected_count": total_count,
+                "total_count": total_count,
+                "reason": (
+                    f"no statically mapped tests found for changed module: {root_file}"
+                ),
+            }
+        bfs_selected.update(reached_tests)
+
+    selected: set[str] = cross_layer_selected | bfs_selected
 
     if total_count > 0 and len(selected) >= total_count * max_ratio:
         return {

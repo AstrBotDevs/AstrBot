@@ -19,10 +19,25 @@ def _write(root: Path, rel: str, content: str = "") -> None:
 
 
 def _make_sample_repo(tmp_path: Path) -> Path:
-    """Create a minimal synthetic AstrBot-like package and test tree."""
+    """Create a minimal synthetic AstrBot-like package and test tree.
+
+    Args:
+        tmp_path: Temporary directory used as the synthetic repository root.
+
+    Returns:
+        Path to the populated synthetic repository root.
+    """
     _write(tmp_path, "astrbot/__init__.py", "")
     _write(tmp_path, "astrbot/core/__init__.py", "")
     _write(tmp_path, "astrbot/core/shared.py", "VALUE = 1\n")
+    _write(tmp_path, "astrbot/core/conftest_dep.py", "FLAG = True\n")
+    _write(tmp_path, "astrbot/core/subagent_dep.py", "SUB = True\n")
+    _write(tmp_path, "astrbot/core/class_dep.py", "CLS = True\n")
+    _write(
+        tmp_path,
+        "astrbot/core/class_holder.py",
+        "class Holder:\n    from astrbot.core.class_dep import CLS\n",
+    )
     _write(
         tmp_path,
         "astrbot/core/provider/__init__.py",
@@ -67,6 +82,22 @@ def _make_sample_repo(tmp_path: Path) -> Path:
         ),
     )
 
+    _write(
+        tmp_path,
+        "tests/conftest.py",
+        "def make_dep():\n    from astrbot.core.conftest_dep import FLAG\n    return FLAG\n",
+    )
+    _write(tmp_path, "tests/fixtures/helpers.py", "HELPER = 1\n")
+    _write(
+        tmp_path,
+        "tests/unit/subagent/conftest.py",
+        "from astrbot.core.subagent_dep import SUB\n",
+    )
+    _write(
+        tmp_path,
+        "tests/unit/subagent/test_sub_consumer.py",
+        "def test_sub(): pass\n",
+    )
     _write(tmp_path, "tests/test_smoke.py", "def test_smoke(): assert True\n")
     _write(
         tmp_path,
@@ -80,6 +111,16 @@ def _make_sample_repo(tmp_path: Path) -> Path:
             "from unittest.mock import patch\n"
             "def test_b():\n"
             "    patch('astrbot.core.provider.sources.beta.Beta')\n"
+        ),
+    )
+    _write(
+        tmp_path,
+        "tests/class_holder_test.py",
+        (
+            "def test_match(mode=1):\n"
+            "    match mode:\n"
+            "        case 1:\n"
+            "            import astrbot.core.class_holder\n"
         ),
     )
     _write(
@@ -205,6 +246,7 @@ def test_shared_fixtures_deleted_source_and_special_docs_fail_open(
     repo = _make_sample_repo(tmp_path)
     for changed in (
         ["tests/conftest.py"],
+        ["tests/unit/subagent/conftest.py"],
         ["tests/fixtures/helpers.py"],
         ["astrbot/core/deleted_module.py"],
         ["astrbot/core/config/i18n/en-US.json"],
@@ -224,6 +266,61 @@ def test_shared_fixtures_deleted_source_and_special_docs_fail_open(
         assert result["mode"] == "full", changed
 
 
+def test_unmapped_source_alongside_mapped_source_fails_open(tmp_path: Path) -> None:
+    repo = _make_sample_repo(tmp_path)
+    result = select_tests_mod.select_tests(
+        repo,
+        [
+            "astrbot/core/provider/sources/alpha.py",
+            "astrbot/core/provider/sources/orphan.py",
+        ],
+        ignored_tests={"tests/test_install_script.py"},
+        always_include=["tests/test_smoke.py"],
+    )
+    assert result["mode"] == "full"
+    assert result["targets"] == ["./tests"]
+
+
+def test_source_imported_by_root_or_nested_conftest_is_handled(tmp_path: Path) -> None:
+    repo = _make_sample_repo(tmp_path)
+    root_res = select_tests_mod.select_tests(
+        repo,
+        ["astrbot/core/conftest_dep.py"],
+        ignored_tests={"tests/test_install_script.py"},
+        always_include=["tests/test_smoke.py"],
+    )
+    assert root_res["mode"] == "full"
+
+    nested_res = select_tests_mod.select_tests(
+        repo,
+        ["astrbot/core/subagent_dep.py"],
+        ignored_tests={"tests/test_install_script.py"},
+        always_include=["tests/test_smoke.py"],
+    )
+    assert nested_res["mode"] == "selective"
+    assert nested_res["targets"] == [
+        "tests/test_smoke.py",
+        "tests/unit/subagent/test_sub_consumer.py",
+    ]
+
+
+def test_class_body_match_import_and_suffix_test_file_are_selected(
+    tmp_path: Path,
+) -> None:
+    repo = _make_sample_repo(tmp_path)
+    result = select_tests_mod.select_tests(
+        repo,
+        ["astrbot/core/class_dep.py"],
+        ignored_tests={"tests/test_install_script.py"},
+        always_include=["tests/test_smoke.py"],
+    )
+    assert result["mode"] == "selective"
+    assert result["targets"] == [
+        "tests/class_holder_test.py",
+        "tests/test_smoke.py",
+    ]
+
+
 def test_test_only_change_selects_only_changed_test_and_baseline(
     tmp_path: Path,
 ) -> None:
@@ -236,6 +333,52 @@ def test_test_only_change_selects_only_changed_test_and_baseline(
     )
     assert result["mode"] == "selective"
     assert result["targets"] == ["tests/test_alpha.py", "tests/test_smoke.py"]
+
+
+def test_cross_layer_docs_and_locales_select_exact_consumer_tests(
+    tmp_path: Path,
+) -> None:
+    repo = _make_sample_repo(tmp_path)
+    _write(repo, "tests/unit/test_openapi_scope_docs.py", "def test_o(): pass\n")
+    _write(repo, "tests/test_fastapi_v1_dashboard.py", "def test_f(): pass\n")
+    _write(repo, "tests/unit/test_conversation_restart.py", "def test_r(): pass\n")
+
+    res_scope = select_tests_mod.select_tests(
+        repo,
+        ["docs/zh/dev/openapi-scopes.md"],
+        ignored_tests={"tests/test_install_script.py"},
+        always_include=["tests/test_smoke.py"],
+    )
+    assert res_scope["mode"] == "selective"
+    assert res_scope["targets"] == [
+        "tests/test_smoke.py",
+        "tests/unit/test_openapi_scope_docs.py",
+    ]
+
+    res_locale = select_tests_mod.select_tests(
+        repo,
+        ["dashboard/src/i18n/locales/ja-JP/features/config-metadata.json"],
+        ignored_tests={"tests/test_install_script.py"},
+        always_include=["tests/test_smoke.py"],
+    )
+    assert res_locale["mode"] == "selective"
+    assert res_locale["targets"] == [
+        "tests/test_smoke.py",
+        "tests/unit/test_conversation_restart.py",
+    ]
+
+    res_openapi = select_tests_mod.select_tests(
+        repo,
+        ["docs/public/openapi.json"],
+        ignored_tests={"tests/test_install_script.py"},
+        always_include=["tests/test_smoke.py"],
+    )
+    assert res_openapi["mode"] == "selective"
+    assert res_openapi["targets"] == [
+        "tests/test_fastapi_v1_dashboard.py",
+        "tests/test_smoke.py",
+        "tests/unit/test_openapi_scope_docs.py",
+    ]
 
 
 def test_cli_writes_github_output_and_summary(tmp_path: Path) -> None:
