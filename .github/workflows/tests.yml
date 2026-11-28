@@ -57,9 +57,14 @@ jobs:
             case "$file" in
               README*.md | CODE_OF_CONDUCT*.md | CONTRIBUTING.md | EULA.md | FIRST_NOTICE*.md | LICENSE)
                 ;;
+              dashboard/src/i18n/locales/*/features/command.json | dashboard/src/i18n/locales/*/features/config-metadata.json)
+                echo "Triggering test suite due to: $file"
+                run_tests=true
+                break
+                ;;
               changelogs/* | dashboard/*)
                 ;;
-              docs/public/openapi.json | docs/zh/use/command.md | docs/en/use/command.md | docs/*.py)
+              docs/public/openapi.json | docs/zh/dev/openapi-scopes.md | docs/en/dev/openapi-scopes.md | docs/zh/use/command.md | docs/en/use/command.md | docs/*.py)
                 echo "Triggering test suite due to: $file"
                 run_tests=true
                 break
