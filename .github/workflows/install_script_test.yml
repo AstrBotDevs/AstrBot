@@ -19,10 +19,15 @@ on:
       - '.github/workflows/install_script_test.yml'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Windows PowerShell compatibility
     runs-on: windows-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
@@ -42,11 +47,19 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.0
+
       - name: Check Bash installer syntax
         shell: bash
         run: /bin/bash -n docs/public/install.sh
+
+      - name: Run Bash installer tests
+        shell: bash
+        run: uv run --no-project python -I tests/test_install_script.py -v
