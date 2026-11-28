@@ -11,10 +11,13 @@ const homepageRedirects = {
 
 function homepageRedirectPlugin() {
   const middleware = (req, res, next) => {
-    const target = homepageRedirects[req.url];
+    const url = req.url ?? "";
+    const pathname = url.split(/[?#]/)[0];
+    const target = homepageRedirects[pathname];
     if (target) {
       res.statusCode = 308;
-      res.setHeader("Location", target);
+      // keep the original query string and hash in the redirect target
+      res.setHeader("Location", target + url.slice(pathname.length));
       res.end();
     } else {
       next();
@@ -285,7 +288,7 @@ export default defineConfig({
                 base: "/dev/plugin-market",
                 collapsed: true,
                 items: [
-                  { text: "版本列表", link: "/what-is-astrbot" },
+                  { text: "版本列表", link: "/" },
                   { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
@@ -588,7 +591,7 @@ export default defineConfig({
                 base: "/en/dev/plugin-market",
                 collapsed: true,
                 items: [
-                  { text: "Versions", link: "/en/what-is-astrbot" },
+                  { text: "Versions", link: "/" },
                   { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
