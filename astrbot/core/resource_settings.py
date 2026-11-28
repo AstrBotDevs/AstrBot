@@ -45,7 +45,7 @@ PersonaSelection = list[str | dict] | None
 class ResourceRef:
     """One member's identity, independent of its display and model names."""
 
-    kind: Literal["plugin", "tool", "skill"]
+    kind: Literal["tool", "skill"]
     source: str
     source_id: str | None
     name: str
@@ -53,8 +53,6 @@ class ResourceRef:
     @property
     def key(self) -> str:
         member = quote(self.name, safe="")
-        if self.kind == "plugin":
-            return f"plugin/{member}"
         if self.source == "plugin":
             return (
                 f"plugin/{quote(self.source_id or '', safe='')}/{self.kind}s/{member}"
@@ -192,7 +190,7 @@ async def migrate_legacy_settings(filename: Path) -> None:
     Args:
         filename: Path of the old skill settings file.
     """
-    for key in ("inactivated_plugins", "inactivated_llm_tools", "tool_permissions"):
+    for key in ("inactivated_llm_tools", "tool_permissions"):
         original = await sp.global_get(key, None)
         if original is None:
             continue

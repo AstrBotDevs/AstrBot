@@ -35,12 +35,16 @@ async def test_migration_copies_rules_before_retiring_the_old_storage(
         skills.write_text(old_switches)
 
         await resource_settings.migrate_legacy_settings(skills)
-        for key in ("inactivated_plugins", "inactivated_llm_tools", "tool_permissions"):
+        for key in ("inactivated_llm_tools", "tool_permissions"):
             assert await preferences.global_get(key) is None
+        assert await preferences.global_get("inactivated_plugins") == [
+            "data.plugins.notes.main"
+        ]
         assert not skills.exists()
         assert not skills.with_suffix(".json.migrated").exists()
 
         skills.write_text(old_switches)
+        await preferences.global_put("inactivated_plugins", ["data.plugins.demo.main"])
         await resource_settings.migrate_legacy_settings(skills)
         assert not skills.exists()
 
@@ -48,9 +52,12 @@ async def test_migration_copies_rules_before_retiring_the_old_storage(
         skills.write_text(replacement)
         await resource_settings.migrate_legacy_settings(skills)
         assert skills.read_text() == replacement
-        assert await resource_settings.legacy_setting("inactivated_plugins", []) == [
-            "data.plugins.notes.main"
+        assert await preferences.global_get("inactivated_plugins") == [
+            "data.plugins.demo.main"
         ]
+        assert await preferences.get_async(
+            resource_settings.SETTINGS_SCOPE, "legacy", "inactivated_plugins"
+        ) is None
         assert await resource_settings.legacy_setting("inactivated_llm_tools", []) == [
             "search"
         ]

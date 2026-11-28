@@ -17,7 +17,7 @@ import yaml
 
 from astrbot.core import resource_settings
 from astrbot.core.db.sqlite import SQLiteDatabase
-from astrbot.core.resource_settings import SETTINGS_SCOPE, ResourceRef
+from astrbot.core.resource_settings import SETTINGS_SCOPE
 from astrbot.core.star import star_manager as star_manager_module
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.core.star.star_manager import PluginDependencyInstallError, PluginManager
@@ -1208,7 +1208,6 @@ async def test_turn_plugin_toggles_llm_tools_from_plugin_child_module(
     llm_tools = cast(Any, star_manager_module.llm_tools)
     original_func_list = llm_tools.func_list
     llm_tools.func_list = [plugin_tool, other_tool]
-    plugin_key = ResourceRef("plugin", "plugin", None, plugin.plugin_id).key
 
     async def mock_terminate(star_metadata):
         assert star_metadata is plugin
@@ -1236,9 +1235,9 @@ async def test_turn_plugin_toggles_llm_tools_from_plugin_child_module(
 
         assert plugin_tool.active is False
         assert other_tool.active is True
-        assert await resource_preferences.get_async(
-            SETTINGS_SCOPE, "global", plugin_key
-        ) == {"enabled": False}
+        assert await resource_preferences.global_get("inactivated_plugins") == [
+            plugin.module_path
+        ]
         assert await resource_preferences.global_get("inactivated_llm_tools") is None
         assert plugin.activated is False
 
@@ -1246,10 +1245,7 @@ async def test_turn_plugin_toggles_llm_tools_from_plugin_child_module(
 
         assert plugin_tool.active is True
         assert other_tool.active is True
-        assert await resource_preferences.get_async(
-            SETTINGS_SCOPE, "global", plugin_key
-        ) == {"enabled": True}
-        assert await resource_preferences.global_get("inactivated_plugins") is None
+        assert await resource_preferences.global_get("inactivated_plugins") == []
         assert await resource_preferences.global_get("inactivated_llm_tools") is None
     finally:
         llm_tools.func_list = original_func_list
@@ -1327,7 +1323,7 @@ async def test_turn_plugin_preserves_user_disabled_llm_tools(
         await plugin_manager_pm.turn_on_plugin(plugin.root_dir_name)
 
         assert plugin_tool.active is False
-        assert await resource_preferences.global_get("inactivated_plugins") is None
+        assert await resource_preferences.global_get("inactivated_plugins") == []
         assert await resource_preferences.get_async(
             SETTINGS_SCOPE, "legacy", "inactivated_llm_tools"
         ) == [plugin_tool.name]
@@ -2564,16 +2560,22 @@ async def test_uninstall_failed_plugin_without_plugin_id_in_record(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("inactivated_plugins", "expected_activated"),
+    ("stored_disabled", "migrated_disabled", "previous_enabled", "expected_activated"),
     [
-        ([], True),
-        (["data.plugins.demo_plugin.main"], False),
+        (False, True, False, True),
+        (True, False, True, False),
+        (None, True, None, False),
+        (None, None, False, False),
+        (None, True, True, True),
     ],
 )
 async def test_load_syncs_existing_metadata_activation_from_preferences(
     plugin_manager_pm: PluginManager,
     monkeypatch,
-    inactivated_plugins: list[str],
+    resource_preferences,
+    stored_disabled: bool | None,
+    migrated_disabled: bool | None,
+    previous_enabled: bool | None,
     expected_activated: bool,
 ):
     """Existing plugin metadata activation follows persisted preferences."""
@@ -2591,14 +2593,24 @@ async def test_load_syncs_existing_metadata_activation_from_preferences(
     )
     star_manager_module.star_map[module_path] = metadata
     star_manager_module.star_registry.append(metadata)
-    preferences = {
-        "inactivated_plugins": inactivated_plugins,
-        "inactivated_llm_tools": [],
-        "alter_cmd": {},
-    }
-
-    async def mock_global_get(key, default=None):
-        return preferences.get(key, default)
+    if stored_disabled is not None:
+        await resource_preferences.global_put(
+            "inactivated_plugins", [module_path] if stored_disabled else []
+        )
+    if migrated_disabled is not None:
+        await resource_preferences.put_async(
+            SETTINGS_SCOPE,
+            "legacy",
+            "inactivated_plugins",
+            [module_path] if migrated_disabled else [],
+        )
+    if previous_enabled is not None:
+        await resource_preferences.put_async(
+            SETTINGS_SCOPE,
+            "global",
+            "plugin/astrbot%20team%2Fdemo_plugin",
+            {"enabled": previous_enabled},
+        )
 
     async def mock_import_plugin_with_dependency_recovery(
         path,
@@ -2615,7 +2627,6 @@ async def test_load_syncs_existing_metadata_activation_from_preferences(
     async def mock_sync_command_configs():
         return None
 
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
     monkeypatch.setattr(
         plugin_manager_pm,
         "_get_plugin_modules",
@@ -2634,13 +2645,14 @@ async def test_load_syncs_existing_metadata_activation_from_preferences(
     )
 
     try:
-        success, error = await plugin_manager_pm.load(
-            specified_module_path=module_path,
-        )
+        success, error = await plugin_manager_pm.load()
 
         assert success is True
         assert error is None
         assert metadata.activated is expected_activated
+        assert await resource_preferences.global_get("inactivated_plugins") == (
+            [] if expected_activated else [module_path]
+        )
     finally:
         _clear_star_runtime_state()
 
@@ -2804,9 +2816,7 @@ async def test_turn_on_plugin_after_deactivated_reload_reactivates_tools(
     llm_tools = cast(Any, star_manager_module.llm_tools)
     original_func_list = llm_tools.func_list
     llm_tools.func_list = [plugin_tool]
-    await resource_preferences.put_async(
-        SETTINGS_SCOPE, "legacy", "inactivated_plugins", [module_path]
-    )
+    await resource_preferences.global_put("inactivated_plugins", [module_path])
     monkeypatch.setattr(
         plugin_manager_pm,
         "_get_plugin_modules",
@@ -2823,13 +2833,7 @@ async def test_turn_on_plugin_after_deactivated_reload_reactivates_tools(
     try:
         await plugin_manager_pm.turn_on_plugin(plugin_name)
         assert plugin_tool.active is True
-        assert await resource_preferences.get_async(
-            SETTINGS_SCOPE, "legacy", "inactivated_plugins"
-        ) == [module_path]
-        plugin_key = ResourceRef("plugin", "plugin", None, plugin.plugin_id).key
-        assert await resource_preferences.get_async(
-            SETTINGS_SCOPE, "global", plugin_key
-        ) == {"enabled": True}
+        assert await resource_preferences.global_get("inactivated_plugins") == []
         assert plugin.activated is True
     finally:
         llm_tools.func_list = original_func_list
@@ -2899,9 +2903,7 @@ async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
     llm_tools = cast(Any, star_manager_module.llm_tools)
     original_func_list = llm_tools.func_list
     llm_tools.func_list = [plugin_tool]
-    await resource_preferences.put_async(
-        SETTINGS_SCOPE, "legacy", "inactivated_plugins", [module_path]
-    )
+    await resource_preferences.global_put("inactivated_plugins", [module_path])
 
     async def mock_import_plugin_with_dependency_recovery(
         path,
