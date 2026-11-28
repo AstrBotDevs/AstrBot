@@ -598,6 +598,15 @@ async def migra(
     from astrbot.core.db.migration.migra_webchat_session import (
         migrate_webchat_session,
     )
+    from astrbot.core.resource_settings import migrate_legacy_settings
+    from astrbot.core.skills.skill_manager import SKILLS_CONFIG_FILENAME
+
+    try:
+        await migrate_legacy_settings(
+            Path(get_astrbot_data_path()) / SKILLS_CONFIG_FILENAME
+        )
+    except Exception:
+        logger.exception("Could not migrate legacy resource settings")
 
     await migrate_agent_configs(db, list(acm.confs.values()))
 
