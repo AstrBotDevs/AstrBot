@@ -162,9 +162,7 @@
                                 class="system-config-group config-form"
                                 @focusout.capture="scheduleSystemConfigAutoSave"
                             >
-                                <div class="system-config-group__heading">
-                                    <div class="system-config-group__title">{{ group.title }}</div>
-                                </div>
+                                <div class="system-config-group__title">{{ group.title }}</div>
                                 <AstrBotConfigV4
                                     :metadata="group.metadata"
                                     :iterable="systemConfigData"
@@ -211,9 +209,7 @@
                                 class="system-config-group config-form"
                                 @focusout.capture="scheduleSystemConfigAutoSave"
                             >
-                                <div class="system-config-group__heading">
-                                    <div class="system-config-group__title">{{ group.title }}</div>
-                                </div>
+                                <div class="system-config-group__title">{{ group.title }}</div>
                                 <AstrBotConfigV4
                                     :metadata="group.metadata"
                                     :iterable="systemConfigData"
