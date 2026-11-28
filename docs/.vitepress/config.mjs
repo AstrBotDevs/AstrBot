@@ -1,11 +1,44 @@
 import { defineConfig } from "vitepress";
 import { head } from "./config/head";
 
+// 首页已移除：dev/preview 服务器里把 / 直接 308 到 /what-is-astrbot
+// （生产环境的 301 在 vercel.json 与 public/_redirects 中）
+const homepageRedirects = {
+  "/": "/what-is-astrbot",
+  "/en": "/en/what-is-astrbot",
+  "/en/": "/en/what-is-astrbot",
+};
+
+function homepageRedirectPlugin() {
+  const middleware = (req, res, next) => {
+    const target = homepageRedirects[req.url];
+    if (target) {
+      res.statusCode = 308;
+      res.setHeader("Location", target);
+      res.end();
+    } else {
+      next();
+    }
+  };
+  return {
+    name: "homepage-redirect",
+    configureServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+  };
+}
+
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
   title: "AstrBot",
   description: "AstrBot",
   head: head,
+  vite: {
+    plugins: [homepageRedirectPlugin()],
+  },
 
   rewrites: {
     'zh/:rest*': ':rest*'
@@ -252,7 +285,7 @@ export default defineConfig({
                 base: "/dev/plugin-market",
                 collapsed: true,
                 items: [
-                  { text: "版本列表", link: "/" },
+                  { text: "版本列表", link: "/what-is-astrbot" },
                   { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
@@ -310,6 +343,7 @@ export default defineConfig({
           text: '发现文档有问题？在 GitHub 上编辑此页',
         },
         logo: '/favicon.svg',
+        logoLink: '/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],
@@ -554,7 +588,7 @@ export default defineConfig({
                 base: "/en/dev/plugin-market",
                 collapsed: true,
                 items: [
-                  { text: "Versions", link: "/" },
+                  { text: "Versions", link: "/en/what-is-astrbot" },
                   { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
@@ -609,6 +643,7 @@ export default defineConfig({
           text: 'Edit this page on GitHub',
         },
         logo: '/favicon.svg',
+        logoLink: '/en/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],
