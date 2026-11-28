@@ -46,6 +46,7 @@ import {
   type PluginVersionSupportRequest,
   type PluginValidateRepoRequest,
   type PluginConfigFileDeleteRequest,
+  type PluginSourceRequest,
   type ProviderConfigRequest,
   type PypiIndexTestRequest,
   type RuntimeInfo,
@@ -162,7 +163,7 @@ export interface ProviderListParams {
 }
 
 export interface ToolListParams {
-  origin?: 'builtin' | 'plugin' | 'mcp';
+  origin?: 'plugin' | 'mcp';
   enabled?: boolean;
 }
 
@@ -808,6 +809,11 @@ export const backupApi = {
 };
 
 export const chatApi = {
+  transcribeAudio(file: File, providerId: string, signal?: AbortSignal) {
+    return typed<{ text: string; provider_id: string }>(
+      openApiV1.transcribeChatAudio({ body: { file, provider_id: providerId }, signal }),
+    );
+  },
   send(payload: ChatRequest) {
     return typed<any>(openApiV1.sendChatMessage({ body: payload }));
   },
@@ -984,9 +990,9 @@ export const chatApi = {
 };
 
 export const fileApi = {
-  upload(formData: FormData) {
+  upload(formData: FormData, signal?: AbortSignal) {
     return typed<any>(
-      openApiV1.uploadFile({ body: generatedFormData(formData) }),
+      openApiV1.uploadFile({ body: generatedFormData(formData), signal }),
     );
   },
   initUpload(payload: ChatUploadInitRequest) {
@@ -1392,6 +1398,9 @@ export const pluginApi = {
   },
   sources() {
     return typed<any>(openApiV1.listPluginSources());
+  },
+  createSource(body: PluginSourceRequest) {
+    return typed<OpenConfig>(openApiV1.createPluginSource({ body }));
   },
   replaceSources(sources: OpenConfig[]) {
     return typed<OpenConfig>(
