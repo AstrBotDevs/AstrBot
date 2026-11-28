@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -31,10 +32,11 @@ from astrbot.core.utils.astrbot_path import (
 SKILLS_CONFIG_FILENAME = "skills.json"
 SANDBOX_SKILLS_CACHE_FILENAME = "sandbox_skills_cache.json"
 SANDBOX_SKILLS_ROOT = "skills"
+SANDBOX_PLUGIN_SKILLS_DIR = ".astrbot-plugin-skills"
 SANDBOX_WORKSPACE_ROOT = "/workspace"
 WORKSPACE_SKILLS_ROOT = "skills"
 WORKSPACE_SKILL_FRONTMATTER_MAX_CHARS = 64 * 1024
-_SANDBOX_SKILLS_CACHE_VERSION = 1
+_SANDBOX_SKILLS_CACHE_VERSION = 2
 
 _SKILL_NAME_RE = re.compile(r"^[\w.-]+$")
 
@@ -62,25 +64,42 @@ def _is_valid_skill_name(name: object) -> bool:
     )
 
 
-def _default_sandbox_skill_path(name: str) -> str:
-    return f"{SANDBOX_WORKSPACE_ROOT}/{SANDBOX_SKILLS_ROOT}/{name}/SKILL.md"
+def sandbox_skill_directory(name: str, plugin_id: str | None = None) -> PurePosixPath:
+    """Return the skill directory relative to the sandbox skills root.
+
+    Args:
+        name: The skill name.
+        plugin_id: The owning plugin ID for a plugin skill.
+
+    Returns:
+        The directory used by sandbox sync and the skill inventory.
+    """
+    if plugin_id is not None:
+        plugin_dir = hashlib.sha256(plugin_id.encode()).hexdigest()
+        return PurePosixPath(SANDBOX_PLUGIN_SKILLS_DIR, plugin_dir, name)
+    return PurePosixPath(name)
 
 
-def _normalize_cached_sandbox_skill_path(name: str, path: str) -> str:
-    normalized = str(path or "").strip().replace("\\", "/")
-    if not normalized:
-        return _default_sandbox_skill_path(name)
+def _default_sandbox_skill_path(directory: str | PurePosixPath) -> str:
+    return str(
+        PurePosixPath(SANDBOX_WORKSPACE_ROOT, SANDBOX_SKILLS_ROOT)
+        / directory
+        / "SKILL.md"
+    )
 
-    pure_path = PurePosixPath(normalized)
-    if ".." in pure_path.parts:
-        return _default_sandbox_skill_path(name)
 
-    if pure_path.name != "SKILL.md":
-        return _default_sandbox_skill_path(name)
-
-    if pure_path.parent.name != name:
-        return _default_sandbox_skill_path(name)
-
+def _normalize_cached_sandbox_skill_path(
+    name: str, path: str, plugin_dir: str = ""
+) -> str:
+    directory = (
+        PurePosixPath(SANDBOX_PLUGIN_SKILLS_DIR, plugin_dir, name)
+        if plugin_dir
+        else PurePosixPath(name)
+    )
+    pure_path = PurePosixPath(path.strip().replace("\\", "/"))
+    expected = (directory / "SKILL.md").parts
+    if ".." in pure_path.parts or pure_path.parts[-len(expected) :] != expected:
+        return _default_sandbox_skill_path(directory)
     return str(pure_path)
 
 
@@ -531,7 +550,7 @@ class SkillManager:
             if not isinstance(skills, list):
                 skills = []
             return {
-                "version": int(data.get("version", _SANDBOX_SKILLS_CACHE_VERSION)),
+                "version": int(data.get("version", 1)),
                 "skills": skills,
                 "updated_at": data.get("updated_at"),
             }
@@ -539,32 +558,38 @@ class SkillManager:
             return {"version": _SANDBOX_SKILLS_CACHE_VERSION, "skills": []}
 
     def _save_sandbox_skills_cache(self, cache: dict) -> None:
-        cache["version"] = _SANDBOX_SKILLS_CACHE_VERSION
+        cache.setdefault("version", _SANDBOX_SKILLS_CACHE_VERSION)
         cache["updated_at"] = datetime.now(timezone.utc).isoformat()
         with open(self.sandbox_skills_cache_path, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False, indent=2)
 
     def set_sandbox_skills_cache(self, skills: list[dict]) -> None:
         """Persist sandbox skill metadata discovered from runtime side."""
-        deduped: dict[str, dict[str, str]] = {}
+        deduped: dict[tuple[str, str], dict[str, str]] = {}
         for item in skills:
             if not isinstance(item, dict):
                 continue
             name = str(item.get("name", "")).strip()
-            if not name or not _SKILL_NAME_RE.match(name):
+            if not _is_valid_skill_name(name) or not _SKILL_NAME_RE.fullmatch(name):
+                continue
+            plugin_dir = item.get("plugin_dir", "")
+            if not isinstance(plugin_dir, str) or (
+                plugin_dir and not re.fullmatch(r"[0-9a-f]{64}", plugin_dir)
+            ):
                 continue
             description = str(item.get("description", "") or "")
             path = _normalize_cached_sandbox_skill_path(
-                name, str(item.get("path", "") or "")
+                name, str(item.get("path", "") or ""), plugin_dir
             )
-            deduped[name] = {
+            deduped[(name, plugin_dir)] = {
                 "name": name,
                 "description": description,
                 "path": path,
+                **({"plugin_dir": plugin_dir} if plugin_dir else {}),
             }
         cache = {
             "version": _SANDBOX_SKILLS_CACHE_VERSION,
-            "skills": [deduped[name] for name in sorted(deduped)],
+            "skills": [deduped[key] for key in sorted(deduped)],
         }
         self._save_sandbox_skills_cache(cache)
 
@@ -606,21 +631,31 @@ class SkillManager:
         }
         skills_by_name: dict[str, SkillInfo] = {}
 
-        sandbox_cached_paths: dict[str, str] = {}
+        sandbox_cached_paths: dict[tuple[str, str], str] = {}
         sandbox_cached_descriptions: dict[str, str] = {}
         cache_for_paths = self._load_sandbox_skills_cache()
         for item in cache_for_paths.get("skills", []):
             if not isinstance(item, dict):
                 continue
             name = str(item.get("name", "") or "").strip()
-            path = _normalize_cached_sandbox_skill_path(
-                name, str(item.get("path", "") or "")
-            )
-            if not name or not _SKILL_NAME_RE.match(name):
+            if not _is_valid_skill_name(name) or not _SKILL_NAME_RE.fullmatch(name):
                 continue
-            sandbox_cached_descriptions[name] = str(item.get("description", "") or "")
-            sandbox_cached_paths[name] = path
+            plugin_dir = item.get("plugin_dir", "")
+            if not isinstance(plugin_dir, str) or (
+                plugin_dir and not re.fullmatch(r"[0-9a-f]{64}", plugin_dir)
+            ):
+                continue
+            sandbox_cached_paths[(plugin_dir, name)] = (
+                _normalize_cached_sandbox_skill_path(
+                    name, str(item.get("path", "") or ""), plugin_dir
+                )
+            )
+            if not plugin_dir:
+                sandbox_cached_descriptions[name] = str(
+                    item.get("description", "") or ""
+                )
 
+        claimed_sandbox_names: set[str] = set()
         try:
             local_skill_dirs = sorted(Path(self.skills_root).iterdir())
         except OSError as exc:
@@ -642,6 +677,7 @@ class SkillManager:
             except OSError as exc:
                 logger.warning(f"Skip unreadable skill directory {entry}: {exc}")
                 continue
+            claimed_sandbox_names.add(skill_name)
             ref = ResourceRef("skill", "local", None, skill_name)
             active = scoped.get(ref.key, {}).get(
                 "enabled", skill_configs.get(skill_name, {}).get("active", True)
@@ -661,7 +697,7 @@ class SkillManager:
             source_label = "synced" if sandbox_exists else "local"
             if runtime == "sandbox" and show_sandbox_path:
                 path_str = sandbox_cached_paths.get(
-                    skill_name
+                    ("", skill_name)
                 ) or _default_sandbox_skill_path(skill_name)
             else:
                 path_str = str(skill_md)
@@ -699,6 +735,9 @@ class SkillManager:
                 continue
             if skill_md is None:
                 continue
+            if cache_for_paths["version"] == 1:
+                # A flat cache can still contain copies uploaded by old sync code.
+                claimed_sandbox_names.add(skill_name)
             active = scoped.get(ref.key, {}).get(
                 "enabled", skill_configs.get(skill_name, {}).get("active", True)
             )
@@ -710,13 +749,13 @@ class SkillManager:
                 description = _parse_frontmatter_description(content)
             except Exception:
                 description = ""
-            sandbox_exists = (
-                runtime == "sandbox" and skill_name in sandbox_cached_descriptions
+            sandbox_dir = sandbox_skill_directory(skill_name, ref.source_id)
+            cached_path = sandbox_cached_paths.get(
+                (sandbox_dir.parent.name, skill_name)
             )
+            sandbox_exists = runtime == "sandbox" and cached_path is not None
             if runtime == "sandbox" and show_sandbox_path:
-                path_str = sandbox_cached_paths.get(
-                    skill_name
-                ) or _default_sandbox_skill_path(skill_name)
+                path_str = cached_path or _default_sandbox_skill_path(sandbox_dir)
             else:
                 path_str = str(skill_md)
             skills_by_name[ref.key if include_same_names else skill_name] = SkillInfo(
@@ -735,22 +774,9 @@ class SkillManager:
             )
 
         if runtime == "sandbox":
-            cache = self._load_sandbox_skills_cache()
-            for item in cache.get("skills", []):
-                if not isinstance(item, dict):
-                    continue
-                skill_name = str(item.get("name", "")).strip()
-                if (
-                    not skill_name
-                    or (
-                        skill_name in skills_by_name
-                        if not include_same_names
-                        else any(
-                            skill.name == skill_name and skill.sandbox_exists
-                            for skill in skills_by_name.values()
-                        )
-                    )
-                    or not _SKILL_NAME_RE.match(skill_name)
+            for skill_name, description in sandbox_cached_descriptions.items():
+                if skill_name in claimed_sandbox_names or (
+                    not include_same_names and skill_name in skills_by_name
                 ):
                     continue
                 ref = ResourceRef("skill", "sandbox", None, skill_name)
@@ -759,13 +785,10 @@ class SkillManager:
                 )
                 if active_only and not active:
                     continue
-                description = sandbox_cached_descriptions.get(skill_name, "")
                 # For sandbox_only skills, show_sandbox_path is implicitly True
                 # since there is no local path to show. Always prefer the
                 # actual path from sandbox cache.
-                path_str = sandbox_cached_paths.get(
-                    skill_name
-                ) or _default_sandbox_skill_path(skill_name)
+                path_str = sandbox_cached_paths[("", skill_name)]
                 skills_by_name[ref.key if include_same_names else skill_name] = (
                     SkillInfo(
                         name=skill_name,
@@ -804,7 +827,7 @@ class SkillManager:
         for item in skills:
             if not isinstance(item, dict):
                 continue
-            if str(item.get("name", "")).strip() == name:
+            if not item.get("plugin_dir") and str(item.get("name", "")).strip() == name:
                 return True
         return False
 
@@ -841,7 +864,9 @@ class SkillManager:
             item
             for item in skills
             if not (
-                isinstance(item, dict) and str(item.get("name", "")).strip() == name
+                isinstance(item, dict)
+                and not item.get("plugin_dir")
+                and str(item.get("name", "")).strip() == name
             )
         ]
 
