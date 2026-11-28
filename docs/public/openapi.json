@@ -5098,6 +5098,9 @@
                   },
                   "active": {
                     "type": "boolean"
+                  },
+                  "resource_key": {
+                    "type": "string"
                   }
                 },
                 "additionalProperties": true
@@ -8323,6 +8326,9 @@
           },
           "description": {
             "type": "string"
+          },
+          "resource_key": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -8351,6 +8357,46 @@
         },
         "additionalProperties": true
       },
+      "SourceSelectionGroup": {
+        "type": "object",
+        "required": [
+          "kind",
+          "source",
+          "items"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "tool",
+              "skill"
+            ]
+          },
+          "source": {
+            "enum": [
+              "plugin",
+              "mcp",
+              "local",
+              "sandbox",
+              "astrbot"
+            ]
+          },
+          "source_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "PersonaRequest": {
         "type": "object",
         "required": [
@@ -8374,15 +8420,35 @@
             "type": "string"
           },
           "tools": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/SourceSelectionGroup"
+                }
+              ]
             }
           },
           "skills": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/SourceSelectionGroup"
+                }
+              ]
             }
           },
           "custom_error_message": {

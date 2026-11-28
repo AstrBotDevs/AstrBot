@@ -23,6 +23,7 @@ from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
+from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.star import StarMetadata, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.auth_password import (
@@ -62,20 +63,30 @@ PLUGIN_PAGE_DEMO_PAGE_NAME = "bridge-demo"
 
 def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
     skills = [
-        SimpleNamespace(
+        SkillInfo(
             name="local-skill",
+            description="",
+            path="SKILL.md",
+            active=True,
             source_type="local_only",
-            plugin_name="",
         ),
-        SimpleNamespace(
+        SkillInfo(
             name="active-plugin-skill",
+            description="",
+            path="SKILL.md",
+            active=True,
             source_type="plugin",
             plugin_name="astrbot_plugin_active",
+            plugin_id="unknown/active",
         ),
-        SimpleNamespace(
+        SkillInfo(
             name="inactive-plugin-skill",
+            description="",
+            path="SKILL.md",
+            active=True,
             source_type="plugin",
             plugin_name="astrbot_plugin_inactive",
+            plugin_id="unknown/inactive",
         ),
     ]
     skill_manager = SimpleNamespace(
@@ -111,7 +122,10 @@ def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
 
     assert result["runtime"] == "none"
     skill_manager.list_skills.assert_called_once_with(
-        active_only=False, runtime="none", show_sandbox_path=False
+        active_only=False,
+        runtime="none",
+        show_sandbox_path=False,
+        include_same_names=True,
     )
     assert [skill["name"] for skill in result["skills"]] == [
         "local-skill",
@@ -122,6 +136,7 @@ def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
     assert result["skills"][1]["plugin_active"] is True
     assert result["skills"][2]["plugin_display_name"] == "Inactive Plugin"
     assert result["skills"][2]["plugin_active"] is False
+    assert result["skills"][2]["resource"]["source_id"] == "unknown/inactive"
 
 
 def _removed_md5_hint_alias_key() -> str:

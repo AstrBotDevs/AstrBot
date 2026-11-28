@@ -913,8 +913,9 @@ async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
     server = "知识库"
     namespace = ftm.MCPTool.server_namespace(server)
     monkeypatch.setattr(
-        ftm.sp, "global_get", AsyncMock(return_value=[f"mcp__{namespace}__search"])
+        ftm, "legacy_setting", AsyncMock(return_value=[f"mcp__{namespace}__search"])
     )
+    monkeypatch.setattr(ftm, "global_settings", AsyncMock(return_value={}))
     config = {"command": "python"}
     await manager.enable_mcp_server(server, config, timeout=5)
     try:
