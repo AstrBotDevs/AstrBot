@@ -5,7 +5,10 @@ import os
 import sys
 from pathlib import Path
 
-import runtime_bootstrap
+if sys.version_info < (3, 12):
+    raise SystemExit("Please run this project with Python 3.12 or later.")
+
+import runtime_bootstrap  # noqa: E402
 
 runtime_bootstrap.initialize_runtime_bootstrap()
 
@@ -60,10 +63,6 @@ logo_tmpl = r"""
 
 
 def check_env() -> None:
-    if sys.version_info < (3, 12):
-        logger.error("Please run this project with Python 3.12 or later.")
-        raise SystemExit(1)
-
     astrbot_root = get_astrbot_root()
     if astrbot_root not in sys.path:
         sys.path.insert(0, astrbot_root)
