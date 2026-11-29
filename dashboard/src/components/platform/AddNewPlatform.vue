@@ -892,6 +892,11 @@ export default {
         {}
       );
     },
+    platformLogoTokens() {
+      return (
+        this.metadata["platform_group"]?.metadata?.platform?.logo_tokens || {}
+      );
+    },
     canSave() {
       // 基本条件：必须选择平台类型
       if (!this.selectedPlatformType) {
@@ -1135,10 +1140,9 @@ export default {
   },
   methods: {
     getPlatformIcon(platformType) {
-      // Check for plugin-provided logo_token first
-      const template = this.platformTemplates?.[platformType];
-      if (template && template.logo_token) {
-        return fileApi.tokenUrl(template.logo_token);
+      const logoToken = this.platformLogoTokens?.[platformType];
+      if (logoToken) {
+        return fileApi.tokenUrl(logoToken);
       }
       return getPlatformIcon(platformType);
     },

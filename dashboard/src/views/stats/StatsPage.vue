@@ -256,7 +256,7 @@ import { useTheme } from 'vuetify'
 import { statsApi } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { copyToClipboard } from '@/utils/clipboard'
-import { getPlatformIcon } from '@/utils/platformUtils'
+import { ensurePlatformLogosLoaded, getPlatformIcon } from '@/utils/platformUtils'
 
 type TokenRange = 1 | 3 | 7
 type ChartSeries = Array<{
@@ -714,6 +714,7 @@ watch(selectedRange, async () => {
 })
 
 onMounted(async () => {
+  void ensurePlatformLogosLoaded()
   await refreshStats()
   // The initial request may settle after this component has unmounted.
   if (isUnmounted) return

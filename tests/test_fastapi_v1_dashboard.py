@@ -3820,9 +3820,14 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
     PILImage.new("RGB", (1, 1), "red").save(logo_file)
     platform = SimpleNamespace(
         name="logo-test",
+        id="logo-test",
+        description="Logo test adapter",
+        adapter_display_name="Logo Test",
         logo_path=logo_file.name,
         default_config_tmpl={"type": "logo-test"},
         config_metadata=None,
+        support_streaming_message=False,
+        support_proactive_message=False,
     )
     monkeypatch.setattr(file_token_service, "staged_files", {})
     monkeypatch.setattr(config_service, "platform_registry", [platform])
@@ -3851,10 +3856,21 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
     platform_metadata = config_response.json()["data"]["metadata"]["platform_group"][
         "metadata"
     ]["platform"]
-    token = platform_metadata["config_template"][platform.name]["logo_token"]
+    assert "logo_token" not in platform_metadata["config_template"][platform.name]
+    token = platform_metadata["logo_tokens"][platform.name]
     if cached_token is not None:
         assert token != cached_token
     logo_url = f"/api/v1/files/tokens/{token}"
+
+    bot_types_response = await asgi_client.get(
+        "/api/v1/bot-types", headers=_jwt_headers()
+    )
+    assert bot_types_response.status_code == 200
+    bot_types = bot_types_response.json()["data"]["bot_types"]
+    assert len(bot_types) == 1
+    assert bot_types[0]["type"] == platform.name
+    assert bot_types[0]["logo_token"] == token
+    assert "logo_token" not in bot_types[0]["default_config"]
 
     first_response = await asgi_client.get(logo_url)
     second_response = await asgi_client.get(logo_url)
@@ -3866,9 +3882,7 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
     responses = await asyncio.gather(*(asgi_client.get(logo_url) for _ in range(3)))
     assert all(response.status_code == 200 for response in responses)
 
-    templates = {}
-    await display_service.register_platform_logo(platform, templates)
-    assert templates[platform.name]["logo_token"] == token
+    assert await display_service.resolve_platform_logo_token(platform) == token
 
 
 @pytest.mark.asyncio
