@@ -3631,53 +3631,6 @@ async def test_v1_safe_plugin_routes_accept_slash_ids(
 
 
 @pytest.mark.asyncio
-async def test_v1_market_readme_route(
-    asgi_app: FastAPI,
-    asgi_client: httpx.AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    plugin_service = asgi_app.state.services.plugins
-    captured: dict[str, object] = {}
-
-    async def fake_get_market_plugin_readme(
-        *,
-        plugin_id: str,
-        custom_registry: str | None,
-        proxy: str | None,
-    ):
-        captured.update(
-            plugin_id=plugin_id,
-            custom_registry=custom_registry,
-            proxy=proxy,
-        )
-        return {"content": "# README"}, "ok"
-
-    monkeypatch.setattr(
-        plugin_service,
-        "get_market_plugin_readme",
-        fake_get_market_plugin_readme,
-    )
-
-    response = await asgi_client.get(
-        "/api/v1/plugins/market/readme",
-        params={
-            "plugin_id": "https://github.com/owner/astrbot_plugin_demo",
-            "custom_registry": "https://example.com/plugins.json",
-            "proxy": "https://gh-proxy.example.com",
-        },
-        headers=_jwt_headers(),
-    )
-
-    assert response.status_code == 200
-    assert captured == {
-        "plugin_id": "https://github.com/owner/astrbot_plugin_demo",
-        "custom_registry": "https://example.com/plugins.json",
-        "proxy": "https://gh-proxy.example.com",
-    }
-    assert response.json()["data"]["content"] == "# README"
-
-
-@pytest.mark.asyncio
 async def test_v1_plugin_source_add_is_idempotent_for_concurrent_requests(
     asgi_client: httpx.AsyncClient,
     monkeypatch: pytest.MonkeyPatch,

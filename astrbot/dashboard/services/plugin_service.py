@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import aiohttp
 import certifi
@@ -25,8 +25,8 @@ from astrbot.core.astr_agent_runtime.computer.computer_client import (
 )
 from astrbot.core.config.default import PLUGIN_DEFAULT_REGISTRY_URL
 from astrbot.core.repository import (
-    GitHubRepository,
     GitUnavailableError,
+    RepositoryReference,
     normalize_repository_url,
     parse_repository_url,
 )
@@ -2074,19 +2074,28 @@ class PluginService:
 
         repo_url = str(market_plugin.get("repo") or "").strip()
         try:
-            repository = GitHubRepository.parse(
-                normalize_repository_url(repo_url),
-            )
+            repository = parse_repository_url(normalize_repository_url(repo_url))
         except ValueError as exc:
             raise PluginServiceError(
-                "该插件没有可用于读取 README 的 GitHub 仓库"
+                "该插件没有可用于读取 README 的仓库"
             ) from exc
+
+        revision = (
+            str(market_plugin.get("commit_sha") or "").strip()
+            or repository.branch
+            or "HEAD"
+        )
+        raw_base = self._repository_raw_base(repository, revision)
+        if not raw_base:
+            raise PluginServiceError(
+                f"暂不支持读取 {repository.provider} 仓库的 README"
+            )
 
         normalized_proxy = await self._normalize_github_proxy(proxy)
 
         async def fetch_first_available_readme() -> str | None:
             for filename in PLUGIN_MARKET_README_FILENAMES:
-                raw_url = repository.raw_file_url(filename)
+                raw_url = f"{raw_base}/{quote(filename)}"
                 request_url = (
                     f"{normalized_proxy}/{raw_url}" if normalized_proxy else raw_url
                 )
@@ -2106,6 +2115,37 @@ class PluginService:
             return {"content": content}, "成功获取README内容"
 
         raise PluginServiceError("该插件没有 README 文件")
+
+    @staticmethod
+    def _repository_raw_base(
+        repository: RepositoryReference,
+        revision: str,
+    ) -> str | None:
+        """Return the raw-file URL prefix for a supported repository host.
+
+        Args:
+            repository: Parsed repository identity.
+            revision: Commit SHA, branch, or ``HEAD`` reference.
+
+        Returns:
+            URL prefix without a filename, or None for unsupported hosts.
+        """
+        owner = quote(repository.owner, safe="/")
+        name = quote(repository.name, safe="")
+        ref = quote(revision, safe="/")
+        provider = repository.provider.lower()
+
+        if provider == "github":
+            return f"https://raw.githubusercontent.com/{owner}/{name}/{ref}"
+        if provider == "gitee.com":
+            return f"https://gitee.com/{owner}/{name}/raw/{ref}"
+        if provider == "gitlab.com":
+            return f"https://gitlab.com/{owner}/{name}/-/raw/{ref}"
+        if provider == "bitbucket.org":
+            return f"https://bitbucket.org/{owner}/{name}/raw/{ref}"
+        if provider == "codeberg.org":
+            return f"https://codeberg.org/{owner}/{name}/raw/commit/{ref}"
+        return None
 
     @staticmethod
     async def _normalize_github_proxy(proxy: str | None) -> str:
