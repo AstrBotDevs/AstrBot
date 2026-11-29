@@ -284,6 +284,37 @@ def test_sync_and_persona_resolve_same_named_skills_by_source(
     assert "Local skill" not in req.system_prompt
     assert "Bob skill" not in req.system_prompt
 
+    req = ProviderRequest(system_prompt="")
+    asyncio.run(
+        apply_skills(
+            req,
+            {"computer_use_runtime": "sandbox"},
+            None,
+            None,
+            allowed_skills=[
+                "demo-skill",
+                {
+                    "kind": "skill",
+                    "source": "plugin",
+                    "source_id": "alice/demo",
+                    "items": ["demo-skill"],
+                },
+                {
+                    "kind": "skill",
+                    "source": "plugin",
+                    "source_id": "bob/demo",
+                    "items": None,
+                },
+            ],
+        )
+    )
+    bob_skill = next(skill for skill in skills if skill.plugin_id == "bob/demo")
+    assert "**demo-skill (alice/demo)**: Alice skill" in req.system_prompt
+    assert "**demo-skill (bob/demo)**: Bob skill" in req.system_prompt
+    assert f"File: `{selected.path}`" in req.system_prompt
+    assert f"File: `{bob_skill.path}`" in req.system_prompt
+    assert "Local skill" not in req.system_prompt
+
     active_plugins[0].activated = False
     asyncio.run(computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter)))
     assert not Path(selected.path).exists()

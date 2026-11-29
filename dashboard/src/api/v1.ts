@@ -1629,24 +1629,24 @@ export const skillApi = {
       responseType: 'blob',
     });
   },
-  listFiles(skillName: string, path = '') {
+  listFiles(skillName: string, path = '', resourceKey?: string) {
     return typed<any>(
       openApiV1.listSkillFilesByName({
-        query: { skill_name: skillName, ...(path ? { path } : {}) },
+        query: { skill_name: skillName, path, resource_key: resourceKey },
       }),
     );
   },
-  getFile(skillName: string, path: string) {
+  getFile(skillName: string, path: string, resourceKey?: string) {
     return typed<any>(
       openApiV1.getSkillFileByName({
-        query: { skill_name: skillName, path },
+        query: { skill_name: skillName, path, resource_key: resourceKey },
       }),
     );
   },
-  updateFile(skillName: string, path: string, content: string) {
+  updateFile(skillName: string, path: string, content: string, resourceKey?: string) {
     return typed<OpenConfig>(
       openApiV1.updateSkillFileByName({
-        body: { skill_name: skillName, path, content },
+        body: { skill_name: skillName, path, content, resource_key: resourceKey },
       }),
     );
   },

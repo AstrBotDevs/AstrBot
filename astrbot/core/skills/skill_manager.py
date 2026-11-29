@@ -9,9 +9,11 @@ import shutil
 import tempfile
 import uuid
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 import yaml
 
@@ -270,14 +272,21 @@ def _build_skill_read_command_example(path: str) -> str:
 def build_skills_prompt(skills: list[SkillInfo]) -> str:
     """Build the skills section of the system prompt.
 
-    Generates a markdown-formatted skill inventory for the LLM.  Only
-    ``name`` and ``description`` are shown upfront; the LLM must read
-    the full ``SKILL.md`` before execution (progressive disclosure).
+    Args:
+        skills: Available skills, which may share a name across sources.
+
+    Returns:
+        The skill inventory with file paths and source labels for shared names.
     """
     skills_lines: list[str] = []
     example_path = ""
+    name_counts = Counter(skill.name for skill in skills)
     for skill in skills:
         display_name = _sanitize_skill_display_name(skill.name)
+        if name_counts[skill.name] > 1:
+            ref = skill.resource_ref
+            source = quote(ref.source_id or ref.source, safe="/")
+            display_name += f" ({source})"
 
         description = skill.description or "No description"
         if skill.source_type in {"sandbox_only", "workspace"}:

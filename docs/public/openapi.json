@@ -5197,6 +5197,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "resource_key",
+            "in": "query",
+            "description": "Skill resource key identifying the source when names overlap.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5228,6 +5236,14 @@
             "name": "path",
             "in": "query",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource_key",
+            "in": "query",
+            "description": "Skill resource key identifying the source when names overlap.",
             "schema": {
               "type": "string"
             }
@@ -5267,6 +5283,10 @@
                   },
                   "content": {
                     "type": "string"
+                  },
+                  "resource_key": {
+                    "type": "string",
+                    "description": "Skill resource key identifying the source when names overlap."
                   }
                 },
                 "additionalProperties": false

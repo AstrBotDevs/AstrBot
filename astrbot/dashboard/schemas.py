@@ -442,6 +442,7 @@ class SkillFileUpdateRequest(OpenModel):
     skill_name: str
     path: str
     content: str = ""
+    resource_key: str | None = None
 
 
 class SkillNeoRequest(OpenModel):

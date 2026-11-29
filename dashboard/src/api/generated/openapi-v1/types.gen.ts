@@ -2832,6 +2832,10 @@ export type DownloadSkillByNameError = unknown;
 export type ListSkillFilesByNameData = {
     query: {
         path?: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
         skill_name: string;
     };
 };
@@ -2843,6 +2847,10 @@ export type ListSkillFilesByNameError = unknown;
 export type GetSkillFileByNameData = {
     query: {
         path: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
         skill_name: string;
     };
 };
@@ -2856,6 +2864,10 @@ export type UpdateSkillFileByNameData = {
         skill_name: string;
         path: string;
         content: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
     };
 };
 

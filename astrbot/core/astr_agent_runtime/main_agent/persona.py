@@ -14,6 +14,7 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.resource_settings import (
     PersonaSelection,
+    ResourceRef,
     resolve_tools,
     selected_members,
 )
@@ -236,25 +237,32 @@ async def apply_skills(
         for skill in configurable_skills:
             by_name.setdefault(skill.name, skill)
         explicit_names = set()
+        explicit_skills: dict[ResourceRef, SkillInfo] = {}
         if allowed_skills is not None:
-            selected = {}
-            for ref in selected_members(allowed_skills, "skill", by_ref):
-                if isinstance(ref, str):
-                    if ref in by_name and ref not in explicit_names:
-                        selected.setdefault(ref, by_name[ref])
-                elif ref.name not in explicit_names:
-                    explicit_names.add(ref.name)
-                    if ref in by_ref:
-                        selected[ref.name] = by_ref[ref]
-                    else:
-                        selected.pop(ref.name, None)
-            by_name = selected
+            members = list(selected_members(allowed_skills, "skill", by_ref))
+            explicit_names = {
+                ref.name for ref in members if isinstance(ref, ResourceRef)
+            }
+            explicit_skills = {
+                ref: by_ref[ref]
+                for ref in members
+                if isinstance(ref, ResourceRef) and ref in by_ref
+            }
+            # A qualified selection takes precedence over legacy and workspace names.
+            by_name = {
+                name: by_name[name]
+                for name in members
+                if isinstance(name, str)
+                and name in by_name
+                and name not in explicit_names
+            }
         if workspace_skills and allowed_skills != []:
             for skill in workspace_skills:
                 if skill.name not in explicit_names:
                     by_name[skill.name] = skill
         skills = sorted(
-            [*by_name.values(), *sandbox_presets], key=lambda skill: skill.name
+            [*by_name.values(), *explicit_skills.values(), *sandbox_presets],
+            key=lambda skill: skill.name,
         )
         if skills:
             req.system_prompt += (

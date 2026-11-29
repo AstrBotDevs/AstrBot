@@ -105,32 +105,61 @@ class SkillsService:
                 "You are not permitted to do this operation in demo mode"
             )
 
-    def resolve_local_skill_dir(self, name: str) -> Path:
+    def resolve_local_skill_dir(
+        self, name: str, resource_key: str | None = None
+    ) -> tuple[Path, bool]:
+        """Find the editor directory and determine whether it is read-only.
+
+        Args:
+            name: The skill name supplied by the editor.
+            resource_key: The catalog identity, when selected by source.
+
+        Returns:
+            The resolved directory and its read-only status.
+
+        Raises:
+            ValueError: The name is missing or invalid for a legacy lookup.
+            PermissionError: The skill is sandbox-only or outside the local root.
+            FileNotFoundError: The selected skill does not exist.
+        """
         skill_name = str(name or "").strip()
         if not skill_name:
             raise ValueError("Missing skill name")
-        if skill_name in {".", ".."} or not _SKILL_NAME_RE.match(skill_name):
-            raise ValueError("Invalid skill name")
 
         skill_mgr = SkillManager()
-        if skill_mgr.is_sandbox_only_skill(skill_name):
-            raise PermissionError(
-                "Sandbox preset skill cannot be opened from local skill files."
+        if resource_key is not None:
+            skill = next(
+                (
+                    item
+                    for item in skill_mgr.list_skills(include_same_names=True)
+                    if item.name == skill_name and item.resource_ref.key == resource_key
+                ),
+                None,
             )
-
-        plugin_skill_dir = skill_mgr._get_plugin_skill_dir(skill_name)
-        if plugin_skill_dir is not None:
-            return plugin_skill_dir.resolve(strict=True)
+            if skill is None:
+                raise FileNotFoundError("Skill not found")
+            if skill.source_type == "plugin":
+                return Path(skill.path).parent.resolve(strict=True), True
+        else:
+            if skill_name in {".", ".."} or not _SKILL_NAME_RE.fullmatch(skill_name):
+                raise ValueError("Invalid skill name")
+            if skill_mgr.is_sandbox_only_skill(skill_name):
+                raise PermissionError(
+                    "Sandbox preset skill cannot be opened from local skill files."
+                )
+            plugin_skill_dir = skill_mgr._get_plugin_skill_dir(skill_name)
+            if plugin_skill_dir is not None:
+                return plugin_skill_dir.resolve(strict=True), True
 
         skills_root = Path(skill_mgr.skills_root).resolve(strict=True)
         skill_dir = (skills_root / skill_name).resolve(strict=True)
-        if not skill_dir.is_relative_to(skills_root):
+        if skill_dir == skills_root or not skill_dir.is_relative_to(skills_root):
             raise PermissionError("Invalid skill path")
         if not skill_dir.is_dir() or not (
             (skill_dir / "SKILL.md").exists() or (skill_dir / "skill.md").exists()
         ):
             raise FileNotFoundError("Local skill not found")
-        return skill_dir
+        return skill_dir, False
 
     @staticmethod
     def resolve_skill_relative_path(
@@ -508,10 +537,15 @@ class SkillsService:
     ) -> SkillArchive:
         return self.prepare_skill_archive(name or "")
 
-    def list_skill_files(self, name: str, relative_path: str | None = "") -> dict:
+    def list_skill_files(
+        self,
+        name: str,
+        relative_path: str | None = "",
+        *,
+        resource_key: str | None = None,
+    ) -> dict:
         skill_name = str(name or "").strip()
-        readonly = SkillManager().is_plugin_skill(skill_name)
-        skill_dir = self.resolve_local_skill_dir(skill_name)
+        skill_dir, readonly = self.resolve_local_skill_dir(skill_name, resource_key)
         target_dir = self.resolve_skill_relative_path(
             skill_dir,
             relative_path,
@@ -553,9 +587,15 @@ class SkillsService:
     ) -> dict:
         return self.list_skill_files(name or "", relative_path or "")
 
-    def get_skill_file(self, name: str, relative_path: str | None = "SKILL.md") -> dict:
+    def get_skill_file(
+        self,
+        name: str,
+        relative_path: str | None = "SKILL.md",
+        *,
+        resource_key: str | None = None,
+    ) -> dict:
         skill_name = str(name or "").strip()
-        skill_dir = self.resolve_local_skill_dir(skill_name)
+        skill_dir, readonly = self.resolve_local_skill_dir(skill_name, resource_key)
         target_file = self.resolve_skill_relative_path(
             skill_dir,
             relative_path,
@@ -578,7 +618,7 @@ class SkillsService:
             "path": self.skill_relative_path(skill_dir, target_file),
             "content": content,
             "size": size,
-            "editable": not SkillManager().is_plugin_skill(skill_name),
+            "editable": not readonly,
         }
 
     def get_skill_file_from_dashboard_query(
@@ -602,8 +642,10 @@ class SkillsService:
         if len(encoded) > _SKILL_FILE_MAX_BYTES:
             raise SkillsServiceError("File content is too large")
 
-        skill_dir = self.resolve_local_skill_dir(skill_name)
-        if SkillManager().is_plugin_skill(skill_name):
+        skill_dir, readonly = self.resolve_local_skill_dir(
+            skill_name, payload.get("resource_key")
+        )
+        if readonly:
             raise SkillsServiceError("Plugin-provided skill is read-only.")
         target_file = self.resolve_skill_relative_path(
             skill_dir,
