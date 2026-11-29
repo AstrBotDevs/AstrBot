@@ -379,9 +379,11 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
     dropped = AstrMessageEvent("", message, platform, "room")
     healthy = AstrMessageEvent("", message, platform, "other-room")
     routes = {
-        dropped.unified_msg_origin: {"id": "isolate" if reroute else "missing"},
-        "qq:GroupMessage:alice_room": {"id": "missing"},
-        healthy.unified_msg_origin: {"id": "healthy"},
+        dropped.unified_msg_origin: {"id": "isolate", "name": "Isolation profile"}
+        if reroute
+        else {"id": "missing", "name": "Missing profile"},
+        "qq:GroupMessage:alice_room": {"id": "missing", "name": "Missing profile"},
+        healthy.unified_msg_origin: {"id": "healthy", "name": "Healthy profile"},
     }
     processed = asyncio.Event()
     executed = []
@@ -419,6 +421,9 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
         frame for frame in live if frame["trace"]["trace_id"] == dropped.trace.trace_id
     ]
     assert frames[0]["trace"]["state"] == "running"
+    assert "astrbot.config_name" not in frames[0]["trace"]["attributes"]
+    assert frames[1]["trace"]["state"] == "running"
+    assert frames[1]["trace"]["attributes"]["astrbot.config_name"] == "Missing profile"
     assert frames[-1]["trace"]["state"] == "completed"
     assert await asyncio.to_thread(persisted.flush)
     stored = persisted.get_trace(dropped.trace.trace_id)
@@ -436,6 +441,10 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
         "Message discarded: no pipeline scheduler for the selected profile."
     )
     assert root["attributes"]["astrbot.error"] == root["status"]["message"]
+    assert root["attributes"]["astrbot.config_name"] == "Missing profile"
+    stored_healthy = persisted.get_trace(healthy.trace.trace_id)
+    assert stored_healthy is not None
+    assert stored_healthy["trace"]["attributes"]["astrbot.config_name"] == "Healthy profile"
 
 
 def test_trace_cleanup_matches_exact_adapter(persisted, capture):
@@ -531,6 +540,55 @@ def test_database_pages_filters_details_and_restart(persisted, capture):
         assert all(span["end_time_unix_nano"] for span in detail["spans"])
     finally:
         restarted.close()
+
+
+def test_trace_reads_use_indexed_state_and_flags(persisted, capture):
+    """Keep summary and detail consistent with indexed filter columns.
+
+    Args:
+        persisted: Isolated trace database.
+        capture: In-memory trace frames.
+    """
+    trace = TraceSpan("message")
+    trace.record("event_received")
+    trace.record("pipeline_end", status="success")
+    nonmatching = []
+    for _ in range(3):
+        other = TraceSpan("message")
+        other.record("event_received")
+        other.record("pipeline_end", status="success")
+        nonmatching.append(other)
+
+    for frame in capture:
+        assert persisted.append(frame)
+    assert persisted.flush()
+
+    # Simulate indexed updates without updating the JSON snapshots.
+    with sqlite3.connect(persisted.path) as connection:
+        connection.execute(
+            "UPDATE traces SET state='interrupted', has_errors=1, "
+            "has_models=1, has_plugins=1 WHERE trace_id=?",
+            (trace.trace_id,),
+        )
+        # Each decoy is missing one predicate. Ignoring any filter must fail.
+        for other, flags in zip(nonmatching, ((0, 1, 1), (1, 0, 1), (1, 1, 0))):
+            connection.execute(
+                "UPDATE traces SET has_errors=?, has_models=?, has_plugins=? "
+                "WHERE trace_id=?",
+                (*flags, other.trace_id),
+            )
+
+    assert persisted.list_traces()["total"] == 4
+    listing = persisted.list_traces(errors=True, models=True, plugins=True)
+    assert listing["total"] == 1
+    assert [item["trace_id"] for item in listing["traces"]] == [trace.trace_id]
+    summary = listing["traces"][0]
+    detail = persisted.get_trace(trace.trace_id)["trace"]
+    for result in (summary, detail):
+        assert result["state"] == "interrupted"
+        assert result["has_errors"] is True
+        assert result["has_models"] is True
+        assert result["has_plugins"] is True
 
 
 # Keep node IDs below Windows' PYTEST_CURRENT_TEST environment variable limit.

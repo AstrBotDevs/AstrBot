@@ -5,6 +5,12 @@ import { useCommonStore } from "@/stores/common";
 import { resolveErrorMessage } from "@/utils/errorUtils";
 import { getValidHashTab, replaceTabRoute } from "@/utils/hashRouteTabs.mjs";
 import { getPlatformDisplayName } from "@/utils/platformUtils";
+import { usePluginI18n } from "@/utils/pluginI18n";
+import {
+  hasPluginInstallLink,
+  parsePluginInstallLink,
+  PLUGIN_INSTALL_QUERY_KEYS,
+} from "@/utils/pluginInstallLink.mjs";
 import {
   buildSearchQuery,
   matchesPluginSearch,
@@ -34,6 +40,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const commonStore = useCommonStore();
   const { t } = useI18n();
   const { tm } = useModuleI18n("features/extension");
+  const { categoryName } = usePluginI18n();
   const router = useRouter();
   const route = useRoute();
 
@@ -93,6 +100,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const snack_show = ref(false);
   const snack_success = ref("success");
   const configDialog = ref(false);
+  const configSubmitting = ref(false);
   const extension_config = reactive({
     metadata: {},
     config: {},
@@ -101,15 +109,11 @@ export const useExtensionPage = (initialTab = "installed") => {
   });
   const pluginLogLevelSaving = ref(false);
   const pluginMarketData = ref([]);
-  const loadingDialog = reactive({
-    show: false,
-    title: "",
-    statusCode: 0, // 0: loading, 1: success, 2: error,
-    result: "",
-  });
   const curr_namespace = ref("");
   const currentConfigPlugin = ref("");
   const updatingAll = ref(false);
+  const updateAllError = ref("");
+  const updateSubmitting = ref(false);
 
   const readmeDialog = reactive({
     show: false,
@@ -117,16 +121,10 @@ export const useExtensionPage = (initialTab = "installed") => {
     repoUrl: null,
   });
 
-  // 强制更新确认对话框
-  const forceUpdateDialog = reactive({
-    show: false,
-    extensionName: "",
-  });
-
   const updateConfirmDialog = reactive({
     show: false,
     extensionName: "",
-    forceUpdate: false,
+    force: false,
   });
 
   // 更新全部插件确认对话框
@@ -151,6 +149,8 @@ export const useExtensionPage = (initialTab = "installed") => {
   const dangerConfirmDialog = ref(false);
   const selectedDangerPlugin = ref(null);
   const selectedMarketInstallPlugin = ref(null);
+  const marketInstallLink = ref(null);
+  const installSubmitting = ref(false);
   const installSupport = reactive({
     checked: false,
     supported: true,
@@ -212,100 +212,35 @@ export const useExtensionPage = (initialTab = "installed") => {
   const sortBy = ref("default"); // default, stars, downloads, author, updated
   const sortOrder = ref("desc"); // desc (降序) or asc (升序)
   const randomPluginNames = ref([]);
-  const marketCategoryFilter = ref("all");
+  const marketCategoryFilter = ref("");
 
-  // 插件市场拼音搜索
-
-  const normalizeMarketCategory = (rawCategory) => {
-    const normalized = String(rawCategory || "")
-      .trim()
-      .toLowerCase();
-    if (!normalized) {
-      return "other";
-    }
-    return normalized.replace(/[\s-]+/g, "_");
-  };
-
-  const getMarketCategoryLabel = (key, rawCategory = "") => {
-    const fallbackMap = {
-      all: "All",
-      ai_tools: "AI Tools",
-      entertainment: "Entertainment",
-      productivity: "Productivity",
-      integrations: "Integrations",
-      utilities: "Utilities",
-      other: "Other",
-    };
-    const i18nKey = `market.categories.${key}`;
-    const translated = tm(i18nKey);
-    if (translated && !translated.includes("[MISSING:")) {
-      return translated;
-    }
-    if (fallbackMap[key]) {
-      return fallbackMap[key];
-    }
-    const normalizedRaw = String(rawCategory || "").trim();
-    if (normalizedRaw) {
-      return normalizedRaw;
-    }
-    return key
-      .split(/[_-]+/)
-      .filter(Boolean)
-      .map((part) => part[0].toUpperCase() + part.slice(1))
-      .join(" ");
-  };
-
-  const marketCategoryMeta = computed(() => {
+  const marketCategoryItems = computed(() => {
     const categories = new Map();
 
     for (const plugin of pluginMarketData.value) {
-      const categoryKey = normalizeMarketCategory(plugin?.category);
-      const categoryData = categories.get(categoryKey);
-      if (categoryData) {
-        categoryData.count += 1;
-        continue;
+      const category = plugin.market_category;
+      if (!category) continue;
+      const item = categories.get(category.id);
+      if (item) {
+        item.count += 1;
+      } else {
+        categories.set(category.id, {
+          value: category.id,
+          label: categoryName(category),
+          order: category.order,
+          count: 1,
+        });
       }
-      categories.set(categoryKey, {
-        count: 1,
-        rawLabel: String(plugin?.category || "").trim(),
-      });
     }
 
-    return categories;
-  });
-
-  const marketCategoryCounts = computed(() => {
-    const counts = { all: pluginMarketData.value.length };
-    for (const [
-      categoryKey,
-      categoryData,
-    ] of marketCategoryMeta.value.entries()) {
-      counts[categoryKey] = categoryData.count;
-    }
-    return counts;
-  });
-
-  const marketCategoryItems = computed(() => {
-    const items = [
+    return [
       {
-        value: "all",
-        label: getMarketCategoryLabel("all"),
-        count: marketCategoryCounts.value.all || 0,
+        value: "",
+        label: tm("market.categories.all"),
+        count: pluginMarketData.value.length,
       },
+      ...[...categories.values()].sort((left, right) => left.order - right.order),
     ];
-
-    for (const [
-      categoryKey,
-      categoryData,
-    ] of marketCategoryMeta.value.entries()) {
-      items.push({
-        value: categoryKey,
-        label: getMarketCategoryLabel(categoryKey, categoryData.rawLabel),
-        count: categoryData.count,
-      });
-    }
-
-    return items;
   });
 
   // 过滤要显示的插件
@@ -359,25 +294,14 @@ export const useExtensionPage = (initialTab = "installed") => {
   // 过滤后的插件市场数据（带搜索）
   const filteredMarketPlugins = computed(() => {
     const query = buildSearchQuery(debouncedMarketSearch.value);
-    const targetCategory = normalizeMarketCategory(marketCategoryFilter.value);
-    const shouldFilterByCategory = marketCategoryFilter.value !== "all";
-    if (!query) {
-      if (!shouldFilterByCategory) {
-        return pluginMarketData.value;
-      }
-      return pluginMarketData.value.filter(
-        (plugin) =>
-          normalizeMarketCategory(plugin?.category) === targetCategory,
-      );
-    }
+    const targetCategory = marketCategoryFilter.value;
+    if (!query && !targetCategory) return pluginMarketData.value;
 
-    return pluginMarketData.value.filter((plugin) => {
-      const matchesSearch = matchesPluginSearch(plugin, query);
-      const matchesCategory = shouldFilterByCategory
-        ? normalizeMarketCategory(plugin?.category) === targetCategory
-        : true;
-      return matchesSearch && matchesCategory;
-    });
+    return pluginMarketData.value.filter(
+      (plugin) =>
+        (!targetCategory || plugin.market_category?.id === targetCategory) &&
+        (!query || matchesPluginSearch(plugin, query)),
+    );
   });
 
   // 所有插件列表，推荐插件排在前面
@@ -490,20 +414,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     snack_message.value = message;
     snack_show.value = true;
     snack_success.value = success;
-  };
-
-  const resetLoadingDialog = () => {
-    loadingDialog.show = false;
-    loadingDialog.title = tm("dialogs.loading.title");
-    loadingDialog.statusCode = 0;
-    loadingDialog.result = "";
-  };
-
-  const onLoadingDialogResult = (statusCode, result, timeToClose = 2000) => {
-    loadingDialog.statusCode = statusCode;
-    loadingDialog.result = result;
-    if (timeToClose === -1) return;
-    setTimeout(resetLoadingDialog, timeToClose);
   };
 
   const failedPluginsDict = ref({});
@@ -711,7 +621,9 @@ export const useExtensionPage = (initialTab = "installed") => {
 
     return {
       install_method: "market",
-      registry_url: selectedSource.value || null,
+      registry_url: marketInstallLink.value
+        ? marketInstallLink.value.registryUrl
+        : selectedSource.value || null,
       market_plugin_id: getMarketPluginId(plugin),
     };
   };
@@ -887,18 +799,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   };
 
-  const openUpdateConfirmDialog = (extensionName, forceUpdate = false) => {
-    updateConfirmDialog.extensionName = extensionName;
-    updateConfirmDialog.forceUpdate = forceUpdate;
-    updateConfirmDialog.show = true;
-  };
-
-  const closeUpdateConfirmDialog = () => {
-    updateConfirmDialog.show = false;
-    updateConfirmDialog.extensionName = "";
-    updateConfirmDialog.forceUpdate = false;
-  };
-
   const buildUpdateContext = (ext) => {
     const source = ext?.install_source || null;
     const installMethod = String(source?.install_method || "")
@@ -914,13 +814,24 @@ export const useExtensionPage = (initialTab = "installed") => {
     return { source, installMethod, repoUrl, needsSourceSelection };
   };
 
-  const performUpdateWithoutSourceSelection = (
-    extensionName,
-    ext,
-    forceUpdate,
-    repoUrl,
-  ) => {
-    if (ext && ext.updates_enabled === false && !repoUrl) {
+  const updateExtension = async (extensionName, options = {}) => {
+    if (updatingAll.value || updateSubmitting.value) return;
+    const ext = getInstalledExtensionByName(extensionName);
+    if (!ext) return;
+
+    const { repoUrl, needsSourceSelection } = buildUpdateContext(ext);
+    if (needsSourceSelection && !options.skipSourceCheck) {
+      if (!repoUrl) {
+        toast(tm("messages.updateDisabled"), "info");
+        return;
+      }
+      await openPluginSourceBindingDialog(ext, {
+        pendingUpdate: { extensionName },
+      });
+      return;
+    }
+
+    if (ext.updates_enabled === false && !repoUrl) {
       toast(
         ext.update_disabled_reason || tm("messages.updateDisabled"),
         "info",
@@ -928,138 +839,62 @@ export const useExtensionPage = (initialTab = "installed") => {
       return;
     }
 
-    // 如果没有检测到更新且不是强制更新，则弹窗确认
-    if (!ext?.has_update && !forceUpdate) {
-      forceUpdateDialog.extensionName = extensionName;
-      forceUpdateDialog.show = true;
-      return;
-    }
-
-    openUpdateConfirmDialog(extensionName, forceUpdate);
-  };
-
-  const updateExtension = async (
-    extension_name,
-    forceUpdate = false,
-    options = {},
-  ) => {
-    const ext = getInstalledExtensionByName(extension_name);
-    const { repoUrl, needsSourceSelection } = buildUpdateContext(ext);
-
-    if (
-      needsSourceSelection &&
-      !options.skipSourceCheck &&
-      !repoUrl
-    ) {
-      toast(tm("messages.updateDisabled"), "info");
-      return;
-    }
-
-    if (needsSourceSelection && !options.skipSourceCheck) {
-      await openPluginSourceBindingDialog(ext, {
-        pendingUpdate: { extensionName: extension_name, forceUpdate },
-      });
-      return;
-    }
-
-    performUpdateWithoutSourceSelection(
-      extension_name,
-      ext,
-      forceUpdate,
-      repoUrl,
-    );
+    updateConfirmDialog.extensionName = extensionName;
+    updateConfirmDialog.force = !ext.has_update;
+    updateConfirmDialog.show = true;
   };
 
   const confirmUpdatePlugin = async () => {
-    const extensionName = updateConfirmDialog.extensionName;
-    const ext = getInstalledExtensionByName(extensionName);
-    if (!extensionName || !ext) {
-      closeUpdateConfirmDialog();
-      return;
-    }
+    const ext = selectedUpdateExtension.value;
+    if (
+      !updateConfirmDialog.show ||
+      updateSubmitting.value ||
+      updatingAll.value ||
+      !ext
+    ) return;
 
-    const hasDownloadUrl = Boolean(getUpdateDownloadUrl(ext));
-
-    closeUpdateConfirmDialog();
-    loadingDialog.title = tm("status.loading");
-    loadingDialog.statusCode = 0;
-    loadingDialog.result = "";
-    loadingDialog.show = true;
+    updateSubmitting.value = true;
     try {
-      const res = await pluginApi.update(extensionName, {
-        proxy: hasDownloadUrl ? "" : getRepositoryProxy(ext?.repo),
+      const res = await pluginApi.update(ext.name, {
+        proxy: getUpdateDownloadUrl(ext) ? "" : getRepositoryProxy(ext.repo),
       });
 
       if (res.data.status === "error") {
-        onLoadingDialogResult(2, res.data.message, -1);
+        toast(res.data.message || tm("messages.operationFailed"), "error");
         return;
       }
 
-      Object.assign(extension_data, res.data);
-      onLoadingDialogResult(1, res.data.message);
-      setTimeout(async () => {
-        toast(tm("messages.refreshing"), "info", 2000);
-        try {
-          await getExtensions();
-          toast(tm("messages.refreshSuccess"), "success");
-
-          // 更新完成后弹出更新日志
-          viewChangelog({
-            name: extensionName,
-            repo: ext?.repo || null,
-          });
-        } catch (error) {
-          const errorMsg =
-            error.response?.data?.message || error.message || String(error);
-          toast(`${tm("messages.refreshFailed")}: ${errorMsg}`, "error");
-        }
-      }, 1000);
+      toast(res.data.message || tm("messages.updateSuccess"), "success");
+      updateConfirmDialog.show = false;
+      await getExtensions({ withLoading: false });
     } catch (err) {
-      toast(err, "error");
+      toast(resolveErrorMessage(err, tm("messages.operationFailed")), "error");
+    } finally {
+      updateSubmitting.value = false;
     }
   };
 
-  // 确认强制更新
-  // 显示更新全部插件确认对话框
   const showUpdateAllConfirm = () => {
+    if (updatingAll.value || updateSubmitting.value) return;
     if (updatableExtensions.value.length === 0) {
       toast(tm("messages.noUpdatesAvailable"), "info");
       return;
     }
+    updateAllError.value = "";
     updateAllConfirmDialog.show = true;
   };
 
-  // 确认更新全部插件
-  const confirmUpdateAll = () => {
-    updateAllConfirmDialog.show = false;
-    updateAllExtensions();
-  };
-
-  // 取消更新全部插件
-  const cancelUpdateAll = () => {
-    updateAllConfirmDialog.show = false;
-  };
-
-  const confirmForceUpdate = async () => {
-    const name = forceUpdateDialog.extensionName;
-    forceUpdateDialog.show = false;
-    forceUpdateDialog.extensionName = "";
-    await updateExtension(name, true);
-  };
-
   const updateAllExtensions = async () => {
-    if (updatingAll.value) return;
-    if (updatableExtensions.value.length === 0) {
-      toast(tm("messages.noUpdatesAvailable"), "info");
-      return;
-    }
-    updatingAll.value = true;
-    loadingDialog.title = tm("status.loading");
-    loadingDialog.statusCode = 0;
-    loadingDialog.result = "";
-    loadingDialog.show = true;
-
+    if (
+      !updateAllConfirmDialog.show ||
+      updatingAll.value ||
+      updateSubmitting.value
+    ) return;
     const targets = updatableExtensions.value.map((ext) => ext.name);
+    if (targets.length === 0) return;
+
+    updatingAll.value = true;
+    updateAllError.value = "";
     try {
       const res = await pluginApi.updateMany({
         names: targets,
@@ -1067,44 +902,35 @@ export const useExtensionPage = (initialTab = "installed") => {
       });
 
       if (res.data.status === "error") {
-        onLoadingDialogResult(
-          2,
-          res.data.message ||
-            tm("messages.updateAllFailed", {
-              failed: targets.length,
-              total: targets.length,
-            }),
-          -1,
-        );
+        updateAllError.value = res.data.message ||
+          tm("messages.updateAllFailed", {
+            failed: targets.length,
+            total: targets.length,
+          });
         return;
       }
 
       const results = res.data.data?.results || [];
-      const failures = results.filter((r) => r.status !== "ok");
-      try {
-        await getExtensions();
-      } catch (err) {
-        const errorMsg =
-          err.response?.data?.message || err.message || String(err);
-        failures.push({ name: "refresh", status: "error", message: errorMsg });
-      }
-
+      const failures = results.filter((result) => result.status !== "ok");
       if (failures.length === 0) {
-        onLoadingDialogResult(1, tm("messages.updateAllSuccess"));
+        toast(tm("messages.updateAllSuccess"), "success");
+        updateAllConfirmDialog.show = false;
       } else {
-        const failureText = tm("messages.updateAllFailed", {
+        const summary = tm("messages.updateAllFailed", {
           failed: failures.length,
           total: targets.length,
         });
-        const detail = failures
-          .map((f) => `${f.name}: ${f.message}`)
-          .join("\n");
-        onLoadingDialogResult(2, `${failureText}\n${detail}`, -1);
+        const details = failures.map(
+          (failure) => `${failure.name}: ${failure.message}`,
+        );
+        updateAllError.value = [summary, ...details].join("\n");
       }
+      await getExtensions({ withLoading: false });
     } catch (err) {
-      const errorMsg =
-        err.response?.data?.message || err.message || String(err);
-      onLoadingDialogResult(2, errorMsg, -1);
+      updateAllError.value = resolveErrorMessage(
+        err,
+        tm("messages.operationFailed"),
+      );
     } finally {
       updatingAll.value = false;
     }
@@ -1149,6 +975,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const openExtensionConfig = async (extension_name) => {
+    if (configSubmitting.value) return;
     curr_namespace.value = extension_name;
     currentConfigPlugin.value = extension_name;
     configDialog.value = true;
@@ -1210,34 +1037,31 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const updateConfig = async () => {
-    loadingDialog.title = tm("status.loading");
-    loadingDialog.statusCode = 0;
-    loadingDialog.result = "";
-    loadingDialog.show = true;
+    if (!configDialog.value || configSubmitting.value) return;
+    configSubmitting.value = true;
     try {
       const res = await pluginApi.updateConfig(
         curr_namespace.value,
         extension_config.config,
       );
       if (res.data.status !== "ok") {
-        toast(res.data.message, "error");
-        onLoadingDialogResult(2, res.data.message, -1);
+        toast(res.data.message || tm("messages.operationFailed"), "error");
         return;
       }
 
       toast(res.data.message, "success");
-      onLoadingDialogResult(1, res.data.message);
       configDialog.value = false;
       currentConfigPlugin.value = "";
       extension_config.metadata = {};
       extension_config.config = {};
       extension_config.i18n = {};
       extension_config.log_level = null;
-      getExtensions();
+      await getExtensions({ withLoading: false });
     } catch (err) {
       const errMsg = resolveErrorMessage(err, tm("messages.operationFailed"));
       toast(errMsg, "error");
-      onLoadingDialogResult(2, errMsg, -1);
+    } finally {
+      configSubmitting.value = false;
     }
   };
 
@@ -1278,6 +1102,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const resetInstallDialogState = () => {
+    marketInstallLink.value = null;
     selectedMarketInstallPlugin.value = null;
     extension_url.value = "";
     upload_file.value = null;
@@ -1360,6 +1185,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   // 为表格视图创建一个处理安装插件的函数
   const handleInstallPlugin = async (plugin) => {
     if (plugin.tags && plugin.tags.includes("danger")) {
+      dialog.value = false;
       selectedDangerPlugin.value = plugin;
       dangerConfirmDialog.value = true;
     } else {
@@ -1388,7 +1214,111 @@ export const useExtensionPage = (initialTab = "installed") => {
   const cancelDangerInstall = () => {
     dangerConfirmDialog.value = false;
     selectedDangerPlugin.value = null;
+    if (marketInstallLink.value) closeInstallDialog();
   };
+
+  const resolveMarketInstallLink = async (addSource = false) => {
+    const request = marketInstallLink.value;
+    if (!request || request.loading) return;
+
+    const { pluginId } = request;
+    let registryUrl = request.registryUrl;
+    const fallback = tm("messages.sourceResolveFailed");
+    request.loading = true;
+    request.error = "";
+
+    try {
+      if (registryUrl) {
+        const { data } = await pluginApi.sources();
+        if (data.status !== "ok") throw new Error(data.message || fallback);
+        if (marketInstallLink.value !== request) return;
+        customSources.value = data.data?.sources || [];
+        if (normalizeRegistryUrl(data.data?.default_registry_url) === registryUrl) {
+          registryUrl = null;
+          request.registryUrl = null;
+          request.needsSource = false;
+        } else {
+          request.needsSource = !customSources.value.some(
+            (source) => normalizeRegistryUrl(source?.url || source) === registryUrl,
+          );
+          if (request.needsSource && !addSource) return;
+        }
+      }
+
+      const plugins = await commonStore.getPluginCollections(true, registryUrl);
+      if (marketInstallLink.value !== request) return;
+      const plugin = plugins.find((item) => getMarketPluginId(item) === pluginId);
+      if (!plugin?.repo) throw new Error(tm("dialogs.install.marketPluginNotFound"));
+
+      let logo = plugin.logo;
+      if (registryUrl && logo) {
+        try {
+          const logoUrl = new URL(logo, registryUrl);
+          logo = logoUrl.protocol === "https:" ? logoUrl.href : "";
+        } catch {
+          logo = "";
+        }
+      }
+
+      if (request.needsSource) {
+        request.saving = true;
+        const { data } = await pluginApi.createSource({
+          name: new URL(registryUrl).hostname,
+          url: registryUrl,
+        });
+        if (data.status !== "ok") throw new Error(data.message || fallback);
+        if (marketInstallLink.value !== request) return;
+        customSources.value = data.data?.sources || [];
+        request.needsSource = false;
+        toast(tm("market.sourceAdded"), "success");
+      }
+
+      await handleInstallPlugin({ ...plugin, logo });
+    } catch (error) {
+      request.error = resolveErrorMessage(error, fallback);
+    } finally {
+      request.loading = false;
+      request.saving = false;
+    }
+  };
+
+  watch(
+    [() => route.fullPath, installSubmitting],
+    async () => {
+      if (installSubmitting.value || !hasPluginInstallLink(route)) return;
+      const { path, hash } = route;
+      const link = parsePluginInstallLink(route.query);
+      const query = { ...route.query };
+      for (const key of PLUGIN_INSTALL_QUERY_KEYS) delete query[key];
+      if (await router.replace({ path, query, hash }) || route.path !== path) return;
+      if (link.error) {
+        closeInstallDialog();
+        toast(tm(link.error), "error");
+        return;
+      }
+
+      resetInstallDialogState();
+      resetInstallUrlValidation();
+      cancelDangerInstall();
+      versionSupportDialog.show = false;
+      if (link.repository) {
+        extension_url.value = link.repository;
+        uploadTab.value = "url";
+      } else {
+        marketInstallLink.value = {
+          pluginId: link.pluginId,
+          registryUrl: link.registryUrl,
+          needsSource: false,
+          loading: false,
+          saving: false,
+          error: "",
+        };
+      }
+      dialog.value = true;
+      if (marketInstallLink.value) await resolveMarketInstallLink();
+    },
+    { immediate: true },
+  );
 
   // 自定义插件源管理方法
   const loadCustomSources = async () => {
@@ -1650,7 +1580,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       return;
     }
 
-    await updateExtension(pendingUpdate.extensionName, pendingUpdate.forceUpdate, {
+    await updateExtension(pendingUpdate.extensionName, {
       skipSourceCheck: true,
     });
   };
@@ -2151,16 +2081,9 @@ export const useExtensionPage = (initialTab = "installed") => {
       : pluginApi.installGit(payload);
   };
 
-  const finalizeSuccessfulInstall = async (resData, source) => {
-    if (source === "file") {
-      upload_file.value = null;
-    } else {
-      extension_url.value = "";
-    }
-
+  const finalizeSuccessfulInstall = async (resData) => {
     toast(resData.message, "success");
-    dialog.value = false;
-    selectedMarketInstallPlugin.value = null;
+    closeInstallDialog();
     await getExtensions();
     checkAlreadyInstalled();
     await checkUpdate();
@@ -2174,6 +2097,10 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const newExtension = async (ignoreVersionCheck = false) => {
+    if (
+      installSubmitting.value ||
+      (marketInstallLink.value && !selectedMarketInstallPlugin.value)
+    ) return;
     const shouldIgnoreVersionCheck = ignoreVersionCheck === true;
     if (extension_url.value === "" && upload_file.value === null) {
       toast(tm("messages.fillUrlOrFile"), "error");
@@ -2185,20 +2112,18 @@ export const useExtensionPage = (initialTab = "installed") => {
       return;
     }
     const source = upload_file.value !== null ? "file" : "url";
-    loading_.value = true;
+    installSubmitting.value = true;
 
     try {
       if (source === "url" && !selectedInstallDownloadUrl.value) {
         if (!installUsesRepositorySource.value) {
           toast(tm("messages.invalidRepositoryUrl"), "error");
-          loading_.value = false;
           return;
         }
 
         const validationPayload = buildInstallRepoValidationPayload();
         if (!validationPayload) {
           toast(tm("messages.fillUrlOrFile"), "error");
-          loading_.value = false;
           return;
         }
         installUrlValidation.validating = true;
@@ -2220,7 +2145,6 @@ export const useExtensionPage = (initialTab = "installed") => {
           installUrlValidation.status = "error";
           installUrlValidation.message = message;
           toast(message, "error");
-          loading_.value = false;
           return;
         } finally {
           installUrlValidation.validating = false;
@@ -2231,17 +2155,16 @@ export const useExtensionPage = (initialTab = "installed") => {
         source,
         ignoreVersionCheck: shouldIgnoreVersionCheck,
       });
-      loading_.value = false;
-
       const canContinue = await handleInstallResponse(res.data);
       if (!canContinue) return;
 
-      await finalizeSuccessfulInstall(res.data, source);
+      await finalizeSuccessfulInstall(res.data);
     } catch (err) {
-      loading_.value = false;
       const message = resolveErrorMessage(err, tm("messages.installFailed"));
       toast(message, "error");
       await refreshExtensionsAfterInstallFailure();
+    } finally {
+      installSubmitting.value = false;
     }
   };
 
@@ -2331,22 +2254,26 @@ export const useExtensionPage = (initialTab = "installed") => {
     installSupport.message = result.message;
   };
 
+  const loadMarketPlugins = async (forceRefresh = false) => {
+    const source = selectedSource.value;
+    const data = await commonStore.getPluginCollections(forceRefresh, source);
+    if (source !== selectedSource.value) return false;
+
+    pluginMarketData.value = data;
+    trimExtensionName();
+    checkAlreadyInstalled();
+    await annotateMarketVersionSupport();
+    await checkUpdate();
+    refreshRandomPlugins();
+    return source === selectedSource.value;
+  };
+
   // 刷新插件市场数据
   const refreshPluginMarket = async () => {
     refreshingMarket.value = true;
     loading_.value = true;
     try {
-      // 强制刷新插件市场数据
-      const data = await commonStore.getPluginCollections(
-        true,
-        selectedSource.value,
-      );
-      pluginMarketData.value = data;
-      trimExtensionName();
-      checkAlreadyInstalled();
-      await annotateMarketVersionSupport();
-      await checkUpdate();
-      refreshRandomPlugins();
+      if (!(await loadMarketPlugins(true))) return;
       currentPage.value = 1; // 重置到第一页
 
       toast(tm("messages.refreshSuccess"), "success");
@@ -2379,16 +2306,7 @@ export const useExtensionPage = (initialTab = "installed") => {
 
       if (activeTab.value === "market") {
         await loadCustomSources();
-        const data = await commonStore.getPluginCollections(
-          false,
-          selectedSource.value,
-        );
-        pluginMarketData.value = data;
-        trimExtensionName();
-        checkAlreadyInstalled();
-        await annotateMarketVersionSupport();
-        await checkUpdate();
-        refreshRandomPlugins();
+        await loadMarketPlugins();
       }
     } catch (err) {
       toast(tm("messages.getMarketDataFailed") + " " + err, "error");
@@ -2400,16 +2318,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       void (async () => {
         try {
           await loadCustomSources();
-          const data = await commonStore.getPluginCollections(
-            false,
-            selectedSource.value,
-          );
-          pluginMarketData.value = data;
-          trimExtensionName();
-          checkAlreadyInstalled();
-          await annotateMarketVersionSupport();
-          await checkUpdate();
-          refreshRandomPlugins();
+          await loadMarketPlugins();
         } catch (err) {
           console.debug("Failed to load plugin update metadata:", err);
         }
@@ -2431,6 +2340,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   // 清理事件监听器
   onUnmounted(() => {
     window.removeEventListener("astrbot-locale-changed", handleLocaleChange);
+    marketInstallLink.value = null;
   });
 
   // 搜索防抖处理
@@ -2500,22 +2410,22 @@ export const useExtensionPage = (initialTab = "installed") => {
     void replaceTabRoute(router, route, newTab);
   });
 
+  watch(selectedSource, () => {
+    marketCategoryFilter.value = "";
+    pluginMarketData.value = [];
+  });
+
   watch(marketCategoryFilter, () => {
     if (activeTab.value === "market") {
       currentPage.value = 1;
     }
   });
 
-  watch(
-    marketCategoryItems,
-    (newItems) => {
-      const validValues = new Set(newItems.map((item) => item.value));
-      if (!validValues.has(marketCategoryFilter.value)) {
-        marketCategoryFilter.value = "all";
-      }
-    },
-    { immediate: true },
-  );
+  watch(marketCategoryItems, (newItems) => {
+    if (!newItems.some((item) => item.value === marketCategoryFilter.value)) {
+      marketCategoryFilter.value = "";
+    }
+  });
 
   return {
     commonStore,
@@ -2539,25 +2449,28 @@ export const useExtensionPage = (initialTab = "installed") => {
     snack_show,
     snack_success,
     configDialog,
+    configSubmitting,
     extension_config,
     pluginMarketData,
-    loadingDialog,
     curr_namespace,
     updatingAll,
+    updateSubmitting,
     readmeDialog,
-    forceUpdateDialog,
     updateConfirmDialog,
     updateAllConfirmDialog,
+    updateAllError,
     changelogDialog,
     pluginSearch,
     loading_,
     currentPage,
     marketCategoryFilter,
     marketCategoryItems,
-    marketCategoryCounts,
     dangerConfirmDialog,
     selectedDangerPlugin,
     selectedMarketInstallPlugin,
+    marketInstallLink,
+    installSubmitting,
+    resolveMarketInstallLink,
     installSupport,
     installUrlValidation,
     versionSupportDialog,
@@ -2608,8 +2521,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     paginatedPlugins,
     updatableExtensions,
     toast,
-    resetLoadingDialog,
-    onLoadingDialogResult,
     failedPluginsDict,
     failedPluginItems,
     getExtensions,
@@ -2621,12 +2532,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     requestUninstallFailedPlugin,
     handleUninstallConfirm,
     updateExtension,
-    closeUpdateConfirmDialog,
     confirmUpdatePlugin,
     showUpdateAllConfirm,
-    confirmUpdateAll,
-    cancelUpdateAll,
-    confirmForceUpdate,
     updateAllExtensions,
     pluginOn,
     pluginOff,
@@ -2672,7 +2579,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     installUsesGithubArchiveSource,
     selectedUpdateExtension,
     selectedUpdateMarketPlugin,
-    selectedUpdateDownloadUrl,
     selectedUpdateSourceUrl,
     updateUsesRepositorySource,
     updateUsesGithubArchiveSource,

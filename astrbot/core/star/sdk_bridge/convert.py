@@ -44,8 +44,8 @@ from astrbot_sdk.message_components import (
 from astrbot_sdk.messages import MessageChain
 from astrbot_sdk.results import EventResult, MessageResult, Propagation
 
-from astrbot.core.chatui import ViewResult
 from astrbot.core.message import components as core_comp
+from astrbot.core.message.interactive_ui import ViewResult
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType as CoreMessageType

@@ -6,8 +6,10 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
+from astrbot.core.message.interactive_ui import ViewError, ViewSpec, resolve_view_spec
+from astrbot.core.platform.sources.webchat.message_parts_helper import resolve_view
 from astrbot.core.star.sdk_bridge import SDKPluginBridge
-from astrbot.core.star.star import star_map
+from astrbot.core.star.star import StarMetadata, star_map
 from astrbot.dashboard.services.plugin_page_service import PluginPageService
 from tests.unit.test_sdk_bridge import FakeKVStore
 
@@ -18,6 +20,24 @@ from astrbot_sdk import Plugin
 class ViewsBridgePlugin(Plugin):
     pass
 """
+
+
+def test_runner_view_resolution_uses_the_manifest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = "sdk_bridge.chat_card"
+    spec = ViewSpec(name="card", target="chat_message")
+    plugin = StarMetadata(
+        module_path=module,
+        views=[spec, ViewSpec(name="missing", target="chat_message")],
+        runner_view_names=frozenset({"card"}),
+    )
+    monkeypatch.setitem(star_map, module, plugin)
+
+    assert resolve_view_spec(module, "card") == (plugin, spec)
+    assert resolve_view(module, "card") == (plugin, spec, None)
+    with pytest.raises(ViewError, match="unavailable"):
+        resolve_view(module, "missing")
 
 
 def write_sdk_views_plugin(plugin_root: Path) -> None:

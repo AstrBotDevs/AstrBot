@@ -3,6 +3,7 @@
 import hashlib
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -10,7 +11,6 @@ import pytest
 import yaml
 from astrbot_sdk.errors import Conflict, InvalidRequest, NotFound
 
-from astrbot.core import chatui
 from astrbot.core.agent.events import (
     AgentSessionRef,
     RuntimeEvent,
@@ -22,7 +22,7 @@ from astrbot.core.agent.output import PlainOutput
 from astrbot.core.agent.runtime import InputReceipt, SessionState
 from astrbot.core.agent_service import AgentSessionStatus
 from astrbot.core.conversation_mgr import ConversationManager
-from astrbot.core.message import components
+from astrbot.core.message import components, interactive_ui
 from astrbot.core.pipeline.context_utils import call_handler
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
@@ -114,7 +114,7 @@ class TestPlugin(Plugin):
 
 
 @pytest.fixture
-def native_bridge(tmp_path, monkeypatch):
+def native_bridge(tmp_path, monkeypatch, database):
     """Build a native Runner with a persistent view and mocked model endpoints."""
     plugin_root = tmp_path / "native"
     write_sdk_plugin(
@@ -138,7 +138,9 @@ def native_bridge(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
     )
-    monkeypatch.setattr(chatui, "view_store", chatui.ViewStore(tmp_path / "views.db"))
+    monkeypatch.setattr(
+        interactive_ui, "view_store", interactive_ui.ViewStore(Path(database.db_path))
+    )
     context = MagicMock()
     context.decision.ask = AsyncMock(return_value={"reply": DecisionBooleanAnswer(0.8)})
     context.get_locale = AsyncMock(return_value="en-US")
@@ -271,8 +273,10 @@ async def test_native_buttons_and_views(native_bridge):
 
         event = core_event("view")
         _ = [value async for value in call_handler(event, view.handler)]
-        emitted = event.send.await_args.args[0].chain[0].data
-        assert chatui.view_store.get(emitted["id"])["data"] == {"n": 1}
+        emitted = event.send.await_args.args[0].chain[0]
+        assert isinstance(emitted, components.InteractiveView)
+        record = interactive_ui.view_store.get(emitted.view_id)
+        assert record["data"] == {"n": 1}
 
         event = core_event(
             "",
@@ -280,17 +284,20 @@ async def test_native_buttons_and_views(native_bridge):
                 action_id="increase",
                 interaction_id="click",
                 view=components.ViewContext(
-                    id=emitted["id"],
+                    id=emitted.view_id,
                     name="counter",
                     version=1,
-                    revision=0,
+                    revision=record["revision"],
                     data={"n": 1},
                 ),
             ),
         )
         assert increase.event_filters[0].filter(event, {})
         updates = [item async for item in call_handler(event, increase.handler)]
-        assert isinstance(updates[0], chatui.ViewResult) and updates[0].name is None
+        assert (
+            isinstance(updates[0], interactive_ui.ViewResult)
+            and updates[0].name is None
+        )
         assert updates[0].data == {"n": 2}
     finally:
         await bridge.stop()
