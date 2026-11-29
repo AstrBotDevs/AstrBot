@@ -6,7 +6,7 @@ import ProxySelector from "@/components/shared/ProxySelector.vue";
 import UninstallConfirmDialog from "@/components/shared/UninstallConfirmDialog.vue";
 import PluginUpdateChangelog from "./extension/PluginUpdateChangelog.vue";
 import { useExtensionPage } from "./extension/useExtensionPage";
-import { computed, defineAsyncComponent } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import defaultPluginIcon from "/favicon.svg";
 import { usePluginI18n } from "@/utils/pluginI18n";
 
@@ -299,6 +299,19 @@ const updateDialogTargetVersion = computed(() =>
 const updateDialogChangelogUrl = computed(() => {
   const url = selectedUpdateExtension.value?.update_market_plugin?.changelog_url;
   return typeof url === "string" ? url.trim() : "";
+});
+
+const updateChangelogKey = computed(() =>
+  JSON.stringify([
+    updateConfirmDialog.extensionName,
+    updateDialogTargetVersion.value,
+    updateDialogChangelogUrl.value,
+  ]),
+);
+const updateChangelogExpanded = ref(false);
+
+watch([() => updateConfirmDialog.show, updateChangelogKey], () => {
+  updateChangelogExpanded.value = false;
 });
 
 const updateDialogPluginLogo = computed(() => {
@@ -1235,7 +1248,11 @@ const updateDialogPluginLogo = computed(() => {
   </v-dialog>
 
   <!-- Update plugin confirmation dialog -->
-  <v-dialog v-model="updateConfirmDialog.show" width="500">
+  <v-dialog
+    v-model="updateConfirmDialog.show"
+    :width="updateChangelogExpanded ? 720 : 500"
+    :scrollable="updateChangelogExpanded"
+  >
     <v-card class="rounded-lg">
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">
         {{ tm("dialogs.update.title") }}
@@ -1271,7 +1288,8 @@ const updateDialogPluginLogo = computed(() => {
 
           <PluginUpdateChangelog
             v-if="updateConfirmDialog.show && updateDialogTargetVersion && updateDialogChangelogUrl"
-            :key="JSON.stringify([updateConfirmDialog.extensionName, updateDialogTargetVersion, updateDialogChangelogUrl])"
+            :key="updateChangelogKey"
+            v-model:expanded="updateChangelogExpanded"
             :url="updateDialogChangelogUrl"
             :version="updateDialogTargetVersion"
           />

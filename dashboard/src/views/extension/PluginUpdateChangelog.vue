@@ -7,7 +7,9 @@ import { useModuleI18n } from "@/i18n/composables";
 const props = defineProps({
   url: String,
   version: { type: String, required: true },
+  expanded: Boolean,
 });
+const emit = defineEmits(["update:expanded"]);
 
 const { tm } = useModuleI18n("features/extension");
 const markdown = new MarkdownIt({ linkify: true });
@@ -23,12 +25,11 @@ const documentUrl = computed(() => {
   return "";
 });
 
-const expanded = ref(false);
 const attempt = ref(0);
 const status = ref("idle");
 const content = ref("");
 
-watch([expanded, attempt], async ([isExpanded], _, onCleanup) => {
+watch([() => props.expanded, attempt], async ([isExpanded], _, onCleanup) => {
   if (!isExpanded || !documentUrl.value || status.value === "ready") return;
 
   const controller = new AbortController();
@@ -88,7 +89,7 @@ watch([expanded, attempt], async ([isExpanded], _, onCleanup) => {
 <template>
   <div v-if="documentUrl">
     <v-btn variant="text" size="small" color="primary" class="mt-2"
-      :aria-expanded="expanded" @click="expanded = !expanded">
+      :aria-expanded="expanded" @click="emit('update:expanded', !expanded)">
       {{ tm(expanded ? "dialogs.update.hideChangelog" : "dialogs.update.viewChangelog", { version }) }}
     </v-btn>
     <div v-if="expanded" class="update-changelog mt-2" aria-live="polite">
@@ -109,9 +110,10 @@ watch([expanded, attempt], async ([isExpanded], _, onCleanup) => {
 
 <style scoped>
 .update-changelog {
-  max-height: 16rem;
+  max-height: min(50dvh, 30rem);
   overflow: auto;
   overflow-wrap: anywhere;
+  overscroll-behavior: contain;
 }
 
 .update-changelog__body :deep(:is(p, h1, h2, h3, h4, h5, h6, ul, ol, pre)) {
