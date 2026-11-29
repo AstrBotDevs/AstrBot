@@ -178,6 +178,7 @@ export default defineConfig({
                   { text: "DeepSeek STT", link: "/deepseek-stt" },
                   { text: "Ollama", link: "/provider-ollama" },
                   { text: "LMStudio", link: "/provider-lmstudio" },
+                  { text: "Rapid-MLX", link: "/provider-rapid-mlx" },
                 ]
               },
               {
@@ -482,6 +483,7 @@ export default defineConfig({
                   { text: "DeepSeek STT", link: "/deepseek-stt" },
                   { text: "Ollama", link: "/provider-ollama" },
                   { text: "LMStudio", link: "/provider-lmstudio" },
+                  { text: "Rapid-MLX", link: "/provider-rapid-mlx" },
                 ],
               },
               {
