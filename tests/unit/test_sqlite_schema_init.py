@@ -54,6 +54,48 @@ async def test_initialize_upgrades_legacy_columns_and_indexes(tmp_path):
             )
             """
         )
+        conn.execute(
+            """
+            INSERT INTO platform_message_history (
+                platform_id,
+                user_id,
+                content,
+                llm_checkpoint_id,
+                created_at,
+                updated_at
+            ) VALUES (
+                'webchat',
+                'user-1',
+                '[]',
+                'legacy-turn-1',
+                '2026-01-01 00:00:00',
+                '2026-01-01 00:00:00'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO webchat_threads (
+                thread_id,
+                creator,
+                parent_session_id,
+                parent_message_id,
+                base_checkpoint_id,
+                selected_text,
+                created_at,
+                updated_at
+            ) VALUES (
+                'thread-1',
+                'user-1',
+                'session-1',
+                1,
+                'legacy-base-event-1',
+                'quoted',
+                '2026-01-01 00:00:00',
+                '2026-01-01 00:00:00'
+            )
+            """
+        )
         conn.commit()
 
     db = SQLiteDatabase(str(db_path))
@@ -82,12 +124,26 @@ async def test_initialize_upgrades_legacy_columns_and_indexes(tmp_path):
                 "PRAGMA index_list(platform_message_history)"
             ).fetchall()
         }
+        turn_ids = [
+            row[0]
+            for row in conn.execute(
+                "SELECT turn_id FROM platform_message_history"
+            ).fetchall()
+        ]
+        base_event_ids = [
+            row[0]
+            for row in conn.execute(
+                "SELECT base_event_id FROM webchat_threads"
+            ).fetchall()
+        ]
 
     assert {"folder_id", "sort_order", "skills", "custom_error_message"} <= persona_cols
     assert "llm_checkpoint_id" not in pmh_cols
     assert {"turn_id", "is_active", "context_event_id"} <= pmh_cols
     assert "base_checkpoint_id" not in thread_cols
     assert "base_event_id" in thread_cols
+    assert turn_ids == ["legacy-turn-1"]
+    assert base_event_ids == ["legacy-base-event-1"]
     assert {
         "ix_platform_message_history_turn_id",
         "ix_platform_message_history_context_event_id",
