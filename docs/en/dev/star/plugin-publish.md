@@ -46,7 +46,7 @@ repo: https://github.com/your-name/repo      # Plugin repository URL
 
 The optional `authors` list supplies display names and contact details in the order shown on the detail page. Each entry needs a `name` and can include a `contact` object with a public `email`, an HTTPS `homepage`, or both. The detail page falls back to `author` when the list is absent or empty. Keep `author` stable because it forms the plugin ID together with `name`.
 
-Use optional HTTPS URLs under `links` for the plugin's `homepage`, `issues`, `documentation`, and `community`. The existing `repo` field supplies the repository link. Market sources can copy `authors` and `links` into the [market index](../plugin-market/2026-11-25.md) to show them before installation.
+Use optional HTTPS URLs under `links` for the plugin's `homepage`, `issues`, `documentation`, and `community`. The existing `repo` field supplies the repository link.
 
 ::: warning Size Limit
 The plugin zip package submitted to the marketplace **must not exceed 16MB**.

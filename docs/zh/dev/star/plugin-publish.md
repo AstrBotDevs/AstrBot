@@ -46,7 +46,7 @@ repo: https://github.com/your-name/repo      # 插件仓库地址
 
 可选的 `authors` 列表按填写顺序在详情页展示作者及其联系方式。每项需要填写 `name`，可在 `contact` 下填写公开邮箱 `email` 和作者主页 `homepage`，两项均可省略。主页使用 HTTPS 地址。列表省略或为空时，详情页显示 `author`。请保持 `author` 稳定，它和 `name` 共同组成插件 ID。
 
-`links` 可选填 `homepage`（插件主页）、`issues`（问题反馈）、`documentation`（使用文档）和 `community`（社区）的 HTTPS 地址。仓库链接继续使用 `repo`。市场源可以将 `authors` 和 `links` 收录进[市场索引](../plugin-market/2026-11-25.md)，供用户安装前查看。
+`links` 可选填 `homepage`（插件主页）、`issues`（问题反馈）、`documentation`（使用文档）和 `community`（社区）的 HTTPS 地址。仓库链接继续使用 `repo`。
 
 ::: warning 大小限制
 发布到插件市场的插件压缩包（zip）大小**不得超过 16MB**。

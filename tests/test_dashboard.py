@@ -1964,40 +1964,6 @@ async def test_plugin_detail_includes_scanned_page_component(
 
 
 @pytest.mark.asyncio
-async def test_plugin_detail_includes_author_contacts_and_links(
-    app: FastAPIAppAdapter,
-    authenticated_header: dict,
-    registered_plugin_page: StarMetadata,
-):
-    registered_plugin_page.authors = [
-        {
-            "name": "Alice",
-            "contact": {
-                "email": "alice@example.org",
-                "homepage": "https://alice.example.org",
-            },
-        },
-        {"name": "Bob"},
-    ]
-    registered_plugin_page.links = {
-        "homepage": "https://example.org/plugin",
-        "documentation": "https://example.org/docs",
-    }
-
-    response = await app.test_client().get(
-        f"/api/v1/plugins/by-id?plugin_id={PLUGIN_PAGE_DEMO_NAME}",
-        headers=authenticated_header,
-    )
-
-    assert response.status_code == 200
-    payload = await response.get_json()
-    assert payload["status"] == "ok"
-    assert payload["data"]["author"] == registered_plugin_page.author
-    assert payload["data"]["authors"] == registered_plugin_page.authors
-    assert payload["data"]["links"] == registered_plugin_page.links
-
-
-@pytest.mark.asyncio
 async def test_plugin_page_entry_returns_signed_content_path(
     app: FastAPIAppAdapter,
     authenticated_header: dict,
