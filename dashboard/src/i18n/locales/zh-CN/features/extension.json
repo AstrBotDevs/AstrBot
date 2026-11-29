@@ -241,7 +241,11 @@
       "title": "更新插件",
       "sectionTitle": "更新",
       "downloadSource": "将从以下位置安装更新包体：",
-      "confirm": "确认更新"
+      "confirm": "确认更新",
+      "viewChangelog": "查看 {version} 更新日志",
+      "hideChangelog": "收起更新日志",
+      "changelogUnavailable": "无法加载更新日志。",
+      "retryChangelog": "重试"
     },
     "danger_warning": {
       "title": "警告",

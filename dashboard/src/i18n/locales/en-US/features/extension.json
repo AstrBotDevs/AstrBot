@@ -241,7 +241,11 @@
       "title": "Update Extension",
       "sectionTitle": "Update",
       "downloadSource": "The update package will be installed from:",
-      "confirm": "Confirm Update"
+      "confirm": "Confirm Update",
+      "viewChangelog": "View {version} changelog",
+      "hideChangelog": "Hide changelog",
+      "changelogUnavailable": "Could not load the changelog.",
+      "retryChangelog": "Retry"
     },
     "danger_warning": {
       "title": "Dangerous Plugin Warning",
