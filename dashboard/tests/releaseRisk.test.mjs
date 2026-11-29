@@ -56,11 +56,26 @@ test("detectReleaseRisk reads breaking keywords inside compatibility sections", 
     "",
     "#### 修复",
     "",
-    "- 修复一个 Schema 不兼容的问题。",
+    "- 修复一个显示问题。",
   ].join("\n");
 
   const risk = detectReleaseRisk(body, "zh-CN");
-  assert.ok(risk.flags.includes("breaking"));
+  assert.deepEqual(risk.flags, ["breaking"]);
+});
+
+test("detectReleaseRisk ignores breaking keywords outside compatibility sections", () => {
+  const body = [
+    "#### 兼容性与升级说明",
+    "",
+    "- 调用旧接口时提示迁移。",
+    "",
+    "#### 修复",
+    "",
+    "- 修复一个破坏性变更导致的崩溃。",
+  ].join("\n");
+
+  const risk = detectReleaseRisk(body, "zh-CN");
+  assert.deepEqual(risk.flags, ["migration"]);
 });
 
 test("detectReleaseRisk prefers the section matching the dashboard locale", () => {
