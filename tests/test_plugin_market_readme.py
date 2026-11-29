@@ -1,3 +1,5 @@
+import socket
+
 import pytest
 
 from astrbot.dashboard.services.plugin_service import (
@@ -61,6 +63,15 @@ async def test_market_readme_prepends_github_proxy(monkeypatch) -> None:
     monkeypatch.setattr(service, "get_online_plugins", fake_get_online_plugins)
     monkeypatch.setattr(service, "_fetch_remote_readme", fake_fetch_remote_readme)
 
+    async def fake_normalize_github_proxy(_proxy: str | None) -> str:
+        return "https://gh-proxy.example.com"
+
+    monkeypatch.setattr(
+        service,
+        "_normalize_github_proxy",
+        fake_normalize_github_proxy,
+    )
+
     await service.get_market_plugin_readme(
         plugin_id="owner/astrbot_plugin_demo",
         proxy="https://gh-proxy.example.com/",
@@ -116,3 +127,51 @@ async def test_market_readme_rejects_unknown_entry(monkeypatch) -> None:
 
     with pytest.raises(PluginServiceError):
         await service.get_market_plugin_readme(plugin_id="missing/plugin")
+
+
+@pytest.mark.asyncio
+async def test_normalize_github_proxy_accepts_public_https_host(monkeypatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
+        ],
+    )
+
+    assert (
+        await PluginService._normalize_github_proxy("https://gh-proxy.com/")
+        == "https://gh-proxy.com"
+    )
+
+
+@pytest.mark.asyncio
+async def test_normalize_github_proxy_rejects_private_address(monkeypatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))
+        ],
+    )
+
+    assert (
+        await PluginService._normalize_github_proxy("https://internal.example.com")
+        == ""
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        "http://gh-proxy.com",
+        "https://user:pass@gh-proxy.com",
+        "https://gh-proxy.com:8443",
+        "https://gh-proxy.com/proxy",
+        "http://127.0.0.1",
+    ],
+)
+async def test_normalize_github_proxy_rejects_untrusted_urls(proxy: str) -> None:
+    assert await PluginService._normalize_github_proxy(proxy) == ""
+

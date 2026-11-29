@@ -93,6 +93,7 @@ const readmeLoading = ref(false);
 const readmeError = ref("");
 const readmeEmpty = ref(false);
 const renderedReadme = ref("");
+let readmeRequestSeq = 0;
 const changelogLoading = ref(false);
 const changelogError = ref("");
 const changelogEmpty = ref(false);
@@ -713,6 +714,7 @@ const fetchReadme = async () => {
   const plugin = pluginData.value || {};
   if (!plugin?.name) return;
 
+  const requestId = ++readmeRequestSeq;
   readmeLoading.value = true;
   readmeError.value = "";
   readmeEmpty.value = false;
@@ -740,21 +742,26 @@ const fetchReadme = async () => {
             proxy: props.state.getSelectedGitHubProxy?.() || null,
           },
         );
+        if (requestId !== readmeRequestSeq) return;
         if (res.data.status !== "ok") {
           readmeError.value = res.data.message || tm("messages.operationFailed");
           return;
         }
         content = res.data.data?.content || "";
       }
+      if (requestId !== readmeRequestSeq) return;
       if (!content.trim()) {
         readmeEmpty.value = true;
         return;
       }
       renderedReadme.value = renderMarkdown(content);
     } catch (err) {
+      if (requestId !== readmeRequestSeq) return;
       readmeError.value = err?.message || String(err);
     } finally {
-      readmeLoading.value = false;
+      if (requestId === readmeRequestSeq) {
+        readmeLoading.value = false;
+      }
     }
     return;
   }
@@ -779,6 +786,7 @@ const fetchReadme = async () => {
   try {
     const res = await pluginApi.readme(plugin.name);
 
+    if (requestId !== readmeRequestSeq) return;
     if (res.data.status !== "ok") {
       readmeError.value = res.data.message || tm("messages.operationFailed");
       return;
@@ -792,9 +800,12 @@ const fetchReadme = async () => {
 
     renderedReadme.value = renderMarkdown(content);
   } catch (err) {
+    if (requestId !== readmeRequestSeq) return;
     readmeError.value = err?.message || String(err);
   } finally {
-    readmeLoading.value = false;
+    if (requestId === readmeRequestSeq) {
+      readmeLoading.value = false;
+    }
   }
 };
 
