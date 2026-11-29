@@ -106,7 +106,9 @@ class _PollingHTTPXRequest(HTTPXRequest):
             self._on_timeout(err)
             raise
         else:
-            self._on_success()
+            status_code, _ = result
+            if 200 <= status_code < 300:
+                self._on_success()
             return result
 
 
@@ -299,6 +301,9 @@ class TelegramPlatformAdapter(Platform):
             "Rebuilding the Telegram application and HTTP client to recover polling.",
         )
         await self._shutdown_application(delete_commands=False)
+        if self._terminating:
+            self._polling_recovery_requested.clear()
+            return
         self._build_application()
         self._consecutive_polling_failures = 0
         self._last_polling_failure_at = 0.0

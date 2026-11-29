@@ -1344,6 +1344,50 @@ async def test_telegram_polling_request_reports_timeouts_and_success():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [407, 502, 503])
+async def test_telegram_polling_request_only_reports_success_for_2xx(status_code):
+    TelegramPlatformAdapter = _load_telegram_adapter()
+    module_globals = TelegramPlatformAdapter.__init__.__globals__
+    adapter = TelegramPlatformAdapter(
+        make_platform_config("telegram"), {}, asyncio.Queue()
+    )
+    adapter._loop = asyncio.get_running_loop()
+    adapter._consecutive_polling_failures = 2
+    on_success = MagicMock(wraps=adapter._on_polling_success)
+    on_timeout = MagicMock()
+    request = module_globals["_PollingHTTPXRequest"](
+        on_timeout=on_timeout, on_success=on_success
+    )
+    error_response = (status_code, b"Proxy error")
+    success_response = (200, b"{}")
+    request_args = {
+        "url": "https://api.telegram.org/bottest/getUpdates",
+        "method": "POST",
+    }
+
+    try:
+        with patch.object(
+            HTTPXRequest,
+            "do_request",
+            new=AsyncMock(side_effect=[error_response, success_response]),
+        ):
+            assert await request.do_request(**request_args) == error_response
+
+            on_success.assert_not_called()
+            assert adapter._consecutive_polling_failures == 2
+            assert adapter._last_polling_activity_at == 0.0
+
+            assert await request.do_request(**request_args) == success_response
+
+            on_success.assert_called_once_with()
+            on_timeout.assert_not_called()
+            assert adapter._consecutive_polling_failures == 0
+            assert adapter._last_polling_activity_at > 0.0
+    finally:
+        await request.shutdown()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("loop_state", ["missing", "closed"])
 async def test_telegram_polling_success_without_active_loop(loop_state):
     TelegramPlatformAdapter = _load_telegram_adapter()
@@ -1441,6 +1485,41 @@ async def test_telegram_recreate_application_is_skipped_during_termination():
 
     await adapter._recreate_application()
 
+    assert not adapter._polling_recovery_requested.is_set()
+
+
+@pytest.mark.asyncio
+async def test_telegram_recreate_application_stops_if_termination_begins_during_shutdown():
+    TelegramPlatformAdapter = _load_telegram_adapter()
+    adapter = TelegramPlatformAdapter(
+        make_platform_config("telegram"), {}, asyncio.Queue()
+    )
+    adapter._polling_recovery_requested.set()
+    shutdown_started = asyncio.Event()
+    finish_shutdown = asyncio.Event()
+
+    async def shutdown(*, delete_commands):
+        shutdown_started.set()
+        await finish_shutdown.wait()
+
+    with (
+        patch.object(
+            adapter, "_shutdown_application", new=AsyncMock(side_effect=shutdown)
+        ) as shutdown_application,
+        patch.object(adapter, "_build_application") as build_application,
+    ):
+        recreate_task = asyncio.create_task(adapter._recreate_application())
+        try:
+            await asyncio.wait_for(shutdown_started.wait(), timeout=1.0)
+            adapter._terminating = True
+            finish_shutdown.set()
+            await asyncio.wait_for(recreate_task, timeout=1.0)
+        finally:
+            recreate_task.cancel()
+            await asyncio.gather(recreate_task, return_exceptions=True)
+
+    shutdown_application.assert_awaited_once_with(delete_commands=False)
+    build_application.assert_not_called()
     assert not adapter._polling_recovery_requested.is_set()
 
 
