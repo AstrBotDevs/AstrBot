@@ -45,16 +45,16 @@ onBeforeUnmount(() => {
 </script>
 
 <!-- Not scoped: the tooltip renders in an overlay outside this component.
-     It is a card in the theme's surface colors, like the stats card that opens
-     from the same row, instead of Vuetify's translucent grey. The width cap is
-     the max-width prop: Vuetify writes max-width inline, over any CSS. -->
+     It is drawn like the menu cards (the stats card that opens from the same
+     row is one): theme surface colors, the menu radius and shadow, no border,
+     instead of Vuetify's translucent grey. The width cap is the max-width prop:
+     Vuetify writes max-width inline, over any CSS. -->
 <style>
 .v-tooltip > .v-overlay__content.action-tooltip {
   padding: 6px 10px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-menu);
   background: rgb(var(--v-theme-surface));
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--astrbot-menu-shadow);
   color: rgb(var(--v-theme-on-surface));
   line-height: 1.4;
   opacity: 1;
