@@ -66,8 +66,6 @@
   "status": {
     "enabled": "有効",
     "disabled": "無効",
-    "loaded": "有効",
-    "stopped": "無効",
     "system": "システム",
     "loading": "読み込み中…",
     "installed": "インストール済み",
@@ -205,10 +203,6 @@
         "logLevelHint": "このプラグインのログ出力にのみ影響します。再起動は不要で、すぐに反映されます",
         "followGlobal": "グローバル設定に従う"
       }
-    },
-    "loading": {
-      "title": "読み込み中…",
-      "logs": "ログ"
     },
     "uninstall": {
       "title": "プラグインを削除",
