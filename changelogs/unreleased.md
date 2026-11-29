@@ -73,5 +73,7 @@
 
 ### ChatUI appearance / ChatUI 外观
 
+- 桌面端可以拖动 ChatUI 侧边栏的右边缘调整宽度（200–480 px，默认 245 px），双击恢复默认；宽度保存在当前浏览器的 ChatUI 偏好中。
+- On desktop, drag the right edge of the ChatUI sidebar to resize it (200–480 px, 245 px by default) and double-click to restore the default; the width is saved in this browser's ChatUI preferences.
 - ChatUI 的模型按钮只显示模型名，不再显示提供商 ID；悬停显示完整的提供商 ID，菜单中仍按提供商列出。
 - The ChatUI model button shows only the model name instead of the provider ID; hover to see the full provider ID, and the menu still lists entries by provider.

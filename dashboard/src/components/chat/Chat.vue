@@ -3,21 +3,21 @@
     v-if="props.active"
     class="chat-ui"
     :style="{
-      '--astrbot-chat-sidebar-width': `${isMobile ? 0 : isSidebarCollapsed ? 56 : 245}px`,
+      '--astrbot-chat-sidebar-width': `${isMobile ? 0 : isSidebarCollapsed ? 56 : sidebarWidth}px`,
       '--astrbot-workbench-preferred-width': chatHeader.workbenchWidth ? `${chatHeader.workbenchWidth}px` : undefined,
     }"
     :class="{ 'is-dark': isDark, 'sidebar-collapsed': isSidebarCollapsed }"
   >
     <v-navigation-drawer
       class="chat-sidebar"
-      :class="{ collapsed: isSidebarCollapsed, 'sidebar-page-navigation': sidebarNavigation, 'chat-sidebar--paired': pairedNavigation }"
+      :class="{ collapsed: isSidebarCollapsed, 'sidebar-page-navigation': sidebarNavigation, 'chat-sidebar--paired': pairedNavigation, resizing: sidebarResizing }"
       :model-value="isMobile ? mobileDrawer.open : true"
       @update:model-value="isMobile && mobileDrawer.SET($event)"
       :permanent="!isMobile"
       :temporary="isMobile"
       :mobile-breakpoint="0"
       :rail="isSidebarCollapsed"
-      :width="245"
+      :width="sidebarWidth"
       :order="1"
       :rail-width="56"
       location="left"
@@ -242,6 +242,25 @@
           }}</span>
         </v-btn>
       </div>
+      <div
+        v-if="!isMobile && !isSidebarCollapsed"
+        class="chat-sidebar-resize-handle"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        :aria-label="tm('actions.resizeSidebar')"
+        :aria-valuenow="sidebarWidth"
+        :aria-valuemin="CHAT_SIDEBAR_WIDTH.min"
+        :aria-valuemax="CHAT_SIDEBAR_WIDTH.max"
+        @pointerdown="startSidebarResize"
+        @pointermove="resizeSidebar"
+        @pointerup="sidebarResizing = false"
+        @pointercancel="sidebarResizing = false"
+        @lostpointercapture="sidebarResizing = false"
+        @dblclick="customizer.SET_CHAT_SIDEBAR_WIDTH(CHAT_SIDEBAR_WIDTH.default)"
+        @keydown.left.prevent="customizer.SET_CHAT_SIDEBAR_WIDTH(sidebarWidth - 24)"
+        @keydown.right.prevent="customizer.SET_CHAT_SIDEBAR_WIDTH(chatSidebarWidthFor(sidebarWidth + 24, viewportWidth))"
+      />
     </v-navigation-drawer>
 
     <ChatSettingsDialog
@@ -688,7 +707,7 @@ import { useProviderModelSelection } from "@/composables/useProviderModelSelecti
 import { useChatHeaderStore } from "@/stores/chatHeader";
 import { useHeaderContextStore } from "@/stores/headerContext";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
-import { useCustomizerStore } from "@/stores/customizer";
+import { CHAT_SIDEBAR_WIDTH, chatSidebarWidthFor, useCustomizerStore } from "@/stores/customizer";
 import ProviderPage from "@/views/ProviderPage.vue";
 import ProviderChatCompletionPanel from "@/components/provider/ProviderChatCompletionPanel.vue";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
@@ -883,7 +902,10 @@ const {
 watch(settingsOpen, (open) => {
   if (open) void loadSttProviders();
 });
-const { smAndDown: isMobile } = useDisplay();
+const { smAndDown: isMobile, width: viewportWidth } = useDisplay();
+const sidebarWidth = computed(() =>
+  chatSidebarWidthFor(customizer.chatSidebarWidth, viewportWidth.value),
+);
 
 const pairedNavigation = computed(() => sidebarNavigation.value && !isMobile.value);
 
@@ -904,6 +926,30 @@ async function backToNavigation() {
   const previousRoute = sessionStorage.getItem("astrbot:last_bot_route") || "/";
   await router.push(previousRoute.startsWith("/chat") ? "/" : previousRoute);
   if (isMobile.value) mobileDrawer.SET(true);
+}
+
+// Drag the sidebar's right edge, the same way as the workbench's left edge.
+const sidebarResizing = ref(false);
+let sidebarResizeStartX = 0;
+let sidebarResizeStartWidth = 0;
+
+function startSidebarResize(event: PointerEvent) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  sidebarResizeStartX = event.clientX;
+  sidebarResizeStartWidth = sidebarWidth.value;
+  sidebarResizing.value = true;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+function resizeSidebar(event: PointerEvent) {
+  if (!sidebarResizing.value) return;
+  customizer.SET_CHAT_SIDEBAR_WIDTH(
+    chatSidebarWidthFor(
+      sidebarResizeStartWidth + event.clientX - sidebarResizeStartX,
+      viewportWidth.value,
+    ),
+  );
 }
 
 function toggleChatSidebar() {
@@ -2331,6 +2377,40 @@ async function stopCurrentSession() {
 .chat-sidebar.collapsed {
   background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface)));
   border-right: 0;
+}
+
+/* Starts below the toolbar band, which is the desktop window's drag region. */
+.chat-sidebar-resize-handle {
+  position: absolute;
+  top: var(--astrbot-toolbar-height, 42px);
+  bottom: 0;
+  right: -3px;
+  width: 7px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+.chat-sidebar-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: rgb(var(--v-theme-primary));
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.chat-sidebar-resize-handle:focus-visible::after,
+.chat-sidebar.resizing .chat-sidebar-resize-handle::after {
+  opacity: 0.35;
+}
+/* Follow the pointer without the drawer and page width animations. */
+.chat-sidebar.resizing,
+:global(.v-application:has(.chat-sidebar.resizing) .v-main) {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-sidebar-resize-handle::after {
+    transition: none;
+  }
 }
 
 .chat-sidebar :deep(.v-navigation-drawer__content) {
