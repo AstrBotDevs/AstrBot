@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -395,42 +396,100 @@ async def test_gemini_stream_keeps_narration_emitted_before_tool_call(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_gemini_stream_keeps_conversation_header_until_consumed(
+async def test_gemini_key_rotation_reuses_and_closes_http_client():
+    """Key rotation must not discard live HTTP connection pools."""
+    provider = ProviderGoogleGenAI(
+        {
+            "id": "test-provider",
+            "type": "googlegenai_chat_completion",
+            "key": ["key-1", "key-2", "key-3"],
+            "api_base": "http://localhost:3000",
+        },
+        {},
+    )
+    http_client = provider._http_client
+    assert http_client is not None
+
+    try:
+        for key in ("key-2", "key-3", "key-1"):
+            provider.set_key(key)
+            assert provider._http_client is http_client
+            assert provider.chosen_api_key == key
+            headers = provider.client._api_client._http_options.headers
+            assert headers["x-goog-api-key"] == key
+    finally:
+        await provider.terminate()
+
+    assert http_client.is_closed
+
+
+@pytest.mark.asyncio
+async def test_gemini_streams_use_request_scoped_headers_concurrently(
     monkeypatch,
 ):
-    """The conversation header must be present while the stream is consumed."""
+    """Independent streams must start concurrently with distinct headers."""
     provider = _gemini_stream_provider()
-    headers: dict[str, str] = {}
+    shared_headers: dict[str, str] = {}
     provider.client._api_client = SimpleNamespace(
-        _http_options=SimpleNamespace(headers=headers),
+        _http_options=SimpleNamespace(headers=shared_headers),
     )
-    observed_headers: list[str | None] = []
-
-    async def fake_stream():
-        observed_headers.append(headers.get("x-astrbot-conversation-id"))
-        yield _gemini_stream_chunk(text="ok")
+    started: list[str] = []
+    both_started = asyncio.Event()
+    observed_headers: list[tuple[str, str | None]] = []
 
     async def generate_content_stream(**kwargs):
+        conversation_id = kwargs["config"].http_options.headers[
+            "x-astrbot-conversation-id"
+        ]
+
+        async def fake_stream():
+            started.append(conversation_id)
+            if len(started) == 2:
+                both_started.set()
+            await asyncio.wait_for(both_started.wait(), timeout=1)
+            observed_headers.append(
+                (
+                    conversation_id,
+                    kwargs["config"].http_options.headers.get(
+                        "x-astrbot-conversation-id"
+                    ),
+                )
+            )
+            yield _gemini_stream_chunk(text=conversation_id)
+
         return fake_stream()
 
     monkeypatch.setattr(
-        provider.client.models, "generate_content_stream", generate_content_stream
+        provider.client.models,
+        "generate_content_stream",
+        generate_content_stream,
     )
-    responses = [
-        response
-        async for response in provider._query_stream(
-            payloads={
-                "messages": [{"role": "user", "content": "hello"}],
-                "model": "gemini-3.7-flash",
-            },
-            tools=None,
-            conversation_id="conversation-1",
-        )
-    ]
 
-    assert responses[-1].completion_text == "ok"
-    assert observed_headers == ["conversation-1"]
-    assert "x-astrbot-conversation-id" not in headers
+    async def consume(conversation_id: str) -> str:
+        responses = [
+            response
+            async for response in provider._query_stream(
+                payloads={
+                    "messages": [{"role": "user", "content": "hello"}],
+                    "model": "gemini-3.7-flash",
+                },
+                tools=None,
+                conversation_id=conversation_id,
+            )
+        ]
+        return responses[-1].completion_text
+
+    results = await asyncio.wait_for(
+        asyncio.gather(consume("conversation-1"), consume("conversation-2")),
+        timeout=2,
+    )
+
+    assert sorted(results) == ["conversation-1", "conversation-2"]
+    assert sorted(observed_headers) == [
+        ("conversation-1", "conversation-1"),
+        ("conversation-2", "conversation-2"),
+    ]
+    assert shared_headers == {}
 
 
 @pytest.mark.asyncio
