@@ -101,6 +101,41 @@
       "isLatest": "已经是最新版本了。",
       "fallback": "完整更新异常时，可仅重新下载 WebUI 作为兜底。",
       "downloadAndUpdate": "下载并更新"
+    },
+    "switchConfirm": {
+      "title": "确认切换版本",
+      "currentVersion": "当前版本",
+      "targetVersion": "目标版本",
+      "direction": {
+        "upgrade": "升级",
+        "downgrade": "降级",
+        "reinstall": "重新安装"
+      },
+      "backupTitle": "切换前建议先备份",
+      "backupDescription": "切换版本会替换程序文件，并可能执行数据库与配置迁移。建议先在「系统设置 → 数据备份与恢复」创建备份；降级或回退旧版时，需要恢复升级前的备份。",
+      "backupConfirm": "我已备份当前数据与配置",
+      "majorChangeBadge": "重大变更",
+      "majorChangeBadgeHint": "该版本包含重构、迁移或不兼容变更",
+      "majorChangeTitle": "该版本包含重构或不兼容变更",
+      "majorChangeDescription": "此版本在更新日志中声明了兼容性与升级说明，可能改动配置项、插件 API 或数据库结构。请先阅读更新日志，确认已备份并了解风险后再切换。",
+      "downgradeTitle": "你正在降级到旧版本",
+      "downgradeDescription": "降级不会自动回滚数据库与配置迁移，旧版本可能无法读取新数据。请先恢复升级前的备份。",
+      "downgradeHazardTitle": "降级会跨过破坏性更新",
+      "downgradeHazardDescription": "当前数据可能已按新版结构迁移，降级不会回滚这些改动，旧版可能无法读取或损坏现有数据。除非先恢复升级前的备份，否则不要降级。",
+      "crossedVersions": "跨过的版本",
+      "viewCrossedNotes": "查看 {version} 更新日志",
+      "unknownRange": "无法确认这次降级是否跨过迁移版本（当前版本不在发布列表中），请先查看更新日志并备份。",
+      "confirmDowngrade": "仍然降级",
+      "backupConfirmDowngrade": "我了解旧版无法读取当前数据，并已准备好恢复升级前的备份",
+      "viewNotes": "查看该版本更新日志",
+      "confirm": "确认切换",
+      "confirmRisky": "仍然切换",
+      "flags": {
+        "compatibility": "兼容性变更",
+        "breaking": "不兼容变更",
+        "migration": "数据迁移",
+        "refactor": "重构"
+      }
     }
   },
   "accountDialog": {

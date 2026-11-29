@@ -25,6 +25,11 @@ import type { Locale } from "@/i18n/types";
 import AboutPage from "@/views/AboutPage.vue";
 import { authApi, isLegacyFallbackError, statsApi, updatesApi } from "@/api/v1";
 import { getDesktopRuntimeInfo } from "@/utils/desktopRuntime";
+import {
+  detectReleaseRisk,
+  getDowngradeHazards,
+  getSwitchDirection,
+} from "@/utils/releaseRisk.mjs";
 
 enableKatex();
 enableMermaid();
@@ -194,6 +199,73 @@ const getSelectedGitHubProxy = () => {
 let releaseNotesDialog = ref(false);
 let selectedReleaseNotes = ref("");
 let selectedReleaseTag = ref("");
+
+// Version switch confirmation
+type ReleaseRisk = { flags: string[]; notes: string[]; major: boolean };
+type DowngradeHazard = { tag: string; flags: string[]; notes: string[] };
+const switchConfirmDialog = ref(false);
+const pendingRelease = ref<any | null>(null);
+const backupAcknowledged = ref(false);
+
+const releaseRisks = computed(() => {
+  const risks = new Map<string, ReleaseRisk>();
+  for (const release of releases.value) {
+    risks.set(
+      release.tag_name,
+      detectReleaseRisk(release.body || "", locale.value) as ReleaseRisk,
+    );
+  }
+  return risks;
+});
+
+const pendingSwitch = computed(() => {
+  const release = pendingRelease.value;
+  const risk = (
+    release
+      ? detectReleaseRisk(release.body || "", locale.value)
+      : { flags: [], notes: [], major: false }
+  ) as ReleaseRisk;
+  const direction = release
+    ? getSwitchDirection(botCurrVersion.value, release.tag_name)
+    : "unknown";
+  const downgrade =
+    release && direction === "downgrade"
+      ? (getDowngradeHazards(
+          botCurrVersion.value,
+          release.tag_name,
+          releases.value,
+          locale.value,
+        ) as { hazards: DowngradeHazard[]; complete: boolean })
+      : { hazards: [] as DowngradeHazard[], complete: true };
+  return {
+    tag: release?.tag_name || "",
+    body: release?.body || "",
+    direction,
+    risk,
+    downgradeHazards: downgrade.hazards,
+    severeDowngrade:
+      direction === "downgrade" && downgrade.hazards.length > 0,
+    downgradeRangeUnknown: direction === "downgrade" && !downgrade.complete,
+    preRelease: !!release && isPreRelease(release.tag_name),
+    risky: risk.major || direction === "downgrade",
+  };
+});
+
+const switchConfirmLabel = computed(() => {
+  if (pendingSwitch.value.severeDowngrade) {
+    return t("core.header.updateDialog.switchConfirm.confirmDowngrade");
+  }
+  if (pendingSwitch.value.risky) {
+    return t("core.header.updateDialog.switchConfirm.confirmRisky");
+  }
+  return t("core.header.updateDialog.switchConfirm.confirm");
+});
+
+const switchBackupLabel = computed(() =>
+  pendingSwitch.value.severeDowngrade
+    ? t("core.header.updateDialog.switchConfirm.backupConfirmDowngrade")
+    : t("core.header.updateDialog.switchConfirm.backupConfirm"),
+);
 
 const releasesHeader = computed(() => [
   { title: t("core.header.updateDialog.table.tag"), key: "tag_name" },
@@ -932,6 +1004,48 @@ function openReleaseNotesDialog(body: string, tag: string) {
   releaseNotesDialog.value = true;
 }
 
+function requestVersionSwitch(release: any) {
+  if (installLoading.value) return;
+  pendingRelease.value = release;
+  backupAcknowledged.value = false;
+  switchConfirmDialog.value = true;
+}
+
+function cancelVersionSwitch() {
+  switchConfirmDialog.value = false;
+}
+
+function confirmVersionSwitch() {
+  if (!pendingRelease.value || !backupAcknowledged.value) return;
+  const target = pendingRelease.value.tag_name;
+  switchConfirmDialog.value = false;
+  switchVersion(target);
+}
+
+function openPendingReleaseNotes() {
+  if (!pendingRelease.value) return;
+  openReleaseNotesDialog(pendingSwitch.value.body, pendingSwitch.value.tag);
+}
+
+function openCrossedReleaseNotes() {
+  const hazard = pendingSwitch.value.downgradeHazards[0];
+  if (!hazard) return;
+  const release = releases.value.find(
+    (item: any) => item.tag_name === hazard.tag,
+  );
+  if (release) {
+    openReleaseNotesDialog(release.body || "", release.tag_name);
+  }
+}
+
+function switchDirectionLabel(direction: string) {
+  return t(`core.header.updateDialog.switchConfirm.direction.${direction}`);
+}
+
+function riskFlagLabel(flag: string) {
+  return t(`core.header.updateDialog.switchConfirm.flags.${flag}`);
+}
+
 getVersion();
 checkUpdate();
 initPasswordWarningFromStorage();
@@ -1664,16 +1778,32 @@ onMounted(async () => {
                 :loading="releasesLoading"
               >
                 <template v-slot:item.tag_name="{ item }: { item: any }">
-                  <div class="d-flex align-center">
+                  <div class="d-flex align-center flex-wrap ga-1">
                     <span>{{ item.tag_name }}</span>
                     <v-chip
                       v-if="isPreRelease(item.tag_name)"
                       size="x-small"
                       color="warning"
                       variant="tonal"
-                      class="ml-2"
                     >
                       {{ t("core.header.updateDialog.preRelease") }}
+                    </v-chip>
+                    <v-chip
+                      v-if="releaseRisks.get(item.tag_name)?.major"
+                      size="x-small"
+                      color="error"
+                      variant="flat"
+                      :title="
+                        t(
+                          'core.header.updateDialog.switchConfirm.majorChangeBadgeHint',
+                        )
+                      "
+                    >
+                      {{
+                        t(
+                          "core.header.updateDialog.switchConfirm.majorChangeBadge",
+                        )
+                      }}
                     </v-chip>
                   </div>
                 </template>
@@ -1694,10 +1824,10 @@ onMounted(async () => {
                   >
                 </template>
                 <template
-                  v-slot:item.switch="{ item }: { item: { tag_name: string } }"
+                  v-slot:item.switch="{ item }: { item: any }"
                 >
                   <v-btn
-                    @click="switchVersion(item.tag_name)"
+                    @click="requestVersionSwitch(item)"
                     variant="tonal"
                     color="primary"
                     size="small"
@@ -1780,6 +1910,241 @@ onMounted(async () => {
             @click="updateStatusDialog = false"
           >
             {{ t("core.common.close") }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- 版本切换确认 -->
+    <v-dialog v-model="switchConfirmDialog" max-width="580">
+      <v-card>
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6">
+          {{ t("core.header.updateDialog.switchConfirm.title") }}
+        </v-card-title>
+        <v-card-text class="pt-4">
+          <div class="switch-version-row mb-4">
+            <div>
+              <div class="text-caption text-medium-emphasis">
+                {{
+                  t("core.header.updateDialog.switchConfirm.currentVersion")
+                }}
+              </div>
+              <div class="text-body-1 font-weight-medium">
+                {{ botCurrVersion }}
+              </div>
+            </div>
+            <v-icon class="switch-version-arrow" size="20">
+              mdi-arrow-right
+            </v-icon>
+            <div>
+              <div class="text-caption text-medium-emphasis">
+                {{ t("core.header.updateDialog.switchConfirm.targetVersion") }}
+              </div>
+              <div class="d-flex align-center flex-wrap ga-2">
+                <span class="text-h6 font-weight-bold">
+                  {{ pendingSwitch.tag }}
+                </span>
+                <v-chip
+                  v-if="pendingSwitch.direction !== 'unknown'"
+                  size="x-small"
+                  :color="
+                    pendingSwitch.direction === 'downgrade' ? 'error' : 'primary'
+                  "
+                  variant="tonal"
+                >
+                  {{ switchDirectionLabel(pendingSwitch.direction) }}
+                </v-chip>
+                <v-chip
+                  v-if="pendingSwitch.preRelease"
+                  size="x-small"
+                  color="warning"
+                  variant="tonal"
+                >
+                  {{ t("core.header.updateDialog.preRelease") }}
+                </v-chip>
+              </div>
+            </div>
+          </div>
+
+          <v-alert
+            type="warning"
+            variant="tonal"
+            border="start"
+            density="compact"
+            class="mb-3"
+          >
+            <div class="font-weight-medium mb-1">
+              {{ t("core.header.updateDialog.switchConfirm.backupTitle") }}
+            </div>
+            <div class="text-body-2">
+              {{
+                t("core.header.updateDialog.switchConfirm.backupDescription")
+              }}
+            </div>
+          </v-alert>
+
+          <v-alert
+            v-if="pendingSwitch.severeDowngrade"
+            type="error"
+            variant="flat"
+            border="start"
+            class="mb-3 switch-risk-alert"
+          >
+            <div class="d-flex align-center text-subtitle-1 font-weight-bold">
+              <v-icon class="mr-2" size="22">mdi-database-alert</v-icon>
+              {{
+                t(
+                  "core.header.updateDialog.switchConfirm.downgradeHazardTitle",
+                )
+              }}
+            </div>
+            <div class="text-body-2 mt-2">
+              {{
+                t(
+                  "core.header.updateDialog.switchConfirm.downgradeHazardDescription",
+                )
+              }}
+            </div>
+            <div class="text-caption font-weight-medium mt-3">
+              {{
+                t(
+                  "core.header.updateDialog.switchConfirm.crossedVersions",
+                )
+              }}
+            </div>
+            <div class="d-flex flex-wrap ga-1 mt-1">
+              <v-chip
+                v-for="hazard in pendingSwitch.downgradeHazards"
+                :key="hazard.tag"
+                size="x-small"
+                variant="outlined"
+                color="white"
+              >
+                {{ hazard.tag }}
+              </v-chip>
+            </div>
+            <v-btn
+              variant="text"
+              size="small"
+              color="white"
+              class="px-0 mt-2"
+              @click="openCrossedReleaseNotes"
+            >
+              <v-icon start size="16">mdi-text-box-search-outline</v-icon>
+              {{
+                t("core.header.updateDialog.switchConfirm.viewCrossedNotes", {
+                  version: pendingSwitch.downgradeHazards[0]?.tag || "",
+                })
+              }}
+            </v-btn>
+          </v-alert>
+
+          <v-alert
+            v-if="pendingSwitch.downgradeRangeUnknown"
+            type="warning"
+            variant="tonal"
+            border="start"
+            density="compact"
+            class="mb-3"
+          >
+            {{
+              t("core.header.updateDialog.switchConfirm.unknownRange")
+            }}
+          </v-alert>
+
+          <v-alert
+            v-if="pendingSwitch.risk.major && !pendingSwitch.severeDowngrade"
+            type="error"
+            variant="flat"
+            border="start"
+            class="mb-3 switch-risk-alert"
+          >
+            <div class="d-flex align-center text-subtitle-1 font-weight-bold">
+              <v-icon class="mr-2" size="22">mdi-alert-octagon</v-icon>
+              {{ t("core.header.updateDialog.switchConfirm.majorChangeTitle") }}
+            </div>
+            <div class="text-body-2 mt-2">
+              {{
+                t(
+                  "core.header.updateDialog.switchConfirm.majorChangeDescription",
+                )
+              }}
+            </div>
+            <div
+              v-if="pendingSwitch.risk.flags.length"
+              class="d-flex flex-wrap ga-1 mt-2"
+            >
+              <v-chip
+                v-for="flag in pendingSwitch.risk.flags"
+                :key="flag"
+                size="x-small"
+                variant="outlined"
+                color="white"
+              >
+                {{ riskFlagLabel(flag) }}
+              </v-chip>
+            </div>
+            <ul
+              v-if="pendingSwitch.risk.notes.length"
+              class="switch-risk-notes text-body-2"
+            >
+              <li v-for="note in pendingSwitch.risk.notes" :key="note">
+                {{ note }}
+              </li>
+            </ul>
+          </v-alert>
+
+          <v-alert
+            v-if="
+              pendingSwitch.direction === 'downgrade' &&
+              !pendingSwitch.severeDowngrade
+            "
+            type="error"
+            variant="tonal"
+            border="start"
+            density="compact"
+            class="mb-3"
+          >
+            <div class="font-weight-medium mb-1">
+              {{ t("core.header.updateDialog.switchConfirm.downgradeTitle") }}
+            </div>
+            <div class="text-body-2">
+              {{
+                t("core.header.updateDialog.switchConfirm.downgradeDescription")
+              }}
+            </div>
+          </v-alert>
+
+          <v-btn
+            variant="text"
+            size="small"
+            class="px-0"
+            @click="openPendingReleaseNotes"
+          >
+            <v-icon start size="16">mdi-text-box-search-outline</v-icon>
+            {{ t("core.header.updateDialog.switchConfirm.viewNotes") }}
+          </v-btn>
+
+          <v-checkbox
+            v-model="backupAcknowledged"
+            density="compact"
+            hide-details
+            class="mt-2"
+            :label="switchBackupLabel"
+          />
+        </v-card-text>
+        <v-card-actions class="pa-4 pt-0">
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="cancelVersionSwitch">
+            {{ t("core.common.dialog.cancelButton") }}
+          </v-btn>
+          <v-btn
+            :color="pendingSwitch.risky ? 'error' : 'primary'"
+            variant="flat"
+            :disabled="!backupAcknowledged"
+            @click="confirmVersionSwitch"
+          >
+            {{ switchConfirmLabel }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -2318,6 +2683,35 @@ onMounted(async () => {
   justify-content: space-between;
   align-items: center;
   gap: 16px;
+}
+
+.switch-version-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.switch-version-row > div:last-child {
+  min-width: 0;
+}
+
+.switch-version-arrow {
+  opacity: 0.6;
+}
+
+.switch-risk-alert {
+  border-left-width: 6px !important;
+}
+
+.switch-risk-notes {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.switch-risk-notes li + li {
+  margin-top: 4px;
 }
 
 .update-progress-panel,

@@ -101,6 +101,41 @@
       "isLatest": "Already the latest version.",
       "fallback": "Use this to re-download the WebUI if the full update path fails.",
       "downloadAndUpdate": "Download and Update"
+    },
+    "switchConfirm": {
+      "title": "Confirm Version Switch",
+      "currentVersion": "Current version",
+      "targetVersion": "Target version",
+      "direction": {
+        "upgrade": "Upgrade",
+        "downgrade": "Downgrade",
+        "reinstall": "Reinstall"
+      },
+      "backupTitle": "Back up before switching",
+      "backupDescription": "Switching versions replaces program files and may run database and configuration migrations. Create a backup in Settings → Data Backup & Restore first; downgrading requires the backup taken before the upgrade.",
+      "backupConfirm": "I have backed up my data and configuration",
+      "majorChangeBadge": "Major changes",
+      "majorChangeBadgeHint": "This release contains refactors, migrations or incompatible changes",
+      "majorChangeTitle": "This release contains refactors or incompatible changes",
+      "majorChangeDescription": "The changelog lists compatibility and upgrade notes for this release. Configuration options, plugin APIs or database structures may change. Read the changelog and confirm your backup before switching.",
+      "downgradeTitle": "You are downgrading",
+      "downgradeDescription": "Downgrading does not roll back database or configuration migrations, and the older version may not read new data. Restore the backup taken before the upgrade first.",
+      "downgradeHazardTitle": "Downgrade crosses breaking updates",
+      "downgradeHazardDescription": "The current data may already be migrated to the new schema. Downgrading does not roll those changes back, and the older version may fail to read or corrupt existing data. Do not downgrade unless you have the pre-upgrade backup ready to restore.",
+      "crossedVersions": "Crossed releases",
+      "viewCrossedNotes": "View {version} release notes",
+      "unknownRange": "Could not confirm whether this downgrade crosses a migration because the current version is not in the release list. Review the changelog and back up first.",
+      "confirmDowngrade": "Downgrade anyway",
+      "backupConfirmDowngrade": "I understand the older version cannot read current data and I have the pre-upgrade backup ready",
+      "viewNotes": "View release notes",
+      "confirm": "Switch version",
+      "confirmRisky": "Switch anyway",
+      "flags": {
+        "compatibility": "Compatibility changes",
+        "breaking": "Incompatible changes",
+        "migration": "Data migration",
+        "refactor": "Refactor"
+      }
     }
   },
   "accountDialog": {
