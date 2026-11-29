@@ -973,7 +973,10 @@ class MCPTool(FunctionTool, Generic[TContext]):
         )
 
         scope_error = await check_external_tool_workspace_scope(
-            context, self.mcp_tool.name, kwargs
+            context,
+            self.mcp_tool.name,
+            kwargs,
+            tool_parameters=getattr(self, "parameters", None),
         )
         if scope_error is not None:
             return mcp.types.CallToolResult(

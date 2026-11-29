@@ -261,7 +261,10 @@ class _PermissionGuardedTool(FunctionTool):
             getattr(self._wrapped, "mcp_tool", None), "name", self.name
         )
         scope_error = await check_external_tool_workspace_scope(
-            context, scope_tool_name, kwargs
+            context,
+            scope_tool_name,
+            kwargs,
+            tool_parameters=getattr(self._wrapped, "parameters", None),
         )
         if scope_error is not None:
             return scope_error

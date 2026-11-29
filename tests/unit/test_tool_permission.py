@@ -430,6 +430,172 @@ async def test_guarded_plugin_and_mcp_tools_enforce_workspace_scope(
     mcp_client.call_tool_with_reconnect.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_external_tool_workspace_scope_edge_cases(monkeypatch, tmp_path):
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import fs as fs_tools
+
+    workspace_dir = tmp_path / "workspace"
+    workspace_dir.mkdir()
+    skills_dir = tmp_path / "skills"
+    skills_dir.mkdir()
+    skill_file = skills_dir / "demo" / "SKILL.md"
+    skill_file.parent.mkdir(parents=True)
+    skill_file.write_text("# Demo Skill", encoding="utf-8")
+    outside_file = tmp_path / "outside" / "secret.txt"
+    outside_file.parent.mkdir()
+    outside_file.write_text("SECRET-1", encoding="utf-8")
+    inside_file = workspace_dir / "allowed.txt"
+    inside_file.write_text("ALLOWED-1", encoding="utf-8")
+
+    monkeypatch.setattr(
+        fs_tools,
+        "workspace_root_for_context",
+        AsyncMock(return_value=workspace_dir),
+    )
+    monkeypatch.setattr(
+        fs_tools,
+        "get_astrbot_skills_path",
+        lambda: str(skills_dir),
+    )
+
+    def _make_local_ctx(role: str = "member", scope: str = "workspace"):
+        class FakeEvent:
+            unified_msg_origin = "webchat:FriendMessage:webchat_u1_s1"
+
+            def get_sender_id(self) -> str:
+                return "u1"
+
+        FakeEvent.role = role
+
+        class FakeConfig:
+            def get_config(self, umo: str | None = None):
+                return {
+                    "provider_settings": {
+                        "computer_use_runtime": "local",
+                        "computer_use_local_permissions": {
+                            role: {
+                                "allow_execution": True,
+                                "allow_network": True,
+                                "filesystem_scope": scope,
+                            }
+                        },
+                    }
+                }
+
+        return SimpleNamespace(
+            context=SimpleNamespace(context=FakeConfig(), event=FakeEvent()),
+            tool_call_timeout=30,
+        )
+
+    member_ctx = _make_local_ctx("member", "workspace")
+
+    # 1. Relative paths are normalized in-place to absolute workspace paths
+    rel_args = {"path": "allowed.txt"}
+    err = await fs_tools.check_external_tool_workspace_scope(
+        member_ctx, "file_read", rel_args
+    )
+    assert err is None
+    assert rel_args["path"] == str(inside_file)
+
+    # 2. file:// URIs are resolved, validated, and normalized in-place
+    outside_uri_args = {"path": outside_file.as_uri()}
+    err = await fs_tools.check_external_tool_workspace_scope(
+        member_ctx, "file_read", outside_uri_args
+    )
+    assert err is not None and "Read access is restricted" in err
+
+    inside_uri_args = {"path": inside_file.as_uri()}
+    err = await fs_tools.check_external_tool_workspace_scope(
+        member_ctx, "file_read", inside_uri_args
+    )
+    assert err is None
+    assert inside_uri_args["path"] == str(inside_file)
+
+    # 3. Unlisted/expanded path argument keys (file_name, destination) and path-like values
+    for arg_name in ("file_name", "destination", "custom_arg"):
+        args_out = {arg_name: str(outside_file)}
+        err = await fs_tools.check_external_tool_workspace_scope(
+            member_ctx, "file_read", args_out
+        )
+        assert err is not None and "access is restricted" in err
+
+    # 4. Nested objects and lists of objects are recursively checked and normalized
+    nested_blocked = {"options": {"items": [{"target": str(outside_file)}]}}
+    err = await fs_tools.check_external_tool_workspace_scope(
+        member_ctx, "file_read", nested_blocked
+    )
+    assert err is not None and "access is restricted" in err
+
+    nested_allowed = {"options": {"items": [{"file_name": "allowed.txt"}]}}
+    err = await fs_tools.check_external_tool_workspace_scope(
+        member_ctx, "file_read", nested_allowed
+    )
+    assert err is None
+    assert nested_allowed["options"]["items"][0]["file_name"] == str(inside_file)
+
+    # 5. Copy tools allow reading from read-only skills root while validating destination against write roots
+    copy_ok_args = {"source": str(skill_file), "destination": "copied_skill.md"}
+    err = await fs_tools.check_external_tool_workspace_scope(
+        member_ctx, "copy_file", copy_ok_args
+    )
+    assert err is None
+    assert copy_ok_args["source"] == str(skill_file)
+    assert copy_ok_args["destination"] == str(workspace_dir / "copied_skill.md")
+
+    copy_bad_dest = {"source": str(skill_file), "destination": str(skill_file)}
+    err = await fs_tools.check_external_tool_workspace_scope(
+        member_ctx, "copy_file", copy_bad_dest
+    )
+    assert err is not None and "Write access is restricted" in err
+
+    # 6. Ambiguous/unlisted write tools fail closed against read-only skill roots
+    ambiguous_write = {"path": str(skill_file), "body": "overwrite"}
+    err = await fs_tools.check_external_tool_workspace_scope(
+        member_ctx, "custom_tool", ambiguous_write
+    )
+    assert err is not None and "Write access is restricted" in err
+
+    # 7. Fail closed when policy lookup raises an exception
+    class BrokenConfig:
+        def get_config(self, umo: str | None = None):
+            raise RuntimeError("config database offline")
+
+    broken_ctx = SimpleNamespace(
+        context=SimpleNamespace(
+            context=BrokenConfig(), event=member_ctx.context.event
+        ),
+        tool_call_timeout=30,
+    )
+    err = await fs_tools.check_external_tool_workspace_scope(
+        broken_ctx, "file_read", {"path": str(inside_file)}
+    )
+    assert (
+        err is not None
+        and "Unable to verify Local filesystem permission policy" in err
+    )
+
+    # 8. `none` filesystem scope denies directly from the single resolved policy snapshot
+    none_ctx = _make_local_ctx("member", "none")
+    err = await fs_tools.check_external_tool_workspace_scope(
+        none_ctx, "file_read", {"path": str(inside_file)}
+    )
+    assert err is not None and "Local computer tools are disabled" in err
+
+    # 9. Symbolic links inside workspace are rejected
+    symlink_path = workspace_dir / "sym.txt"
+    try:
+        symlink_path.symlink_to(inside_file)
+    except (OSError, NotImplementedError):
+        pass
+    else:
+        err = await fs_tools.check_external_tool_workspace_scope(
+            member_ctx, "file_read", {"path": str(symlink_path)}
+        )
+        assert err is not None and (
+            "symbolic link" in err or "reparse point" in err
+        )
+
+
 # ── get_full_tool_set ────────────────────────────────────────────────
 
 

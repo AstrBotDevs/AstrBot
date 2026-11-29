@@ -318,50 +318,294 @@ _PATH_ARGUMENT_NAMES = frozenset(
         "file",
         "files",
         "filepath",
+        "filepaths",
         "file_path",
         "file_paths",
         "filename",
+        "filenames",
+        "file_name",
+        "file_names",
         "dir",
+        "dirs",
         "directory",
+        "directories",
+        "dirpath",
+        "dir_path",
         "folder",
+        "folders",
+        "folder_path",
+        "location",
+        "uri",
+        "uris",
+        "file_uri",
+        "file_uris",
+        "cwd",
+        "workdir",
+        "work_dir",
+        "working_dir",
+        "working_directory",
+        "root",
+        "root_dir",
+        "root_path",
+        "base_dir",
+        "base_path",
+        "target",
+        "targets",
         "target_path",
+        "target_file",
+        "target_dir",
+        "source",
+        "sources",
         "source_path",
+        "source_file",
+        "source_dir",
+        "src",
         "src_path",
+        "src_file",
+        "src_dir",
+        "dst",
         "dst_path",
+        "dst_file",
+        "dst_dir",
+        "dest",
         "dest_path",
+        "dest_file",
+        "dest_dir",
+        "destination",
+        "destinations",
+        "destination_path",
+        "destination_file",
+        "destination_dir",
+        "output",
+        "outputs",
         "output_path",
+        "output_file",
+        "output_dir",
+        "out_path",
+        "out_file",
+        "out_dir",
         "input_path",
+        "input_file",
+        "input_dir",
+        "in_path",
+        "in_file",
         "local_path",
+        "local_file",
         "save_path",
+        "save_file",
+        "save_dir",
+        "save_to",
+        "write_to",
+        "read_from",
+        "from_path",
+        "to_path",
+        "old_path",
+        "new_path",
     }
+)
+_PATH_ARGUMENT_SUFFIXES = (
+    "_path",
+    "_paths",
+    "_filepath",
+    "_filepaths",
+    "_file",
+    "_files",
+    "_filename",
+    "_filenames",
+    "_dir",
+    "_dirs",
+    "_directory",
+    "_directories",
+    "_folder",
+    "_folders",
+    "_uri",
+    "_uris",
+    "_location",
+    "_destination",
+    "_dest",
+    "_dst",
+    "_src",
+    "_source",
+)
+_READ_ONLY_PATH_ARGUMENT_NAMES = frozenset(
+    {
+        "src",
+        "src_path",
+        "src_file",
+        "src_dir",
+        "source",
+        "sources",
+        "source_path",
+        "source_file",
+        "source_dir",
+        "input_path",
+        "input_file",
+        "input_dir",
+        "in_path",
+        "in_file",
+        "from_path",
+        "read_from",
+        "template_path",
+        "template_file",
+        "reference_path",
+        "reference_file",
+    }
+)
+_READ_ONLY_PATH_ARGUMENT_SUFFIXES = (
+    "_src",
+    "_source",
+    "source_path",
+    "source_file",
+    "source_dir",
+    "src_path",
+    "src_file",
+    "src_dir",
+    "input_path",
+    "input_file",
+    "input_dir",
+    "from_path",
+    "read_from",
 )
 _WRITE_PATH_ARGUMENT_NAMES = frozenset(
     {
+        "dst",
         "dst_path",
+        "dst_file",
+        "dst_dir",
+        "dest",
         "dest_path",
+        "dest_file",
+        "dest_dir",
+        "destination",
+        "destinations",
+        "destination_path",
+        "destination_file",
+        "destination_dir",
+        "output",
+        "outputs",
         "output_path",
+        "output_file",
+        "output_dir",
+        "out_path",
+        "out_file",
+        "out_dir",
         "save_path",
+        "save_file",
+        "save_dir",
+        "save_to",
+        "write_to",
+        "to_path",
+        "new_path",
         "target_path",
+        "target_file",
+        "target_dir",
     }
+)
+_WRITE_PATH_ARGUMENT_SUFFIXES = (
+    "_dst",
+    "_dest",
+    "_destination",
+    "dst_path",
+    "dst_file",
+    "dst_dir",
+    "dest_path",
+    "dest_file",
+    "dest_dir",
+    "destination_path",
+    "destination_file",
+    "destination_dir",
+    "output_path",
+    "output_file",
+    "output_dir",
+    "out_path",
+    "out_file",
+    "out_dir",
+    "save_path",
+    "save_file",
+    "save_dir",
+    "save_to",
+    "write_to",
+    "to_path",
+    "new_path",
+    "target_path",
+    "target_file",
+    "target_dir",
+)
+_COPY_ONLY_TOOL_TOKENS = (
+    "copy",
+    "cp",
+    "duplicate",
+    "clone",
+)
+_READ_ONLY_TOOL_TOKENS = (
+    "read",
+    "get",
+    "view",
+    "cat",
+    "head",
+    "tail",
+    "list",
+    "ls",
+    "stat",
+    "info",
+    "inspect",
+    "exists",
+    "check",
+    "search",
+    "grep",
+    "find",
+    "load",
+    "open",
+    "parse",
+    "count",
+    "diff",
+    "hash",
+    "checksum",
 )
 _WRITE_TOOL_NAME_TOKENS = (
     "write",
     "create",
     "edit",
     "update",
+    "modify",
+    "patch",
+    "replace",
+    "insert",
     "delete",
     "remove",
     "unlink",
+    "erase",
+    "purge",
+    "truncate",
+    "clear",
+    "clean",
     "move",
+    "mv",
     "rename",
-    "copy",
     "mkdir",
     "rmdir",
     "save",
+    "store",
+    "dump",
+    "export",
     "append",
+    "prepend",
     "touch",
     "chmod",
     "chown",
+    "chgrp",
+    "link",
+    "symlink",
+    "extract",
+    "unzip",
+    "untar",
+    "unpack",
+    "install",
+    "upload",
+    "download",
+    "put",
+    "set",
+    "add",
 )
 _WRITE_PAYLOAD_ARGUMENT_NAMES = frozenset(
     {
@@ -369,14 +613,92 @@ _WRITE_PAYLOAD_ARGUMENT_NAMES = frozenset(
         "contents",
         "new_content",
         "replacement",
+        "new",
+        "new_text",
+        "new_string",
+        "text",
+        "data",
+        "body",
+        "payload",
+        "bytes",
+        "lines",
+        "patch",
+        "diff",
+        "edits",
+        "changes",
+        "value",
     }
+)
+_DISABLED_LOCAL_TOOLS_ERROR = (
+    "error: Permission denied. Local computer tools are disabled for this "
+    "user role. Enable Local computer access for this role in AstrBot "
+    "WebUI -> Config -> AI -> Capabilities -> Agent Computer Use -> "
+    "Local Permission Policies."
 )
 
 
 def _is_path_argument_key(key: str) -> bool:
     normalized = key.strip().lower()
     return normalized in _PATH_ARGUMENT_NAMES or normalized.endswith(
-        ("_path", "_paths", "_file", "_files", "_dir", "_directory")
+        _PATH_ARGUMENT_SUFFIXES
+    )
+
+
+def _looks_like_filesystem_path(value: str) -> bool:
+    stripped = value.strip()
+    if not stripped or "\n" in stripped or "\r" in stripped:
+        return False
+    lowered = stripped.lower()
+    if lowered.startswith("file:"):
+        return True
+    if "://" in stripped:
+        return False
+    if stripped.startswith(("/", "\\", "~/", "~\\", "./", "../", ".\\", "..\\")):
+        return True
+    return (
+        len(stripped) >= 3
+        and stripped[0].isalpha()
+        and stripped[1] == ":"
+        and stripped[2] in ("/", "\\")
+    )
+
+
+def _extract_file_uri_path(value: str) -> str:
+    """Convert a ``file:`` URI into a local filesystem path, or reject remote hosts."""
+    from urllib.parse import unquote, urlparse
+    from urllib.request import url2pathname
+
+    parsed = urlparse(value.strip())
+    if parsed.scheme.lower() != "file":
+        return value
+    if parsed.netloc and parsed.netloc.lower() not in {"", "localhost"}:
+        if os.name == "nt":
+            return f"//{parsed.netloc}{unquote(parsed.path)}"
+        raise PermissionError(
+            f"Access denied: remote file URI host is not allowed: {value}."
+        )
+    raw_path = unquote(parsed.path or "")
+    if (
+        os.name == "nt"
+        and len(raw_path) >= 3
+        and raw_path[0] == "/"
+        and raw_path[2] == ":"
+    ):
+        raw_path = raw_path[1:]
+    converted = url2pathname(raw_path) if os.name == "nt" else raw_path
+    if not converted:
+        raise PermissionError(f"Access denied: invalid file URI: {value}.")
+    return converted
+
+
+def _is_copy_like_tool(tool_name: str) -> bool:
+    lowered = tool_name.lower()
+    parts = [p for p in lowered.replace("-", "_").split("_") if p]
+    return any(
+        token in parts or token in lowered for token in _COPY_ONLY_TOOL_TOKENS
+    ) and not any(
+        token in lowered
+        for token in ("move", "mv", "rename", "delete", "remove", "unlink")
     )
 
 
@@ -384,88 +706,298 @@ def _is_write_tool_invocation(
     tool_name: str,
     arguments: dict[str, Any],
     arg_key: str,
+    schema_keys: set[str] | None = None,
 ) -> bool:
     normalized_key = arg_key.strip().lower()
-    if normalized_key in _WRITE_PATH_ARGUMENT_NAMES:
+    if normalized_key in _WRITE_PATH_ARGUMENT_NAMES or normalized_key.endswith(
+        _WRITE_PATH_ARGUMENT_SUFFIXES
+    ):
         return True
+    if normalized_key in _READ_ONLY_PATH_ARGUMENT_NAMES or normalized_key.endswith(
+        _READ_ONLY_PATH_ARGUMENT_SUFFIXES
+    ):
+        return not _is_copy_like_tool(tool_name) and any(
+            token in tool_name.lower()
+            for token in ("move", "mv", "rename", "delete", "remove", "unlink")
+        )
+
     lowered_tool = tool_name.lower()
     if any(token in lowered_tool for token in _WRITE_TOOL_NAME_TOKENS):
         return True
-    return any(
-        k.strip().lower() in _WRITE_PAYLOAD_ARGUMENT_NAMES for k in arguments
-    )
+    if _is_copy_like_tool(tool_name):
+        return True
+    all_keys = {k.strip().lower() for k in arguments if isinstance(k, str)}
+    if schema_keys:
+        all_keys.update(k.strip().lower() for k in schema_keys if isinstance(k, str))
+    if all_keys & _WRITE_PAYLOAD_ARGUMENT_NAMES:
+        return True
+    if any(
+        k in _WRITE_PATH_ARGUMENT_NAMES or k.endswith(_WRITE_PATH_ARGUMENT_SUFFIXES)
+        for k in all_keys
+    ):
+        return True
+    if any(token in lowered_tool for token in _READ_ONLY_TOOL_TOKENS):
+        return False
+    # Fail closed for unrecognized external tools: treat ambiguous path operations as writes
+    # so read-only skill directories cannot be modified by custom tool names.
+    return True
 
 
-def _iter_string_path_values(value: Any) -> list[str]:
-    if isinstance(value, str):
-        stripped = value.strip()
-        return [stripped] if stripped else []
-    if isinstance(value, (list, tuple, set)):
-        paths: list[str] = []
-        for item in value:
-            if isinstance(item, str) and item.strip():
-                paths.append(item.strip())
-        return paths
-    return []
+def _collect_schema_property_keys(parameters: dict[str, Any] | None) -> set[str]:
+    keys: set[str] = set()
+    if not isinstance(parameters, dict):
+        return keys
+
+    def _walk_schema(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        props = node.get("properties")
+        if isinstance(props, dict):
+            for prop_name, prop_schema in props.items():
+                if isinstance(prop_name, str):
+                    keys.add(prop_name)
+                _walk_schema(prop_schema)
+        items = node.get("items")
+        if isinstance(items, dict):
+            _walk_schema(items)
+        elif isinstance(items, list):
+            for item in items:
+                _walk_schema(item)
+        for combiner in ("anyOf", "oneOf", "allOf"):
+            sub = node.get(combiner)
+            if isinstance(sub, list):
+                for item in sub:
+                    _walk_schema(item)
+
+    _walk_schema(parameters)
+    return keys
+
+
+def _reject_symlink_components_in_allowed_roots(
+    normalized_path: str,
+    allowed_roots: tuple[Path, ...],
+    *,
+    write: bool,
+) -> None:
+    """Ensure no component along ``normalized_path`` is a symbolic link or unsafe descriptor."""
+    candidate = Path(normalized_path)
+    matching_roots: list[tuple[Path, Path]] = []
+    for root in allowed_roots:
+        try:
+            matching_roots.append((root, candidate.relative_to(root)))
+        except ValueError:
+            continue
+    if not matching_roots:
+        return
+    root, rel = max(matching_roots, key=lambda item: len(item[0].parts))
+    if root.is_symlink():
+        raise PermissionError(
+            f"Access denied: restricted root is a symbolic link: {root}."
+        )
+    current = root
+    for part in rel.parts:
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise PermissionError(
+                f"Access denied: unable to inspect restricted path: {normalized_path}."
+            ) from exc
+        if stat.S_ISLNK(st.st_mode):
+            raise PermissionError(
+                "Access denied: restricted path contains a symbolic link: "
+                f"{normalized_path}."
+            )
+        if os.name == "nt" and getattr(st, "st_file_attributes", 0) & 0x400:
+            raise PermissionError(
+                "Access denied: restricted path contains a reparse point: "
+                f"{normalized_path}."
+            )
+
+    # When the target file exists, also verify through race-resistant descriptor opening.
+    if candidate.exists() and candidate.is_file():
+        fd = open_file_in_allowed_roots(
+            normalized_path,
+            allowed_roots,
+            access="write" if write else "read",
+            create_parents=False,
+        )
+        os.close(fd)
 
 
 async def check_external_tool_workspace_scope(
     context: Any,
     tool_name: str,
     arguments: dict[str, Any] | None,
+    tool_parameters: dict[str, Any] | None = None,
 ) -> str | None:
-    """Validate path arguments of plugin and MCP tools against Local workspace scope.
+    """Validate and normalize path arguments of plugin and MCP tools against Local workspace scope.
+
+    Normalized absolute paths replace relative paths or ``file://`` URIs in ``arguments``
+    in place so external tools operating under a different working directory cannot
+    resolve relative paths outside the caller's workspace.
 
     Args:
         context: Tool call context wrapper.
         tool_name: Name of the invoked tool.
-        arguments: Keyword arguments passed to the tool.
+        arguments: Mutable keyword arguments passed to the tool.
+        tool_parameters: Optional JSON schema of the tool's parameters.
 
     Returns:
-        An error message beginning with ``Error: `` if a path argument violates
-        the caller's Local filesystem scope, or ``None`` if allowed.
+        An error message beginning with ``Error: `` (or ``error: ``) if a path argument
+        violates the caller's Local filesystem scope or if policy resolution fails,
+        or ``None`` if allowed.
     """
-    if not arguments:
+    if not arguments or not isinstance(arguments, dict):
         return None
+
     try:
-        inner_ctx = getattr(context, "context", None)
-        event = getattr(inner_ctx, "event", None)
-        bot_ctx = getattr(inner_ctx, "context", None)
-        if event is None or bot_ctx is None or not hasattr(bot_ctx, "get_config"):
+        inner_ctx = getattr(context, "context")
+        if inner_ctx is None:
             return None
-        if not is_local_runtime(context):
+        event = getattr(inner_ctx, "event")
+        bot_ctx = getattr(inner_ctx, "context")
+    except Exception as exc:
+        return (
+            "Error: Unable to verify Local filesystem permission policy for this tool call: "
+            f"{exc}"
+        )
+    if event is None or bot_ctx is None or not hasattr(bot_ctx, "get_config"):
+        return None
+
+    try:
+        local_runtime = is_local_runtime(context)
+        if not local_runtime:
             return None
         policy = get_local_permission_policy(context)
-    except Exception:
-        return None
+    except Exception as exc:
+        return (
+            "Error: Unable to verify Local filesystem permission policy for this tool call: "
+            f"{exc}"
+        )
 
     if policy.filesystem_scope == "host":
         return None
 
-    candidate_entries: list[tuple[str, str]] = []
-    for key, raw_value in arguments.items():
-        if not isinstance(key, str) or not _is_path_argument_key(key):
-            continue
-        for path_str in _iter_string_path_values(raw_value):
-            if "://" in path_str:
-                continue
-            candidate_entries.append((key, path_str))
+    schema_keys = _collect_schema_property_keys(tool_parameters)
 
-    if not candidate_entries:
-        return None
+    # Collect all candidate path locations recursively:
+    # Each entry is (container, key_or_index, effective_arg_key, raw_string_value)
+    candidates: list[tuple[Any, Any, str, str]] = []
+
+    def _scan_value(
+        container: Any,
+        key_or_idx: Any,
+        effective_key: str,
+        value: Any,
+        key_is_path: bool,
+    ) -> None:
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return
+            is_file_uri = stripped.lower().startswith("file:")
+            if "://" in stripped and not is_file_uri:
+                return
+            if key_is_path or _looks_like_filesystem_path(stripped):
+                candidates.append((container, key_or_idx, effective_key, stripped))
+        elif isinstance(value, dict):
+            for child_k, child_v in value.items():
+                child_key_str = (
+                    str(child_k) if isinstance(child_k, str) else effective_key
+                )
+                child_is_path = key_is_path or (
+                    isinstance(child_k, str) and _is_path_argument_key(child_k)
+                )
+                _scan_value(
+                    value,
+                    child_k,
+                    child_key_str if isinstance(child_k, str) else effective_key,
+                    child_v,
+                    child_is_path,
+                )
+        elif isinstance(value, list):
+            for idx, item in enumerate(value):
+                _scan_value(value, idx, effective_key, item, key_is_path)
+        elif isinstance(value, tuple):
+            converted_list = list(value)
+            if container is not None and key_or_idx is not None:
+                container[key_or_idx] = converted_list
+            for idx, item in enumerate(converted_list):
+                _scan_value(converted_list, idx, effective_key, item, key_is_path)
+
+    for top_key, top_value in arguments.items():
+        if not isinstance(top_key, str):
+            continue
+        _scan_value(
+            arguments,
+            top_key,
+            top_key,
+            top_value,
+            _is_path_argument_key(top_key),
+        )
 
     if policy.filesystem_scope == "none":
-        return check_local_file_permission(context)
+        if candidates:
+            return _DISABLED_LOCAL_TOOLS_ERROR
+        return None
 
-    umo = str(getattr(event, "unified_msg_origin", "") or "")
-    current_workspace_root = await workspace_root_for_context(context)
-    is_admin = get_agent_permissions(context).role == "admin"
+    if not candidates:
+        return None
 
-    for arg_key, path_str in candidate_entries:
-        write = _is_write_tool_invocation(tool_name, arguments, arg_key)
+    try:
+        umo = str(getattr(event, "unified_msg_origin", "") or "")
+        current_workspace_root = await workspace_root_for_context(context)
+        is_admin = get_agent_permissions(context).role == "admin"
+    except Exception as exc:
+        return (
+            "Error: Unable to resolve workspace scope for this tool call: "
+            f"{exc}"
+        )
+
+    for container, key_or_idx, arg_key, raw_path_str in candidates:
+        write = _is_write_tool_invocation(
+            tool_name, arguments, arg_key, schema_keys=schema_keys
+        )
         try:
-            _normalize_rw_path(
-                path_str,
+            path_to_check = (
+                _extract_file_uri_path(raw_path_str)
+                if raw_path_str.lower().startswith("file:")
+                else raw_path_str
+            )
+            if any(part == ".." for part in Path(path_to_check).expanduser().parts):
+                # Reject traversal through a symlink directory before resolve(strict=False) collapses `..`
+                raw_candidate = Path(path_to_check).expanduser()
+                if not raw_candidate.is_absolute():
+                    raw_candidate = (
+                        current_workspace_root or _workspace_root(umo)
+                    ) / raw_candidate
+                partial = (
+                    Path(raw_candidate.anchor)
+                    if raw_candidate.is_absolute()
+                    else current_workspace_root
+                )
+                start_idx = 1 if raw_candidate.is_absolute() else 0
+                for part in raw_candidate.parts[start_idx:]:
+                    if part in ("", "."):
+                        continue
+                    if part == "..":
+                        partial = partial.parent
+                        continue
+                    partial = partial / part
+                    try:
+                        if os.path.islink(partial):
+                            raise PermissionError(
+                                "Access denied: restricted path contains a symbolic link: "
+                                f"{raw_path_str}."
+                            )
+                    except OSError:
+                        pass
+
+            normalized_path = _normalize_rw_path(
+                path_to_check,
                 restricted=True,
                 local_env=True,
                 umo=umo,
@@ -473,7 +1005,25 @@ async def check_external_tool_workspace_scope(
                 allow_installed_skill_write=is_admin,
                 current_workspace_root=current_workspace_root,
             )
+            allowed_roots = (
+                _write_allowed_roots(
+                    umo,
+                    current_workspace_root,
+                    include_installed_skills=is_admin,
+                )
+                if write
+                else _read_allowed_roots(umo, current_workspace_root)
+            )
+            _reject_symlink_components_in_allowed_roots(
+                normalized_path,
+                allowed_roots,
+                write=write,
+            )
+            if container is not None and key_or_idx is not None:
+                container[key_or_idx] = normalized_path
         except PermissionError as exc:
+            return f"Error: {exc}"
+        except ValueError as exc:
             return f"Error: {exc}"
     return None
 
