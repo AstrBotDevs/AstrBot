@@ -3087,19 +3087,18 @@ kbd {
   margin-bottom: 0.5rem;
 }
 
-/* A small solid right triangle tucked into the corner where the top line
-   meets an open right panel's left line: its right angle sits in the corner,
-   its legs run along both lines. It belongs to the chat column, so it follows
-   the panel's edge while the panel slides in or is resized, and it goes away
-   as soon as the panel starts closing. */
+/* A small static mark at the top of an open right panel's left line: a solid
+   triangle pointing right. It belongs to the chat column, so it follows the
+   panel's edge while the panel slides in or is resized, and it goes away as
+   soon as the panel starts closing. */
 @media (min-width: 960px) {
   .chat-main.has-side-panel::after {
     content: "";
     position: absolute;
-    top: 0;
-    right: 0;
-    border-top: 7px solid rgba(var(--v-theme-on-surface), 0.28);
-    border-left: 7px solid transparent;
+    top: 6px;
+    right: 6px;
+    border-left: 6px solid rgba(var(--v-theme-on-surface), 0.28);
+    border-block: 5px solid transparent;
     pointer-events: none;
   }
 }
