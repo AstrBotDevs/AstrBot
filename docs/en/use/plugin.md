@@ -137,6 +137,8 @@ On the **Installed** page, you can:
 | Handlers | Inspect the commands, tools, and other handlers registered by the plugin. |
 | Delete | Uninstall a plugin. The dialog lets you separately choose whether to also delete its configuration and persistent data. |
 
+Plugins with an available update are listed first so you can handle them before anything else; they return to their original position once updated.
+
 Pay attention to the options for deleting plugin configuration files and persistent data. Leave the corresponding option unchecked if you want to retain settings or business data.
 
 ## Plugins, MCP, and Skills
