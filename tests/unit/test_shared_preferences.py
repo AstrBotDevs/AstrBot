@@ -1,4 +1,7 @@
 import asyncio
+import json
+import subprocess
+import sys
 import time
 
 import pytest
@@ -266,3 +269,40 @@ async def test_sync_get_reads_persisted_value_with_exhausted_pool(preferences):
     finally:
         for connection in connections:
             await connection.close()
+
+
+@pytest.mark.asyncio
+async def test_temporary_cache_expires_lazily_without_scheduler(
+    preferences, monkeypatch
+):
+    """Temporary cache keeps entries within 24h and resets lazily after expiry."""
+    store, _ = preferences
+    assert not hasattr(store, "_scheduler")
+    now = 1000.0
+    monkeypatch.setattr(
+        "astrbot.core.utils.shared_preferences.time.monotonic", lambda: now
+    )
+    store._temporary_cache_reset_at = now
+    store.temporary_cache["_ws_favicon"]["https://example.com"] = "icon"
+
+    now += 86399.0
+    assert store.temporary_cache["_ws_favicon"]["https://example.com"] == "icon"
+
+    now += 1.0
+    assert dict(store.temporary_cache) == {}
+
+
+def test_shared_preferences_import_skips_apscheduler():
+    """Importing SharedPreferences does not eagerly import apscheduler."""
+    probe = (
+        "import json, sys; "
+        "import astrbot.core.utils.shared_preferences; "
+        "print(json.dumps('apscheduler' in sys.modules))"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert json.loads(proc.stdout) is False

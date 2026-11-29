@@ -1,11 +1,11 @@
 import asyncio
 import os
 import threading
+import time
 from collections import defaultdict
 from copy import deepcopy
 from typing import Any, TypeVar, overload
 
-from apscheduler.schedulers.background import BackgroundScheduler
 from deprecated import deprecated
 from sqlmodel import delete
 
@@ -17,6 +17,7 @@ from .astrbot_path import get_astrbot_data_path
 
 _VT = TypeVar("_VT")
 _MISSING = object()
+_TEMP_CACHE_TTL_SECONDS = 86400.0
 _WriteOperation = tuple[
     str,
     str,
@@ -36,8 +37,8 @@ class SharedPreferences:
             )
         self.path = json_storage_path
         self.db_helper = db_helper
-        self.temporary_cache: dict[str, dict[str, Any]] = defaultdict(dict)
-        """automatically clear per 24 hours. Might be helpful in some cases XD"""
+        self._temporary_cache: dict[str, dict[str, Any]] = defaultdict(dict)
+        self._temporary_cache_reset_at = time.monotonic()
 
         # In-memory overlay of preferences written through this process. It gives
         # read-after-write visibility for both sync and async APIs while writes
@@ -63,14 +64,15 @@ class SharedPreferences:
         self._warned_sync_read_unsupported = False
         self._warned_sync_range_read_unsupported = False
 
-        self._scheduler = BackgroundScheduler()
-        self._scheduler.add_job(
-            self._clear_temporary_cache, "interval", hours=24, id="clear_sp_temp_cache"
-        )
-        self._scheduler.start()
-
-    def _clear_temporary_cache(self) -> None:
-        self.temporary_cache.clear()
+    @property
+    def temporary_cache(self) -> dict[str, dict[str, Any]]:
+        """Return the process-local scratch cache, clearing it lazily every 24h."""
+        now = time.monotonic()
+        with self._cache_lock:
+            if now - self._temporary_cache_reset_at >= _TEMP_CACHE_TTL_SECONDS:
+                self._temporary_cache.clear()
+                self._temporary_cache_reset_at = now
+        return self._temporary_cache
 
     def _apply_cache_operation(self, operation: _WriteOperation) -> None:
         """Apply one preference mutation to the in-memory cache.
@@ -291,10 +293,8 @@ class SharedPreferences:
             await self._writer_task
 
     async def close(self) -> None:
-        """Flush pending writes and stop the temporary-cache scheduler."""
+        """Flush pending writes."""
         await self.flush()
-        if self._scheduler.running:
-            self._scheduler.shutdown(wait=False)
 
     async def get_async(
         self,
