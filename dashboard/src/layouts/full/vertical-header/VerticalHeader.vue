@@ -2608,19 +2608,6 @@ html {
   box-shadow: none !important;
 }
 
-/* Desktop ChatUI: a 1px line along the top bar's bottom, drawn inside so the
-   toolbar keeps its height; a docked right panel's left line meets it. On
-   phones the panels open full screen, so there is no line. Not in the macOS
-   desktop shell, where the top bar is the full-width window bar above the
-   sidebar and the line would run across the whole window. */
-@media (min-width: 960px) {
-  html:not([data-astrbot-desktop-platform='macos']) .top-header.chat-mode-header,
-  html:not([data-astrbot-desktop-platform='macos'])
-    .top-header.chat-mode-header.chat-mode-header--dark {
-    box-shadow: inset 0 -1px 0 rgba(var(--v-theme-on-surface), 0.1) !important;
-  }
-}
-
 html[data-astrbot-desktop-platform='macos'] .top-header,
 html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header,
 html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mode-header--dark {

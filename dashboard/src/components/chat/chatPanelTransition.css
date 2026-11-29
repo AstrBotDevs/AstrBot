@@ -42,9 +42,9 @@
 
 /* On desktop a right panel opens below the top bar as a sheet docked into the
    chat area's right edge, so the top bar keeps the same icons whether a
-   panel is open or not. Its left line meets the top bar's bottom line at a
-   square corner; the top bar draws the line above it. The doubled class
-   outranks each panel's own scoped border rules, whatever its root tag. */
+   panel is open or not. It keeps a left line and has no other border. The
+   doubled class outranks each panel's own scoped border rules, whatever its
+   root tag. */
 @media (min-width: 960px) {
   .chat-ui > .chat-side-panel.chat-side-panel {
     border: 0;
