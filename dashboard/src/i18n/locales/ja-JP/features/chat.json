@@ -119,6 +119,7 @@
     "llmService": "LLM サービス",
     "speechToText": "音声認識",
     "editDisplayName": "セッション名を編集",
+    "renameTitleHint": "ダブルクリックまたは Enter キーで名前を変更",
     "displayName": "セッション名",
     "displayNameUpdated": "セッション名を更新しました",
     "displayNameUpdateFailed": "セッション名の更新に失敗しました",
@@ -308,6 +309,10 @@
     "connection": {
       "title": "接続に問題が発生しました",
       "description": "ネットワーク接続を確認して、しばらくしてから再試行してください。"
+    },
+    "ffmpegNotFound": {
+      "title": "FFmpeg が見つかりません",
+      "description": "AstrBot の実行環境に FFmpeg をインストールし、PATH に追加してから再試行してください。"
     },
     "generic": {
       "title": "返信を完了できませんでした",

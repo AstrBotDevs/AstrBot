@@ -131,11 +131,13 @@ On the **Installed** page, you can:
 
 | Action | When to use it |
 | --- | --- |
-| Update | Download the author's new code. Read the changes first and back up configuration and data for important plugins. |
+| Update | Click the update icon on the card, then click **Confirm Update**. The dialog shows the target version's changelog when the marketplace provides one. To update all eligible plugins together, choose **Update All Plugins**. The confirmation button shows progress while the update runs. Back up configuration and data for important plugins. |
 | Reload | Load the existing code again, for example after fixing dependencies or editing code. Reloading does not download a new version. |
-| Open / Close plugin | Activate or stop the plugin. Close it when you temporarily do not need it, keeping its files for later use. |
+| Open / Close plugin | Use the switch on the card to activate or stop the plugin. Close it when you temporarily do not need it, keeping its files for later use. |
 | Handlers | Inspect the commands, tools, and other handlers registered by the plugin. |
 | Delete | Uninstall a plugin. The dialog lets you separately choose whether to also delete its configuration and persistent data. |
+
+Plugins with an available update are listed first so you can handle them before anything else; they return to their original position once updated.
 
 Pay attention to the options for deleting plugin configuration files and persistent data. Leave the corresponding option unchecked if you want to retain settings or business data.
 

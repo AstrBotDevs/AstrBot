@@ -66,8 +66,6 @@
   "status": {
     "enabled": "有効",
     "disabled": "無効",
-    "loaded": "有効",
-    "stopped": "無効",
     "system": "システム",
     "loading": "読み込み中…",
     "installed": "インストール済み",
@@ -206,10 +204,6 @@
         "followGlobal": "グローバル設定に従う"
       }
     },
-    "loading": {
-      "title": "読み込み中…",
-      "logs": "ログ"
-    },
     "uninstall": {
       "title": "プラグインを削除",
       "message": "現在のプラグインを削除しますか？",
@@ -241,7 +235,9 @@
       "title": "プラグインを更新",
       "sectionTitle": "更新",
       "downloadSource": "次の場所から更新パッケージをインストールします：",
-      "confirm": "更新する"
+      "confirm": "更新する",
+      "changelogUnavailable": "更新履歴を読み込めませんでした。",
+      "retryChangelog": "再試行"
     },
     "danger_warning": {
       "title": "警告",

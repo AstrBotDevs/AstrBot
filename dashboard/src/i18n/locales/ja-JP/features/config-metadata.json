@@ -1486,8 +1486,8 @@
         "hint": "外部サービスは、AstrBot が生成したコールバックリンク（ファイルダウンロードリンクなど）を通じて AstrBot バックエンドへアクセスする場合があります。AstrBot はデプロイ環境で外部から到達可能なホストアドレス（ホスト）を自動判定できないため、この設定で外部サービスから AstrBot へアクセスするアドレスを明示的に指定します。例: [http://localhost:6185](http://localhost:6185)、[https://example.com](https://example.com)。"
       },
       "disable_metrics": {
-        "description": "匿名利用統計を無効化",
-        "hint": "この設定を有効にすると、AstrBot は匿名の利用統計データをアップロードしません。"
+        "description": "ユーザーエクスペリエンス改善プログラムを無効化",
+        "hint": "オンにすると、AstrBot はユーザーエクスペリエンス改善プログラムに必要な匿名の使用データをアップロードしなくなります。"
       },
       "dashboard": {
         "trust_proxy_headers": {
@@ -2100,6 +2100,14 @@
       "fishaudio-tts-reference-id": {
         "description": "reference_id",
         "hint": "fishaudio TTS の参照モデル ID（任意）です。指定すると、キャラクター名で検索せずにモデル ID を直接使用します。例: 626bb6d3f3364c9cbc3aa6a67300a664。その他のモデル: https://fish.audio/zh-CN/discovery。モデル詳細画面でモデル ID をコピーできます。"
+      },
+      "fishaudio-tts-format": {
+        "description": "音声フォーマット",
+        "hint": "FishAudio TTS が返す音声フォーマットです。互換性維持のためデフォルトは wav です。長文音声ではファイルサイズを大幅に削減できる mp3 を推奨します。"
+      },
+      "fishaudio-tts-mp3-bitrate": {
+        "description": "MP3 ビットレート (kbps)",
+        "hint": "音声フォーマットに mp3 を選択した場合のみ有効です。64 / 128 / 192 kbps から選択でき、デフォルトは 128 です。"
       },
       "whisper_hint": {
         "description": "Whisper モデルをローカルデプロイする際の注意事項",
