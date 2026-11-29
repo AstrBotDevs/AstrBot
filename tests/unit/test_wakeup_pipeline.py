@@ -88,7 +88,9 @@ async def runtime(monkeypatch):
         get_event_queue=lambda: queue,
         get_platform_inst=lambda _: SimpleNamespace(meta=lambda: metadata),
         get_config=lambda **_: config,
-        get_locale=AsyncMock(return_value=config["platform_settings"].get("locale", "zh-CN")),
+        get_locale=AsyncMock(
+            return_value=config["platform_settings"].get("locale", "zh-CN")
+        ),
         astrbot_config_mgr=SimpleNamespace(
             _create_message_config=lambda _: (copy.deepcopy(config), frozenset())
         ),
@@ -176,7 +178,9 @@ async def runtime(monkeypatch):
             provider=provider,
             request=prepared.request,
             run_context=ContextWrapper(
-                context=SimpleNamespace(event=event, send_to_user=True, _output_turn=None)
+                context=SimpleNamespace(
+                    event=event, send_to_user=True, _output_turn=None
+                )
             ),
             tool_executor=MagicMock(),
             agent_hooks=BaseAgentRunHooks(),
@@ -232,7 +236,9 @@ async def runtime(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["cron", "background_task", "plugin"])
-async def test_wakeup_output_policy_preserves_explicit_sends_and_history(runtime, source):
+async def test_wakeup_output_policy_preserves_explicit_sends_and_history(
+    runtime, source
+):
     """Keep explicit sends and history when automatic replies are disabled.
 
     Args:
@@ -544,8 +550,12 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
 
     original = native_builder.build_main_agent
     store = database.conversation_store
-    conversation = await store.create(umo="target:FriendMessage:alice", platform_id="target")
-    writer = ConversationEventWriter(store, await store.read(conversation.conversation_id))
+    conversation = await store.create(
+        umo="target:FriendMessage:alice", platform_id="target"
+    )
+    writer = ConversationEventWriter(
+        store, await store.read(conversation.conversation_id)
+    )
 
     async def build(**kwargs):
         result = await original(**kwargs)
@@ -629,7 +639,58 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
     assert output not in json.dumps(history)
     events = await store.events(conversation.conversation_id)
     assert not any(event.type == "context.rebased" for event in events)
-    assert sum(
-        event.type == "message.appended" and event.payload["message"]["role"] == "user"
-        for event in events
-    ) == 1
+    assert (
+        sum(
+            event.type == "message.appended"
+            and event.payload["message"]["role"] == "user"
+            for event in events
+        )
+        == 1
+    )
+
+
+@pytest.mark.asyncio
+async def test_whitelist_and_session_status_stages_normalize_sets():
+    """WhitelistCheckStage builds a trimmed set and SessionStatusCheckStage skips empty blacklists."""
+    from astrbot.core.pipeline.session_status_check.stage import SessionStatusCheckStage
+    from astrbot.core.pipeline.whitelist_check.stage import WhitelistCheckStage
+
+    wl_stage = WhitelistCheckStage()
+    await wl_stage.initialize(
+        SimpleNamespace(
+            astrbot_config={
+                "platform_settings": {
+                    "enable_id_white_list": True,
+                    "id_whitelist": [" 123 ", "", "  ", "456"],
+                    "wl_ignore_admin_on_group": True,
+                    "wl_ignore_admin_on_friend": True,
+                    "id_whitelist_log": False,
+                }
+            }
+        )
+    )
+    assert wl_stage.whitelist == {"123", "456"}
+    assert isinstance(wl_stage.whitelist, set)
+
+    event = MagicMock()
+    event.unified_msg_origin = "test:FriendMessage:u1"
+    event.get_group_id.return_value = ""
+    ss_stage = SessionStatusCheckStage()
+    await ss_stage.initialize(
+        SimpleNamespace(
+            plugin_manager=SimpleNamespace(
+                context=SimpleNamespace(
+                    get_config=lambda umo: {"platform_settings": {"id_blacklist": []}},
+                    conversation_manager=SimpleNamespace(),
+                )
+            )
+        )
+    )
+    await ss_stage.process(event)
+    event.stop_event.assert_not_called()
+
+    ss_stage.ctx.plugin_manager.context.get_config = lambda umo: {
+        "platform_settings": {"id_blacklist": ["", "  "]}
+    }
+    await ss_stage.process(event)
+    event.stop_event.assert_not_called()
