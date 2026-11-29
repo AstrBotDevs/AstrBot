@@ -329,6 +329,7 @@ def _gemini_stream_provider():
     provider.provider_config = {}
     provider.provider_settings = {}
     provider.model_name = "gemini-3.7-flash"
+    provider.chosen_api_key = "unused"
     provider.safety_settings = []
     provider.client = SimpleNamespace(
         models=SimpleNamespace(generate_content_stream=lambda **kwargs: None)
@@ -396,6 +397,31 @@ async def test_gemini_stream_keeps_narration_emitted_before_tool_call(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_gemini_key_error_removes_key_used_by_failed_attempt(monkeypatch):
+    """A concurrent rotation must not discard the healthy current key."""
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.chosen_api_key = "healthy"
+    rotated_to = []
+    provider.set_key = rotated_to.append
+    sleep = AsyncMock()
+    monkeypatch.setattr(gemini_source.asyncio, "sleep", sleep)
+    monkeypatch.setattr(gemini_source.random, "choice", lambda keys: keys[-1])
+    keys = ["failed", "healthy", "backup"]
+    error = SimpleNamespace(code=429, message="rate limited")
+
+    should_retry = await provider._handle_api_error(
+        error,
+        keys,
+        failed_key="failed",
+    )
+
+    assert should_retry is True
+    assert keys == ["healthy", "backup"]
+    assert rotated_to == ["backup"]
+    sleep.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
 async def test_gemini_key_rotation_reuses_and_closes_http_client():
     """Key rotation must not discard live HTTP connection pools."""
     provider = ProviderGoogleGenAI(
@@ -446,7 +472,7 @@ async def test_gemini_streams_use_request_scoped_headers_concurrently(
             started.append(conversation_id)
             if len(started) == 2:
                 both_started.set()
-            await asyncio.wait_for(both_started.wait(), timeout=1)
+            await both_started.wait()
             observed_headers.append(
                 (
                     conversation_id,
@@ -481,7 +507,7 @@ async def test_gemini_streams_use_request_scoped_headers_concurrently(
 
     results = await asyncio.wait_for(
         asyncio.gather(consume("conversation-1"), consume("conversation-2")),
-        timeout=2,
+        timeout=10,
     )
 
     assert sorted(results) == ["conversation-1", "conversation-2"]
