@@ -44,10 +44,11 @@ ruff check .
 Every new test taxes every future PR, so unjustified test diffs get deleted in review.
 
 - **Default: no new tests** — do not add tests unless the task explicitly asks for tests.
-- **Scratch verification is fine; committing it is NOT.** Need to prove your change? Write a throwaway test, run it, delete it, paste the output in the PR.
-- **Bug fix: at most one fast, deterministic regression test** (no network, no sleeps, no full app boot). Startup / dashboard / platform bugs: verify with `uv run scripts/smoke_startup_check.py` plus manual steps in the PR.
+- **Write only for regressions you can name.** A test earns its place only when a later edit by someone else could silently change behavior that no existing test guards — shared interfaces with many callers, protocol/storage/parsing semantics, or non-obvious edges (dates, encodings, concurrency, permissions). State the risk in the PR description; the reviewer verifies it.
+- **Bug fix: at most one regression test, only when it pins a nameable risk** — fast and deterministic (no network, no sleeps, no full app boot). Otherwise reproduce the bug, confirm the fix, and paste the evidence in the PR. Startup / dashboard / platform bugs: verify with `uv run scripts/smoke_startup_check.py` plus manual steps in the PR.
 - **Feature: at most three behavioral tests** asserting the new user-visible behavior (not implementation details), justified in the PR description.
-- **Refactor: no new tests** — behavior is unchanged; the existing suite passing is the proof.
+- **Refactor: at most one characterization test** — only when the code being restructured is fragile and existing coverage is thin; pin current behavior before changing it.
+- **Scratch verification is fine; committing it is NOT.** Need to prove your change? Write a throwaway test, run it, delete it, paste the output in the PR.
 - **Never commit:** exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or the running app (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
 - **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behavior change is fine; say so in the PR.
 - **Always run** the existing tests your change touches and paste the results in the PR.
