@@ -45,17 +45,17 @@ onBeforeUnmount(() => {
 </script>
 
 <!-- Not scoped: the tooltip renders in an overlay outside this component.
-     A solid dark card stays crisp in both themes (Vuetify's default is a
-     translucent grey that looks washed out on dark backgrounds). The width cap
-     is the max-width prop: Vuetify writes max-width inline, over any CSS. -->
+     It is a card in the theme's surface colors, like the stats card that opens
+     from the same row, instead of Vuetify's translucent grey. The width cap is
+     the max-width prop: Vuetify writes max-width inline, over any CSS. -->
 <style>
 .v-tooltip > .v-overlay__content.action-tooltip {
   padding: 6px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
   border-radius: 8px;
-  background: #262626;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
-  color: #fff;
+  background: rgb(var(--v-theme-surface));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  color: rgb(var(--v-theme-on-surface));
   line-height: 1.4;
   opacity: 1;
 }
@@ -68,6 +68,6 @@ onBeforeUnmount(() => {
 .action-tooltip-description {
   margin-top: 1px;
   font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.62);
+  color: rgba(var(--v-theme-on-surface), 0.62);
 }
 </style>
