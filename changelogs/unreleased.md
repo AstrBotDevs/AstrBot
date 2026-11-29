@@ -39,6 +39,11 @@
 - 分块上传的清理任务在没有事件循环时不再留下未等待的协程。
 - The chunked-upload cleanup task no longer leaves an unawaited coroutine when no event loop is running.
 
+### WebUI dark theme / WebUI 深色主题
+
+- 深色主题下侧边栏和顶栏的外框色改为 `#121212`，比页面背景（`#1a1a1a`）深一级，主内容区的圆角卡片和浅色主题一样能看出来。
+- Dark theme: the sidebars and the top bar use `#121212`, one step darker than the page background (`#1a1a1a`), so the rounded content card stands out from them as it does in the light theme.
+
 ### ChatUI header / ChatUI 顶栏
 
 - 双击 ChatUI 顶栏中间的对话标题即可在原处重命名当前对话（聚焦标题后按 Enter 或 F2 也可以）：回车或点别处保存，Esc 取消；只有项目标题、没有打开对话时，以及在模型配置页时不响应。
