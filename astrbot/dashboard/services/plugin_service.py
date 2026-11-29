@@ -22,6 +22,7 @@ from astrbot.core.astr_agent_runtime.computer.computer_client import (
 )
 from astrbot.core.config.default import PLUGIN_DEFAULT_REGISTRY_URL
 from astrbot.core.repository import (
+    GitHubRepository,
     GitUnavailableError,
     normalize_repository_url,
     parse_repository_url,
@@ -40,6 +41,14 @@ from astrbot.core.star.star_manager import (
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_temp_path
 
 PLUGIN_UPDATE_CONCURRENCY = 3
+PLUGIN_MARKET_README_MAX_BYTES = 1024 * 1024
+PLUGIN_MARKET_README_TIMEOUT_SECONDS = 15
+PLUGIN_MARKET_README_FILENAMES = (
+    "README.md",
+    "readme.md",
+    "README_zh.md",
+    "README_zh-CN.md",
+)
 PLUGIN_OPERATION_FAILED_MESSAGE = "插件操作失败，请查看服务端日志。"
 PLUGIN_UPDATE_FAILED_MESSAGE = "更新失败，请查看服务端日志。"
 PLUGIN_INSTALL_SOURCES_KEY = "plugin_install_sources"
@@ -2007,6 +2016,118 @@ class PluginService:
         if not plugin_dir.is_dir():
             raise PluginServiceError(f"无法找到插件 {plugin_name} 的目录")
         return plugin_dir
+
+    async def get_market_plugin_readme(
+        self,
+        *,
+        plugin_id: str | None,
+        custom_registry: str | None = None,
+        proxy: str | None = None,
+    ) -> tuple[dict, str]:
+        """Read the README of a marketplace plugin that is not installed.
+
+        Args:
+            plugin_id: Marketplace entry key or repository URL.
+            custom_registry: Optional custom marketplace registry URL.
+            proxy: Optional GitHub proxy prefix used to reach raw files.
+
+        Returns:
+            README content and a success message.
+
+        Raises:
+            PluginServiceError: If the entry or its README cannot be resolved.
+        """
+        normalized_plugin_id = str(plugin_id or "").strip()
+        if not normalized_plugin_id:
+            raise PluginServiceError("插件市场标识不能为空")
+
+        market_data, _ = await self.get_online_plugins(
+            custom_registry=self.normalize_registry_url(custom_registry),
+            force_refresh=False,
+        )
+        market_plugin = self.resolve_market_plugin_entry_by_id(
+            market_data,
+            normalized_plugin_id,
+        )
+        if market_plugin is None:
+            # The WebUI identifies market entries by repository URL when the
+            # registry does not provide an explicit market plugin ID.
+            target_repo = normalized_plugin_id.rstrip("/").lower()
+            for _, entry in self.iter_market_plugin_entries(market_data):
+                repo = str(entry.get("repo") or "").strip().rstrip("/").lower()
+                if repo and repo == target_repo:
+                    market_plugin = entry
+                    break
+        if market_plugin is None:
+            raise PluginServiceError("插件源中未找到该插件")
+
+        repo_url = str(market_plugin.get("repo") or "").strip()
+        try:
+            repository = GitHubRepository.parse(
+                normalize_repository_url(repo_url),
+            )
+        except ValueError as exc:
+            raise PluginServiceError(
+                "该插件没有可用于读取 README 的 GitHub 仓库"
+            ) from exc
+
+        normalized_proxy = str(proxy or "").strip().rstrip("/")
+        if normalized_proxy and not normalized_proxy.startswith(
+            ("http://", "https://")
+        ):
+            normalized_proxy = ""
+
+        for filename in PLUGIN_MARKET_README_FILENAMES:
+            raw_url = repository.raw_file_url(filename)
+            request_url = (
+                f"{normalized_proxy}/{raw_url}" if normalized_proxy else raw_url
+            )
+            content = await self._fetch_remote_readme(request_url)
+            if content is not None:
+                return {"content": content}, "成功获取README内容"
+
+        raise PluginServiceError("该插件没有 README 文件")
+
+    async def _fetch_remote_readme(self, url: str) -> str | None:
+        """Download a README file from a remote URL.
+
+        Args:
+            url: Absolute README URL.
+
+        Returns:
+            UTF-8 decoded content, or None when the file is absent or empty.
+
+        Raises:
+            PluginServiceError: If the file cannot be downloaded or decoded.
+        """
+        ssl_context = ssl.create_default_context(cafile=certifi.where())
+        connector = aiohttp.TCPConnector(ssl=ssl_context)
+        timeout = aiohttp.ClientTimeout(total=PLUGIN_MARKET_README_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(
+            trust_env=True,
+            connector=connector,
+            timeout=timeout,
+        ) as session:
+            async with session.get(url) as response:
+                if response.status == 404:
+                    return None
+                if response.status != 200:
+                    logger.warning(
+                        "Failed to fetch marketplace README %s: HTTP %s",
+                        url,
+                        response.status,
+                    )
+                    raise PluginServiceError("获取 README 失败")
+                content = await response.content.read(
+                    PLUGIN_MARKET_README_MAX_BYTES + 1
+                )
+        if len(content) > PLUGIN_MARKET_README_MAX_BYTES:
+            raise PluginServiceError("README 文件超过 1 MiB，无法显示")
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise PluginServiceError("README 文件必须使用 UTF-8 编码") from exc
+        return text if text.strip() else None
 
     def get_plugin_readme(self, plugin_name: str | None) -> tuple[dict, str]:
         if not plugin_name:

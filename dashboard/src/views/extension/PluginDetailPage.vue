@@ -702,6 +702,13 @@ const fetchRemoteMarkdown = async (url) => {
   return typeof res.data === "string" ? res.data : String(res.data || "");
 };
 
+const marketHasReadmeSource = computed(() => {
+  if (getDocumentUrl("readme_url")) return true;
+  if (!isMarketDetail.value) return false;
+  const plugin = pluginData.value || {};
+  return !!String(plugin.repo || props.marketPlugin?.repo || "").trim();
+});
+
 const fetchReadme = async () => {
   const plugin = pluginData.value || {};
   if (!plugin?.name) return;
@@ -712,15 +719,33 @@ const fetchReadme = async () => {
   renderedReadme.value = "";
 
   if (isMarketDetail.value) {
-    const readmeUrl = getDocumentUrl("readme_url");
-    if (!readmeUrl) {
+    if (!marketHasReadmeSource.value) {
       readmeEmpty.value = true;
       readmeLoading.value = false;
       return;
     }
 
     try {
-      const content = await fetchRemoteMarkdown(readmeUrl);
+      const readmeUrl = getDocumentUrl("readme_url");
+      let content = "";
+      if (readmeUrl) {
+        content = await fetchRemoteMarkdown(readmeUrl);
+      } else {
+        // The registry does not ship README files, so the server reads them
+        // from the plugin repository instead of relying on browser CORS.
+        const res = await pluginApi.marketReadme(
+          props.state.getMarketPluginKey(plugin),
+          {
+            customRegistry: props.state.selectedSource?.value || null,
+            proxy: props.state.getSelectedGitHubProxy?.() || null,
+          },
+        );
+        if (res.data.status !== "ok") {
+          readmeError.value = res.data.message || tm("messages.operationFailed");
+          return;
+        }
+        content = res.data.data?.content || "";
+      }
       if (!content.trim()) {
         readmeEmpty.value = true;
         return;
@@ -828,7 +853,7 @@ const fetchChangelog = async () => {
 };
 
 const showDocsSection = computed(
-  () => !isMarketDetail.value || !!getDocumentUrl("readme_url"),
+  () => !isMarketDetail.value || marketHasReadmeSource.value,
 );
 
 const showChangelogSection = computed(
@@ -838,6 +863,7 @@ const showChangelogSection = computed(
 watch(
   () => [
     props.plugin?.name,
+    props.plugin?.repo,
     props.sourceTab,
     props.marketPlugin?.readme_url,
     props.marketPlugin?.changelog_url,

@@ -623,6 +623,24 @@ async def list_plugin_market(
     )
 
 
+@router.get("/plugins/market/readme")
+async def get_market_plugin_readme(
+    plugin_id: str = Query(...),
+    custom_registry: str | None = Query(default=None),
+    proxy: str | None = Query(default=None),
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _run_service(
+        service.get_market_plugin_readme(
+            plugin_id=plugin_id,
+            custom_registry=custom_registry,
+            proxy=proxy,
+        ),
+        log_label="/api/plugin/market-readme",
+    )
+
+
 @router.get("/plugins/market/categories")
 async def list_plugin_market_categories(
     _auth: AuthContext = Depends(require_plugin_scope),
