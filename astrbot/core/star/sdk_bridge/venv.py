@@ -18,10 +18,9 @@ import os
 import re
 import sys
 import sysconfig
+import tomllib
 from pathlib import Path
 from typing import Any
-
-import tomllib
 
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 

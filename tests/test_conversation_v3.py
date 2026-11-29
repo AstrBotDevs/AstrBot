@@ -76,6 +76,25 @@ async def test_plugin_manager_entrypoint_isolates_explicit_conversations(databas
 
 
 @pytest.mark.asyncio
+async def test_update_conversation_honors_expected_revision(database):
+    conversation = await database.create_conversation("umo", "p")
+    cid = conversation.conversation_id
+
+    updated = await database.update_conversation(
+        cid, title="First update", expected_revision=conversation.revision
+    )
+    assert updated.title == "First update"
+
+    with pytest.raises(ConversationConflictError):
+        await database.update_conversation(
+            cid, title="Stale update", expected_revision=conversation.revision
+        )
+
+    updated = await database.update_conversation(cid, title="Latest update")
+    assert updated.title == "Latest update"
+
+
+@pytest.mark.asyncio
 async def test_migration_drops_old_table_and_preserves_checkpoint_links(tmp_path):
     db = SQLiteDatabase(str(tmp_path / "migration.db"))
     async with db.engine.begin() as connection:

@@ -181,7 +181,7 @@ class SDKPluginBridge:
                     f"runtime.language={language}; only Python runners are "
                     "supported yet",
                 )
-        from astrbot.core.chatui import ViewSpec
+        from astrbot.core.message.interactive_ui import ViewSpec
 
         views = [
             ViewSpec.model_validate(

@@ -769,7 +769,7 @@ class SQLiteDatabase(BaseDatabase):
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
-        revision = expected_revision or snapshot.revision
+        revision = expected_revision or current.revision
         await self.conversation_store.append(
             cid,
             drafts,

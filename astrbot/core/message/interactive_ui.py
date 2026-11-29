@@ -183,19 +183,12 @@ def resolve_view_spec(
             )
         if version is not None and version != spec.version:
             break
-        if plugin.runner_view_names is not None:
-            if spec.name not in plugin.runner_view_names:
-                break
-            return plugin, spec, None
-        root = Path(plugin.module.__file__).resolve().parent
-        entry = (root / spec.entry).resolve()
-        if spec.target == "plugin_page" and not entry.is_file():
-            entry = (root / "pages" / spec.name / "index.html").resolve()
-        if spec.entry.is_absolute() or not entry.is_relative_to(root):
+        if (
+            plugin.runner_view_names is not None
+            and name not in plugin.runner_view_names
+        ):
             break
-        if not entry.is_file():
-            break
-        return plugin, spec, entry
+        return plugin, spec
     raise ViewError("VIEW_UNAVAILABLE", "The view or its version is unavailable.")
 
 

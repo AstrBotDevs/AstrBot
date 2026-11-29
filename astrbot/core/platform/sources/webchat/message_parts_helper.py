@@ -51,12 +51,15 @@ def resolve_view(
         target: Dashboard host to validate, or None for interactive messages.
 
     Returns:
-        The plugin, its declaration, and the resolved HTML path.
+        The plugin, its declaration, and the resolved HTML path for local views.
+        Runner-hosted views have no local HTML path.
 
     Raises:
         ViewError: If the view or its HTML entry is unavailable.
     """
     plugin, spec = resolve_view_spec(module, name, version, target=target)
+    if plugin.runner_view_names is not None:
+        return plugin, spec, None
     root = Path(plugin.module.__file__).resolve().parent
     entry = (root / spec.entry).resolve()
     if spec.target == "plugin_page" and not entry.is_file():
