@@ -17,7 +17,6 @@
         {{ tm("toolStatus.interrupted") }}
       </span>
       <span v-else-if="awaitingApproval" class="tool-call-interrupted awaiting">
-        <v-icon size="14">mdi-hand-back-right-outline</v-icon>
         {{ tm("toolStatus.awaitingApproval") }}
       </span>
       <ChevronRight
