@@ -109,6 +109,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   });
   const pluginLogLevelSaving = ref(false);
   const pluginMarketData = ref([]);
+  const updateCheckGeneration = ref(0);
   const curr_namespace = ref("");
   const currentConfigPlugin = ref("");
   const updatingAll = ref(false);
@@ -684,6 +685,11 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const checkUpdate = async () => {
+    // Overlapping checks are possible (market refresh, source switch, plugin
+    // operations). A newer check supersedes this one, and applying this one's
+    // older market snapshot afterwards would restore stale update flags.
+    updateCheckGeneration.value += 1;
+    const generation = updateCheckGeneration.value;
     const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
     const sourcePlugins = new Map();
 
@@ -724,6 +730,11 @@ export const useExtensionPage = (initialTab = "installed") => {
                 );
         } catch (error) {
           console.warn("Failed to load plugin source for update check:", error);
+          return;
+        }
+
+        // Drop checks that were superseded while the market data was loading.
+        if (generation !== updateCheckGeneration.value) {
           return;
         }
 
