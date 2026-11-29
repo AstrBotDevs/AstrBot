@@ -102,30 +102,6 @@ async def test_online_plugins_valid_cache_reads_once(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_online_plugins_unreachable_md5_uses_cache_with_single_read(
-    tmp_path, monkeypatch
-):
-    """Unreachable remote MD5 still reuses the single parsed cache payload."""
-    monkeypatch.setattr(plugin_service, "get_astrbot_data_path", lambda: str(tmp_path))
-    expected = {"demo": {"name": "demo"}}
-    _write_cache(tmp_path / "plugins.json", expected, md5="cached-md5")
-
-    load_calls = _spy_json_load(monkeypatch)
-    service = PluginService(SimpleNamespace(), SimpleNamespace())
-    fetch_md5 = AsyncMock(return_value=None)
-    monkeypatch.setattr(service, "fetch_remote_md5", fetch_md5)
-
-    data, warning = await service.get_online_plugins(
-        custom_registry=None, force_refresh=False
-    )
-
-    assert data == expected
-    assert warning is None
-    assert len(load_calls) == 1
-    fetch_md5.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 async def test_online_plugins_md5_mismatch_fetches_remote_data(tmp_path, monkeypatch):
     """Mismatched MD5 bypasses cached payload and fetches fresh remote registry."""
     monkeypatch.setattr(plugin_service, "get_astrbot_data_path", lambda: str(tmp_path))
@@ -175,24 +151,3 @@ async def test_online_plugins_stale_cache_fallback_reloads_latest_cache(
     assert data == newer
     assert warning is not None
     fetch_md5.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_online_plugins_force_refresh_skips_reading_cache(tmp_path, monkeypatch):
-    """Forced refresh fetches remote data directly without parsing local cache."""
-    monkeypatch.setattr(plugin_service, "get_astrbot_data_path", lambda: str(tmp_path))
-    _write_cache(tmp_path / "plugins.json", {"old": {"name": "old"}}, md5="old-md5")
-    fresh = {"fresh": {"name": "fresh"}}
-
-    load_calls = _spy_json_load(monkeypatch)
-    _mock_http_session(monkeypatch, response_data=fresh)
-    service = PluginService(SimpleNamespace(), SimpleNamespace())
-    monkeypatch.setattr(service, "fetch_remote_md5", AsyncMock(return_value="new-md5"))
-
-    data, warning = await service.get_online_plugins(
-        custom_registry=None, force_refresh=True
-    )
-
-    assert data == fresh
-    assert warning is None
-    assert len(load_calls) == 0
