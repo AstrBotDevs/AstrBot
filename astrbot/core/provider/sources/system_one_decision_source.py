@@ -279,13 +279,17 @@ class SystemOneDecisionProvider(DecisionProvider):
                     )
                 # Providers may return rounded values that do not add up to 1.
                 total = sum(probabilities.values())
+                normalized_probabilities = {
+                    level: probability / total
+                    for level, probability in probabilities.items()
+                }
                 answers[head] = DecisionScoreAnswer(
-                    probabilities={
-                        level: probability / total
-                        for level, probability in probabilities.items()
-                    },
+                    probabilities=normalized_probabilities,
                     confidence=float(confidence),
-                    score=float(score),
+                    score=sum(
+                        int(level) * probability
+                        for level, probability in normalized_probabilities.items()
+                    ),
                     legend=dict(legend),
                 )
                 continue

@@ -325,8 +325,8 @@ async def test_system_one_normalizes_probabilities_that_do_not_sum_to_one():
                     "urgency": {
                         "score": 0.6,
                         "confidence": 0.4,
-                        "probabilities": {"0": 0.44, "1": 0.54},
-                        "legend": {"0": "Low", "1": "High"},
+                        "probabilities": {"0": 0.54, "1": 0.34, "2": 0.10},
+                        "legend": {"0": "Low", "1": "Medium", "2": "High"},
                     },
                 }
             },
@@ -339,7 +339,9 @@ async def test_system_one_normalizes_probabilities_that_do_not_sum_to_one():
                     "Choose one",
                     {"respond": "Reply", "ignore": "Ignore"},
                 ),
-                "urgency": DecisionScoreQuestion("How urgent?", ["Low", "High"]),
+                "urgency": DecisionScoreQuestion(
+                    "How urgent?", ["Low", "Medium", "High"]
+                ),
             }
         )
     finally:
@@ -348,8 +350,14 @@ async def test_system_one_normalizes_probabilities_that_do_not_sum_to_one():
     route = result["route"]
     assert route.choice == "respond"
     assert route.probability == pytest.approx(0.54 / 0.98)
-    assert sum(route.probabilities.values()) == pytest.approx(1.0)
-    assert sum(result["urgency"].probabilities.values()) == pytest.approx(1.0)
+    assert route.probabilities == pytest.approx(
+        {"respond": 0.54 / 0.98, "ignore": 0.44 / 0.98}
+    )
+    urgency = result["urgency"]
+    assert urgency.probabilities == pytest.approx(
+        {"0": 0.54 / 0.98, "1": 0.34 / 0.98, "2": 0.10 / 0.98}
+    )
+    assert urgency.score == pytest.approx((0.34 + 2 * 0.10) / 0.98)
 
 
 @pytest.mark.asyncio
