@@ -44,7 +44,7 @@ Welcome to submit Issues or Pull Requests:
 
 ### Tencent Channel
 
-https://pd.qq.com/s/7o9bthcr47
+<https://pd.qq.com/s/7o9bthcr47>
 
 ## Become an AstrBot Organization Member
 
