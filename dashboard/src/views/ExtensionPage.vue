@@ -4,6 +4,7 @@ import ConsoleDisplayer from "@/components/shared/ConsoleDisplayer.vue";
 import ReadmeDialog from "@/components/shared/ReadmeDialog.vue";
 import ProxySelector from "@/components/shared/ProxySelector.vue";
 import UninstallConfirmDialog from "@/components/shared/UninstallConfirmDialog.vue";
+import PluginUpdateChangelog from "./extension/PluginUpdateChangelog.vue";
 import { useExtensionPage } from "./extension/useExtensionPage";
 import { computed, defineAsyncComponent } from "vue";
 import defaultPluginIcon from "/favicon.svg";
@@ -294,6 +295,11 @@ const updateDialogCurrentVersion = computed(() =>
 const updateDialogTargetVersion = computed(() =>
   String(selectedUpdateMarketPlugin.value?.version || "").trim(),
 );
+
+const updateDialogChangelogUrl = computed(() => {
+  const url = selectedUpdateExtension.value?.update_market_plugin?.changelog_url;
+  return typeof url === "string" ? url.trim() : "";
+});
 
 const updateDialogPluginLogo = computed(() => {
   const logo =
@@ -1262,6 +1268,13 @@ const updateDialogPluginLogo = computed(() => {
               </div>
             </div>
           </div>
+
+          <PluginUpdateChangelog
+            v-if="updateConfirmDialog.show && updateDialogTargetVersion && updateDialogChangelogUrl"
+            :key="JSON.stringify([updateConfirmDialog.extensionName, updateDialogTargetVersion, updateDialogChangelogUrl])"
+            :url="updateDialogChangelogUrl"
+            :version="updateDialogTargetVersion"
+          />
 
           <v-divider class="my-4" />
 
