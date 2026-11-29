@@ -182,10 +182,10 @@ async def test_sparse_retriever_bm25_fallback_tokenizes_query_once(monkeypatch):
     monkeypatch.setattr(sparse_retriever, "tokenize_text", spy_tokenize)
 
     results = await retriever.retrieve(
-        query="apple",
+        query="grape",
         kb_ids=["kb-1"],
         kb_options={"kb-1": {"vec_db": vec_db, "top_k_sparse": 1}},
     )
 
-    assert [result.chunk_id for result in results] == ["chunk-1"]
-    assert tokenized_inputs.count("apple") == 1
+    assert [result.chunk_id for result in results] == ["chunk-3"]
+    assert tokenized_inputs.count("grape") == 1

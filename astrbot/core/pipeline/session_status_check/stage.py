@@ -26,9 +26,8 @@ class SessionStatusCheckStage(Stage):
         raw_blacklist = config.get("platform_settings", {}).get("id_blacklist")
         if not raw_blacklist:
             return
-        blacklist = {
-            stripped for item in raw_blacklist if (stripped := str(item).strip())
-        }
+        blacklist = {str(item).strip() for item in raw_blacklist}
+        blacklist.discard("")
         if (
             event.unified_msg_origin in blacklist
             or str(event.get_group_id()).strip() in blacklist
