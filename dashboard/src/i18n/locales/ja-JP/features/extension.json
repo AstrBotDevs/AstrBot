@@ -242,8 +242,6 @@
       "sectionTitle": "更新",
       "downloadSource": "次の場所から更新パッケージをインストールします：",
       "confirm": "更新する",
-      "viewChangelog": "{version} の更新履歴を表示",
-      "hideChangelog": "更新履歴を閉じる",
       "changelogUnavailable": "更新履歴を読み込めませんでした。",
       "retryChangelog": "再試行"
     },

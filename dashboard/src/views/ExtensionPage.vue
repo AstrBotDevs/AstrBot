@@ -297,8 +297,18 @@ const updateDialogTargetVersion = computed(() =>
 );
 
 const updateDialogChangelogUrl = computed(() => {
-  const url = selectedUpdateExtension.value?.update_market_plugin?.changelog_url;
-  return typeof url === "string" ? url.trim() : "";
+  const value = selectedUpdateExtension.value?.update_market_plugin?.changelog_url;
+  if (typeof value !== "string") return "";
+
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" && !url.username && !url.password) {
+      return url.href;
+    }
+  } catch {
+    return "";
+  }
+  return "";
 });
 
 const updateChangelogKey = computed(() =>
@@ -308,10 +318,15 @@ const updateChangelogKey = computed(() =>
     updateDialogChangelogUrl.value,
   ]),
 );
-const updateChangelogExpanded = ref(false);
+const updateChangelogMissing = ref(false);
+const showUpdateChangelog = computed(
+  () =>
+    Boolean(updateDialogTargetVersion.value && updateDialogChangelogUrl.value) &&
+    !updateChangelogMissing.value,
+);
 
 watch([() => updateConfirmDialog.show, updateChangelogKey], () => {
-  updateChangelogExpanded.value = false;
+  updateChangelogMissing.value = false;
 });
 
 const updateDialogPluginLogo = computed(() => {
@@ -1250,8 +1265,8 @@ const updateDialogPluginLogo = computed(() => {
   <!-- Update plugin confirmation dialog -->
   <v-dialog
     v-model="updateConfirmDialog.show"
-    :width="updateChangelogExpanded ? 720 : 500"
-    :scrollable="updateChangelogExpanded"
+    :width="showUpdateChangelog ? 720 : 500"
+    :scrollable="showUpdateChangelog"
   >
     <v-card class="rounded-lg">
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">
@@ -1286,13 +1301,17 @@ const updateDialogPluginLogo = computed(() => {
             </div>
           </div>
 
-          <PluginUpdateChangelog
-            v-if="updateConfirmDialog.show && updateDialogTargetVersion && updateDialogChangelogUrl"
-            :key="updateChangelogKey"
-            v-model:expanded="updateChangelogExpanded"
-            :url="updateDialogChangelogUrl"
-            :version="updateDialogTargetVersion"
-          />
+          <template v-if="updateConfirmDialog.show && showUpdateChangelog">
+            <v-divider class="my-4" />
+            <div class="market-install-confirm__section-title">
+              {{ tm("detail.changelogTitle") }}
+            </div>
+            <PluginUpdateChangelog
+              :key="updateChangelogKey"
+              :url="updateDialogChangelogUrl"
+              @missing="updateChangelogMissing = true"
+            />
+          </template>
 
           <v-divider class="my-4" />
 

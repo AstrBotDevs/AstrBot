@@ -242,8 +242,6 @@
             "sectionTitle": "Обновление",
             "downloadSource": "Пакет обновления будет установлен из:",
             "confirm": "Подтвердить обновление",
-            "viewChangelog": "Посмотреть изменения в {version}",
-            "hideChangelog": "Скрыть журнал изменений",
             "changelogUnavailable": "Не удалось загрузить журнал изменений.",
             "retryChangelog": "Повторить"
         },
