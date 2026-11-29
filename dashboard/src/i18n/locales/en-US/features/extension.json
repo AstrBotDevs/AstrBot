@@ -135,7 +135,11 @@
       "astrbotVersion": "AstrBot Version Requirement",
       "supportPlatforms": "Supported Platforms",
       "authorWebsite": "Author Website",
-      "repository": "Repository"
+      "repository": "Repository",
+      "authors": "Authors",
+      "issues": "Report issues",
+      "documentation": "Documentation",
+      "community": "Community"
     }
   },
   "market": {

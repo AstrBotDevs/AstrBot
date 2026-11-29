@@ -77,6 +77,9 @@ class StarMetadata:
     views: list[ViewSpec] = field(default_factory=list)
     """插件注册的 Views 元数据。"""
 
+    authors: list[dict[str, str]] = field(default_factory=list)
+    links: dict[str, str] = field(default_factory=dict)
+
     @property
     def plugin_id(self) -> str:
         p_name = (self.name or "unknown").lower().replace("/", "_")

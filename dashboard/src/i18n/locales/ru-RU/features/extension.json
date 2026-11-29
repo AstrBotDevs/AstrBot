@@ -135,7 +135,11 @@
             "astrbotVersion": "Требуемая версия AstrBot",
             "supportPlatforms": "Поддерживаемые платформы",
             "authorWebsite": "Сайт автора",
-            "repository": "Репозиторий"
+            "repository": "Репозиторий",
+            "authors": "Авторы",
+            "issues": "Сообщить о проблеме",
+            "documentation": "Документация",
+            "community": "Сообщество"
         }
     },
     "market": {

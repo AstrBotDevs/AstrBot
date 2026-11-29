@@ -148,8 +148,34 @@ def test_load_plugin_metadata_includes_i18n(tmp_path: Path):
 
     assert metadata is not None
     assert metadata.short_desc == "Local test short description"
+    assert metadata.authors == []
+    assert metadata.links == {}
     assert metadata.views == []
     assert metadata.i18n == {"zh-CN": {"metadata": {"display_name": "你好世界"}}}
+
+
+def test_load_plugin_metadata_includes_authors_and_links(tmp_path: Path):
+    plugin_path = tmp_path / "helloworld"
+    _write_local_test_plugin(plugin_path, TEST_PLUGIN_REPO)
+    metadata_path = plugin_path / "metadata.yaml"
+    metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
+    metadata["authors"] = [
+        {"name": " Alice ", "email": " alice@example.org "},
+        {"name": "Bob"},
+        {"email": "missing-name@example.org"},
+    ]
+    metadata["links"] = {"issues": f" {TEST_PLUGIN_REPO}/issues ", "community": None}
+    metadata_path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
+
+    loaded_metadata = PluginManager._load_plugin_metadata(str(plugin_path))
+
+    assert loaded_metadata is not None
+    assert loaded_metadata.plugin_id == "astrbot team/helloworld"
+    assert loaded_metadata.authors == [
+        {"name": "Alice", "email": "alice@example.org"},
+        {"name": "Bob"},
+    ]
+    assert loaded_metadata.links == {"issues": f"{TEST_PLUGIN_REPO}/issues"}
 
 
 def test_load_plugin_metadata_includes_views(tmp_path: Path):

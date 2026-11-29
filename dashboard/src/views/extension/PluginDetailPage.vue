@@ -158,6 +158,19 @@ const authorDisplay = computed(() => {
   return typeof author === "string" ? author.trim() : "";
 });
 
+const authorsDisplay = computed(() => {
+  const authors = pluginData.value?.authors;
+  if (!Array.isArray(authors)) return [];
+  return authors.flatMap((author) => {
+    if (typeof author?.name !== "string" || !author.name.trim()) return [];
+    const email = typeof author.email === "string" ? author.email.trim() : "";
+    const emailHref = /^[^\s@\uD800-\uDFFF]+@[^\s@\uD800-\uDFFF]+$/u.test(email)
+      ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
+      : "";
+    return [{ name: author.name.trim(), email, emailHref }];
+  });
+});
+
 const categoryDisplay = computed(() =>
   categoryName(
     isMarketDetail.value
@@ -265,7 +278,17 @@ const infoRows = computed(() => {
       value: versionDisplay.value,
       optional: true,
     },
-    { label: tm("detail.info.author"), value: authorDisplay.value },
+    authorsDisplay.value.length
+      ? {
+          label: tm(
+            authorsDisplay.value.length > 1
+              ? "detail.info.authors"
+              : "detail.info.author",
+          ),
+          value: authorsDisplay.value,
+          kind: "authors",
+        }
+      : { label: tm("detail.info.author"), value: authorDisplay.value },
     {
       label: tm("detail.info.category"),
       value: categoryDisplay.value,
@@ -311,6 +334,28 @@ const infoRows = computed(() => {
       optional: true,
     },
   ];
+
+  const linkLabels = {
+    issues: tm("detail.info.issues"),
+    documentation: tm("detail.info.documentation"),
+    community: tm("detail.info.community"),
+  };
+  for (const [key, label] of Object.entries(linkLabels)) {
+    const value = pluginData.value?.links?.[key];
+    if (typeof value !== "string") continue;
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:") {
+        rows.push({
+          label,
+          value: value.trim(),
+          href: url.href,
+        });
+      }
+    } catch {
+      // Omit malformed URLs from plugin metadata.
+    }
+  }
 
   return rows.filter(
     (row) =>
@@ -1077,6 +1122,14 @@ onBeforeUnmount(() => {
                 >
                   {{ row.actionText }}
                 </v-btn>
+                <ul v-else-if="row.kind === 'authors'" class="detail-authors">
+                  <li v-for="(author, index) in row.value" :key="index">
+                    <span>{{ author.name }}</span>
+                    <a v-if="author.emailHref" :href="author.emailHref">
+                      {{ author.email }}
+                    </a>
+                  </li>
+                </ul>
                 <div v-else-if="row.kind === 'tags'" class="detail-tags">
                   <v-chip
                     v-for="tag in row.value"
@@ -1381,6 +1434,17 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.detail-authors {
+  list-style: none;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+
+.detail-authors a {
+  color: rgb(var(--v-theme-primary));
+  margin-inline-start: 8px;
 }
 
 .detail-tags {

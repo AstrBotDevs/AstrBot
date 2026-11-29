@@ -17,8 +17,16 @@ display_name: 示例插件名称                    # 插件展示名称
 desc: 详细描述插件的功能、特性、使用方法等信息。 # 详细描述插件的信息
   可以写多行文本，支持 Markdown 格式。
 version: 1.0.0                               # 插件版本号（遵循语义化版本规范）
-author: 作者名称                              # 作者名称
+author: your-name                           # 稳定的发布者命名空间
 repo: https://github.com/your-name/repo      # 插件仓库地址
+# authors:
+#   - name: Alice
+#     email: plugins@example.org
+#   - name: Bob
+# links:
+#   issues: https://github.com/your-name/repo/issues
+#   documentation: https://example.org/docs
+#   community: https://example.org/community
 # category: utility                          # （可选）插件市场分类 ID
 # astrbot_version: ">=4.17.0"                # （可选）支持的 AstrBot 版本范围
 # support_platforms:                         # （可选）支持的平台适配器列表
@@ -32,6 +40,10 @@ repo: https://github.com/your-name/repo      # 插件仓库地址
 [目前支持的平台适配器](plugin-new.md#声明支持平台-optional)
 
 [推荐的插件市场分类](plugin-new.md#推荐的插件市场分类)
+
+可选的 `authors` 列表按填写顺序在详情页展示作者及其公开联系邮箱。每项需要填写 `name`，`email` 可省略。列表省略或为空时，详情页显示 `author`。请保持 `author` 稳定，它和 `name` 共同组成插件 ID。
+
+`links` 可选填 `issues`（问题反馈）、`documentation`（使用文档）和 `community`（社区）的 HTTPS 地址。仓库链接继续使用 `repo`。市场源可以将 `authors` 和 `links` 收录进[市场索引](../plugin-market/2026-11-25.md)，供用户安装前查看。
 
 ::: warning 大小限制
 发布到插件市场的插件压缩包（zip）大小**不得超过 16MB**。

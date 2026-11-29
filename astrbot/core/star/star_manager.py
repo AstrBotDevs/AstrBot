@@ -544,9 +544,37 @@ class PluginManager:
             views = [ViewSpec.model_validate(view) for view in raw_views]
             if len({view.name for view in views}) != len(views):
                 raise ValueError("Plugin view names must be unique.")
+
+            authors = []
+            raw_authors = metadata.get("authors")
+            if isinstance(raw_authors, list):
+                for item in raw_authors:
+                    if not isinstance(item, dict):
+                        continue
+                    name = item.get("name")
+                    if not isinstance(name, str) or not name.strip():
+                        continue
+                    author = {"name": name.strip()}
+                    email = item.get("email")
+                    if isinstance(email, str) and email.strip():
+                        author["email"] = email.strip()
+                    authors.append(author)
+
+            raw_links = metadata.get("links")
+            links = (
+                {
+                    key: url.strip()
+                    for key, url in raw_links.items()
+                    if isinstance(key, str) and isinstance(url, str) and url.strip()
+                }
+                if isinstance(raw_links, dict)
+                else {}
+            )
             metadata = StarMetadata(
                 name=metadata["name"],
                 author=metadata["author"],
+                authors=authors,
+                links=links,
                 desc=metadata["desc"],
                 short_desc=(
                     metadata["short_desc"]
@@ -1239,6 +1267,8 @@ class PluginManager:
                         if metadata_yaml:
                             metadata.name = metadata_yaml.name
                             metadata.author = metadata_yaml.author
+                            metadata.authors = metadata_yaml.authors
+                            metadata.links = metadata_yaml.links
                             metadata.desc = metadata_yaml.desc
                             metadata.short_desc = metadata_yaml.short_desc
                             metadata.version = metadata_yaml.version

@@ -17,8 +17,16 @@ display_name: Plugin Display Name            # Plugin display name
 desc: Detailed description of your plugin's features, usage, etc.  # Detailed plugin description
   Supports multi-line text with Markdown formatting.
 version: 1.0.0                               # Plugin version (follow semantic versioning)
-author: Author Name                          # Author name
+author: your-name                           # Stable publisher namespace
 repo: https://github.com/your-name/repo      # Plugin repository URL
+# authors:
+#   - name: Alice
+#     email: plugins@example.org
+#   - name: Bob
+# links:
+#   issues: https://github.com/your-name/repo/issues
+#   documentation: https://example.org/docs
+#   community: https://example.org/community
 # category: utility                          # (Optional) Marketplace category ID
 # astrbot_version: ">=4.17.0"                # (Optional) AstrBot version range
 # support_platforms:                         # (Optional) Supported platform adapter list
@@ -32,6 +40,10 @@ repo: https://github.com/your-name/repo      # Plugin repository URL
 [Supported platform adapters](plugin-new.md#declare-supported-platforms-optional)
 
 [Recommended marketplace categories](plugin-new.md#recommended-marketplace-categories)
+
+The optional `authors` list supplies display names and public contact emails in the order shown on the detail page. Each entry needs a `name` and can include an `email`. The detail page falls back to `author` when the list is absent or empty. Keep `author` stable because it forms the plugin ID together with `name`.
+
+Use optional HTTPS URLs under `links` for `issues`, `documentation`, and `community`. The existing `repo` field supplies the repository link. Market sources can copy `authors` and `links` into the [market index](../plugin-market/2026-11-25.md) to show them before installation.
 
 ::: warning Size Limit
 The plugin zip package submitted to the marketplace **must not exceed 16MB**.
