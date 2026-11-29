@@ -204,10 +204,6 @@
         "followGlobal": "Follow Global"
       }
     },
-    "loading": {
-      "title": "Loading...",
-      "logs": "Logs"
-    },
     "uninstall": {
       "title": "Delete Plugin",
       "message": "Are you sure you want to delete this plugin?",

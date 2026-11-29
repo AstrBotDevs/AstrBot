@@ -1,6 +1,5 @@
 <script setup>
 import AstrBotConfig from "@/components/shared/AstrBotConfig.vue";
-import ConsoleDisplayer from "@/components/shared/ConsoleDisplayer.vue";
 import ReadmeDialog from "@/components/shared/ReadmeDialog.vue";
 import ProxySelector from "@/components/shared/ProxySelector.vue";
 import UninstallConfirmDialog from "@/components/shared/UninstallConfirmDialog.vue";
@@ -49,15 +48,16 @@ const {
   snack_show,
   snack_success,
   configDialog,
+  configSubmitting,
   extension_config,
   pluginMarketData,
-  loadingDialog,
   curr_namespace,
   updatingAll,
   readmeDialog,
   updateConfirmDialog,
   updateSubmitting,
   updateAllConfirmDialog,
+  updateAllError,
   changelogDialog,
   getInitialListViewMode,
   isListView,
@@ -119,8 +119,6 @@ const {
   updatableExtensions,
   toggleShowReserved,
   toast,
-  resetLoadingDialog,
-  onLoadingDialogResult,
   failedPluginsDict,
   getExtensions,
   handleReloadAllFailed,
@@ -129,9 +127,6 @@ const {
   handleUninstallConfirm,
   updateExtension,
   confirmUpdatePlugin,
-  showUpdateAllConfirm,
-  confirmUpdateAll,
-  cancelUpdateAll,
   updateAllExtensions,
   pluginOn,
   pluginOff,
@@ -426,12 +421,20 @@ const updateDialogPluginLogo = computed(() => {
   </v-row>
 
   <!-- 配置对话框 -->
-  <v-dialog v-model="configDialog" max-width="900" scrollable>
+  <v-dialog
+    v-model="configDialog"
+    :persistent="configSubmitting"
+    max-width="900"
+    scrollable
+  >
     <v-card>
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
         tm("dialogs.config.title")
       }}</v-card-title>
-      <v-card-text class="config-form plugin-config-form">
+    <v-card-text
+      class="config-form plugin-config-form"
+      :inert="configSubmitting"
+    >
         <v-row class="config-row">
           <v-col cols="12" sm="6" class="property-info">
             <v-list-item density="compact">
@@ -474,73 +477,16 @@ const updateDialogPluginLogo = computed(() => {
           v-if="extension_config.metadata"
           color="blue-darken-1"
           variant="text"
+          :loading="configSubmitting"
+          :disabled="configSubmitting"
           @click="updateConfig"
           >{{ tm("buttons.saveAndClose") }}</v-btn
         >
         <v-btn
           color="blue-darken-1"
           variant="text"
+          :disabled="configSubmitting"
           @click="configDialog = false"
-          >{{ tm("buttons.close") }}</v-btn
-        >
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
-
-  <!-- 加载对话框 -->
-  <v-dialog
-    v-model="loadingDialog.show"
-    width="700"
-    persistent
-    transition="dialog-transition"
-  >
-    <v-card>
-      <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{ loadingDialog.title }}</v-card-title>
-      <v-card-text style="max-height: calc(100vh - 200px); overflow-y: auto">
-        <v-progress-linear
-          v-if="loadingDialog.statusCode === 0"
-          indeterminate
-          color="primary"
-          class="mb-4"
-        ></v-progress-linear>
-
-        <v-fade-transition>
-          <div
-            v-if="loadingDialog.statusCode !== 0"
-            class="py-8 text-center"
-          >
-            <v-icon
-              class="mb-6"
-              :color="loadingDialog.statusCode === 1 ? 'success' : 'error'"
-              :icon="
-                loadingDialog.statusCode === 1
-                  ? 'mdi-check-circle-outline'
-                  : 'mdi-alert-circle-outline'
-              "
-              size="128"
-            ></v-icon>
-            <div class="text-h4 font-weight-bold">{{ loadingDialog.result }}</div>
-          </div>
-        </v-fade-transition>
-
-        <div style="margin-top: 32px">
-          <h3>{{ tm("dialogs.loading.logs") }}</h3>
-          <ConsoleDisplayer
-            historyNum="10"
-            style="height: 200px; margin-top: 16px; margin-bottom: 24px"
-          >
-          </ConsoleDisplayer>
-        </div>
-      </v-card-text>
-
-      <v-divider></v-divider>
-
-      <v-card-actions class="pa-4">
-        <v-spacer></v-spacer>
-        <v-btn
-          color="blue-darken-1"
-          variant="text"
-          @click="resetLoadingDialog"
           >{{ tm("buttons.close") }}</v-btn
         >
       </v-card-actions>
@@ -578,14 +524,27 @@ const updateDialogPluginLogo = computed(() => {
   />
 
   <!-- 更新全部插件确认对话框 -->
-  <v-dialog v-model="updateAllConfirmDialog.show" max-width="420">
+  <v-dialog
+    v-model="updateAllConfirmDialog.show"
+    :persistent="updatingAll"
+    max-width="420"
+    scrollable
+  >
     <v-card class="rounded-lg">
       <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
         <v-icon color="warning" class="mr-2">mdi-update</v-icon>
         {{ tm("dialogs.updateAllConfirm.title") }}
       </v-card-title>
       <v-card-text>
-        <p class="text-body-1">
+        <v-alert
+          v-if="updateAllError"
+          type="error"
+          variant="tonal"
+          style="white-space: pre-wrap; overflow-wrap: anywhere"
+        >
+          {{ updateAllError }}
+        </v-alert>
+        <p v-else class="text-body-1">
           {{
             tm("dialogs.updateAllConfirm.message", {
               count: updatableExtensions.length,
@@ -595,10 +554,20 @@ const updateDialogPluginLogo = computed(() => {
       </v-card-text>
       <v-card-actions class="pa-4">
         <v-spacer></v-spacer>
-        <v-btn variant="text" @click="cancelUpdateAll">{{
+        <v-btn
+          variant="text"
+          :disabled="updatingAll"
+          @click="updateAllConfirmDialog.show = false"
+        >{{
           tm("buttons.cancel")
         }}</v-btn>
-        <v-btn color="warning" variant="tonal" @click="confirmUpdateAll">{{
+        <v-btn
+          color="warning"
+          variant="tonal"
+          :loading="updatingAll"
+          :disabled="updatingAll || updatableExtensions.length === 0"
+          @click="updateAllExtensions"
+        >{{
           tm("dialogs.updateAllConfirm.confirm")
         }}</v-btn>
       </v-card-actions>

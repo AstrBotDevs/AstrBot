@@ -204,10 +204,6 @@
         "followGlobal": "跟随全局"
       }
     },
-    "loading": {
-      "title": "加载中...",
-      "logs": "日志"
-    },
     "uninstall": {
       "title": "删除插件",
       "message": "你确定要删除当前插件吗？",

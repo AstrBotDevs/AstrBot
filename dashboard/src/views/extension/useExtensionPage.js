@@ -100,6 +100,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const snack_show = ref(false);
   const snack_success = ref("success");
   const configDialog = ref(false);
+  const configSubmitting = ref(false);
   const extension_config = reactive({
     metadata: {},
     config: {},
@@ -108,15 +109,10 @@ export const useExtensionPage = (initialTab = "installed") => {
   });
   const pluginLogLevelSaving = ref(false);
   const pluginMarketData = ref([]);
-  const loadingDialog = reactive({
-    show: false,
-    title: "",
-    statusCode: 0, // 0: loading, 1: success, 2: error,
-    result: "",
-  });
   const curr_namespace = ref("");
   const currentConfigPlugin = ref("");
   const updatingAll = ref(false);
+  const updateAllError = ref("");
   const updateSubmitting = ref(false);
 
   const readmeDialog = reactive({
@@ -418,20 +414,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     snack_message.value = message;
     snack_show.value = true;
     snack_success.value = success;
-  };
-
-  const resetLoadingDialog = () => {
-    loadingDialog.show = false;
-    loadingDialog.title = tm("dialogs.loading.title");
-    loadingDialog.statusCode = 0;
-    loadingDialog.result = "";
-  };
-
-  const onLoadingDialogResult = (statusCode, result, timeToClose = 2000) => {
-    loadingDialog.statusCode = statusCode;
-    loadingDialog.result = result;
-    if (timeToClose === -1) return;
-    setTimeout(resetLoadingDialog, timeToClose);
   };
 
   const failedPluginsDict = ref({});
@@ -892,39 +874,27 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   };
 
-  // 显示更新全部插件确认对话框
   const showUpdateAllConfirm = () => {
-    if (updatableExtensions.value.length === 0) {
-      toast(tm("messages.noUpdatesAvailable"), "info");
-      return;
-    }
-    updateAllConfirmDialog.show = true;
-  };
-
-  // 确认更新全部插件
-  const confirmUpdateAll = () => {
-    updateAllConfirmDialog.show = false;
-    updateAllExtensions();
-  };
-
-  // 取消更新全部插件
-  const cancelUpdateAll = () => {
-    updateAllConfirmDialog.show = false;
-  };
-
-  const updateAllExtensions = async () => {
     if (updatingAll.value || updateSubmitting.value) return;
     if (updatableExtensions.value.length === 0) {
       toast(tm("messages.noUpdatesAvailable"), "info");
       return;
     }
-    updatingAll.value = true;
-    loadingDialog.title = tm("status.loading");
-    loadingDialog.statusCode = 0;
-    loadingDialog.result = "";
-    loadingDialog.show = true;
+    updateAllError.value = "";
+    updateAllConfirmDialog.show = true;
+  };
 
+  const updateAllExtensions = async () => {
+    if (
+      !updateAllConfirmDialog.show ||
+      updatingAll.value ||
+      updateSubmitting.value
+    ) return;
     const targets = updatableExtensions.value.map((ext) => ext.name);
+    if (targets.length === 0) return;
+
+    updatingAll.value = true;
+    updateAllError.value = "";
     try {
       const res = await pluginApi.updateMany({
         names: targets,
@@ -932,44 +902,35 @@ export const useExtensionPage = (initialTab = "installed") => {
       });
 
       if (res.data.status === "error") {
-        onLoadingDialogResult(
-          2,
-          res.data.message ||
-            tm("messages.updateAllFailed", {
-              failed: targets.length,
-              total: targets.length,
-            }),
-          -1,
-        );
+        updateAllError.value = res.data.message ||
+          tm("messages.updateAllFailed", {
+            failed: targets.length,
+            total: targets.length,
+          });
         return;
       }
 
       const results = res.data.data?.results || [];
-      const failures = results.filter((r) => r.status !== "ok");
-      try {
-        await getExtensions();
-      } catch (err) {
-        const errorMsg =
-          err.response?.data?.message || err.message || String(err);
-        failures.push({ name: "refresh", status: "error", message: errorMsg });
-      }
-
+      const failures = results.filter((result) => result.status !== "ok");
       if (failures.length === 0) {
-        onLoadingDialogResult(1, tm("messages.updateAllSuccess"));
+        toast(tm("messages.updateAllSuccess"), "success");
+        updateAllConfirmDialog.show = false;
       } else {
-        const failureText = tm("messages.updateAllFailed", {
+        const summary = tm("messages.updateAllFailed", {
           failed: failures.length,
           total: targets.length,
         });
-        const detail = failures
-          .map((f) => `${f.name}: ${f.message}`)
-          .join("\n");
-        onLoadingDialogResult(2, `${failureText}\n${detail}`, -1);
+        const details = failures.map(
+          (failure) => `${failure.name}: ${failure.message}`,
+        );
+        updateAllError.value = [summary, ...details].join("\n");
       }
+      await getExtensions({ withLoading: false });
     } catch (err) {
-      const errorMsg =
-        err.response?.data?.message || err.message || String(err);
-      onLoadingDialogResult(2, errorMsg, -1);
+      updateAllError.value = resolveErrorMessage(
+        err,
+        tm("messages.operationFailed"),
+      );
     } finally {
       updatingAll.value = false;
     }
@@ -1014,6 +975,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const openExtensionConfig = async (extension_name) => {
+    if (configSubmitting.value) return;
     curr_namespace.value = extension_name;
     currentConfigPlugin.value = extension_name;
     configDialog.value = true;
@@ -1075,34 +1037,31 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const updateConfig = async () => {
-    loadingDialog.title = tm("status.loading");
-    loadingDialog.statusCode = 0;
-    loadingDialog.result = "";
-    loadingDialog.show = true;
+    if (!configDialog.value || configSubmitting.value) return;
+    configSubmitting.value = true;
     try {
       const res = await pluginApi.updateConfig(
         curr_namespace.value,
         extension_config.config,
       );
       if (res.data.status !== "ok") {
-        toast(res.data.message, "error");
-        onLoadingDialogResult(2, res.data.message, -1);
+        toast(res.data.message || tm("messages.operationFailed"), "error");
         return;
       }
 
       toast(res.data.message, "success");
-      onLoadingDialogResult(1, res.data.message);
       configDialog.value = false;
       currentConfigPlugin.value = "";
       extension_config.metadata = {};
       extension_config.config = {};
       extension_config.i18n = {};
       extension_config.log_level = null;
-      getExtensions();
+      await getExtensions({ withLoading: false });
     } catch (err) {
       const errMsg = resolveErrorMessage(err, tm("messages.operationFailed"));
       toast(errMsg, "error");
-      onLoadingDialogResult(2, errMsg, -1);
+    } finally {
+      configSubmitting.value = false;
     }
   };
 
@@ -2490,15 +2449,16 @@ export const useExtensionPage = (initialTab = "installed") => {
     snack_show,
     snack_success,
     configDialog,
+    configSubmitting,
     extension_config,
     pluginMarketData,
-    loadingDialog,
     curr_namespace,
     updatingAll,
     updateSubmitting,
     readmeDialog,
     updateConfirmDialog,
     updateAllConfirmDialog,
+    updateAllError,
     changelogDialog,
     pluginSearch,
     loading_,
@@ -2561,8 +2521,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     paginatedPlugins,
     updatableExtensions,
     toast,
-    resetLoadingDialog,
-    onLoadingDialogResult,
     failedPluginsDict,
     failedPluginItems,
     getExtensions,
@@ -2576,8 +2534,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     updateExtension,
     confirmUpdatePlugin,
     showUpdateAllConfirm,
-    confirmUpdateAll,
-    cancelUpdateAll,
     updateAllExtensions,
     pluginOn,
     pluginOff,
