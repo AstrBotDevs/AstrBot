@@ -135,6 +135,7 @@
             "astrbotVersion": "Требуемая версия AstrBot",
             "supportPlatforms": "Поддерживаемые платформы",
             "authorWebsite": "Сайт автора",
+            "pluginHomepage": "Сайт плагина",
             "repository": "Репозиторий",
             "authors": "Авторы",
             "issues": "Сообщить о проблеме",

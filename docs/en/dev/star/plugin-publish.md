@@ -23,8 +23,10 @@ repo: https://github.com/your-name/repo      # Plugin repository URL
 #   - name: Alice
 #     contact:
 #       email: plugins@example.org
+#       homepage: https://alice.example.org
 #   - name: Bob
 # links:
+#   homepage: https://example.org/plugin
 #   issues: https://github.com/your-name/repo/issues
 #   documentation: https://example.org/docs
 #   community: https://example.org/community
@@ -42,9 +44,9 @@ repo: https://github.com/your-name/repo      # Plugin repository URL
 
 [Recommended marketplace categories](plugin-new.md#recommended-marketplace-categories)
 
-The optional `authors` list supplies display names and public contact emails in the order shown on the detail page. Each entry needs a `name` and can include a `contact` object with an `email`. The detail page falls back to `author` when the list is absent or empty. Keep `author` stable because it forms the plugin ID together with `name`.
+The optional `authors` list supplies display names and contact details in the order shown on the detail page. Each entry needs a `name` and can include a `contact` object with a public `email`, an HTTPS `homepage`, or both. The detail page falls back to `author` when the list is absent or empty. Keep `author` stable because it forms the plugin ID together with `name`.
 
-Use optional HTTPS URLs under `links` for `issues`, `documentation`, and `community`. The existing `repo` field supplies the repository link. Market sources can copy `authors` and `links` into the [market index](../plugin-market/2026-11-25.md) to show them before installation.
+Use optional HTTPS URLs under `links` for the plugin's `homepage`, `issues`, `documentation`, and `community`. The existing `repo` field supplies the repository link. Market sources can copy `authors` and `links` into the [market index](../plugin-market/2026-11-25.md) to show them before installation.
 
 ::: warning Size Limit
 The plugin zip package submitted to the marketplace **must not exceed 16MB**.

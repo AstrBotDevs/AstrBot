@@ -1970,10 +1970,19 @@ async def test_plugin_detail_includes_author_contacts_and_links(
     registered_plugin_page: StarMetadata,
 ):
     registered_plugin_page.authors = [
-        {"name": "Alice", "contact": {"email": "alice@example.org"}},
+        {
+            "name": "Alice",
+            "contact": {
+                "email": "alice@example.org",
+                "homepage": "https://alice.example.org",
+            },
+        },
         {"name": "Bob"},
     ]
-    registered_plugin_page.links = {"documentation": "https://example.org/docs"}
+    registered_plugin_page.links = {
+        "homepage": "https://example.org/plugin",
+        "documentation": "https://example.org/docs",
+    }
 
     response = await app.test_client().get(
         f"/api/v1/plugins/by-id?plugin_id={PLUGIN_PAGE_DEMO_NAME}",

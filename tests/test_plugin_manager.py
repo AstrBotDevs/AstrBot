@@ -160,11 +160,22 @@ def test_load_plugin_metadata_includes_authors_and_links(tmp_path: Path):
     metadata_path = plugin_path / "metadata.yaml"
     metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
     metadata["authors"] = [
-        {"name": " Alice ", "contact": {"email": " alice@example.org "}},
-        {"name": "Bob"},
+        {
+            "name": " Alice ",
+            "contact": {
+                "email": " alice@example.org ",
+                "homepage": " https://alice.example.org ",
+            },
+        },
+        {"name": "Bob", "contact": {"homepage": "https://bob.example.org"}},
+        {"name": "Charlie"},
         {"contact": {"email": "missing-name@example.org"}},
     ]
-    metadata["links"] = {"issues": f" {TEST_PLUGIN_REPO}/issues ", "community": None}
+    metadata["links"] = {
+        "homepage": " https://example.org/plugin ",
+        "issues": f" {TEST_PLUGIN_REPO}/issues ",
+        "community": None,
+    }
     metadata_path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
 
     loaded_metadata = PluginManager._load_plugin_metadata(str(plugin_path))
@@ -172,10 +183,20 @@ def test_load_plugin_metadata_includes_authors_and_links(tmp_path: Path):
     assert loaded_metadata is not None
     assert loaded_metadata.plugin_id == "astrbot team/helloworld"
     assert loaded_metadata.authors == [
-        {"name": "Alice", "contact": {"email": "alice@example.org"}},
-        {"name": "Bob"},
+        {
+            "name": "Alice",
+            "contact": {
+                "email": "alice@example.org",
+                "homepage": "https://alice.example.org",
+            },
+        },
+        {"name": "Bob", "contact": {"homepage": "https://bob.example.org"}},
+        {"name": "Charlie"},
     ]
-    assert loaded_metadata.links == {"issues": f"{TEST_PLUGIN_REPO}/issues"}
+    assert loaded_metadata.links == {
+        "homepage": "https://example.org/plugin",
+        "issues": f"{TEST_PLUGIN_REPO}/issues",
+    }
 
 
 def test_load_plugin_metadata_includes_views(tmp_path: Path):

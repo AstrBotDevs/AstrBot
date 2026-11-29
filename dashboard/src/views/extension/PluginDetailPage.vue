@@ -158,6 +158,16 @@ const authorDisplay = computed(() => {
   return typeof author === "string" ? author.trim() : "";
 });
 
+const getHttpsHref = (value) => {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.href : "";
+  } catch {
+    return "";
+  }
+};
+
 const authorsDisplay = computed(() => {
   const authors = pluginData.value?.authors;
   if (!Array.isArray(authors)) return [];
@@ -168,7 +178,8 @@ const authorsDisplay = computed(() => {
     const emailHref = /^[^\s@\uD800-\uDFFF]+@[^\s@\uD800-\uDFFF]+$/u.test(email)
       ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
       : "";
-    return [{ name: author.name.trim(), email, emailHref }];
+    const homepageHref = getHttpsHref(author.contact?.homepage);
+    return [{ name: author.name.trim(), email, emailHref, homepageHref }];
   });
 });
 
@@ -337,25 +348,15 @@ const infoRows = computed(() => {
   ];
 
   const linkLabels = {
+    homepage: tm("detail.info.pluginHomepage"),
     issues: tm("detail.info.issues"),
     documentation: tm("detail.info.documentation"),
     community: tm("detail.info.community"),
   };
   for (const [key, label] of Object.entries(linkLabels)) {
     const value = pluginData.value?.links?.[key];
-    if (typeof value !== "string") continue;
-    try {
-      const url = new URL(value);
-      if (url.protocol === "https:") {
-        rows.push({
-          label,
-          value: value.trim(),
-          href: url.href,
-        });
-      }
-    } catch {
-      // Omit malformed URLs from plugin metadata.
-    }
+    const href = getHttpsHref(value);
+    if (href) rows.push({ label, value: value.trim(), href });
   }
 
   return rows.filter(
@@ -1128,6 +1129,14 @@ onBeforeUnmount(() => {
                     <span>{{ author.name }}</span>
                     <a v-if="author.emailHref" :href="author.emailHref">
                       {{ author.email }}
+                    </a>
+                    <a
+                      v-if="author.homepageHref"
+                      :href="author.homepageHref"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    >
+                      {{ author.homepageHref }}
                     </a>
                   </li>
                 </ul>

@@ -555,10 +555,17 @@ class PluginManager:
                     if not isinstance(name, str) or not name.strip():
                         continue
                     author: PluginAuthor = {"name": name.strip()}
-                    contact = item.get("contact")
-                    email = contact.get("email") if isinstance(contact, dict) else None
-                    if isinstance(email, str) and email.strip():
-                        author["contact"] = {"email": email.strip()}
+                    raw_contact = item.get("contact")
+                    if isinstance(raw_contact, dict):
+                        contact = {
+                            key: value.strip()
+                            for key, value in raw_contact.items()
+                            if key in ("email", "homepage")
+                            and isinstance(value, str)
+                            and value.strip()
+                        }
+                        if contact:
+                            author["contact"] = contact
                     authors.append(author)
 
             raw_links = metadata.get("links")

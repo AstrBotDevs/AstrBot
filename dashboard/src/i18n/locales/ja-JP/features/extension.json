@@ -135,6 +135,7 @@
       "astrbotVersion": "AstrBot バージョン要件",
       "supportPlatforms": "対応プラットフォーム",
       "authorWebsite": "開発者のウェブサイト",
+      "pluginHomepage": "プラグインのホームページ",
       "repository": "リポジトリ",
       "authors": "開発者一覧",
       "issues": "問題を報告",

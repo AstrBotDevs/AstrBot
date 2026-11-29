@@ -135,6 +135,7 @@
       "astrbotVersion": "AstrBot Version Requirement",
       "supportPlatforms": "Supported Platforms",
       "authorWebsite": "Author Website",
+      "pluginHomepage": "Plugin Homepage",
       "repository": "Repository",
       "authors": "Authors",
       "issues": "Report issues",
