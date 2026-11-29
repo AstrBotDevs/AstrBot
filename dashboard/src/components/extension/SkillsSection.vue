@@ -791,6 +791,7 @@
 
     <v-dialog
       v-model="editorDialog.show"
+      height="min(88vh, 980px)"
       max-width="1180px"
       :fullscreen="$vuetify.display.mdAndDown"
       :persistent="editorDialog.saving"
@@ -2347,12 +2348,7 @@ export default {
 }
 
 .skill-editor-dialog {
-  height: min(88vh, 980px);
   overflow: hidden;
-}
-
-.v-dialog--fullscreen .skill-editor-dialog {
-  height: 100%;
 }
 
 .skill-editor-dialog__header {
