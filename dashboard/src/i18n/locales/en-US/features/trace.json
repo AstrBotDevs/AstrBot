@@ -1,5 +1,6 @@
 {
   "title": "Trace",
+  "configProfile": "Configuration profile",
   "autoScroll": {
     "enabled": "Auto-scroll: On",
     "disabled": "Auto-scroll: Off"
