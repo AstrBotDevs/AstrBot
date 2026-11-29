@@ -3101,6 +3101,33 @@ paths:
           in: query
           schema:
             type: boolean
+        - name: include_saved
+          in: query
+          description: Include saved permissions and disabled-tool entries for unregistered tool names.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
+
+  /api/v1/tools/saved:
+    delete:
+      tags: [Tools]
+      summary: Delete saved global settings for an unregistered tool
+      operationId: deleteSavedToolSettings
+      x-astrbot-scope: tool
+      parameters:
+        - name: tool_name
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: resource_key
+          in: query
+          schema:
+            type: string
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -3118,7 +3145,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/EnabledPatch"
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+                resource_key:
+                  type: string
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -3413,6 +3446,8 @@ paths:
                   type: boolean
                 active:
                   type: boolean
+                resource_key:
+                  type: string
               additionalProperties: true
       responses:
         "200":
@@ -3469,6 +3504,11 @@ paths:
           in: query
           schema:
             type: string
+        - name: resource_key
+          in: query
+          description: Skill resource key identifying the source when names overlap.
+          schema:
+            type: string
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -3488,6 +3528,11 @@ paths:
         - name: path
           in: query
           required: true
+          schema:
+            type: string
+        - name: resource_key
+          in: query
+          description: Skill resource key identifying the source when names overlap.
           schema:
             type: string
       responses:
@@ -3512,6 +3557,9 @@ paths:
                   type: string
                 content:
                   type: string
+                resource_key:
+                  type: string
+                  description: Skill resource key identifying the source when names overlap.
               additionalProperties: false
       responses:
         "200":
@@ -6289,6 +6337,8 @@ components:
         permission:
           type: string
           enum: [admin, member]
+        resource_key:
+          type: string
       additionalProperties: false
 
     ProviderSourceConfigRequest:
@@ -6740,6 +6790,8 @@ components:
           type: string
         description:
           type: string
+        resource_key:
+          type: string
       additionalProperties: false
 
     NeoCandidateActionRequest:
@@ -6838,6 +6890,21 @@ components:
           type: number
       additionalProperties: false
 
+    SourceSelectionGroup:
+      type: object
+      required: [kind, source, items]
+      properties:
+        kind:
+          enum: [tool, skill]
+        source:
+          enum: [plugin, mcp, local, astrbot]
+        source_id:
+          type: [string, "null"]
+        items:
+          type: [array, "null"]
+          items:
+            type: string
+
     PersonaRequest:
       type: object
       required: [persona_id, system_prompt]
@@ -6853,13 +6920,17 @@ components:
         folder_id:
           type: string
         tools:
-          type: array
+          type: [array, "null"]
           items:
-            type: string
+            oneOf:
+              - type: string
+              - $ref: "#/components/schemas/SourceSelectionGroup"
         skills:
-          type: array
+          type: [array, "null"]
           items:
-            type: string
+            oneOf:
+              - type: string
+              - $ref: "#/components/schemas/SourceSelectionGroup"
         custom_error_message:
           type: string
       additionalProperties: true

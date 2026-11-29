@@ -66,8 +66,6 @@
   "status": {
     "enabled": "启用",
     "disabled": "禁用",
-    "loaded": "已打开",
-    "stopped": "已关闭",
     "system": "系统",
     "loading": "加载中...",
     "installed": "已安装",
@@ -206,10 +204,6 @@
         "followGlobal": "跟随全局"
       }
     },
-    "loading": {
-      "title": "加载中...",
-      "logs": "日志"
-    },
     "uninstall": {
       "title": "删除插件",
       "message": "你确定要删除当前插件吗？",
@@ -241,7 +235,9 @@
       "title": "更新插件",
       "sectionTitle": "更新",
       "downloadSource": "将从以下位置安装更新包体：",
-      "confirm": "确认更新"
+      "confirm": "确认更新",
+      "changelogUnavailable": "无法加载更新日志。",
+      "retryChangelog": "重试"
     },
     "danger_warning": {
       "title": "警告",

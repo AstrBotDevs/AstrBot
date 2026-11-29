@@ -5098,6 +5098,9 @@
                   },
                   "active": {
                     "type": "boolean"
+                  },
+                  "resource_key": {
+                    "type": "string"
                   }
                 },
                 "additionalProperties": true
@@ -5194,6 +5197,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "resource_key",
+            "in": "query",
+            "description": "Skill resource key identifying the source when names overlap.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5225,6 +5236,14 @@
             "name": "path",
             "in": "query",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource_key",
+            "in": "query",
+            "description": "Skill resource key identifying the source when names overlap.",
             "schema": {
               "type": "string"
             }
@@ -5264,6 +5283,10 @@
                   },
                   "content": {
                     "type": "string"
+                  },
+                  "resource_key": {
+                    "type": "string",
+                    "description": "Skill resource key identifying the source when names overlap."
                   }
                 },
                 "additionalProperties": false
@@ -8323,6 +8346,9 @@
           },
           "description": {
             "type": "string"
+          },
+          "resource_key": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -8351,6 +8377,45 @@
         },
         "additionalProperties": true
       },
+      "SourceSelectionGroup": {
+        "type": "object",
+        "required": [
+          "kind",
+          "source",
+          "items"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "tool",
+              "skill"
+            ]
+          },
+          "source": {
+            "enum": [
+              "plugin",
+              "mcp",
+              "local",
+              "astrbot"
+            ]
+          },
+          "source_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "PersonaRequest": {
         "type": "object",
         "required": [
@@ -8374,15 +8439,35 @@
             "type": "string"
           },
           "tools": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/SourceSelectionGroup"
+                }
+              ]
             }
           },
           "skills": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/SourceSelectionGroup"
+                }
+              ]
             }
           },
           "custom_error_message": {

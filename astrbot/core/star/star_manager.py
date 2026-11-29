@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 from types import ModuleType
+from urllib.parse import unquote
 
 import yaml
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -33,6 +34,13 @@ from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import VERSION
 from astrbot.core.platform.register import unregister_platform_adapters_by_module
 from astrbot.core.provider.register import llm_tools
+from astrbot.core.resource_settings import (
+    SETTINGS_SCOPE,
+    global_settings,
+    legacy_setting,
+    tool_ref,
+    write_legacy_setting,
+)
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_config_path,
     get_astrbot_path,
@@ -987,7 +995,7 @@ class PluginManager:
             name for name in inactivated_llm_tools if name not in plugin_tool_names
         ]
         if updated_tools != inactivated_llm_tools:
-            await sp.global_put("inactivated_llm_tools", updated_tools)
+            await write_legacy_setting("inactivated_llm_tools", updated_tools)
         await sp.global_put(PLUGIN_TOOL_STATE_MIGRATION_KEY, True)
         return updated_tools
 
@@ -1096,9 +1104,44 @@ class PluginManager:
                 - error_message (str|None): 错误信息，成功时为 None
 
         """
-        inactivated_plugins = await sp.global_get("inactivated_plugins", [])
-        inactivated_llm_tools = await sp.global_get("inactivated_llm_tools", [])
+        stored_inactive_plugins = await sp.global_get("inactivated_plugins", None)
+        inactivated_llm_tools = await legacy_setting("inactivated_llm_tools", [])
+        settings = await global_settings()
         alter_cmd = await sp.global_get("alter_cmd", {})
+
+        # Recover settings written by earlier builds of this change. If the
+        # original key exists, it already reflects settings saved by older versions.
+        recovered_plugins = None
+        recovered_switches: dict[str, bool] = {}
+        if stored_inactive_plugins is None:
+            recovered_plugins = await sp.get_async(
+                SETTINGS_SCOPE, "legacy", "inactivated_plugins", None
+            )
+            recovered_switches = {
+                unquote(key.removeprefix("plugin/")): value["enabled"]
+                for key, value in settings.items()
+                if key.startswith("plugin/")
+                and key.count("/") == 1
+                and isinstance(value.get("enabled"), bool)
+            }
+        inactivated_plugins = set(stored_inactive_plugins or recovered_plugins or [])
+
+        def is_plugin_disabled(path: str, plugin_id: str) -> bool:
+            """Apply a previous build's plugin switch before instantiating it.
+
+            Args:
+                path: Module path used by the original plugin switch list.
+                plugin_id: Plugin identifier used by the previous build.
+
+            Returns:
+                Whether the plugin should remain disabled.
+            """
+            enabled = recovered_switches.get(plugin_id)
+            if enabled is True:
+                inactivated_plugins.discard(path)
+            elif enabled is False:
+                inactivated_plugins.add(path)
+            return path in inactivated_plugins
 
         plugin_modules = self._get_plugin_modules()
         if plugin_modules is None:
@@ -1230,6 +1273,7 @@ class PluginManager:
                     plugin_logger.info(metadata)
                     metadata.config = plugin_config
                     plugin_id = metadata.plugin_id
+                    plugin_disabled = is_plugin_disabled(path, plugin_id)
 
                     # inject class attributes before instantiation so __init__ can read them
                     if metadata.star_cls_type:
@@ -1238,7 +1282,7 @@ class PluginManager:
                         setattr(metadata.star_cls_type, "author", p_author)
                         setattr(metadata.star_cls_type, "plugin_id", plugin_id)
 
-                    if path not in inactivated_plugins:
+                    if not plugin_disabled:
                         # 只有没有禁用插件时才实例化插件类
                         with plugin_scope(plugin_id):
                             if plugin_config and metadata.star_cls_type:
@@ -1271,8 +1315,6 @@ class PluginManager:
                     assert metadata.module_path is not None, (
                         f"插件 {metadata.name} 的模块路径为空。"
                     )
-
-                    plugin_disabled = metadata.module_path in inactivated_plugins
 
                     # Restore decorator-registered callables before binding the current
                     # instance so repeated loads cannot stack stale plugin instances.
@@ -1374,8 +1416,12 @@ class PluginManager:
 
                     plugin_cls = getattr(module, classes[0])
                     obj = None
+                    metadata = self._load_plugin_metadata(plugin_path=plugin_dir_path)
+                    if metadata is None:
+                        raise Exception(f"无法找到插件 {plugin_dir_path} 的元数据。")
+                    plugin_disabled = is_plugin_disabled(path, metadata.plugin_id)
 
-                    if path not in inactivated_plugins:
+                    if not plugin_disabled:
                         # 只有没有禁用插件时才实例化插件类
                         if plugin_config:
                             try:
@@ -1391,13 +1437,6 @@ class PluginManager:
                             obj = plugin_cls(
                                 context=self.context,
                             )  # 实例化插件类
-
-                    metadata = self._load_plugin_metadata(
-                        plugin_path=plugin_dir_path,
-                        plugin_obj=obj,
-                    )
-                    if not metadata:
-                        raise Exception(f"无法找到插件 {plugin_dir_path} 的元数据。")
 
                     plugin_logger = logging.LoggerAdapter(
                         logger, {"plugin_name": metadata.name or root_dir_name}
@@ -1426,7 +1465,7 @@ class PluginManager:
                     star_registry.append(metadata)
 
                 # 禁用/启用插件
-                metadata.activated = metadata.module_path not in inactivated_plugins
+                metadata.activated = not plugin_disabled
 
                 # Plugin logo path
                 if os.path.exists(logo_path):
@@ -1522,17 +1561,25 @@ class PluginManager:
                 self._cleanup_plugin_state(root_dir_name, reserved)
 
         if not specified_module_path and not specified_dir_name:
+            if recovered_plugins is not None or recovered_switches:
+                await sp.global_put("inactivated_plugins", sorted(inactivated_plugins))
             inactivated_llm_tools = (
                 await self._migrate_legacy_plugin_tool_inactivation_state(
                     inactivated_llm_tools,
-                    inactivated_plugins,
+                    list(inactivated_plugins),
                 )
             )
-            inactive_tool_names = set(inactivated_llm_tools)
-            for func_tool in llm_tools.func_list:
-                for concrete_tool in self._iter_concrete_llm_tools(func_tool):
-                    if concrete_tool.name in inactive_tool_names:
-                        concrete_tool.active = False
+        inactive_tool_names = set(inactivated_llm_tools)
+        for func_tool in llm_tools.func_list:
+            for concrete_tool in self._iter_concrete_llm_tools(func_tool):
+                owner = star_map.get(concrete_tool.handler_module_path)
+                scoped = settings.get(tool_ref(concrete_tool).key, {})
+                if owner is not None and not owner.activated:
+                    concrete_tool.active = False
+                elif "enabled" in scoped:
+                    concrete_tool.active = scoped["enabled"]
+                elif concrete_tool.name in inactive_tool_names:
+                    concrete_tool.active = False
 
         # 清除 pip.main 导致的多余的 logging handlers
         for handler in logging.root.handlers[:]:
@@ -1970,11 +2017,7 @@ class PluginManager:
         await self.reload(plugin_name)
 
     async def turn_off_plugin(self, plugin_name: str) -> None:
-        """禁用一个插件。
-        调用插件的 terminate() 方法，
-        将插件的 module_path 加入到 data/shared_preferences.json 的 inactivated_plugins 列表中。
-        Disables the plugin's LLM tools only for the current runtime state.
-        """
+        """Disable a plugin and make its tools unavailable without changing their settings."""
         async with self._pm_lock:
             plugin = self.context.get_registered_star(plugin_name)
             if not plugin:
@@ -1983,15 +2026,13 @@ class PluginManager:
             # 调用插件的终止方法
             await self._terminate_plugin(plugin)
 
-            # 加入到 shared_preferences 中
-            inactivated_plugins: list = await sp.global_get("inactivated_plugins", [])
+            inactivated_plugins = await sp.global_get("inactivated_plugins", [])
             if plugin.module_path not in inactivated_plugins:
-                inactivated_plugins.append(plugin.module_path)
-
+                await sp.global_put(
+                    "inactivated_plugins", [*inactivated_plugins, plugin.module_path]
+                )
             for func_tool in self._iter_plugin_llm_tools(plugin.module_path):
                 func_tool.active = False
-
-            await sp.global_put("inactivated_plugins", inactivated_plugins)
 
             plugin.activated = False
 
@@ -2051,14 +2092,10 @@ class PluginManager:
         plugin = self.context.get_registered_star(plugin_name)
         if plugin is None:
             raise Exception(f"插件 {plugin_name} 不存在。")
-        inactivated_plugins: list = await sp.global_get("inactivated_plugins", [])
-        inactivated_llm_tools: list = await sp.global_get("inactivated_llm_tools", [])
+        inactivated_plugins = await sp.global_get("inactivated_plugins", [])
         if plugin.module_path in inactivated_plugins:
             inactivated_plugins.remove(plugin.module_path)
-        await sp.global_put("inactivated_plugins", inactivated_plugins)
-
-        for func_tool in self._iter_plugin_llm_tools(plugin.module_path):
-            func_tool.active = func_tool.name not in inactivated_llm_tools
+            await sp.global_put("inactivated_plugins", inactivated_plugins)
 
         success, error = await self.reload(plugin_name)
         if not success:

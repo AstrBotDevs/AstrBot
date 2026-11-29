@@ -189,6 +189,7 @@ Each `PluginRecord` MUST contain:
 | `display_name`      | string   | Human-readable plugin name.                                                        |
 | `short_desc`        | string   | Short description for compact UI.                                                  |
 | `download_url`      | string   | HTTPS ZIP download URL. Installed package identity MUST still match `author/name`. |
+| `changelog_url`     | string   | Changelog URL for the version in this record. See section 7.3.                      |
 | `logo`              | string   | HTTPS image URL or relative static asset path.                                     |
 | `tags`              | string[] | Tag list.                                                                          |
 | `category`          | string   | Reference to one category ID in the same source's `$meta.categories`.                |
@@ -240,6 +241,12 @@ Each locale object MAY contain:
   "short_desc": "Localized short description"
 }
 ```
+
+### 7.3. Changelog URL
+
+`changelog_url` MUST be an absolute HTTPS URL. An anonymous `GET` MUST return UTF-8 Markdown with a `Content-Type` of `text/markdown` or `text/plain`. The document server MUST allow dashboards hosted on other origins to read the response via CORS.
+
+The document MUST correspond to the `version` of the same plugin record and MAY include changelog entries up through that version. When publishing a new version, the market source SHOULD update `version` and `changelog_url` together. The source SHOULD omit the field when the document is unavailable. Consumers SHOULD let users read the changelog before confirming an update. Users can still confirm an update if the changelog fails to load.
 
 ## 8. Reserved Fields
 
@@ -310,6 +317,7 @@ A market source is valid only if all rules pass:
 23. `metadata.yaml.author` equals `author`.
 24. `metadata.yaml.name` equals `name`.
 25. `metadata.yaml.version` equals `version`.
+26. If present, `changelog_url` meets the requirements of section 7.3.
 
 ## 12. Installation Rules
 

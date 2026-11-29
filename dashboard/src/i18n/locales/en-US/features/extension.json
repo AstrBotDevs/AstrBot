@@ -66,8 +66,6 @@
   "status": {
     "enabled": "Enabled",
     "disabled": "Disabled",
-    "loaded": "Open",
-    "stopped": "Closed",
     "system": "System",
     "loading": "Loading...",
     "installed": "Installed",
@@ -206,10 +204,6 @@
         "followGlobal": "Follow Global"
       }
     },
-    "loading": {
-      "title": "Loading...",
-      "logs": "Logs"
-    },
     "uninstall": {
       "title": "Delete Plugin",
       "message": "Are you sure you want to delete this plugin?",
@@ -241,7 +235,9 @@
       "title": "Update Extension",
       "sectionTitle": "Update",
       "downloadSource": "The update package will be installed from:",
-      "confirm": "Confirm Update"
+      "confirm": "Confirm Update",
+      "changelogUnavailable": "Could not load the changelog.",
+      "retryChangelog": "Retry"
     },
     "danger_warning": {
       "title": "Dangerous Plugin Warning",
