@@ -105,12 +105,12 @@ function matches(field, name) {
 }
 
 function defaultItems(field) {
+  const available = catalog.value[field].filter((item) => item.active !== false);
+  if (field === "skills") return available;
+
   const winners = new Map();
-  for (const item of catalog.value[field]) {
-    if (item.active === false) continue;
-    if (field === "tools" || !winners.has(item.legacyName)) {
-      winners.set(item.legacyName, item);
-    }
+  for (const item of available) {
+    winners.set(item.legacyName, item);
   }
   return [...winners.values()];
 }

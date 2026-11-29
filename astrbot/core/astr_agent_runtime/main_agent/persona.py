@@ -233,12 +233,17 @@ async def apply_skills(
             skill for skill in skills if skill.source_type != "sandbox_only"
         ]
         by_ref = {skill.resource_ref: skill for skill in configurable_skills}
-        by_name = {}
-        for skill in configurable_skills:
-            by_name.setdefault(skill.name, skill)
-        explicit_names = set()
-        explicit_skills: dict[ResourceRef, SkillInfo] = {}
-        if allowed_skills is not None:
+        if allowed_skills is None:
+            # Workspace skills still take precedence for matching names.
+            workspace_names = {skill.name for skill in workspace_skills}
+            selected_skills = [
+                skill for skill in by_ref.values() if skill.name not in workspace_names
+            ]
+            selected_skills.extend(workspace_skills)
+        else:
+            by_name = {}
+            for skill in configurable_skills:
+                by_name.setdefault(skill.name, skill)
             members = list(selected_members(allowed_skills, "skill", by_ref))
             explicit_names = {
                 ref.name for ref in members if isinstance(ref, ResourceRef)
@@ -249,19 +254,20 @@ async def apply_skills(
                 if isinstance(ref, ResourceRef) and ref in by_ref
             }
             # A qualified selection takes precedence over legacy and workspace names.
-            by_name = {
+            legacy_skills = {
                 name: by_name[name]
                 for name in members
                 if isinstance(name, str)
                 and name in by_name
                 and name not in explicit_names
             }
-        if workspace_skills and allowed_skills != []:
-            for skill in workspace_skills:
-                if skill.name not in explicit_names:
-                    by_name[skill.name] = skill
+            if allowed_skills:
+                for skill in workspace_skills:
+                    if skill.name not in explicit_names:
+                        legacy_skills[skill.name] = skill
+            selected_skills = [*legacy_skills.values(), *explicit_skills.values()]
         skills = sorted(
-            [*by_name.values(), *explicit_skills.values(), *sandbox_presets],
+            [*selected_skills, *sandbox_presets],
             key=lambda skill: skill.name,
         )
         if skills:

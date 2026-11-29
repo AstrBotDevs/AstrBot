@@ -268,6 +268,22 @@ def test_sync_and_persona_resolve_same_named_skills_by_source(
             {"computer_use_runtime": "sandbox"},
             None,
             None,
+            allowed_skills=None,
+        )
+    )
+    assert "**demo-skill (local)**: Local skill" in req.system_prompt
+    assert "**demo-skill (alice/demo)**: Alice skill" in req.system_prompt
+    assert "**demo-skill (bob/demo)**: Bob skill" in req.system_prompt
+    for skill in skills:
+        assert f"File: `{skill.path}`" in req.system_prompt
+
+    req = ProviderRequest(system_prompt="")
+    asyncio.run(
+        apply_skills(
+            req,
+            {"computer_use_runtime": "sandbox"},
+            None,
+            None,
             allowed_skills=[
                 {
                     "kind": "skill",
