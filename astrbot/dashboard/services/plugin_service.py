@@ -2054,7 +2054,7 @@ class PluginService:
                 ),
                 timeout=PLUGIN_MARKET_REGISTRY_TIMEOUT_SECONDS,
             )
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise PluginServiceError("获取插件市场信息超时") from exc
         market_plugin = self.resolve_market_plugin_entry_by_id(
             market_data,
@@ -2076,9 +2076,7 @@ class PluginService:
         try:
             repository = parse_repository_url(normalize_repository_url(repo_url))
         except ValueError as exc:
-            raise PluginServiceError(
-                "该插件没有可用于读取 README 的仓库"
-            ) from exc
+            raise PluginServiceError("该插件没有可用于读取 README 的仓库") from exc
 
         revision = (
             str(market_plugin.get("commit_sha") or "").strip()
@@ -2109,7 +2107,7 @@ class PluginService:
                 fetch_first_available_readme(),
                 timeout=PLUGIN_MARKET_README_TIMEOUT_SECONDS,
             )
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise PluginServiceError("获取 README 超时") from exc
         if content is not None:
             return {"content": content}, "成功获取README内容"
