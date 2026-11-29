@@ -74,6 +74,13 @@ class SharedPreferences:
                 self._temporary_cache_reset_at = now
         return self._temporary_cache
 
+    @temporary_cache.setter
+    def temporary_cache(self, value: dict[str, dict[str, Any]]) -> None:
+        """Replace the scratch cache and reset its 24-hour expiration timer."""
+        with self._cache_lock:
+            self._temporary_cache = value
+            self._temporary_cache_reset_at = time.monotonic()
+
     def _apply_cache_operation(self, operation: _WriteOperation) -> None:
         """Apply one preference mutation to the in-memory cache.
 

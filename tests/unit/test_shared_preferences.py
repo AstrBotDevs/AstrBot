@@ -291,6 +291,9 @@ async def test_temporary_cache_expires_lazily_without_scheduler(
     now += 1.0
     assert dict(store.temporary_cache) == {}
 
+    monkeypatch.setattr(store, "temporary_cache", {"_ws_favicon": {"a": "b"}})
+    assert store.temporary_cache == {"_ws_favicon": {"a": "b"}}
+
 
 def test_shared_preferences_import_skips_apscheduler():
     """Importing SharedPreferences does not eagerly import apscheduler."""
