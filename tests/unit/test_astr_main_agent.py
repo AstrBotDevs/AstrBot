@@ -1621,7 +1621,14 @@ class TestEnsurePersonaAndSkills:
             computer_use_runtime="local",
             add_cron_tools=False,
         )
-        req = ProviderRequest(prompt="hello")
+        notice = computer_use_build.LOCAL_NETWORK_POLICY_NOTICE
+        req = ProviderRequest(
+            prompt="hello",
+            extra_user_content_parts=[
+                TextPart(text=f"I saw this notice: {notice}"),
+                TextPart(text=notice),
+            ],
+        )
         req.conversation = MagicMock(persona_id="locked", history="[]")
 
         with (
@@ -1654,8 +1661,7 @@ class TestEnsurePersonaAndSkills:
         assert "background" not in shell_tool.parameters["properties"]
         assert "yield_time_ms" in shell_tool.parameters["properties"]
         assert sum(
-            isinstance(part, TextPart)
-            and computer_use_build.LOCAL_NETWORK_POLICY_NOTICE in part.text
+            isinstance(part, TextPart) and part._no_save and part.text == notice
             for part in result.provider_request.extra_user_content_parts
         ) == int(
             allow_execution and not allow_network and isolation_status == "detected"

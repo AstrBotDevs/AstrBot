@@ -286,7 +286,9 @@ async def apply_computer_use(
             and not local_policy.allow_network
             and LOCAL_NETWORK_POLICY_NOTICE not in (req.system_prompt or "")
             and not any(
-                isinstance(part, TextPart) and LOCAL_NETWORK_POLICY_NOTICE in part.text
+                isinstance(part, TextPart)
+                and part._no_save
+                and part.text == LOCAL_NETWORK_POLICY_NOTICE
                 for part in req.extra_user_content_parts
             )
         ):
