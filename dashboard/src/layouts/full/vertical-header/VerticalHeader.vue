@@ -890,6 +890,8 @@ function startUpdateProgressPolling(progressId: string) {
 }
 
 async function switchVersion(targetVersion: string) {
+  // Another confirmation may have started the update already.
+  if (installLoading.value) return;
   const progressId =
     typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()
@@ -1016,6 +1018,7 @@ function cancelVersionSwitch() {
 }
 
 function confirmVersionSwitch() {
+  if (installLoading.value) return;
   if (!pendingRelease.value || !backupAcknowledged.value) return;
   const target = pendingRelease.value.tag_name;
   switchConfirmDialog.value = false;
@@ -2141,7 +2144,7 @@ onMounted(async () => {
           <v-btn
             :color="pendingSwitch.risky ? 'error' : 'primary'"
             variant="flat"
-            :disabled="!backupAcknowledged"
+            :disabled="!backupAcknowledged || installLoading"
             @click="confirmVersionSwitch"
           >
             {{ switchConfirmLabel }}
