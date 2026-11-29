@@ -16,6 +16,7 @@ from astrbot.core.db.po import Conversation
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
+from astrbot.core.utils.io import DownloadFileHTTPError
 
 
 @pytest.mark.asyncio
@@ -595,3 +596,27 @@ async def test_gemini_thinking_usage_preserves_context_estimate(streaming):
         for content in sent_contents
         for part in content.parts
     )
+
+
+@pytest.mark.asyncio
+async def test_gemini_prepare_conversation_skips_undownloadable_images(monkeypatch):
+    err = DownloadFileHTTPError("HTTP 400")
+    resolver = AsyncMock(side_effect=[err, None, RuntimeError("boom")])
+    monkeypatch.setattr(gemini_source, "resolve_media_ref_to_base64_data", resolver)
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    img = {"type": "image_url", "image_url": {"url": "https://example.com/a.jpg"}}
+    contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "keep"}, img]},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": [img]},
+            ]
+        }
+    )
+    assert [p.text for p in contents[0].parts or []] == ["keep"]
+    assert [p.text for p in contents[2].parts or []] == [" "]
+    with pytest.raises(RuntimeError, match="boom"):
+        await provider._prepare_conversation(
+            {"messages": [{"role": "user", "content": [img]}]}
+        )
