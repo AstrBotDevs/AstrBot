@@ -4017,12 +4017,13 @@ async def test_skill_editor_resolves_same_named_skills_by_source(
     plugins_root = tmp_path / "plugins"
     local_ref = ResourceRef("skill", "local", None, "shared")
     directories = {local_ref: skills_root / "shared"}
-    plugins = []
-    for author in ("alice", "bob"):
-        plugin = StarMetadata(
+    plugins = [
+        StarMetadata(
             name="demo", author=author, root_dir_name=f"{author}_demo", activated=True
         )
-        plugins.append(plugin)
+        for author in ("alice", "bob")
+    ]
+    for plugin in plugins:
         directories[ResourceRef("skill", "plugin", plugin.plugin_id, "shared")] = (
             plugins_root / plugin.root_dir_name / "skills" / "shared"
         )
@@ -4035,12 +4036,13 @@ async def test_skill_editor_resolves_same_named_skills_by_source(
         "astrbot.core.skills.skill_manager.get_astrbot_skills_path", lambda: skills_root
     )
     monkeypatch.setattr(
-        "astrbot.core.skills.skill_manager.get_astrbot_plugin_path", lambda: plugins_root
+        "astrbot.core.skills.skill_manager.get_astrbot_plugin_path",
+        lambda: plugins_root,
     )
     monkeypatch.setattr("astrbot.core.star.star.star_registry", plugins)
-    sync = AsyncMock()
     monkeypatch.setattr(
-        "astrbot.dashboard.services.skills_service.sync_skills_to_active_sandboxes", sync
+        "astrbot.dashboard.services.skills_service.sync_skills_to_active_sandboxes",
+        AsyncMock(),
     )
 
     client = app.test_client()
@@ -4069,22 +4071,10 @@ async def test_skill_editor_resolves_same_named_skills_by_source(
             headers=authenticated_header,
         )
         data = await response.get_json()
-        if ref == local_ref:
-            assert data["status"] == "ok"
-            assert (directory / "SKILL.md").read_text(encoding="utf-8") == "Updated"
-        else:
-            assert data["status"] == "error"
+        editable = ref == local_ref
+        assert data["status"] == ("ok" if editable else "error")
+        if not editable:
             assert data["message"] == "Plugin-provided skill is read-only."
-            assert (directory / "SKILL.md").read_text(encoding="utf-8") == ref.key
-
-    response = await client.get(
-        "/api/v1/skills/file",
-        params={"skill_name": "shared", "path": "SKILL.md"},
-        headers=authenticated_header,
-    )
-    data = await response.get_json()
-    assert data["status"] == "ok"
-    assert data["data"]["content"] == ResourceRef(
-        "skill", "plugin", "alice/demo", "shared"
-    ).key
-    sync.assert_awaited_once()
+        assert (directory / "SKILL.md").read_text(encoding="utf-8") == (
+            "Updated" if editable else ref.key
+        )

@@ -1191,7 +1191,9 @@ async def test_turn_plugin_toggles_llm_tools_from_plugin_child_module(
         root_dir_name="demo_plugin",
         module_path="data.plugins.demo_plugin.main",
     )
-    cast(Any, plugin_manager_pm.context).stars.append(plugin)
+    plugins = [plugin]
+    monkeypatch.setattr(plugin_manager_pm.context, "stars", plugins)
+    monkeypatch.setattr(star_manager_module, "star_registry", plugins)
     monkeypatch.setitem(star_manager_module.star_map, plugin.module_path, plugin)
     plugin_tool = star_manager_module.FunctionTool(
         name="plugin_search",
@@ -1205,16 +1207,21 @@ async def test_turn_plugin_toggles_llm_tools_from_plugin_child_module(
         parameters={"type": "object", "properties": {}},
         handler_module_path="data.plugins.other_plugin.main.tools.search",
     )
-    llm_tools = cast(Any, star_manager_module.llm_tools)
-    original_func_list = llm_tools.func_list
-    llm_tools.func_list = [plugin_tool, other_tool]
-
-    async def mock_terminate(star_metadata):
-        assert star_metadata is plugin
-
-    async def mock_reload(plugin_name):
-        assert plugin_name == plugin.root_dir_name
-        return await plugin_manager_pm.load(specified_module_path=plugin.module_path)
+    disabled_tool = star_manager_module.FunctionTool(
+        name="disabled_search",
+        description="disabled search",
+        parameters={"type": "object", "properties": {}},
+        handler_module_path=plugin_tool.handler_module_path,
+        active=False,
+    )
+    monkeypatch.setattr(
+        star_manager_module.llm_tools,
+        "func_list",
+        [plugin_tool, other_tool, disabled_tool],
+    )
+    await resource_preferences.put_async(
+        SETTINGS_SCOPE, "legacy", "inactivated_llm_tools", [disabled_tool.name]
+    )
 
     monkeypatch.setattr(
         plugin_manager_pm,
@@ -1227,29 +1234,25 @@ async def test_turn_plugin_toggles_llm_tools_from_plugin_child_module(
         AsyncMock(return_value=ModuleType(plugin.module_path)),
     )
     monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
-    monkeypatch.setattr(plugin_manager_pm, "_terminate_plugin", mock_terminate)
-    monkeypatch.setattr(plugin_manager_pm, "reload", mock_reload)
+    monkeypatch.setattr(plugin_manager_pm, "_terminate_plugin", AsyncMock())
 
-    try:
-        await plugin_manager_pm.turn_off_plugin(plugin.root_dir_name)
+    await plugin_manager_pm.turn_off_plugin(plugin.root_dir_name)
+    assert plugin_tool.active is False
+    assert other_tool.active is True
+    assert await resource_preferences.global_get("inactivated_plugins") == [
+        plugin.module_path
+    ]
+    assert plugin.activated is False
 
-        assert plugin_tool.active is False
-        assert other_tool.active is True
-        assert await resource_preferences.global_get("inactivated_plugins") == [
-            plugin.module_path
-        ]
-        assert await resource_preferences.global_get("inactivated_llm_tools") is None
-        assert plugin.activated is False
-
-        await plugin_manager_pm.turn_on_plugin(plugin.root_dir_name)
-
-        assert plugin_tool.active is True
-        assert other_tool.active is True
-        assert await resource_preferences.global_get("inactivated_plugins") == []
-        assert await resource_preferences.global_get("inactivated_llm_tools") is None
-    finally:
-        llm_tools.func_list = original_func_list
-        cast(Any, plugin_manager_pm.context).stars.remove(plugin)
+    await plugin_manager_pm.turn_on_plugin(plugin.root_dir_name)
+    assert plugin_tool.active is True
+    assert other_tool.active is True
+    assert disabled_tool.active is False
+    assert await resource_preferences.global_get("inactivated_plugins") == []
+    assert await resource_preferences.global_get("inactivated_llm_tools") is None
+    assert await resource_preferences.get_async(
+        SETTINGS_SCOPE, "legacy", "inactivated_llm_tools"
+    ) == [disabled_tool.name]
 
 
 def test_is_plugin_llm_tool_requires_module_boundary():
@@ -1281,55 +1284,6 @@ def test_is_plugin_llm_tool_requires_module_boundary():
         PluginManager._is_plugin_llm_tool(prefixed_module_tool, plugin_module_path)
         is False
     )
-
-
-@pytest.mark.asyncio
-async def test_turn_plugin_preserves_user_disabled_llm_tools(
-    plugin_manager_pm: PluginManager,
-    monkeypatch,
-    resource_preferences,
-):
-    plugin = star_manager_module.StarMetadata(
-        name="demo_plugin",
-        root_dir_name="demo_plugin",
-        module_path="data.plugins.demo_plugin.main",
-    )
-    cast(Any, plugin_manager_pm.context).stars.append(plugin)
-    plugin_tool = star_manager_module.FunctionTool(
-        name="plugin_search",
-        description="plugin search",
-        parameters={"type": "object", "properties": {}},
-        handler_module_path="data.plugins.demo_plugin.main.tools.search",
-    )
-    llm_tools = cast(Any, star_manager_module.llm_tools)
-    original_func_list = llm_tools.func_list
-    llm_tools.func_list = [plugin_tool]
-    await resource_preferences.put_async(
-        SETTINGS_SCOPE, "legacy", "inactivated_llm_tools", [plugin_tool.name]
-    )
-
-    async def mock_terminate(star_metadata):
-        assert star_metadata is plugin
-
-    async def mock_reload(plugin_name):
-        assert plugin_name == plugin.root_dir_name
-        return True, None
-
-    monkeypatch.setattr(plugin_manager_pm, "_terminate_plugin", mock_terminate)
-    monkeypatch.setattr(plugin_manager_pm, "reload", mock_reload)
-
-    try:
-        await plugin_manager_pm.turn_off_plugin(plugin.root_dir_name)
-        await plugin_manager_pm.turn_on_plugin(plugin.root_dir_name)
-
-        assert plugin_tool.active is False
-        assert await resource_preferences.global_get("inactivated_plugins") == []
-        assert await resource_preferences.get_async(
-            SETTINGS_SCOPE, "legacy", "inactivated_llm_tools"
-        ) == [plugin_tool.name]
-    finally:
-        llm_tools.func_list = original_func_list
-        cast(Any, plugin_manager_pm.context).stars.remove(plugin)
 
 
 @pytest.mark.asyncio

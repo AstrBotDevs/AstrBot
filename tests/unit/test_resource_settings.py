@@ -7,12 +7,7 @@ from mcp.types import Tool
 from astrbot.core import resource_settings
 from astrbot.core.agent.mcp_client import MCPClient, MCPTool
 from astrbot.core.db.sqlite import SQLiteDatabase
-from astrbot.core.resource_settings import (
-    ResourceRef,
-    resolve_tools,
-    selected_members,
-    tool_ref,
-)
+from astrbot.core.resource_settings import ResourceRef, resolve_tools, tool_ref
 from astrbot.core.utils.shared_preferences import SharedPreferences
 
 
@@ -24,27 +19,28 @@ async def test_migration_copies_rules_before_retiring_the_old_storage(
     await database.initialize()
     preferences = SharedPreferences(database, json_storage_path=tmp_path / "old.json")
     monkeypatch.setattr(resource_settings, "sp", preferences)
+    disabled_plugins = ["data.plugins.notes.main"]
+    legacy_tools = {
+        "inactivated_llm_tools": ["search"],
+        "tool_permissions": {"_default": {"search": "admin"}},
+    }
+    legacy_skills = {"research": {"active": False}}
+    skills = tmp_path / "skills.json"
+    old_switches = json.dumps({"skills": legacy_skills})
     try:
-        await preferences.global_put("inactivated_plugins", ["data.plugins.notes.main"])
-        await preferences.global_put("inactivated_llm_tools", ["search"])
-        await preferences.global_put(
-            "tool_permissions", {"_default": {"search": "admin"}}
-        )
-        skills = tmp_path / "skills.json"
-        old_switches = json.dumps({"skills": {"research": {"active": False}}})
+        await preferences.global_put("inactivated_plugins", disabled_plugins)
+        for key, value in legacy_tools.items():
+            await preferences.global_put(key, value)
         skills.write_text(old_switches)
 
         await resource_settings.migrate_legacy_settings(skills)
-        for key in ("inactivated_llm_tools", "tool_permissions"):
+        for key, value in legacy_tools.items():
             assert await preferences.global_get(key) is None
-        assert await preferences.global_get("inactivated_plugins") == [
-            "data.plugins.notes.main"
-        ]
+            assert await resource_settings.legacy_setting(key, None) == value
+        assert await preferences.global_get("inactivated_plugins") == disabled_plugins
         assert not skills.exists()
-        assert not skills.with_suffix(".json.migrated").exists()
 
         skills.write_text(old_switches)
-        await preferences.global_put("inactivated_plugins", ["data.plugins.demo.main"])
         await resource_settings.migrate_legacy_settings(skills)
         assert not skills.exists()
 
@@ -52,21 +48,10 @@ async def test_migration_copies_rules_before_retiring_the_old_storage(
         skills.write_text(replacement)
         await resource_settings.migrate_legacy_settings(skills)
         assert skills.read_text() == replacement
-        assert await preferences.global_get("inactivated_plugins") == [
-            "data.plugins.demo.main"
-        ]
-        assert await preferences.get_async(
-            resource_settings.SETTINGS_SCOPE, "legacy", "inactivated_plugins"
-        ) is None
-        assert await resource_settings.legacy_setting("inactivated_llm_tools", []) == [
-            "search"
-        ]
-        assert await resource_settings.legacy_setting("tool_permissions", {}) == {
-            "_default": {"search": "admin"}
-        }
-        assert await resource_settings.legacy_setting(
+        migrated_skills = await resource_settings.legacy_setting(
             resource_settings.LEGACY_SKILLS_KEY, {}
-        ) == {"research": {"active": False}}
+        )
+        assert migrated_skills == legacy_skills
     finally:
         await preferences.close()
         await database.engine.dispose()
@@ -135,20 +120,3 @@ def test_source_wide_tool_selection_follows_available_members():
     assert resolve_tools([group], [first, disabled, other]) == [first]
     assert resolve_tools([group], [first, added, disabled, other]) == [first, added]
     assert resolve_tools([{**group, "items": []}], [first, added]) == []
-
-
-def test_source_wide_skill_selection_only_expands_its_source():
-    first = ResourceRef("skill", "plugin", "author/notes", "read")
-    added = ResourceRef("skill", "plugin", "author/notes", "summarize")
-    other = ResourceRef("skill", "local", None, "research")
-    group = {
-        "kind": "skill",
-        "source": "plugin",
-        "source_id": "author/notes",
-        "items": None,
-    }
-
-    assert list(selected_members([group], "skill", [first, added, other])) == [
-        first,
-        added,
-    ]

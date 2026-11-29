@@ -158,14 +158,15 @@ def test_sync_skills_uses_managed_strategy_instead_of_wiping_all(
     ]
 
 
-def test_sync_and_persona_resolve_same_named_skills_by_source(
+@pytest.mark.asyncio
+async def test_sync_and_persona_resolve_same_named_skills_by_source(
     monkeypatch,
     tmp_path: Path,
 ):
     import astrbot.core.star.star as star_module
     from astrbot.core.astr_agent_runtime.main_agent.persona import apply_skills
     from astrbot.core.provider.entities import ProviderRequest
-    from astrbot.core.skills.skill_manager import SkillManager
+    from astrbot.core.skills import skill_manager
     from astrbot.core.star import agent_capabilities
     from astrbot.core.star.star import StarMetadata
 
@@ -182,8 +183,8 @@ def test_sync_and_persona_resolve_same_named_skills_by_source(
     ]
     host_files = {
         skills_root / "demo-skill" / "SKILL.md": "Local skill",
-        plugins_root / "alice_demo" / "skills" / "demo-skill" / "skill.md": "Alice skill",
-        plugins_root / "bob_demo" / "skills" / "demo-skill" / "SKILL.md": "Bob skill",
+        plugins_root / "alice_demo/skills/demo-skill/skill.md": "Alice skill",
+        plugins_root / "bob_demo/skills/demo-skill/SKILL.md": "Bob skill",
         sandbox_skills / "builtin" / "SKILL.md": "Built-in skill",
         sandbox_skills / "old-managed-skill" / "SKILL.md": "Old managed skill",
     }
@@ -194,33 +195,17 @@ def test_sync_and_persona_resolve_same_named_skills_by_source(
         '{"managed_skills":["old-managed-skill"]}', encoding="utf-8"
     )
 
-    monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
-        lambda: str(skills_root),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.skills.skill_manager.get_astrbot_skills_path",
-        lambda: str(skills_root),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.skills.skill_manager.get_astrbot_plugin_path",
-        lambda: str(plugins_root),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
-        lambda: str(temp_root),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.skills.skill_manager.get_astrbot_data_path",
-        lambda: str(tmp_path),
-    )
+    monkeypatch.setattr(computer_client, "get_astrbot_skills_path", lambda: skills_root)
+    monkeypatch.setattr(computer_client, "get_astrbot_temp_path", lambda: temp_root)
+    monkeypatch.setattr(skill_manager, "get_astrbot_skills_path", lambda: skills_root)
+    monkeypatch.setattr(skill_manager, "get_astrbot_plugin_path", lambda: plugins_root)
+    monkeypatch.setattr(skill_manager, "get_astrbot_data_path", lambda: tmp_path)
     monkeypatch.setattr(star_module, "star_registry", active_plugins)
     monkeypatch.setattr(agent_capabilities, "star_registry", active_plugins)
     booter = _FakeBooter("")
 
     async def run_sandbox_command(command: str):
-        if command == "mkdir -p skills":
-            sandbox_skills.mkdir(exist_ok=True)
+        if command == "mkdir -p skills":  # already created by the sandbox fixture
             return {"success": True}
         result = subprocess.run(
             [sys.executable, "-c", _extract_embedded_python(command)],
@@ -228,6 +213,7 @@ def test_sync_and_persona_resolve_same_named_skills_by_source(
             capture_output=True,
             text=True,
             check=True,
+            timeout=10,
         )
         return {"success": True, "stdout": result.stdout}
 
@@ -237,7 +223,7 @@ def test_sync_and_persona_resolve_same_named_skills_by_source(
 
     monkeypatch.setattr(booter.shell, "exec", run_sandbox_command)
     monkeypatch.setattr(booter, "upload_file", upload_bundle)
-    manager = SkillManager()
+    manager = skill_manager.SkillManager()
     Path(manager.sandbox_skills_cache_path).write_text(
         '{"version":1,"skills":[{"name":"demo-skill","path":"skills/demo-skill/SKILL.md"}]}',
         encoding="utf-8",
@@ -246,7 +232,7 @@ def test_sync_and_persona_resolve_same_named_skills_by_source(
     assert len(legacy_skills) == 3
     assert all(not skill.sandbox_exists for skill in legacy_skills if skill.plugin_id)
 
-    asyncio.run(computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter)))
+    await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
 
     skills = manager.list_skills(runtime="sandbox", include_same_names=True)
     assert len(skills) == 4
@@ -258,81 +244,44 @@ def test_sync_and_persona_resolve_same_named_skills_by_source(
         "Bob skill",
         "Built-in skill",
     }
-    for skill in skills:
+    by_description = {skill.description: skill for skill in skills}
+    for skill in by_description.values():
         assert skill.description in Path(skill.path).read_text(encoding="utf-8")
 
-    req = ProviderRequest(system_prompt="")
-    asyncio.run(
-        apply_skills(
+    alice = {
+        "kind": "skill",
+        "source": "plugin",
+        "source_id": "alice/demo",
+        "items": ["demo-skill"],
+    }
+    bob = {**alice, "source_id": "bob/demo", "items": None}
+    cases = (
+        (None, ("Local skill", "Alice skill", "Bob skill")),
+        ([alice], ("Alice skill",)),
+        (["demo-skill", alice, bob], ("Alice skill", "Bob skill")),
+    )
+    for selection, expected in cases:
+        req = ProviderRequest(system_prompt="")
+        await apply_skills(
             req,
             {"computer_use_runtime": "sandbox"},
             None,
             None,
-            allowed_skills=None,
+            allowed_skills=selection,
         )
-    )
-    assert "**demo-skill (local)**: Local skill" in req.system_prompt
-    assert "**demo-skill (alice/demo)**: Alice skill" in req.system_prompt
-    assert "**demo-skill (bob/demo)**: Bob skill" in req.system_prompt
-    for skill in skills:
-        assert f"File: `{skill.path}`" in req.system_prompt
-
-    req = ProviderRequest(system_prompt="")
-    asyncio.run(
-        apply_skills(
-            req,
-            {"computer_use_runtime": "sandbox"},
-            None,
-            None,
-            allowed_skills=[
-                {
-                    "kind": "skill",
-                    "source": "plugin",
-                    "source_id": "alice/demo",
-                    "items": ["demo-skill"],
-                }
-            ],
-        )
-    )
-    selected = next(skill for skill in skills if skill.plugin_id == "alice/demo")
-    assert f"File: `{selected.path}`" in req.system_prompt
-    assert "Alice skill" in req.system_prompt
-    assert "Local skill" not in req.system_prompt
-    assert "Bob skill" not in req.system_prompt
-
-    req = ProviderRequest(system_prompt="")
-    asyncio.run(
-        apply_skills(
-            req,
-            {"computer_use_runtime": "sandbox"},
-            None,
-            None,
-            allowed_skills=[
-                "demo-skill",
-                {
-                    "kind": "skill",
-                    "source": "plugin",
-                    "source_id": "alice/demo",
-                    "items": ["demo-skill"],
-                },
-                {
-                    "kind": "skill",
-                    "source": "plugin",
-                    "source_id": "bob/demo",
-                    "items": None,
-                },
-            ],
-        )
-    )
-    bob_skill = next(skill for skill in skills if skill.plugin_id == "bob/demo")
-    assert "**demo-skill (alice/demo)**: Alice skill" in req.system_prompt
-    assert "**demo-skill (bob/demo)**: Bob skill" in req.system_prompt
-    assert f"File: `{selected.path}`" in req.system_prompt
-    assert f"File: `{bob_skill.path}`" in req.system_prompt
-    assert "Local skill" not in req.system_prompt
+        assert req.system_prompt.count("\n  File: ") == len(expected) + 1
+        for description in (*expected, "Built-in skill"):
+            skill = by_description[description]
+            duplicate = skill.name == "demo-skill" and len(expected) > 1
+            label = f" ({skill.plugin_id or 'local'})" if duplicate else ""
+            assert (
+                f"**{skill.name}{label}**: {description}\n  File: `{skill.path}`"
+                in req.system_prompt
+            )
 
     active_plugins[0].activated = False
-    asyncio.run(computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter)))
+    await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
+    selected = by_description["Alice skill"]
     assert not Path(selected.path).exists()
     assert all(Path(skill.path).exists() for skill in skills if skill != selected)
 
