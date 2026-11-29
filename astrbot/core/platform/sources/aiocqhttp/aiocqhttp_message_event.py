@@ -1,5 +1,8 @@
 import asyncio
+import os
 import re
+import time
+from collections import deque
 from collections.abc import AsyncGenerator
 
 from aiocqhttp import CQHttp, Event
@@ -23,6 +26,57 @@ from astrbot.api.platform import Group, MessageMember
 
 
 class AiocqhttpMessageEvent(AstrMessageEvent):
+    _SENT_PRIVATE_FILE_TTL = 1800.0
+    _sent_private_files: deque[tuple[float, str, str, str, int | None]] = deque(
+        maxlen=256
+    )
+
+    @classmethod
+    def _record_sent_private_file(
+        cls,
+        self_id: str,
+        user_id: str,
+        file_name: str,
+        file_size: int | None,
+    ) -> None:
+        if not user_id or not file_name:
+            return
+        now = time.monotonic()
+        while (
+            cls._sent_private_files
+            and now - cls._sent_private_files[0][0] > cls._SENT_PRIVATE_FILE_TTL
+        ):
+            cls._sent_private_files.popleft()
+        cls._sent_private_files.append((now, self_id, user_id, file_name, file_size))
+
+    @classmethod
+    def consume_sent_private_file(
+        cls,
+        self_id: str,
+        user_id: str,
+        file_name: str,
+        file_size: int | None,
+    ) -> bool:
+        if not user_id or not file_name:
+            return False
+        now = time.monotonic()
+        while (
+            cls._sent_private_files
+            and now - cls._sent_private_files[0][0] > cls._SENT_PRIVATE_FILE_TTL
+        ):
+            cls._sent_private_files.popleft()
+        for entry in list(cls._sent_private_files):
+            _, rec_self_id, rec_user_id, rec_name, rec_size = entry
+            if (
+                (not rec_self_id or not self_id or rec_self_id == self_id)
+                and rec_user_id == user_id
+                and rec_name == file_name
+                and (rec_size is None or file_size is None or rec_size == file_size)
+            ):
+                cls._sent_private_files.remove(entry)
+                return True
+        return False
+
     def __init__(
         self,
         message_str,
@@ -200,6 +254,27 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
             elif isinstance(seg, File):
                 d = await cls._from_segment_to_dict(seg)
                 await cls._dispatch_send(bot, event, is_group, session_id, [d])
+                if not is_group:
+                    target_uid = str(
+                        session_id
+                        or (event.get("user_id") if isinstance(event, Event) else "")
+                        or ""
+                    )
+                    bot_self_id = str(
+                        event.get("self_id") if isinstance(event, Event) else ""
+                    )
+                    file_path = seg.file or ""
+                    file_name = seg.name or (
+                        os.path.basename(file_path) if file_path else ""
+                    )
+                    file_size = (
+                        os.path.getsize(file_path)
+                        if file_path and os.path.isfile(file_path)
+                        else None
+                    )
+                    cls._record_sent_private_file(
+                        bot_self_id, target_uid, file_name, file_size
+                    )
             else:
                 messages = await cls._parse_onebot_json(MessageChain([seg]))
                 if not messages:
