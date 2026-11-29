@@ -1003,9 +1003,9 @@ class PluginService:
     ) -> tuple[Any, str | None]:
         source = self.build_registry_source(custom_registry)
 
-        cached_data = None
         if not force_refresh:
             cache_entry = self._read_plugin_cache(source.cache_file)
+            cached_data = None
             if cache_entry and "data" in cache_entry and "timestamp" in cache_entry:
                 logger.debug(
                     f"Loading cached file: {source.cache_file}, Cache time: {cache_entry['timestamp']}",
@@ -1030,6 +1030,7 @@ class PluginService:
                     return cached_data, None
             elif not cached_md5:
                 logger.debug("MD5 not found in cache, treating cache as invalid")
+            del cache_entry, cached_data
 
         remote_data = None
         ssl_context = ssl.create_default_context(cafile=certifi.where())
@@ -1076,8 +1077,7 @@ class PluginService:
             except Exception as exc:
                 logger.error(f"Request to {url} failed: {exc}")
 
-        if force_refresh and not cached_data:
-            cached_data = self.load_plugin_cache(source.cache_file)
+        cached_data = self.load_plugin_cache(source.cache_file)
 
         if cached_data:
             logger.warning(
