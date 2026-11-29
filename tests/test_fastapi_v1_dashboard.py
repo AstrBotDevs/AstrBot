@@ -4129,10 +4129,12 @@ async def test_v1_safe_skill_routes_accept_slash_names(
         assert name == skill_name
         return SkillArchive(path=archive_path, filename="skill.zip")
 
-    def fake_list_skill_files(name: str, path: str):
+    def fake_list_skill_files(name: str, path: str, *, resource_key: str | None = None):
+        assert resource_key is None
         return {"name": name, "path": path}
 
-    def fake_get_skill_file(name: str, path: str):
+    def fake_get_skill_file(name: str, path: str, *, resource_key: str | None = None):
+        assert resource_key is None
         return {"name": name, "path": path}
 
     async def fake_update_skill_file(data):
@@ -4199,6 +4201,7 @@ async def test_v1_safe_skill_routes_accept_slash_names(
         "name": skill_name,
         "path": "src/main.py",
         "content": "print(1)",
+        "resource_key": None,
     }
     assert delete_response.status_code == 200
     assert delete_response.json()["data"]["payload"] == {"name": skill_name}
