@@ -77,9 +77,8 @@ function buildOptions(readonly: boolean) {
     themeType: props.themeType,
     overflow: 'wrap' as const,
     disableFileHeader: true,
-    // 1.7 truncates lines longer than 1000 characters behind a "Show full
-    // line" control; editors must show the whole document.
-    tokenizeMaxLineLength: 0,
+    // Shiki's live tokenizer treats zero as a cutoff. Infinity also keeps long lines visible.
+    tokenizeMaxLineLength: Number.POSITIVE_INFINITY,
     // Let the edit session reuse the highlighted rows instead of re-running
     // the highlighter on the main thread.
     useTokenTransformer: !readonly,
