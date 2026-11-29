@@ -1,4 +1,6 @@
+import hashlib
 import json
+from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
@@ -586,3 +588,78 @@ def test_prepare_payload_shortens_overlong_tool_call_ids():
 def test_prepare_payload_keeps_valid_tool_call_ids():
     _, messages = _provider()._prepare_payload(_history_with_tool_call("toolu_abc123"))
     assert messages[1]["content"][0]["id"] == "toolu_abc123"
+
+
+@pytest.mark.parametrize("digest", [hashlib.sha1, hashlib.sha256])
+def test_prepare_payload_tool_call_ids_avoid_existing_id(digest):
+    long_id = "call_" + "x" * 80
+    short_id = f"toolu_{digest(long_id.encode()).hexdigest()[:32]}"
+    history = _history_with_tool_call(long_id)
+    history[1]["content"] = [
+        {"type": "tool_use", "id": short_id, "name": "native", "input": {}},
+    ]
+    history.append(
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": short_id, "content": "native"},
+            ],
+        }
+    )
+
+    provider = _provider()
+    _, messages = provider._prepare_payload(history)
+    payload = {"messages": messages}
+    provider._sanitize_assistant_messages(payload)
+
+    calls = {block["name"]: block["id"] for block in payload["messages"][1]["content"]}
+    results = {
+        block["content"]: block["tool_use_id"]
+        for block in payload["messages"][2]["content"]
+    }
+    assert calls["native"] == results["native"] == short_id
+    assert calls["demo"] == results["ok"] != short_id
+    assert len(calls["demo"]) <= 64
+
+
+def test_prepare_payload_normalizes_native_tool_call_ids_without_sha1(monkeypatch):
+    def reject_sha1(*args, **kwargs):
+        raise ValueError("SHA-1 disabled by policy")
+
+    monkeypatch.setattr(hashlib, "sha1", reject_sha1)
+    long_id = "call_" + "x" * 80
+    other_long_id = "call_" + "y" * 80
+    history = [
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": long_id, "name": "native", "input": {}},
+            ],
+            "tool_calls": _history_with_tool_call(other_long_id)[1]["tool_calls"],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": other_long_id, "content": "ok"},
+            ],
+        },
+        {"role": "tool", "tool_call_id": long_id, "content": "native"},
+    ]
+    original = deepcopy(history)
+
+    provider = _provider()
+    _, messages = provider._prepare_payload(history)
+    assert provider._prepare_payload(history)[1] == messages
+    payload = {"messages": messages}
+    provider._sanitize_assistant_messages(payload)
+
+    calls = {block["name"]: block["id"] for block in payload["messages"][0]["content"]}
+    results = {
+        block["content"]: block["tool_use_id"]
+        for block in payload["messages"][1]["content"]
+    }
+    assert calls["native"] == results["native"]
+    assert calls["demo"] == results["ok"]
+    assert calls["native"] != calls["demo"]
+    assert all(len(call_id) <= 64 for call_id in calls.values())
+    assert history == original

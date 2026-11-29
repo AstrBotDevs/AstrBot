@@ -178,16 +178,52 @@ class ProviderAnthropic(Provider):
             }
 
     @staticmethod
-    def _normalize_tool_call_id(tool_call_id: str) -> str:
-        """Anthropic rejects tool_use ids longer than 64 chars.
+    def _normalize_tool_call_ids(messages: list[dict]) -> None:
+        """Shorten overlong tool IDs in converted Anthropic messages.
 
-        OpenAI-compatible providers may produce longer ids, so shorten them
-        deterministically; tool_use and tool_result then still match.
+        Args:
+            messages: Converted messages whose content lists can be updated
+                without modifying the original conversation history.
         """
-        if isinstance(tool_call_id, str) and len(tool_call_id) > 64:
-            digest = hashlib.sha1(tool_call_id.encode("utf-8")).hexdigest()[:32]
-            return f"toolu_{digest}"
-        return tool_call_id
+        reserved_ids: set[str] = set()
+        overlong_blocks: list[tuple[list, int, str, str]] = []
+        for message in messages:
+            content = message.get("content")
+            if message.get("role") not in ("assistant", "user") or not isinstance(
+                content, list
+            ):
+                continue
+            for index, block in enumerate(content):
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "tool_use":
+                    id_key = "id"
+                elif block.get("type") == "tool_result":
+                    id_key = "tool_use_id"
+                else:
+                    continue
+                tool_id = block.get(id_key)
+                if isinstance(tool_id, str):
+                    if len(tool_id) <= 64:
+                        reserved_ids.add(tool_id)
+                    else:
+                        overlong_blocks.append((content, index, id_key, tool_id))
+
+        # Reserve all short IDs before assigning any replacements, including
+        # IDs that appear later in the conversation.
+        replacements: dict[str, str] = {}
+        for content, index, id_key, tool_id in overlong_blocks:
+            if tool_id not in replacements:
+                digest = hashlib.sha256(tool_id.encode("utf-8")).hexdigest()[:32]
+                base_id = f"toolu_{digest}"
+                replacement = base_id
+                suffix = 1
+                while replacement in reserved_ids:
+                    replacement = f"{base_id}_{suffix}"
+                    suffix += 1
+                replacements[tool_id] = replacement
+                reserved_ids.add(replacement)
+            content[index] = {**content[index], id_key: replacements[tool_id]}
 
     def _prepare_payload(self, messages: list[dict]):
         """准备 Anthropic API 的请求 payload
@@ -243,7 +279,7 @@ class ProviderAnthropic(Provider):
                                     )
                                     else tool_call["function"]["arguments"]
                                 ),
-                                "id": self._normalize_tool_call_id(tool_call["id"]),
+                                "id": tool_call["id"],
                             },
                         )
                 new_messages.append(
@@ -255,9 +291,7 @@ class ProviderAnthropic(Provider):
             elif message["role"] == "tool":
                 tool_result_block = {
                     "type": "tool_result",
-                    "tool_use_id": self._normalize_tool_call_id(
-                        message["tool_call_id"]
-                    ),
+                    "tool_use_id": message["tool_call_id"],
                     "content": message["content"] or "<empty response>",
                 }
                 last_message = new_messages[-1] if new_messages else None
@@ -339,6 +373,7 @@ class ProviderAnthropic(Provider):
             else:
                 new_messages.append(message)
 
+        self._normalize_tool_call_ids(new_messages)
         return system_prompt, new_messages
 
     @staticmethod
