@@ -239,6 +239,12 @@
               @config-changed="handleConfigChange"
             />
 
+            <ChatPersonaMenu
+              v-if="sessionPlatformId === 'webchat'"
+              :session-id="sessionId || null"
+              :is-group="sessionIsGroup"
+            />
+
             <v-list-item
               v-if="showSettings"
               class="styled-menu-item"
@@ -451,6 +457,7 @@ import { isComposingEnter } from "@/utils/imeInput.mjs";
 import { commandApi } from "@/api/v1";
 import type { CommandItem } from "@/components/extension/componentPanel/types";
 import ConfigSelector from "./ConfigSelector.vue";
+import ChatPersonaMenu from "./ChatPersonaMenu.vue";
 import ProviderModelMenu from "./ProviderModelMenu.vue";
 import StyledMenu from "@/components/shared/StyledMenu.vue";
 import CommandSuggestion from "./CommandSuggestion.vue";

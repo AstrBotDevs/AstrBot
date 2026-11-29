@@ -153,6 +153,13 @@
   "config": {
     "title": "Конфигурация"
   },
+  "persona": {
+    "title": "Персонаж",
+    "followDefault": "Как в конфигурации ({name})",
+    "none": "Без персонажа",
+    "newChat": "Доступно после первого сообщения",
+    "saveFailed": "Не удалось выбрать персонажа: {error}"
+  },
   "reasoning": {
     "worked": "Время работы: {duration}",
     "working": "В работе: {duration}",

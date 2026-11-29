@@ -153,6 +153,13 @@
   "config": {
     "title": "設定"
   },
+  "persona": {
+    "title": "ペルソナ",
+    "followDefault": "設定ファイルに従う（{name}）",
+    "none": "ペルソナを使用しない",
+    "newChat": "最初のメッセージを送信すると選択できます",
+    "saveFailed": "ペルソナを設定できませんでした：{error}"
+  },
   "reasoning": {
     "worked": "作業時間：{duration}",
     "working": "作業中：{duration}",

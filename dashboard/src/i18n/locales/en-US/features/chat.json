@@ -153,6 +153,13 @@
   "config": {
     "title": "Config"
   },
+  "persona": {
+    "title": "Persona",
+    "followDefault": "Profile default ({name})",
+    "none": "No persona",
+    "newChat": "Available after the first message",
+    "saveFailed": "Failed to set the persona: {error}"
+  },
   "reasoning": {
     "worked": "Ran for {duration}",
     "working": "Running for {duration}",

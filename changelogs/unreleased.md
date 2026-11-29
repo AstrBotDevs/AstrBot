@@ -44,6 +44,11 @@
 - 双击 ChatUI 顶栏中间的对话标题即可在原处重命名当前对话（聚焦标题后按 Enter 或 F2 也可以）：回车或点别处保存，Esc 取消；只有项目标题、没有打开对话时，以及在模型配置页时不响应。
 - Double-click the conversation title in the middle of the ChatUI header to rename the current conversation in place (or focus the title and press Enter or F2): Enter or clicking elsewhere saves, Esc cancels. A project-only title, or the title on the model provider pages, does nothing.
 
+### ChatUI persona / ChatUI 人格
+
+- ChatUI 输入框的 **+** 菜单新增 **人格**，为当前对话选择人格：跟随配置文件、任一人格或不使用人格。它写入该对话的人格会话覆盖，与 **配置文件 → 管理会话配置映射** 中的人格覆盖项是同一个设置；对话发出第一条消息后可选。
+- Add **Persona** to the **+** menu of the ChatUI input box to choose the current conversation's persona: the profile default, any persona, or no persona. It writes the conversation's persona session override, the same setting as the persona override under **Config → Manage session mappings**, and is available after the conversation's first message.
+
 ### Overview page / 总览页
 
 - 欢迎 → 总览：保留 `/welcome` 地址，显示每日用量对比、系统状态和机器人错误详情。

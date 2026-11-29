@@ -153,6 +153,13 @@
   "config": {
     "title": "配置文件"
   },
+  "persona": {
+    "title": "人格",
+    "followDefault": "跟随配置文件（{name}）",
+    "none": "不使用人格",
+    "newChat": "发送第一条消息后可选",
+    "saveFailed": "设置人格失败：{error}"
+  },
   "reasoning": {
     "worked": "运行了 {duration}",
     "working": "已运行 {duration}",
