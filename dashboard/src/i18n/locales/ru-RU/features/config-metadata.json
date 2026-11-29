@@ -1836,6 +1836,12 @@
             "volcengine_embedding": {
               "hint": "Volcengine Embedding, адрес по умолчанию — https://ark.cn-beijing.volces.com/api/v3. Agent Plan — https://ark.cn-beijing.volces.com/api/plan/v3."
             },
+            "assetfeed_embedding": {
+              "hint": "AssetFeed Embedding. Адрес по умолчанию — https://api.assetfeed.com/api/v1/models. Поддерживаемые размерности: 1024, 512, 256. API-ключ можно создать на https://assetfeed.com/api-keys."
+            },
+            "assetfeed_rerank": {
+              "hint": "AssetFeed Rerank. Адрес по умолчанию — https://api.assetfeed.com/api/v1/models. До 100 документов в одном запросе."
+            },
             "volcengine_cluster": {
                 "description": "Кластер Volcengine",
                 "hint": "Для моделей клонирования голоса выберите volcano_icl или volcano_icl_concurr; по умолчанию volcano_tts."

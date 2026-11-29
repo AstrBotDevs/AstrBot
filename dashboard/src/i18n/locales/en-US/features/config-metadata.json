@@ -1732,6 +1732,12 @@
       "volcengine_embedding": {
         "hint": "Volcengine Embedding, the default address is https://ark.cn-beijing.volces.com/api/v3. Agent Plan is https://ark.cn-beijing.volces.com/api/plan/v3."
       },
+      "assetfeed_embedding": {
+        "hint": "AssetFeed Embedding. The default address is https://api.assetfeed.com/api/v1/models. Supported dimensions: 1024, 512, 256. Create an API key at https://assetfeed.com/api-keys."
+      },
+      "assetfeed_rerank": {
+        "hint": "AssetFeed Rerank. The default address is https://api.assetfeed.com/api/v1/models. Up to 100 documents per request."
+      },
       "volcengine_cluster": {
         "description": "Volcengine cluster",
         "hint": "For voice cloning models, choose volcano_icl or volcano_icl_concurr; default is volcano_tts."

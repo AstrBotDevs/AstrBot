@@ -25,7 +25,7 @@
 3. 填写该服务要求的 API 地址、API Key、模型名称和向量维度等信息。
 4. 保存配置，确保该提供商可用。
 
-当前可接入 OpenAI 兼容服务、Google Gemini、Ollama、阿里云百炼、火山引擎和 NVIDIA 等嵌入服务。以 `OpenAI Embedding` 为例：API 地址应填写服务的 API 基础地址，模型名称填写服务提供的嵌入模型，而不是对话模型。
+当前可接入 OpenAI 兼容服务、Google Gemini、Ollama、阿里云百炼、火山引擎、NVIDIA 和 AssetFeed 等嵌入服务。以 `OpenAI Embedding` 为例：API 地址应填写服务的 API 基础地址，模型名称填写服务提供的嵌入模型，而不是对话模型。
 
 如使用 Ollama 等本地服务，API 地址必须能从运行 AstrBot 的环境访问到。在 Docker 中填写 `localhost` 指向 AstrBot 容器本身，并不自动指向宿主机。
 
@@ -34,6 +34,8 @@
 ### 配置重排序模型（可选） {#配置重排序模型-可选}
 
 如果想使用重排序，在 `模型提供商 → 重排序` 中另行新增对应服务并保存。没有重排序模型也可以创建、上传和使用知识库。
+
+AssetFeed 提供嵌入模型（`assetfeed/assetfeed-embed-v1`）和重排序模型（`assetfeed/assetfeed-rerank-v1`），使用同一个 API Key。在 `嵌入` 中新增 `AssetFeed Embedding`，在 `重排序` 中新增 `AssetFeed Rerank`，并填入在 [assetfeed.com/api-keys](https://assetfeed.com/api-keys) 创建的 Key。嵌入向量维度可选 1024、512 或 256。详情见[嵌入模型](https://assetfeed.com/models/embeddings)和[重排序模型](https://assetfeed.com/models/reranker)页面。嵌入和重排序请求适用[推理数据政策](https://assetfeed.com/inference-data-policy)：使用免费套餐额度支付的请求可能会被保存最长 24 个月，并用于训练 AssetFeed 模型。
 
 ::: tip 资料会发到哪里？
 使用远程嵌入服务时，待建立索引的文本和检索问题会发送给该服务；回答时，检索出的相关内容会发送给对话模型。请根据资料要求选择合适的模型服务。

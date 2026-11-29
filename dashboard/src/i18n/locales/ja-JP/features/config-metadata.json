@@ -1836,6 +1836,12 @@
       "volcengine_embedding": {
         "hint": "Volcengine Embedding、デフォルトのアドレスは https://ark.cn-beijing.volces.com/api/v3 です。Agent Plan は https://ark.cn-beijing.volces.com/api/plan/v3 です。"
       },
+      "assetfeed_embedding": {
+        "hint": "AssetFeed Embedding。デフォルトのアドレスは https://api.assetfeed.com/api/v1/models です。対応する次元数: 1024、512、256。API キーは https://assetfeed.com/api-keys で作成できます。"
+      },
+      "assetfeed_rerank": {
+        "hint": "AssetFeed Rerank。デフォルトのアドレスは https://api.assetfeed.com/api/v1/models です。1 リクエストあたり最大 100 件のドキュメントを処理できます。"
+      },
       "volcengine_cluster": {
         "description": "Volcengine クラスター",
         "hint": "音声クローンモデルを使用する場合は volcano_icl または volcano_icl_concurr を選択できます。デフォルトは volcano_tts です。"

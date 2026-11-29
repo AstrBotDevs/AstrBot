@@ -605,6 +605,14 @@ class ProviderManager:
                 from .sources.volcengine_embedding_source import (
                     VolcengineEmbeddingProvider as VolcengineEmbeddingProvider,
                 )
+            case "assetfeed_embedding":
+                from .sources.assetfeed_embedding_source import (
+                    AssetFeedEmbeddingProvider as AssetFeedEmbeddingProvider,
+                )
+            case "assetfeed_rerank":
+                from .sources.assetfeed_rerank_source import (
+                    AssetFeedRerankProvider as AssetFeedRerankProvider,
+                )
             case "vllm_rerank":
                 from .sources.vllm_rerank_source import (
                     VLLMRerankProvider as VLLMRerankProvider,
