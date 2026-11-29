@@ -49,6 +49,9 @@ AstrBot 内置 AI 支持让 Agent 通过执行代码、读写文件等方式访�
 
 AstrBot 为 Agent 提供的文件工具包括 `astrbot_file_read_tool`, `astrbot_file_write_tool`, `astrbot_file_edit_tool` 和 `astrbot_grep_tool`，分别对应文件的读取、写入、编辑和搜索功能。Agent 可以通过这些工具访问本机环境内的文件。
 
+> [!NOTE]
+> 当某个用户身份的文件访问范围设为**工作区**（或**关闭**）时，AstrBot 也会按该范围校验传给 MCP 工具和插件函数工具的路径参数。但 Agent 的本机隔离设置不会自动隔离 MCP 服务进程或运行在 AstrBot Python 环境中的任意插件代码。如需将特定 MCP 或插件工具限制为仅管理员可用，请在 **插件 → 管理行为 → 函数工具**（或 **Extension → Components**）中按工具设置管理员权限。
+
 新安装的 Windows、Linux 和 macOS 使用相同的默认权限：
 
 | 用户身份 | 允许执行代码 | 允许执行环境联网 | 文件访问范围 |

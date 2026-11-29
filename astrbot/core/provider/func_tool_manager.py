@@ -253,6 +253,19 @@ class _PermissionGuardedTool(FunctionTool):
         if error is not None:
             return error
 
+        from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import (
+            check_external_tool_workspace_scope,
+        )
+
+        scope_tool_name = getattr(
+            getattr(self._wrapped, "mcp_tool", None), "name", self.name
+        )
+        scope_error = await check_external_tool_workspace_scope(
+            context, scope_tool_name, kwargs
+        )
+        if scope_error is not None:
+            return scope_error
+
         # @filter.llm_tool decorated tools have a handler attribute, which is the actual callable.
         if self._wrapped.handler is not None:
             event = context.context.event

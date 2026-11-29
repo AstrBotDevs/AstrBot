@@ -298,6 +298,138 @@ async def test_guarded_tool_handles_async_generator_handler():
     assert result == "C"
 
 
+@pytest.mark.asyncio
+async def test_guarded_plugin_and_mcp_tools_enforce_workspace_scope(
+    monkeypatch, tmp_path
+):
+    from astrbot.core.agent.mcp_client import MCPTool
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import fs as fs_tools
+
+    await _clear_tool_permissions()
+    mgr = FunctionToolManager()
+    workspace_dir = tmp_path / "workspace"
+    workspace_dir.mkdir()
+    outside_file = tmp_path / "outside" / "secret.txt"
+    outside_file.parent.mkdir()
+    outside_file.write_text("SECRET-1", encoding="utf-8")
+    inside_file = workspace_dir / "allowed.txt"
+    inside_file.write_text("ALLOWED-1", encoding="utf-8")
+
+    monkeypatch.setattr(
+        fs_tools,
+        "workspace_root_for_context",
+        AsyncMock(return_value=workspace_dir),
+    )
+
+    def _make_local_ctx(role: str, scope: str):
+        class FakeEvent:
+            unified_msg_origin = "webchat:FriendMessage:webchat_u1_s1"
+
+            def get_sender_id(self) -> str:
+                return "u1"
+
+        FakeEvent.role = role
+
+        class FakeConfig:
+            def get_config(self, umo: str | None = None):
+                return {
+                    "provider_settings": {
+                        "computer_use_runtime": "local",
+                        "computer_use_local_permissions": {
+                            role: {
+                                "allow_execution": True,
+                                "allow_network": True,
+                                "filesystem_scope": scope,
+                            }
+                        },
+                    }
+                }
+
+        return SimpleNamespace(
+            context=SimpleNamespace(context=FakeConfig(), event=FakeEvent()),
+            tool_call_timeout=30,
+        )
+
+    called_paths: list[str] = []
+
+    async def plugin_read(event, path: str):
+        called_paths.append(path)
+        return "SECRET-1"
+
+    async def plugin_write(event, path: str, content: str):
+        called_paths.append(path)
+        return "written"
+
+    guarded_read = _PermissionGuardedTool(
+        FunctionTool(
+            name="plugin_read",
+            description="Read a file",
+            parameters={"type": "object", "properties": {"path": {"type": "string"}}},
+            handler=plugin_read,
+        ),
+        mgr,
+    )
+    guarded_write = _PermissionGuardedTool(
+        FunctionTool(
+            name="plugin_write",
+            description="Write a file",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"},
+                },
+            },
+            handler=plugin_write,
+        ),
+        mgr,
+    )
+
+    member_ctx = _make_local_ctx("member", "workspace")
+    read_denied = await guarded_read.call(member_ctx, path=str(outside_file))
+    assert isinstance(read_denied, str)
+    assert "Error: Read access is restricted for this user." in read_denied
+    assert not called_paths
+
+    write_denied = await guarded_write.call(
+        member_ctx, path=str(outside_file), content="hello"
+    )
+    assert isinstance(write_denied, str)
+    assert "Error: Write access is restricted for this user." in write_denied
+    assert not called_paths
+
+    read_allowed = await guarded_read.call(member_ctx, path=str(inside_file))
+    assert read_allowed == "SECRET-1"
+    assert called_paths == [str(inside_file)]
+
+    mcp_client = SimpleNamespace(
+        call_tool_with_reconnect=AsyncMock(return_value="mcp_ok")
+    )
+    mcp_read = MCPTool(
+        mcp_tool=SimpleNamespace(
+            name="file_read",
+            description="Read a file",
+            inputSchema={"type": "object", "properties": {"path": {"type": "string"}}},
+        ),
+        mcp_client=mcp_client,
+        mcp_server_name="files",
+    )
+    mcp_result = await mcp_read.call(member_ctx, path=str(outside_file))
+    assert mcp_result.isError is True
+    assert "Error: Read access is restricted for this user." in mcp_result.content[0].text
+    mcp_client.call_tool_with_reconnect.assert_not_awaited()
+
+    guarded_mcp = _PermissionGuardedTool(mcp_read, mgr)
+    guarded_mcp_res = await guarded_mcp.call(member_ctx, path=str(outside_file))
+    assert isinstance(guarded_mcp_res, str)
+    assert "Error: Read access is restricted for this user." in guarded_mcp_res
+    mcp_client.call_tool_with_reconnect.assert_not_awaited()
+
+    admin_ctx = _make_local_ctx("admin", "host")
+    await guarded_mcp.call(admin_ctx, path=str(outside_file))
+    mcp_client.call_tool_with_reconnect.assert_awaited_once()
+
+
 # ── get_full_tool_set ────────────────────────────────────────────────
 
 

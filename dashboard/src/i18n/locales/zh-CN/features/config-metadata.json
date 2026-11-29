@@ -405,6 +405,7 @@
         "windowsHostNetworkHint": "Windows 暂不支持在“整个环境”执行代码时单独禁网。切换到“工作区”后可关闭联网。",
         "runtimeUnknown": "运行环境信息不可用。",
         "memberWarning": "普通成员已获得联网或整个环境访问权限。",
+        "externalToolsHint": "本地权限策略会限制 Agent 电脑工具并校验 MCP 与插件函数工具的路径参数，但不会自动隔离 MCP 服务进程或任意插件代码。可在「插件 → 管理行为 → 函数工具」中按工具设置仅管理员可调用权限。",
         "executionInactive": "未生效",
         "executionInactiveHelp": "查看未生效原因",
         "executionBlocked": "{role}已开启代码执行，但当前无法满足所配置的隔离限制。原因：{reason}",

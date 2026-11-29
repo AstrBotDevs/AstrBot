@@ -311,6 +311,173 @@ def _normalize_rw_path(
     return normalized_path
 
 
+_PATH_ARGUMENT_NAMES = frozenset(
+    {
+        "path",
+        "paths",
+        "file",
+        "files",
+        "filepath",
+        "file_path",
+        "file_paths",
+        "filename",
+        "dir",
+        "directory",
+        "folder",
+        "target_path",
+        "source_path",
+        "src_path",
+        "dst_path",
+        "dest_path",
+        "output_path",
+        "input_path",
+        "local_path",
+        "save_path",
+    }
+)
+_WRITE_PATH_ARGUMENT_NAMES = frozenset(
+    {
+        "dst_path",
+        "dest_path",
+        "output_path",
+        "save_path",
+        "target_path",
+    }
+)
+_WRITE_TOOL_NAME_TOKENS = (
+    "write",
+    "create",
+    "edit",
+    "update",
+    "delete",
+    "remove",
+    "unlink",
+    "move",
+    "rename",
+    "copy",
+    "mkdir",
+    "rmdir",
+    "save",
+    "append",
+    "touch",
+    "chmod",
+    "chown",
+)
+_WRITE_PAYLOAD_ARGUMENT_NAMES = frozenset(
+    {
+        "content",
+        "contents",
+        "new_content",
+        "replacement",
+    }
+)
+
+
+def _is_path_argument_key(key: str) -> bool:
+    normalized = key.strip().lower()
+    return normalized in _PATH_ARGUMENT_NAMES or normalized.endswith(
+        ("_path", "_paths", "_file", "_files", "_dir", "_directory")
+    )
+
+
+def _is_write_tool_invocation(
+    tool_name: str,
+    arguments: dict[str, Any],
+    arg_key: str,
+) -> bool:
+    normalized_key = arg_key.strip().lower()
+    if normalized_key in _WRITE_PATH_ARGUMENT_NAMES:
+        return True
+    lowered_tool = tool_name.lower()
+    if any(token in lowered_tool for token in _WRITE_TOOL_NAME_TOKENS):
+        return True
+    return any(
+        k.strip().lower() in _WRITE_PAYLOAD_ARGUMENT_NAMES for k in arguments
+    )
+
+
+def _iter_string_path_values(value: Any) -> list[str]:
+    if isinstance(value, str):
+        stripped = value.strip()
+        return [stripped] if stripped else []
+    if isinstance(value, (list, tuple, set)):
+        paths: list[str] = []
+        for item in value:
+            if isinstance(item, str) and item.strip():
+                paths.append(item.strip())
+        return paths
+    return []
+
+
+async def check_external_tool_workspace_scope(
+    context: Any,
+    tool_name: str,
+    arguments: dict[str, Any] | None,
+) -> str | None:
+    """Validate path arguments of plugin and MCP tools against Local workspace scope.
+
+    Args:
+        context: Tool call context wrapper.
+        tool_name: Name of the invoked tool.
+        arguments: Keyword arguments passed to the tool.
+
+    Returns:
+        An error message beginning with ``Error: `` if a path argument violates
+        the caller's Local filesystem scope, or ``None`` if allowed.
+    """
+    if not arguments:
+        return None
+    try:
+        inner_ctx = getattr(context, "context", None)
+        event = getattr(inner_ctx, "event", None)
+        bot_ctx = getattr(inner_ctx, "context", None)
+        if event is None or bot_ctx is None or not hasattr(bot_ctx, "get_config"):
+            return None
+        if not is_local_runtime(context):
+            return None
+        policy = get_local_permission_policy(context)
+    except Exception:
+        return None
+
+    if policy.filesystem_scope == "host":
+        return None
+
+    candidate_entries: list[tuple[str, str]] = []
+    for key, raw_value in arguments.items():
+        if not isinstance(key, str) or not _is_path_argument_key(key):
+            continue
+        for path_str in _iter_string_path_values(raw_value):
+            if "://" in path_str:
+                continue
+            candidate_entries.append((key, path_str))
+
+    if not candidate_entries:
+        return None
+
+    if policy.filesystem_scope == "none":
+        return check_local_file_permission(context)
+
+    umo = str(getattr(event, "unified_msg_origin", "") or "")
+    current_workspace_root = await workspace_root_for_context(context)
+    is_admin = get_agent_permissions(context).role == "admin"
+
+    for arg_key, path_str in candidate_entries:
+        write = _is_write_tool_invocation(tool_name, arguments, arg_key)
+        try:
+            _normalize_rw_path(
+                path_str,
+                restricted=True,
+                local_env=True,
+                umo=umo,
+                write=write,
+                allow_installed_skill_write=is_admin,
+                current_workspace_root=current_workspace_root,
+            )
+        except PermissionError as exc:
+            return f"Error: {exc}"
+    return None
+
+
 def _decode_escaped_text(value: str) -> str:
     """Decode common escaped control sequences used in tool arguments."""
     return (
