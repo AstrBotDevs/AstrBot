@@ -90,7 +90,7 @@ ChatUI supports these common workflows:
 
 - The sidebar initially loads the 30 most recent conversations. Scroll near the bottom to automatically load older conversations, with a progress bar while loading. Automatic requests pause after a failure; select **Retry** to continue.
   If the list does not fill the sidebar, more pages load automatically. Opening an older conversation by URL keeps its title and selected sidebar entry visible before its page loads.
-- Create, rename, and delete conversations, and switch previous conversations from the sidebar.
+- Create, rename, and delete conversations, and switch previous conversations from the sidebar; you can also rename the current conversation in place by double-clicking its title in the middle of the header (or focusing the title and pressing Enter or F2).
 - Select the config profile, model provider, and model on the chat page; if Provider session separation is enabled, you can also choose a model for the current session only.
 - Send text, images, files, and voice input; uploaded attachments show previews and use file signature checks to help identify file types.
 - View model thinking, tool-call status, knowledge-base or web-search references, and per-message token and latency statistics.
@@ -146,7 +146,7 @@ Global settings are under `System Settings` at the bottom of the sidebar:
 
 The page title and section navigation stay fixed while only the settings pane on the right scrolls.
 
-- `General`: timezone, external callback address, logs, and cache.
+- `General`: timezone, external callback address, logs, cache, and the user experience improvement program. Below `Cache`, find `User Experience Improvement Program` and turn on `Disable User Experience Improvement Program` to stop uploading usage statistics.
 - `Appearance`: theme colors.
 - `Network`: HTTP proxy, Python package sources, and GitHub proxy. For the address to use when AstrBot runs in Docker, see [Deploy with Docker](/en/deploy/astrbot/docker.md).
 - `Security`: WebUI HTTPS, login rate limits, and TOTP.
@@ -175,14 +175,16 @@ Select `Data & Logs` in the left sidebar to switch between `Statistics`, `Conver
 
 ### Statistics
 
-The `Statistics` tab summarizes platform instances, messages, model calls, tokens, and uptime. It also shows message trends, platform message rankings, model-call trends, model usage rankings, and conversation model usage rankings. Use the range selector at the top to view 1 day, 3 days, or 1 week.
+The `Statistics` tab summarizes platform instances, messages, model calls, tokens, and uptime. It also shows message trends, platform message rankings, model-call trends, and token usage by provider and conversation. The call count includes historical Agent turns and individual Chat Provider request attempts, including retries and fallbacks. Use the range selector at the top to view 1 day, 3 days, or 1 week.
+
+Average cache hit rate is the share of input tokens served from cache in the selected range.
 
 ### Conversations
 
 Use the `Conversations` tab to find and manage saved conversation records:
 
 - Filter by keyword, bot ID, private/group conversation type, or UMO, and sort by creation or update time.
-- By default, the list loads 30 records per page from the server. When **Group by session** is enabled, pagination switches to UMO sessions and expanding a session reveals all of its conversations. Full message history is loaded only after you select a conversation and is then shown in the preview on the right.
+- The list shows 30 records per page by default. With **Group by session** enabled, each group counts as one entry. Matching WebChat conversations share a single group, and other platforms group by UMO. Expand a group to see its conversations, then select one to load its full message history in the preview on the right.
 - Edit titles, export multiple selected conversations, or delete multiple selected conversations.
 - Use the `{}` button in the preview header to inspect the raw `history` JSON in a read-only, word-wrapped Monaco editor.
 - Select `Back to legacy` in the upper-right corner if you still need the original table-based view.
@@ -206,6 +208,8 @@ The toolbar contains search, fullscreen, font-size controls, and `Install Pip pa
 The Agent execution heading shows chips for recorded model and persona IDs, plus the number of actual tool calls when nonzero. Hover over a model chip to see its provider ID. These remain visible when the execution chain is collapsed; nested and parallel Agents are counted separately, and unavailable metadata is omitted.
 
 Below the detail title, UMO and sender appear on separate icon-and-value rows. UMO aliases retain their hover tooltip showing the full identifier.
+
+When recorded, the configuration profile selected for the message appears below the sender. The trace keeps the name as it was at dispatch time.
 
 Trace text and tooltips use the system UI font rather than Outfit. Running status is blue; completed and error statuses remain green and red.
 
