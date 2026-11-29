@@ -3101,6 +3101,29 @@ paths:
           in: query
           schema:
             type: boolean
+        - name: include_saved
+          in: query
+          description: Include saved permissions and disabled-tool entries for unregistered tool names.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
+
+  /api/v1/tools/saved:
+    delete:
+      tags: [Tools]
+      summary: Delete saved global settings for an unregistered tool
+      operationId: deleteSavedToolSettings
+      x-astrbot-scope: tool
+      parameters:
+        - name: tool_name
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -4455,6 +4478,12 @@ paths:
             type: boolean
             default: false
           description: Paginate by UMO and return all conversation summaries for each selected session.
+        - name: group_webchat
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Combine matching WebChat conversations into one group when group_by_session is enabled.
         - name: include_history
           in: query
           schema:

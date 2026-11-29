@@ -46,6 +46,7 @@ import {
   type PluginVersionSupportRequest,
   type PluginValidateRepoRequest,
   type PluginConfigFileDeleteRequest,
+  type PluginSourceRequest,
   type ProviderConfigRequest,
   type PypiIndexTestRequest,
   type RuntimeInfo,
@@ -164,6 +165,7 @@ export interface ProviderListParams {
 export interface ToolListParams {
   origin?: 'plugin' | 'mcp';
   enabled?: boolean;
+  include_saved?: boolean;
 }
 
 export interface SkillListParams extends Record<string, unknown> {
@@ -1144,6 +1146,11 @@ export const toolApi = {
   list(params?: ToolListParams) {
     return typed<any[]>(openApiV1.listTools({ query: generatedQuery(params) }));
   },
+  deleteSavedSettings(toolName: string) {
+    return typed<OpenConfig>(
+      openApiV1.deleteSavedToolSettings({ query: { tool_name: toolName } }),
+    );
+  },
   setEnabled(toolId: string, enabled: boolean) {
     return typed<OpenConfig>(
       openApiV1.setToolEnabled({
@@ -1169,7 +1176,7 @@ export const mcpApi = {
   create(config: McpServerConfig) {
     return typed<OpenConfig>(openApiV1.createMcpServer({ body: config }));
   },
-  update(serverName: string, config: McpServerConfig) {
+  update(serverName: string, config: DynamicConfig) {
     return typed<OpenConfig>(
       openApiV1.updateMcpServerByName({
         body: { server_name: serverName, config },
@@ -1397,6 +1404,9 @@ export const pluginApi = {
   },
   sources() {
     return typed<any>(openApiV1.listPluginSources());
+  },
+  createSource(body: PluginSourceRequest) {
+    return typed<OpenConfig>(openApiV1.createPluginSource({ body }));
   },
   replaceSources(sources: OpenConfig[]) {
     return typed<OpenConfig>(
