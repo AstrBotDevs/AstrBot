@@ -1970,7 +1970,7 @@ async def test_plugin_detail_includes_author_contacts_and_links(
     registered_plugin_page: StarMetadata,
 ):
     registered_plugin_page.authors = [
-        {"name": "Alice", "email": "alice@example.org"},
+        {"name": "Alice", "contact": {"email": "alice@example.org"}},
         {"name": "Bob"},
     ]
     registered_plugin_page.links = {"documentation": "https://example.org/docs"}

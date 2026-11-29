@@ -21,7 +21,8 @@ author: your-name                           # Stable publisher namespace
 repo: https://github.com/your-name/repo      # Plugin repository URL
 # authors:
 #   - name: Alice
-#     email: plugins@example.org
+#     contact:
+#       email: plugins@example.org
 #   - name: Bob
 # links:
 #   issues: https://github.com/your-name/repo/issues
@@ -41,7 +42,7 @@ repo: https://github.com/your-name/repo      # Plugin repository URL
 
 [Recommended marketplace categories](plugin-new.md#recommended-marketplace-categories)
 
-The optional `authors` list supplies display names and public contact emails in the order shown on the detail page. Each entry needs a `name` and can include an `email`. The detail page falls back to `author` when the list is absent or empty. Keep `author` stable because it forms the plugin ID together with `name`.
+The optional `authors` list supplies display names and public contact emails in the order shown on the detail page. Each entry needs a `name` and can include a `contact` object with an `email`. The detail page falls back to `author` when the list is absent or empty. Keep `author` stable because it forms the plugin ID together with `name`.
 
 Use optional HTTPS URLs under `links` for `issues`, `documentation`, and `community`. The existing `repo` field supplies the repository link. Market sources can copy `authors` and `links` into the [market index](../plugin-market/2026-11-25.md) to show them before installation.
 

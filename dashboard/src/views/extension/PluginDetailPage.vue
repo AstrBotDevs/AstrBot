@@ -163,7 +163,8 @@ const authorsDisplay = computed(() => {
   if (!Array.isArray(authors)) return [];
   return authors.flatMap((author) => {
     if (typeof author?.name !== "string" || !author.name.trim()) return [];
-    const email = typeof author.email === "string" ? author.email.trim() : "";
+    const address = author.contact?.email;
+    const email = typeof address === "string" ? address.trim() : "";
     const emailHref = /^[^\s@\uD800-\uDFFF]+@[^\s@\uD800-\uDFFF]+$/u.test(email)
       ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
       : "";

@@ -21,7 +21,8 @@ author: your-name                           # 稳定的发布者命名空间
 repo: https://github.com/your-name/repo      # 插件仓库地址
 # authors:
 #   - name: Alice
-#     email: plugins@example.org
+#     contact:
+#       email: plugins@example.org
 #   - name: Bob
 # links:
 #   issues: https://github.com/your-name/repo/issues
@@ -41,7 +42,7 @@ repo: https://github.com/your-name/repo      # 插件仓库地址
 
 [推荐的插件市场分类](plugin-new.md#推荐的插件市场分类)
 
-可选的 `authors` 列表按填写顺序在详情页展示作者及其公开联系邮箱。每项需要填写 `name`，`email` 可省略。列表省略或为空时，详情页显示 `author`。请保持 `author` 稳定，它和 `name` 共同组成插件 ID。
+可选的 `authors` 列表按填写顺序在详情页展示作者及其公开联系邮箱。每项需要填写 `name`，也可在 `contact` 下填写 `email`。列表省略或为空时，详情页显示 `author`。请保持 `author` 稳定，它和 `name` 共同组成插件 ID。
 
 `links` 可选填 `issues`（问题反馈）、`documentation`（使用文档）和 `community`（社区）的 HTTPS 地址。仓库链接继续使用 `repo`。市场源可以将 `authors` 和 `links` 收录进[市场索引](../plugin-market/2026-11-25.md)，供用户安装前查看。
 

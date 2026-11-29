@@ -61,7 +61,7 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
-from .star import star_map, star_registry
+from .star import PluginAuthor, star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
@@ -545,7 +545,7 @@ class PluginManager:
             if len({view.name for view in views}) != len(views):
                 raise ValueError("Plugin view names must be unique.")
 
-            authors = []
+            authors: list[PluginAuthor] = []
             raw_authors = metadata.get("authors")
             if isinstance(raw_authors, list):
                 for item in raw_authors:
@@ -554,10 +554,11 @@ class PluginManager:
                     name = item.get("name")
                     if not isinstance(name, str) or not name.strip():
                         continue
-                    author = {"name": name.strip()}
-                    email = item.get("email")
+                    author: PluginAuthor = {"name": name.strip()}
+                    contact = item.get("contact")
+                    email = contact.get("email") if isinstance(contact, dict) else None
                     if isinstance(email, str) and email.strip():
-                        author["email"] = email.strip()
+                        author["contact"] = {"email": email.strip()}
                     authors.append(author)
 
             raw_links = metadata.get("links")
