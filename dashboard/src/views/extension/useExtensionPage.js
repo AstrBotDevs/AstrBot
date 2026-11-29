@@ -117,6 +117,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const curr_namespace = ref("");
   const currentConfigPlugin = ref("");
   const updatingAll = ref(false);
+  const updatingPlugins = reactive(new Set());
 
   const readmeDialog = reactive({
     show: false,
@@ -128,12 +129,6 @@ export const useExtensionPage = (initialTab = "installed") => {
   const forceUpdateDialog = reactive({
     show: false,
     extensionName: "",
-  });
-
-  const updateConfirmDialog = reactive({
-    show: false,
-    extensionName: "",
-    forceUpdate: false,
   });
 
   // 更新全部插件确认对话框
@@ -822,18 +817,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   };
 
-  const openUpdateConfirmDialog = (extensionName, forceUpdate = false) => {
-    updateConfirmDialog.extensionName = extensionName;
-    updateConfirmDialog.forceUpdate = forceUpdate;
-    updateConfirmDialog.show = true;
-  };
-
-  const closeUpdateConfirmDialog = () => {
-    updateConfirmDialog.show = false;
-    updateConfirmDialog.extensionName = "";
-    updateConfirmDialog.forceUpdate = false;
-  };
-
   const buildUpdateContext = (ext) => {
     const source = ext?.install_source || null;
     const installMethod = String(source?.install_method || "")
@@ -849,13 +832,28 @@ export const useExtensionPage = (initialTab = "installed") => {
     return { source, installMethod, repoUrl, needsSourceSelection };
   };
 
-  const performUpdateWithoutSourceSelection = (
+  const updateExtension = async (
     extensionName,
-    ext,
-    forceUpdate,
-    repoUrl,
+    forceUpdate = false,
+    options = {},
   ) => {
-    if (ext && ext.updates_enabled === false && !repoUrl) {
+    if (updatingAll.value || updatingPlugins.has(extensionName)) return;
+    const ext = getInstalledExtensionByName(extensionName);
+    if (!ext) return;
+
+    const { repoUrl, needsSourceSelection } = buildUpdateContext(ext);
+    if (needsSourceSelection && !options.skipSourceCheck) {
+      if (!repoUrl) {
+        toast(tm("messages.updateDisabled"), "info");
+        return;
+      }
+      await openPluginSourceBindingDialog(ext, {
+        pendingUpdate: { extensionName, forceUpdate },
+      });
+      return;
+    }
+
+    if (ext.updates_enabled === false && !repoUrl) {
       toast(
         ext.update_disabled_reason || tm("messages.updateDisabled"),
         "info",
@@ -863,88 +861,29 @@ export const useExtensionPage = (initialTab = "installed") => {
       return;
     }
 
-    // 如果没有检测到更新且不是强制更新，则弹窗确认
-    if (!ext?.has_update && !forceUpdate) {
+    if (!ext.has_update && !forceUpdate) {
       forceUpdateDialog.extensionName = extensionName;
       forceUpdateDialog.show = true;
       return;
     }
 
-    openUpdateConfirmDialog(extensionName, forceUpdate);
-  };
-
-  const updateExtension = async (
-    extension_name,
-    forceUpdate = false,
-    options = {},
-  ) => {
-    const ext = getInstalledExtensionByName(extension_name);
-    const { repoUrl, needsSourceSelection } = buildUpdateContext(ext);
-
-    if (
-      needsSourceSelection &&
-      !options.skipSourceCheck &&
-      !repoUrl
-    ) {
-      toast(tm("messages.updateDisabled"), "info");
-      return;
-    }
-
-    if (needsSourceSelection && !options.skipSourceCheck) {
-      await openPluginSourceBindingDialog(ext, {
-        pendingUpdate: { extensionName: extension_name, forceUpdate },
-      });
-      return;
-    }
-
-    performUpdateWithoutSourceSelection(
-      extension_name,
-      ext,
-      forceUpdate,
-      repoUrl,
-    );
-  };
-
-  const confirmUpdatePlugin = async () => {
-    const extensionName = updateConfirmDialog.extensionName;
-    const ext = getInstalledExtensionByName(extensionName);
-    if (!extensionName || !ext) {
-      closeUpdateConfirmDialog();
-      return;
-    }
-
-    const hasDownloadUrl = Boolean(getUpdateDownloadUrl(ext));
-
-    closeUpdateConfirmDialog();
-    loadingDialog.title = tm("status.loading");
-    loadingDialog.statusCode = 0;
-    loadingDialog.result = "";
-    loadingDialog.show = true;
+    updatingPlugins.add(extensionName);
     try {
       const res = await pluginApi.update(extensionName, {
-        proxy: hasDownloadUrl ? "" : getRepositoryProxy(ext?.repo),
+        proxy: getUpdateDownloadUrl(ext) ? "" : getRepositoryProxy(ext.repo),
       });
 
       if (res.data.status === "error") {
-        onLoadingDialogResult(2, res.data.message, -1);
+        toast(res.data.message || tm("messages.operationFailed"), "error");
         return;
       }
 
-      Object.assign(extension_data, res.data);
-      onLoadingDialogResult(1, res.data.message);
-      setTimeout(async () => {
-        toast(tm("messages.refreshing"), "info", 2000);
-        try {
-          await getExtensions();
-          toast(tm("messages.refreshSuccess"), "success");
-        } catch (error) {
-          const errorMsg =
-            error.response?.data?.message || error.message || String(error);
-          toast(`${tm("messages.refreshFailed")}: ${errorMsg}`, "error");
-        }
-      }, 1000);
+      toast(res.data.message || tm("messages.updateSuccess"), "success");
+      await getExtensions({ withLoading: false });
     } catch (err) {
-      toast(err, "error");
+      toast(resolveErrorMessage(err, tm("messages.operationFailed")), "error");
+    } finally {
+      updatingPlugins.delete(extensionName);
     }
   };
 
@@ -977,7 +916,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const updateAllExtensions = async () => {
-    if (updatingAll.value) return;
+    if (updatingAll.value || updatingPlugins.size) return;
     if (updatableExtensions.value.length === 0) {
       toast(tm("messages.noUpdatesAvailable"), "info");
       return;
@@ -2300,41 +2239,11 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const selectedInstallPlugin = computed(() => resolveSelectedInstallPlugin());
 
-  const selectedUpdateExtension = computed(() =>
-    getInstalledExtensionByName(updateConfirmDialog.extensionName),
-  );
-
-  const selectedUpdateMarketPlugin = computed(() =>
-    findMarketPluginForExtension(selectedUpdateExtension.value),
-  );
-
   const selectedSourceBindingCandidate = computed(
     () =>
       sourceBindingDialog.candidates.find(
         (item) => item.key === sourceBindingDialog.selectedKey,
       ) || null,
-  );
-
-  const selectedUpdateDownloadUrl = computed(() =>
-    String(selectedUpdateMarketPlugin.value?.download_url || "").trim(),
-  );
-
-  const selectedUpdateSourceUrl = computed(
-    () =>
-      selectedUpdateDownloadUrl.value ||
-      String(selectedUpdateExtension.value?.repo || "").trim(),
-  );
-
-  const updateUsesRepositorySource = computed(
-    () =>
-      !selectedUpdateDownloadUrl.value &&
-      isRepositoryUrl(selectedUpdateSourceUrl.value),
-  );
-
-  const updateUsesGithubArchiveSource = computed(
-    () =>
-      !selectedUpdateDownloadUrl.value &&
-      isGithubArchiveUrl(selectedUpdateSourceUrl.value),
   );
 
   const checkInstallVersionSupport = async () => {
@@ -2559,9 +2468,9 @@ export const useExtensionPage = (initialTab = "installed") => {
     loadingDialog,
     curr_namespace,
     updatingAll,
+    updatingPlugins,
     readmeDialog,
     forceUpdateDialog,
-    updateConfirmDialog,
     updateAllConfirmDialog,
     changelogDialog,
     pluginSearch,
@@ -2638,8 +2547,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     requestUninstallFailedPlugin,
     handleUninstallConfirm,
     updateExtension,
-    closeUpdateConfirmDialog,
-    confirmUpdatePlugin,
     showUpdateAllConfirm,
     confirmUpdateAll,
     cancelUpdateAll,
@@ -2687,12 +2594,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     selectedInstallSourceUrl,
     installUsesRepositorySource,
     installUsesGithubArchiveSource,
-    selectedUpdateExtension,
-    selectedUpdateMarketPlugin,
-    selectedUpdateDownloadUrl,
-    selectedUpdateSourceUrl,
-    updateUsesRepositorySource,
-    updateUsesGithubArchiveSource,
     checkInstallVersionSupport,
     refreshPluginMarket,
     handleLocaleChange,

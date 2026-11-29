@@ -40,6 +40,7 @@ const {
   loadingDialog,
   curr_namespace,
   updatingAll,
+  updatingPlugins,
   readmeDialog,
   forceUpdateDialog,
   updateAllConfirmDialog,
@@ -365,6 +366,7 @@ const togglePinnedExtension = (extension) => {
             <ExtensionCard
               :extension="extension"
               :is-pinned="isPinnedExtension(extension)"
+              :updating="updatingPlugins.has(extension.name)"
               class="rounded-lg"
               style="background-color: rgb(var(--v-theme-mcpCardBg))"
               @click="openPluginDetail(extension)"
@@ -558,6 +560,7 @@ const togglePinnedExtension = (extension) => {
           variant="elevated"
           class="update-all-fab"
           :loading="updatingAll"
+          :disabled="updatingPlugins.size > 0"
           @click="showUpdateAllConfirm"
         />
       </template>

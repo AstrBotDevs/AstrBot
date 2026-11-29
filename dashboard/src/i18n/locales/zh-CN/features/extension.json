@@ -66,8 +66,6 @@
   "status": {
     "enabled": "启用",
     "disabled": "禁用",
-    "loaded": "已打开",
-    "stopped": "已关闭",
     "system": "系统",
     "loading": "加载中...",
     "installed": "已安装",
@@ -236,14 +234,6 @@
       "sectionTitle": "安装",
       "downloadSource": "将从以下位置安装插件包体：",
       "repositorySecurityWarning": "AstrBot 不能保证从代码仓库下载的插件的安全性。请确认你信任该插件来源后再安装。"
-    },
-    "update": {
-      "title": "更新插件",
-      "sectionTitle": "更新",
-      "downloadSource": "将从以下位置安装更新包体：",
-      "confirm": "确认更新",
-      "changelogUnavailable": "无法加载更新日志。",
-      "retryChangelog": "重试"
     },
     "danger_warning": {
       "title": "警告",
