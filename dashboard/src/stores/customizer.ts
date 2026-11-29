@@ -7,9 +7,11 @@ const DARK_THEMES: ReadonlySet<string> = new Set(['PurpleThemeDark']);
 // Desktop chat sidebar width, dragged at its right edge.
 export const CHAT_SIDEBAR_WIDTH = { default: 245, min: 200, max: 480 };
 
-/** Width shown in a viewport: leave 640 px for the chat and the workbench. */
-export function chatSidebarWidthFor(saved: number, viewportWidth: number): number {
-  return Math.max(CHAT_SIDEBAR_WIDTH.min, Math.min(saved, viewportWidth - 640));
+/** Width shown in a viewport: leave 646 px for the chat (320) and the
+ * workbench (320 plus its 6 px gap), plus the navigation rail when it sits
+ * beside the sidebar. */
+export function chatSidebarWidthFor(saved: number, viewportWidth: number, railWidth = 0): number {
+  return Math.max(CHAT_SIDEBAR_WIDTH.min, Math.min(saved, viewportWidth - 646 - railWidth));
 }
 
 /** Clamp a sidebar width; anything unusable becomes the default. */

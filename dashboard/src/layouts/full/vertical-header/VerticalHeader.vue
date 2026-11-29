@@ -156,7 +156,11 @@ const chatHeaderStyle = computed(() => {
     ? 0
     : customizer.chatSidebarCollapsed
       ? 56
-      : chatSidebarWidthFor(customizer.chatSidebarWidth, viewportWidth.value);
+      : chatSidebarWidthFor(
+          customizer.chatSidebarWidth,
+          viewportWidth.value,
+          customizer.chatNavigationInSidebar ? 56 : 0,
+        );
   return {
     // The chat toolbar is window chrome, so it must paint the full window. The
     // sidebar width remains available to contextual content through this CSS

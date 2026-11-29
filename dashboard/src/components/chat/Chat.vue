@@ -3,7 +3,7 @@
     v-if="props.active"
     class="chat-ui"
     :style="{
-      '--astrbot-chat-sidebar-width': `${isMobile ? 0 : isSidebarCollapsed ? 56 : sidebarWidth}px`,
+      '--astrbot-chat-sidebar-width': `${isMobile ? 0 : (isSidebarCollapsed ? 56 : sidebarWidth) + (pairedNavigation ? 56 : 0)}px`,
       '--astrbot-workbench-preferred-width': chatHeader.workbenchWidth ? `${chatHeader.workbenchWidth}px` : undefined,
     }"
     :class="{ 'is-dark': isDark, 'sidebar-collapsed': isSidebarCollapsed }"
@@ -17,7 +17,7 @@
       :temporary="isMobile"
       :mobile-breakpoint="0"
       :rail="isSidebarCollapsed"
-      :width="sidebarWidth"
+      :width="isMobile ? CHAT_SIDEBAR_WIDTH.default : sidebarWidth"
       :order="1"
       :rail-width="56"
       location="left"
@@ -251,15 +251,15 @@
         :aria-label="tm('actions.resizeSidebar')"
         :aria-valuenow="sidebarWidth"
         :aria-valuemin="CHAT_SIDEBAR_WIDTH.min"
-        :aria-valuemax="CHAT_SIDEBAR_WIDTH.max"
+        :aria-valuemax="sidebarMaxWidth"
         @pointerdown="startSidebarResize"
         @pointermove="resizeSidebar"
         @pointerup="sidebarResizing = false"
         @pointercancel="sidebarResizing = false"
         @lostpointercapture="sidebarResizing = false"
         @dblclick="customizer.SET_CHAT_SIDEBAR_WIDTH(CHAT_SIDEBAR_WIDTH.default)"
-        @keydown.left.prevent="customizer.SET_CHAT_SIDEBAR_WIDTH(sidebarWidth - 24)"
-        @keydown.right.prevent="customizer.SET_CHAT_SIDEBAR_WIDTH(chatSidebarWidthFor(sidebarWidth + 24, viewportWidth))"
+        @keydown.left.prevent="setSidebarWidth(sidebarWidth - 24)"
+        @keydown.right.prevent="setSidebarWidth(sidebarWidth + 24)"
       />
     </v-navigation-drawer>
 
@@ -903,11 +903,19 @@ watch(settingsOpen, (open) => {
   if (open) void loadSttProviders();
 });
 const { smAndDown: isMobile, width: viewportWidth } = useDisplay();
-const sidebarWidth = computed(() =>
-  chatSidebarWidthFor(customizer.chatSidebarWidth, viewportWidth.value),
-);
 
 const pairedNavigation = computed(() => sidebarNavigation.value && !isMobile.value);
+// The widest sidebar this viewport allows, and the width shown now.
+const sidebarMaxWidth = computed(() =>
+  chatSidebarWidthFor(
+    CHAT_SIDEBAR_WIDTH.max,
+    viewportWidth.value,
+    pairedNavigation.value ? 56 : 0,
+  ),
+);
+const sidebarWidth = computed(() =>
+  Math.min(customizer.chatSidebarWidth, sidebarMaxWidth.value),
+);
 
 const isSidebarCollapsed = computed(
   () => !isMobile.value && customizer.chatSidebarCollapsed,
@@ -944,12 +952,17 @@ function startSidebarResize(event: PointerEvent) {
 
 function resizeSidebar(event: PointerEvent) {
   if (!sidebarResizing.value) return;
-  customizer.SET_CHAT_SIDEBAR_WIDTH(
-    chatSidebarWidthFor(
-      sidebarResizeStartWidth + event.clientX - sidebarResizeStartX,
-      viewportWidth.value,
-    ),
+  setSidebarWidth(sidebarResizeStartWidth + event.clientX - sidebarResizeStartX);
+}
+
+// Save only a real change, so a click or a key press at the viewport limit
+// never stores the narrowed width over the user's preference.
+function setSidebarWidth(width: number) {
+  const next = Math.max(
+    CHAT_SIDEBAR_WIDTH.min,
+    Math.min(Math.round(width), sidebarMaxWidth.value),
   );
+  if (next !== sidebarWidth.value) customizer.SET_CHAT_SIDEBAR_WIDTH(next);
 }
 
 function toggleChatSidebar() {
