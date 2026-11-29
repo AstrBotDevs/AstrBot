@@ -534,13 +534,14 @@ async def test_external_tool_workspace_scope_edge_cases(monkeypatch, tmp_path):
     assert nested_allowed["options"]["items"][0]["file_name"] == str(inside_file)
 
     # 5. Copy tools allow reading from read-only skills root while validating destination against write roots
-    copy_ok_args = {"source": str(skill_file), "destination": "copied_skill.md"}
-    err = await fs_tools.check_external_tool_workspace_scope(
-        member_ctx, "copy_file", copy_ok_args
-    )
-    assert err is None
-    assert copy_ok_args["source"] == str(skill_file)
-    assert copy_ok_args["destination"] == str(workspace_dir / "copied_skill.md")
+    for src_key in ("source", "path", "file"):
+        copy_ok_args = {src_key: str(skill_file), "destination": "copied_skill.md"}
+        err = await fs_tools.check_external_tool_workspace_scope(
+            member_ctx, "copy_file", copy_ok_args
+        )
+        assert err is None
+        assert copy_ok_args[src_key] == str(skill_file)
+        assert copy_ok_args["destination"] == str(workspace_dir / "copied_skill.md")
 
     copy_bad_dest = {"source": str(skill_file), "destination": str(skill_file)}
     err = await fs_tools.check_external_tool_workspace_scope(

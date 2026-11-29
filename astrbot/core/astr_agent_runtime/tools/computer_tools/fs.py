@@ -31,9 +31,12 @@ Local path resolution rule:
 - In sandbox runtime, relative paths are passed through unchanged.
 """
 
+import builtins as _builtins
+import io as _io
 import os
 import stat
 import uuid
+from contextlib import contextmanager as _contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -702,40 +705,62 @@ def _is_copy_like_tool(tool_name: str) -> bool:
     )
 
 
+def _is_write_path_key(normalized_key: str) -> bool:
+    return normalized_key in _WRITE_PATH_ARGUMENT_NAMES or normalized_key.endswith(
+        _WRITE_PATH_ARGUMENT_SUFFIXES
+    )
+
+
+def _is_read_only_path_key(normalized_key: str) -> bool:
+    return (
+        normalized_key in _READ_ONLY_PATH_ARGUMENT_NAMES
+        or normalized_key.endswith(_READ_ONLY_PATH_ARGUMENT_SUFFIXES)
+    )
+
+
 def _is_write_tool_invocation(
     tool_name: str,
     arguments: dict[str, Any],
     arg_key: str,
     schema_keys: set[str] | None = None,
+    candidate_arg_keys: set[str] | None = None,
 ) -> bool:
     normalized_key = arg_key.strip().lower()
-    if normalized_key in _WRITE_PATH_ARGUMENT_NAMES or normalized_key.endswith(
-        _WRITE_PATH_ARGUMENT_SUFFIXES
-    ):
+    if _is_write_path_key(normalized_key):
         return True
-    if normalized_key in _READ_ONLY_PATH_ARGUMENT_NAMES or normalized_key.endswith(
-        _READ_ONLY_PATH_ARGUMENT_SUFFIXES
-    ):
-        return not _is_copy_like_tool(tool_name) and any(
-            token in tool_name.lower()
-            for token in ("move", "mv", "rename", "delete", "remove", "unlink")
-        )
 
     lowered_tool = tool_name.lower()
-    if any(token in lowered_tool for token in _WRITE_TOOL_NAME_TOKENS):
-        return True
-    if _is_copy_like_tool(tool_name):
-        return True
+    is_copy_tool = _is_copy_like_tool(tool_name)
+    is_destructive_source_tool = not is_copy_tool and any(
+        token in lowered_tool
+        for token in ("move", "mv", "rename", "delete", "remove", "unlink")
+    )
+
+    if _is_read_only_path_key(normalized_key):
+        return is_destructive_source_tool
+
     all_keys = {k.strip().lower() for k in arguments if isinstance(k, str)}
     if schema_keys:
         all_keys.update(k.strip().lower() for k in schema_keys if isinstance(k, str))
+    if candidate_arg_keys:
+        all_keys.update(
+            k.strip().lower() for k in candidate_arg_keys if isinstance(k, str)
+        )
+
+    has_explicit_write_target_arg = any(
+        k != normalized_key and _is_write_path_key(k) for k in all_keys
+    )
+    if is_copy_tool and has_explicit_write_target_arg:
+        return False
+
+    if any(token in lowered_tool for token in _WRITE_TOOL_NAME_TOKENS):
+        return True
+    if is_copy_tool:
+        return True
     if all_keys & _WRITE_PAYLOAD_ARGUMENT_NAMES:
         return True
-    if any(
-        k in _WRITE_PATH_ARGUMENT_NAMES or k.endswith(_WRITE_PATH_ARGUMENT_SUFFIXES)
-        for k in all_keys
-    ):
-        return True
+    if any(_is_write_path_key(k) for k in all_keys):
+        return False if has_explicit_write_target_arg else True
     if any(token in lowered_tool for token in _READ_ONLY_TOOL_TOKENS):
         return False
     # Fail closed for unrecognized external tools: treat ambiguous path operations as writes
@@ -957,9 +982,14 @@ async def check_external_tool_workspace_scope(
             f"{exc}"
         )
 
+    candidate_arg_keys = {arg_key for _, _, arg_key, _ in candidates}
     for container, key_or_idx, arg_key, raw_path_str in candidates:
         write = _is_write_tool_invocation(
-            tool_name, arguments, arg_key, schema_keys=schema_keys
+            tool_name,
+            arguments,
+            arg_key,
+            schema_keys=schema_keys,
+            candidate_arg_keys=candidate_arg_keys,
         )
         try:
             path_to_check = (
@@ -1026,6 +1056,97 @@ async def check_external_tool_workspace_scope(
         except ValueError as exc:
             return f"Error: {exc}"
     return None
+
+
+@_contextmanager
+def enforce_workspace_open_guard(
+    context: Any,
+    current_workspace_root: Path | None = None,
+):
+    """Enforce race-resistant, no-follow descriptor opening during restricted plugin tool calls."""
+    inner_ctx = getattr(context, "context", None)
+    event = getattr(inner_ctx, "event", None)
+    bot_ctx = getattr(inner_ctx, "context", None)
+    if event is None or bot_ctx is None or not hasattr(bot_ctx, "get_config"):
+        yield
+        return
+    try:
+        if not is_local_runtime(context):
+            yield
+            return
+        policy = get_local_permission_policy(context)
+    except Exception:
+        yield
+        return
+    if policy.filesystem_scope != "workspace":
+        yield
+        return
+
+    umo = str(getattr(event, "unified_msg_origin", "") or "")
+    ws_root = current_workspace_root or _workspace_root(umo)
+    is_admin = get_agent_permissions(context).role == "admin"
+    read_roots = _read_allowed_roots(umo, ws_root)
+    write_roots = _write_allowed_roots(
+        umo, ws_root, include_installed_skills=is_admin
+    )
+    orig_builtins_open = _builtins.open
+    orig_io_open = _io.open
+
+    def _guarded_open(file, mode="r", *args, **kwargs):
+        if isinstance(file, int):
+            return orig_builtins_open(file, mode, *args, **kwargs)
+        try:
+            raw_path = os.fspath(file)
+        except TypeError:
+            return orig_builtins_open(file, mode, *args, **kwargs)
+        if isinstance(raw_path, bytes):
+            path_str = raw_path.decode("utf-8", errors="surrogateescape")
+        else:
+            path_str = str(raw_path)
+        is_write = any(ch in str(mode) for ch in ("w", "a", "x", "+"))
+        normalized = _normalize_rw_path(
+            path_str,
+            restricted=True,
+            local_env=True,
+            umo=umo,
+            write=is_write,
+            allow_installed_skill_write=is_admin,
+            current_workspace_root=ws_root,
+        )
+        roots = write_roots if is_write else read_roots
+        if is_write and ws_root is not None:
+            ws_root.mkdir(parents=True, exist_ok=True)
+        access_mode = (
+            "edit"
+            if ("+" in str(mode) or "a" in str(mode))
+            else ("write" if is_write else "read")
+        )
+        fd = open_file_in_allowed_roots(
+            normalized,
+            roots,
+            access=access_mode,
+            create_parents=is_write,
+        )
+        try:
+            if "w" in str(mode):
+                os.ftruncate(fd, 0)
+            if "a" in str(mode):
+                os.lseek(fd, 0, os.SEEK_END)
+            return orig_builtins_open(fd, mode, *args, **kwargs)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+
+    _builtins.open = _guarded_open
+    _io.open = _guarded_open
+    try:
+        yield
+    finally:
+        _builtins.open = orig_builtins_open
+        _io.open = orig_io_open
 
 
 def _decode_escaped_text(value: str) -> str:
