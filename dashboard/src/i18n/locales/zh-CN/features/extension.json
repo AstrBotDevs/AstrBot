@@ -235,6 +235,14 @@
       "downloadSource": "将从以下位置安装插件包体：",
       "repositorySecurityWarning": "AstrBot 不能保证从代码仓库下载的插件的安全性。请确认你信任该插件来源后再安装。"
     },
+    "update": {
+      "title": "更新插件",
+      "sectionTitle": "更新",
+      "downloadSource": "将从以下位置安装更新包体：",
+      "confirm": "确认更新",
+      "changelogUnavailable": "无法加载更新日志。",
+      "retryChangelog": "重试"
+    },
     "danger_warning": {
       "title": "警告",
       "message": "该插件可能包含不安全的代码或功能，可能导致系统异常或数据损失等。请确认是否继续安装？",

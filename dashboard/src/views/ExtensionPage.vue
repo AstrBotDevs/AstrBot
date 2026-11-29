@@ -4,8 +4,9 @@ import ConsoleDisplayer from "@/components/shared/ConsoleDisplayer.vue";
 import ReadmeDialog from "@/components/shared/ReadmeDialog.vue";
 import ProxySelector from "@/components/shared/ProxySelector.vue";
 import UninstallConfirmDialog from "@/components/shared/UninstallConfirmDialog.vue";
+import PluginUpdateChangelog from "./extension/PluginUpdateChangelog.vue";
 import { useExtensionPage } from "./extension/useExtensionPage";
-import { computed, defineAsyncComponent } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import defaultPluginIcon from "/favicon.svg";
 import { usePluginI18n } from "@/utils/pluginI18n";
 
@@ -54,7 +55,8 @@ const {
   curr_namespace,
   updatingAll,
   readmeDialog,
-  forceUpdateDialog,
+  updateConfirmDialog,
+  updateSubmitting,
   updateAllConfirmDialog,
   changelogDialog,
   getInitialListViewMode,
@@ -126,10 +128,10 @@ const {
   uninstallExtension,
   handleUninstallConfirm,
   updateExtension,
+  confirmUpdatePlugin,
   showUpdateAllConfirm,
   confirmUpdateAll,
   cancelUpdateAll,
-  confirmForceUpdate,
   updateAllExtensions,
   pluginOn,
   pluginOff,
@@ -170,6 +172,11 @@ const {
   selectedInstallSourceUrl,
   installUsesRepositorySource,
   installUsesGithubArchiveSource,
+  selectedUpdateExtension,
+  selectedUpdateMarketPlugin,
+  selectedUpdateSourceUrl,
+  updateUsesRepositorySource,
+  updateUsesGithubArchiveSource,
   checkInstallVersionSupport,
   refreshPluginMarket,
   handleLocaleChange,
@@ -267,6 +274,62 @@ const installDialogPluginAuthor = computed(() => {
 
 const installDialogPluginLogo = computed(() => {
   const logo = selectedInstallPlugin.value?.logo;
+  return typeof logo === "string" && logo.trim() ? logo : defaultPluginIcon;
+});
+
+const updateDialogPlugin = computed(
+  () => selectedUpdateMarketPlugin.value || selectedUpdateExtension.value,
+);
+
+const updateDialogPluginName = computed(() =>
+  updateDialogPlugin.value ? pluginName(updateDialogPlugin.value) : "",
+);
+
+const updateDialogCurrentVersion = computed(() =>
+  String(selectedUpdateExtension.value?.version || "").trim(),
+);
+
+const updateDialogTargetVersion = computed(() =>
+  String(selectedUpdateMarketPlugin.value?.version || "").trim(),
+);
+
+const updateDialogChangelogUrl = computed(() => {
+  const value = selectedUpdateExtension.value?.update_market_plugin?.changelog_url;
+  if (typeof value !== "string") return "";
+
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" && !url.username && !url.password) {
+      return url.href;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+});
+
+const updateChangelogKey = computed(() =>
+  JSON.stringify([
+    updateConfirmDialog.extensionName,
+    updateDialogTargetVersion.value,
+    updateDialogChangelogUrl.value,
+  ]),
+);
+const updateChangelogMissing = ref(false);
+const showUpdateChangelog = computed(
+  () =>
+    !updateConfirmDialog.force &&
+    Boolean(updateDialogTargetVersion.value && updateDialogChangelogUrl.value) &&
+    !updateChangelogMissing.value,
+);
+
+watch([() => updateConfirmDialog.show, updateChangelogKey], () => {
+  updateChangelogMissing.value = false;
+});
+
+const updateDialogPluginLogo = computed(() => {
+  const logo =
+    selectedUpdateMarketPlugin.value?.logo || selectedUpdateExtension.value?.logo;
   return typeof logo === "string" && logo.trim() ? logo : defaultPluginIcon;
 });
 </script>
@@ -1197,24 +1260,122 @@ const installDialogPluginLogo = computed(() => {
     </v-card>
   </v-dialog>
 
-  <!-- 强制更新确认对话框 -->
-  <v-dialog v-model="forceUpdateDialog.show" max-width="420">
+  <!-- Update plugin confirmation dialog -->
+  <v-dialog
+    v-model="updateConfirmDialog.show"
+    :width="showUpdateChangelog ? 720 : 500"
+    :persistent="updateSubmitting"
+    :scrollable="showUpdateChangelog"
+  >
     <v-card class="rounded-lg">
       <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
-        <v-icon color="info" class="mr-2">mdi-information-outline</v-icon>
-        {{ tm("dialogs.forceUpdate.title") }}
+        <v-icon v-if="updateConfirmDialog.force" color="info" class="mr-2">
+          mdi-information-outline
+        </v-icon>
+        {{
+          tm(updateConfirmDialog.force ? "dialogs.forceUpdate.title" : "dialogs.update.title")
+        }}
       </v-card-title>
       <v-card-text>
-        {{ tm("dialogs.forceUpdate.message") }}
+        <div class="market-install-confirm">
+          <div class="market-install-confirm__header">
+            <img
+              :src="updateDialogPluginLogo"
+              :alt="updateDialogPluginName"
+              class="market-install-confirm__logo"
+            />
+            <div class="market-install-confirm__meta">
+              <div class="market-install-confirm__name">
+                {{ updateDialogPluginName }}
+              </div>
+              <div
+                v-if="updateDialogCurrentVersion || updateDialogTargetVersion"
+                class="market-install-confirm__author"
+              >
+                <template v-if="updateDialogTargetVersion">
+                  {{ updateDialogCurrentVersion || tm("status.unknown") }}
+                  <v-icon icon="mdi-arrow-right" size="14" class="mx-1" />
+                  {{ updateDialogTargetVersion }}
+                </template>
+                <template v-else>
+                  {{ tm("detail.info.version") }}:
+                  {{ updateDialogCurrentVersion || tm("status.unknown") }}
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <p v-if="updateConfirmDialog.force" class="mt-4">
+            {{ tm("dialogs.forceUpdate.message") }}
+          </p>
+
+          <template v-if="updateConfirmDialog.show && showUpdateChangelog">
+            <v-divider class="my-4" />
+            <div class="market-install-confirm__section-title">
+              {{ tm("detail.changelogTitle") }}
+            </div>
+            <PluginUpdateChangelog
+              :key="updateChangelogKey"
+              :url="updateDialogChangelogUrl"
+              @missing="updateChangelogMissing = true"
+            />
+          </template>
+
+          <v-divider class="my-4" />
+
+          <div
+            v-if="selectedUpdateSourceUrl"
+            class="market-install-confirm__section-title"
+          >
+            {{ tm("dialogs.update.sectionTitle") }}
+          </div>
+          <div
+            v-if="selectedUpdateSourceUrl"
+            class="market-install-source text-caption text-medium-emphasis mb-3"
+          >
+            <div>{{ tm("dialogs.update.downloadSource") }}</div>
+            <div class="market-install-source__url">
+              {{ selectedUpdateSourceUrl }}
+            </div>
+          </div>
+
+          <v-alert
+            v-if="updateUsesRepositorySource"
+            type="warning"
+            variant="tonal"
+            density="comfortable"
+            class="market-install-alert mt-4 mb-4"
+          >
+            {{ tm("dialogs.install.repositorySecurityWarning") }}
+          </v-alert>
+
+          <ProxySelector
+            v-if="updateUsesGithubArchiveSource"
+            class="mt-4"
+          />
+        </div>
       </v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
-        <v-btn variant="text" @click="forceUpdateDialog.show = false">{{
-          tm("buttons.cancel")
-        }}</v-btn>
-        <v-btn color="primary" variant="tonal" @click="confirmForceUpdate">{{
-          tm("dialogs.forceUpdate.confirm")
-        }}</v-btn>
+        <v-btn
+          color="grey"
+          variant="text"
+          :disabled="updateSubmitting"
+          @click="updateConfirmDialog.show = false"
+        >
+          {{ tm("buttons.cancel") }}
+        </v-btn>
+        <v-btn
+          color="primary"
+          variant="tonal"
+          :loading="updateSubmitting"
+          :disabled="updateSubmitting || !selectedUpdateExtension"
+          @click="confirmUpdatePlugin"
+        >
+          {{
+            tm(updateConfirmDialog.force ? "dialogs.forceUpdate.confirm" : "dialogs.update.confirm")
+          }}
+        </v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

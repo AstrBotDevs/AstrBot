@@ -117,7 +117,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const curr_namespace = ref("");
   const currentConfigPlugin = ref("");
   const updatingAll = ref(false);
-  const updatingPlugins = reactive(new Set());
+  const updateSubmitting = ref(false);
 
   const readmeDialog = reactive({
     show: false,
@@ -125,10 +125,10 @@ export const useExtensionPage = (initialTab = "installed") => {
     repoUrl: null,
   });
 
-  // 强制更新确认对话框
-  const forceUpdateDialog = reactive({
+  const updateConfirmDialog = reactive({
     show: false,
     extensionName: "",
+    force: false,
   });
 
   // 更新全部插件确认对话框
@@ -832,12 +832,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     return { source, installMethod, repoUrl, needsSourceSelection };
   };
 
-  const updateExtension = async (
-    extensionName,
-    forceUpdate = false,
-    options = {},
-  ) => {
-    if (updatingAll.value || updatingPlugins.has(extensionName)) return;
+  const updateExtension = async (extensionName, options = {}) => {
+    if (updatingAll.value || updateSubmitting.value) return;
     const ext = getInstalledExtensionByName(extensionName);
     if (!ext) return;
 
@@ -848,7 +844,7 @@ export const useExtensionPage = (initialTab = "installed") => {
         return;
       }
       await openPluginSourceBindingDialog(ext, {
-        pendingUpdate: { extensionName, forceUpdate },
+        pendingUpdate: { extensionName },
       });
       return;
     }
@@ -861,15 +857,23 @@ export const useExtensionPage = (initialTab = "installed") => {
       return;
     }
 
-    if (!ext.has_update && !forceUpdate) {
-      forceUpdateDialog.extensionName = extensionName;
-      forceUpdateDialog.show = true;
-      return;
-    }
+    updateConfirmDialog.extensionName = extensionName;
+    updateConfirmDialog.force = !ext.has_update;
+    updateConfirmDialog.show = true;
+  };
 
-    updatingPlugins.add(extensionName);
+  const confirmUpdatePlugin = async () => {
+    const ext = selectedUpdateExtension.value;
+    if (
+      !updateConfirmDialog.show ||
+      updateSubmitting.value ||
+      updatingAll.value ||
+      !ext
+    ) return;
+
+    updateSubmitting.value = true;
     try {
-      const res = await pluginApi.update(extensionName, {
+      const res = await pluginApi.update(ext.name, {
         proxy: getUpdateDownloadUrl(ext) ? "" : getRepositoryProxy(ext.repo),
       });
 
@@ -879,15 +883,15 @@ export const useExtensionPage = (initialTab = "installed") => {
       }
 
       toast(res.data.message || tm("messages.updateSuccess"), "success");
+      updateConfirmDialog.show = false;
       await getExtensions({ withLoading: false });
     } catch (err) {
       toast(resolveErrorMessage(err, tm("messages.operationFailed")), "error");
     } finally {
-      updatingPlugins.delete(extensionName);
+      updateSubmitting.value = false;
     }
   };
 
-  // 确认强制更新
   // 显示更新全部插件确认对话框
   const showUpdateAllConfirm = () => {
     if (updatableExtensions.value.length === 0) {
@@ -908,15 +912,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     updateAllConfirmDialog.show = false;
   };
 
-  const confirmForceUpdate = async () => {
-    const name = forceUpdateDialog.extensionName;
-    forceUpdateDialog.show = false;
-    forceUpdateDialog.extensionName = "";
-    await updateExtension(name, true);
-  };
-
   const updateAllExtensions = async () => {
-    if (updatingAll.value || updatingPlugins.size) return;
+    if (updatingAll.value || updateSubmitting.value) return;
     if (updatableExtensions.value.length === 0) {
       toast(tm("messages.noUpdatesAvailable"), "info");
       return;
@@ -1624,7 +1621,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       return;
     }
 
-    await updateExtension(pendingUpdate.extensionName, pendingUpdate.forceUpdate, {
+    await updateExtension(pendingUpdate.extensionName, {
       skipSourceCheck: true,
     });
   };
@@ -2239,11 +2236,41 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const selectedInstallPlugin = computed(() => resolveSelectedInstallPlugin());
 
+  const selectedUpdateExtension = computed(() =>
+    getInstalledExtensionByName(updateConfirmDialog.extensionName),
+  );
+
+  const selectedUpdateMarketPlugin = computed(() =>
+    findMarketPluginForExtension(selectedUpdateExtension.value),
+  );
+
   const selectedSourceBindingCandidate = computed(
     () =>
       sourceBindingDialog.candidates.find(
         (item) => item.key === sourceBindingDialog.selectedKey,
       ) || null,
+  );
+
+  const selectedUpdateDownloadUrl = computed(() =>
+    String(selectedUpdateMarketPlugin.value?.download_url || "").trim(),
+  );
+
+  const selectedUpdateSourceUrl = computed(
+    () =>
+      selectedUpdateDownloadUrl.value ||
+      String(selectedUpdateExtension.value?.repo || "").trim(),
+  );
+
+  const updateUsesRepositorySource = computed(
+    () =>
+      !selectedUpdateDownloadUrl.value &&
+      isRepositoryUrl(selectedUpdateSourceUrl.value),
+  );
+
+  const updateUsesGithubArchiveSource = computed(
+    () =>
+      !selectedUpdateDownloadUrl.value &&
+      isGithubArchiveUrl(selectedUpdateSourceUrl.value),
   );
 
   const checkInstallVersionSupport = async () => {
@@ -2468,9 +2495,9 @@ export const useExtensionPage = (initialTab = "installed") => {
     loadingDialog,
     curr_namespace,
     updatingAll,
-    updatingPlugins,
+    updateSubmitting,
     readmeDialog,
-    forceUpdateDialog,
+    updateConfirmDialog,
     updateAllConfirmDialog,
     changelogDialog,
     pluginSearch,
@@ -2547,10 +2574,10 @@ export const useExtensionPage = (initialTab = "installed") => {
     requestUninstallFailedPlugin,
     handleUninstallConfirm,
     updateExtension,
+    confirmUpdatePlugin,
     showUpdateAllConfirm,
     confirmUpdateAll,
     cancelUpdateAll,
-    confirmForceUpdate,
     updateAllExtensions,
     pluginOn,
     pluginOff,
@@ -2594,6 +2621,11 @@ export const useExtensionPage = (initialTab = "installed") => {
     selectedInstallSourceUrl,
     installUsesRepositorySource,
     installUsesGithubArchiveSource,
+    selectedUpdateExtension,
+    selectedUpdateMarketPlugin,
+    selectedUpdateSourceUrl,
+    updateUsesRepositorySource,
+    updateUsesGithubArchiveSource,
     checkInstallVersionSupport,
     refreshPluginMarket,
     handleLocaleChange,

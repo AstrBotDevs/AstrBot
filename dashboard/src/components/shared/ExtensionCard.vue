@@ -25,10 +25,6 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
-  updating: {
-    type: Boolean,
-    default: false,
-  },
 });
 
 // 定义要发送到父组件的事件
@@ -139,7 +135,7 @@ const configure = () => {
 };
 
 const updateExtension = () => {
-  if (!canUpdateExtension.value || props.updating) return;
+  if (!canUpdateExtension.value) return;
   emit("update", props.extension);
 };
 
@@ -256,17 +252,9 @@ const openView = () => {
               >
                 {{ tm("status.system") }}
               </v-chip>
-              <v-progress-circular
-                v-if="updating"
-                :aria-label="tm('status.loading')"
-                class="ml-2"
-                size="16"
-                width="2"
-                indeterminate
-              />
               <v-tooltip
                 location="top"
-                v-else-if="extension?.has_update && !marketMode"
+                v-if="extension?.has_update && !marketMode"
               >
                 <template v-slot:activator="{ props: tooltipProps }">
                   <v-icon
@@ -325,7 +313,6 @@ const openView = () => {
               color="warning"
               label
               size="small"
-              :disabled="updating"
               style="cursor: pointer"
               @click.stop="updateExtension"
             >
@@ -469,7 +456,7 @@ const openView = () => {
                 <v-list-item
                   class="styled-menu-item"
                   prepend-icon="mdi-update"
-                  :disabled="!canUpdateExtension || updating"
+                  :disabled="!canUpdateExtension"
                   @click.stop="updateExtension"
                 >
                   <v-list-item-title>{{

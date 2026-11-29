@@ -235,6 +235,14 @@
       "downloadSource": "次の場所からプラグインパッケージをインストールします：",
       "repositorySecurityWarning": "AstrBot は、コードリポジトリからダウンロードしたプラグインの安全性を保証できません。信頼できる配布元であることを確認してからインストールしてください。"
     },
+    "update": {
+      "title": "プラグインを更新",
+      "sectionTitle": "更新",
+      "downloadSource": "次の場所から更新パッケージをインストールします：",
+      "confirm": "更新する",
+      "changelogUnavailable": "更新履歴を読み込めませんでした。",
+      "retryChangelog": "再試行"
+    },
     "danger_warning": {
       "title": "警告",
       "message": "このプラグインには安全でないコードや機能が含まれている可能性があり、システムの異常やデータ損失などを引き起こすおそれがあります。インストールを続行しますか？",
