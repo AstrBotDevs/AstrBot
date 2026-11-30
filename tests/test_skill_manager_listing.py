@@ -92,3 +92,47 @@ def test_list_skills_tolerates_unreadable_skills_root(monkeypatch, tmp_path: Pat
     monkeypatch.setattr(Path, "iterdir", fake_iterdir)
 
     assert mgr.list_skills() == []
+
+
+@pytest.mark.asyncio
+async def test_list_skills_caches_frontmatter_and_preferences_until_mutated(
+    monkeypatch, tmp_path: Path, temp_db
+):
+    from astrbot.core.utils.shared_preferences import SharedPreferences
+
+    _isolate_data_paths(monkeypatch, tmp_path)
+    await temp_db.initialize()
+    prefs = SharedPreferences(temp_db)
+    await prefs.initialize()
+    try:
+        monkeypatch.setattr("astrbot.core.skills.skill_manager.sp", prefs)
+        skills_root = tmp_path / "skills"
+        skills_root.mkdir()
+        _write_skill(skills_root, "alpha", "initial description")
+
+        mgr = SkillManager(skills_root=str(skills_root))
+        first = mgr.list_skills()
+        assert len(first) == 1
+        assert first[0].description == "initial description"
+        assert first[0].active is True
+
+        def forbid_io(*_args, **_kwargs):
+            raise AssertionError("Cached list_skills must not re-read unchanged inputs")
+
+        monkeypatch.setattr(temp_db, "get_preference_sync", forbid_io)
+        monkeypatch.setattr(temp_db, "get_preferences_sync", forbid_io)
+        real_read_text = Path.read_text
+        monkeypatch.setattr(Path, "read_text", forbid_io)
+
+        second = mgr.list_skills()
+        assert second[0].description == "initial description"
+
+        mgr.set_skill_active("alpha", False)
+        assert mgr.list_skills()[0].active is False
+        assert mgr.list_skills(active_only=True) == []
+
+        monkeypatch.setattr(Path, "read_text", real_read_text)
+        _write_skill(skills_root, "alpha", "updated description that changes size")
+        assert mgr.list_skills()[0].description == "updated description that changes size"
+    finally:
+        await prefs.close()

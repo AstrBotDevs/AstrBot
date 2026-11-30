@@ -468,7 +468,7 @@ class SQLiteDatabase(BaseDatabase):
                 session, result.scalars().all()
             )
 
-    async def get_conversation_by_id(self, cid):
+    async def get_conversation_by_id(self, cid, include_history: bool = True):
         async with self.get_db(consistent_read=True) as session:
             session: AsyncSession
             query = select(ConversationV3).where(
@@ -477,7 +477,9 @@ class SQLiteDatabase(BaseDatabase):
             result = await session.execute(query)
             conv = result.scalar_one_or_none()
             return (
-                await self.conversation_store.read_result(session, conv)
+                await self.conversation_store.read_result(
+                    session, conv, include_history=include_history
+                )
                 if conv
                 else None
             )
@@ -725,7 +727,7 @@ class SQLiteDatabase(BaseDatabase):
     async def update_conversation(
         self, cid, title=None, persona_id=None, content=None, token_usage=None
     ):
-        current = await self.get_conversation_by_id(cid)
+        current = await self.get_conversation_by_id(cid, include_history=False)
         if current is None:
             return None
         changes = {}
@@ -746,7 +748,7 @@ class SQLiteDatabase(BaseDatabase):
             expected_head=current.revision.head_seq,
             expected_leaf=current.revision.leaf_event_id,
         )
-        return await self.get_conversation_by_id(cid)
+        return await self.get_conversation_by_id(cid, include_history=False)
 
     async def delete_conversation(self, cid) -> None:
         async with self.get_db() as session:

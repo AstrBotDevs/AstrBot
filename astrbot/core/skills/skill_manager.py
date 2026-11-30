@@ -10,6 +10,7 @@ import tempfile
 import uuid
 import zipfile
 from collections import Counter
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -41,6 +42,40 @@ WORKSPACE_SKILL_FRONTMATTER_MAX_CHARS = 64 * 1024
 _SANDBOX_SKILLS_CACHE_VERSION = 2
 
 _SKILL_NAME_RE = re.compile(r"^[\w.-]+$")
+_FRONTMATTER_CACHE_MAX = 1024
+_FRONTMATTER_CACHE: dict[tuple[str, int, int, int], str] = {}
+_JSON_FILE_CACHE: dict[str, tuple[int, int, dict]] = {}
+_SETTINGS_CACHE: tuple[int, int, dict | None, dict[str, dict]] | None = None
+
+
+def _read_cached_frontmatter_description(skill_md: Path, max_chars: int = 0) -> str:
+    """Read and parse SKILL.md frontmatter description with stat-based caching.
+
+    Args:
+        skill_md: Path to the skill markdown file.
+        max_chars: Maximum characters to read, or 0 for the full file.
+
+    Returns:
+        Parsed description string, or empty string on read/parse failure.
+    """
+    try:
+        st = skill_md.stat()
+        key = (str(skill_md), st.st_mtime_ns, st.st_size, max_chars)
+        cached = _FRONTMATTER_CACHE.get(key)
+        if cached is not None:
+            return cached
+        if max_chars > 0:
+            with skill_md.open(encoding="utf-8") as f:
+                content = f.read(max_chars)
+        else:
+            content = skill_md.read_text(encoding="utf-8")
+        description = _parse_frontmatter_description(content)
+        if len(_FRONTMATTER_CACHE) >= _FRONTMATTER_CACHE_MAX:
+            _FRONTMATTER_CACHE.pop(next(iter(_FRONTMATTER_CACHE)))
+        _FRONTMATTER_CACHE[key] = description
+        return description
+    except Exception:
+        return ""
 
 
 def _normalize_skill_name(name: str | None) -> str:
@@ -367,7 +402,8 @@ class SkillManager:
         data_path = Path(get_astrbot_data_path())
         self.config_path = str(data_path / SKILLS_CONFIG_FILENAME)
         self.sandbox_skills_cache_path = str(data_path / SANDBOX_SKILLS_CACHE_FILENAME)
-        os.makedirs(self.skills_root, exist_ok=True)
+        if not os.path.isdir(self.skills_root):
+            os.makedirs(self.skills_root, exist_ok=True)
 
     def _iter_plugin_skill_dirs(self) -> list[tuple[str, str, Path, bool]]:
         """Return plugin-provided skill directories and preset status."""
@@ -511,13 +547,9 @@ class SkillManager:
             if not resolved_skill_md.is_relative_to(resolved_skills_root):
                 continue
 
-            description = ""
-            try:
-                with resolved_skill_md.open(encoding="utf-8") as f:
-                    content = f.read(WORKSPACE_SKILL_FRONTMATTER_MAX_CHARS)
-                description = _parse_frontmatter_description(content)
-            except (OSError, UnicodeError):
-                description = ""
+            description = _read_cached_frontmatter_description(
+                resolved_skill_md, WORKSPACE_SKILL_FRONTMATTER_MAX_CHARS
+            )
 
             skills.append(
                 SkillInfo(
@@ -534,22 +566,108 @@ class SkillManager:
 
         return skills
 
+    def _read_skill_preferences(self) -> tuple[dict, dict[str, dict]]:
+        """Read legacy and scoped skill switches without repeated sync DB connections.
+
+        Returns:
+            A pair of ``(legacy_switches, global_scoped_switches)``.
+        """
+        global _SETTINGS_CACHE
+        write_seq = getattr(sp, "_write_seq", None)
+        if (
+            write_seq is not None
+            and _SETTINGS_CACHE is not None
+            and _SETTINGS_CACHE[0] == id(sp)
+            and _SETTINGS_CACHE[1] == write_seq
+        ):
+            legacy = _SETTINGS_CACHE[2]
+            scoped = _SETTINGS_CACHE[3]
+        elif write_seq is not None and hasattr(sp, "_cache_lock"):
+            legacy = None
+            get_sync = getattr(sp.db_helper, "get_preference_sync", None)
+            if get_sync is not None:
+                try:
+                    stored = get_sync(SETTINGS_SCOPE, "legacy", LEGACY_SKILLS_KEY)
+                    if isinstance(stored, dict) and isinstance(stored.get("val"), dict):
+                        legacy = deepcopy(stored["val"])
+                except Exception as exc:
+                    logger.warning("Failed to read legacy skill switches: %s", exc)
+            persisted = []
+            get_range_sync = getattr(sp.db_helper, "get_preferences_sync", None)
+            if get_range_sync is not None:
+                try:
+                    persisted = get_range_sync(SETTINGS_SCOPE, "global", None)
+                except Exception as exc:
+                    logger.warning("Failed to read scoped skill switches: %s", exc)
+            scoped = {
+                row.key: deepcopy(row.value["val"])
+                for row in persisted
+                if isinstance(row.value, dict)
+                and isinstance(row.value.get("val"), dict)
+            }
+            with sp._cache_lock:
+                seq_after = sp._write_seq
+                overlay_legacy = sp._cache.get(
+                    (SETTINGS_SCOPE, "legacy", LEGACY_SKILLS_KEY), None
+                )
+                if (SETTINGS_SCOPE, "legacy", LEGACY_SKILLS_KEY) in sp._cache:
+                    legacy = (
+                        deepcopy(overlay_legacy)
+                        if isinstance(overlay_legacy, dict)
+                        else None
+                    )
+                for (c_scope, c_scope_id, c_key), val in sp._cache.items():
+                    if c_scope == SETTINGS_SCOPE and c_scope_id == "global":
+                        if isinstance(val, dict):
+                            scoped[c_key] = deepcopy(val)
+                        else:
+                            scoped.pop(c_key, None)
+                _SETTINGS_CACHE = (id(sp), seq_after, legacy, scoped)
+        else:
+            legacy = sp.get(
+                LEGACY_SKILLS_KEY, None, scope=SETTINGS_SCOPE, scope_id="legacy"
+            )
+            scoped = {
+                row.key: row.value["val"]
+                for row in sp.range_get(SETTINGS_SCOPE, "global")
+            }
+
+        if legacy is not None:
+            return legacy, scoped
+        path = Path(self.config_path)
+        try:
+            st = path.stat()
+        except OSError:
+            return {}, scoped
+        cached_file = _JSON_FILE_CACHE.get(self.config_path)
+        if (
+            cached_file
+            and cached_file[0] == st.st_mtime_ns
+            and cached_file[1] == st.st_size
+        ):
+            return cached_file[2], scoped
+        try:
+            with path.open(encoding="utf-8") as file:
+                loaded = json.load(file).get("skills", {})
+                skills_dict = loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            return {}, scoped
+        _JSON_FILE_CACHE[self.config_path] = (st.st_mtime_ns, st.st_size, skills_dict)
+        return skills_dict, scoped
+
     def _legacy_switches(self) -> dict:
         """Read imported switches, with file fallback before core initialization."""
-        legacy = sp.get(
-            LEGACY_SKILLS_KEY, None, scope=SETTINGS_SCOPE, scope_id="legacy"
-        )
-        if legacy is not None:
-            return legacy
-        path = Path(self.config_path)
-        if not path.is_file():
-            return {}
-        with path.open(encoding="utf-8") as file:
-            return json.load(file).get("skills", {})
+        return self._read_skill_preferences()[0]
 
     def _load_sandbox_skills_cache(self) -> dict:
-        if not os.path.exists(self.sandbox_skills_cache_path):
+        try:
+            st = os.stat(self.sandbox_skills_cache_path)
+        except OSError:
+            _JSON_FILE_CACHE.pop(self.sandbox_skills_cache_path, None)
             return {"version": _SANDBOX_SKILLS_CACHE_VERSION, "skills": []}
+        cached = _JSON_FILE_CACHE.get(self.sandbox_skills_cache_path)
+        if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return deepcopy(cached[2])
         try:
             with open(self.sandbox_skills_cache_path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -558,11 +676,17 @@ class SkillManager:
             skills = data.get("skills", [])
             if not isinstance(skills, list):
                 skills = []
-            return {
+            parsed = {
                 "version": int(data.get("version", 1)),
                 "skills": skills,
                 "updated_at": data.get("updated_at"),
             }
+            _JSON_FILE_CACHE[self.sandbox_skills_cache_path] = (
+                st.st_mtime_ns,
+                st.st_size,
+                parsed,
+            )
+            return deepcopy(parsed)
         except Exception:
             return {"version": _SANDBOX_SKILLS_CACHE_VERSION, "skills": []}
 
@@ -620,19 +744,27 @@ class SkillManager:
         runtime: str = "local",
         show_sandbox_path: bool = True,
         include_same_names: bool = False,
+        include_local: bool = True,
+        include_plugins: bool = True,
     ) -> list[SkillInfo]:
         """List all skills.
 
-        show_sandbox_path: If True and runtime is "sandbox",
-            return the path as it would appear in the sandbox environment,
-            otherwise return the local filesystem path.
+        Args:
+            active_only: Whether to return only enabled skills.
+            runtime: Execution runtime ("local", "sandbox", or "none").
+            show_sandbox_path: If True and runtime is "sandbox", return the path
+                as it would appear in the sandbox environment; otherwise return
+                the local filesystem path.
+            include_same_names: Whether to preserve skills sharing a name across sources.
+            include_local: Whether to scan local skills under ``skills_root``.
+            include_plugins: Whether to scan plugin-provided skills.
+
+        Returns:
+            Sorted list of discovered skills.
         """
         from astrbot.core.star.star import star_registry
 
-        skill_configs = self._legacy_switches()
-        scoped = {
-            row.key: row.value["val"] for row in sp.range_get(SETTINGS_SCOPE, "global")
-        }
+        skill_configs, scoped = self._read_skill_preferences()
         plugins = {
             entry.root_dir_name: entry.plugin_id
             for entry in star_registry
@@ -665,15 +797,17 @@ class SkillManager:
                 )
 
         claimed_sandbox_names: set[str] = set()
-        try:
-            local_skill_dirs = sorted(Path(self.skills_root).iterdir())
-        except OSError as exc:
-            # An unreadable skills root must not kill the whole agent request;
-            # mirror list_workspace_skills and continue with the other sources.
-            logger.warning(
-                f"Skill root {self.skills_root} is not readable, skipping local skills: {exc}"
-            )
-            local_skill_dirs = []
+        local_skill_dirs: list[Path] = []
+        if include_local or runtime == "sandbox" or not include_same_names:
+            try:
+                local_skill_dirs = sorted(Path(self.skills_root).iterdir())
+            except OSError as exc:
+                # An unreadable skills root must not kill the whole agent request;
+                # mirror list_workspace_skills and continue with the other sources.
+                logger.warning(
+                    f"Skill root {self.skills_root} is not readable, skipping local skills: {exc}"
+                )
+                local_skill_dirs = []
 
         for entry in local_skill_dirs:
             try:
@@ -687,18 +821,15 @@ class SkillManager:
                 logger.warning(f"Skip unreadable skill directory {entry}: {exc}")
                 continue
             claimed_sandbox_names.add(skill_name)
+            if not include_local:
+                continue
             ref = ResourceRef("skill", "local", None, skill_name)
             active = scoped.get(ref.key, {}).get(
                 "enabled", skill_configs.get(skill_name, {}).get("active", True)
             )
             if active_only and not active:
                 continue
-            description = ""
-            try:
-                content = skill_md.read_text(encoding="utf-8")
-                description = _parse_frontmatter_description(content)
-            except Exception:
-                description = ""
+            description = _read_cached_frontmatter_description(skill_md)
             sandbox_exists = (
                 runtime == "sandbox" and skill_name in sandbox_cached_descriptions
             )
@@ -722,12 +853,20 @@ class SkillManager:
                 sandbox_exists=sandbox_exists,
             )
 
+        plugin_skill_dirs = (
+            self._iter_plugin_skill_dirs()
+            if (
+                include_plugins
+                or (runtime == "sandbox" and cache_for_paths["version"] == 1)
+            )
+            else []
+        )
         for (
             skill_name,
             plugin_name,
             skill_dir,
             preset,
-        ) in self._iter_plugin_skill_dirs():
+        ) in plugin_skill_dirs:
             ref = ResourceRef(
                 "skill", "plugin", plugins.get(plugin_name, plugin_name), skill_name
             )
@@ -747,17 +886,14 @@ class SkillManager:
             if cache_for_paths["version"] == 1:
                 # A flat cache can still contain copies uploaded by old sync code.
                 claimed_sandbox_names.add(skill_name)
+            if not include_plugins:
+                continue
             active = scoped.get(ref.key, {}).get(
                 "enabled", skill_configs.get(skill_name, {}).get("active", True)
             )
             if active_only and not active:
                 continue
-            description = ""
-            try:
-                content = skill_md.read_text(encoding="utf-8")
-                description = _parse_frontmatter_description(content)
-            except Exception:
-                description = ""
+            description = _read_cached_frontmatter_description(skill_md)
             sandbox_dir = sandbox_skill_directory(skill_name, ref.source_id)
             cached_path = sandbox_cached_paths.get(
                 (sandbox_dir.parent.name, skill_name)

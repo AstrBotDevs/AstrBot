@@ -60,6 +60,7 @@ class SharedPreferences:
         self._write_queue: asyncio.Queue[_WriteOperation] | None = None
         self._writer_task: asyncio.Task[None] | None = None
         self._pending_writes: list[_WriteOperation] = []
+        self._write_seq = 0
         self._warned_sync_read_unsupported = False
         self._warned_sync_range_read_unsupported = False
 
@@ -98,6 +99,7 @@ class SharedPreferences:
                         self._cache.pop(cache_key)
                 for target_id, target_value in value.items():
                     self._cache[(scope, target_id, key)] = deepcopy(target_value)
+            self._write_seq += 1
 
     def _schedule_write(self, operation: _WriteOperation) -> None:
         """Schedule a preference write on the owning event loop.
@@ -195,6 +197,7 @@ class SharedPreferences:
                         for cache_key in list(self._cache):
                             if cache_key[0] == scope and cache_key[2] == key:
                                 self._cache.pop(cache_key)
+                        self._write_seq += 1
                 logger.error(
                     "Failed to persist shared preference operation %s for %s/%s: %s",
                     action,

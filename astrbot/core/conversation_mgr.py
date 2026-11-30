@@ -261,11 +261,11 @@ class ConversationManager:
         updated_ts = to_utc_timestamp(record.updated_at)
         created_at = int(created_ts) if created_ts is not None else 0
         updated_at = int(updated_ts) if updated_ts is not None else 0
-        return Conversation(
+        conv = Conversation(
             platform_id=record.platform_id,
             user_id=record.user_id,
             cid=record.conversation_id,
-            history=json.dumps(record.content or []) if include_history else "[]",
+            history="[]",
             title=record.title,
             persona_id=record.persona_id,
             created_at=created_at,
@@ -273,6 +273,10 @@ class ConversationManager:
             token_usage=record.token_usage,
             revision=record.revision if isinstance(record, ConversationRead) else None,
         )
+        if include_history:
+            conv.__dict__["_history_source"] = record.content or []
+            conv.__dict__.pop("history", None)
+        return conv
 
     async def new_conversation(
         self,
@@ -322,7 +326,9 @@ class ConversationManager:
 
         """
         async with self._selection_locks.acquire_lock(unified_msg_origin):
-            target = await self.db.get_conversation_by_id(conversation_id)
+            target = await self.db.get_conversation_by_id(
+                conversation_id, include_history=False
+            )
             if target is None or target.user_id != unified_msg_origin:
                 raise ValueError("Conversation not found or inaccessible")
             self.session_conversations[unified_msg_origin] = conversation_id
@@ -463,6 +469,7 @@ class ConversationManager:
         unified_msg_origin: str,
         conversation_id: str,
         create_if_not_exists: bool = False,
+        include_history: bool = True,
     ) -> Conversation | None:
         """获取会话的对话.
 
@@ -470,18 +477,33 @@ class ConversationManager:
             unified_msg_origin (str): 统一的消息来源字符串。格式为 platform_name:message_type:session_id
             conversation_id (str): 对话 ID, 是 uuid 格式的字符串
             create_if_not_exists (bool): 如果对话不存在,是否创建一个新的对话
+            include_history (bool): 是否加载并序列化完整历史消息
         Returns:
             conversation (Conversation): 对话对象
 
         """
-        conv = await self.db.get_conversation_by_id(cid=conversation_id)
+        conv = (
+            await self.db.get_conversation_by_id(cid=conversation_id)
+            if include_history
+            else await self.db.get_conversation_by_id(
+                cid=conversation_id, include_history=False
+            )
+        )
         if not conv and create_if_not_exists:
             # 如果对话不存在且需要创建，则新建一个对话
             conversation_id = await self.new_conversation(unified_msg_origin)
-            conv = await self.db.get_conversation_by_id(cid=conversation_id)
+            conv = (
+                await self.db.get_conversation_by_id(cid=conversation_id)
+                if include_history
+                else await self.db.get_conversation_by_id(
+                    cid=conversation_id, include_history=False
+                )
+            )
         conv_res = None
         if conv:
-            conv_res = self.to_legacy_conversation(conv)
+            conv_res = self.to_legacy_conversation(
+                conv, include_history=include_history
+            )
         return conv_res
 
     async def get_conversations(

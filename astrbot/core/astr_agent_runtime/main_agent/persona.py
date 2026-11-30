@@ -204,7 +204,10 @@ async def apply_skills(
     try:
         skill_manager = SkillManager()
         skills = skill_manager.list_skills(
-            active_only=True, runtime=runtime, include_same_names=True
+            active_only=True,
+            runtime=runtime,
+            include_same_names=True,
+            include_plugins=not (plugin_skills is not None and runtime != "sandbox"),
         )
         if plugin_skills is not None:
             skills = sorted(

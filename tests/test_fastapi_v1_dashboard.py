@@ -413,6 +413,7 @@ class FakeConversationManager:
         *,
         unified_msg_origin: str,
         conversation_id: str,
+        include_history: bool = True,
     ):
         return self.conversations.get((unified_msg_origin, conversation_id))
 

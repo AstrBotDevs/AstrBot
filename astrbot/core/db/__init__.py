@@ -160,7 +160,9 @@ class BaseDatabase(abc.ABC):
         ...
 
     @abc.abstractmethod
-    async def get_conversation_by_id(self, cid: str) -> ConversationRead | None:
+    async def get_conversation_by_id(
+        self, cid: str, include_history: bool = True
+    ) -> ConversationRead | None:
         """Get a specific conversation by its ID."""
         ...
 

@@ -231,3 +231,40 @@ async def test_assistant_usage_survives_rebase_without_entering_context(database
     for kind in ("request.started", "request.finished"):
         with pytest.raises(ValueError, match="Unknown event type"):
             await store.append(writer.cid, [{"type": kind, "payload": {}}])
+
+
+@pytest.mark.asyncio
+async def test_lazy_legacy_history_and_metadata_only_updates_skip_projection(
+    database, monkeypatch
+):
+    from astrbot.core.conversation_mgr import ConversationManager
+
+    manager = ConversationManager(database)
+    messages = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"}]
+    created = await database.create_conversation("umo", "p", content=messages, title="Old")
+
+    legacy = manager.to_legacy_conversation(created)
+    assert "history" not in legacy.__dict__
+    assert json.loads(legacy.history) == messages
+    assert "history" in vars(legacy)
+
+    overridden = manager.to_legacy_conversation(created)
+    overridden.history = "[]"
+    assert overridden.history == "[]"
+
+    def forbid_project(*_args, **_kwargs):
+        raise AssertionError("Metadata-only operations must not replay message events")
+
+    monkeypatch.setattr(database.conversation_store, "project", forbid_project)
+
+    await manager.switch_conversation("umo", created.conversation_id)
+    await database.update_conversation(
+        created.conversation_id, title="Renamed", token_usage=99
+    )
+    meta = await manager.get_conversation(
+        "umo", created.conversation_id, include_history=False
+    )
+    assert meta is not None
+    assert meta.title == "Renamed"
+    assert meta.token_usage == 99
+    assert meta.history == "[]"

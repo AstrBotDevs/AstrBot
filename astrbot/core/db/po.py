@@ -1,3 +1,4 @@
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -746,6 +747,21 @@ class Conversation:
     """对话的总 token 数量。AstrBot 会保留最近一次 LLM 请求返回的总 token 数，方便统计。token_usage 可能为 0，表示未知。"""
     revision: ConversationRevision | None = None
     """Read revision, absent for conversations constructed by legacy plugins."""
+
+
+class _LazyHistory:
+    """Non-data descriptor that serializes deferred conversation history on read."""
+
+    def __get__(self, instance: Conversation | None, owner: type) -> str:
+        if instance is None:
+            return ""
+        source = instance.__dict__.pop("_history_source", None)
+        value = json.dumps(source) if source is not None else "[]"
+        instance.__dict__["history"] = value
+        return value
+
+
+Conversation.history = _LazyHistory()  # type: ignore[assignment]
 
 
 class Personality(TypedDict):

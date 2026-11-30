@@ -176,6 +176,7 @@ class ConversationService:
         conversation = await self.conv_mgr.get_conversation(
             unified_msg_origin=user_id,
             conversation_id=cid,
+            include_history=False,
         )
         if not conversation:
             raise ConversationServiceError("对话不存在")
@@ -216,6 +217,7 @@ class ConversationService:
         conversation = await self.conv_mgr.get_conversation(
             unified_msg_origin=user_id,
             conversation_id=cid,
+            include_history=False,
         )
         if not conversation:
             raise ConversationServiceError("对话不存在")

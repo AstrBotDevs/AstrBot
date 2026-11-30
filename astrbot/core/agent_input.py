@@ -388,6 +388,7 @@ def collect_plugin_capabilities(
             active_only=True,
             runtime=settings.get("computer_use_runtime", "none"),
             include_same_names=True,
+            include_local=False,
         )
         skills = filter_skills(
             [skill for skill in skills if skill.source_type == "plugin"],
