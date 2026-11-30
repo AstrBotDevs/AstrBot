@@ -35,7 +35,7 @@
 
 如果想使用重排序，在 `模型提供商 → 重排序` 中另行新增对应服务并保存。没有重排序模型也可以创建、上传和使用知识库。
 
-AssetFeed 提供嵌入模型（`assetfeed/assetfeed-embed-v1`）和重排序模型（`assetfeed/assetfeed-rerank-v1`），使用同一个 API Key。在 `嵌入` 中新增 `AssetFeed Embedding`，在 `重排序` 中新增 `AssetFeed Rerank`，并填入在 [assetfeed.com/api-keys](https://assetfeed.com/api-keys) 创建的 Key。嵌入向量维度可选 1024、512 或 256。详情见[嵌入模型](https://assetfeed.com/models/embeddings)和[重排序模型](https://assetfeed.com/models/reranker)页面。嵌入和重排序请求适用[推理数据政策](https://assetfeed.com/inference-data-policy)：使用免费套餐额度支付的请求可能会被保存最长 24 个月，并用于训练 AssetFeed 模型。
+AssetFeed 提供嵌入模型（`assetfeed/assetfeed-embed-v1`）和重排序模型（`assetfeed/assetfeed-rerank-v1`），使用同一个 API Key。在 `嵌入` 中新增 `AssetFeed Embedding`，在 `重排序` 中新增 `AssetFeed Rerank`，并填入在 [assetfeed.com/api-keys](https://assetfeed.com/api-keys) 创建的 Key。嵌入向量维度可选 1024、512 或 256。详情见[嵌入模型](https://assetfeed.com/models/embeddings)和[重排序模型](https://assetfeed.com/models/reranker)页面。嵌入和重排序请求适用[推理数据政策](https://assetfeed.com/inference-data-policy)：使用免费套餐额度的请求可能会被保存，最长 24 个月，并用于训练 AssetFeed 模型。
 
 ::: tip 资料会发到哪里？
 使用远程嵌入服务时，待建立索引的文本和检索问题会发送给该服务；回答时，检索出的相关内容会发送给对话模型。请根据资料要求选择合适的模型服务。
