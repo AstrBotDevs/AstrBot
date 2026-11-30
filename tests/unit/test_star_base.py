@@ -204,22 +204,6 @@ class TestStarBase:
         await star.terminate()
         assert star.terminated is True
 
-    def test_star_metadata_registration(self):
-        """Test that Star subclass is automatically registered."""
-        from astrbot.core.star import star_registry
-
-        class UniqueTestStar:
-            """Not a Star subclass, should not be registered."""
-
-            pass
-
-        # Verify Star subclass gets registered
-        initial_count = len(star_registry)
-
-        # Note: This test verifies the __init_subclass__ mechanism
-        # The actual registration happens when a class inherits from Star
-        assert len(star_registry) >= initial_count
-
 
 class TestStarMetadataPluginId:
     """Tests for StarMetadata.plugin_id derived view.
