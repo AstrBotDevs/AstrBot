@@ -105,13 +105,18 @@ class AstrAgentRuntime(AgentRuntime):
         selected_runtime = "astrbot"
         selected_config = self.normalize_config({}, delegated=True)
         if config_id is not None:
-            if config_id not in policy.get("config_ids", []):
-                raise ValueError(
-                    f"Agent configuration is not selected by this profile: {config_id}"
-                )
-            agent_config = await self.agent_configs.get(config_id)
-            if not agent_config.enabled:
-                raise ValueError(f"Agent configuration is disabled: {config_id}")
+            # Prefer the turn's snapshotted config when present so mid-turn
+            # config edits cannot strand tools already deduplicated from main.
+            snapshots = getattr(context, "subagent_config_snapshots", None) or {}
+            agent_config = snapshots.get(config_id)
+            if agent_config is None:
+                if config_id not in policy.get("config_ids", []):
+                    raise ValueError(
+                        f"Agent configuration is not selected by this profile: {config_id}"
+                    )
+                agent_config = await self.agent_configs.get(config_id)
+                if not agent_config.enabled:
+                    raise ValueError(f"Agent configuration is disabled: {config_id}")
             selected_runtime, selected_config = (
                 agent_config.runtime,
                 agent_config.config,

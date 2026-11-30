@@ -174,6 +174,7 @@ async def test_config_migration_keeps_source_on_failure_and_is_idempotent(
         "config_ids": selection["config_ids"],
         "max_concurrent_agents": 2,
         "task_timeout": 123,
+        "remove_main_duplicate_tools": False,
     }
     assert len(selection["config_ids"]) == 2
     for index, (path, profile) in enumerate(zip(paths, profiles)):

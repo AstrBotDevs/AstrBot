@@ -221,6 +221,15 @@ class ProviderRequest:
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
     _plugin_id: str | None = field(default=None, init=False, repr=False)
+    _subagent_deduped_tools: list[Any] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _subagent_dedup_selections: list[list[Any]] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _subagent_config_snapshots: dict[str, Any] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def __repr__(self) -> str:
         return (

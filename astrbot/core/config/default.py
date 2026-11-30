@@ -4263,6 +4263,12 @@ CONFIG_METADATA_3 = {
                         "hint": "包含排队时间，默认 600 秒。",
                         "condition": {"agent.config.subagents.enabled": True},
                     },
+                    "agent.config.subagents.remove_main_duplicate_tools": {
+                        "description": "主 Agent 去重子代理专属工具",
+                        "type": "bool",
+                        "hint": "开启后，已显式分配给启用中原生子代理的工具将从主 Agent 工具集中移除（子代理仍保留调用权限），避免主 Agent 绕过子代理直接执行同类工具。",
+                        "condition": {"agent.config.subagents.enabled": True},
+                    },
                 },
             },
             "proactive_capability": {

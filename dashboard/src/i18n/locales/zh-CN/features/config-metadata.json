@@ -21,6 +21,10 @@
             "task_timeout": {
               "description": "任务超时（秒）",
               "hint": "包含排队时间，默认 600 秒。"
+            },
+            "remove_main_duplicate_tools": {
+              "description": "主 Agent 去重子代理专属工具",
+              "hint": "开启后，已显式分配给启用中原生子代理的工具将从主 Agent 工具集中移除（子代理仍保留调用权限），避免主 Agent 绕过子代理直接执行同类工具。"
             }
           }
         }
