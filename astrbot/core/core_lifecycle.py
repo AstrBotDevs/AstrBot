@@ -258,9 +258,15 @@ class AstrBotCoreLifecycle:
         self.star_context.html_renderer = html_renderer
 
         # 初始化插件管理器
-        star_handlers_registry.disabled_hooks = frozenset(
-            await sp.global_get("disabled_event_hooks", [])
-        )
+        disabled_hooks = await sp.global_get("disabled_event_hooks", [])
+        if not isinstance(disabled_hooks, list) or not all(
+            isinstance(name, str) for name in disabled_hooks
+        ):
+            logger.warning(
+                "Ignoring malformed disabled_event_hooks: expected a list of handler names."
+            )
+            disabled_hooks = []
+        star_handlers_registry.disabled_hooks = frozenset(disabled_hooks)
         self.plugin_manager = PluginManager(self.star_context, self.astrbot_config)
 
         # 扫描、注册插件、实例化插件类

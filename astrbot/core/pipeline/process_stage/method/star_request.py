@@ -76,27 +76,29 @@ class StarRequestSubStage(Stage):
                 handler_category=handler_category,
                 priority=handler.extras_configs.get("priority", 0),
             )
-            active_ns = 0
             try:
                 wrapper = call_handler(event, handler.handler, **params)
                 timing = hook_timing(handler)
+                started_ns = perf_counter_ns()
+                downstream_ns = 0
                 try:
                     async with aclosing(wrapper):
                         while True:
                             with plugin_scope(md.plugin_id):
-                                started_ns = perf_counter_ns()
                                 try:
                                     ret = await anext(wrapper)
                                 except StopAsyncIteration:
                                     break
-                                finally:
-                                    # Downstream stages run while the handler is suspended at yield.
-                                    active_ns += perf_counter_ns() - started_ns
                                 if isinstance(ret, ProviderRequest):
                                     ret._plugin_id = md.plugin_id
-                            yield ret
+                            # Exclude downstream work even if the consumer closes at yield.
+                            paused_at_ns = perf_counter_ns()
+                            try:
+                                yield ret
+                            finally:
+                                downstream_ns += perf_counter_ns() - paused_at_ns
                 finally:
-                    timing.record(active_ns)
+                    timing.record(perf_counter_ns() - started_ns - downstream_ns)
                 event.trace.record(
                     "handler_end",
                     kind="plugin_handler",

@@ -323,7 +323,7 @@
   },
   "hookReview": {
     "title": "Manage hooks",
-    "scope": "Switches apply to every session on this instance",
+    "scope": "Hook switches apply to all sessions on this instance. Manage tools in Extensions → Handlers → Function Tools.",
     "search": "Find an event, plugin, or handler",
     "loading": "Loading",
     "entries": "{count} registered",
