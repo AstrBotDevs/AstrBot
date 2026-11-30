@@ -5,8 +5,8 @@ import json
 import random
 import re
 from collections import Counter
-from collections.abc import AsyncGenerator
-from contextlib import aclosing
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
 
 import httpx
@@ -54,6 +54,10 @@ from .request_retry import retry_provider_request
 )
 class ProviderOpenAIOfficial(Provider):
     _ERROR_TEXT_CANDIDATE_MAX_CHARS = 4096
+    _EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS = (
+        "should be non-empty for object type",
+        "must be non-empty for object type",
+    )
 
     @classmethod
     def _truncate_error_text_candidate(cls, text: str) -> str:
@@ -179,6 +183,164 @@ class ProviderOpenAIOfficial(Provider):
         if "download attachment" in error_text and "404" in error_text:
             return True
         return False
+
+    @asynccontextmanager
+    async def _open_chat_request(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        *,
+        stream: bool,
+        conversation_id: str | None,
+        request_max_retries: int | None,
+    ) -> AsyncIterator[tuple[Any, Any]]:
+        """Open a chat completion request with legacy empty-schema 400 fallback.
+
+        Defaults to sending standard JSON Schema ``parameters`` (including
+        ``properties: {}``) for zero-argument tools. If an upstream legacy
+        Gemini OpenAI-compatible endpoint rejects empty object properties with
+        HTTP 400 before a response/stream is opened, retries once on a shallow
+        copy with empty ``parameters`` omitted and the same pinned API key.
+
+        Args:
+            payloads: Top-level SDK request keyword arguments (not mutated on fallback).
+            extra_body: Extra JSON body fields merged into the request (not mutated).
+            stream: Whether to request a streaming response.
+            conversation_id: Optional conversation ID for correlation headers.
+            request_max_retries: Transport retry budget forwarded to ``chat_request``.
+
+        Yields:
+            Tuple of ``(response_or_stream, chat_attempt)`` from ``chat_request``.
+        """
+        model_name = (
+            extra_body.get("model") or payloads.get("model") or self.get_model()
+        )
+        # Pin the selected API key into per-request headers so a concurrent
+        # request mutating self.client.api_key cannot redirect the retry.
+        request_headers = dict(build_conversation_headers(conversation_id) or {})
+        pinned_api_key = getattr(self.client, "api_key", None)
+        if isinstance(pinned_api_key, str) and pinned_api_key:
+            configured_headers = getattr(self, "custom_headers", None) or {}
+            existing_keys = {k.lower() for k in (*configured_headers, *request_headers)}
+            if isinstance(self.client, AsyncAzureOpenAI):
+                if "api-key" not in existing_keys:
+                    request_headers["api-key"] = pinned_api_key
+            elif "authorization" not in existing_keys:
+                request_headers["Authorization"] = f"Bearer {pinned_api_key}"
+
+        active_payloads = payloads
+        active_extra_body = extra_body
+
+        def _create_request():
+            request_kwargs: dict[str, Any] = {
+                **active_payloads,
+                "stream": stream,
+                "extra_body": active_extra_body,
+                "extra_headers": request_headers,
+            }
+            if stream:
+                request_kwargs["stream_options"] = {"include_usage": True}
+            return self.client.chat.completions.create(**request_kwargs)
+
+        retried_omit_empty_params = False
+        while True:
+            # Track whether chat_request entered and yielded: retries are only
+            # safe before yield (opening the request), never after stream chunks
+            # may have been emitted or after an @asynccontextmanager has yielded.
+            entered = False
+            try:
+                async with chat_request(
+                    self,
+                    "OpenAI",
+                    model_name,
+                    _create_request,
+                    streaming=stream,
+                    conversation_id=conversation_id,
+                    max_attempts=request_max_retries,
+                ) as result:
+                    entered = True
+                    yield result
+                return
+            except Exception as exc:
+                if entered or retried_omit_empty_params:
+                    raise
+                # Only match HTTP 400 responses whose body indicates legacy
+                # Gemini OpenAPI 3.0 rejection of empty OBJECT properties.
+                status_code: int | None = None
+                for attr in ("status_code", "status", "code"):
+                    value = getattr(exc, attr, None)
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        status_code = value
+                        break
+                if status_code is None:
+                    response = getattr(exc, "response", None)
+                    resp_status = getattr(response, "status_code", None)
+                    if isinstance(resp_status, int) and not isinstance(
+                        resp_status, bool
+                    ):
+                        status_code = resp_status
+                if status_code is None:
+                    body = getattr(exc, "body", None)
+                    err_obj = body.get("error") if isinstance(body, dict) else None
+                    err_code = (
+                        err_obj.get("code") if isinstance(err_obj, dict) else None
+                    )
+                    if isinstance(err_code, int) and not isinstance(err_code, bool):
+                        status_code = err_code
+                if status_code != 400 or not any(
+                    pattern in candidate.lower()
+                    for candidate in self._extract_error_text_candidates(exc)
+                    for pattern in self._EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS
+                ):
+                    raise
+
+                # OpenAI SDK merges extra_body over top-level payloads, so prefer
+                # extra_body["tools"] when custom_extra_body supplies tools.
+                target_in_extra = isinstance(active_extra_body.get("tools"), list)
+                source_tools = (
+                    active_extra_body["tools"]
+                    if target_in_extra
+                    else active_payloads.get("tools")
+                )
+                if not isinstance(source_tools, list) or not source_tools:
+                    raise
+                fallback_tools: list[Any] = []
+                changed = False
+                for item in source_tools:
+                    if isinstance(item, dict) and isinstance(
+                        item.get("function"), dict
+                    ):
+                        fn = item["function"]
+                        params = fn.get("parameters")
+                        if "parameters" in fn and not (
+                            isinstance(params, dict) and params.get("properties")
+                        ):
+                            fallback_tools.append(
+                                {
+                                    **item,
+                                    "function": {
+                                        k: v for k, v in fn.items() if k != "parameters"
+                                    },
+                                }
+                            )
+                            changed = True
+                            continue
+                    fallback_tools.append(item)
+                if not changed:
+                    raise
+
+                logger.warning(
+                    "Model %s rejected empty tool parameter schema (HTTP 400); "
+                    "retrying once with empty parameters omitted.",
+                    model_name,
+                )
+                # Copy instead of mutating caller dicts so API-key retries keep
+                # the original standard schema intact.
+                if target_in_extra:
+                    active_extra_body = {**active_extra_body, "tools": fallback_tools}
+                else:
+                    active_payloads = {**active_payloads, "tools": fallback_tools}
+                retried_omit_empty_params = True
 
     async def _image_ref_to_data_url(
         self,
@@ -651,10 +813,10 @@ class ProviderOpenAIOfficial(Provider):
         conversation_id: str | None = None,
     ) -> LLMResponse:
         if tools:
-            model = payloads.get("model", "").lower()
-            omit_empty_param_field = "gemini" in model
-            tool_list = tools.get_func_desc_openai_style(
-                omit_empty_parameter_field=omit_empty_param_field,
+            tool_list = (
+                tools.openai_schema(omit_empty_parameter_field=False)
+                if hasattr(tools, "openai_schema")
+                else tools.get_func_desc_openai_style(omit_empty_parameter_field=False)
             )
             if tool_list:
                 payloads["tools"] = tool_list
@@ -678,18 +840,12 @@ class ProviderOpenAIOfficial(Provider):
 
         self._sanitize_assistant_messages(payloads)
 
-        async with chat_request(
-            self,
-            "OpenAI",
-            extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.chat.completions.create(
-                **payloads,
-                stream=False,
-                extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
-            ),
+        async with self._open_chat_request(
+            payloads,
+            extra_body,
+            stream=False,
             conversation_id=conversation_id,
-            max_attempts=request_max_retries,
+            request_max_retries=request_max_retries,
         ) as (completion, request):
             if isinstance(completion, ChatCompletion):
                 usage = completion.usage
@@ -719,10 +875,10 @@ class ProviderOpenAIOfficial(Provider):
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式查询API，逐步返回结果"""
         if tools:
-            model = payloads.get("model", "").lower()
-            omit_empty_param_field = "gemini" in model
-            tool_list = tools.get_func_desc_openai_style(
-                omit_empty_parameter_field=omit_empty_param_field,
+            tool_list = (
+                tools.openai_schema(omit_empty_parameter_field=False)
+                if hasattr(tools, "openai_schema")
+                else tools.get_func_desc_openai_style(omit_empty_parameter_field=False)
             )
             if tool_list:
                 payloads["tools"] = tool_list
@@ -764,20 +920,12 @@ class ProviderOpenAIOfficial(Provider):
         slot_of_index: dict[int, dict] = {}
         slot_of_id: dict[str, dict] = {}
 
-        async with chat_request(
-            self,
-            "OpenAI",
-            extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.chat.completions.create(
-                **payloads,
-                stream=True,
-                extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
-                stream_options={"include_usage": True},
-            ),
-            streaming=True,
+        async with self._open_chat_request(
+            payloads,
+            extra_body,
+            stream=True,
             conversation_id=conversation_id,
-            max_attempts=request_max_retries,
+            request_max_retries=request_max_retries,
         ) as (stream, request):
             async for chunk in stream:
                 choice = chunk.choices[0] if chunk.choices else None
