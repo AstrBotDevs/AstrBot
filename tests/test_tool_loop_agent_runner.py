@@ -3165,3 +3165,52 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert len(finished) == 1 and finished[0].status == "completed"
     assert finished[0].structured_result is None
     wakeup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_streaming_reuses_signal_waiters_and_flushes_buffered_parts(
+    runner, provider_request, mock_tool_executor, mock_hooks, monkeypatch
+):
+    """Streaming chunks must reuse stop/steer waiter tasks and join buffered text once."""
+    provider = MockProvider()
+
+    async def stream(**_kwargs):
+        for i in range(25):
+            yield LLMResponse(
+                role="assistant",
+                reasoning_content=f"r{i}",
+                completion_text=f"t{i}",
+                is_chunk=True,
+            )
+        yield LLMResponse(
+            role="assistant",
+            reasoning_content="".join(f"r{i}" for i in range(25)),
+            completion_text="".join(f"t{i}" for i in range(25)),
+        )
+
+    provider.text_chat_stream = stream
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=True,
+    )
+
+    wait_calls = 0
+    orig_abort_wait = runner._abort_signal.wait
+
+    async def counted_abort_wait():
+        nonlocal wait_calls
+        wait_calls += 1
+        return await orig_abort_wait()
+
+    monkeypatch.setattr(runner._abort_signal, "wait", counted_abort_wait)
+    events = [event async for event in runner.step()]
+    # 1 waiter for context processing + 1 reused waiter across all 25 stream chunks.
+    assert wait_calls <= 2
+    completed = [event for event in events if event.type == "message.completed"]
+    assert len(completed) == 1
+    assert completed[0].content[0].text == "".join(f"r{i}" for i in range(25))
+    assert completed[0].content[1].text == "".join(f"t{i}" for i in range(25))

@@ -18,10 +18,12 @@ from astrbot.core.agent.input import InputComponent
 from .events import (
     AgentSessionRef,
     OutputReady,
+    ReasoningDelta,
     RuntimeErrorInfo,
     RuntimeEvent,
     RuntimeEventPayload,
     RuntimeExecutionError,
+    TextDelta,
     TurnFinished,
     TurnResult,
     TurnStarted,
@@ -190,13 +192,18 @@ class AgentTurn:
         """
         if self._events and self._events[-1].type == "turn.finished":
             raise RuntimeError("Cannot publish after turn.finished")
+        stored_payload = (
+            payload
+            if isinstance(payload, (TextDelta, ReasoningDelta))
+            else payload.model_copy(deep=True)
+        )
         self._events.append(
-            RuntimeEvent(
+            RuntimeEvent.model_construct(
                 event_id=str(uuid4()),
                 session=AgentSessionRef(self.session.runtime_name, self.session.id),
                 turn_id=self.id,
                 created_at=datetime.now(UTC),
-                payload=payload.model_copy(deep=True),
+                payload=stored_payload,
             )
         )
         self._changed.set()
@@ -213,7 +220,11 @@ class AgentTurn:
             while position < len(self._events):
                 event = self._events[position]
                 position += 1
-                yield event.model_copy(deep=True)
+                yield (
+                    event
+                    if isinstance(event.payload, (TextDelta, ReasoningDelta))
+                    else event.model_copy(deep=True)
+                )
                 if event.type == "turn.finished":
                     return
             await self._changed.wait()

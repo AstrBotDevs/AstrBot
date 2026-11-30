@@ -188,13 +188,27 @@ class BotMessageAccumulator:
 
     def __init__(self) -> None:
         self.parts: list[dict] = []
-        self.pending_text = ""
+        self._pending_chunks: list[str] = []
+        self._pending_think_chunks: list[str] = []
         self._plain_streaming = True
         self.pending_tool_calls: dict[str, dict] = {}
         self.record = None
 
+    @property
+    def pending_text(self) -> str:
+        return "".join(self._pending_chunks)
+
+    @pending_text.setter
+    def pending_text(self, value: str) -> None:
+        self._pending_chunks = [value] if value else []
+
     def has_content(self) -> bool:
-        return bool(self.parts or self.pending_text or self.pending_tool_calls)
+        return bool(
+            self.parts
+            or self._pending_chunks
+            or self._pending_think_chunks
+            or self.pending_tool_calls
+        )
 
     def add_plain(
         self,
@@ -215,28 +229,34 @@ class BotMessageAccumulator:
             standalone text. Subscribers can then render it after reconnecting.
         """
         if chain_type == "tool_call":
+            self._flush_pending_think()
             self._flush_pending_text()
             self._store_tool_call(result_text)
             return result_text
 
         if chain_type == "tool_call_result":
+            self._flush_pending_think()
             self._flush_pending_text()
             self._store_tool_call_result(result_text)
             return result_text
 
         if chain_type == "reasoning":
             self._flush_pending_text()
-            self._append_think_part(result_text)
+            if result_text:
+                self._pending_think_chunks.append(result_text)
             return result_text
 
         if not result_text:
             return result_text
+        self._flush_pending_think()
         separator = ""
         if not streaming or not self._plain_streaming:
             self._flush_pending_text()
             if self.parts and self.parts[-1].get("type") == "plain":
                 separator = "\n\n"
-        self.pending_text += separator + result_text
+        if separator:
+            self._pending_chunks.append(separator)
+        self._pending_chunks.append(result_text)
         self._plain_streaming = streaming
         return separator + result_text if streaming else result_text
 
@@ -248,6 +268,7 @@ class BotMessageAccumulator:
         """
         if not part:
             return
+        self._flush_pending_think()
         self._flush_pending_text()
         self.parts.append(part)
 
@@ -262,6 +283,7 @@ class BotMessageAccumulator:
         Returns:
             The message parts, including running tool calls.
         """
+        self._flush_pending_think()
         self._flush_pending_text()
         if final:
             for tool_call in self.pending_tool_calls.values():
@@ -276,25 +298,28 @@ class BotMessageAccumulator:
         return extract_reasoning_from_message_parts(self.build_message_parts())
 
     def _flush_pending_text(self) -> None:
-        if not self.pending_text:
+        if not self._pending_chunks:
             return
 
+        chunk_text = "".join(self._pending_chunks)
+        self._pending_chunks.clear()
         if self.parts and self.parts[-1].get("type") == "plain":
             last_text = self.parts[-1].get("text")
-            self.parts[-1]["text"] = f"{last_text or ''}{self.pending_text}"
+            self.parts[-1]["text"] = f"{last_text or ''}{chunk_text}"
         else:
-            self.parts.append({"type": "plain", "text": self.pending_text})
-        self.pending_text = ""
+            self.parts.append({"type": "plain", "text": chunk_text})
 
-    def _append_think_part(self, text: str) -> None:
-        if not text:
+    def _flush_pending_think(self) -> None:
+        if not self._pending_think_chunks:
             return
 
+        think_text = "".join(self._pending_think_chunks)
+        self._pending_think_chunks.clear()
         if self.parts and self.parts[-1].get("type") == "think":
             last_text = self.parts[-1].get("think")
-            self.parts[-1]["think"] = f"{last_text or ''}{text}"
+            self.parts[-1]["think"] = f"{last_text or ''}{think_text}"
         else:
-            self.parts.append({"type": "think", "think": text})
+            self.parts.append({"type": "think", "think": think_text})
 
     def _store_tool_call(self, result_text: str) -> None:
         tool_call = self._parse_json_object(result_text)
@@ -495,12 +520,23 @@ class ChatRunState:
     back_queue: asyncio.Queue
     user_message_created_at: datetime | None = None
     subscribers: set[asyncio.Queue] = field(default_factory=set)
-    message_parts: list[dict] = field(default_factory=list)
+    _message_parts: list[dict] = field(default_factory=list)
+    _reply: BotMessageAccumulator | None = field(default=None, repr=False)
     agent_stats: dict = field(default_factory=dict)
     refs: dict = field(default_factory=dict)
     revision: int = 0
     status: str = "running"
     task: asyncio.Task[None] | None = None
+
+    @property
+    def message_parts(self) -> list[dict]:
+        if self._reply is not None:
+            return deepcopy(self._reply.build_message_parts())
+        return self._message_parts
+
+    @message_parts.setter
+    def message_parts(self, value: list[dict]) -> None:
+        self._message_parts = value
 
 
 class ChatService:
@@ -1130,6 +1166,7 @@ class ChatService:
             run: Chat run owning the producer queue and durable state.
         """
         reply = BotMessageAccumulator()
+        run._reply = reply
         bound_view_ids: set[str] = set()
         end_frame = {
             "type": "end",
@@ -1318,7 +1355,6 @@ class ChatService:
                                 .values(created_at=display_at)
                             )
 
-                run.message_parts = deepcopy(reply.build_message_parts())
                 self._publish_chat_run(run, result)
                 if attachment_saved_payload:
                     self._publish_chat_run(run, attachment_saved_payload)
@@ -1349,6 +1385,7 @@ class ChatService:
                 )
 
             finally:
+                run._reply = None
                 self._publish_chat_run(run, end_frame)
                 webchat_queue_mgr.remove_back_queue(run.run_id)
                 if self.chat_runs.get(run.run_id) is run:
