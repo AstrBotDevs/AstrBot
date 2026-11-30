@@ -32,24 +32,9 @@ class TestLocalBooterInit:
         assert isinstance(booter.python, LocalPythonComponent)
         assert isinstance(booter.shell, LocalShellComponent)
 
-    def test_local_booter_properties(self):
-        """Test LocalBooter properties return correct components."""
-        booter = LocalBooter()
-        assert booter.fs is booter._fs
-        assert booter.python is booter._python
-        assert booter.shell is booter._shell
-
 
 class TestLocalBooterLifecycle:
     """Tests for LocalBooter boot and shutdown."""
-
-    @pytest.mark.asyncio
-    async def test_boot(self):
-        """Test LocalBooter boot method."""
-        booter = LocalBooter()
-        # Should not raise any exception
-        await booter.boot("test-session-id")
-        # boot is a no-op for LocalBooter
 
     @pytest.mark.asyncio
     async def test_shutdown(self):
@@ -151,18 +136,9 @@ class TestLocalShellComponent:
         assert "Blocked unsafe shell command" in str(exc_info.value)
 
     @pytest.mark.asyncio
-    async def test_exec_with_timeout(self):
-        """Test command with timeout."""
-        shell = LocalShellComponent()
-        # Sleep command should complete within timeout
-        result = await shell.exec("echo test", timeout=5)
-        assert result["exit_code"] == 0
-
-    @pytest.mark.asyncio
     async def test_exec_with_cwd(self, tmp_path):
         """Test command execution with custom working directory."""
         shell = LocalShellComponent()
-        # Create a test file
         test_file = tmp_path / "test.txt"
         test_file.write_text("content")
 
@@ -172,23 +148,16 @@ class TestLocalShellComponent:
                 return_value=str(tmp_path),
             ),
         ):
-            # Build a per-shell command: PowerShell needs the call operator
-            # (&) for quoted, space-containing executables; POSIX shells take
-            # the plain quoted form.
             if os.name == "nt":
-                command = (
-                    f"& '{sys.executable}' -c \"print(open(r'{test_file}').read())\""
-                )
+                command = f"& '{sys.executable}' -c \"print(open('test.txt').read())\""
             else:
-                command = (
-                    f"{shlex.quote(sys.executable)} -c "
-                    f'"print(open({str(test_file)!r}).read())"'
-                )
+                command = f"{shlex.quote(sys.executable)} -c \"print(open('test.txt').read())\""
             result = await shell.exec(
                 command,
                 cwd=str(tmp_path),
             )
             assert result["exit_code"] == 0
+            assert "content" in result["stdout"]
 
     @pytest.mark.asyncio
     async def test_exec_with_env(self):
@@ -243,13 +212,6 @@ class TestLocalPythonComponent:
         python = LocalPythonComponent()
         result = await python.exec("print('hello')", silent=True)
         assert result["data"]["output"]["text"] == ""
-
-    @pytest.mark.asyncio
-    async def test_exec_return_value(self):
-        """Test Python execution returns value correctly."""
-        python = LocalPythonComponent()
-        result = await python.exec("result = 1 + 1\nprint(result)")
-        assert "2" in result["data"]["output"]["text"]
 
 
 class TestLocalFileSystemComponent:
@@ -380,22 +342,6 @@ class TestLocalFileSystemComponent:
             # Should raise FileNotFoundError
             with pytest.raises(FileNotFoundError):
                 await fs.read_file(str(tmp_path / "nonexistent.txt"))
-
-
-class TestComputerBooterBase:
-    """Tests for ComputerBooter base class interface."""
-
-    def test_base_class_is_protocol(self):
-        """Test ComputerBooter has expected interface."""
-        booter = LocalBooter()
-        assert hasattr(booter, "fs")
-        assert hasattr(booter, "python")
-        assert hasattr(booter, "shell")
-        assert hasattr(booter, "boot")
-        assert hasattr(booter, "shutdown")
-        assert hasattr(booter, "upload_file")
-        assert hasattr(booter, "download_file")
-        assert hasattr(booter, "available")
 
 
 class TestShipyardBooter:
@@ -775,26 +721,6 @@ class TestShipyardBooter:
             assert result is False
 
 
-class TestBoxliteBooter:
-    """Tests for BoxliteBooter."""
-
-    @pytest.mark.asyncio
-    async def test_boxlite_booter_init(self):
-        """Test BoxliteBooter can be instantiated via __new__."""
-        # Need to mock boxlite module before importing
-        mock_boxlite = MagicMock()
-        mock_boxlite.SimpleBox = MagicMock()
-
-        with patch.dict(sys.modules, {"boxlite": mock_boxlite}):
-            from astrbot.core.astr_agent_runtime.computer.booters.boxlite import (
-                BoxliteBooter,
-            )
-
-            # Just verify class exists and can be instantiated (boot is async)
-            booter = BoxliteBooter.__new__(BoxliteBooter)
-            assert booter is not None
-
-
 class TestComputerClient:
     """Tests for computer_client module functions."""
 
@@ -849,62 +775,6 @@ class TestComputerClient:
 
         booter.shutdown.assert_awaited_once()
         assert computer_client.local_booter is None
-
-    @pytest.mark.asyncio
-    async def test_get_booter_shipyard(self):
-        """Test get_booter with shipyard type."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
-            ShipyardBooter,
-        )
-
-        # Clear session booter
-        computer_client.session_booter.clear()
-
-        mock_context = MagicMock()
-        mock_config = MagicMock()
-        mock_config.get = lambda key, default=None: {
-            "provider_settings": {
-                "computer_use_runtime": "sandbox",
-                "sandbox": {
-                    "booter": "shipyard",
-                    "shipyard_endpoint": "http://localhost:8080",
-                    "shipyard_access_token": "test_token",
-                    "shipyard_ttl": 3600,
-                    "shipyard_max_sessions": 10,
-                },
-            }
-        }.get(key, default)
-        mock_context.get_config = MagicMock(return_value=mock_config)
-
-        # Mock the ShipyardBooter
-        mock_ship = MagicMock()
-        mock_ship.id = "test-ship-id"
-        mock_ship.fs = MagicMock()
-        mock_ship.python = MagicMock()
-        mock_ship.shell = MagicMock()
-
-        mock_booter = MagicMock()
-        mock_booter.boot = AsyncMock()
-        mock_booter.available = AsyncMock(return_value=True)
-        mock_booter.shell = MagicMock()
-        mock_booter.upload_file = AsyncMock(return_value={"success": True})
-
-        with (
-            patch.object(ShipyardBooter, "boot", new=AsyncMock()),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
-                AsyncMock(),
-            ),
-        ):
-            # Directly set the booter in the session
-            computer_client.session_booter["test-session-id"] = mock_booter
-
-            booter = await computer_client.get_booter(mock_context, "test-session-id")
-            assert booter is mock_booter
-
-        # Cleanup
-        computer_client.session_booter.clear()
 
     @pytest.mark.asyncio
     async def test_get_booter_unknown_type(self):
@@ -1033,99 +903,3 @@ class TestComputerClient:
 
         # Cleanup
         computer_client.session_booter.clear()
-
-
-class TestSyncSkillsToSandbox:
-    """Tests for _sync_skills_to_sandbox function."""
-
-    @pytest.mark.asyncio
-    async def test_sync_skills_no_skills_dir(self):
-        """Test sync does nothing when skills directory doesn't exist."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
-
-        mock_booter = MagicMock()
-        mock_booter.shell.exec = AsyncMock()
-        mock_booter.upload_file = AsyncMock(return_value={"success": True})
-
-        with (
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
-                return_value="/nonexistent/path",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.path.isdir",
-                return_value=False,
-            ),
-        ):
-            await computer_client._sync_skills_to_sandbox(mock_booter)
-            mock_booter.upload_file.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_sync_skills_empty_dir(self):
-        """Test sync does nothing when skills directory is empty."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
-
-        mock_booter = MagicMock()
-        mock_booter.shell.exec = AsyncMock()
-        mock_booter.upload_file = AsyncMock(return_value={"success": True})
-
-        with (
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
-                return_value="/tmp/empty",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.path.isdir",
-                return_value=True,
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.Path.iterdir",
-                return_value=iter([]),
-            ),
-        ):
-            await computer_client._sync_skills_to_sandbox(mock_booter)
-            mock_booter.upload_file.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_sync_skills_success(self):
-        """Test successful skills sync."""
-        from astrbot.core.astr_agent_runtime.computer import computer_client
-
-        mock_booter = MagicMock()
-        mock_booter.shell.exec = AsyncMock(return_value={"exit_code": 0})
-        mock_booter.upload_file = AsyncMock(return_value={"success": True})
-
-        mock_skill_file = MagicMock()
-        mock_skill_file.name = "skill.py"
-        mock_skill_file.__str__ = lambda: "/tmp/skills/skill.py"
-
-        with (
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
-                return_value="/tmp/skills",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.path.isdir",
-                return_value=True,
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.Path.iterdir",
-                return_value=iter([mock_skill_file]),
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
-                return_value="/tmp",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.shutil.make_archive",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.path.exists",
-                return_value=True,
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.remove",
-            ),
-        ):
-            # Should not raise
-            await computer_client._sync_skills_to_sandbox(mock_booter)

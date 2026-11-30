@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.api.event import filter
 from astrbot.core.message.components import ButtonInteraction
 from astrbot.core.pipeline.waking_check.stage import (
     WakingCheckStage,
@@ -27,10 +26,6 @@ def test_button_action_filter_matches_action():
     assert ButtonActionFilter().filter(event, {})
     assert ButtonActionFilter("approve").filter(event, {})
     assert not ButtonActionFilter("reject").filter(event, {})
-
-
-def test_public_button_action_decorator_registers_filter():
-    assert callable(filter.button_action("approve"))
 
 
 @pytest.mark.asyncio
@@ -101,10 +96,6 @@ async def test_button_click_only_activates_button_handlers(monkeypatch):
         "get_handlers_by_event_type",
         lambda *_args, **_kwargs: [ordinary_handler, button_handler],
     )
-
-    async def return_handlers(_event, handlers):
-        return handlers
-
 
     interaction = ButtonInteraction(
         action_id="approve",

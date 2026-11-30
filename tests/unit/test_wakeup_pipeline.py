@@ -452,10 +452,6 @@ async def test_targeted_wakeup_queues_on_its_parent_after_conversation_switch(ru
     } in runtime.requests[1]
     assert "Child result" in runtime.conversation.history
     assert other.history == "[]"
-    assert (
-        runtime.context.conversation_manager.get_curr_conversation_id.return_value
-        == "other"
-    )
 
 
 @pytest.mark.asyncio

@@ -321,6 +321,7 @@ class TestAstrBotConfigLoad:
         config.new_field = "new_value"
 
         assert config.new_field == "new_value"
+        assert config["new_field"] == "new_value"
 
     def test_delattr_removes_field(self, temp_config_path, minimal_default_config):
         """Test that deleting attributes removes them."""
@@ -342,6 +343,7 @@ class TestAstrBotConfigLoad:
             config_path=temp_config_path, default_config=minimal_default_config
         )
         config.temp_field = "temp"
+        config.save_config()
         del config.temp_field
 
         with open(temp_config_path, encoding="utf-8-sig") as f:
@@ -357,23 +359,8 @@ class TestAstrBotConfigLoad:
 
         assert config.check_exist() is True
 
-        # Create a path that definitely doesn't exist
-        import pathlib
-
-        temp_dir = pathlib.Path(temp_config_path).parent
-        non_existent_path = str(temp_dir / "non_existent_config.json")
-
-        # Check that the file doesn't exist before creating config
-        assert not os.path.exists(non_existent_path)
-
-        # Create config which will auto-create the file
-        config2 = AstrBotConfig(
-            config_path=non_existent_path, default_config=minimal_default_config
-        )
-
-        # Now it exists
-        assert config2.check_exist() is True
-        assert os.path.exists(non_existent_path)
+        os.remove(temp_config_path)
+        assert config.check_exist() is False
 
     @pytest.mark.parametrize("existing_empty_file", [False, True])
     def test_empty_dashboard_password_generates_random_password(

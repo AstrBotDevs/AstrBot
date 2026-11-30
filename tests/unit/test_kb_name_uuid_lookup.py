@@ -1,143 +1,85 @@
 """Test knowledge base lookup by name and UUID (issue #9529)"""
 
+import sys
+import types
+from unittest.mock import MagicMock
+
 import pytest
 
 
+@pytest.fixture
+def kb_manager_cls():
+    """Import real KnowledgeBaseManager without triggering circular ProviderManager import."""
+    original = sys.modules.get("astrbot.core.provider.manager")
+    if original is None:
+        stub = types.ModuleType("astrbot.core.provider.manager")
+        stub.ProviderManager = type("ProviderManager", (), {})
+        sys.modules["astrbot.core.provider.manager"] = stub
+    try:
+        from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
+
+        yield KnowledgeBaseManager
+    finally:
+        if original is None:
+            sys.modules.pop("astrbot.core.provider.manager", None)
+
+
+def _make_kb_helper(kb_id: str, kb_name: str) -> MagicMock:
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+
+    helper = MagicMock()
+    helper.kb = KnowledgeBase(
+        kb_id=kb_id,
+        kb_name=kb_name,
+        description="Test KB",
+        emoji="📚",
+        doc_count=1,
+        chunk_count=2,
+    )
+    return helper
+
+
 class TestKBNameUUIDLookup:
-    """Test get_kb_by_name supports both name and UUID lookup"""
+    """Test real KnowledgeBaseManager.get_kb_by_name supports name and UUID lookup."""
 
     @pytest.mark.asyncio
-    async def test_get_kb_by_name_with_name(self):
-        """Should find knowledge base by name"""
-        kb_mgr, kb_id, kb_name = await self._create_mock_kb_manager()
+    @pytest.mark.parametrize(
+        ("query", "expected_id"),
+        [
+            ("测试", "bb47bf6f-3315-49bd-9c9a-7cc4aa9abbac"),
+            (
+                "bb47bf6f-3315-49bd-9c9a-7cc4aa9abbac",
+                "bb47bf6f-3315-49bd-9c9a-7cc4aa9abbac",
+            ),
+            ("non-existent-kb", None),
+        ],
+    )
+    async def test_get_kb_by_name_and_uuid_fallback(
+        self, kb_manager_cls, query, expected_id
+    ):
+        kb_id = "bb47bf6f-3315-49bd-9c9a-7cc4aa9abbac"
+        kb_mgr = kb_manager_cls.__new__(kb_manager_cls)
+        kb_mgr.kb_insts = {kb_id: _make_kb_helper(kb_id, "测试")}
 
-        result = await kb_mgr.get_kb_by_name(kb_name)
+        result = await kb_mgr.get_kb_by_name(query)
 
-        assert result is not None
-        assert result.kb.kb_id == kb_id
-        assert result.kb.kb_name == kb_name
-
-    @pytest.mark.asyncio
-    async def test_get_kb_by_name_with_uuid(self):
-        """Should find knowledge base by UUID (fallback)"""
-        kb_mgr, kb_id, kb_name = await self._create_mock_kb_manager()
-
-        result = await kb_mgr.get_kb_by_name(kb_id)
-
-        assert result is not None
-        assert result.kb.kb_id == kb_id
-        assert result.kb.kb_name == kb_name
-
-    @pytest.mark.asyncio
-    async def test_get_kb_by_name_not_found(self):
-        """Should return None for non-existent knowledge base"""
-        kb_mgr, _, _ = await self._create_mock_kb_manager()
-
-        result = await kb_mgr.get_kb_by_name("non-existent-kb")
-
-        assert result is None
+        assert (result.kb.kb_id if result else None) == expected_id
 
     @pytest.mark.asyncio
-    async def test_get_kb_by_name_prefers_name_over_uuid(self):
-        """Should prefer name match over UUID match"""
-        kb_mgr, kb1_id, kb1_name, kb2_id, kb2_name = (
-            await self._create_mock_kb_manager_with_collision()
-        )
+    async def test_get_kb_by_name_prefers_name_over_uuid(self, kb_manager_cls):
+        kb1_id = "test-uuid-123"
+        kb2_id = "test-uuid-456"
+        kb_mgr = kb_manager_cls.__new__(kb_manager_cls)
+        kb_mgr.kb_insts = {
+            kb1_id: _make_kb_helper(kb1_id, "KB One"),
+            kb2_id: _make_kb_helper(kb2_id, kb1_id),
+        }
 
-        # kb2_name equals kb1_id (collision scenario)
         result = await kb_mgr.get_kb_by_name(kb1_id)
 
-        # Should return kb2 (matched by name) not kb1 (matched by UUID)
         assert result is not None
         assert result.kb.kb_id == kb2_id
-        assert result.kb.kb_name == kb2_name
-
-    async def _create_mock_kb_manager(self):
-        """Create a mock KnowledgeBaseManager with one KB"""
-        from unittest.mock import MagicMock
-
-        from astrbot.core.knowledge_base.models import KnowledgeBase
-
-        kb_id = "bb47bf6f-3315-49bd-9c9a-7cc4aa9abbac"
-        kb_name = "测试"
-
-        mock_kb = KnowledgeBase(
-            kb_id=kb_id,
-            kb_name=kb_name,
-            description="Test KB",
-            emoji="📚",
-            doc_count=1,
-            chunk_count=2,
-        )
-        mock_helper = MagicMock()
-        mock_helper.kb = mock_kb
-
-        kb_mgr = MagicMock()
-        kb_mgr.kb_insts = {kb_id: mock_helper}
-
-        # Manually implement the method to avoid circular import
-        async def get_kb_by_name(kb_name: str):
-            # First try to match by name
-            for kb_helper in kb_mgr.kb_insts.values():
-                if kb_helper.kb.kb_name == kb_name:
-                    return kb_helper
-            # Fallback to UUID match
-            if kb_name in kb_mgr.kb_insts:
-                return kb_mgr.kb_insts[kb_name]
-            return None
-
-        kb_mgr.get_kb_by_name = get_kb_by_name
-
-        return kb_mgr, kb_id, kb_name
-
-    async def _create_mock_kb_manager_with_collision(self):
-        """Create a mock manager where kb2's name equals kb1's UUID"""
-        from unittest.mock import MagicMock
-
-        from astrbot.core.knowledge_base.models import KnowledgeBase
-
-        kb1_id = "test-uuid-123"
-        kb1_name = "KB One"
-        kb2_id = "test-uuid-456"
-        kb2_name = "test-uuid-123"  # Same as kb1_id
-
-        mock_kb1 = KnowledgeBase(
-            kb_id=kb1_id,
-            kb_name=kb1_name,
-            description="First KB",
-            emoji="📚",
-            doc_count=1,
-            chunk_count=1,
-        )
-        mock_helper1 = MagicMock()
-        mock_helper1.kb = mock_kb1
-
-        mock_kb2 = KnowledgeBase(
-            kb_id=kb2_id,
-            kb_name=kb2_name,
-            description="Second KB",
-            emoji="📖",
-            doc_count=1,
-            chunk_count=1,
-        )
-        mock_helper2 = MagicMock()
-        mock_helper2.kb = mock_kb2
-
-        kb_mgr = MagicMock()
-        kb_mgr.kb_insts = {kb1_id: mock_helper1, kb2_id: mock_helper2}
-
-        # Manually implement the method
-        async def get_kb_by_name(kb_name: str):
-            for kb_helper in kb_mgr.kb_insts.values():
-                if kb_helper.kb.kb_name == kb_name:
-                    return kb_helper
-            if kb_name in kb_mgr.kb_insts:
-                return kb_mgr.kb_insts[kb_name]
-            return None
-
-        kb_mgr.get_kb_by_name = get_kb_by_name
-
-        return kb_mgr, kb1_id, kb1_name, kb2_id, kb2_name
+        assert result.kb.kb_name == kb1_id
 
 
 class TestCheckAllKB:

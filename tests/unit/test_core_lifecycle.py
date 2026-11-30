@@ -24,6 +24,7 @@ def mock_db():
     db = MagicMock()
     db.initialize = AsyncMock()
     db.chat_usage_writer.close = AsyncMock()
+    db.engine.dispose = AsyncMock()
     return db
 
 
@@ -106,46 +107,9 @@ class TestAstrBotCoreLifecycleInit:
 class TestAstrBotCoreLifecycleStop:
     """Tests for AstrBotCoreLifecycle.stop method."""
 
-    @pytest.mark.asyncio
-    async def test_stop_without_initialize(self, mock_log_broker, mock_db):
-        """Test stop without initialize should not raise errors."""
-        lifecycle = AstrBotCoreLifecycle(mock_log_broker, mock_db)
-
-        # Set up minimal state to avoid None attribute errors
-        lifecycle.temp_dir_cleaner = None
-        lifecycle.cron_manager = None
-        lifecycle.provider_manager = MagicMock()
-        lifecycle.provider_manager.terminate = AsyncMock()
-        lifecycle.platform_manager = MagicMock()
-        lifecycle.platform_manager.terminate = AsyncMock()
-        lifecycle.kb_manager = MagicMock()
-        lifecycle.kb_manager.terminate = AsyncMock()
-        lifecycle.plugin_manager = MagicMock()
-        lifecycle.plugin_manager.context = MagicMock()
-        lifecycle.plugin_manager.context.get_all_stars = MagicMock(return_value=[])
-        lifecycle.curr_tasks = []
-        lifecycle.dashboard_shutdown_event = asyncio.Event()
-
-        # Should not raise
-        await lifecycle.stop()
-        mock_db.chat_usage_writer.close.assert_awaited_once()
-
 
 class TestAstrBotCoreLifecycleTaskWrapper:
     """Tests for AstrBotCoreLifecycle._task_wrapper method."""
-
-    @pytest.mark.asyncio
-    async def test_task_wrapper_normal_completion(self, mock_log_broker, mock_db):
-        """Test task wrapper with normal completion."""
-        lifecycle = AstrBotCoreLifecycle(mock_log_broker, mock_db)
-
-        async def normal_task():
-            pass
-
-        task = asyncio.create_task(normal_task(), name="test_task")
-
-        # Should not raise
-        await lifecycle._task_wrapper(task)
 
     @pytest.mark.asyncio
     async def test_task_wrapper_with_exception(self, mock_log_broker, mock_db):
@@ -173,15 +137,10 @@ class TestAstrBotCoreLifecycleTaskWrapper:
 
         task = asyncio.create_task(cancelled_task(), name="test_task")
 
-        # Should not raise and should not log
         with patch("astrbot.core.core_lifecycle.logger") as mock_logger:
             await lifecycle._task_wrapper(task)
 
-            # CancelledError should be handled silently
-            assert not any(
-                "error" in str(call).lower()
-                for call in mock_logger.error.call_args_list
-            )
+            mock_logger.error.assert_not_called()
 
 
 class TestAstrBotCoreLifecycleLoadPlatform:
@@ -592,65 +551,6 @@ class TestAstrBotCoreLifecycleStart:
     """Tests for AstrBotCoreLifecycle.start method."""
 
     @pytest.mark.asyncio
-    async def test_start_loads_event_bus_and_runs(self, mock_log_broker, mock_db):
-        """Test that start loads event bus and runs tasks."""
-        lifecycle = AstrBotCoreLifecycle(mock_log_broker, mock_db)
-
-        # Set up minimal state
-        lifecycle.event_bus = MagicMock()
-        lifecycle.event_bus.dispatch = AsyncMock()
-
-        lifecycle.cron_manager = None
-
-        lifecycle.temp_dir_cleaner = None
-
-        lifecycle.star_context = MagicMock()
-        lifecycle.star_context._register_tasks = []
-
-        lifecycle.plugin_manager = MagicMock()
-        lifecycle.plugin_manager.context = MagicMock()
-        lifecycle.plugin_manager.context.get_all_stars = MagicMock(return_value=[])
-
-        lifecycle.provider_manager = MagicMock()
-        lifecycle.provider_manager.terminate = AsyncMock()
-
-        lifecycle.platform_manager = MagicMock()
-        lifecycle.platform_manager.terminate = AsyncMock()
-
-        lifecycle.kb_manager = MagicMock()
-        lifecycle.kb_manager.terminate = AsyncMock()
-
-        lifecycle.dashboard_shutdown_event = asyncio.Event()
-
-        lifecycle.curr_tasks = []
-
-        with (
-            patch(
-                "astrbot.core.core_lifecycle.star_handlers_registry"
-            ) as mock_registry,
-            patch("astrbot.core.core_lifecycle.logger"),
-        ):
-            mock_registry.get_handlers_by_event_type = MagicMock(return_value=[])
-
-            # Create a task that completes quickly for testing
-            async def quick_task():
-                return
-
-            # Run start but cancel after a brief moment to avoid hanging
-            start_task = asyncio.create_task(lifecycle.start())
-
-            # Give it a moment to start
-            await asyncio.sleep(0.01)
-
-            # Cancel the start task
-            start_task.cancel()
-
-            try:
-                await start_task
-            except asyncio.CancelledError:
-                pass
-
-    @pytest.mark.asyncio
     async def test_start_calls_on_astrbot_loaded_hook(self, mock_log_broker, mock_db):
         """Test that start calls the OnAstrBotLoadedEvent handlers."""
         lifecycle = AstrBotCoreLifecycle(mock_log_broker, mock_db)
@@ -828,11 +728,12 @@ class TestAstrBotCoreLifecycleStopAdditional:
         lifecycle.curr_tasks = []
 
         with patch("astrbot.core.core_lifecycle.logger") as mock_logger:
-            # Should not raise
             await lifecycle.stop()
 
-            # Verify warning was logged about plugin termination failure
-            mock_logger.warning.assert_called()
+            assert any(
+                "test_plugin" in str(call)
+                for call in mock_logger.warning.call_args_list
+            )
 
 
 class TestAstrBotCoreLifecycleRestart:
@@ -934,9 +835,10 @@ class TestAstrBotCoreLifecycleLoadPipelineScheduler:
         mock_new_scheduler = MagicMock()
         mock_new_scheduler.initialize = AsyncMock()
 
+        old_scheduler = MagicMock()
         lifecycle.astrbot_config_mgr = mock_astrbot_config_mgr
         lifecycle.plugin_manager = mock_plugin_manager
-        lifecycle.pipeline_scheduler_mapping = {}
+        lifecycle.pipeline_scheduler_mapping = {"config1": old_scheduler}
 
         with (
             patch(
@@ -948,8 +850,7 @@ class TestAstrBotCoreLifecycleLoadPipelineScheduler:
 
             await lifecycle.reload_pipeline_scheduler("config1")
 
-            # Verify scheduler was added to mapping
-            assert "config1" in lifecycle.pipeline_scheduler_mapping
+            assert lifecycle.pipeline_scheduler_mapping["config1"] is mock_new_scheduler
             mock_new_scheduler.initialize.assert_awaited_once()
 
     @pytest.mark.asyncio

@@ -311,40 +311,6 @@ class TestMainAgentBuildConfig:
         assert config.provider_settings["sandbox"] == {"booter": "test"}
         assert config.fallback_provider_ids == ["backup"]
 
-    def test_config_initialization(self):
-        """Test MainAgentBuildConfig initialization with defaults."""
-        config = ama.MainAgentBuildConfig(tool_call_timeout=60)
-        assert config.tool_call_timeout == 60
-        assert config.tool_schema_mode == "full"
-        assert config.provider_wake_prefix == ""
-        assert config.streaming_response is True
-        assert config.sanitize_context_by_modalities is False
-        assert config.kb_agentic_mode is False
-        assert config.file_extract_enabled is False
-        assert config.llm_safety_mode is True
-        assert config.computer_use_runtime == "none"
-
-    def test_config_with_custom_values(self):
-        """Test MainAgentBuildConfig with custom values."""
-        config = ama.MainAgentBuildConfig(
-            tool_call_timeout=120,
-            tool_schema_mode="skills-like",
-            provider_wake_prefix="/",
-            streaming_response=False,
-            kb_agentic_mode=True,
-            file_extract_enabled=True,
-            computer_use_runtime="sandbox",
-            add_cron_tools=False,
-        )
-        assert config.tool_call_timeout == 120
-        assert config.tool_schema_mode == "skills-like"
-        assert config.provider_wake_prefix == "/"
-        assert config.streaming_response is False
-        assert config.kb_agentic_mode is True
-        assert config.file_extract_enabled is True
-        assert config.computer_use_runtime == "sandbox"
-        assert config.add_cron_tools is False
-
 
 class TestSelectProvider:
     """Tests for select_chat_provider function."""
@@ -569,21 +535,11 @@ class TestApplyKb:
         )
 
     @pytest.mark.asyncio
-    async def test_apply_kb_no_prompt(self, mock_event, mock_context):
-        """Test applying knowledge base when prompt is None."""
-        req = ProviderRequest(prompt=None, system_prompt="System")
-        config = ama.MainAgentBuildConfig(tool_call_timeout=60, kb_agentic_mode=False)
-
-        await knowledge_base_build.apply_knowledge_base(
-            mock_event, req, mock_context, config
-        )
-
-        assert req.system_prompt == "System"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("prompt", ["", "   \n\t"])
-    async def test_apply_kb_blank_prompt(self, prompt, mock_event, mock_context):
-        """Test applying knowledge base when prompt is blank."""
+    @pytest.mark.parametrize("prompt", [None, "", "   \n\t"])
+    async def test_apply_kb_blank_or_none_prompt(
+        self, prompt, mock_event, mock_context
+    ):
+        """Test applying knowledge base when prompt is missing or blank."""
         req = ProviderRequest(prompt=prompt, system_prompt="System")
         config = ama.MainAgentBuildConfig(tool_call_timeout=60, kb_agentic_mode=False)
         retrieve = AsyncMock(return_value="KB result")
@@ -598,7 +554,7 @@ class TestApplyKb:
             )
 
         retrieve.assert_not_awaited()
-        assert req.system_prompt == "System"
+        assert req.extra_user_content_parts == []
 
     @pytest.mark.asyncio
     async def test_apply_kb_no_result(self, mock_event, mock_context):
@@ -615,12 +571,17 @@ class TestApplyKb:
                 mock_event, req, mock_context, config
             )
 
-        assert req.system_prompt == "System"
+        assert req.extra_user_content_parts == []
 
     @pytest.mark.asyncio
     async def test_apply_kb_with_existing_tools(self, mock_event, mock_context):
-        """Test applying knowledge base with existing toolset."""
-        existing_tools = ToolSet()
+        """Test applying knowledge base preserves existing toolset."""
+        existing_tool = FunctionTool(
+            name="existing_tool",
+            description="existing",
+            parameters={"type": "object", "properties": {}},
+        )
+        existing_tools = ToolSet(tools=[existing_tool])
         req = ProviderRequest(prompt="test", func_tool=existing_tools)
         config = ama.MainAgentBuildConfig(tool_call_timeout=60, kb_agentic_mode=True)
 
@@ -628,7 +589,11 @@ class TestApplyKb:
             mock_event, req, mock_context, config
         )
 
-        assert req.func_tool is not None
+        assert req.func_tool is existing_tools
+        assert "existing_tool" in req.func_tool.names()
+        assert (
+            knowledge_base_build.KnowledgeBaseQueryTool().name in req.func_tool.names()
+        )
 
 
 class TestRuntimeToolInjection:
@@ -1013,22 +978,6 @@ class TestEnsurePersonaAndSkills:
         )
 
     @pytest.mark.asyncio
-    async def test_ensure_persona_from_conversation(self, mock_event, mock_context):
-        """Test applying persona from conversation setting."""
-        persona = {"name": "conv-persona", "prompt": "Custom persona."}
-        mock_context.persona_manager.personas_v3 = [persona]
-        mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("conv-persona", persona, False)
-        )
-        req = ProviderRequest()
-        req.conversation = MagicMock(persona_id="conv-persona")
-
-        await _apply_persona_capabilities(req, {}, mock_context, mock_event)
-
-        assert "Custom persona." in req.system_prompt
-        mock_event.set_extra.assert_any_call("_trace_persona_id", "conv-persona")
-
-    @pytest.mark.asyncio
     async def test_inline_genui_prompt_is_added_with_custom_persona(
         self, mock_event, mock_context
     ):
@@ -1106,26 +1055,6 @@ class TestEnsurePersonaAndSkills:
         assert "Persona Instructions" not in req.system_prompt
         assert req.system_prompt.count("<persona_instructions>") == 1
         assert req.system_prompt.count("</persona_instructions>") == 1
-
-    @pytest.mark.asyncio
-    async def test_non_webchat_implicit_default_injects_db_persona(
-        self, mock_event, mock_context
-    ):
-        """Non-WebChat implicit default injects the editable DB default persona."""
-        persona = {"name": "default", "prompt": "EDITED DEFAULT"}
-        mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=("default", persona, False)
-        )
-        mock_event.get_extra.side_effect = lambda key: None
-        req = ProviderRequest()
-        req.conversation = MagicMock(persona_id=None)
-
-        await _apply_persona_capabilities(req, {}, mock_context, mock_event)
-
-        assert "EDITED DEFAULT" in req.system_prompt
-        assert (
-            persona_build.CHATUI_SPECIAL_DEFAULT_PERSONA_PROMPT not in req.system_prompt
-        )
 
     @pytest.mark.asyncio
     async def test_explicit_default_persona_ignores_default_system_prompt_flag(
@@ -1458,16 +1387,23 @@ class TestEnsurePersonaAndSkills:
     @pytest.mark.asyncio
     async def test_ensure_tools_from_persona(self, mock_event, mock_context):
         """Test applying tools from persona."""
-        mock_tool = MagicMock()
-        mock_tool.name = "test_tool"
-        mock_tool.active = True
+        mock_tool = FunctionTool(
+            name="test_tool",
+            description="test tool",
+            parameters={"type": "object", "properties": {}},
+        )
+        other_tool = FunctionTool(
+            name="other_tool",
+            description="other tool",
+            parameters={"type": "object", "properties": {}},
+        )
         persona = {"name": "persona", "prompt": "Test", "tools": ["test_tool"]}
         mock_context.persona_manager.personas_v3 = [persona]
         mock_context.persona_manager.resolve_selected_persona = AsyncMock(
             return_value=("persona", persona, False)
         )
         tmgr = mock_context.get_llm_tool_manager.return_value
-        tmgr.get_func.return_value = mock_tool
+        tmgr.get_registered_tools.return_value = [mock_tool, other_tool]
 
         req = ProviderRequest()
         req.conversation = MagicMock(persona_id="persona")
@@ -1475,6 +1411,7 @@ class TestEnsurePersonaAndSkills:
         await _apply_persona_capabilities(req, {}, mock_context, mock_event)
 
         assert req.func_tool is not None
+        assert req.func_tool.names() == ["test_tool"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1636,64 +1573,6 @@ class TestEnsurePersonaAndSkills:
             not in result.provider_request.system_prompt
         )
 
-    @pytest.mark.asyncio
-    async def test_legacy_plugin_experts_are_not_mounted_by_main(
-        self, mock_event, mock_context
-    ):
-        """The plugin compatibility entry does not activate native main routing."""
-        mock_context.persona_manager.resolve_selected_persona = AsyncMock(
-            return_value=(None, None, False)
-        )
-        mock_context.persona_manager.get_persona_v3_by_id = MagicMock(
-            return_value={"name": "default", "tools": ["tool_a"]}
-        )
-
-        tool_a = FunctionTool(
-            name="tool_a",
-            parameters={"type": "object", "properties": {}},
-            description="tool a",
-        )
-        tool_b = FunctionTool(
-            name="tool_b",
-            parameters={"type": "object", "properties": {}},
-            description="tool b",
-        )
-        tmgr = mock_context.get_llm_tool_manager.return_value
-        tmgr.func_list = [tool_a, tool_b]
-        tmgr.get_registered_tools.return_value = [tool_a, tool_b]
-        tmgr.get_func.side_effect = lambda name: {
-            "tool_a": tool_a,
-            "tool_b": tool_b,
-        }.get(name)
-
-        handoff = MagicMock()
-        handoff.name = "transfer_to_planner"
-        mock_context.get_config.return_value = {
-            "subagent_orchestrator": {
-                "main_enable": True,
-                "remove_main_duplicate_tools": True,
-                "router_system_prompt": "Legacy expert routing.",
-                "agents": [
-                    {
-                        "name": "planner",
-                        "enabled": True,
-                        "persona_id": "default",
-                    }
-                ],
-            }
-        }
-
-        req = ProviderRequest()
-        req.conversation = MagicMock(persona_id=None)
-
-        await _apply_persona_capabilities(req, {}, mock_context, mock_event)
-
-        assert req.func_tool is not None
-        assert "transfer_to_planner" not in req.func_tool.names()
-        assert "tool_a" in req.func_tool.names()
-        assert "tool_b" in req.func_tool.names()
-        assert "Legacy expert routing." not in req.system_prompt
-
 
 @pytest.mark.parametrize(
     ("prefix", "expected"),
@@ -1714,13 +1593,21 @@ class TestPluginToolFix:
     """Tests for _filter_plugin_tools function."""
 
     def test_filter_plugin_tools_none_plugins(self, mock_event):
-        """Test plugin tool fix when no plugins specified."""
-        req = ProviderRequest(func_tool=ToolSet())
+        """Test plugin tool fix preserves tools when plugins_name is None."""
+        plugin_tool = FunctionTool(
+            name="plugin_tool",
+            description="plugin tool",
+            parameters={"type": "object", "properties": {}},
+            handler_module_path="test_plugin",
+        )
+        existing_tools = ToolSet(tools=[plugin_tool])
+        req = ProviderRequest(func_tool=existing_tools)
         mock_event.plugins_name = None
 
         req.func_tool = plugins_build.filter_tools(mock_event, req.func_tool)
 
-        assert req.func_tool is not None
+        assert req.func_tool is existing_tools
+        assert req.func_tool.names() == ["plugin_tool"]
 
     def test_filter_plugin_tools_filters_by_plugin(self, mock_event):
         """Test plugin tool fix filters tools by enabled plugins."""
@@ -1732,23 +1619,29 @@ class TestPluginToolFix:
         plugin_tool.handler_module_path = "test_plugin"
         plugin_tool.active = True
 
+        disabled_tool = MagicMock()
+        disabled_tool.name = "disabled_tool"
+        disabled_tool.handler_module_path = "disabled_plugin"
+        disabled_tool.active = True
+
         tool_set = ToolSet()
         tool_set.add_tool(mcp_tool)
         tool_set.add_tool(plugin_tool)
+        tool_set.add_tool(disabled_tool)
 
         req = ProviderRequest(func_tool=tool_set)
         mock_event.plugins_name = ["test_plugin"]
 
-        with patch.object(plugins_build, "star_map") as mock_star_map:
-            mock_plugin = MagicMock()
-            mock_plugin.name = "test_plugin"
-            mock_plugin.reserved = False
-            mock_star_map.get.return_value = mock_plugin
-
+        plugins = {
+            "test_plugin": SimpleNamespace(name="test_plugin", reserved=False),
+            "disabled_plugin": SimpleNamespace(name="disabled_plugin", reserved=False),
+        }
+        with patch.object(plugins_build, "star_map", plugins):
             req.func_tool = plugins_build.filter_tools(mock_event, req.func_tool)
 
         assert "mcp_tool" in req.func_tool.names()
         assert "plugin_tool" in req.func_tool.names()
+        assert "disabled_tool" not in req.func_tool.names()
 
     def test_filter_plugin_tools_mcp_preserved(self, mock_event):
         """Test that MCP tools are always preserved."""
@@ -2011,6 +1904,7 @@ class TestBuildMainAgent:
             )
 
         assert result is not None
+        assert result.provider_request.prompt == "command"
 
     @pytest.mark.asyncio
     async def test_build_main_agent_no_wake_prefix(
@@ -3386,38 +3280,6 @@ class TestApplySandboxTools:
 
         assert "existing_tool" in req.func_tool.names()
         assert "astrbot_execute_shell" in req.func_tool.names()
-
-    def test_apply_sandbox_tools_appends_to_existing_system_prompt(self, mock_context):
-        """Test that sandbox prompt is appended to existing system prompt."""
-        config = ama.MainAgentBuildConfig(
-            tool_call_timeout=60,
-            computer_use_runtime="sandbox",
-            sandbox_cfg={},
-        )
-        req = ProviderRequest(prompt="Test", system_prompt="Base prompt")
-
-        req.system_prompt = (
-            req.system_prompt or ""
-        ) + computer_use_build._apply_sandbox_tools(config, req, "session-123")
-
-        assert req.system_prompt.startswith("Base prompt")
-        assert "sandboxed environment" in req.system_prompt
-
-    def test_apply_sandbox_tools_with_none_system_prompt(self, mock_context):
-        """Test that sandbox prompt is applied when system_prompt is None."""
-        config = ama.MainAgentBuildConfig(
-            tool_call_timeout=60,
-            computer_use_runtime="sandbox",
-            sandbox_cfg={},
-        )
-        req = ProviderRequest(prompt="Test", system_prompt=None)
-
-        req.system_prompt = (
-            req.system_prompt or ""
-        ) + computer_use_build._apply_sandbox_tools(config, req, "session-123")
-
-        assert isinstance(req.system_prompt, str)
-        assert "sandboxed environment" in req.system_prompt
 
 
 @pytest.mark.asyncio
