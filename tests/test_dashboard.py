@@ -1022,20 +1022,21 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
         )
         data = await response.get_json()
         assert data["status"] == "ok"
-        set_cookie_headers = response.headers.getlist("Set-Cookie")
-        trusted_cookie_header = next(
-            (
-                value
-                for value in set_cookie_headers
-                if TOTP_TRUSTED_DEVICE_COOKIE_NAME in value
-            ),
-            "",
+        trusted_cookies = [
+            value
+            for value in response.headers.getlist("Set-Cookie")
+            if TOTP_TRUSTED_DEVICE_COOKIE_NAME in value
+        ]
+        paths = {value.split("Path=")[1].split(";")[0] for value in trusted_cookies}
+        assert len(trusted_cookies) == 3
+        assert paths == {"/api/auth/login", "/api/v1/auth/login", "/api/auth"}
+        live_cookies = [value for value in trusted_cookies if "Max-Age=0" not in value]
+        assert all("HttpOnly" in value for value in live_cookies)
+        _assert_cookie_samesite_strict(live_cookies[0])
+        assert any(
+            "Path=/api/auth;" in value and "Max-Age=0" in value
+            for value in trusted_cookies
         )
-        assert trusted_cookie_header
-        assert "HttpOnly" in trusted_cookie_header
-        _assert_cookie_samesite_strict(trusted_cookie_header)
-        # Trailing semicolon keeps this from matching the narrower /api/auth path.
-        assert "; Path=/api;" in trusted_cookie_header
     finally:
         await _restore_dashboard_password_state(
             core_lifecycle_td,

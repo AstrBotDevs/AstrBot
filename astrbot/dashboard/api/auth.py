@@ -262,15 +262,25 @@ def _set_trusted_device_cookie(
     response: JSONResponse,
     token: str,
 ) -> None:
-    response.set_cookie(
+    secure = _use_secure_dashboard_jwt_cookie(request)
+    for path in ("/api/auth/login", "/api/v1/auth/login"):
+        response.set_cookie(
+            TOTP_TRUSTED_DEVICE_COOKIE_NAME,
+            token,
+            max_age=TOTP_TRUSTED_DEVICE_MAX_AGE,
+            httponly=True,
+            samesite="strict",
+            secure=secure,
+            path=path,
+        )
+    # Expire the old prefix-scoped cookie so it cannot shadow the login-scoped
+    # one on the legacy route.
+    response.delete_cookie(
         TOTP_TRUSTED_DEVICE_COOKIE_NAME,
-        token,
-        max_age=TOTP_TRUSTED_DEVICE_MAX_AGE,
         httponly=True,
         samesite="strict",
-        secure=_use_secure_dashboard_jwt_cookie(request),
-        # Scoped to /api so both /api/auth/login and /api/v1/auth/login receive it.
-        path="/api",
+        secure=secure,
+        path="/api/auth",
     )
 
 
