@@ -307,6 +307,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        persona_id: str | None = None,
     ) -> LLMResponse:
         """Send a non-streaming Responses API request.
 
@@ -351,6 +352,12 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        self._apply_prompt_cache_key(
+            payloads,
+            extra_body,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+        )
 
         async with chat_request(
             self,
@@ -385,6 +392,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        persona_id: str | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """Send a streaming Responses API request.
 
@@ -429,6 +437,12 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        self._apply_prompt_cache_key(
+            payloads,
+            extra_body,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+        )
 
         async with chat_request(
             self,

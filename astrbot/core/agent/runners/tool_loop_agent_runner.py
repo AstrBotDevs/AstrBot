@@ -371,8 +371,23 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self._light_tool_set: ToolSet | None = None
         self._tool_schema_param_set: ToolSet | None = None
 
-        # append existing messages in the run context
-        messages = load_messages(request.contexts or [])
+        # Strip stale per-turn temporary content parts from restored historical
+        # contexts while preserving whole-message temporary entries (such as
+        # persona begin_dialogs) and the current turn's extra content parts.
+        messages: list[Message] = []
+        for historical in load_messages(request.contexts or []):
+            if isinstance(historical.content, list) and any(
+                getattr(part, "_no_save", False) for part in historical.content
+            ):
+                kept_parts = [
+                    part
+                    for part in historical.content
+                    if not getattr(part, "_no_save", False)
+                ]
+                if not kept_parts:
+                    continue
+                historical = historical.model_copy(update={"content": kept_parts})
+            messages.append(historical)
         if (
             request.prompt is not None
             or request.image_urls
@@ -780,6 +795,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             "abort_signal": self._abort_signal,
             "request_max_retries": self.request_max_retries,
         }
+        if getattr(self.provider, "_accepts_prompt_cache_persona_id", False):
+            persona_id = None
+            ctx_obj = getattr(self.run_context, "context", None)
+            event_obj = getattr(ctx_obj, "event", None)
+            if event_obj is not None and hasattr(event_obj, "get_extra"):
+                persona_id = event_obj.get_extra("_trace_persona_id")
+            if not persona_id and self.req.conversation is not None:
+                persona_id = getattr(self.req.conversation, "persona_id", None)
+            if isinstance(persona_id, str) and persona_id:
+                payload["persona_id"] = persona_id
         if include_model:
             # For primary provider we keep explicit model selection if provided.
             payload["model"] = self.req.model

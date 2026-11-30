@@ -187,7 +187,9 @@ class GroupChatContext:
 
         if records_to_inject:
             req.extra_user_content_parts.append(
-                TextPart(text=_format_group_history_block(records_to_inject))
+                TextPart(
+                    text=_format_group_history_block(records_to_inject)
+                ).mark_as_temp()
             )
 
     async def _format_message(self, event: AstrMessageEvent, cfg: dict) -> str:
