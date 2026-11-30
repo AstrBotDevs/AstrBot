@@ -155,11 +155,19 @@ class AiocqhttpAdapter(Platform):
                     or event.get("user_id")
                     or ""
                 )
+                echo_id = str(
+                    file_data.get("file_id")
+                    or file_data.get("id")
+                    or event.get("message_id")
+                    or ""
+                )
                 if AiocqhttpMessageEvent.consume_sent_private_file(
+                    self.bot,
                     str(event.get("self_id") or ""),
                     sender_uid,
                     file_name,
                     file_size,
+                    echo_id=echo_id,
                 ):
                     logger.info(
                         "[aiocqhttp] 忽略私聊文件回显事件: user_id=%s, file=%s",

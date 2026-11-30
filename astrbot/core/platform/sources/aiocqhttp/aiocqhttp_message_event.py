@@ -1,9 +1,11 @@
 import asyncio
-import os
+import pathlib
 import re
 import time
+import urllib.parse
 from collections import deque
 from collections.abc import AsyncGenerator
+from weakref import WeakKeyDictionary
 
 from aiocqhttp import CQHttp, Event
 
@@ -27,53 +29,83 @@ from astrbot.api.platform import Group, MessageMember
 
 class AiocqhttpMessageEvent(AstrMessageEvent):
     _SENT_PRIVATE_FILE_TTL = 1800.0
-    _sent_private_files: deque[tuple[float, str, str, str, int | None]] = deque(
-        maxlen=256
+    _CONSUMED_ECHO_TTL = 300.0
+    _sent_private_files_by_bot: WeakKeyDictionary[
+        CQHttp, list[tuple[float, str, str, str, int | None]]
+    ] = WeakKeyDictionary()
+    _consumed_echo_ids_by_bot: WeakKeyDictionary[CQHttp, deque[tuple[float, str]]] = (
+        WeakKeyDictionary()
     )
 
     @classmethod
     def _record_sent_private_file(
         cls,
+        bot: CQHttp,
         self_id: str,
         user_id: str,
-        file_name: str,
-        file_size: int | None,
-    ) -> None:
+        seg: File,
+        fallback_name: str = "",
+    ) -> tuple[float, str, str, str, int | None] | None:
+        file_path = seg.file or ""
+        file_name = seg.name or fallback_name
+        if not file_name and file_path:
+            file_name = pathlib.Path(file_path).name
+        if not file_name and seg.url:
+            file_name = pathlib.Path(urllib.parse.urlparse(seg.url).path).name
         if not user_id or not file_name:
-            return
+            return None
+        file_size: int | None = None
+        if file_path:
+            try:
+                path_obj = pathlib.Path(file_path)
+                if path_obj.is_file():
+                    file_size = path_obj.stat().st_size
+            except OSError:
+                file_size = None
         now = time.monotonic()
-        while (
-            cls._sent_private_files
-            and now - cls._sent_private_files[0][0] > cls._SENT_PRIVATE_FILE_TTL
-        ):
-            cls._sent_private_files.popleft()
-        cls._sent_private_files.append((now, self_id, user_id, file_name, file_size))
+        records = cls._sent_private_files_by_bot.setdefault(bot, [])
+        records[:] = [r for r in records if now - r[0] <= cls._SENT_PRIVATE_FILE_TTL]
+        entry = (now, self_id, user_id, file_name, file_size)
+        records.append(entry)
+        return entry
 
     @classmethod
     def consume_sent_private_file(
         cls,
+        bot: CQHttp,
         self_id: str,
         user_id: str,
         file_name: str,
         file_size: int | None,
+        echo_id: str = "",
     ) -> bool:
+        now = time.monotonic()
+        consumed = cls._consumed_echo_ids_by_bot.get(bot)
+        if consumed:
+            while consumed and now - consumed[0][0] > cls._CONSUMED_ECHO_TTL:
+                consumed.popleft()
+            if echo_id and any(cid == echo_id for _, cid in consumed):
+                return True
         if not user_id or not file_name:
             return False
-        now = time.monotonic()
-        while (
-            cls._sent_private_files
-            and now - cls._sent_private_files[0][0] > cls._SENT_PRIVATE_FILE_TTL
+        records = cls._sent_private_files_by_bot.get(bot)
+        if not records:
+            return False
+        records[:] = [r for r in records if now - r[0] <= cls._SENT_PRIVATE_FILE_TTL]
+        for idx, (_, rec_self_id, rec_user_id, rec_name, rec_size) in enumerate(
+            records
         ):
-            cls._sent_private_files.popleft()
-        for entry in list(cls._sent_private_files):
-            _, rec_self_id, rec_user_id, rec_name, rec_size = entry
             if (
-                (not rec_self_id or not self_id or rec_self_id == self_id)
+                (not rec_self_id or rec_self_id == self_id)
                 and rec_user_id == user_id
                 and rec_name == file_name
                 and (rec_size is None or file_size is None or rec_size == file_size)
             ):
-                cls._sent_private_files.remove(entry)
+                records.pop(idx)
+                if echo_id:
+                    cls._consumed_echo_ids_by_bot.setdefault(
+                        bot, deque(maxlen=256)
+                    ).append((now, echo_id))
                 return True
         return False
 
@@ -250,10 +282,23 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
                     payload["user_id"] = session_id
                     if isinstance(event, Event) and event.get("self_id"):
                         payload["self_id"] = event["self_id"]
+                    target_uid = str(
+                        session_id
+                        or (event.get("user_id") if isinstance(event, Event) else "")
+                        or ""
+                    )
+                    bot_self_id = str(
+                        event.get("self_id") if isinstance(event, Event) else ""
+                    )
+                    for node in seg.nodes:
+                        for comp in node.content:
+                            if isinstance(comp, File):
+                                cls._record_sent_private_file(
+                                    bot, bot_self_id, target_uid, comp
+                                )
                     await bot.call_action("send_private_forward_msg", **payload)
             elif isinstance(seg, File):
                 d = await cls._from_segment_to_dict(seg)
-                await cls._dispatch_send(bot, event, is_group, session_id, [d])
                 if not is_group:
                     target_uid = str(
                         session_id
@@ -263,18 +308,14 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
                     bot_self_id = str(
                         event.get("self_id") if isinstance(event, Event) else ""
                     )
-                    file_path = seg.file or ""
-                    file_name = seg.name or (
-                        os.path.basename(file_path) if file_path else ""
-                    )
-                    file_size = (
-                        os.path.getsize(file_path)
-                        if file_path and os.path.isfile(file_path)
-                        else None
-                    )
                     cls._record_sent_private_file(
-                        bot_self_id, target_uid, file_name, file_size
+                        bot,
+                        bot_self_id,
+                        target_uid,
+                        seg,
+                        fallback_name=str(d.get("data", {}).get("name") or ""),
                     )
+                await cls._dispatch_send(bot, event, is_group, session_id, [d])
             else:
                 messages = await cls._parse_onebot_json(MessageChain([seg]))
                 if not messages:
