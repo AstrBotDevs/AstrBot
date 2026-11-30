@@ -52,7 +52,7 @@ Search by plugin name or a keyword describing the feature you want. The **Catego
 
 If the description is incomplete, open the repository and read its README and usage documentation. Stars, downloads, and update dates can help you browse, but they do not replace compatibility checks or usage instructions.
 
-The **Info** section of the detail page shows the plugin's authors and any public email addresses or homepages they provide. It also lists the plugin homepage and links for reporting issues, reading documentation, or joining the community when available.
+The **Info** section of the detail page shows the plugin's authors and any public email addresses or homepages they provide. It also lists the plugin homepage and links for reporting issues, reading documentation, joining the community, or funding development when available.
 
 ### 3. Install and check that it loads
 

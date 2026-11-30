@@ -61,7 +61,7 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
-from .star import PluginAuthor, star_map, star_registry
+from .star import PluginAuthor, PluginFunding, star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
@@ -569,15 +569,47 @@ class PluginManager:
                     authors.append(author)
 
             raw_links = metadata.get("links")
-            links = (
+            links: dict[str, str | PluginFunding] = (
                 {
                     key: url.strip()
                     for key, url in raw_links.items()
-                    if isinstance(key, str) and isinstance(url, str) and url.strip()
+                    if isinstance(key, str)
+                    and key != "funding"
+                    and isinstance(url, str)
+                    and url.strip()
                 }
                 if isinstance(raw_links, dict)
                 else {}
             )
+            raw_funding = (
+                raw_links.get("funding") if isinstance(raw_links, dict) else None
+            )
+            if isinstance(raw_funding, dict):
+                platforms = (
+                    "github",
+                    "afdian",
+                    "open_collective",
+                    "buy_me_a_coffee",
+                    "patreon",
+                    "ko_fi",
+                )
+                funding: PluginFunding = {
+                    key: url.strip()
+                    for key, url in raw_funding.items()
+                    if key in platforms and isinstance(url, str) and url.strip()
+                }
+                raw_custom = raw_funding.get("custom")
+                if isinstance(raw_custom, list):
+                    custom = [
+                        url.strip()
+                        for url in raw_custom
+                        if isinstance(url, str) and url.strip()
+                    ]
+                    if custom:
+                        funding["custom"] = custom
+                if funding:
+                    links["funding"] = funding
+
             metadata = StarMetadata(
                 name=metadata["name"],
                 author=metadata["author"],

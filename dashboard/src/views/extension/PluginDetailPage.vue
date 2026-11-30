@@ -183,6 +183,34 @@ const authorsDisplay = computed(() => {
   });
 });
 
+const fundingDisplay = computed(() => {
+  const funding = pluginData.value?.links?.funding;
+  if (!funding || typeof funding !== "object" || Array.isArray(funding)) {
+    return [];
+  }
+
+  const platformLabels = {
+    github: "GitHub Sponsors",
+    afdian: tm("detail.info.fundingAfdian"),
+    open_collective: "Open Collective",
+    buy_me_a_coffee: "Buy Me a Coffee",
+    patreon: "Patreon",
+    ko_fi: "Ko-fi",
+  };
+  const links = Object.entries(platformLabels).flatMap(([platform, label]) => {
+    const href = getHttpsHref(funding[platform]);
+    return href ? [{ label, href }] : [];
+  });
+
+  if (Array.isArray(funding.custom)) {
+    for (const value of funding.custom) {
+      const href = getHttpsHref(value);
+      if (href) links.push({ label: new URL(href).hostname, href });
+    }
+  }
+  return links;
+});
+
 const categoryDisplay = computed(() =>
   categoryName(
     isMarketDetail.value
@@ -358,6 +386,12 @@ const infoRows = computed(() => {
     const href = getHttpsHref(value);
     if (href) rows.push({ label, value: value.trim(), href });
   }
+  rows.push({
+    label: tm("detail.info.funding"),
+    value: fundingDisplay.value,
+    kind: "funding",
+    optional: true,
+  });
 
   return rows.filter(
     (row) =>
@@ -1154,6 +1188,27 @@ onBeforeUnmount(() => {
                 </div>
                 <div v-else-if="row.kind === 'platforms'" class="detail-tags">
                   <PluginPlatformChip :platforms="row.value" />
+                </div>
+                <div
+                  v-else-if="row.kind === 'funding'"
+                  class="d-flex flex-wrap ga-3"
+                >
+                  <a
+                    v-for="(link, index) in row.value"
+                    :key="index"
+                    :href="link.href"
+                    :title="link.href"
+                    class="detail-link"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    <span>{{ link.label }}</span>
+                    <v-icon
+                      icon="mdi-open-in-new"
+                      size="16"
+                      aria-hidden="true"
+                    />
+                  </a>
                 </div>
                 <button
                   v-else-if="row.href"

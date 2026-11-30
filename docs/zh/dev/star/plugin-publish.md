@@ -30,6 +30,11 @@ repo: https://github.com/your-name/repo      # 插件仓库地址
 #   issues: https://github.com/your-name/repo/issues
 #   documentation: https://example.org/docs
 #   community: https://example.org/community
+#   funding:
+#     github: https://github.com/sponsors/your-name
+#     afdian: https://afdian.com/a/your-name
+#     custom:
+#       - https://example.org/support
 # category: utility                          # （可选）插件市场分类 ID
 # astrbot_version: ">=4.17.0"                # （可选）支持的 AstrBot 版本范围
 # support_platforms:                         # （可选）支持的平台适配器列表
@@ -47,6 +52,8 @@ repo: https://github.com/your-name/repo      # 插件仓库地址
 可选的 `authors` 列表按填写顺序在详情页展示作者及其联系方式。每项需要填写 `name`，可在 `contact` 下填写公开邮箱 `email` 和作者主页 `homepage`，两项均可省略。主页使用 HTTPS 地址。列表省略或为空时，详情页显示 `author`。请保持 `author` 稳定，它和 `name` 共同组成插件 ID。
 
 `links` 可选填 `homepage`（插件主页）、`issues`（问题反馈）、`documentation`（使用文档）和 `community`（社区）的 HTTPS 地址。仓库链接继续使用 `repo`。
+
+`links.funding` 支持 `github`、`afdian`、`open_collective`、`buy_me_a_coffee`、`patreon` 和 `ko_fi`，每个平台可填写一个 HTTPS 地址。其他赞助入口可以填写在 `custom` 的 HTTPS 地址列表中。详情页会显示平台名，自定义链接显示其域名。
 
 ::: warning 大小限制
 发布到插件市场的插件压缩包（zip）大小**不得超过 16MB**。

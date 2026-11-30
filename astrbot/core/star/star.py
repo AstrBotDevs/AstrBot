@@ -21,6 +21,9 @@ class PluginAuthor(TypedDict):
     contact: NotRequired[dict[str, str]]
 
 
+type PluginFunding = dict[str, str | list[str]]
+
+
 @dataclass
 class StarMetadata:
     """插件的元数据。
@@ -83,7 +86,7 @@ class StarMetadata:
     """插件注册的 Views 元数据。"""
 
     authors: list[PluginAuthor] = field(default_factory=list)
-    links: dict[str, str] = field(default_factory=dict)
+    links: dict[str, str | PluginFunding] = field(default_factory=dict)
 
     @property
     def plugin_id(self) -> str:
