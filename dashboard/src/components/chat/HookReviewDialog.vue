@@ -7,7 +7,7 @@
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
         tm("hookReview.title")
       }}</v-card-title>
-      <v-card-subtitle class="pt-2 px-6">{{
+      <v-card-subtitle class="pt-2 px-6 text-wrap">{{
         tm("hookReview.scope")
       }}</v-card-subtitle>
       <div class="px-6 pt-4 pb-2">

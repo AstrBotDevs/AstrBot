@@ -279,10 +279,16 @@ class AstrBotCoreLifecycle:
         self.star_context.agent.register_runtime("astrbot", runtime)
         await runtime.initialize()
 
-        # 初始化插件管理器
-        star_handlers_registry.disabled_hooks = frozenset(
-            await sp.global_get("disabled_event_hooks", [])
-        )
+        disabled_hooks = await sp.global_get("disabled_event_hooks", [])
+        if not isinstance(disabled_hooks, list) or not all(
+            isinstance(name, str) for name in disabled_hooks
+        ):
+            logger.warning(
+                "Ignoring malformed disabled_event_hooks: expected a list of handler names."
+            )
+            disabled_hooks = []
+        star_handlers_registry.disabled_hooks = frozenset(disabled_hooks)
+
         # Plugin imports and dashboard installs must use the same installation lock.
         self.pip_installer = PipInstaller(
             self.astrbot_config.get("pip_install_arg", ""),
