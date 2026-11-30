@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.log import log_context
+from astrbot.core.star.hook_timing import hook_timing
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.utils.webhook_utils import ensure_platform_webhook_config
 
@@ -252,7 +253,8 @@ class PlatformManager:
                 logger.info(
                     f"hook(on_platform_loaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
                 )
-                await handler.handler()
+                with hook_timing(handler).measure():
+                    await handler.handler()
             except Exception:
                 logger.error(traceback.format_exc())
 

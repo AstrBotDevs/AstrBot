@@ -320,5 +320,40 @@
     },
     "configureModels": "配置模型",
     "details": "查看详情"
+  },
+  "hookReview": {
+    "title": "Hook管理",
+    "scope": "开关对当前实例的所有会话生效",
+    "search": "查找点位、插件或处理器",
+    "loading": "加载中",
+    "entries": "{count} 项",
+    "builtin": "内置插件",
+    "external": "外部插件",
+    "unavailable": "插件或处理器未启用",
+    "mean": "平均耗时",
+    "toggle": "{handler} 挂载开关",
+    "empty": "暂无事件挂载。",
+    "filtered": "没有匹配的挂载。",
+    "refresh": "刷新",
+    "close": "返回聊天",
+    "inventoryError": "无法读取挂载清单，请刷新重试。",
+    "saveError": "未能确认开关已保存，请检查当前状态后重试。",
+    "events": {
+      "AdapterMessageEvent": "平台消息下发时",
+      "OnLLMRequestEvent": "LLM 请求时",
+      "OnLLMResponseEvent": "LLM 响应后",
+      "OnAgentBeginEvent": "Agent 开始运行时",
+      "OnAgentDoneEvent": "Agent 运行完成后",
+      "OnDecoratingResultEvent": "回复消息前",
+      "OnAfterMessageSentEvent": "发送消息后",
+      "OnPluginErrorEvent": "插件报错时",
+      "OnWaitingLLMRequestEvent": "等待 LLM 请求时",
+      "OnAstrBotLoadedEvent": "AstrBot 加载完成后",
+      "OnPlatformLoadedEvent": "平台加载完成后",
+      "OnUsingLLMToolEvent": "调用工具前",
+      "OnLLMToolRespondEvent": "工具返回后",
+      "OnPluginLoadedEvent": "插件加载后",
+      "OnPluginUnloadedEvent": "插件卸载后"
+    }
   }
 }

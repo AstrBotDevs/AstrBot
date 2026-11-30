@@ -320,5 +320,40 @@
     },
     "configureModels": "Configure models",
     "details": "View details"
+  },
+  "hookReview": {
+    "title": "Manage hooks",
+    "scope": "Switches apply to every session on this instance",
+    "search": "Find an event, plugin, or handler",
+    "loading": "Loading",
+    "entries": "{count} registered",
+    "builtin": "Built-in plugin",
+    "external": "Community plugin",
+    "unavailable": "Plugin or handler disabled",
+    "mean": "Average duration",
+    "toggle": "Enable {handler}",
+    "empty": "No hooks registered.",
+    "filtered": "No matching hooks.",
+    "refresh": "Refresh",
+    "close": "Back to chat",
+    "inventoryError": "Could not load registered hooks. Refresh to retry.",
+    "saveError": "Could not confirm the change. Check the switch and try again.",
+    "events": {
+      "AdapterMessageEvent": "Incoming platform message",
+      "OnLLMRequestEvent": "LLM request",
+      "OnLLMResponseEvent": "LLM response",
+      "OnAgentBeginEvent": "Agent started",
+      "OnAgentDoneEvent": "Agent finished",
+      "OnDecoratingResultEvent": "Before sending a reply",
+      "OnAfterMessageSentEvent": "Message sent",
+      "OnPluginErrorEvent": "Plugin error",
+      "OnWaitingLLMRequestEvent": "Waiting for LLM request",
+      "OnAstrBotLoadedEvent": "AstrBot loaded",
+      "OnPlatformLoadedEvent": "Platform loaded",
+      "OnUsingLLMToolEvent": "Before tool call",
+      "OnLLMToolRespondEvent": "Tool response",
+      "OnPluginLoadedEvent": "Plugin loaded",
+      "OnPluginUnloadedEvent": "Plugin unloaded"
+    }
   }
 }

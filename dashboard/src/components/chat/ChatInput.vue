@@ -286,6 +286,20 @@
               )
             }}</v-tooltip>
           </v-btn>
+          <HookReviewDialog v-if="!recordingMode" v-slot="{ activatorProps }">
+            <v-btn
+              v-bind="activatorProps"
+              icon
+              variant="text"
+              class="input-icon-btn"
+              :aria-label="tm('hookReview.title')"
+            >
+              <FishingHook :size="18" :stroke-width="1.75" aria-hidden="true" />
+              <v-tooltip activator="parent" location="top">{{
+                tm("hookReview.title")
+              }}</v-tooltip>
+            </v-btn>
+          </HookReviewDialog>
         </div>
         <AudioWaveform
           v-if="recordingMode"
@@ -443,13 +457,23 @@ import {
   onBeforeUnmount,
 } from "vue";
 import { useDisplay } from "vuetify";
-import { ArrowUp, AudioLines, Check, Mic, Plus, Square, X } from "@lucide/vue";
+import {
+  ArrowUp,
+  AudioLines,
+  Check,
+  FishingHook,
+  Mic,
+  Plus,
+  Square,
+  X,
+} from "@lucide/vue";
 import AudioWaveform from "./AudioWaveform.vue";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { useCustomizerStore } from "@/stores/customizer";
 import { isComposingEnter } from "@/utils/imeInput.mjs";
 import { commandApi } from "@/api/v1";
 import type { CommandItem } from "@/components/extension/componentPanel/types";
+import HookReviewDialog from "./HookReviewDialog.vue";
 import ConfigSelector from "./ConfigSelector.vue";
 import ProviderModelMenu from "./ProviderModelMenu.vue";
 import StyledMenu from "@/components/shared/StyledMenu.vue";

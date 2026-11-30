@@ -40,6 +40,7 @@ from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryMana
 from astrbot.core.process_restart import restart_process
 from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.star.context import Context
+from astrbot.core.star.hook_timing import hook_timing
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.star.star_manager import PluginManager
 from astrbot.core.umop_config_router import UmopConfigRouter
@@ -257,6 +258,9 @@ class AstrBotCoreLifecycle:
         self.star_context.html_renderer = html_renderer
 
         # 初始化插件管理器
+        star_handlers_registry.disabled_hooks = frozenset(
+            await sp.global_get("disabled_event_hooks", [])
+        )
         self.plugin_manager = PluginManager(self.star_context, self.astrbot_config)
 
         # 扫描、注册插件、实例化插件类
@@ -381,7 +385,8 @@ class AstrBotCoreLifecycle:
                 logger.info(
                     f"hook(on_astrbot_loaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
                 )
-                await handler.handler()
+                with hook_timing(handler).measure():
+                    await handler.handler()
             except asyncio.CancelledError:
                 raise
             except BaseException:

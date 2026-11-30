@@ -1267,7 +1267,28 @@ export const logApi = {
   },
 };
 
+export interface EventHook {
+  full_name: string;
+  handler: string;
+  event: string;
+  plugin: string;
+  owner: string;
+  reserved: boolean;
+  available: boolean;
+  enabled: boolean;
+  description: string;
+  average_ms: number | null;
+}
+
 export const pluginApi = {
+  eventHooks() {
+    return typed<EventHook[]>(openApiV1.listEventHooks());
+  },
+  setEventHookEnabled(handler: string, enabled: boolean) {
+    return typed<{ enabled: boolean }>(openApiV1.setEventHookEnabled({
+      path: { handler_id: handler }, body: { enabled },
+    }));
+  },
   list(params?: { include_reserved?: boolean; enabled?: boolean }) {
     return typed<any[]>(openApiV1.listPlugins({ query: params }));
   },

@@ -297,3 +297,11 @@ The workbench remembers open tabs, the active tab, visibility, and width. Closed
 ![Compact workbench entries (sample files, Chinese interface)](images/chat-workbench-entry.jpg)
 
 ChatUI uses one `astrbot.chat.preferences` localStorage record, containing global and per-session preferences for each account. Model selections, configuration, speech recognition, expanded projects, drafts, and workbench layouts share this record. Existing scattered keys migrate automatically and are removed only after a successful write. Preferences apply to the current browser.
+
+### Manage hooks in chat
+
+Select the hook icon beside the microphone to open **Manage hooks** and see which built-in and community plugin handlers are registered for each event. The search field stays in view as you scroll. Search by event, plugin, or handler. Combine keywords with spaces, such as a plugin name and part of an event name. Chinese names also support pinyin and initials. Each event lists the plugin name and handler side by side in dispatch order. Each switch controls future dispatch of that handler across this instance and survives a restart. Plugin activation and other handlers keep their own settings.
+
+The backend keeps a running average for each registered handler, including lifecycle callbacks, even when message tracing is off. Each invocation contributes once when it ends. Incoming message handlers pause their timers while downstream stages run. A handler with no samples shows `-- ms`. Reloading the same hook preserves its average. Restarting the backend clears timing statistics and preserves the saved switches.
+
+Select **Refresh** to update the averages. Returning to the **Manage hooks** dialog also reloads the switches so you can see changes made in another tab.

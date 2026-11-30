@@ -3857,6 +3857,58 @@
         "description": "**Required scope:** `plugin`"
       }
     },
+    "/api/v1/plugins/event-hooks": {
+      "get": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "List registered event hooks and dispatch switches",
+        "description": "Dashboard sessions receive average_ms after the first call. For API keys or unsampled hooks the value is null.\n\n**Required scope:** `plugin`",
+        "operationId": "listEventHooks",
+        "x-astrbot-scope": "plugin",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/event-hooks/{handler_id}/enabled": {
+      "patch": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Set the instance-wide dispatch switch for one event handler",
+        "operationId": "setEventHookEnabled",
+        "x-astrbot-scope": "plugin",
+        "parameters": [
+          {
+            "name": "handler_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnabledPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          }
+        },
+        "description": "**Required scope:** `plugin`"
+      }
+    },
     "/api/v1/plugins/failed": {
       "get": {
         "tags": [
