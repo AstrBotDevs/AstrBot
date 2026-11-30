@@ -43,6 +43,7 @@ from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryMana
 from astrbot.core.process_restart import restart_process
 from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.star.context import Context
+from astrbot.core.star.hook_timing import hook_timing
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.star.star_manager import PluginManager
 from astrbot.core.storage import sp
@@ -278,6 +279,10 @@ class AstrBotCoreLifecycle:
         self.star_context.agent.register_runtime("astrbot", runtime)
         await runtime.initialize()
 
+        # 初始化插件管理器
+        star_handlers_registry.disabled_hooks = frozenset(
+            await sp.global_get("disabled_event_hooks", [])
+        )
         # Plugin imports and dashboard installs must use the same installation lock.
         self.pip_installer = PipInstaller(
             self.astrbot_config.get("pip_install_arg", ""),
@@ -413,6 +418,7 @@ class AstrBotCoreLifecycle:
                 with (
                     plugin_scope(plugin.plugin_id),
                     self.star_context.service._lifecycle(),
+                    hook_timing(handler).measure(),
                 ):
                     await handler.handler()
             except asyncio.CancelledError:

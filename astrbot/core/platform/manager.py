@@ -8,6 +8,7 @@ from functools import partial
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.log import log_context
+from astrbot.core.star.hook_timing import hook_timing
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.webhook_utils import (
@@ -285,7 +286,7 @@ class PlatformManager:
                 logger.info(
                     f"hook(on_platform_loaded) -> {plugin.name} - {handler.handler_name}",
                 )
-                with plugin_scope(plugin.plugin_id):
+                with plugin_scope(plugin.plugin_id), hook_timing(handler).measure():
                     await handler.handler()
             except Exception:
                 logger.error(traceback.format_exc())
