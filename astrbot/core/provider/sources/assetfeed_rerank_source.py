@@ -12,6 +12,7 @@ _STATUS_LABELS = {
     402: "Not enough AssetFeed credits",
     429: "AssetFeed rate limit exceeded",
 }
+_MAX_DOCUMENTS = 100
 
 
 @register_provider_adapter(
@@ -41,6 +42,7 @@ class AssetFeedRerankProvider(RerankProvider):
             .removesuffix("/rerank")
         )
         self.timeout = int(provider_config.get("timeout", 30))
+        self.proxy = provider_config.get("proxy", "")
         self.model = (
             provider_config.get("rerank_model") or "assetfeed/assetfeed-rerank-v1"
         )
@@ -80,28 +82,41 @@ class AssetFeedRerankProvider(RerankProvider):
                 },
                 timeout=aiohttp.ClientTimeout(total=self.timeout),
             )
-        payload = {"model": self.model, "query": query, "documents": documents}
-        if top_n is not None and top_n > 0:
-            payload["top_n"] = top_n
-        async with self.client.post(
-            f"{self.base_url}/rerank", json=payload
-        ) as response:
-            if response.status != 200:
-                detail = (await response.text()).replace(self.api_key, "***")[:300]
-                label = _STATUS_LABELS.get(
-                    response.status, "AssetFeed Rerank request failed"
+        results: list[RerankResult] = []
+        # The API takes up to 100 documents per request: score larger lists in chunks.
+        for start in range(0, len(documents), _MAX_DOCUMENTS):
+            chunk = documents[start : start + _MAX_DOCUMENTS]
+            payload = {"model": self.model, "query": query, "documents": chunk}
+            if top_n is not None and top_n > 0:
+                payload["top_n"] = top_n
+            async with self.client.post(
+                f"{self.base_url}/rerank", json=payload, proxy=self.proxy or None
+            ) as response:
+                if response.status != 200:
+                    detail = await response.text()
+                    if self.api_key:
+                        detail = detail.replace(self.api_key, "***")
+                    detail = detail[:300]
+                    label = _STATUS_LABELS.get(
+                        response.status, "AssetFeed Rerank request failed"
+                    )
+                    logger.error(
+                        f"[AssetFeed Rerank] {label} (HTTP {response.status}): {detail}"
+                    )
+                    raise Exception(f"{label} (HTTP {response.status}): {detail}")
+                data = await response.json()
+            for item in data.get("results", []):
+                index = int(item["index"])
+                if not 0 <= index < len(chunk):
+                    raise ValueError(
+                        f"AssetFeed Rerank response has an invalid index: {index}"
+                    )
+                results.append(
+                    RerankResult(
+                        index=start + index,
+                        relevance_score=float(item["relevance_score"]),
+                    )
                 )
-                logger.error(
-                    f"[AssetFeed Rerank] {label} (HTTP {response.status}): {detail}"
-                )
-                raise Exception(f"{label} (HTTP {response.status}): {detail}")
-            data = await response.json()
-        results = [
-            RerankResult(
-                index=int(item["index"]), relevance_score=float(item["relevance_score"])
-            )
-            for item in data.get("results", [])
-        ]
         results.sort(key=lambda result: result.relevance_score, reverse=True)
         return results[:top_n] if top_n is not None and top_n > 0 else results
 

@@ -93,7 +93,10 @@ class AssetFeedEmbeddingProvider(EmbeddingProvider):
                 f"{self.base_url}/embeddings", json=payload, proxy=self.proxy or None
             ) as response:
                 if response.status != 200:
-                    detail = (await response.text()).replace(self.api_key, "***")[:300]
+                    detail = await response.text()
+                    if self.api_key:
+                        detail = detail.replace(self.api_key, "***")
+                    detail = detail[:300]
                     label = _STATUS_LABELS.get(
                         response.status, "AssetFeed Embedding request failed"
                     )
@@ -104,9 +107,10 @@ class AssetFeedEmbeddingProvider(EmbeddingProvider):
                 data = (await response.json()).get("data")
             if not isinstance(data, list) or len(data) != len(payload["input"]):
                 raise ValueError("AssetFeed Embedding response has no matching vectors")
+            if sorted(item.get("index", -1) for item in data) != list(range(len(data))):
+                raise ValueError("AssetFeed Embedding response has invalid indices")
             vectors.extend(
-                item["embedding"]
-                for item in sorted(data, key=lambda item: item.get("index", 0))
+                item["embedding"] for item in sorted(data, key=lambda i: i["index"])
             )
         return vectors
 
