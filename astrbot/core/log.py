@@ -165,15 +165,17 @@ def _is_plugin_path(pathname: str | None) -> bool:
     return ("data/plugins" in norm_path) or ("astrbot/builtin_stars/" in norm_path)
 
 
+_SHORT_LEVEL_NAMES = {
+    "DEBUG": "DBUG",
+    "INFO": "INFO",
+    "WARNING": "WARN",
+    "ERROR": "ERRO",
+    "CRITICAL": "CRIT",
+}
+
+
 def _get_short_level_name(level_name: str) -> str:
-    level_map = {
-        "DEBUG": "DBUG",
-        "INFO": "INFO",
-        "WARNING": "WARN",
-        "ERROR": "ERRO",
-        "CRITICAL": "CRIT",
-    }
-    return level_map.get(level_name, level_name[:4].upper())
+    return _SHORT_LEVEL_NAMES.get(level_name, level_name[:4].upper())
 
 
 def _build_source_file(pathname: str | None) -> str:

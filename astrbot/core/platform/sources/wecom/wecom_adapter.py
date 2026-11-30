@@ -1,11 +1,10 @@
 import asyncio
 import os
-import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 from urllib.parse import unquote
 
 from fastapi.responses import Response as FastAPIResponse
@@ -28,7 +27,7 @@ from astrbot.api.platform import (
 )
 from astrbot.core import logger
 from astrbot.core.platform.astr_message_event import MessageSesion
-from astrbot.core.platform.button_interaction import decode_button_callback
+from astrbot.core.platform.button_interaction import decode_button_callback_async
 from astrbot.core.platform.webhook_server import FastAPIWebhookServer
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import (
@@ -41,11 +40,6 @@ from astrbot.core.utils.webhook_utils import log_webhook_info
 from .wecom_event import WecomPlatformEvent
 from .wecom_kf import WeChatKF
 from .wecom_kf_message import WeChatKFMessage
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
 
 
 def _extract_wecom_media_filename(disposition: str | None) -> str | None:
@@ -377,7 +371,7 @@ class WecomPlatformAdapter(Platform):
                 logger.debug("Ignored a WeCom template card callback without EventKey.")
                 return None
             try:
-                action_id, data = decode_button_callback(
+                action_id, data = await decode_button_callback_async(
                     callback_payload, allow_expired=True
                 )
             except ValueError:
@@ -483,7 +477,7 @@ class WecomPlatformAdapter(Platform):
             menu_id = text_data.get("menu_id")
             if isinstance(menu_id, str) and menu_id:
                 try:
-                    action_id, data = decode_button_callback(
+                    action_id, data = await decode_button_callback_async(
                         menu_id, allow_expired=True
                     )
                 except ValueError:

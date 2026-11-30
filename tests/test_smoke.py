@@ -119,3 +119,17 @@ def test_pipeline_import_is_stable_with_mocked_apscheduler() -> None:
         code,
         "Pipeline import should not depend on real apscheduler package.",
     )
+
+
+def test_provider_entities_import_defers_heavyweight_sdks() -> None:
+    """Regression: importing provider entities should not load optional LLM SDKs."""
+    code = (
+        "import sys;"
+        "import astrbot.core.provider.entities;"
+        "loaded = [m for m in ('anthropic', 'openai', 'google.genai') if m in sys.modules];"
+        "assert loaded == [], f'unexpectedly loaded SDKs: {loaded}'"
+    )
+    _run_code_in_fresh_interpreter(
+        code,
+        "Importing astrbot.core.provider.entities should defer optional provider SDKs.",
+    )

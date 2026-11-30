@@ -1,5 +1,4 @@
-from datetime import datetime
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -11,13 +10,8 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.astr_agent_runtime.tools.registry import builtin_tool
 from astrbot.core.cron.manager import CronJobSchedulingError
 from astrbot.core.platform.message_type import MessageType
-
-_CRON_TOOL_CONFIG = {
-    "provider_settings.proactive_capability.add_cron_tools": True,
-}
 
 
 def _extract_job_session(job: Any) -> str | None:
@@ -51,7 +45,6 @@ def _parse_run_at(run_at: Any) -> datetime | None:
     return datetime.fromisoformat(str(run_at))
 
 
-@builtin_tool(config=_CRON_TOOL_CONFIG)
 @dataclass
 class FutureTaskTool(FunctionTool[AstrAgentContext]):
     name: str = "future_task"
@@ -176,7 +169,7 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 # has no tz-aware column type), so restore the UTC label
                 # before converting to the display timezone.
                 if next_run.tzinfo is None:
-                    next_run = next_run.replace(tzinfo=dt_timezone.utc)
+                    next_run = next_run.replace(tzinfo=UTC)
                 next_run = (
                     next_run.astimezone(tzinfo) if tzinfo else next_run.astimezone()
                 )
@@ -356,7 +349,7 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                     # no tz-aware column type), so restore the UTC label
                     # before converting to the display timezone.
                     if next_run.tzinfo is None:
-                        next_run = next_run.replace(tzinfo=dt_timezone.utc)
+                        next_run = next_run.replace(tzinfo=UTC)
                     next_run = (
                         next_run.astimezone(tzinfo) if tzinfo else next_run.astimezone()
                     )
