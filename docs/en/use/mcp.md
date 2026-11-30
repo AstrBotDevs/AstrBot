@@ -53,14 +53,16 @@ If AstrBot cannot find a newly installed command, restart AstrBot to pick up env
 ## Add Your First MCP Server {#installing-mcp-servers}
 
 1. Open `Extensions → MCP Servers` and click the **+** button at the bottom right.
-2. Enter a recognizable **Server Name**, such as `arxiv`.
-3. Choose the appropriate template, paste the server's JSON into **Server Configuration**, and replace any endpoints, paths, and tokens.
+2. Enter a recognizable **Server Name**, such as `arxiv`. Once saved, the name field is disabled in the edit dialog.
+3. Choose **stdio** or **HTTP / SSE**. For **stdio**, enter the executable, add each argument separately, and enter environment variables as one `KEY=value` pair per line. For **HTTP / SSE**, enter the server URL and choose **None** or **Bearer Token**. Enter just the token value. AstrBot detects the HTTP transport for new connections. Additional headers and timeouts are under **Advanced Settings**.
 4. Click **Test Connection** to check connectivity and discover tools.
 5. Click **Save**. When adding a server, AstrBot checks the connection again and connects it. The list should then show **Connected** and its available tools.
 
+Connecting to external MCP servers may pose security risks. Only connect to MCP servers you trust.
+
 ![The Add MCP Server configuration dialog](./images/mcp-config-en.png)
 
-Add one server at a time. If a service supplies a complete configuration wrapped in `mcpServers`, you can paste the configuration object for one server. AstrBot also accepts the wrapper format, but a single add operation does not import every server inside it.
+When adding a server, open **Advanced Settings → Import JSON** to fill the form from an existing configuration. It accepts a single server object or the first server in an `mcpServers` wrapper.
 
 ### Remote Streamable HTTP Example
 
@@ -122,17 +124,29 @@ For environment variables, use the JSON `env` object directly. This is a format 
 After connecting, make sure the tools are available to the current conversation:
 
 1. Open **Personas** and edit the persona used by that conversation.
-2. Under **Persona Capabilities**, find the MCP server in the tools list. Select the entire server, or use its cog button to choose individual tools, then save the persona.
+2. Under **Persona Capabilities**, you can select all tools, select specific tools, or select no tools. To configure an MCP server individually, choose **Select specific tools**. Then select the server to include its current and future available tools, or open its cog menu to choose all, specific, or no tools from that server. Save the persona.
 3. Make sure the conversation uses that persona and describe the task naturally, for example, “Search for recent multimodal RAG papers and give me their titles and links.”
 
 The default persona uses all available capabilities. Create or edit a custom persona to restrict the selection. Selecting a globally disabled tool in a persona does not enable it again.
+
+AstrBot registers tools as `mcp__<server>__<tool>`, for example `mcp__github__list_issues`. Chinese server names use a stable six-letter namespace derived from the server name. The persona capabilities panel shows selections missing from the current list under **Selected tools currently unavailable**. When editing a persona, click **Remove** to mark an entry for removal or **Undo** to restore it before saving. Select a tool by its full name to use it after a rename.
+
+![Saved tool names in the persona capabilities panel](./images/mcp-saved-persona-en.png)
+
+You can still edit existing personas. In the persona capabilities editor, choose **Preview upgrade** to review the resulting selections by MCP server, plugin, or local source. Verify suggested matches, then choose a source or remove each ambiguous item. The upgrade removes legacy selections with no matching source. Apply the preview to your draft, then save the persona to persist it.
+
+Persona selections and global tool settings are matched by server name and original tool name. If you delete a server and add it again with the same name, matching tools inherit any saved selections and settings that were kept.
+
+Open **Extensions → Manage Handlers → Function Tools** to manage the enabled state and permissions of registered MCP tools. Saved disabled states and permissions with no matching tool appear as **Unregistered**. Click the trash icon on that row and confirm to clear its saved global permission and disabled state. Reapply the settings you need to the tool's full name after an upgrade.
+
+![An MCP tool and unregistered saved entries in Function Tools](./images/mcp-saved-settings-en.png)
 
 **Connected means the service is reachable; it does not guarantee the model will call a tool.** Tool use depends on the model, persona, task, and tool descriptions. External tools such as MCP searches do not require Computer Use. Configure an [execution environment and permissions](/en/use/astrbot-agent-sandbox) only when AstrBot itself needs to execute code or access files.
 
 ## Manage and Sync Servers
 
 - **View tools:** click the available-tool count to see the server's tool names.
-- **Edit:** click a server entry, update its JSON, and save.
+- **Edit:** click a server entry, update its form fields, and save.
 - **Connect / Disconnect:** use the switch on the right. Its tools become unavailable when disconnected.
 - **Delete:** remove the server configuration from AstrBot. This does not uninstall a stdio program or delete a remote service.
 - **Sync from ModelScope:** use the sync button at the bottom right. Follow the dialog to obtain a personal access token and synchronize servers. Configure the desired MCP services on ModelScope first.

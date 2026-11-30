@@ -16,10 +16,11 @@ class WhitelistCheckStage(Stage):
         self.enable_whitelist_check = ctx.astrbot_config["platform_settings"][
             "enable_id_white_list"
         ]
-        self.whitelist = ctx.astrbot_config["platform_settings"]["id_whitelist"]
-        self.whitelist = [
-            str(i).strip() for i in self.whitelist if str(i).strip() != ""
-        ]
+        self.whitelist = {
+            stripped
+            for item in ctx.astrbot_config["platform_settings"]["id_whitelist"]
+            if (stripped := str(item).strip())
+        }
         self.wl_ignore_admin_on_group = ctx.astrbot_config["platform_settings"][
             "wl_ignore_admin_on_group"
         ]

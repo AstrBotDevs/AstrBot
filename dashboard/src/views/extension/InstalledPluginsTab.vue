@@ -37,11 +37,9 @@ const {
   configDialog,
   extension_config,
   pluginMarketData,
-  loadingDialog,
   curr_namespace,
   updatingAll,
   readmeDialog,
-  forceUpdateDialog,
   updateAllConfirmDialog,
   changelogDialog,
   pluginSearch,
@@ -92,8 +90,6 @@ const {
   paginatedPlugins,
   updatableExtensions,
   toast,
-  resetLoadingDialog,
-  onLoadingDialogResult,
   failedPluginItems,
   getExtensions,
   reloadFailedPlugin,
@@ -103,10 +99,6 @@ const {
   handleUninstallConfirm,
   updateExtension,
   showUpdateAllConfirm,
-  confirmUpdateAll,
-  cancelUpdateAll,
-  confirmForceUpdate,
-  updateAllExtensions,
   pluginOn,
   pluginOff,
   openExtensionConfig,
@@ -179,7 +171,14 @@ const pinnedExtensionOrder = computed(() => {
 
 const sortedInstalledPlugins = computed(() => {
   const order = pinnedExtensionOrder.value;
+
+  // Plugins with an available update lead the grid, then the user's pins.
   return [...filteredPlugins.value].sort((a, b) => {
+    const updateDiff = Number(!a?.has_update) - Number(!b?.has_update);
+    if (updateDiff !== 0) {
+      return updateDiff;
+    }
+
     const aIndex = order.has(a?.name)
       ? order.get(a.name)
       : Number.POSITIVE_INFINITY;
@@ -187,10 +186,7 @@ const sortedInstalledPlugins = computed(() => {
       ? order.get(b.name)
       : Number.POSITIVE_INFINITY;
 
-    if (aIndex !== bIndex) {
-      return aIndex - bIndex;
-    }
-    return 0;
+    return aIndex === bIndex ? 0 : aIndex - bIndex;
   });
 });
 
