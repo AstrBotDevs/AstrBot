@@ -2,8 +2,11 @@
   <div class="priority-editor">
     <v-progress-linear v-if="loading" indeterminate color="primary" class="mb-4" />
 
-    <template v-else-if="visibleStages.length > 0">
-      <div class="priority-editor__toolbar">
+    <template v-else>
+      <div
+        v-if="visibleStages.length > 0 || staleOverrideKeys.length > 0 || totalOverrideCount > 0"
+        class="priority-editor__toolbar"
+      >
         <span class="priority-editor__hint">
           {{ tm('pluginPriorityEditor.toolbarHint') }}
         </span>
@@ -22,7 +25,7 @@
             size="small"
             variant="text"
             prepend-icon="mdi-restore"
-            :disabled="readonly || activeOverrideCount === 0"
+            :disabled="readonly || totalOverrideCount === 0"
             @click="resetAllOverrides"
           >
             {{ tm('pluginPriorityEditor.resetAll') }}
@@ -30,7 +33,7 @@
         </div>
       </div>
 
-      <div class="priority-editor__layout">
+      <div v-if="visibleStages.length > 0" class="priority-editor__layout">
         <!-- Left sticky directory tree -->
         <aside class="priority-editor__tree" :aria-label="tm('pluginPriorityEditor.treeTitle')">
           <div class="priority-editor__tree-search">
@@ -258,17 +261,16 @@
           </section>
         </div>
       </div>
+      <div v-else class="priority-editor__empty">
+        <v-icon size="38">mdi-sort-variant</v-icon>
+        <span>{{ tm('pluginPriorityEditor.emptyHandlers') }}</span>
+      </div>
     </template>
-
-    <div v-else class="priority-editor__empty">
-      <v-icon size="38">mdi-sort-variant</v-icon>
-      <span>{{ tm('pluginPriorityEditor.emptyHandlers') }}</span>
-    </div>
 
     <!-- Detail & exact priority edit dialog -->
     <v-dialog v-model="detailDialog" max-width="480">
       <v-card v-if="editingHandler">
-        <v-card-title class="d-flex align-center justify-space-between">
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center justify-space-between">
           <span>{{ tm('pluginPriorityEditor.detailDialogTitle') }}</span>
           <v-btn icon="mdi-close" size="small" variant="text" @click="detailDialog = false" />
         </v-card-title>
@@ -284,7 +286,7 @@
             </div>
             <div class="priority-detail__row">
               <span class="priority-detail__label">{{ tm('pluginPriorityEditor.fieldStage') }}</span>
-              <span class="priority-detail__value">{{ editingHandler.event_type_label }}</span>
+              <span class="priority-detail__value">{{ localizedStageLabel(editingHandler.event_type, editingHandler.event_type_label) }}</span>
             </div>
             <div v-if="editingHandler.description" class="priority-detail__row">
               <span class="priority-detail__label">{{ tm('pluginPriorityEditor.fieldDescription') }}</span>
@@ -320,7 +322,7 @@
           <v-btn variant="text" @click="detailDialog = false">
             {{ tm('pluginSetSelector.cancelSelection') }}
           </v-btn>
-          <v-btn color="primary" variant="flat" :disabled="readonly" @click="saveEditingHandler">
+          <v-btn color="primary" variant="tonal" :disabled="readonly" @click="saveEditingHandler">
             {{ tm('pluginSetSelector.confirmSelection') }}
           </v-btn>
         </v-card-actions>
@@ -330,7 +332,7 @@
     <!-- Stale overrides cleanup dialog -->
     <v-dialog v-model="staleDialog" max-width="520">
       <v-card>
-        <v-card-title class="d-flex align-center justify-space-between">
+        <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center justify-space-between">
           <span>{{ tm('pluginPriorityEditor.staleDialogTitle') }}</span>
           <v-btn icon="mdi-close" size="small" variant="text" @click="staleDialog = false" />
         </v-card-title>
@@ -356,7 +358,7 @@
           <v-btn variant="text" @click="staleDialog = false">
             {{ tm('pluginSetSelector.cancelSelection') }}
           </v-btn>
-          <v-btn color="warning" variant="flat" :disabled="readonly" @click="clearStaleOverrides">
+          <v-btn color="warning" variant="tonal" :disabled="readonly" @click="clearStaleOverrides">
             {{ tm('pluginPriorityEditor.clearAllStale') }}
           </v-btn>
         </v-card-actions>
@@ -399,6 +401,7 @@ const emit = defineEmits(['update:modelValue'])
 const { tm } = useModuleI18n('core/shared')
 
 const loading = ref(false)
+const hasLoadedHandlers = ref(false)
 const eventTypes = ref([])
 const rawHandlers = ref([])
 const treeKeyword = ref('')
@@ -432,9 +435,11 @@ const overridesMap = computed(() => {
 const allLoadedHandlerKeys = computed(() => new Set(rawHandlers.value.map(h => h.handler_full_name)))
 
 const staleOverrideKeys = computed(() => {
-  if (loading.value || rawHandlers.value.length === 0) return []
+  if (loading.value || !hasLoadedHandlers.value) return []
   return Object.keys(overridesMap.value).filter(key => !allLoadedHandlerKeys.value.has(key))
 })
+
+const totalOverrideCount = computed(() => Object.keys(overridesMap.value).length)
 
 function isPluginAllowedInProfile(pluginName, reserved) {
   if (reserved) return true
@@ -486,7 +491,7 @@ const visibleStages = computed(() => {
   for (const et of eventTypes.value) {
     stageMap.set(et.key, {
       key: et.key,
-      label: et.label,
+      label: localizedStageLabel(et.key, et.label),
       handlers: [],
       reservedHandlers: [],
       hasOverrides: false
@@ -519,16 +524,6 @@ const visibleStages = computed(() => {
     result.push(stage)
   }
   return result
-})
-
-const activeOverrideCount = computed(() => {
-  let count = 0
-  for (const stage of visibleStages.value) {
-    for (const h of stage.handlers) {
-      if (h.isOverridden) count++
-    }
-  }
-  return count
 })
 
 const pluginTree = computed(() => {
@@ -585,15 +580,26 @@ function setHandlerRowRef(key, el) {
   }
 }
 
+function localizedStageLabel(key, fallback) {
+  const translated = tm(`pluginPriorityEditor.stageLabel.${key}`)
+  if (translated && !translated.startsWith('[MISSING:') && !translated.startsWith('[INVALID:')) {
+    return translated
+  }
+  return fallback || key
+}
+
 function shortStageLabel(key, fallback) {
   const map = {
     AdapterMessageEvent: tm('pluginPriorityEditor.shortStage.message'),
+    OnWaitingLLMRequestEvent: tm('pluginPriorityEditor.shortStage.waitingLlm'),
     OnLLMRequestEvent: tm('pluginPriorityEditor.shortStage.llmReq'),
     OnLLMResponseEvent: tm('pluginPriorityEditor.shortStage.llmResp'),
     OnAgentBeginEvent: tm('pluginPriorityEditor.shortStage.agentBegin'),
     OnAgentDoneEvent: tm('pluginPriorityEditor.shortStage.agentDone'),
     OnDecoratingResultEvent: tm('pluginPriorityEditor.shortStage.decorate'),
     OnCallingFuncToolEvent: tm('pluginPriorityEditor.shortStage.funcTool'),
+    OnUsingLLMToolEvent: tm('pluginPriorityEditor.shortStage.usingTool'),
+    OnLLMToolRespondEvent: tm('pluginPriorityEditor.shortStage.toolResp'),
     OnAfterMessageSentEvent: tm('pluginPriorityEditor.shortStage.afterSent'),
     OnPluginErrorEvent: tm('pluginPriorityEditor.shortStage.error')
   }
@@ -807,7 +813,10 @@ function onListDragLeave(event, stageKey) {
 
 function onDrop(stageKey, targetIdx) {
   if (draggingStage.value !== stageKey || draggingIndex.value < 0) return
-  reorderStageHandler(stageKey, draggingIndex.value, targetIdx)
+  // The drop indicator is drawn at the top of targetIdx, so when dragging downward,
+  // removing fromIdx shifts targetIdx left by 1 to insert immediately before it.
+  const adjustedIdx = draggingIndex.value < targetIdx ? targetIdx - 1 : targetIdx
+  reorderStageHandler(stageKey, draggingIndex.value, adjustedIdx)
   onDragEnd()
 }
 
@@ -858,13 +867,7 @@ function resetStageOverrides(stage) {
 
 function resetAllOverrides() {
   if (props.readonly) return
-  const nextMap = { ...overridesMap.value }
-  for (const stage of visibleStages.value) {
-    for (const h of stage.handlers) {
-      delete nextMap[h.handler_full_name]
-    }
-  }
-  emitOverrides(nextMap)
+  emitOverrides({})
 }
 
 function clearStaleOverrides() {
@@ -884,6 +887,7 @@ async function fetchHandlers() {
     if (res.data?.status === 'ok' && res.data?.data) {
       eventTypes.value = Array.isArray(res.data.data.event_types) ? res.data.data.event_types : []
       rawHandlers.value = Array.isArray(res.data.data.handlers) ? res.data.data.handlers : []
+      hasLoadedHandlers.value = true
     }
   } catch (err) {
     console.error('Failed to load plugin handlers:', err)

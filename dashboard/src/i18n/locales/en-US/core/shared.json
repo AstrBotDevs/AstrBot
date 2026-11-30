@@ -76,14 +76,31 @@
     "customPriorityHint": "Saving an explicit priority resets its same-tier sub-order offset.",
     "tooltipDefault": "Using plugin default priority: {priority}",
     "tooltipCustom": "Default {defaultPriority}, effective {effectivePriority} (sub-order {subOrder})",
+    "stageLabel": {
+      "AdapterMessageEvent": "On Platform Message",
+      "OnWaitingLLMRequestEvent": "Waiting for LLM Request",
+      "OnLLMRequestEvent": "Before LLM Request",
+      "OnLLMResponseEvent": "After LLM Response",
+      "OnAgentBeginEvent": "On Agent Begin",
+      "OnAgentDoneEvent": "On Agent Done",
+      "OnDecoratingResultEvent": "Before Sending Reply",
+      "OnCallingFuncToolEvent": "On Calling Function Tool",
+      "OnUsingLLMToolEvent": "On Using LLM Tool",
+      "OnLLMToolRespondEvent": "After LLM Tool Response",
+      "OnAfterMessageSentEvent": "After Message Sent",
+      "OnPluginErrorEvent": "On Plugin Error"
+    },
     "shortStage": {
       "message": "Msg",
+      "waitingLlm": "Wait LLM",
       "llmReq": "Pre-LLM",
       "llmResp": "Post-LLM",
       "agentBegin": "Agent+",
       "agentDone": "Agent-",
       "decorate": "Pre-Send",
       "funcTool": "Tool",
+      "usingTool": "Use Tool",
+      "toolResp": "Post-Tool",
       "afterSent": "Post-Send",
       "error": "Error"
     }

@@ -76,14 +76,31 @@
     "customPriorityHint": "数値を明示的に保存すると、同層微調整オフセットはリセットされます。",
     "tooltipDefault": "プラグインのデフォルト優先度を使用：{priority}",
     "tooltipCustom": "既定 {defaultPriority}、現在 {effectivePriority}（同層微調整 {subOrder}）",
+    "stageLabel": {
+      "AdapterMessageEvent": "プラットフォームメッセージ受信時",
+      "OnWaitingLLMRequestEvent": "LLM リクエスト待機時",
+      "OnLLMRequestEvent": "LLM リクエスト前",
+      "OnLLMResponseEvent": "LLM レスポンス後",
+      "OnAgentBeginEvent": "Agent 開始時",
+      "OnAgentDoneEvent": "Agent 完了時",
+      "OnDecoratingResultEvent": "返信送信前",
+      "OnCallingFuncToolEvent": "関数ツール呼び出し時",
+      "OnUsingLLMToolEvent": "LLM ツール使用時",
+      "OnLLMToolRespondEvent": "LLM ツール応答後",
+      "OnAfterMessageSentEvent": "メッセージ送信後",
+      "OnPluginErrorEvent": "プラグインエラー時"
+    },
     "shortStage": {
       "message": "受信",
+      "waitingLlm": "LLM待",
       "llmReq": "LLM前",
       "llmResp": "LLM後",
       "agentBegin": "Agent始",
       "agentDone": "Agent終",
       "decorate": "送信前",
       "funcTool": "ツール",
+      "usingTool": "ツール中",
+      "toolResp": "ツール後",
       "afterSent": "送信後",
       "error": "エラー"
     }

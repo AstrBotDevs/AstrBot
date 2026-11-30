@@ -76,14 +76,31 @@
     "customPriorityHint": "保存后将重置该项的同层微调偏移量。",
     "tooltipDefault": "使用插件代码默认优先级：{priority}",
     "tooltipCustom": "默认 {defaultPriority}，当前生效 {effectivePriority}（同层微调 {subOrder}）",
+    "stageLabel": {
+      "AdapterMessageEvent": "平台消息下发时",
+      "OnWaitingLLMRequestEvent": "等待 LLM 请求时",
+      "OnLLMRequestEvent": "LLM 请求时",
+      "OnLLMResponseEvent": "LLM 响应后",
+      "OnAgentBeginEvent": "Agent 开始运行时",
+      "OnAgentDoneEvent": "Agent 运行完成后",
+      "OnDecoratingResultEvent": "回复消息前",
+      "OnCallingFuncToolEvent": "函数工具",
+      "OnUsingLLMToolEvent": "使用 LLM 工具时",
+      "OnLLMToolRespondEvent": "LLM 工具响应后",
+      "OnAfterMessageSentEvent": "发送消息后",
+      "OnPluginErrorEvent": "插件报错时"
+    },
     "shortStage": {
       "message": "消息",
+      "waitingLlm": "等LLM",
       "llmReq": "LLM前",
       "llmResp": "LLM后",
       "agentBegin": "Agent始",
       "agentDone": "Agent终",
       "decorate": "发前",
       "funcTool": "工具",
+      "usingTool": "用工具",
+      "toolResp": "工具后",
       "afterSent": "发后",
       "error": "异常"
     }

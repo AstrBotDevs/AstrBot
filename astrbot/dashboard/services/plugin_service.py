@@ -101,12 +101,15 @@ class PluginService:
         self.plugin_manager = plugin_manager
         self.translated_event_type = {
             EventType.AdapterMessageEvent: "平台消息下发时",
+            EventType.OnWaitingLLMRequestEvent: "等待 LLM 请求时",
             EventType.OnLLMRequestEvent: "LLM 请求时",
             EventType.OnLLMResponseEvent: "LLM 响应后",
             EventType.OnAgentBeginEvent: "Agent 开始运行时",
             EventType.OnAgentDoneEvent: "Agent 运行完成后",
             EventType.OnDecoratingResultEvent: "回复消息前",
             EventType.OnCallingFuncToolEvent: "函数工具",
+            EventType.OnUsingLLMToolEvent: "使用 LLM 工具时",
+            EventType.OnLLMToolRespondEvent: "LLM 工具响应后",
             EventType.OnAfterMessageSentEvent: "发送消息后",
             EventType.OnPluginErrorEvent: "插件报错时",
         }
@@ -719,7 +722,13 @@ class PluginService:
         ]
 
     def list_orchestratable_handlers(self) -> dict[str, Any]:
-        """返回所有可编排事件类型的已注册插件 Handler 元数据列表（按默认优先级顺序）。"""
+        """List registered plugin handlers eligible for priority orchestration.
+
+        Returns:
+            Dictionary containing ``event_types`` metadata in canonical stage
+            order and ``handlers`` ordered by their default registration
+            priority.
+        """
         event_types_meta = [
             {
                 "key": event_type.name,

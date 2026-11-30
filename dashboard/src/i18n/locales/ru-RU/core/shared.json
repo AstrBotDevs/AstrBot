@@ -76,14 +76,31 @@
         "customPriorityHint": "Сохранение явного приоритета сбрасывает смещение внутри уровня.",
         "tooltipDefault": "Используется приоритет по умолчанию: {priority}",
         "tooltipCustom": "По умолч. {defaultPriority}, текущий {effectivePriority} (смещение {subOrder})",
+        "stageLabel": {
+            "AdapterMessageEvent": "При получении сообщения",
+            "OnWaitingLLMRequestEvent": "Ожидание запроса LLM",
+            "OnLLMRequestEvent": "Перед запросом к LLM",
+            "OnLLMResponseEvent": "После ответа LLM",
+            "OnAgentBeginEvent": "При запуске агента",
+            "OnAgentDoneEvent": "По завершении агента",
+            "OnDecoratingResultEvent": "Перед отправкой ответа",
+            "OnCallingFuncToolEvent": "При вызове инструмента",
+            "OnUsingLLMToolEvent": "При использовании LLM-инструмента",
+            "OnLLMToolRespondEvent": "После ответа LLM-инструмента",
+            "OnAfterMessageSentEvent": "После отправки сообщения",
+            "OnPluginErrorEvent": "При ошибке плагина"
+        },
         "shortStage": {
             "message": "Сообщ.",
+            "waitingLlm": "Ожид. LLM",
             "llmReq": "До LLM",
             "llmResp": "После LLM",
             "agentBegin": "Агент+",
             "agentDone": "Агент-",
             "decorate": "До отпр.",
             "funcTool": "Инстр.",
+            "usingTool": "Исп. инстр.",
+            "toolResp": "После инстр.",
             "afterSent": "После отпр.",
             "error": "Ошибка"
         }

@@ -23,11 +23,19 @@ def sort_handlers_with_overrides(
     handlers: list[StarHandlerMetadata],
     priority_overrides: dict[str, Any] | None,
 ) -> list[StarHandlerMetadata]:
-    """按配置级稀疏优先级覆盖表对 Handler 列表进行稳定排序。
+    """Sort handlers stably using per-profile sparse priority overrides.
 
-    - 仅覆盖在 priority_overrides 中显式存在的非保留（non-reserved）Handler。
-    - 排序键: (-effective_priority, -sub_order, base_idx)
-    - 当无任何匹配覆盖项时直接返回原列表（零额外排序开销）。
+    Only non-reserved handlers explicitly present in ``priority_overrides`` have
+    their priority or same-tier ``sub_order`` overridden. Returns ``handlers``
+    unchanged when no overrides match.
+
+    Args:
+        handlers: Candidate handlers already ordered by default priority.
+        priority_overrides: Sparse mapping of ``handler_full_name`` to
+            ``{"priority": int, "sub_order": int}`` override entries.
+
+    Returns:
+        Handlers sorted by ``(-effective_priority, -sub_order, base_idx)``.
     """
     if not priority_overrides or not isinstance(priority_overrides, dict):
         return handlers
