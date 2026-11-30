@@ -23,13 +23,15 @@ class SessionStatusCheckStage(Stage):
         config = self.ctx.plugin_manager.context.get_config(
             umo=event.unified_msg_origin
         )
-        blacklist = {
-            str(item).strip()
-            for item in config.get("platform_settings", {}).get("id_blacklist", [])
-        }
-        if event.unified_msg_origin in blacklist or str(
-            event.get_group_id()
-        ).strip() in blacklist - {""}:
+        raw_blacklist = config.get("platform_settings", {}).get("id_blacklist")
+        if not raw_blacklist:
+            return
+        blacklist = {str(item).strip() for item in raw_blacklist}
+        blacklist.discard("")
+        if (
+            event.unified_msg_origin in blacklist
+            or str(event.get_group_id()).strip() in blacklist
+        ):
             logger.debug(
                 f"Session {event.unified_msg_origin} is disabled; event propagation "
                 "was stopped."
