@@ -226,6 +226,26 @@ class AgentResultDelivery:
         finally:
             if not queued:
                 self._notifications.pop((scope, parent), None)
+                self.prune_idle_caller(scope)
+
+    def prune_idle_caller(self, scope: AgentScope) -> None:
+        """Evict a settled main-turn caller once no child or delivery needs it.
+
+        Args:
+            scope: Ownership scope to inspect.
+        """
+        caller = self.callers.get(scope)
+        if caller is None or not caller.main_turn_finished:
+            return
+        if any(key[0] == scope for key in self._notifications):
+            return
+        for agent in self.store.list(scope):
+            for item in agent.turns:
+                if not item.finished or (
+                    item.send_to_user and item.delivery != DeliveryStage.COMMITTED
+                ):
+                    return
+        self.callers.pop(scope, None)
 
     def _wakeup_event(
         self,

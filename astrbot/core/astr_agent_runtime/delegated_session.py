@@ -87,6 +87,7 @@ class NativeConversation:
     messages: list[Message] = field(default_factory=list)
     runtime_config: dict = field(default_factory=dict)
     token_usage: int = 0
+    persisted: bool = False
 
 
 class DelegatedAgentSession(NativeAgentSession):
@@ -131,8 +132,8 @@ class DelegatedAgentSession(NativeAgentSession):
             raise ValueError("A delegated session requires an owning caller")
         store = runtime.context._db.conversation_store
         overrides = options.get("config", {})
-        history = []
         token_usage = 0
+        persisted = False
         if session_id is not None:
             agent = runtime.subagents.store.find_native_conversation(umo, session_id)
             loaded = await store.read_for_execution(session_id) if agent else None
@@ -141,8 +142,8 @@ class DelegatedAgentSession(NativeAgentSession):
                     f"Native agent conversation not found or inaccessible: {session_id}"
                 )
             record, _ = loaded
-            history = load_messages(record.content or [])
             token_usage = record.token_usage
+            persisted = True
             config_id = agent.options.get("config_id")
             overrides = {}
             if config_id is not None:
@@ -205,8 +206,8 @@ class DelegatedAgentSession(NativeAgentSession):
             tools=tools,
             skills=skills,
             runtime_config=config,
-            messages=history,
             token_usage=token_usage,
+            persisted=persisted,
             initial_dialogs=load_messages(
                 [
                     {**item.model_dump(), "_no_save": item._no_save}
@@ -240,7 +241,8 @@ class DelegatedAgentSession(NativeAgentSession):
             origin="system",
             link_display=False,
         )
-        conversation.messages = load_messages(history)
+        conversation.persisted = True
+        conversation.messages.clear()
         conversation.token_usage = token_usage or 0
 
     def _build_config(self, turn: AgentTurn) -> MainAgentBuildConfig:
@@ -293,8 +295,15 @@ class DelegatedAgentSession(NativeAgentSession):
             if request.sequence == 1
             else Message(role="user", content=format_input_content(request.content))
         )
+        messages = conversation.messages
+        if not messages and conversation.persisted:
+            loaded = await self.store.read_for_execution(self.id)
+            if loaded is not None:
+                record, _ = loaded
+                messages = load_messages(record.content or [])
+                conversation.token_usage = record.token_usage
         history = [
-            *(conversation.messages or conversation.initial_dialogs),
+            *(messages or conversation.initial_dialogs),
             user_message,
         ]
 
@@ -408,4 +417,8 @@ class DelegatedAgentSession(NativeAgentSession):
             Serialized messages including portable image data.
         """
         conversation = self.conversation
+        if not conversation.messages and conversation.persisted:
+            loaded = await self.store.read_for_execution(self.id)
+            if loaded is not None:
+                return dump_messages(load_messages(loaded[0].content or []))
         return dump_messages(conversation.messages)

@@ -27,6 +27,7 @@ class AgentCaller:
     tools: ToolSet
     agent_context: AstrAgentContext
     limits: dict = field(default_factory=dict)
+    main_turn_finished: bool = False
 
     def owner_metadata(self) -> dict:
         """Snapshot only the information required for safe result wakeups.

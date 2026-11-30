@@ -435,3 +435,65 @@ async def test_expert_and_parent_tools_cannot_expand_core_plugin_contributions(
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
     assert create_runner.call_args.args[2].func_tool is None
+
+
+@pytest.mark.asyncio
+async def test_delegated_session_releases_idle_messages_while_preserving_inline_config(
+    environment,
+):
+    """Idle child sessions release message objects without losing inline model overrides."""
+    env = environment
+    agent = await env.service.spawn(
+        env.root,
+        [{"type": "plain", "text": "Inline task"}],
+        config=env.native.normalize_config(
+            {"model": {"provider_id": "alternate"}}, delegated=True
+        ),
+    )
+    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    record = env.store.get(agent["agent_id"], env.scope)
+    session = env.native._sessions[("subagent", record.conversation_id)]
+    assert session.conversation.messages == []
+    assert session.conversation.provider_id == "alternate"
+
+    saved = await session.history()
+    assert any("Inline task" in str(item) for item in saved)
+    assert session.conversation.messages == []
+
+    await env.service.send(
+        env.root, record.agent_id, [{"type": "plain", "text": "Follow-up task"}]
+    )
+    result = await env.service.wait(env.root, [record.agent_id], 2000, "all")
+    assert result["agents"][0]["state"] == "completed"
+    env.context.provider_manager.get_provider_by_id.assert_awaited_with("alternate")
+    contexts = str(env.provider.text_chat.call_args.kwargs["contexts"])
+    assert "Inline task" in contexts and "Follow-up task" in contexts
+    assert session.conversation.messages == []
+
+
+@pytest.mark.asyncio
+async def test_runtime_evicts_excess_idle_main_sessions_while_reusing_live_handles(
+    environment, monkeypatch
+):
+    from astrbot.core.astr_agent_runtime import runtime as runtime_mod
+
+    env = environment
+    monkeypatch.setattr(runtime_mod, "MAX_IDLE_MAIN_SESSIONS", 2)
+    store = env.db.conversation_store
+    env.context.conversation_manager.db.conversation_store = store
+    created = [
+        (await store.create(umo=env.scope.umo, platform_id="test")).conversation_id
+        for _ in range(4)
+    ]
+    held_first = await env.native.open_session(env.scope.umo, session_id=created[0])
+    for cid in created[1:]:
+        await env.native.open_session(env.scope.umo, session_id=cid)
+
+    main_keys = [k[1] for k in env.native._sessions if k[0] == "main"]
+    assert len(main_keys) == 2
+    assert created[0] not in main_keys
+    # Still-referenced handles are promoted from the weak map without split-brain.
+    assert (
+        await env.native.open_session(env.scope.umo, session_id=created[0])
+        is held_first
+    )

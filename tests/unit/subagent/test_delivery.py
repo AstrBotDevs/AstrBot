@@ -444,6 +444,7 @@ async def test_idle_result_runs_through_pipeline_once_and_commits_to_parent(
         )
         assert "Completed child" in env.conversation.history
         env.context.send_message.assert_awaited_once()
+        assert env.scope not in env.service._callers
     finally:
         dispatcher.cancel()
         for task in list(bus._pending_tasks):

@@ -5,9 +5,16 @@ from __future__ import annotations
 import asyncio
 import sys
 from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 from astrbot import logger
-from astrbot.core.agent.runtime import AgentInput, AgentRuntime, AgentSession, AgentTurn
+from astrbot.core.agent.runtime import (
+    AgentInput,
+    AgentRuntime,
+    AgentSession,
+    AgentTurn,
+    SessionState,
+)
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 
 from .delegated_session import DelegatedAgentInput, DelegatedAgentSession
@@ -18,6 +25,8 @@ if TYPE_CHECKING:
     from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
     from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
     from astrbot.core.star.context import Context
+
+MAX_IDLE_MAIN_SESSIONS = 256
 
 
 class AstrAgentRuntime(AgentRuntime):
@@ -41,9 +50,35 @@ class AstrAgentRuntime(AgentRuntime):
         self.agent_configs = agent_configs
         self.subagents = subagents
         self._sessions: dict[tuple[str, str], AgentSession] = {}
+        self._weak_main_sessions: WeakValueDictionary[str, MainAgentSession] = (
+            WeakValueDictionary()
+        )
         self._opening = asyncio.Lock()
         self._active_main: dict[str, AgentTurn] = {}
         self._closed = False
+        register = getattr(
+            getattr(context, "conversation_manager", None),
+            "register_on_session_deleted",
+            None,
+        )
+        if callable(register):
+            register(self._evict_umo_sessions)
+
+    async def _evict_umo_sessions(self, umo: str) -> None:
+        """Close and evict cached main and delegated sessions for a deleted UMO."""
+        async with self._opening:
+            evicted = [
+                self._sessions.pop(key)
+                for key in list(self._sessions)
+                if getattr(self._sessions[key], "umo", None) == umo
+            ]
+            for sid, weak_session in list(self._weak_main_sessions.items()):
+                if weak_session.umo == umo:
+                    self._weak_main_sessions.pop(sid, None)
+                    evicted.append(weak_session)
+        unique = list({id(item): item for item in evicted}.values())
+        if unique:
+            await asyncio.gather(*(item.close() for item in unique))
 
     def normalize_config(self, config: dict, *, delegated: bool = False) -> dict:
         """Validate native options and apply role-appropriate defaults.
@@ -258,15 +293,37 @@ class AstrAgentRuntime(AgentRuntime):
             if self._closed:
                 raise ValueError("AstrBot agent runtime closed during session creation")
             session = self._sessions.get((profile, session_id))
+            if session is None:
+                session = self._weak_main_sessions.get(session_id)
             if session is None or session.closed:
                 if session is not None:
                     await session.close()
                 if self._closed:
                     raise ValueError("AstrBot agent runtime is closed")
                 session = MainAgentSession(self, session_id, umo)
-                self._sessions[(profile, session_id)] = session
             elif session.umo != umo:
                 raise ValueError("Agent session belongs to another UMO")
+            else:
+                self._sessions.pop((profile, session_id), None)
+            self._sessions[(profile, session_id)] = session
+            if isinstance(session, MainAgentSession):
+                self._weak_main_sessions[session_id] = session
+            if len(self._sessions) > MAX_IDLE_MAIN_SESSIONS:
+                excess = (
+                    sum(1 for key in self._sessions if key[0] == "main")
+                    - MAX_IDLE_MAIN_SESSIONS
+                )
+                if excess > 0:
+                    for key, candidate in list(self._sessions.items()):
+                        if excess <= 0:
+                            break
+                        if (
+                            key[0] == "main"
+                            and key[1] != session_id
+                            and getattr(candidate, "state", None) == SessionState.IDLE
+                        ):
+                            self._sessions.pop(key, None)
+                            excess -= 1
             return session
 
     def active_turn(self, umo: str) -> AgentTurn | None:
@@ -286,9 +343,18 @@ class AstrAgentRuntime(AgentRuntime):
 
         self._closed = True
         async with self._opening:
-            sessions = list(self._sessions.values())
+            sessions = list(
+                {
+                    id(item): item
+                    for item in (
+                        *self._sessions.values(),
+                        *self._weak_main_sessions.values(),
+                    )
+                }.values()
+            )
         try:
             await asyncio.gather(*(session.close() for session in sessions))
         finally:
             self._sessions.clear()
+            self._weak_main_sessions.clear()
             await shutdown_local_booter()

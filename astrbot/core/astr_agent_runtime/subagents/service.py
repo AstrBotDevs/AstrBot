@@ -119,13 +119,21 @@ class SubAgentService:
         if active_event_registry.get_background_stop_signal(context.event).is_set():
             raise ValueError("Cannot use subagents after the session was stopped")
         previous = self._callers.get(context.subagent_scope)
+        limits = (
+            previous.limits
+            if previous is not None and previous.limits
+            else context.context.get_config(umo=context.subagent_scope.umo)
+            .get("agent", {})
+            .get("config", {})
+            .get("subagents", {})
+        )
         caller = AgentCaller(
             context.context,
             context.event,
             context.subagent_scope,
             context.delegable_tools,
             context,
-            limits=previous.limits if previous is not None else {},
+            limits=limits,
         )
         self._callers[caller.scope] = caller
         return caller
@@ -684,6 +692,8 @@ class SubAgentService:
                 await self.store.save(agent)
             elif any(item.state == AgentState.PENDING for item in agent.turns):
                 self._schedule(agent, self._callers.get(agent.scope, caller))
+            if agent.agent_id not in self._workers:
+                self.delivery.prune_idle_caller(agent.scope)
 
     async def close(self) -> None:
         """Stop active executions, flush records, then close agent runtime resources."""

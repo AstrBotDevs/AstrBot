@@ -115,6 +115,7 @@ class NativeAgentSession(AgentSession):
         self._runner = runner
         runner.run_context.context._runtime = self.runtime
         if self.is_main:
+            self.runtime._sessions[("main", self.id)] = self
             self.runtime._active_main[self.umo] = turn
         metadata = {
             "user_prompt": req.prompt,
@@ -264,6 +265,7 @@ class NativeAgentSession(AgentSession):
             if self.is_main:
                 if self.runtime._active_main.get(self.umo) is turn:
                     self.runtime._active_main.pop(self.umo)
+            runner.run_context.context._output_turn = None
             self._runner = None
             if writer is not None:
                 journal_status = status or TurnStatus.FAILED
@@ -277,6 +279,17 @@ class NativeAgentSession(AgentSession):
                             "history_save_failed", str(exc)
                         ) from exc
                     logger.warning("Could not settle conversation turn", exc_info=True)
+            if self.is_main:
+                from .subagents.store import AgentScope
+
+                scope = AgentScope(self.umo, self.id)
+                caller = self.runtime.subagents._callers.get(scope)
+                if caller is not None and (
+                    caller.agent_context._output_turn is turn or caller.event is event
+                ):
+                    caller.agent_context._output_turn = None
+                    caller.main_turn_finished = True
+                    self.runtime.subagents.delivery.prune_idle_caller(scope)
 
     async def cancel_turn(self, turn: AgentTurn) -> None:
         """Stop this session's current native execution.

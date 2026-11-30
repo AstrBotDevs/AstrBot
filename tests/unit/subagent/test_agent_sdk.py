@@ -859,3 +859,54 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
     assert (await queued.result()).status == TurnStatus.COMPLETED
     assert sdk.memory.inputs[1].plugin_tools.get_tool("scoped_tool") is None
     assert sdk.memory.inputs[1].plugin_skills == []
+
+
+@pytest.mark.asyncio
+async def test_main_turn_evicts_idle_caller_and_drops_output_turn_during_background_work(
+    sdk,
+):
+    """Evict _callers immediately when idle; keep stop metadata without _output_turn while running."""
+    sdk.config["agent"]["config"]["subagents"]["enabled"] = True
+
+    # 1. Ordinary turn without subagents evicts its caller as soon as the turn finishes.
+    run1 = await sdk.context.agent.run_turn(
+        umo=sdk.event.unified_msg_origin,
+        input_message=[PlainInput(text="Ordinary message")],
+        send_to_user=False,
+    )
+    assert (await asyncio.wait_for(run1.result(), 3)).status == TurnStatus.COMPLETED
+    assert sdk.scope not in sdk.service._callers
+
+    # 2. Turn spawning a background child releases _output_turn immediately on finish,
+    #    retains caller while child runs, and evicts once child settles.
+    sdk.memory.release = asyncio.Event()
+    spawned: list[str] = []
+    orig_text_chat = sdk.provider.text_chat
+
+    async def spawn_during_model(**kwargs):
+        caller = sdk.service._callers.get(sdk.scope)
+        if caller is not None and not spawned:
+            res = await sdk.service.spawn(
+                caller.agent_context,
+                [{"type": "plain", "text": "Background child"}],
+                runtime="memory",
+            )
+            spawned.append(res["agent_id"])
+            await asyncio.wait_for(sdk.memory.started.get(), 1)
+        return await orig_text_chat(**kwargs)
+
+    sdk.provider.text_chat = AsyncMock(side_effect=spawn_during_model)
+    run2 = await sdk.context.agent.run_turn(
+        umo=sdk.event.unified_msg_origin,
+        input_message=[PlainInput(text="Delegate work")],
+        send_to_user=False,
+    )
+    assert (await asyncio.wait_for(run2.result(), 3)).status == TurnStatus.COMPLETED
+    assert len(spawned) == 1
+    retained = sdk.service._callers[sdk.scope]
+    assert retained.agent_context._output_turn is None
+    assert retained.main_turn_finished is True
+
+    sdk.memory.release.set()
+    await asyncio.wait_for(sdk.service._workers[spawned[0]], 2)
+    assert sdk.scope not in sdk.service._callers
