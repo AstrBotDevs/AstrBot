@@ -4902,7 +4902,7 @@ CONFIG_METADATA_3 = {
                     },
                     "platform_settings.segmented_reply.regex": {
                         "description": "分段正则表达式",
-                        "hint": "默认按成对引号和括号外的中文句号分段，保留引号和括号内的标点。",
+                        "hint": "用于匹配消息中的各个分段。例如，`[^。]+。?`按中文句号分段。",
                         "type": "string",
                         "condition": {
                             "platform_settings.segmented_reply.enable": True,
@@ -4921,7 +4921,7 @@ CONFIG_METADATA_3 = {
                     "platform_settings.segmented_reply.content_cleanup_rule": {
                         "description": "内容过滤正则表达式",
                         "type": "string",
-                        "hint": "默认移除每段末尾的中英文句号，更符合常见的中文群聊风格。",
+                        "hint": "用于移除每段中匹配的内容。例如，`。$`移除段末的中文句号。",
                         "condition": {
                             "platform_settings.segmented_reply.enable": True,
                         },
