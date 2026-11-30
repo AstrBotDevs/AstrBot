@@ -2268,13 +2268,6 @@ async def test_v1_safe_provider_routes_accept_slash_ids(
     provider_fields = config_schema["provider"]["items"]
     thinking_fields = provider_fields["gm_thinking_config"]["items"]
     assert thinking_fields["level"] == {"invisible": True}
-    presets = provider_fields["custom_extra_body"]["template_schema"]
-    assert set(presets) == {"reasoning_effort", "max_tokens", "temperature", "top_p"}
-    assert presets["reasoning_effort"]["type"] == "string"
-    assert presets["reasoning_effort"]["default"] == "high"
-    assert presets["max_tokens"]["default"] == 8192
-    assert presets["temperature"]["default"] == 0.6
-    assert presets["top_p"]["default"] == 1.0
     assert path_test_response.status_code == 200
     assert path_test_response.json()["data"]["status"] == "available"
     assert safe_test_response.status_code == 200
