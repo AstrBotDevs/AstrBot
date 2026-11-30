@@ -703,6 +703,14 @@ async def get_plugin_page_bridge_sdk(
     )
 
 
+@router.get("/plugins/handlers")
+async def list_plugin_handlers(
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return ok(service.list_orchestratable_handlers())
+
+
 @router.get("/plugins")
 async def list_plugins(
     request: Request,
@@ -1227,6 +1235,14 @@ async def get_plugin_view_token_asset(
     except PluginPageServiceError as exc:
         return _plugin_page_error_response(exc.status_code, exc.public_message)
     return _plugin_page_payload_response(payload)
+
+
+@legacy_router.get("/api/plugin/handlers")
+async def dashboard_list_plugin_handlers(
+    _username: str = Depends(require_dashboard_user),
+    service: PluginService = Depends(get_service),
+):
+    return ok(service.list_orchestratable_handlers())
 
 
 @legacy_router.get("/api/plugin/get")

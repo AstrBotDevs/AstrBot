@@ -211,11 +211,18 @@ class WakingCheckStage(Stage):
             event.plugins_name = None
         else:
             event.plugins_name = enabled_plugins_name
+        raw_priority_overrides = effective_config.get("plugin_handler_priorities")
+        event.handler_priority_overrides = (
+            raw_priority_overrides
+            if isinstance(raw_priority_overrides, dict) and raw_priority_overrides
+            else None
+        )
         logger.debug(f"enabled_plugins_name: {enabled_plugins_name}")
 
         for handler in star_handlers_registry.get_handlers_by_event_type(
             EventType.AdapterMessageEvent,
             plugins_name=event.plugins_name,
+            priority_overrides=event.handler_priority_overrides,
         ):
             plugin = star_map.get(handler.handler_module_path)
             ui_interaction = event.get_ui_interaction()
