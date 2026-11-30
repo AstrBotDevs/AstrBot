@@ -492,6 +492,10 @@
             "fallback_max_tokens": {
               "description": "上下文窗口兜底值",
               "hint": "当 max_context_tokens 为 0 且模型不在内置元数据中时，使用此值作为上下文窗口大小。默认 128000。"
+            },
+            "image_retention_turns": {
+              "description": "历史图片保留轮数",
+              "hint": "仅在最近 N 轮对话中保留原始图片，更早轮次的历史图片会被替换为紧凑文本占位符以节省上下文 token。-1 表示禁用（保留全部历史图片）；0 或 1 仅保留当前轮图片。"
             }
           }
         }

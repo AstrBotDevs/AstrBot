@@ -289,6 +289,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         max_context_tokens: int | None = None,
         conversation_event_sink: Callable[[AgentResponse], Awaitable[bool]]
         | None = None,
+        # historical multimodal image aging (-1 disables aging)
+        image_retention_turns: int = -1,
         **kwargs: T.Any,
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
@@ -303,6 +305,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.llm_compress_keep_recent_ratio = llm_compress_keep_recent_ratio
         self.llm_compress_provider = llm_compress_provider
         self.truncate_turns = truncate_turns
+        self.image_retention_turns = image_retention_turns
         self.custom_token_counter = custom_token_counter
         self.custom_compressor = custom_compressor
         self.request_max_retries = request_max_retries
@@ -319,6 +322,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             # Enforce max turns before token-based guarding.
             enforce_max_turns=self.enforce_max_turns,
             truncate_turns=self.truncate_turns,
+            image_retention_turns=self.image_retention_turns,
             llm_compress_instruction=self.llm_compress_instruction,
             llm_compress_keep_recent_ratio=self.llm_compress_keep_recent_ratio,
             llm_compress_provider=self.llm_compress_provider,
@@ -588,7 +592,19 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """
         request_id = new_event_id()
         await self._flush_pending_response()
-        payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
+        # Apply historical image aging only to the outgoing prompt view so
+        # saved originals in run_context.messages and persisted history remain intact.
+        prompt_contexts = (
+            self.request_context_manager.truncator.age_historical_images(
+                contexts,
+                retain_recent_turns=self.image_retention_turns,
+            )
+            if self.image_retention_turns >= 0
+            and isinstance(contexts, list)
+            and all(isinstance(msg, Message) for msg in contexts)
+            else contexts
+        )
+        payload["contexts"] = self._sanitize_contexts_for_provider(prompt_contexts)
         if self._events.active:
             if completed := self._finish_message():
                 await self._events.emit(completed)

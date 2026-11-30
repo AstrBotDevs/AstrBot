@@ -60,8 +60,8 @@ class ContextManager:
         try:
             result = messages
 
-            # 1. 基于轮次的截断 (Enforce max turns)
-            if self.config.enforce_max_turns != -1:
+            # 1. Enforce max turns truncation.
+            if self.config.enforce_max_turns >= 0:
                 result = self.truncator.truncate_by_turns(
                     result,
                     keep_most_recent_turns=self.config.enforce_max_turns,
@@ -71,18 +71,37 @@ class ContextManager:
             if result is not messages:
                 self.revision += 1
 
-            # 2. 基于 token 的压缩
+            # 2. Token-based overflow compression (accounting for prompt-time
+            # historical image aging without mutating persisted history).
             if self.config.max_context_tokens > 0:
-                total_tokens = self.token_counter.count_tokens(
-                    result, trusted_token_usage
+                estimation_messages = (
+                    self.truncator.age_historical_images(
+                        result,
+                        retain_recent_turns=self.config.image_retention_turns,
+                    )
+                    if self.config.image_retention_turns >= 0
+                    else result
+                )
+                # Re-estimate usage when turn truncation or prompt-time image
+                # aging changed the prompt view so stale counts do not falsely
+                # trigger overflow compression.
+                effective_trusted_usage = (
+                    0
+                    if (result is not messages or estimation_messages is not result)
+                    else trusted_token_usage
+                )
+                estimated_usage = self.token_counter.count_tokens(
+                    estimation_messages, effective_trusted_usage
                 )
 
                 if self.compressor.should_compress(
-                    result, total_tokens, self.config.max_context_tokens
+                    estimation_messages,
+                    estimated_usage,
+                    self.config.max_context_tokens,
                 ):
                     # Custom compressors may mutate the existing list in place.
                     self.revision += 1
-                    result = await self._run_compression(result, total_tokens)
+                    result = await self._run_compression(result, estimated_usage)
 
             return result
         except ConversationPersistenceError:
@@ -110,23 +129,22 @@ class ContextManager:
             The compressed/truncated message list.
         """
         logger.debug("Compress triggered, starting compression...")
+        before_message_count = len(messages)
 
         messages = await self.compressor(messages)
 
         # double check
-        tokens_after_summary = self.token_counter.count_tokens(messages)
+        summary_usage = self.token_counter.count_tokens(messages)
 
-        # calculate compress rate
-        compress_rate = (tokens_after_summary / self.config.max_context_tokens) * 100
         logger.info(
-            f"Compress completed."
-            f" {prev_tokens} -> {tokens_after_summary} tokens,"
-            f" compression rate: {compress_rate:.2f}%.",
+            "Compress completed (%d -> %d messages).",
+            before_message_count,
+            len(messages),
         )
 
         # last check
         if not self.compressor.should_compress(
-            messages, tokens_after_summary, self.config.max_context_tokens
+            messages, summary_usage, self.config.max_context_tokens
         ):
             return messages
 
@@ -144,7 +162,7 @@ class ContextManager:
             [seg for seg in rnd if isinstance(seg, Message)]
             for rnd in split_into_rounds(messages[first_non_system:])
         ]
-        tokens = tokens_after_summary
+        tokens = summary_usage
         dropped_rounds = 0
         # Built-in estimates are additive and compression checks only use tokens.
         # Custom implementations need updated messages and a full recount.
