@@ -36,6 +36,7 @@ def get_runtime_config_default(
             "config_ids": [],
             "max_concurrent_agents": 3,
             "task_timeout": 600,
+            "remove_main_duplicate_tools": False,
         }
     return config
 
@@ -97,6 +98,8 @@ def normalize_agent(value: object, *, delegated: bool = False) -> dict[str, Any]
             raise ValueError("subagents.config_ids must be an array of nonempty IDs")
         if not isinstance(delegation.get("enabled", False), bool):
             raise ValueError("subagents.enabled must be a boolean")
+        if not isinstance(delegation.get("remove_main_duplicate_tools", False), bool):
+            raise ValueError("subagents.remove_main_duplicate_tools must be a boolean")
         for key, default in (("max_concurrent_agents", 3), ("task_timeout", 600)):
             limit = delegation.get(key, default)
             if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
@@ -108,6 +111,9 @@ def normalize_agent(value: object, *, delegated: bool = False) -> dict[str, Any]
                 1, int(delegation.get("max_concurrent_agents", 3))
             ),
             "task_timeout": max(1, int(delegation.get("task_timeout", 600))),
+            "remove_main_duplicate_tools": delegation.get(
+                "remove_main_duplicate_tools", False
+            ),
         }
         for key in ("tools", "skills"):
             selected = config["persona"][key]

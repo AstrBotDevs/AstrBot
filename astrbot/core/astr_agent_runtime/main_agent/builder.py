@@ -241,7 +241,8 @@ async def build_main_agent(
             else None,
         ):
             return None
-        # Hooks may add images; preserve the cache from input preparation.
+        # Hooks may add images or re-introduce tools delegated to subagents.
+        subagent.deduplicate_main_tools(req)
         await prepare_request_images(
             req,
             event,
