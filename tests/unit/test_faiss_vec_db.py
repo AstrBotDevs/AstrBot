@@ -165,3 +165,54 @@ async def test_get_embeddings_batch_preserves_input_order_when_batches_finish_ou
     )
 
     assert embeddings == [[0.0], [1.0], [2.0], [3.0]]
+
+
+@pytest.mark.asyncio
+async def test_insert_batch_streams_real_provider_batches_into_preallocated_float32():
+    import numpy as np
+
+    vec_db = FaissVecDB.__new__(FaissVecDB)
+    vec_db.embedding_provider = DelayedEmbeddingProvider()
+    vec_db.document_storage = AsyncMock()
+    vec_db.document_storage.insert_documents_batch.return_value = [1, 2, 3, 4]
+    vec_db.embedding_storage = AsyncMock()
+    vec_db.embedding_storage.dimension = 1
+
+    result = await FaissVecDB.insert_batch(
+        vec_db,
+        contents=["chunk-0", "chunk-1", "chunk-2", "chunk-3"],
+        metadatas=[{}, {}, {}, {}],
+        ids=["d0", "d1", "d2", "d3"],
+        batch_size=2,
+        tasks_limit=2,
+    )
+
+    assert result == [1, 2, 3, 4]
+    inserted_matrix, inserted_ids = vec_db.embedding_storage.insert_batch.await_args.args
+    assert inserted_ids == [1, 2, 3, 4]
+    assert inserted_matrix.dtype == np.float32
+    assert inserted_matrix.flags["C_CONTIGUOUS"]
+    assert inserted_matrix.tolist() == [[0.0], [1.0], [2.0], [3.0]]
+
+
+@pytest.mark.asyncio
+async def test_insert_batch_preallocated_path_validates_dimension_before_doc_write():
+    vec_db = FaissVecDB.__new__(FaissVecDB)
+    vec_db.embedding_provider = DelayedEmbeddingProvider()
+    vec_db.document_storage = AsyncMock()
+    vec_db.embedding_storage = AsyncMock()
+    vec_db.embedding_storage.dimension = 3
+
+    with pytest.raises(KnowledgeBaseUploadError) as exc_info:
+        await FaissVecDB.insert_batch(
+            vec_db,
+            contents=["chunk-0", "chunk-1"],
+            metadatas=[{}, {}],
+            ids=["d0", "d1"],
+            batch_size=1,
+        )
+
+    assert exc_info.value.stage == "embedding"
+    assert exc_info.value.details == {"expected_dimension": 3, "actual_dimension": 1}
+    vec_db.document_storage.insert_documents_batch.assert_not_awaited()
+    vec_db.embedding_storage.insert_batch.assert_not_awaited()
