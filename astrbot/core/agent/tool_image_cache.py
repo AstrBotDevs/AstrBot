@@ -27,6 +27,8 @@ class CachedImage:
     """The MIME type of the image."""
     created_at: float = field(default_factory=time.time)
     """Timestamp when the image was cached."""
+    base64_data: str | None = field(default=None, repr=False)
+    """Optional transient base64 payload to avoid immediate disk re-reads."""
 
 
 class ToolImageCache:
@@ -104,6 +106,7 @@ class ToolImageCache:
             tool_name=tool_name,
             file_path=file_path,
             mime_type=mime_type,
+            base64_data=base64_data,
         )
 
     def get_image_base64_by_path(

@@ -8,7 +8,7 @@ from pathlib import Path
 import aiohttp
 
 from astrbot.core.config import VERSION
-from astrbot.core.utils.http_ssl import build_tls_connector
+from astrbot.core.utils.http_ssl import build_tls_connector, shared_tls_session
 from astrbot.core.utils.io import download_image_by_url
 from astrbot.core.utils.t2i.template_manager import TemplateManager
 
@@ -113,9 +113,9 @@ class NetworkRenderStrategy(RenderStrategy):
     async def get_official_endpoints(self) -> None:
         """获取官方的 t2i 端点列表。"""
         try:
-            async with aiohttp.ClientSession(
-                trust_env=True,
-                connector=build_tls_connector(),
+            async with shared_tls_session(
+                client_session_cls=aiohttp.ClientSession,
+                connector_factory=build_tls_connector,
             ) as session:
                 async with session.get(
                     "https://api.soulter.top/astrbot/t2i-endpoints",
@@ -186,9 +186,9 @@ class NetworkRenderStrategy(RenderStrategy):
             try:
                 if return_url:
                     async with (
-                        aiohttp.ClientSession(
-                            trust_env=True,
-                            connector=build_tls_connector(),
+                        shared_tls_session(
+                            client_session_cls=aiohttp.ClientSession,
+                            connector_factory=build_tls_connector,
                         ) as session,
                         session.post(
                             f"{endpoint}/generate",

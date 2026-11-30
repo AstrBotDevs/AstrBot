@@ -284,10 +284,18 @@ class ProviderAnthropic(Provider):
                             if url.startswith("data:"):
                                 try:
                                     _, base64_data = url.split(",", 1)
-                                    # Detect actual image format from binary data
-                                    image_bytes = base64.b64decode(base64_data)
+                                    # Decode only the leading bytes needed for magic-header sniffing.
+                                    prefix = "".join(base64_data[:128].split())[:64]
+                                    header_bytes = (
+                                        base64.b64decode(
+                                            prefix + "=" * (-len(prefix) % 4),
+                                            validate=True,
+                                        )
+                                        if prefix
+                                        else b""
+                                    )
                                     media_type = self._detect_image_mime_type(
-                                        image_bytes
+                                        header_bytes
                                     )
                                     converted_content.append(
                                         {

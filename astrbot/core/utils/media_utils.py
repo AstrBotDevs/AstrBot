@@ -460,7 +460,11 @@ async def detect_image_mime_type_async(
         The detected MIME type, or ``default_mime_type`` when detection fails or
         the format is unknown.
     """
-
+    if isinstance(image_source, bytes):
+        return detect_image_mime_type(
+            image_source,
+            default_mime_type=default_mime_type,
+        )
     return await asyncio.to_thread(
         detect_image_mime_type,
         image_source,
@@ -913,6 +917,14 @@ class MediaResolver:
         preserve_mp3: bool = False,
     ) -> bytes:
         """Resolve media, read bytes, and clean resolver-owned temp files."""
+        if self.media_type != "audio":
+            if self.media_ref.startswith("data:"):
+                return _parse_base64_data_uri(self.media_ref)[1]
+            if self.media_ref.startswith("base64://"):
+                return _decode_base64_payload(
+                    self.media_ref.removeprefix("base64://"),
+                    error_message="invalid base64 media payload",
+                )
         async with self.as_path(
             target_format=target_format,
             preserve_mp3=preserve_mp3,
@@ -954,6 +966,75 @@ class MediaResolver:
             default_mime_type: Fallback MIME type for legacy image base64 payloads
                 whose bytes cannot be identified.
         """
+        if self.media_type == "image" and self.media_ref.startswith(
+            ("data:", "base64://")
+        ):
+            try:
+                if self.media_ref.startswith("data:"):
+                    declared_mime, media_bytes = _parse_base64_data_uri(self.media_ref)
+                    is_legacy_base64_ref = False
+                else:
+                    declared_mime = None
+                    media_bytes = _decode_base64_payload(
+                        self.media_ref.removeprefix("base64://"),
+                        error_message="invalid base64 media payload",
+                    )
+                    is_legacy_base64_ref = True
+            except ValueError as exc:
+                if strict or not is_recoverable_image_error(exc):
+                    raise
+                return None
+
+            mime_type = detect_image_mime_type(media_bytes, default_mime_type=None)
+            if not mime_type:
+                suffix = self.default_suffix or DEFAULT_MEDIA_SUFFIXES.get(
+                    self.media_type, ".bin"
+                )
+                fallback_mime = declared_mime or _guess_mime_type(
+                    Path(f"media{suffix}")
+                )
+                if fallback_mime and fallback_mime.startswith("image/"):
+                    mime_type = fallback_mime
+            if not mime_type and is_legacy_base64_ref:
+                mime_type = default_mime_type
+            if not mime_type:
+                if strict:
+                    raise ValueError(
+                        f"Invalid image file: {describe_media_ref(self.media_ref)}"
+                    )
+                return None
+            return ResolvedMediaData(
+                base64_data=base64.b64encode(media_bytes).decode("utf-8"),
+                mime_type=mime_type,
+            )
+
+        if self.media_type != "audio" and self.media_ref.startswith(
+            ("data:", "base64://")
+        ):
+            if self.media_ref.startswith("data:"):
+                declared_mime, media_bytes = _parse_base64_data_uri(self.media_ref)
+            else:
+                declared_mime = None
+                media_bytes = _decode_base64_payload(
+                    self.media_ref.removeprefix("base64://"),
+                    error_message="invalid base64 media payload",
+                )
+            suffix = self.default_suffix or DEFAULT_MEDIA_SUFFIXES.get(
+                self.media_type, ".bin"
+            )
+            target_suffix = _extension_from_mime_type(declared_mime) or suffix
+            mime_type = (
+                declared_mime
+                or _guess_mime_type(Path(f"media{target_suffix}"))
+                or "application/octet-stream"
+            )
+            resolved_format = target_suffix.lower().lstrip(".") or None
+            return ResolvedMediaData(
+                base64_data=base64.b64encode(media_bytes).decode("utf-8"),
+                mime_type=mime_type,
+                format=resolved_format,
+            )
+
         if self.media_type == "image":
             # Resolve outside as_path(): an image reference that cannot be
             # materialized must degrade to None in non-strict mode, which payload

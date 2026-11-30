@@ -91,3 +91,13 @@ async def test_download_file_writes_successful_response(monkeypatch, tmp_path):
     await io.download_file("https://example.test/ok.bin", str(target_path))
 
     assert target_path.read_bytes() == b"hello world"
+
+
+@pytest.mark.asyncio
+async def test_shared_tls_session_reuses_loop_session_and_cached_ssl():
+    from astrbot.core.utils.http_ssl import shared_tls_session
+
+    async with shared_tls_session() as first:
+        async with shared_tls_session() as second:
+            assert first is second
+    await first.close()

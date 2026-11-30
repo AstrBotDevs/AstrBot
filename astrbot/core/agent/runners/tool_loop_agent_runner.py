@@ -1572,8 +1572,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if isinstance(content_item, TextContent):
                 result_parts.append(content_item.text)
             elif isinstance(content_item, ImageContent):
-                # Cache the image instead of sending directly
-                cached_img = tool_image_cache.save_image(
+                # Cache the image off the event loop instead of sending directly
+                cached_img = await asyncio.to_thread(
+                    tool_image_cache.save_image,
                     base64_data=content_item.data,
                     tool_call_id=tool_call_id,
                     tool_name=tool_name,
@@ -1596,8 +1597,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     and resource.mimeType
                     and resource.mimeType.startswith("image/")
                 ):
-                    # Cache the image instead of sending directly
-                    cached_img = tool_image_cache.save_image(
+                    # Cache the image off the event loop instead of sending directly
+                    cached_img = await asyncio.to_thread(
+                        tool_image_cache.save_image,
                         base64_data=resource.blob,
                         tool_call_id=tool_call_id,
                         tool_name=tool_name,
@@ -1648,9 +1650,19 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 # Build user message with images for LLM to review
                 image_parts = []
                 for cached_img in cached_images:
-                    img_data = tool_image_cache.get_image_base64_by_path(
-                        cached_img.file_path, cached_img.mime_type
-                    )
+                    base64_payload = getattr(cached_img, "base64_data", None)
+                    if base64_payload is not None:
+                        img_data: tuple[str, str] | None = (
+                            base64_payload,
+                            cached_img.mime_type,
+                        )
+                        cached_img.base64_data = None
+                    else:
+                        img_data = await asyncio.to_thread(
+                            tool_image_cache.get_image_base64_by_path,
+                            cached_img.file_path,
+                            cached_img.mime_type,
+                        )
                     if img_data:
                         base64_data, mime_type = img_data
                         image_parts.append(

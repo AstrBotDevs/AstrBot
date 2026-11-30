@@ -12,11 +12,11 @@ from typing import cast
 from urllib.parse import unquote, urlparse
 
 import aiohttp
-import certifi
 import psutil
 from PIL import Image
 
 from .astrbot_path import get_astrbot_temp_path
+from .http_ssl import build_ssl_context_with_certifi, shared_tls_session
 
 logger = logging.getLogger("astrbot")
 
@@ -118,13 +118,11 @@ async def download_image_by_url(
 ) -> str:
     """下载图片, 返回 path"""
     try:
-        ssl_context = ssl.create_default_context(
-            cafile=certifi.where(),
-        )  # 使用 certifi 提供的 CA 证书
-        connector = aiohttp.TCPConnector(ssl=ssl_context)  # 使用 certifi 的根证书
-        async with aiohttp.ClientSession(
-            trust_env=True,
-            connector=connector,
+        async with shared_tls_session(
+            client_session_cls=aiohttp.ClientSession,
+            connector_factory=lambda: aiohttp.TCPConnector(
+                ssl=build_ssl_context_with_certifi()
+            ),
         ) as session:
             if post:
                 async with session.post(url, json=post_data) as resp:
@@ -148,7 +146,7 @@ async def download_image_by_url(
             "This is insecure and exposes the application to man-in-the-middle attacks. "
             "Please investigate and resolve certificate issues."
         )
-        ssl_context = ssl.create_default_context()
+        ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ssl_context.check_hostname = False
         ssl_context.verify_mode = ssl.CERT_NONE
         async with aiohttp.ClientSession() as session:
@@ -295,13 +293,11 @@ async def download_file(
     """
 
     try:
-        ssl_context = ssl.create_default_context(
-            cafile=certifi.where(),
-        )  # 使用 certifi 提供的 CA 证书
-        connector = aiohttp.TCPConnector(ssl=ssl_context)
-        async with aiohttp.ClientSession(
-            trust_env=True,
-            connector=connector,
+        async with shared_tls_session(
+            client_session_cls=aiohttp.ClientSession,
+            connector_factory=lambda: aiohttp.TCPConnector(
+                ssl=build_ssl_context_with_certifi()
+            ),
         ) as session:
             async with session.get(url, timeout=1800) as resp:
                 _raise_for_download_status(resp, url)
@@ -327,7 +323,7 @@ async def download_file(
             "This is insecure and exposes the application to man-in-the-middle attacks. "
             "Please investigate certificate issues with the remote server."
         )
-        ssl_context = ssl.create_default_context()
+        ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ssl_context.check_hostname = False
         ssl_context.verify_mode = ssl.CERT_NONE
         async with aiohttp.ClientSession() as session:

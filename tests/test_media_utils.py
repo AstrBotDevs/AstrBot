@@ -1265,3 +1265,29 @@ def test_convert_image_bytes_reencodes_large_in_range_input(tmp_path, monkeypatc
     assert result is not source
     assert result[:2] == b"\xff\xd8"
     assert len(result) < media_utils.MODEL_IMAGE_MAX_BYTES
+
+
+@pytest.mark.asyncio
+async def test_image_data_uri_and_base64_resolve_in_memory_without_temp_files(
+    monkeypatch,
+):
+    from PIL import Image as PILImage
+
+    def forbid_temp_file(*_args, **_kwargs):
+        raise AssertionError("In-memory base64 image resolution must not touch disk")
+
+    monkeypatch.setattr(media_utils, "_temp_media_path", forbid_temp_file)
+
+    buf = BytesIO()
+    PILImage.new("RGB", (2, 2), (10, 20, 30)).save(buf, format="PNG")
+    raw_bytes = buf.getvalue()
+    encoded = base64.b64encode(raw_bytes).decode("utf-8")
+
+    for ref in (f"data:image/png;base64,{encoded}", f"base64://{encoded}"):
+        resolved = await media_utils.MediaResolver(
+            ref, media_type="image"
+        ).to_base64_data(strict=True)
+        assert resolved is not None
+        assert resolved.mime_type == "image/png"
+        assert resolved.base64_data == encoded
+        assert await media_utils.MediaResolver(ref, media_type="image").to_bytes() == raw_bytes
