@@ -22,6 +22,9 @@ from astrbot.core.utils.storage_cleaner import StorageCleaner
 from astrbot.core.utils.trace_store import get_trace_store
 from astrbot.dashboard.services.diagnostic_service import collect_diagnostics
 
+LOG_SSE_HEARTBEAT = ": heartbeat\n\n"
+LOG_SSE_HEARTBEAT_INTERVAL = 15.0
+
 
 class LogServiceError(Exception):
     pass
@@ -77,7 +80,13 @@ class LogService:
             # Flush response headers through gzip before waiting for log events.
             yield ": connected\n\n"
             while True:
-                message = await queue.get()
+                try:
+                    message = await asyncio.wait_for(
+                        queue.get(), timeout=LOG_SSE_HEARTBEAT_INTERVAL
+                    )
+                except TimeoutError:
+                    yield LOG_SSE_HEARTBEAT
+                    continue
                 current_ts = message.get("time", time.time())
                 yield self.format_log_sse(message, current_ts)
         except asyncio.CancelledError:

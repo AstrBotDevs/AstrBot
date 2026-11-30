@@ -161,6 +161,11 @@ class LiveChatService:
     async def cleanup_session(self, session: LiveChatSession) -> None:
         if session.session_id in self.sessions:
             await self.cleanup_chat_subscriptions(session)
+            webchat_queue_mgr.remove_queues(session.conversation_id)
+            if not getattr(self.chat_service, "chat_runs_by_session", {}).get(
+                session.session_id
+            ):
+                webchat_queue_mgr.remove_queues(session.session_id)
             session.cleanup()
             del self.sessions[session.session_id]
 
