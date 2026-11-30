@@ -2415,7 +2415,7 @@ CONFIG_METADATA_2 = {
                                 "description": "温度参数",
                                 "hint": "控制输出的随机性，范围通常为 0-2，值越高越随机。不推荐手动设置。",
                                 "type": "float",
-                                "default": 0.6,
+                                "default": 1.0,
                                 "slider": {"min": 0, "max": 2, "step": 0.1},
                             },
                             "top_p": {
