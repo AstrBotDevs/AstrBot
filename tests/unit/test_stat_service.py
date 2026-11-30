@@ -2,16 +2,18 @@ import sys
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
 import astrbot.dashboard.services.stat_service as stat_service
+from astrbot.core import astrbot_config
 from astrbot.core.astr_agent_runtime.computer import process_sandbox
 from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
     SandboxRunResult,
     SandboxTimeoutError,
 )
+from astrbot.core.utils import metrics
 from astrbot.dashboard.services.stat_service import StatService
 
 
@@ -213,6 +215,41 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
         "daily_usage",
         "system",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("opt_out_source", ["config", "environment"])
+async def test_get_stat_counts_messages_when_uploads_are_disabled(
+    temp_db, monkeypatch, opt_out_source
+):
+    """Keep dashboard message counts and skip all reporting after opt-out."""
+    monkeypatch.setitem(astrbot_config, "disable_metrics", opt_out_source == "config")
+    monkeypatch.setenv(
+        "ASTRBOT_DISABLE_METRICS", "1" if opt_out_source == "environment" else "0"
+    )
+    monkeypatch.setattr(metrics, "db_helper", temp_db)
+    enqueue = AsyncMock()
+    monkeypatch.setattr(metrics.Metric, "_add_pending_metrics", enqueue)
+    client_session = Mock()
+    monkeypatch.setattr(metrics.aiohttp, "ClientSession", client_session)
+    monkeypatch.setattr(metrics.Metric, "_iid_cache", "test-installation")
+    monkeypatch.setattr(metrics.Metric, "_pending_metrics", {(): {"llm_tick": 1}})
+
+    await metrics.Metric.upload(msg_event_tick=1, adapter_name="webchat")
+    await metrics.Metric.flush()
+
+    # Allow the hour containing the new message to appear in the trend.
+    monkeypatch.setattr(
+        stat_service, "time", SimpleNamespace(time=lambda: time.time() + 7200)
+    )
+    result = await _make_service(temp_db).get_stat(86400, sections="messages")
+    assert result["message_count"] == 1
+    assert {entry["name"]: entry["count"] for entry in result["platform"]} == {
+        "webchat": 1
+    }
+    assert sum(count for _, count in result["message_time_series"]) == 1
+    enqueue.assert_not_called()
+    client_session.assert_not_called()
 
 
 @pytest.mark.asyncio
