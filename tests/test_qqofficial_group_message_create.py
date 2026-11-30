@@ -1054,3 +1054,33 @@ async def test_guild_channel_does_not_generate_placeholder_mention():
         abm.message_str, abm, SimpleNamespace(name="qq_official", id="qq"), "channel-1", None
     )
     assert follow_up_text(event) == ("channel text", None)
+
+
+@pytest.mark.asyncio
+async def test_qqofficial_session_message_id_expires_after_ttl(monkeypatch):
+    from astrbot.core.platform.sources.qqofficial import (
+        qqofficial_platform_adapter as qo_mod,
+    )
+
+    clock = [1000.0]
+    monkeypatch.setattr(qo_mod.time, "monotonic", lambda: clock[0])
+    adapter = QQOfficialPlatformAdapter(
+        {
+            "id": "qq-official-test",
+            "appid": "123",
+            "secret": "secret",
+            "enable_group_c2c": True,
+            "enable_guild_direct_message": False,
+        },
+        {},
+        asyncio.Queue(),
+    )
+    adapter.remember_session_scene("guild-ch", "channel")
+    adapter.remember_session_message_id("old-session", "msg-old")
+    adapter.remember_session_message_id("guild-ch", "msg-guild")
+    clock[0] += qo_mod.SESSION_MESSAGE_ID_TTL_SECONDS + 1.0
+    adapter.remember_session_message_id("fresh-session", "msg-fresh")
+
+    assert "old-session" not in adapter._session_last_message_id
+    assert "guild-ch" not in adapter._session_last_message_id
+    assert adapter._session_last_message_id["fresh-session"] == "msg-fresh"

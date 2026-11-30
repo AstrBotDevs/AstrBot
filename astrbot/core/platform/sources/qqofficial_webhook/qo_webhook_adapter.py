@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import OrderedDict
 from typing import Any, cast
 
 import botpy
@@ -125,7 +126,8 @@ class QQOfficialWebhookPlatformAdapter(Platform):
         _ensure_group_message_create_parser()
         self.webhook_helper = None
         self._session_last_message_id: dict[str, str] = {}
-        self._session_scene: dict[str, str] = {}
+        self._session_last_message_at: dict[str, float] = {}
+        self._session_scene: OrderedDict[str, str] = OrderedDict()
         self._allow_group_proactive_send = True
 
     async def send_by_session(
@@ -140,14 +142,14 @@ class QQOfficialWebhookPlatformAdapter(Platform):
         )
 
     def remember_session_message_id(self, session_id: str, message_id: str) -> None:
-        if not session_id or not message_id:
-            return
-        self._session_last_message_id[session_id] = message_id
+        QQOfficialPlatformAdapter.remember_session_message_id(
+            cast(Any, self), session_id, message_id
+        )
 
     def remember_session_scene(self, session_id: str, scene: str) -> None:
-        if not session_id or not scene:
-            return
-        self._session_scene[session_id] = scene
+        QQOfficialPlatformAdapter.remember_session_scene(
+            cast(Any, self), session_id, scene
+        )
 
     def _extract_message_id(self, ret: Any) -> str | None:
         if isinstance(ret, dict):

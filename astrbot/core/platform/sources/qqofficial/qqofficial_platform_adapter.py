@@ -5,6 +5,7 @@ import logging
 import os
 import random
 import time
+from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -50,6 +51,9 @@ from .qqofficial_message_event import QQOfficialMessageEvent
 # remove logger handler
 for handler in logging.root.handlers[:]:
     logging.root.removeHandler(handler)
+
+SESSION_MESSAGE_ID_TTL_SECONDS = 600.0
+SESSION_SCENE_MAX_CACHE_SIZE = 4096
 
 
 def _set_raw_message_fields(message: Any, data: dict[str, Any]) -> None:
@@ -363,7 +367,8 @@ class QQOfficialPlatformAdapter(Platform):
         _ensure_group_message_create_parser()
 
         self._session_last_message_id: dict[str, str] = {}
-        self._session_scene: dict[str, str] = {}
+        self._session_last_message_at: dict[str, float] = {}
+        self._session_scene: OrderedDict[str, str] = OrderedDict()
         self._allow_group_proactive_send = True
 
         self.test_mode = os.environ.get("TEST_MODE", "off") == "on"
@@ -444,6 +449,15 @@ class QQOfficialPlatformAdapter(Platform):
             return
 
         # 主动推送不需要 msg_id，见 https://github.com/AstrBotDevs/AstrBot/issues/7904
+        last_message_at = getattr(self, "_session_last_message_at", None)
+        if isinstance(last_message_at, dict):
+            recorded_at = last_message_at.get(session.session_id)
+            if (
+                recorded_at is not None
+                and time.monotonic() - recorded_at > SESSION_MESSAGE_ID_TTL_SECONDS
+            ):
+                last_message_at.pop(session.session_id, None)
+                self._session_last_message_id.pop(session.session_id, None)
         msg_id = self._session_last_message_id.get(session.session_id)
         scene = self._session_scene.get(session.session_id)
         allow_group_proactive_send = (
@@ -630,12 +644,26 @@ class QQOfficialPlatformAdapter(Platform):
     def remember_session_message_id(self, session_id: str, message_id: str) -> None:
         if not session_id or not message_id:
             return
+        now = time.monotonic()
+        cutoff = now - SESSION_MESSAGE_ID_TTL_SECONDS
+        while self._session_last_message_at:
+            oldest_sid, oldest_ts = next(iter(self._session_last_message_at.items()))
+            if oldest_ts >= cutoff:
+                break
+            self._session_last_message_at.pop(oldest_sid, None)
+            self._session_last_message_id.pop(oldest_sid, None)
+        self._session_last_message_at.pop(session_id, None)
+        self._session_last_message_at[session_id] = now
         self._session_last_message_id[session_id] = message_id
 
     def remember_session_scene(self, session_id: str, scene: str) -> None:
         if not session_id or not scene:
             return
         self._session_scene[session_id] = scene
+        if isinstance(self._session_scene, OrderedDict):
+            self._session_scene.move_to_end(session_id)
+            while len(self._session_scene) > SESSION_SCENE_MAX_CACHE_SIZE:
+                self._session_scene.popitem(last=False)
 
     def _extract_message_id(self, ret: Any) -> str | None:
         if isinstance(ret, dict):

@@ -6,6 +6,7 @@
 
 import asyncio
 import json
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
@@ -34,6 +35,7 @@ from astrbot.core.utils.session_lock import SessionLockManager
 
 # Allow SQLite's 30-second busy timeout to settle before cancelling a delete.
 DELETION_TIMEOUT_SECONDS = 35
+SESSION_CONVERSATIONS_MAX_CACHE_SIZE = 4096
 
 
 class ConversationManager:
@@ -42,7 +44,7 @@ class ConversationManager:
     def __init__(
         self, db_helper: BaseDatabase, acm: "AstrBotConfigManager | None" = None
     ) -> None:
-        self.session_conversations: dict[str, str] = {}
+        self.session_conversations: OrderedDict[str, str] = OrderedDict()
         self._selection_locks = SessionLockManager(
             acquisition_timeout=DELETION_TIMEOUT_SECONDS
         )
@@ -305,7 +307,7 @@ class ConversationManager:
                 title=title,
                 persona_id=persona_id,
             )
-            self.session_conversations[unified_msg_origin] = conv.conversation_id
+            self._remember_selection(unified_msg_origin, conv.conversation_id)
             await sp.session_put(
                 unified_msg_origin, "sel_conv_id", conv.conversation_id
             )
@@ -325,7 +327,7 @@ class ConversationManager:
             target = await self.db.get_conversation_by_id(conversation_id)
             if target is None or target.user_id != unified_msg_origin:
                 raise ValueError("Conversation not found or inaccessible")
-            self.session_conversations[unified_msg_origin] = conversation_id
+            self._remember_selection(unified_msg_origin, conversation_id)
             await sp.session_put(unified_msg_origin, "sel_conv_id", conversation_id)
 
     async def delete_conversation(
@@ -442,6 +444,18 @@ class ConversationManager:
         async with self._selection_locks.acquire_lock(unified_msg_origin):
             return await self._load_selection(unified_msg_origin)
 
+    def _remember_selection(
+        self, unified_msg_origin: str, conversation_id: str
+    ) -> None:
+        """Record an origin's selected conversation while bounding cache size."""
+        self.session_conversations[unified_msg_origin] = conversation_id
+        if isinstance(self.session_conversations, OrderedDict):
+            self.session_conversations.move_to_end(unified_msg_origin)
+            while (
+                len(self.session_conversations) > SESSION_CONVERSATIONS_MAX_CACHE_SIZE
+            ):
+                self.session_conversations.popitem(last=False)
+
     async def _load_selection(self, unified_msg_origin: str) -> str | None:
         """Read through the selection cache while holding the origin's lock.
 
@@ -452,10 +466,13 @@ class ConversationManager:
             The selected conversation ID, if present.
         """
         ret = self.session_conversations.get(unified_msg_origin, None)
-        if not ret:
+        if ret:
+            if isinstance(self.session_conversations, OrderedDict):
+                self.session_conversations.move_to_end(unified_msg_origin)
+        else:
             ret = await sp.session_get(unified_msg_origin, "sel_conv_id", None)
             if ret:
-                self.session_conversations[unified_msg_origin] = ret
+                self._remember_selection(unified_msg_origin, ret)
         return ret
 
     async def get_conversation(

@@ -27,6 +27,7 @@ class RateLimitStage(Stage):
         # 限流参数
         self.rate_limit_count: int = 0
         self.rate_limit_time: timedelta = timedelta(0)
+        self._last_cleanup: datetime | None = None
 
     async def initialize(self, ctx: PipelineContext) -> None:
         """初始化限流器，根据配置设置限流参数。"""
@@ -61,6 +62,24 @@ class RateLimitStage(Stage):
 
         async with self.locks[umo]:  # 确保同一会话不会并发修改队列
             now = datetime.now()
+            cleanup_interval = max(self.rate_limit_time, timedelta(seconds=60))
+            if (
+                self._last_cleanup is None
+                or now - self._last_cleanup >= cleanup_interval
+            ):
+                self._last_cleanup = now
+                expiry_threshold = now - self.rate_limit_time
+                for key in list(self.event_timestamps):
+                    if key == umo:
+                        continue
+                    queued = self.event_timestamps[key]
+                    if not queued or queued[-1] < expiry_threshold:
+                        lock = self.locks.get(key)
+                        if lock is None or (
+                            not lock.locked() and not getattr(lock, "_waiters", None)
+                        ):
+                            self.event_timestamps.pop(key, None)
+                            self.locks.pop(key, None)
             # 检查并处理限流，可能需要多次检查直到满足条件
             while True:
                 timestamps = self.event_timestamps[umo]

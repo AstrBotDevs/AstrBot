@@ -111,3 +111,43 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
     assert sleep_durations == pytest.approx([expected_stall, expected_stall])
     timestamps = list(limiter.event_timestamps[FakeEvent.unified_msg_origin])
     assert timestamps == sorted(timestamps)
+
+
+@pytest.mark.asyncio
+async def test_expired_idle_sessions_and_selection_cache_are_evicted(monkeypatch):
+    """Evict expired unheld rate-limit keys and bound ConversationManager's LRU cache."""
+    from astrbot.core import conversation_mgr
+
+    virtual_seconds = 0.0
+    base_time = real_datetime(2026, 1, 1)
+
+    class FakeDateTime(real_datetime):
+        @classmethod
+        def now(cls) -> real_datetime:
+            return base_time + timedelta(seconds=virtual_seconds)
+
+    monkeypatch.setattr(rate_limit_stage, "datetime", FakeDateTime)
+    limiter = rate_limit_stage.RateLimitStage()
+    limiter.rate_limit_count = 2
+    limiter.rate_limit_time = timedelta(seconds=60)
+    limiter.rl_strategy = "discard"
+
+    stale_umo = "platform-a:GroupMessage:stale"
+    active_umo = "platform-a:GroupMessage:active"
+    await limiter.process(FakeEvent(unified_msg_origin=stale_umo))
+    assert stale_umo in limiter.event_timestamps and stale_umo in limiter.locks
+
+    virtual_seconds = 65.0
+    await limiter.process(FakeEvent(unified_msg_origin=active_umo))
+    assert stale_umo not in limiter.event_timestamps
+    assert stale_umo not in limiter.locks
+    assert set(limiter.event_timestamps) == {active_umo}
+
+    monkeypatch.setattr(conversation_mgr, "SESSION_CONVERSATIONS_MAX_CACHE_SIZE", 2)
+    mgr = conversation_mgr.ConversationManager(None)  # type: ignore[arg-type]
+    mgr._remember_selection("umo-1", "c1")
+    mgr._remember_selection("umo-2", "c2")
+    monkeypatch.setattr(conversation_mgr.sp, "session_get", lambda *_a, **_k: None)
+    assert await mgr._load_selection("umo-1") == "c1"
+    mgr._remember_selection("umo-3", "c3")
+    assert dict(mgr.session_conversations) == {"umo-1": "c1", "umo-3": "c3"}
