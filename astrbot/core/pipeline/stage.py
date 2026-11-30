@@ -33,13 +33,14 @@ class Stage(abc.ABC):
     def process(
         self,
         event: AstrMessageEvent,
-    ) -> Awaitable[None | AsyncGenerator[None, None]] | AsyncGenerator[None, None]:
+    ) -> Awaitable[None] | AsyncGenerator[None, None]:
         """Process an event in the pipeline.
 
         Args:
             event: Event to process.
 
         Returns:
-            An awaitable or an async generator that yields to downstream stages.
+            An awaitable that resolves to None or an async generator that yields
+            control to downstream stages.
         """
         raise NotImplementedError
