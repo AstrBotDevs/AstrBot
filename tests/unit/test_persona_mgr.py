@@ -188,3 +188,29 @@ async def test_resolve_selected_persona_session_rule_default_uses_db_default():
     assert persona is not None
     assert persona["prompt"] == "USER DEFAULT"
     assert use_webchat_special_default is False
+
+
+def test_begin_dialogs_processed_marks_no_save_and_is_begin_dialog():
+    persona = make_persona("tone", "Speak casually.")
+    persona.begin_dialogs = ["Hi!", "Hey there!"]
+    manager = make_manager([persona, make_persona("empty", "Plain.")])
+
+    resolved = manager.get_persona_v3_by_id("tone")
+    assert resolved is not None
+    assert resolved["_begin_dialogs_processed"] == [
+        {
+            "role": "user",
+            "content": "Hi!",
+            "_no_save": True,
+            "_is_begin_dialog": True,
+        },
+        {
+            "role": "assistant",
+            "content": "Hey there!",
+            "_no_save": True,
+            "_is_begin_dialog": True,
+        },
+    ]
+    empty = manager.get_persona_v3_by_id("empty")
+    assert empty is not None
+    assert empty["_begin_dialogs_processed"] == []

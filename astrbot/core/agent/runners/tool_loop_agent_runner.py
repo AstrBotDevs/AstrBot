@@ -77,6 +77,7 @@ from ..message import (
     ContentPart,
     Message,
     ToolCallMessageSegment,
+    isolate_begin_dialogs_messages,
     load_messages,
 )
 from ..output import OutputComponent, PlainOutput, ReasoningOutput
@@ -369,6 +370,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         # append existing messages in the run context
         messages = load_messages(request.contexts or [])
+        system_prompt = request.system_prompt or ""
+        messages, system_prompt = isolate_begin_dialogs_messages(
+            messages, system_prompt
+        )
         if (
             request.prompt is not None
             or request.image_urls
@@ -377,10 +382,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         ):
             m = await self._assemble_request_context_for_provider(request)
             messages.append(Message.model_validate(m))
-        if request.system_prompt:
+        if system_prompt:
             messages.insert(
                 0,
-                Message(role="system", content=request.system_prompt),
+                Message(role="system", content=system_prompt),
             )
         self.run_context.messages = messages
 

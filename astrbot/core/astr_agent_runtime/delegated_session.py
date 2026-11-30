@@ -14,7 +14,9 @@ from astrbot.core.agent.message import (
     ImageURLPart,
     Message,
     TextPart,
+    build_begin_dialogs_boundary,
     dump_messages,
+    ensure_begin_dialogs_system_instruction,
     load_messages,
 )
 from astrbot.core.agent.run_context import ContextWrapper
@@ -209,9 +211,15 @@ class DelegatedAgentSession(NativeAgentSession):
             token_usage=token_usage,
             initial_dialogs=load_messages(
                 [
-                    {**item.model_dump(), "_no_save": item._no_save}
-                    if isinstance(item, Message)
-                    else copy.deepcopy(item)
+                    {
+                        **(
+                            dump_messages([item], include_temporary=True)[0]
+                            if isinstance(item, Message)
+                            else copy.deepcopy(item)
+                        ),
+                        "_no_save": True,
+                        "_is_begin_dialog": True,
+                    }
                     for item in dialogs
                 ]
             ),
@@ -293,8 +301,20 @@ class DelegatedAgentSession(NativeAgentSession):
             if request.sequence == 1
             else Message(role="user", content=format_input_content(request.content))
         )
+        using_initial_dialogs = not conversation.messages and bool(
+            conversation.initial_dialogs
+        )
         history = [
-            *(conversation.messages or conversation.initial_dialogs),
+            *(
+                [
+                    *conversation.initial_dialogs,
+                    *load_messages(
+                        build_begin_dialogs_boundary(conversation.initial_dialogs)
+                    ),
+                ]
+                if using_initial_dialogs
+                else conversation.messages
+            ),
             user_message,
         ]
 
@@ -354,9 +374,10 @@ class DelegatedAgentSession(NativeAgentSession):
             raise ValueError(
                 f"Agent provider is unavailable: {conversation.provider_id}"
             )
-        instructions = ProviderRequest(
-            system_prompt=f"<persona_instructions>\n{conversation.instructions}\n</persona_instructions>\n"
-        )
+        system_prompt = f"<persona_instructions>\n{conversation.instructions}\n</persona_instructions>\n"
+        if using_initial_dialogs:
+            system_prompt = ensure_begin_dialogs_system_instruction(system_prompt)
+        instructions = ProviderRequest(system_prompt=system_prompt)
         await apply_skills(
             instructions,
             config.get("provider_settings", {}),

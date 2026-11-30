@@ -12,7 +12,7 @@ import mcp
 from astrbot import logger
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.mcp_client import MCPTool
-from astrbot.core.agent.message import Message
+from astrbot.core.agent.message import Message, load_messages
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -367,7 +367,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                     contexts.append(
                         dialog
                         if isinstance(dialog, Message)
-                        else Message.model_validate(dialog)
+                        else load_messages([dialog])[0]
                     )
                 except Exception:
                     continue
