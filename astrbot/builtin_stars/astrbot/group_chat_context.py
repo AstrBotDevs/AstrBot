@@ -1,6 +1,7 @@
 import datetime
 import json
 import random
+import time
 import uuid
 from collections import defaultdict, deque
 
@@ -37,6 +38,7 @@ GROUP_HISTORY_HEADER = (
 )
 GROUP_HISTORY_FOOTER = "\n--- END CONTEXT ---\n</system_reminder>"
 DEFAULT_GROUP_MESSAGE_MAX_CNT = 1000
+STALE_GROUP_BUFFER_TTL_SECONDS = 48 * 3600.0
 
 
 class GroupChatContext:
@@ -45,6 +47,7 @@ class GroupChatContext:
         self.context = context
         self.raw_records: dict[str, deque[str]] = defaultdict(deque)
         self._record_ids: dict[str, deque[str]] = defaultdict(deque)
+        self._last_active: dict[str, float] = {}
 
     def cfg(self, event: AstrMessageEvent):
         cfg = self.context.get_config(umo=event.unified_msg_origin)
@@ -134,6 +137,7 @@ class GroupChatContext:
         """
         records = self.raw_records.pop(umo, None)
         self._record_ids.pop(umo, None)
+        self._last_active.pop(umo, None)
         return len(records) if records else 0
 
     def clear_platform(self, platform_id: str) -> None:
@@ -151,6 +155,18 @@ class GroupChatContext:
             return
 
         umo = event.unified_msg_origin
+        now = time.monotonic()
+        cutoff = now - STALE_GROUP_BUFFER_TTL_SECONDS
+        while self._last_active:
+            oldest_umo, oldest_ts = next(iter(self._last_active.items()))
+            if oldest_ts >= cutoff:
+                break
+            self._last_active.pop(oldest_umo, None)
+            self.raw_records.pop(oldest_umo, None)
+            self._record_ids.pop(oldest_umo, None)
+        self._last_active.pop(umo, None)
+        self._last_active[umo] = now
+
         cfg = self.cfg(event)
         records = self.raw_records[umo]
         final_message = await self._format_message(event, cfg)
@@ -184,6 +200,10 @@ class GroupChatContext:
         while record_ids.popleft() != record_id:
             records_to_inject.append(records.popleft())
         records.popleft()
+        if not records:
+            self.raw_records.pop(umo, None)
+            self._record_ids.pop(umo, None)
+            self._last_active.pop(umo, None)
 
         if records_to_inject:
             req.extra_user_content_parts.append(

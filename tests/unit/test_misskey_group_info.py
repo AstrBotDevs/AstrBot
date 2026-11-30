@@ -133,3 +133,26 @@ async def test_get_group_falls_back_when_room_api_is_unavailable() -> None:
     assert group.group_name == "Cached room"
     assert group.group_owner == "owner-id"
     assert group.members is None
+
+
+@pytest.mark.asyncio
+async def test_user_cache_evicts_least_recently_used_entries(monkeypatch) -> None:
+    from astrbot.core.platform.sources.misskey import misskey_utils
+
+    monkeypatch.setattr(misskey_utils, "MAX_USER_CACHE_SIZE", 2)
+    adapter = make_adapter()
+
+    for idx in range(1, 4):
+        await adapter.convert_message(
+            {
+                "id": f"note-{idx}",
+                "text": "hi",
+                "user": {"id": f"u{idx}", "username": f"user{idx}"},
+            }
+        )
+        if idx == 2:
+            # Refresh u1 before u3 arrives so u2 becomes LRU.
+            adapter._user_cache.move_to_end("u1")
+
+    assert list(adapter._user_cache.keys()) == ["u1", "u3"]
+    assert adapter._user_cache["u1"]["reply_to_note_id"] == "note-1"

@@ -300,3 +300,56 @@ async def test_format_message_truncates_long_json_card_fields():
     formatted = await context._format_message(event, {})
 
     assert f"Description: {'a' * 200}...]" in formatted
+
+
+@pytest.mark.asyncio
+async def test_group_context_pops_empty_buffers_and_evicts_stale_groups(monkeypatch):
+    from astrbot.api.provider import ProviderRequest
+    from astrbot.builtin_stars.astrbot import group_chat_context as gcc_mod
+
+    clock = [100.0]
+    monkeypatch.setattr(gcc_mod.time, "monotonic", lambda: clock[0])
+    ctx = MagicMock()
+    ctx.get_config.return_value = {
+        "provider_ltm_settings": {
+            "group_message_max_cnt": 100,
+            "image_caption": False,
+            "active_reply": {
+                "enable": False,
+                "method": "possibility_reply",
+                "possibility_reply": 0.0,
+            },
+        },
+        "provider_settings": {"image_caption_prompt": ""},
+    }
+    cache = GroupChatContext(MagicMock(), ctx)
+
+    def build_group_event(umo: str, text: str):
+        ev = make_event(umo)
+        ev.get_message_type.return_value = MessageType.GROUP_MESSAGE
+        ev.message_obj = SimpleNamespace(
+            sender=SimpleNamespace(nickname="Alice"), message=[Plain(text)]
+        )
+        ev.get_messages.return_value = [Plain(text)]
+        return ev
+
+    stale_umo = "qq:GroupMessage:stale"
+    active_umo = "qq:GroupMessage:active"
+    await cache.handle_message(build_group_event(stale_umo, "old msg"))
+    assert stale_umo in cache.raw_records
+
+    # Advance past 48h TTL; next message evicts stale_umo without touching active_umo.
+    clock[0] += gcc_mod.STALE_GROUP_BUFFER_TTL_SECONDS + 1.0
+    first_active = build_group_event(active_umo, "context msg")
+    second_active = build_group_event(active_umo, "wake msg")
+    await cache.handle_message(first_active)
+    await cache.handle_message(second_active)
+    assert stale_umo not in cache.raw_records
+    assert len(cache.raw_records[active_umo]) == 2
+
+    req = ProviderRequest(prompt="wake msg")
+    await cache.on_req_llm(second_active, req)
+    assert len(req.extra_user_content_parts) == 1
+    assert "context msg" in req.extra_user_content_parts[0].text
+    assert active_umo not in cache.raw_records
+    assert active_umo not in cache._record_ids

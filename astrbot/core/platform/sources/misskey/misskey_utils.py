@@ -1,5 +1,6 @@
 """Misskey 平台适配器通用工具函数"""
 
+from collections import OrderedDict
 from typing import Any
 
 from deprecated import deprecated
@@ -7,6 +8,8 @@ from deprecated import deprecated
 import astrbot.api.message_components as Comp
 from astrbot.api.platform import AstrBotMessage, MessageMember, MessageType
 from astrbot.core.utils.media_utils import MediaResolver
+
+MAX_USER_CACHE_SIZE = 4096
 
 
 class FileIDExtractor:
@@ -459,6 +462,10 @@ def cache_user_info(
         }
 
     user_cache[sender_info["sender_id"]] = user_cache_data
+    if isinstance(user_cache, OrderedDict):
+        user_cache.move_to_end(sender_info["sender_id"])
+        while len(user_cache) > MAX_USER_CACHE_SIZE:
+            user_cache.popitem(last=False)
 
 
 def cache_room_info(
@@ -480,6 +487,10 @@ def cache_room_info(
             "visibility": "specified",
             "visible_user_ids": [bot_self_id],
         }
+        if isinstance(user_cache, OrderedDict):
+            user_cache.move_to_end(room_cache_key)
+            while len(user_cache) > MAX_USER_CACHE_SIZE:
+                user_cache.popitem(last=False)
 
 
 async def resolve_component_url_or_path(

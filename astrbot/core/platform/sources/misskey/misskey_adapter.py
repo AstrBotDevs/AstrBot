@@ -1,6 +1,7 @@
 import asyncio
 import os
 import random
+from collections import OrderedDict
 from typing import Any
 
 import astrbot.api.message_components as Comp
@@ -96,7 +97,7 @@ class MisskeyPlatformAdapter(Platform):
         self._running = False
         self.bot_self_id = ""
         self._bot_username = ""
-        self._user_cache = {}
+        self._user_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
     def meta(self) -> PlatformMetadata:
         default_config = {
@@ -395,6 +396,10 @@ class MisskeyPlatformAdapter(Platform):
                 user_info = None
                 if user_id_for_cache:
                     user_info = self._user_cache.get(user_id_for_cache)
+                    if user_info is not None and isinstance(
+                        self._user_cache, OrderedDict
+                    ):
+                        self._user_cache.move_to_end(user_id_for_cache)
 
                 text = add_at_mention_if_needed(text, user_info, has_at_user)
 
@@ -598,6 +603,10 @@ class MisskeyPlatformAdapter(Platform):
 
                     # 获取用户缓存信息（包含reply_to_note_id）
                     user_info_for_reply = self._user_cache.get(user_id_for_cache, {})
+                    if user_id_for_cache in self._user_cache and isinstance(
+                        self._user_cache, OrderedDict
+                    ):
+                        self._user_cache.move_to_end(user_id_for_cache)
 
                     visibility, visible_user_ids = resolve_message_visibility(
                         user_id=user_id_for_cache,
