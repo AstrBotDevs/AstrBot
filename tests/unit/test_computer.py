@@ -1,6 +1,6 @@
 """Tests for the built-in runtime computer module.
 
-This module tests the ComputerClient, Booter implementations (local, shipyard, boxlite),
+This module tests the ComputerClient, Booter implementations (local, shipyard),
 filesystem operations, Python execution, shell execution, and security restrictions.
 """
 
@@ -157,7 +157,7 @@ class TestLocalShellComponent:
                 cwd=str(tmp_path),
             )
             assert result["exit_code"] == 0
-            assert "content" in result["stdout"]
+            assert result["stdout"].replace("\r\n", "\n") == "content\n"
 
     @pytest.mark.asyncio
     async def test_exec_with_env(self):

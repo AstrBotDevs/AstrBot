@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.api.event import filter
 from astrbot.core.message.components import ButtonInteraction
 from astrbot.core.pipeline.waking_check.stage import (
     WakingCheckStage,
@@ -26,6 +27,25 @@ def test_button_action_filter_matches_action():
     assert ButtonActionFilter().filter(event, {})
     assert ButtonActionFilter("approve").filter(event, {})
     assert not ButtonActionFilter("reject").filter(event, {})
+
+
+def test_public_button_action_decorator_registers_filter():
+    async def handle_approve(self, event):
+        pass
+
+    full_name = f"{handle_approve.__module__}_{handle_approve.__name__}"
+    try:
+        decorated = filter.button_action("approve")(handle_approve)
+        assert decorated is handle_approve
+        metadata = star_handlers_registry.get_handler_by_full_name(full_name)
+        assert metadata is not None
+        assert len(metadata.event_filters) == 1
+        assert isinstance(metadata.event_filters[0], ButtonActionFilter)
+        assert metadata.event_filters[0].action_id == "approve"
+    finally:
+        metadata = star_handlers_registry.get_handler_by_full_name(full_name)
+        if metadata is not None:
+            star_handlers_registry.remove(metadata)
 
 
 @pytest.mark.asyncio

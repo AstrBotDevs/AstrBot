@@ -359,7 +359,7 @@ class TestAstrBotConfigLoad:
 
         assert config.check_exist() is True
 
-        os.remove(temp_config_path)
+        Path(temp_config_path).unlink()
         assert config.check_exist() is False
 
     @pytest.mark.parametrize("existing_empty_file", [False, True])

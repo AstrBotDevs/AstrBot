@@ -561,16 +561,22 @@ class TestApplyKb:
         """Test applying knowledge base when no result is returned."""
         req = ProviderRequest(prompt="test", system_prompt="System")
         config = ama.MainAgentBuildConfig(tool_call_timeout=60, kb_agentic_mode=False)
+        retrieve = AsyncMock(return_value=None)
 
         with patch.object(
             knowledge_base_build,
             "retrieve_knowledge_base",
-            AsyncMock(return_value=None),
+            retrieve,
         ):
             await knowledge_base_build.apply_knowledge_base(
                 mock_event, req, mock_context, config
             )
 
+        retrieve.assert_awaited_once_with(
+            query="test",
+            umo=mock_event.unified_msg_origin,
+            context=mock_context,
+        )
         assert req.extra_user_content_parts == []
 
     @pytest.mark.asyncio

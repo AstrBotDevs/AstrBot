@@ -1,32 +1,14 @@
 """Test knowledge base lookup by name and UUID (issue #9529)"""
 
-import sys
-import types
 from unittest.mock import MagicMock
 
 import pytest
 
-
-@pytest.fixture
-def kb_manager_cls():
-    """Import real KnowledgeBaseManager without triggering circular ProviderManager import."""
-    original = sys.modules.get("astrbot.core.provider.manager")
-    if original is None:
-        stub = types.ModuleType("astrbot.core.provider.manager")
-        stub.ProviderManager = type("ProviderManager", (), {})
-        sys.modules["astrbot.core.provider.manager"] = stub
-    try:
-        from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
-
-        yield KnowledgeBaseManager
-    finally:
-        if original is None:
-            sys.modules.pop("astrbot.core.provider.manager", None)
+from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
+from astrbot.core.knowledge_base.models import KnowledgeBase
 
 
 def _make_kb_helper(kb_id: str, kb_name: str) -> MagicMock:
-    from astrbot.core.knowledge_base.models import KnowledgeBase
-
     helper = MagicMock()
     helper.kb = KnowledgeBase(
         kb_id=kb_id,
@@ -54,11 +36,9 @@ class TestKBNameUUIDLookup:
             ("non-existent-kb", None),
         ],
     )
-    async def test_get_kb_by_name_and_uuid_fallback(
-        self, kb_manager_cls, query, expected_id
-    ):
+    async def test_get_kb_by_name_and_uuid_fallback(self, query, expected_id):
         kb_id = "bb47bf6f-3315-49bd-9c9a-7cc4aa9abbac"
-        kb_mgr = kb_manager_cls.__new__(kb_manager_cls)
+        kb_mgr = KnowledgeBaseManager.__new__(KnowledgeBaseManager)
         kb_mgr.kb_insts = {kb_id: _make_kb_helper(kb_id, "测试")}
 
         result = await kb_mgr.get_kb_by_name(query)
@@ -66,10 +46,10 @@ class TestKBNameUUIDLookup:
         assert (result.kb.kb_id if result else None) == expected_id
 
     @pytest.mark.asyncio
-    async def test_get_kb_by_name_prefers_name_over_uuid(self, kb_manager_cls):
+    async def test_get_kb_by_name_prefers_name_over_uuid(self):
         kb1_id = "test-uuid-123"
         kb2_id = "test-uuid-456"
-        kb_mgr = kb_manager_cls.__new__(kb_manager_cls)
+        kb_mgr = KnowledgeBaseManager.__new__(KnowledgeBaseManager)
         kb_mgr.kb_insts = {
             kb1_id: _make_kb_helper(kb1_id, "KB One"),
             kb2_id: _make_kb_helper(kb2_id, kb1_id),

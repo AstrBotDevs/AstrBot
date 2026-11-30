@@ -251,6 +251,7 @@ class TestEventLoopCleanup:
         import gc
 
         gc.collect()
+        gc.collect()
 
         # The per-loop manager should be cleaned up when the loop is closed
         # because WeakKeyDictionary removes entries when the key (loop) is gone

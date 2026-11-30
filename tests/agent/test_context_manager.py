@@ -530,6 +530,25 @@ class TestContextManager:
     # ==================== Token-based Compression Tests ====================
 
     @pytest.mark.asyncio
+    async def test_token_compression_not_triggered_below_threshold(self):
+        """Test that compression is not triggered below threshold."""
+        config = ContextConfig(max_context_tokens=1000)
+        manager = ContextManager(config)
+        real_compressor = manager.compressor
+        mock_compressor = AsyncMock(wraps=real_compressor)
+        mock_compressor.should_compress = MagicMock(
+            wraps=real_compressor.should_compress
+        )
+        manager.compressor = mock_compressor
+
+        messages = [self.create_message("user", "Hi" * 50)]  # ~100 tokens < 820
+        result = await manager.process(messages)
+
+        mock_compressor.should_compress.assert_called_once()
+        mock_compressor.assert_not_awaited()
+        assert result == messages
+
+    @pytest.mark.asyncio
     async def test_token_compression_triggered_above_threshold(self):
         """Test that compression is triggered above threshold."""
         config = ContextConfig(max_context_tokens=100, truncate_turns=1)
