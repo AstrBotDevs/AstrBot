@@ -60,6 +60,7 @@ def create_genai_async_client(
     api_base: str | None = None,
     timeout: int | float = 180,
     proxy: str = "",
+    http_client: httpx.AsyncClient | None = None,
 ) -> tuple[Any, httpx.AsyncClient]:
     """Create a ``genai.Client(...).aio`` and its owned ``httpx.AsyncClient``.
 
@@ -74,6 +75,7 @@ def create_genai_async_client(
         api_base: Optional API base URL override.
         timeout: Request timeout in seconds.
         proxy: Optional proxy URL string.
+        http_client: Existing transport to reuse for the same provider.
 
     Returns:
         A tuple of ``(async_client, http_client)`` where ``http_client`` is
@@ -83,14 +85,16 @@ def create_genai_async_client(
     headers = dict(request_headers)
     shared_ssl_ctx = build_ssl_context_with_certifi()
 
-    http_client = create_proxy_client(
-        provider_label,
-        proxy,
-        base_url=normalized_base,
-        timeout=timeout,
-        trust_env=not bool(proxy),
-        verify=shared_ssl_ctx,
-    )
+    owns_new_client = http_client is None
+    if http_client is None:
+        http_client = create_proxy_client(
+            provider_label,
+            proxy,
+            base_url=normalized_base,
+            timeout=timeout,
+            trust_env=not bool(proxy),
+            verify=shared_ssl_ctx,
+        )
 
     try:
         http_options = types.HttpOptions(
@@ -109,10 +113,11 @@ def create_genai_async_client(
             http_options=http_options,
         ).aio
     except BaseException:
-        try:
-            http_client._transport.close()
-        except Exception:
-            pass
+        if owns_new_client:
+            try:
+                http_client._transport.close()
+            except Exception:
+                pass
         raise
 
     # Keep only AstrBot's UA across SDK versions that merge header case variants.

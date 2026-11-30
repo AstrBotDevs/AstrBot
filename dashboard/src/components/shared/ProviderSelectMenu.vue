@@ -14,12 +14,10 @@
           class="provider-trigger"
           :class="`provider-trigger--${variant}`"
           type="button"
+          :title="modelOnly ? (modelValue as string) || undefined : undefined"
         >
           <span class="provider-trigger-copy">
             <span class="provider-trigger-title">{{ triggerTitle }}</span>
-            <span v-if="triggerMeta" class="provider-trigger-meta">
-              {{ triggerMeta }}
-            </span>
           </span>
           <v-icon class="provider-trigger-chevron" size="18">
             mdi-chevron-down
@@ -494,6 +492,8 @@ const props = withDefaults(
     variant?: "config" | "input" | "header";
     allowEmpty?: boolean;
     multiple?: boolean;
+    // The trigger shows only the model name, with the provider ID as its tooltip.
+    modelOnly?: boolean;
   }>(),
   {
     modelValue: "",
@@ -575,6 +575,12 @@ const triggerTitle = computed(() => {
         })
       : sharedTm("providerSelector.notSelected");
   }
+  // Providers load when the menu opens; the saved model name covers until then.
+  // Once loaded, a provider without a model name (or no longer listed) shows its ID.
+  const modelName = providersLoaded.value
+    ? selectedProvider.value?.model
+    : props.fallbackModel;
+  if (props.modelOnly && props.modelValue && modelName) return modelName;
   if (selectedProvider.value?.id) return selectedProvider.value.id;
   if (typeof props.modelValue === "string" && props.modelValue) {
     return props.modelValue;
@@ -583,13 +589,6 @@ const triggerTitle = computed(() => {
     return sharedTm("providerSelector.defaultModel");
   if (props.variant === "input") return sharedTm("providerSelector.model");
   return sharedTm("providerSelector.notSelected");
-});
-
-const triggerMeta = computed(() => {
-  if (props.variant !== "header") return "";
-  const model = selectedProvider.value?.model || props.fallbackModel;
-  if (!model || model === triggerTitle.value) return "";
-  return model;
 });
 
 const menuLocation = computed(() => {
@@ -950,8 +949,7 @@ defineExpose({ getCurrentSelection });
   gap: 10px;
 }
 
-.provider-trigger-title,
-.provider-trigger-meta {
+.provider-trigger-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -987,13 +985,6 @@ defineExpose({ getCurrentSelection });
   line-height: 24px;
 }
 
-.provider-trigger--header .provider-trigger-meta {
-  color: rgba(var(--v-theme-on-surface), 0.55);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 18px;
-}
-
 .provider-trigger--input {
   height: 40px;
   max-width: min(280px, 42vw);
@@ -1010,10 +1001,6 @@ defineExpose({ getCurrentSelection });
 .provider-trigger--input .provider-trigger-title {
   font-size: 14px;
   font-weight: 500;
-}
-
-.provider-trigger--input .provider-trigger-meta {
-  display: none;
 }
 
 .provider-trigger-chevron {
@@ -1290,10 +1277,6 @@ defineExpose({ getCurrentSelection });
 }
 
 @media (max-width: 768px) {
-  .provider-trigger--header .provider-trigger-meta {
-    display: none;
-  }
-
   .provider-trigger--input {
     height: 38px;
     max-width: 48vw;
