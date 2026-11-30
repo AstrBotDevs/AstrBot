@@ -1,6 +1,7 @@
 import asyncio
 import os
 import uuid
+from copy import deepcopy
 from typing import TypedDict, TypeVar
 
 from astrbot.core import AstrBotConfig, logger
@@ -47,12 +48,89 @@ class AstrBotConfigManager:
         """uuid / "default" -> AstrBotConfig"""
         self.confs["default"] = default_config
         self.abconf_data: dict | None = None
+        self._session_bindings: dict[str, dict] | None = None
         self._abconf_lock = asyncio.Lock()
+        if isinstance(sp, SharedPreferences):
+            sp.register_write_listener(self)
 
     async def initialize(self) -> None:
-        """Load configuration profile metadata and profile files."""
+        """Load configuration profile metadata, session bindings, and profile files."""
         self.abconf_data = await self._load_abconf_mapping()
+        records = await self.sp.range_get_async("umo", key=BINDING_KEY)
+        self._session_bindings = {
+            record.scope_id: deepcopy(record.value["val"])
+            for record in (records or [])
+            if isinstance(record.value, dict)
+            and isinstance(record.value.get("val"), dict)
+        }
         self._load_all_configs()
+
+    def _on_preference_write(self, operation: tuple) -> None:
+        """Keep the in-memory session binding table synchronized with writes.
+
+        Args:
+            operation: Preference mutation tuple emitted by SharedPreferences.
+        """
+        action, scope, scope_id, key, value, _ = operation
+        if scope != "umo" or self._session_bindings is None:
+            return
+        if action == "put" and key == BINDING_KEY:
+            if isinstance(value, dict):
+                self._session_bindings[scope_id] = deepcopy(value)
+            else:
+                self._session_bindings.pop(scope_id, None)
+        elif action == "remove" and key == BINDING_KEY:
+            self._session_bindings.pop(scope_id, None)
+        elif action == "clear":
+            self._session_bindings.pop(scope_id, None)
+        elif action == "replace_scope_key" and key == BINDING_KEY:
+            self._session_bindings = {
+                target_id: deepcopy(target_value)
+                for target_id, target_value in value.items()
+                if isinstance(target_value, dict)
+            }
+        elif action == "invalidate_scope_key" and key == BINDING_KEY:
+            self._session_bindings = None
+
+    def _get_session_binding(self, umo: str) -> dict:
+        """Return an isolated copy of a session's explicit binding without sync DB hits.
+
+        Args:
+            umo: Exact unified message origin.
+
+        Returns:
+            The session's binding dictionary, or an empty dictionary when unbound.
+        """
+        if self._session_bindings is None:
+            if not isinstance(self.sp, SharedPreferences):
+                return self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
+            bindings: dict[str, dict] = {}
+            get_sync = getattr(self.sp.db_helper, "get_preferences_sync", None)
+            if get_sync is not None:
+                try:
+                    for record in get_sync("umo", None, BINDING_KEY):
+                        val = (
+                            record.value.get("val")
+                            if isinstance(record.value, dict)
+                            else None
+                        )
+                        if isinstance(val, dict):
+                            bindings[record.scope_id] = deepcopy(val)
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to load persisted session bindings: %s",
+                        exc,
+                    )
+            with self.sp._cache_lock:
+                for (scope, scope_id, key), val in self.sp._cache.items():
+                    if scope == "umo" and key == BINDING_KEY:
+                        if isinstance(val, dict):
+                            bindings[scope_id] = deepcopy(val)
+                        else:
+                            bindings.pop(scope_id, None)
+                self._session_bindings = bindings
+        binding = self._session_bindings.get(umo)
+        return deepcopy(binding) if binding is not None else {}
 
     async def _load_abconf_mapping(self) -> dict:
         """Load configuration profile metadata from persistent storage.
@@ -135,7 +213,7 @@ class AstrBotConfigManager:
             conf_id = None
         else:
             if binding is None:
-                binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
+                binding = self._get_session_binding(umo)
             conf_id = binding.get("profile_id")
         if conf_id is None:
             conf_id = self.ucr.get_conf_id_for_umop(umo)
@@ -194,7 +272,7 @@ class AstrBotConfigManager:
             return scope.config
 
         self._get_abconf_data()
-        binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
+        binding = self._get_session_binding(umo)
         conf_id = self._load_conf_mapping(umo, binding=binding)["id"]
         conf = self.confs.get(conf_id) or self.confs["default"]
         overrides = binding.get("overrides", {})
@@ -214,7 +292,7 @@ class AstrBotConfigManager:
             A fresh runtime configuration and its explicit override paths.
         """
         self._get_abconf_data()
-        binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
+        binding = self._get_session_binding(umo)
         conf_id = self._load_conf_mapping(umo, binding=binding)["id"]
         conf = self.confs.get(conf_id) or self.confs["default"]
         overrides = binding.get("overrides", {})

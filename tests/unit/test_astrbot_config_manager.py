@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+from astrbot.core.config_bindings import BINDING_KEY
 
 
 def _make_manager():
@@ -14,6 +15,7 @@ def _make_manager():
     shared_preferences = MagicMock()
     shared_preferences.global_get = AsyncMock()
     shared_preferences.global_put = AsyncMock()
+    shared_preferences.range_get_async = AsyncMock(return_value=[])
     manager = AstrBotConfigManager(
         default_config=MagicMock(),
         ucr=MagicMock(),
@@ -32,6 +34,7 @@ async def test_initialize_loads_global_profile_mapping():
 
     assert manager.abconf_data == {}
     shared_preferences.global_get.assert_awaited_once_with("abconf_mapping", {})
+    shared_preferences.range_get_async.assert_awaited_once_with("umo", key=BINDING_KEY)
     load_all_configs.assert_called_once_with()
 
 
