@@ -121,7 +121,8 @@ DEFAULT_CONFIG = {
             "log_base": 2.6,
             "words_count_threshold": 150,
             "split_mode": "regex",  # regex 或 words
-            "regex": ".*?[。？！~…]+|.+$",
+            # Match a complete pair atomically, but allow an unmatched opener as plain text.
+            "regex": r"(?>“[^”]*”|\[[^\]]*\]|「[^」]*」|（[^）]*）|[^。])*?。|[\s\S]+\Z",
             "split_words": [
                 "。",
                 "？",
@@ -129,7 +130,7 @@ DEFAULT_CONFIG = {
                 "~",
                 "…",
             ],  # 当 split_mode 为 words 时使用
-            "content_cleanup_rule": "",
+            "content_cleanup_rule": r"[。.]+(?=\s*\Z)",
         },
         "no_permission_reply": True,
         "empty_mention_waiting": True,
@@ -4901,7 +4902,7 @@ CONFIG_METADATA_3 = {
                     },
                     "platform_settings.segmented_reply.regex": {
                         "description": "分段正则表达式",
-                        "hint": "用于分隔一段消息。默认情况下会根据句号、问号等标点符号分隔。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。re.findall(r'<regex>', text)",
+                        "hint": "默认按成对引号和括号外的中文句号分段，保留引号和括号内的标点。",
                         "type": "string",
                         "condition": {
                             "platform_settings.segmented_reply.enable": True,
@@ -4920,7 +4921,7 @@ CONFIG_METADATA_3 = {
                     "platform_settings.segmented_reply.content_cleanup_rule": {
                         "description": "内容过滤正则表达式",
                         "type": "string",
-                        "hint": "移除分段后内容中的指定内容。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。",
+                        "hint": "默认移除每段末尾的中英文句号，更符合常见的中文群聊风格。",
                         "condition": {
                             "platform_settings.segmented_reply.enable": True,
                         },
