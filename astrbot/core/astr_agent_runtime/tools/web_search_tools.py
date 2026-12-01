@@ -12,7 +12,6 @@ from pydantic.dataclasses import dataclass as pydantic_dataclass
 from astrbot.core import logger, sp
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.utils.runtime_env import resolve_env_reference
 
 WEB_SEARCH_TOOL_NAMES = [
     "web_search_baidu",
@@ -2104,11 +2103,7 @@ class DeepSeekWebSearchTool(FunctionTool[AstrAgentContext]):
             RuntimeError: If all keys fail or a non-retryable HTTP error is returned.
         """
         _, provider_settings, _ = _get_runtime(context)
-        keys = [
-            resolved
-            for key in (provider_settings.get("websearch_deepseek_key") or [])
-            if isinstance(key, str) and (resolved := resolve_env_reference(key))
-        ]
+        keys = provider_settings.get("websearch_deepseek_key", [])
         if not keys:
             return "Error: DeepSeek API key is not configured in AstrBot."
 
@@ -2139,9 +2134,7 @@ class DeepSeekWebSearchTool(FunctionTool[AstrAgentContext]):
         last_error = None
         tried_keys: set[str] = set()
         for _ in range(len(set(keys))):
-            key = await _DEEPSEEK_KEY_ROTATOR.get(
-                {"websearch_deepseek_key": keys}, tried_keys
-            )
+            key = await _DEEPSEEK_KEY_ROTATOR.get(provider_settings, tried_keys)
             headers = {
                 "Authorization": f"Bearer {key}",
                 "Content-Type": "application/json",
@@ -2221,11 +2214,7 @@ class DeepSeekFetchWebPageTool(FunctionTool[AstrAgentContext]):
             RuntimeError: If all keys fail or a non-retryable HTTP error is returned.
         """
         _, provider_settings, _ = _get_runtime(context)
-        keys = [
-            resolved
-            for key in (provider_settings.get("websearch_deepseek_key") or [])
-            if isinstance(key, str) and (resolved := resolve_env_reference(key))
-        ]
+        keys = provider_settings.get("websearch_deepseek_key", [])
         if not keys:
             return "Error: DeepSeek API key is not configured in AstrBot."
 
@@ -2251,9 +2240,7 @@ class DeepSeekFetchWebPageTool(FunctionTool[AstrAgentContext]):
         last_error = None
         tried_keys: set[str] = set()
         for _ in range(len(set(keys))):
-            key = await _DEEPSEEK_KEY_ROTATOR.get(
-                {"websearch_deepseek_key": keys}, tried_keys
-            )
+            key = await _DEEPSEEK_KEY_ROTATOR.get(provider_settings, tried_keys)
             headers = {
                 "Authorization": f"Bearer {key}",
                 "Content-Type": "application/json",

@@ -98,7 +98,6 @@ async def provider_factory(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("api_key", ["secret-key", "$TEST_DEEPSEEK_STT_KEY"])
 @pytest.mark.parametrize(
     "api_base",
     [
@@ -107,9 +106,8 @@ async def provider_factory(tmp_path, monkeypatch):
     ],
 )
 async def test_deepseek_stt_request_uses_bearer_auth_and_only_multipart_file(
-    provider_factory, tmp_path, monkeypatch, api_base, api_key
+    provider_factory, tmp_path, api_base
 ):
-    monkeypatch.setenv("TEST_DEEPSEEK_STT_KEY", "secret-key")
     captured = {}
 
     async def handle_request(request: httpx.Request):
@@ -124,7 +122,6 @@ async def test_deepseek_stt_request_uses_bearer_auth_and_only_multipart_file(
     provider = provider_factory(
         {
             "api_base": api_base,
-            "api_key": api_key,
             "custom_headers": {
                 "X-Trace-Id": "trace-123",
                 "Content-Type": "application/json",

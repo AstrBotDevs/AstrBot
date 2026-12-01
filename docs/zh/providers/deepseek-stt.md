@@ -8,7 +8,7 @@ AstrBot 可通过 [DeepSeek 语音识别接口](https://api-docs.deepseek.com/zh
 
 ## 添加提供商
 
-如果对话模型使用 DeepSeek 官方 API，[首次使用引导](../use/webui.md#首次使用引导)可以复用它的 Key，为默认配置文件开启语音识别。
+[首次使用引导](../use/webui.md#首次使用引导)可以复用直接填写的 DeepSeek 官方对话 API Key，为默认配置文件开启语音识别。
 
 1. 打开 AstrBot 管理面板，进入 **模型提供商 → 语音转文字 → 新增**。
 2. 选择 **DeepSeek STT(API)**。

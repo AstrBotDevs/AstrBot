@@ -31,7 +31,9 @@ export function getDeepSeekChatKeys(profile: OpenConfig, selectedId: string): st
   });
   const preferred = chatProviders.find(provider => provider.id === preferredId);
   const chat = preferred || (selectedId ? undefined : chatProviders[0]);
-  return chat && isOfficialDeepSeekApi(chat.api_base) ? readDeepSeekKeys(chat.key) : [];
+  return chat && isOfficialDeepSeekApi(chat.api_base)
+    ? readDeepSeekKeys(chat.key).filter(key => !key.startsWith('$'))
+    : [];
 }
 
 export function isOfficialDeepSeekStt(provider: OpenConfig): boolean {

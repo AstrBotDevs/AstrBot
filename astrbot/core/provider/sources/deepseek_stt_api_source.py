@@ -7,7 +7,6 @@ import httpx
 
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import MediaResolver, ensure_wav
-from astrbot.core.utils.runtime_env import resolve_env_reference
 
 from ..entities import ProviderType
 from ..provider import STTProvider
@@ -36,10 +35,7 @@ class ProviderDeepSeekSTTAPI(STTProvider):
         provider_settings: dict,
     ) -> None:
         super().__init__(provider_config, provider_settings)
-        api_key = provider_config.get("api_key")
-        self.chosen_api_key = (
-            resolve_env_reference(api_key) if isinstance(api_key, str) else None
-        )
+        self.chosen_api_key = provider_config.get("api_key", "")
         self.api_base = (
             provider_config.get("api_base") or "https://api.deepseek.com/v1"
         ).rstrip("/")
@@ -75,10 +71,8 @@ class ProviderDeepSeekSTTAPI(STTProvider):
         Raises:
             FileNotFoundError: If a local input file does not exist.
             ValueError: If the input is empty or the upload exceeds API limits.
-            DeepSeekSTTError: If the key is missing or conversion or transcription fails.
+            DeepSeekSTTError: If conversion output, HTTP, or response data is invalid.
         """
-        if not self.chosen_api_key:
-            raise DeepSeekSTTError("DeepSeek STT API key is not configured")
         temp_dir = Path(get_astrbot_temp_path())
         temp_dir.mkdir(parents=True, exist_ok=True)
         converted_path = temp_dir / f"deepseek_stt_api_{uuid.uuid4().hex}.wav"
