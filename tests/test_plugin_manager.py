@@ -2964,7 +2964,7 @@ def test_metadata_rejects_invalid_views(tmp_path, views):
 
 @pytest.mark.asyncio
 async def test_isolated_command_dispatch_and_reload(
-    plugin_manager_pm, local_updater, mock_event, monkeypatch
+    plugin_manager_pm, local_updater, mock_event, monkeypatch, resource_preferences
 ):
     from astrbot.core.message.message_event_result import MessageEventResult
     from astrbot.core.pipeline.context_utils import call_handler
@@ -2975,36 +2975,46 @@ async def test_isolated_command_dispatch_and_reload(
         '{"command":"echo","permission":"admin"}'
     )
     (plugin_dir / "isolated.py").write_text(
-        'import os\n'
-        'def handle(text):\n'
+        "import os\n"
+        "def handle(text):\n"
         '    os.write(1, b"noise")\n'
         '    assert "ASTRBOT_ISOLATION_TEST_SECRET" not in os.environ\n'
         '    return f"{os.getpid()}:{text}"\n'
     )
     monkeypatch.setenv("ASTRBOT_ISOLATION_TEST_SECRET", "private")
-    preferences = {}
-
-    async def get(key, default=None):
-        return preferences.get(key, default)
-
-    async def put(key, value):
-        preferences[key] = value
-
-    monkeypatch.setattr(star_manager_module.sp, "global_get", get)
-    monkeypatch.setattr(star_manager_module.sp, "global_put", put)
+    await resource_preferences.put_async(
+        SETTINGS_SCOPE,
+        "global",
+        "plugin/astrbot%20team%2Fhelloworld",
+        {"enabled": False},
+    )
+    # A full startup load persists recovered ID switches under the module path.
+    monkeypatch.setattr(
+        plugin_manager_pm, "reserved_plugin_path", str(plugin_dir / "unused")
+    )
     monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
     monkeypatch.setattr(
         plugin_manager_pm.context, "stars", star_manager_module.star_registry
     )
     module = f"data.plugins.{TEST_PLUGIN_DIR}.main"
     try:
-        assert await plugin_manager_pm.load(specified_dir_name=TEST_PLUGIN_DIR) == (
-            True,
-            None,
+        assert await plugin_manager_pm.load() == (True, None)
+        assert await resource_preferences.global_get("inactivated_plugins") == [module]
+        assert not star_manager_module.star_map[module].activated
+        [disabled] = (
+            star_manager_module.star_handlers_registry.get_handlers_by_module_name(
+                module
+            )
         )
+        with pytest.raises(RuntimeError, match="disabled"):
+            await disabled.handler(mock_event, "before enable")
+        await plugin_manager_pm.turn_on_plugin(TEST_PLUGIN_NAME)
+        assert star_manager_module.star_map[module].activated
         assert module not in sys.modules
-        [handler] = star_manager_module.star_handlers_registry.get_handlers_by_module_name(
-            module
+        [handler] = (
+            star_manager_module.star_handlers_registry.get_handlers_by_module_name(
+                module
+            )
         )
         command, permission = handler.event_filters
         mock_event.is_admin.return_value = False
@@ -3027,19 +3037,36 @@ async def test_isolated_command_dispatch_and_reload(
         await plugin_manager_pm.turn_off_plugin(TEST_PLUGIN_NAME)
         with pytest.raises(RuntimeError, match="disabled"):
             await handler.handler(mock_event, "stale event")
+        assert await plugin_manager_pm.reload(TEST_PLUGIN_NAME) == (True, None)
+        assert not star_manager_module.star_map[module].activated
+        [disabled] = (
+            star_manager_module.star_handlers_registry.get_handlers_by_module_name(
+                module
+            )
+        )
+        with pytest.raises(RuntimeError, match="disabled"):
+            await disabled.handler(mock_event, "after reload")
         await plugin_manager_pm.turn_on_plugin(TEST_PLUGIN_NAME)
-        [reloaded] = star_manager_module.star_handlers_registry.get_handlers_by_module_name(
-            module
+        [reloaded] = (
+            star_manager_module.star_handlers_registry.get_handlers_by_module_name(
+                module
+            )
         )
         assert (
-            await reloaded.handler(mock_event, "again")
-        ).get_plain_text().endswith(":again")
+            (await reloaded.handler(mock_event, "again"))
+            .get_plain_text()
+            .endswith(":again")
+        )
 
         (plugin_dir / "isolated-command.json").write_text("{}")
         success, error = await plugin_manager_pm.reload(TEST_PLUGIN_NAME)
         assert not success and "isolated command" in error
         assert module not in sys.modules
-        assert not star_manager_module.star_handlers_registry.get_handlers_by_module_name(module)
+        assert (
+            not star_manager_module.star_handlers_registry.get_handlers_by_module_name(
+                module
+            )
+        )
         _write_requirements(plugin_dir)
         with pytest.raises(ValueError, match="cannot install requirements"):
             await plugin_manager_pm._ensure_plugin_requirements(
