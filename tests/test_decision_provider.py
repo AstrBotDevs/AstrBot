@@ -14,6 +14,8 @@ from astrbot.core.provider.entities import (
     DecisionChoiceAnswer,
     DecisionChoiceQuestion,
     DecisionError,
+    DecisionScoreAnswer,
+    DecisionScoreQuestion,
     ProviderType,
 )
 from astrbot.core.provider.manager import ProviderManager
@@ -103,6 +105,56 @@ async def test_system_one_decisions_share_one_request_and_parse_all_heads():
     assert answers["decision"].probabilities == {"respond": 0.8, "ignore": 0.2}
     assert isinstance(answers["available"], DecisionBooleanAnswer)
     assert answers["available"].probability == 0.73
+
+
+@pytest.mark.asyncio
+async def test_system_one_accepts_float32_softmax_rounding_drift():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "jev-latest",
+                "answers": {
+                    "decision": {
+                        "type": "choice",
+                        "choice": "respond",
+                        "confidence": 0.85,
+                        "probabilities": {
+                            "respond": 0.8499999642372131,
+                            "ignore": 0.1500000143423677,
+                        },
+                    },
+                    "urgency": {
+                        "type": "score",
+                        "score": 1.3333,
+                        "confidence": 0.7,
+                        "legend": {"0": "low", "1": "medium", "2": "high"},
+                        "probabilities": {"0": 0.3333, "1": 0.3333, "2": 0.3333},
+                    },
+                },
+            },
+        )
+
+    provider = _provider(handler)
+    try:
+        answers = await provider.ask(
+            {
+                "decision": DecisionChoiceQuestion(
+                    instructions="Should the assistant reply?",
+                    criteria={"respond": "Reply now", "ignore": "Stay silent"},
+                ),
+                "urgency": DecisionScoreQuestion(
+                    instructions="How urgent is this?",
+                    criteria=["low", "medium", "high"],
+                ),
+            }
+        )
+    finally:
+        await provider.terminate()
+
+    assert answers["decision"].choice == "respond"
+    assert isinstance(answers["urgency"], DecisionScoreAnswer)
+    assert answers["urgency"].score == pytest.approx(1.3333)
 
 
 @pytest.mark.asyncio
@@ -286,13 +338,41 @@ async def test_system_one_limits_concurrent_requests():
             "confidence": 0.9,
             "probabilities": {"respond": 0.2, "ignore": 0.8},
         },
+        {
+            "choice": "respond",
+            "confidence": 0.9,
+            "probabilities": {"respond": 0.4, "ignore": 0.1},
+        },
+        {
+            "choice": "respond",
+            "confidence": 0.9,
+            "probabilities": {"respond": 0.8, "ignore": 0.7},
+        },
+        {
+            "choice": "respond",
+            "confidence": 0.9,
+            "probabilities": {"respond": float("nan"), "ignore": 1.0},
+        },
+        {
+            "choice": "respond",
+            "confidence": 0.9,
+            "probabilities": {"respond": float("inf"), "ignore": 0.0},
+        },
+        {
+            "choice": "respond",
+            "confidence": 0.9,
+            "probabilities": {"respond": 1.0, "ignore": -0.0001},
+        },
     ],
 )
 async def test_system_one_rejects_invalid_choice_answers(choice_answer):
     provider = _provider(
         lambda request: httpx.Response(
             200,
-            json={"answers": {"decision": choice_answer}},
+            content=json.dumps(
+                {"answers": {"decision": choice_answer}}, allow_nan=True
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
         )
     )
     try:
@@ -493,9 +573,7 @@ async def test_decision_service_maps_choice_ids_and_applies_threshold():
                     confidence=0.8,
                 )
             },
-            {
-                "answer": DecisionBooleanAnswer(probability=0.6)
-            },
+            {"answer": DecisionBooleanAnswer(probability=0.6)},
         ]
     )
     manager = MagicMock()
