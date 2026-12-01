@@ -665,6 +665,8 @@ class PluginService:
             "marketplace_name": (plugin.name or "").replace("_", "-"),
             "repo": "" if plugin.repo is None else str(plugin.repo),
             "author": plugin.author,
+            "contributors": plugin.contributors,
+            "links": plugin.links,
             "desc": plugin.desc,
             "version": plugin.version,
             "reserved": plugin.reserved,

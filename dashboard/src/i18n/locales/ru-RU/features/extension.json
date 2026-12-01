@@ -135,7 +135,14 @@
             "astrbotVersion": "Требуемая версия AstrBot",
             "supportPlatforms": "Поддерживаемые платформы",
             "authorWebsite": "Сайт автора",
-            "repository": "Репозиторий"
+            "pluginHomepage": "Сайт плагина",
+            "funding": "Поддержать проект",
+            "fundingAfdian": "Afdian",
+            "repository": "Репозиторий",
+            "contributors": "Контрибьюторы",
+            "issues": "Сообщить о проблеме",
+            "documentation": "Документация",
+            "community": "Сообщество"
         }
     },
     "market": {

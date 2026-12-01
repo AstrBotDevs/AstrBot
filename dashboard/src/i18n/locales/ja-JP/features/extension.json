@@ -135,7 +135,14 @@
       "astrbotVersion": "AstrBot バージョン要件",
       "supportPlatforms": "対応プラットフォーム",
       "authorWebsite": "開発者のウェブサイト",
-      "repository": "リポジトリ"
+      "pluginHomepage": "プラグインのホームページ",
+      "funding": "スポンサー",
+      "fundingAfdian": "Afdian",
+      "repository": "リポジトリ",
+      "contributors": "コントリビューター",
+      "issues": "問題を報告",
+      "documentation": "ドキュメント",
+      "community": "コミュニティ"
     }
   },
   "market": {
