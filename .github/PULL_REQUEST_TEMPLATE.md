@@ -24,8 +24,12 @@
 - [ ] 😊 If there are new features added in the PR, I have discussed it with the authors through issues/emails, etc. 
   / 如果 PR 中有新加入的功能，已经通过 Issue / 邮件等方式和作者讨论过。
 
-- [ ] 👀 My changes have been well-tested, **and "Verification Steps" and "Screenshots" have been provided above**.
-  / 我的更改经过了良好的测试，**并已在上方提供了“验证步骤”和“运行截图”**。
+- [ ] 👀 I verified the change myself and pasted the evidence above (bug fix: the bug was reproduced, then confirmed fixed).
+  / 我自行验证过改动，并已在上方附上证据（修复 bug 时：先复现了问题，再确认修复）。
+
+- [ ] 🧪 This PR follows the testing policy in `CONTRIBUTING.md`: no new tests by default, at most one regression test for a bug fix, at most three behavioural tests for a feature, none for docs or refactors.
+  / 本 PR 遵循 `CONTRIBUTING.md` 中的测试政策：默认不新增测试；修复 bug 最多一个回归测试；新功能最多三个行为测试；文档与重构不新增测试。
+
 
 - [ ] 📚 I checked the affected WebUI instructions and screenshots in `docs/zh` and `docs/en` against the changed navigation, page structure, and labels, and updated them in this PR (or explained why no documentation update is needed). For renamed, moved, or merged entry points, I included an **old entry → new entry** mapping in the documentation and changelog.
   / 我已对照变化后的 WebUI 入口、页面结构和术语，核对并在本 PR 中更新 `docs/zh` 和 `docs/en` 的相关操作说明与截图（或说明无需更新文档的原因）。入口改名、移动或合并时，已在文档和 changelog 中补充 **旧入口 → 新入口** 对照。
