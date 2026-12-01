@@ -277,6 +277,9 @@ class TestEventBusDispatch:
                     await task
 
         mock_print_event.assert_called_once_with(mock_event, "test-conf-id")
+        mock_event.trace.record.assert_called_once_with(
+            "config_routed", config_name="test-conf-id"
+        )
         mock_pipeline_scheduler.execute.assert_called_once_with(mock_event)
 
 

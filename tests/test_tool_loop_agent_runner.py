@@ -606,11 +606,20 @@ async def test_max_step_final_request_includes_limit_prompt(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("structured", [None, {"total": 3}, {}])
 async def test_tool_loop_next_request_includes_tool_result(
-    runner, provider_request, mock_tool_executor, mock_hooks
+    runner, provider_request, mock_tool_executor, mock_hooks, structured
 ):
-    """Tool-loop provider contexts must be recomputed after tool results append."""
+    """Tool-loop provider contexts keep the result and its call ID."""
     provider = CapturingToolLoopProvider("test_tool")
+    if structured is not None:
+        from mcp.types import CallToolResult
+
+        class StructuredExecutor:
+            async def execute(self, tool, run_context, **tool_args):
+                yield CallToolResult(content=[], structuredContent=structured)
+
+        mock_tool_executor = StructuredExecutor()
 
     await runner.reset(
         provider=provider,
@@ -634,7 +643,12 @@ async def test_tool_loop_next_request_includes_tool_result(
     tool_messages = [msg for msg in second_contexts if msg.role == "tool"]
     assert len(tool_messages) == 1
     assert tool_messages[0].tool_call_id == "call_context_refresh"
-    assert "工具执行结果" in tool_messages[0].content
+    if structured is None:
+        assert tool_messages[0].content == "工具执行结果"
+    else:
+        import json
+
+        assert json.loads(tool_messages[0].content) == structured
 
 
 @pytest.mark.asyncio
@@ -904,6 +918,65 @@ async def test_hooks_called_with_max_step(
     assert mock_hooks.agent_done_called, "on_agent_done应该被调用"
     assert mock_hooks.tool_start_called, "on_tool_start应该被调用"
     assert mock_hooks.tool_end_called, "on_tool_end应该被调用"
+
+
+@pytest.mark.asyncio
+async def test_gemini_parallel_tool_responses_own_their_images(
+    runner, provider_request, mock_provider, mock_hooks, tmp_path, monkeypatch
+):
+    from base64 import b64encode
+    from io import BytesIO
+
+    from google.genai import types
+    from mcp.types import CallToolResult, ImageContent
+    from PIL import Image
+
+    from astrbot.core.agent.tool_image_cache import tool_image_cache
+    from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
+
+    monkeypatch.setattr(tool_image_cache, "_cache_dir", str(tmp_path))
+    colors = ("red", "blue")
+    images = {}
+
+    async def execute(tool, run_context, query):
+        output = BytesIO()
+        Image.new("RGB", (1, 1), query).save(output, format="PNG")
+        images[query] = output.getvalue()
+        image = ImageContent(
+            type="image", mimeType="image/png", data=b64encode(images[query]).decode()
+        )
+        yield CallToolResult(content=[image])
+
+    gemini = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    calls = [
+        types.Part.from_function_call(name="test_tool", args={"query": color})
+        for color in colors
+    ]
+    reply = LLMResponse(role="assistant")
+    gemini._process_content_parts(
+        types.Candidate(content=types.ModelContent(parts=calls)), reply
+    )
+    mock_provider.text_chat = AsyncMock(return_value=reply)
+    await runner.reset(
+        provider=mock_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=SimpleNamespace(execute=execute),
+        agent_hooks=mock_hooks,
+    )
+    await collect_events(runner.step())
+
+    history = gemini._ensure_message_to_dicts(runner.run_context.messages)
+    contents = await gemini._prepare_conversation(
+        {"model": "gemini-3-flash-preview", "messages": history}
+    )
+    parts = contents[-1].parts
+    responses = [p.function_response for p in parts if p.function_response]
+    for color, response in zip(colors, responses, strict=True):
+        (attachment,) = response.parts
+        assert attachment.inline_data.mime_type == "image/png"
+        assert attachment.inline_data.data == images[color]
+    assert all(p.inline_data is None for p in parts)
 
 
 @pytest.mark.asyncio
