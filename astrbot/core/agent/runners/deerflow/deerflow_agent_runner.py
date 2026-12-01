@@ -1,10 +1,10 @@
 import asyncio
 import hashlib
 import json
-import sys
 import typing as T
 from collections import deque
 from dataclasses import dataclass, field
+from typing import override
 from uuid import uuid4
 
 import astrbot.core.message.components as Comp
@@ -40,11 +40,6 @@ from .deerflow_stream_utils import (
     extract_task_failures_from_custom_event,
     get_message_id,
 )
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
 
 
 class DeerFlowAgentRunner(BaseAgentRunner[TContext]):
@@ -125,6 +120,13 @@ class DeerFlowAgentRunner(BaseAgentRunner[TContext]):
     async def _notify_agent_done_hook(self) -> None:
         if not self.final_llm_resp:
             return
+        if self.final_llm_resp.role == "assistant":
+            try:
+                await self.agent_hooks.on_llm_response(
+                    self.run_context, self.final_llm_resp
+                )
+            except Exception as e:
+                logger.error(f"Error in on_llm_response hook: {e}", exc_info=True)
         try:
             await self.agent_hooks.on_agent_done(self.run_context, self.final_llm_resp)
         except Exception as e:
@@ -737,7 +739,7 @@ class DeerFlowAgentRunner(BaseAgentRunner[TContext]):
 
                 if event_type == "end":
                     break
-        except (asyncio.TimeoutError, TimeoutError):
+        except TimeoutError:
             logger.warning(
                 "DeerFlow stream timed out after %ss for thread_id=%s; returning partial result.",
                 self.timeout,

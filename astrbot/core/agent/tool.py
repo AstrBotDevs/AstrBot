@@ -1,16 +1,21 @@
 import copy
+import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from typing import Any, Generic
+from typing import TYPE_CHECKING, Any, Generic
 
 import jsonschema
 import mcp
 from deprecated import deprecated
 from pydantic import Field, model_validator
 from pydantic.dataclasses import dataclass
+from typing_extensions import TypeVar
 
 from astrbot.core.message.message_event_result import MessageEventResult
 
-from .run_context import ContextWrapper, TContext
+if TYPE_CHECKING:
+    from .run_context import ContextWrapper
+
+TContext = TypeVar("TContext", default=Any)
 
 ParametersType = dict[str, Any]
 ToolExecResult = str | mcp.types.CallToolResult
@@ -63,11 +68,15 @@ class FunctionTool(ToolSchema, Generic[TContext]):
     Declare this tool as a background task. Background tasks return immediately
     with a task identifier while the real work continues asynchronously.
     """
+    execution_timeout: float | None = None
+    """Optional per-call timeout in seconds, overriding the runner's default."""
 
     def __repr__(self) -> str:
         return f"FuncTool(name={self.name}, parameters={self.parameters}, description={self.description})"
 
-    async def call(self, context: ContextWrapper[TContext], **kwargs) -> ToolExecResult:
+    async def call(
+        self, context: "ContextWrapper[TContext]", **kwargs
+    ) -> ToolExecResult:
         """Run the tool with the given arguments. The handler field has priority."""
         raise NotImplementedError(
             "FunctionTool.call() must be implemented by subclasses or set a handler."
@@ -302,6 +311,25 @@ class ToolSet:
                 "required",
             }
             result.update({k: schema[k] for k in support_fields if k in schema})
+
+            # Gemini only accepts string enums ("enum: only allowed for STRING
+            # type"). Other fields keep their type, so the model still sends
+            # e.g. an integer, and list the allowed values in the description.
+            if "enum" in result:
+                enum = result.pop("enum")
+                values = [v for v in enum if v is not None]
+                if None in enum:
+                    result["nullable"] = True
+                if result["type"] == "string":
+                    result["enum"] = [
+                        v if isinstance(v, str) else json.dumps(v) for v in values
+                    ]
+                else:
+                    allowed = ", ".join(json.dumps(v) for v in values)
+                    description = result.get("description", "")
+                    result["description"] = (
+                        f"{description}\nAllowed values: {allowed}".strip()
+                    )
 
             if "properties" in schema:
                 properties = {}

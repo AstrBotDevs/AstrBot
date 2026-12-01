@@ -7,9 +7,13 @@ import astrbot.core.message.components as Comp
 from astrbot.core import logger
 from astrbot.core.message.components import BaseMessageComponent, ComponentType
 from astrbot.core.message.message_event_result import MessageChain, ResultContentType
-from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astr_message_event import (
+    AstrMessageEvent,
+    streaming_response_event,
+)
 from astrbot.core.star.star_handler import EventType
 from astrbot.core.utils.path_util import path_Mapping
+from astrbot.core.utils.telemetry import bounded_text
 
 from ..context import PipelineContext, call_event_hook
 from ..stage import Stage, register_stage
@@ -19,6 +23,10 @@ DEFAULT_LOG_BASE = 2.6
 
 def _resolve_log_base(value: float | str | None) -> float:
     """Return a log base that math.log accepts, or the documented default."""
+    if value is None:
+        logger.error("The segmented-reply log base is missing. Using default.")
+        return DEFAULT_LOG_BASE
+
     try:
         log_base = float(value)
     except (TypeError, ValueError) as e:
@@ -190,7 +198,7 @@ class RespondStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> None:
         result = event.get_result()
         if result is None:
             return
@@ -234,7 +242,6 @@ class RespondStage(Stage):
             f"Prepare to send - {event.get_sender_name()}/{event.get_sender_id()}: {event._outline_chain(result.chain)}",
             extra={"category": "user_chat"},
         )
-
         if result.result_content_type == ResultContentType.STREAMING_RESULT:
             if result.async_stream is None:
                 logger.warning("async_stream is empty; skipping delivery.")
@@ -248,7 +255,61 @@ class RespondStage(Stage):
                 == "realtime_segmenting"
             )
             logger.info(f"Applying streaming output ({event.get_platform_id()}).")
-            await event.send_streaming(result.async_stream, realtime_segmenting)
+            stream = result.async_stream
+            stream_outline: list[str] = []
+            outline_bytes = 0
+            outline_truncated = False
+
+            async def traced_stream() -> AsyncGenerator[MessageChain, None]:
+                """Collect response outlines as the platform consumes the stream.
+
+                Yields:
+                    Original message chunks for platform delivery.
+                """
+                nonlocal outline_bytes, outline_truncated
+                iterator = stream.__aiter__()
+                while True:
+                    # Tool/plugin sends during generation are independent responses.
+                    generation_token = streaming_response_event.set(None)
+                    try:
+                        chain = await iterator.__anext__()
+                    except StopAsyncIteration:
+                        break
+                    finally:
+                        streaming_response_event.reset(generation_token)
+                    if chain.type not in {
+                        "break",
+                        "reasoning",
+                        "audio_chunk",
+                        "tool_call",
+                        "agent_stats",
+                    }:
+                        fragment = event._outline_chain(chain.chain)
+                        remaining = 4096 - outline_bytes
+                        if remaining >= 16:
+                            preview = bounded_text(fragment, remaining)
+                            stream_outline.append(preview)
+                            outline_bytes += len(preview.encode())
+                            outline_truncated |= preview != fragment
+                        elif fragment:
+                            outline_truncated = True
+                    yield chain
+
+            # Adapter chunks and protocol closing frames share one final trace.
+            stream_token = streaming_response_event.set(event)
+            try:
+                await event.send_streaming(traced_stream(), realtime_segmenting)
+            finally:
+                streaming_response_event.reset(stream_token)
+            outline = "".join(stream_outline)
+            if outline.strip():
+                event.trace.record(
+                    "response_sent",
+                    kind="response",
+                    message=outline,
+                    streaming=True,
+                    **({"truncated": True} if outline_truncated else {}),
+                )
             return
         if len(result.chain) > 0:
             # 检查路径映射
@@ -297,6 +358,8 @@ class RespondStage(Stage):
                 for comp in result.chain:
                     i = await self._calc_comp_interval(comp)
                     await asyncio.sleep(i)
+                    if event.is_stopped() and event.get_extra("agent_stop_requested"):
+                        return
                     try:
                         if comp.type in need_separately:
                             await event.send(result.derive([comp]))

@@ -252,24 +252,6 @@ const openView = () => {
               >
                 {{ tm("status.system") }}
               </v-chip>
-              <v-chip
-                v-if="!marketMode"
-                :color="extension.activated ? 'success' : 'default'"
-                :prepend-icon="
-                  extension.activated
-                    ? 'mdi-check-circle'
-                    : 'mdi-close-circle-outline'
-                "
-                size="x-small"
-                variant="tonal"
-                class="ml-1"
-              >
-                {{
-                  extension.activated
-                    ? tm("status.loaded")
-                    : tm("status.stopped")
-                }}
-              </v-chip>
               <v-tooltip
                 location="top"
                 v-if="extension?.has_update && !marketMode"
@@ -394,7 +376,7 @@ const openView = () => {
               icon="mdi-book-open-page-variant"
               size="small"
               variant="tonal"
-              color="info"
+              color="primary"
               @click.stop="viewReadme"
             ></v-btn>
           </template>
