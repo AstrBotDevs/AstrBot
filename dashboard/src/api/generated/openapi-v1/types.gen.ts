@@ -2283,6 +2283,21 @@ export type ValidatePluginRepoResponse = (SuccessEnvelope);
 
 export type ValidatePluginRepoError = unknown;
 
+export type ListEventHooksResponse = (SuccessEnvelope);
+
+export type ListEventHooksError = unknown;
+
+export type SetEventHookEnabledData = {
+    body: EnabledPatch;
+    path: {
+        handler_id: string;
+    };
+};
+
+export type SetEventHookEnabledResponse = (SuccessEnvelope);
+
+export type SetEventHookEnabledError = unknown;
+
 export type ListFailedPluginsResponse = (SuccessEnvelope);
 
 export type ListFailedPluginsError = unknown;

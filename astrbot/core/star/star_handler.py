@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Generic, Literal, TypeVar, overload
 
 from .filter import HandlerFilter
+from .hook_timing import HookTiming
 from .star import star_map
 
 T = TypeVar("T", bound="StarHandlerMetadata")
@@ -15,6 +16,7 @@ class StarHandlerRegistry(Generic[T]):
     def __init__(self) -> None:
         self.star_handlers_map: dict[str, StarHandlerMetadata] = {}
         self._handlers: list[StarHandlerMetadata] = []
+        self.disabled_hooks: frozenset[str] = frozenset()
 
     def append(self, handler: StarHandlerMetadata) -> None:
         """添加一个 Handler，并保持按优先级有序"""
@@ -158,7 +160,7 @@ class StarHandlerRegistry(Generic[T]):
             # 过滤事件类型
             if handler.event_type != event_type:
                 continue
-            if not handler.enabled:
+            if not handler.enabled or handler.handler_full_name in self.disabled_hooks:
                 continue
             # 过滤启用状态
             if only_activated:
@@ -273,6 +275,9 @@ class StarHandlerMetadata(Generic[H]):
     """插件注册的一些其他的信息, 如 priority 等"""
 
     enabled: bool = True
+    timing: HookTiming | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __lt__(self, other: StarHandlerMetadata):
         """定义小于运算符以支持优先队列"""

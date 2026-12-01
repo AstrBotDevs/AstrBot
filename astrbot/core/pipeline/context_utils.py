@@ -6,6 +6,7 @@ from astrbot import logger
 from astrbot.core.message.interactive_ui import ViewResult, emit_view
 from astrbot.core.message.message_event_result import CommandResult, MessageEventResult
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.star.hook_timing import hook_timing
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
@@ -148,7 +149,7 @@ async def call_event_hook(
                         handler.handler, handler.handler_module_path
                     )
                 )
-                with plugin_scope(plugin_id):
+                with plugin_scope(plugin_id), hook_timing(handler).measure():
                     await handler.handler(event, *args, **kwargs)
             except BaseException as exc:
                 logger.error(traceback.format_exc(), extra={"plugin_name": plugin_name})

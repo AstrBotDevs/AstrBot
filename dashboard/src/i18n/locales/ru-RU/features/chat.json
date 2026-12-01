@@ -319,5 +319,40 @@
     },
     "configureModels": "Настроить модели",
     "details": "Подробнее"
+  },
+  "hookReview": {
+    "title": "Управление хуками",
+    "scope": "Настройки хуков действуют во всех сеансах этого экземпляра. Управляйте инструментами в разделе «Плагины → Управление поведением → Функции (Tools)».",
+    "search": "Найти событие, плагин или обработчик",
+    "loading": "Загрузка",
+    "entries": "Зарегистрировано: {count}",
+    "builtin": "Встроенный плагин",
+    "external": "Плагин сообщества",
+    "unavailable": "Плагин или обработчик отключён",
+    "mean": "Среднее время",
+    "toggle": "Включить {handler}",
+    "empty": "Нет зарегистрированных хуков.",
+    "filtered": "Совпадений нет.",
+    "refresh": "Обновить",
+    "close": "Вернуться в чат",
+    "inventoryError": "Не удалось загрузить хуки. Обновите список.",
+    "saveError": "Не удалось подтвердить изменение. Проверьте состояние переключателя.",
+    "events": {
+      "AdapterMessageEvent": "Входящее сообщение",
+      "OnLLMRequestEvent": "Запрос к LLM",
+      "OnLLMResponseEvent": "Ответ LLM",
+      "OnAgentBeginEvent": "Начало работы агента",
+      "OnAgentDoneEvent": "Завершение работы агента",
+      "OnDecoratingResultEvent": "Перед отправкой ответа",
+      "OnAfterMessageSentEvent": "После отправки сообщения",
+      "OnPluginErrorEvent": "Ошибка плагина",
+      "OnWaitingLLMRequestEvent": "Ожидание запроса к LLM",
+      "OnAstrBotLoadedEvent": "Загрузка AstrBot завершена",
+      "OnPlatformLoadedEvent": "Платформа загружена",
+      "OnUsingLLMToolEvent": "Перед вызовом инструмента",
+      "OnLLMToolRespondEvent": "После ответа инструмента",
+      "OnPluginLoadedEvent": "Плагин загружен",
+      "OnPluginUnloadedEvent": "Плагин выгружен"
+    }
   }
 }

@@ -320,5 +320,40 @@
     },
     "configureModels": "モデルを設定",
     "details": "詳細を表示"
+  },
+  "hookReview": {
+    "title": "フック管理",
+    "scope": "フックの設定はこのインスタンスの全セッションに適用されます。ツールは「プラグイン → ハンドラー管理 → 関数ツール」で切り替えられます。",
+    "search": "イベント、プラグイン、ハンドラーを検索",
+    "loading": "読み込み中",
+    "entries": "{count} 件",
+    "builtin": "組み込みプラグイン",
+    "external": "外部プラグイン",
+    "unavailable": "プラグインまたはハンドラーが無効",
+    "mean": "平均実行時間",
+    "toggle": "{handler} を有効にする",
+    "empty": "登録済みのフックはありません。",
+    "filtered": "一致するフックはありません。",
+    "refresh": "更新",
+    "close": "チャットに戻る",
+    "inventoryError": "フックを取得できませんでした。更新して再試行してください。",
+    "saveError": "変更を確認できませんでした。状態を確認して再試行してください。",
+    "events": {
+      "AdapterMessageEvent": "メッセージ受信時",
+      "OnLLMRequestEvent": "LLM リクエスト時",
+      "OnLLMResponseEvent": "LLM 応答後",
+      "OnAgentBeginEvent": "エージェント開始時",
+      "OnAgentDoneEvent": "エージェント終了後",
+      "OnDecoratingResultEvent": "返信送信前",
+      "OnAfterMessageSentEvent": "送信後",
+      "OnPluginErrorEvent": "プラグインエラー時",
+      "OnWaitingLLMRequestEvent": "LLM リクエスト待機時",
+      "OnAstrBotLoadedEvent": "AstrBot 読み込み後",
+      "OnPlatformLoadedEvent": "プラットフォーム読み込み後",
+      "OnUsingLLMToolEvent": "ツール呼び出し前",
+      "OnLLMToolRespondEvent": "ツール応答後",
+      "OnPluginLoadedEvent": "プラグイン読み込み後",
+      "OnPluginUnloadedEvent": "プラグイン解除後"
+    }
   }
 }

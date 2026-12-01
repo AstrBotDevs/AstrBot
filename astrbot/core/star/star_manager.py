@@ -61,8 +61,9 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
+from .hook_timing import hook_timing, preserve_hook_timings, remember_hook_timing
 from .star import star_map, star_registry
-from .star_handler import EventType, star_handlers_registry
+from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
 try:
@@ -817,6 +818,7 @@ class PluginManager:
         # 清理 handlers
         for handler in list(star_handlers_registry):
             if self._is_plugin_module_path(handler.handler_module_path, module_prefix):
+                remember_hook_timing(handler)
                 star_handlers_registry.remove(handler)
                 logger.info(f"Removed handler: {handler.handler_name}")
 
@@ -999,6 +1001,59 @@ class PluginManager:
         await sp.global_put(PLUGIN_TOOL_STATE_MIGRATION_KEY, True)
         return updated_tools
 
+    async def get_event_hooks(
+        self,
+    ) -> list[tuple[StarHandlerMetadata, StarMetadata, bool]]:
+        """Read registered callbacks after any in-progress plugin reload.
+
+        Returns:
+            Handlers in dispatch order with their owner and individual switch state.
+        """
+        async with self._pm_lock:
+            disabled = star_handlers_registry.disabled_hooks
+            return [
+                (handler, owner, handler.handler_full_name not in disabled)
+                for handler in star_handlers_registry
+                if handler.event_type != EventType.OnCallingFuncToolEvent
+                and (owner := star_map.get(handler.handler_module_path)) is not None
+            ]
+
+    async def set_event_hook_enabled(self, full_name: str, enabled: bool) -> None:
+        """Persist the dispatch override under the plugin lifecycle lock.
+
+        Args:
+            full_name: Registered event handler identity.
+            enabled: Whether the callback may participate in dispatch.
+        """
+        async with self._pm_lock:
+            handler = star_handlers_registry.get_handler_by_full_name(full_name)
+            if (
+                handler is None
+                or handler.event_type == EventType.OnCallingFuncToolEvent
+                or handler.handler_module_path not in star_map
+            ):
+                raise ValueError("Unknown event hook.")
+            current = star_handlers_registry.disabled_hooks
+            updated = current - {full_name} if enabled else current | {full_name}
+            if updated == current:
+                return
+
+            # A queued preference write can outlive its caller. Keep the lock
+            # until we know whether to publish the new dispatch state.
+            write = asyncio.create_task(
+                sp.global_put("disabled_event_hooks", sorted(updated))
+            )
+            cancellation = None
+            while not write.done():
+                try:
+                    await asyncio.shield(write)
+                except asyncio.CancelledError as exc:
+                    cancellation = exc
+            write.result()
+            star_handlers_registry.disabled_hooks = updated
+            if cancellation is not None:
+                raise cancellation
+
     async def reload_failed_plugin(self, dir_name):
         """
         重新加载未注册（加载失败）的插件
@@ -1010,7 +1065,7 @@ class PluginManager:
                 - error_message (str|None): 错误信息，成功时为 None
         """
 
-        async with self._pm_lock:
+        async with self._pm_lock, preserve_hook_timings(star_handlers_registry):
             if dir_name not in self.failed_plugin_dict:
                 return False, "插件不存在于失败列表中"
 
@@ -1040,13 +1095,15 @@ class PluginManager:
                 - error_message (str|None): 错误信息，成功时为 None
 
         """
-        async with self._pm_lock:
+        async with self._pm_lock, preserve_hook_timings(star_handlers_registry):
             specified_module_path = None
-            if specified_plugin_name:
+            if specified_plugin_name is not None:
                 for smd in star_registry:
                     if smd.name == specified_plugin_name:
                         specified_module_path = smd.module_path
                         break
+                if not specified_module_path:
+                    return False, "插件不存在。"
 
             # 终止插件
             if not specified_module_path:
@@ -1063,6 +1120,8 @@ class PluginManager:
                     if smd.name and smd.module_path:
                         await self._unbind_plugin(smd.name, smd.module_path)
 
+                for handler in star_handlers_registry:
+                    remember_hook_timing(handler)
                 star_handlers_registry.clear()
                 star_map.clear()
                 star_registry.clear()
@@ -1530,8 +1589,11 @@ class PluginManager:
                             f"hook(on_plugin_loaded) -> {handler_plugin_name} - {handler.handler_name}",
                             extra={"plugin_name": handler_plugin_name},
                         )
-                        with plugin_scope(
-                            handler_plugin.plugin_id if handler_plugin else None
+                        with (
+                            plugin_scope(
+                                handler_plugin.plugin_id if handler_plugin else None
+                            ),
+                            hook_timing(handler).measure(),
                         ):
                             await handler.handler(metadata)
                     except Exception:
@@ -1753,7 +1815,7 @@ class PluginManager:
             Exception: If downloading, validation, or loading fails.
         """
         asyncio.create_task(Metric.upload(et="install_star", repo=repo_url))
-        async with self._pm_lock:
+        async with self._pm_lock, preserve_hook_timings(star_handlers_registry):
             temp_root = Path(get_astrbot_system_tmp_path())
             temp_root.mkdir(parents=True, exist_ok=True)
             # A killed clone can still have files held by a surviving helper, and a
@@ -1936,6 +1998,7 @@ class PluginManager:
                 f"Removed handler {handler.handler_name} from plugin {plugin_name} "
                 f"({len(star_handlers_registry)})",
             )
+            remember_hook_timing(handler)
             star_handlers_registry.remove(handler)
 
         for k in [
@@ -2087,7 +2150,10 @@ class PluginManager:
                 logger.info(
                     f"hook(on_plugin_unloaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
                 )
-                with plugin_scope(star_map[handler.handler_module_path].plugin_id):
+                with (
+                    plugin_scope(star_map[handler.handler_module_path].plugin_id),
+                    hook_timing(handler).measure(),
+                ):
                     await handler.handler(star_metadata)
             except Exception:
                 logger.error(traceback.format_exc())
@@ -2123,7 +2189,7 @@ class PluginManager:
         Raises:
             Exception: If validation, dependency installation, or loading fails.
         """
-        async with self._pm_lock:
+        async with self._pm_lock, preserve_hook_timings(star_handlers_registry):
             temp_root = Path(get_astrbot_system_tmp_path())
             temp_root.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(

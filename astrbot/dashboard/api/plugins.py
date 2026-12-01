@@ -444,6 +444,26 @@ async def delete_plugin_extension_route(
     return await _call_plugin_extension(plugin_path, request, auth.username)
 
 
+@router.get("/plugins/event-hooks")
+async def list_event_hooks(
+    auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _run_service(service.get_event_hooks(include_timing=auth.via == "jwt"))
+
+
+@router.patch("/plugins/event-hooks/{handler_id}/enabled")
+async def set_event_hook_enabled(
+    handler_id: str,
+    payload: EnabledPatch,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _run_service(
+        service.set_event_hook_enabled(handler_id, payload.enabled)
+    )
+
+
 @router.get("/plugins/failed")
 async def list_failed_plugins(
     _auth: AuthContext = Depends(require_plugin_scope),

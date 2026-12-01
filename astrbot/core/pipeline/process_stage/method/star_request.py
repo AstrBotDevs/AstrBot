@@ -3,6 +3,7 @@
 import traceback
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
+from time import perf_counter_ns
 from typing import Any
 
 from astrbot.core import logger
@@ -13,6 +14,7 @@ from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.regex import RegexFilter
+from astrbot.core.star.hook_timing import hook_timing
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.core.utils.plugin_scope import plugin_scope
@@ -76,16 +78,27 @@ class StarRequestSubStage(Stage):
             )
             try:
                 wrapper = call_handler(event, handler.handler, **params)
-                async with aclosing(wrapper):
-                    while True:
-                        with plugin_scope(md.plugin_id):
+                timing = hook_timing(handler)
+                started_ns = perf_counter_ns()
+                downstream_ns = 0
+                try:
+                    async with aclosing(wrapper):
+                        while True:
+                            with plugin_scope(md.plugin_id):
+                                try:
+                                    ret = await anext(wrapper)
+                                except StopAsyncIteration:
+                                    break
+                                if isinstance(ret, ProviderRequest):
+                                    ret._plugin_id = md.plugin_id
+                            # Exclude downstream work even if the consumer closes at yield.
+                            paused_at_ns = perf_counter_ns()
                             try:
-                                ret = await anext(wrapper)
-                            except StopAsyncIteration:
-                                break
-                            if isinstance(ret, ProviderRequest):
-                                ret._plugin_id = md.plugin_id
-                        yield ret
+                                yield ret
+                            finally:
+                                downstream_ns += perf_counter_ns() - paused_at_ns
+                finally:
+                    timing.record(perf_counter_ns() - started_ns - downstream_ns)
                 event.trace.record(
                     "handler_end",
                     kind="plugin_handler",

@@ -684,6 +684,49 @@ class PluginService:
             else PLUGIN_UPDATE_DISABLED_MESSAGE,
         }
 
+    async def get_event_hooks(self, *, include_timing: bool) -> list[dict]:
+        """List event registrations in dispatch order.
+
+        Args:
+            include_timing: Whether the caller has access to system metrics.
+        """
+        return [
+            {
+                "full_name": handler.handler_full_name,
+                "handler": handler.handler_name,
+                "event": handler.event_type.name,
+                "plugin": owner.name or handler.handler_module_path,
+                "owner": owner.display_name
+                or owner.name
+                or handler.handler_module_path,
+                "reserved": owner.reserved,
+                "available": bool(owner.activated and handler.enabled),
+                "enabled": enabled,
+                "description": handler.desc or "",
+                "average_ms": timing.average_ms
+                if include_timing and (timing := handler.timing) and timing.count
+                else None,
+            }
+            for handler, owner, enabled in await self.plugin_manager.get_event_hooks()
+        ]
+
+    async def set_event_hook_enabled(self, full_name: str, enabled: bool) -> dict:
+        """Apply an instance-wide switch to one registered callback.
+
+        Args:
+            full_name: Registered handler identity.
+            enabled: Requested hook switch state.
+
+        Returns:
+            The persisted hook switch state.
+        """
+        self._ensure_not_demo()
+        try:
+            await self.plugin_manager.set_event_hook_enabled(full_name, enabled)
+        except ValueError as exc:
+            raise PluginServiceError(str(exc)) from exc
+        return {"enabled": enabled}
+
     def get_failed_plugins(self) -> dict:
         return self.plugin_manager.failed_plugin_dict
 
