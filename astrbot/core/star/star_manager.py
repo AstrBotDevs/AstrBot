@@ -53,6 +53,7 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
+from .isolated_command import MANIFEST, IsolatedCommand
 from .star import star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
@@ -299,7 +300,8 @@ class PluginManager:
             if d.startswith((".plugin-install-", ".plugin-upload-", ".plugin-backup-")):
                 continue
             if os.path.isdir(os.path.join(path, d)):
-                if os.path.exists(os.path.join(path, d, "main.py")):
+                isolated = os.path.lexists(Path(path) / d / MANIFEST)
+                if isolated or os.path.exists(os.path.join(path, d, "main.py")):
                     module_str = "main"
                 elif os.path.exists(os.path.join(path, d, d + ".py")):
                     module_str = d
@@ -308,16 +310,14 @@ class PluginManager:
                         f"Plugin {d} has neither main.py nor {d}.py; skipping it."
                     )
                     continue
-                if os.path.exists(os.path.join(path, d, "main.py")) or os.path.exists(
-                    os.path.join(path, d, d + ".py"),
-                ):
-                    modules.append(
-                        {
-                            "pname": d,
-                            "module": module_str,
-                            "module_path": os.path.join(path, d, module_str),
-                        },
-                    )
+                modules.append(
+                    {
+                        "pname": d,
+                        "module": module_str,
+                        "module_path": os.path.join(path, d, module_str),
+                        "isolated": isolated,
+                    },
+                )
         return modules
 
     def _get_plugin_modules(self) -> list[dict]:
@@ -359,6 +359,8 @@ class PluginManager:
         requirements_path = os.path.join(plugin_dir_path, "requirements.txt")
         if not os.path.exists(requirements_path):
             return
+        if os.path.lexists(Path(plugin_dir_path) / MANIFEST):
+            raise ValueError("Isolated commands cannot install requirements.txt.")
 
         try:
             await _install_requirements_with_precheck(
@@ -1070,7 +1072,7 @@ class PluginManager:
                             f"Plugin {smd.name} did not terminate cleanly: {e!s}. "
                             "The plugin may not work correctly.",
                         )
-                    if smd.name and smd.activated:
+                    if smd.name and (smd.activated or smd.isolated_command):
                         await self._unbind_plugin(smd.name, specified_module_path)
 
             result = await self.load(specified_module_path)
@@ -1109,6 +1111,7 @@ class PluginManager:
         # 导入插件模块，并尝试实例化插件类
         for plugin_module in plugin_modules:
             plugin_logger = logger
+            runtime = None
             try:
                 module_str = plugin_module["module"]
                 # module_path = plugin_module['module_path']
@@ -1139,8 +1142,9 @@ class PluginManager:
                 )
                 plugin_logger.info("Loading plugin %s ...", root_dir_name)
 
-                # 尝试导入模块
-                try:
+                isolated = plugin_module.get("isolated", False)
+                module = None
+                if not isolated:
                     module = await self._import_plugin_with_dependency_recovery(
                         path=path,
                         module_str=module_str,
@@ -1148,24 +1152,6 @@ class PluginManager:
                         requirements_path=requirements_path,
                         reserved=reserved,
                     )
-                except Exception as e:
-                    error_trace = traceback.format_exc()
-                    plugin_logger.error(error_trace)
-                    plugin_logger.error(
-                        f"Failed to import plugin {root_dir_name}: {e!s}"
-                    )
-                    has_load_error = True
-                    self.failed_plugin_dict[root_dir_name] = (
-                        self._build_failed_plugin_record(
-                            root_dir_name=root_dir_name,
-                            plugin_dir_path=plugin_dir_path,
-                            reserved=reserved,
-                            error=e,
-                            error_trace=error_trace,
-                        )
-                    )
-                    self._cleanup_plugin_state(root_dir_name, reserved)
-                    continue
 
                 # 检查 _conf_schema.json
                 plugin_config = None
@@ -1173,6 +1159,13 @@ class PluginManager:
                     plugin_dir_path,
                     self.conf_schema_fname,
                 )
+                if isolated and (
+                    os.path.exists(plugin_schema_path)
+                    or os.path.exists(requirements_path)
+                ):
+                    raise ValueError(
+                        "Isolated commands cannot use config schemas or requirements.txt."
+                    )
                 if os.path.exists(plugin_schema_path):
                     # 加载插件配置
                     plugin_config = AstrBotConfig(
@@ -1184,7 +1177,51 @@ class PluginManager:
                     )
                 logo_path = os.path.join(plugin_dir_path, self.logo_fname)
 
-                if path in star_map:
+                if isolated:
+                    self._validate_importable_name(root_dir_name)
+                    plugin_directory = Path(plugin_dir_path)
+                    if plugin_directory.is_symlink():
+                        raise ValueError(
+                            "Isolated plugin directory cannot be a symlink."
+                        )
+                    store = (
+                        self.reserved_plugin_path
+                        if reserved
+                        else self.plugin_store_path
+                    )
+                    directory = plugin_directory.resolve()
+                    store = Path(store).resolve()
+                    if directory.parent != store:
+                        raise ValueError(
+                            "Isolated plugin directory is outside the plugin store."
+                        )
+                    metadata = self._load_plugin_metadata(plugin_dir_path)
+                    if not metadata or metadata.views:
+                        raise ValueError(
+                            "Isolated commands require plugin metadata without views."
+                        )
+                    if not ignore_version_check:
+                        valid, error = self._validate_astrbot_version_specifier(
+                            metadata.astrbot_version
+                        )
+                        if not valid:
+                            raise PluginVersionUnsupportedError(error)
+                    runtime = IsolatedCommand(directory)
+                    handler = runtime.register(path, metadata.desc or "")
+                    previous = star_map.get(path)
+                    if previous and previous.name:
+                        await self._terminate_plugin(previous)
+                        await self._unbind_plugin(previous.name, path)
+                    metadata.module_path = path
+                    metadata.root_dir_name = root_dir_name
+                    metadata.reserved = reserved
+                    metadata.isolated_command = runtime
+                    if path in inactivated_plugins:
+                        await runtime.close()
+                    star_handlers_registry.append(handler)
+                    star_map[path] = metadata
+                    star_registry.append(metadata)
+                elif path in star_map:
                     # 通过 __init__subclass__ 注册插件
                     metadata = star_map[path]
 
@@ -1519,6 +1556,15 @@ class PluginManager:
                         error_trace=errors,
                     )
                 )
+                if runtime is not None:
+                    try:
+                        await runtime.close()
+                    except Exception:
+                        logger.warning(
+                            "Failed to stop isolated plugin %s",
+                            root_dir_name,
+                            exc_info=True,
+                        )
                 self._cleanup_plugin_state(root_dir_name, reserved)
 
         if not specified_module_path and not specified_dir_name:
@@ -2008,10 +2054,11 @@ class PluginManager:
             )
             return
 
-        if star_metadata.star_cls is None:
+        if star_metadata.isolated_command is not None:
+            await star_metadata.isolated_command.close()
+        elif star_metadata.star_cls is None:
             return
-
-        if "__del__" in star_metadata.star_cls_type.__dict__:
+        elif "__del__" in star_metadata.star_cls_type.__dict__:
             loop = asyncio.get_running_loop()
             future = loop.run_in_executor(
                 None,
