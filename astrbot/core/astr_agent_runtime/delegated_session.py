@@ -303,7 +303,19 @@ class DelegatedAgentSession(NativeAgentSession):
         if plugin_tools is None:
             plugin_tools = manager.get_full_tool_set()
         parent_plugin_tools = caller.agent_context.plugin_tools
-        selected = resolve_tools(conversation.tools, caller.tools.tools)
+        resolve_candidates = caller.tools.tools
+        if conversation.tools is not None:
+            # 专职子代理的工具常常只挂在自己的人格上，父代理人格里并没有同名项。
+            # 这些工具同样由插件注册表提供，所以按声明补全候选池；只在子代理显式
+            # 声明了 tools 时补全，None（继承父代理）保持原行为，不扩大权限。
+            resolve_candidates = list(resolve_candidates)
+            known_refs = {tool_ref(tool) for tool in resolve_candidates}
+            for registered in plugin_tools:
+                ref = tool_ref(registered)
+                if ref not in known_refs:
+                    known_refs.add(ref)
+                    resolve_candidates.append(registered)
+        selected = resolve_tools(conversation.tools, resolve_candidates)
         registered_by_ref = {tool_ref(tool): tool for tool in plugin_tools}
         tools = ToolSet()
         for tool in selected:

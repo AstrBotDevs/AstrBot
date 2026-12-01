@@ -435,3 +435,33 @@ async def test_expert_and_parent_tools_cannot_expand_core_plugin_contributions(
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
     assert create_runner.call_args.args[2].func_tool is None
+
+
+@pytest.mark.asyncio
+async def test_expert_tool_declared_outside_parent_toolset_still_resolves(
+    environment, monkeypatch
+):
+    env = environment
+    painter = FunctionTool(
+        name="generate_selfie", description="Selfie", parameters={}
+    )
+    env.manager.func_list.append(painter)
+    env.context.persona_manager.get_persona_v3_by_id.return_value = {
+        "prompt": "Painter instructions",
+        "tools": [painter.name],
+    }
+    # 父代理人格没有这个工具，但插件注册表（plugin_tools）里有。
+    env.root.delegable_tools = ToolSet()
+    env.root.plugin_tools = ToolSet([painter])
+    selected = await env.save_agent("painter", persona_id="painter")
+    from astrbot.core.astr_agent_runtime import delegated_session
+
+    create_runner = AsyncMock(wraps=delegated_session.create_native_runner)
+    monkeypatch.setattr(delegated_session, "create_native_runner", create_runner)
+    agent = await env.native.spawn_agent(
+        env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
+    )
+    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    worker_tools = create_runner.call_args.args[2].func_tool
+    assert worker_tools is not None
+    assert painter.name in worker_tools.names()
