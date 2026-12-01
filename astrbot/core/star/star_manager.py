@@ -364,10 +364,32 @@ class PluginManager:
         plugin_dir_path: str,
         plugin_label: str,
     ) -> None:
-        requirements_path = os.path.join(plugin_dir_path, "requirements.txt")
+        plugin_directory = Path(plugin_dir_path).resolve()
+        plugin_store_path = Path(self.plugin_store_path).resolve()
+        reserved_plugin_path = Path(self.reserved_plugin_path).resolve()
+        system_tmp_path = Path(get_astrbot_system_tmp_path()).resolve()
+        if not (
+            (
+                plugin_directory != plugin_store_path
+                and plugin_directory.is_relative_to(plugin_store_path)
+            )
+            or (
+                plugin_directory != reserved_plugin_path
+                and plugin_directory.is_relative_to(reserved_plugin_path)
+            )
+            or (
+                plugin_directory != system_tmp_path
+                and plugin_directory.is_relative_to(system_tmp_path)
+            )
+        ):
+            raise ValueError(
+                "Plugin requirements path is outside a plugin or staging directory."
+            )
+
+        requirements_path = str(plugin_directory / "requirements.txt")
         if not os.path.exists(requirements_path):
             return
-        if os.path.lexists(Path(plugin_dir_path) / MANIFEST):
+        if os.path.lexists(plugin_directory / MANIFEST):
             raise ValueError("Isolated commands cannot install requirements.txt.")
 
         try:

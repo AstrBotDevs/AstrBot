@@ -1485,6 +1485,20 @@ async def test_load_reports_unregistered_plugin_without_index_error(
 
 
 @pytest.mark.asyncio
+async def test_ensure_plugin_requirements_rejects_path_outside_plugin_roots(
+    plugin_manager_pm, tmp_path
+):
+    external_plugin_dir = tmp_path / "external-plugin"
+    external_plugin_dir.mkdir()
+    (external_plugin_dir / "requirements.txt").write_text("example-package\n")
+
+    with pytest.raises(ValueError, match="outside a plugin or staging directory"):
+        await plugin_manager_pm._ensure_plugin_requirements(
+            str(external_plugin_dir), "external-plugin"
+        )
+
+
+@pytest.mark.asyncio
 async def test_ensure_plugin_requirements_reraises_cancelled_error(
     plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
 ):
