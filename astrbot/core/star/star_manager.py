@@ -455,6 +455,7 @@ class PluginManager:
             reserved=reserved,
         )
 
+        dependencies_installed = False
         if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
             try:
                 pip_installer.prefer_installed_dependencies(
@@ -466,9 +467,24 @@ class PluginManager:
                     f"dependencies; continuing with a normal import: {preload_exc!s}"
                 )
 
+            if (
+                recovery_state.install_plan is not None
+                and recovery_state.install_plan.missing_names
+            ):
+                logger.info(
+                    "Plugin %s is missing dependencies declared in requirements.txt "
+                    "(%s); installing before import.",
+                    root_dir_name,
+                    sorted(recovery_state.install_plan.missing_names),
+                )
+                await self._check_plugin_dept_update(target_plugin=root_dir_name)
+                dependencies_installed = True
+
         try:
             return __import__(path, fromlist=[module_str])
         except ModuleNotFoundError as import_exc:
+            if dependencies_installed:
+                raise
             if recovery_state.mode in {
                 ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
                 ImportDependencyRecoveryMode.RECOVER_ON_FAILURE,
