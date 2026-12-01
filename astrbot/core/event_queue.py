@@ -62,8 +62,8 @@ class EventQueue(Queue["AstrMessageEvent"]):
         if not preserve_timestamp:
             item.queued_at = monotonic()
 
-    def get_nowait(self) -> AstrMessageEvent:
-        item = super().get_nowait()
+    def _get(self) -> AstrMessageEvent:
+        item = super()._get()
         self._space_available.set()
         return item
 

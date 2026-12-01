@@ -1104,6 +1104,33 @@ async def test_cancelled_control_submission_releases_admission_waiter(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_async_get_wakes_blocked_control_producer():
+    queue = EventQueue(1)
+    existing = _message_event("existing")
+    control = _message_event("control", kind="agent_wakeup")
+    queue.put_nowait(existing)
+
+    submitting = asyncio.Event()
+
+    async def submit_control():
+        submitting.set()
+        await queue.put(control)
+
+    producer = asyncio.create_task(submit_control())
+    await asyncio.wait_for(submitting.wait(), 1)
+    assert queue._waiting_producers == 1
+    assert not producer.done()
+
+    assert await asyncio.wait_for(queue.get(), 1) is existing
+    await asyncio.wait_for(producer, 1)
+    assert queue.get_nowait() is control
+
+    queue.task_done()
+    queue.task_done()
+    await asyncio.wait_for(queue.join(), 1)
+
+
+@pytest.mark.asyncio
 async def test_stop_platform_preserves_other_events_enqueue_time(
     mock_config_manager, monkeypatch
 ):
