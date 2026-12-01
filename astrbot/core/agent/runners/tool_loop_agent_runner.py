@@ -289,8 +289,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         max_context_tokens: int | None = None,
         conversation_event_sink: Callable[[AgentResponse], Awaitable[bool]]
         | None = None,
-        # historical multimodal image aging (-1 disables aging)
-        image_retention_turns: int = -1,
         **kwargs: T.Any,
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
@@ -305,7 +303,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.llm_compress_keep_recent_ratio = llm_compress_keep_recent_ratio
         self.llm_compress_provider = llm_compress_provider
         self.truncate_turns = truncate_turns
-        self.image_retention_turns = image_retention_turns
         self.custom_token_counter = custom_token_counter
         self.custom_compressor = custom_compressor
         self.request_max_retries = request_max_retries
@@ -322,7 +319,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             # Enforce max turns before token-based guarding.
             enforce_max_turns=self.enforce_max_turns,
             truncate_turns=self.truncate_turns,
-            image_retention_turns=self.image_retention_turns,
             llm_compress_instruction=self.llm_compress_instruction,
             llm_compress_keep_recent_ratio=self.llm_compress_keep_recent_ratio,
             llm_compress_provider=self.llm_compress_provider,
@@ -592,19 +588,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """
         request_id = new_event_id()
         await self._flush_pending_response()
-        # Apply historical image aging only to the outgoing prompt view so
-        # saved originals in run_context.messages and persisted history remain intact.
-        prompt_contexts = (
-            self.request_context_manager.truncator.age_historical_images(
-                contexts,
-                retain_recent_turns=self.image_retention_turns,
-            )
-            if self.image_retention_turns >= 0
-            and isinstance(contexts, list)
-            and all(isinstance(msg, Message) for msg in contexts)
-            else contexts
-        )
-        payload["contexts"] = self._sanitize_contexts_for_provider(prompt_contexts)
+        payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
         if self._events.active:
             if completed := self._finish_message():
                 await self._events.emit(completed)
@@ -1269,31 +1253,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         # Process request-time context before sending it to the provider.
         token_usage = self.req.conversation.token_usage if self.req.conversation else 0
-        fixed_overhead_tokens = 0
-        if (
-            token_usage > 0
-            and self.request_context_manager_config.max_context_tokens > 0
-        ):
-            func_tool = self._func_tool_for_provider()
-            if func_tool and not func_tool.empty():
-                schema_json = json.dumps(
-                    func_tool.openai_schema(),
-                    ensure_ascii=False,
-                    default=str,
-                )
-                fixed_overhead_tokens = (
-                    self._tool_result_token_counter._estimate_tokens(schema_json)
-                )
         self._simple_print_message_role("[BefCompact]", self.run_context.messages)
         previous_messages = self.run_context.messages
         context_revision = self.request_context_manager.revision
-        process_kwargs: dict[str, T.Any] = {"trusted_token_usage": token_usage}
-        if fixed_overhead_tokens > 0:
-            process_kwargs["fixed_overhead_tokens"] = fixed_overhead_tokens
         processed_messages = await self._await_or_stop(
             self.request_context_manager.process(
                 self.run_context.messages,
-                **process_kwargs,
+                trusted_token_usage=token_usage,
             )
         )
         if processed_messages is None:

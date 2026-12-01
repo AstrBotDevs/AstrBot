@@ -477,10 +477,6 @@
         "fallback_max_tokens": {
           "description": "Fallback context window size",
           "hint": "When max_context_tokens is 0 and the model is not in built-in metadata, use this value as the context window size. Default: 128000."
-        },
-        "image_retention_turns": {
-          "description": "Historical Image Retention Turns",
-          "hint": "Retain raw images only in the most recent N turns; older historical images are replaced with a compact text placeholder to save context tokens. -1 disables aging (keep all images); 0 or 1 keeps only the current turn's images."
         }
       } } }
     },

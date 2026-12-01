@@ -37,5 +37,3 @@ class ContextConfig:
     """Custom context compression method. If None, the default method is used."""
     request_event_emitter: Callable[[AgentResponse], Awaitable[None]] | None = None
     """Optional runtime event sink for summary model requests."""
-    image_retention_turns: int = -1
-    """Number of most recent turns whose raw images are retained. -1 disables historical image aging."""

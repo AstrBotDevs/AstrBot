@@ -4304,15 +4304,6 @@ CONFIG_METADATA_3 = {
                             "agent.runtime": "astrbot",
                         },
                     },
-                    "agent.config.compression.image_retention_turns": {
-                        "description": "历史图片保留轮数",
-                        "type": "int",
-                        "collapsed": True,
-                        "hint": "仅在最近 N 轮对话中保留原始图片，更早轮次的历史图片会被替换为紧凑文本占位符以节省上下文 token。-1 表示禁用（保留全部历史图片）；0 或 1 仅保留当前轮图片。",
-                        "condition": {
-                            "agent.runtime": "astrbot",
-                        },
-                    },
                     "agent.config.compression.overflow_strategy": {
                         "description": "压缩策略",
                         "type": "string",

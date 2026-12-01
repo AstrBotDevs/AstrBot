@@ -58,8 +58,6 @@ class MainAgentBuildConfig:
     This enforce max turns before compression"""
     dequeue_context_length: int = 10
     """The number of oldest turns to remove when context length limit is reached."""
-    image_retention_turns: int = -1
-    """The number of most recent turns whose raw images are retained in context. -1 disables historical image aging."""
     fallback_max_context_tokens: int = 128000
     """Fallback max context tokens. When max_context_tokens is 0 and the model is not in LLM_METADATAS, use this value."""
     llm_safety_mode: bool = True
