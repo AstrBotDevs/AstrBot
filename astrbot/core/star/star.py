@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from . import Star
 
 
-class PluginAuthor(TypedDict):
+class PluginContributor(TypedDict):
     name: str
     contact: NotRequired[dict[str, str]]
 
@@ -85,7 +85,7 @@ class StarMetadata:
     views: list[ViewSpec] = field(default_factory=list)
     """插件注册的 Views 元数据。"""
 
-    authors: list[PluginAuthor] = field(default_factory=list)
+    contributors: list[PluginContributor] = field(default_factory=list)
     links: dict[str, str | PluginFunding] = field(default_factory=dict)
 
     @property

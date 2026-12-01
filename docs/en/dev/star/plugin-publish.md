@@ -20,8 +20,8 @@ desc: |                                     # Detailed plugin description
 version: 1.0.0                               # Plugin version (follow semantic versioning)
 author: your-name                           # Required, non-empty string. Keep it stable because author and name form the plugin ID.
 repo: https://github.com/your-name/repo      # Plugin repository URL
-# The detail page shows authors in order and falls back to author if there are no valid entries.
-# authors:                                  # (Optional) Author list
+# The detail page shows contributors in order and falls back to author if there are no valid entries.
+# contributors:                             # (Optional) Contributor list
 #   - name: Alice                            # Required for each entry
 #     contact:                               # Public email and HTTPS homepage are both optional
 #       email: plugins@example.org

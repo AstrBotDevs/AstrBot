@@ -168,18 +168,19 @@ const getHttpsHref = (value) => {
   }
 };
 
-const authorsDisplay = computed(() => {
-  const authors = pluginData.value?.authors;
-  if (!Array.isArray(authors)) return [];
-  return authors.flatMap((author) => {
-    if (typeof author?.name !== "string" || !author.name.trim()) return [];
-    const address = author.contact?.email;
+const contributorsDisplay = computed(() => {
+  const contributors = pluginData.value?.contributors;
+  if (!Array.isArray(contributors)) return [];
+  return contributors.flatMap((contributor) => {
+    const name = contributor?.name;
+    if (typeof name !== "string" || !name.trim()) return [];
+    const address = contributor.contact?.email;
     const email = typeof address === "string" ? address.trim() : "";
     const emailHref = /^[^\s@\uD800-\uDFFF]+@[^\s@\uD800-\uDFFF]+$/u.test(email)
       ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
       : "";
-    const homepageHref = getHttpsHref(author.contact?.homepage);
-    return [{ name: author.name.trim(), email, emailHref, homepageHref }];
+    const homepageHref = getHttpsHref(contributor.contact?.homepage);
+    return [{ name: name.trim(), email, emailHref, homepageHref }];
   });
 });
 
@@ -318,15 +319,11 @@ const infoRows = computed(() => {
       value: versionDisplay.value,
       optional: true,
     },
-    authorsDisplay.value.length
+    contributorsDisplay.value.length
       ? {
-          label: tm(
-            authorsDisplay.value.length > 1
-              ? "detail.info.authors"
-              : "detail.info.author",
-          ),
-          value: authorsDisplay.value,
-          kind: "authors",
+          label: tm("detail.info.contributors"),
+          value: contributorsDisplay.value,
+          kind: "contributors",
         }
       : { label: tm("detail.info.author"), value: authorDisplay.value },
     {
@@ -1158,19 +1155,25 @@ onBeforeUnmount(() => {
                 >
                   {{ row.actionText }}
                 </v-btn>
-                <ul v-else-if="row.kind === 'authors'" class="detail-authors">
-                  <li v-for="(author, index) in row.value" :key="index">
-                    <span>{{ author.name }}</span>
-                    <a v-if="author.emailHref" :href="author.emailHref">
-                      {{ author.email }}
+                <ul
+                  v-else-if="row.kind === 'contributors'"
+                  class="detail-contributors"
+                >
+                  <li v-for="(contributor, index) in row.value" :key="index">
+                    <span>{{ contributor.name }}</span>
+                    <a
+                      v-if="contributor.emailHref"
+                      :href="contributor.emailHref"
+                    >
+                      {{ contributor.email }}
                     </a>
                     <a
-                      v-if="author.homepageHref"
-                      :href="author.homepageHref"
+                      v-if="contributor.homepageHref"
+                      :href="contributor.homepageHref"
                       rel="noopener noreferrer"
                       target="_blank"
                     >
-                      {{ author.homepageHref }}
+                      {{ contributor.homepageHref }}
                     </a>
                   </li>
                 </ul>
@@ -1501,13 +1504,13 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.detail-authors {
+.detail-contributors {
   list-style: none;
   overflow-wrap: anywhere;
   padding: 0;
 }
 
-.detail-authors a {
+.detail-contributors a {
   color: rgb(var(--v-theme-primary));
   margin-inline-start: 8px;
 }

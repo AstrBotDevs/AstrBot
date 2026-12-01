@@ -61,7 +61,7 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
-from .star import PluginAuthor, PluginFunding, star_map, star_registry
+from .star import PluginContributor, PluginFunding, star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
@@ -545,16 +545,16 @@ class PluginManager:
             if len({view.name for view in views}) != len(views):
                 raise ValueError("Plugin view names must be unique.")
 
-            authors: list[PluginAuthor] = []
-            raw_authors = metadata.get("authors")
-            if isinstance(raw_authors, list):
-                for item in raw_authors:
+            contributors: list[PluginContributor] = []
+            raw_contributors = metadata.get("contributors")
+            if isinstance(raw_contributors, list):
+                for item in raw_contributors:
                     if not isinstance(item, dict):
                         continue
                     name = item.get("name")
                     if not isinstance(name, str) or not name.strip():
                         continue
-                    author: PluginAuthor = {"name": name.strip()}
+                    contributor: PluginContributor = {"name": name.strip()}
                     raw_contact = item.get("contact")
                     if isinstance(raw_contact, dict):
                         contact = {
@@ -565,8 +565,8 @@ class PluginManager:
                             and value.strip()
                         }
                         if contact:
-                            author["contact"] = contact
-                    authors.append(author)
+                            contributor["contact"] = contact
+                    contributors.append(contributor)
 
             raw_links = metadata.get("links")
             links: dict[str, str | PluginFunding] = (
@@ -613,7 +613,7 @@ class PluginManager:
             metadata = StarMetadata(
                 name=metadata["name"],
                 author=metadata["author"],
-                authors=authors,
+                contributors=contributors,
                 links=links,
                 desc=metadata["desc"],
                 short_desc=(
@@ -1307,7 +1307,7 @@ class PluginManager:
                         if metadata_yaml:
                             metadata.name = metadata_yaml.name
                             metadata.author = metadata_yaml.author
-                            metadata.authors = metadata_yaml.authors
+                            metadata.contributors = metadata_yaml.contributors
                             metadata.links = metadata_yaml.links
                             metadata.desc = metadata_yaml.desc
                             metadata.short_desc = metadata_yaml.short_desc
