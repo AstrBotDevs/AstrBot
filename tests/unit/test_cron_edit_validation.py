@@ -1,7 +1,7 @@
 """Verify cron edits preserve durable jobs and their live schedules."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -101,7 +101,7 @@ async def test_invalid_dashboard_edit_preserves_job_and_schedule(
 async def test_invalid_one_shot_edit_preserves_original_deadline(cron_store):
     """Reject malformed one-shot timestamps before mutating the saved task."""
     db, manager = cron_store
-    deadline = datetime(2099, 1, 1, 9, tzinfo=timezone.utc)
+    deadline = datetime(2099, 1, 1, 9, tzinfo=UTC)
     job = await manager.add_active_job(
         name="One-shot reminder",
         cron_expression=None,
@@ -172,7 +172,7 @@ async def test_running_one_shot_edit_preserves_saved_job(cron_store, edit):
         cron_expression=None,
         payload={"note": "Original reminder"},
         run_once=True,
-        run_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+        run_at=datetime(2099, 1, 1, tzinfo=UTC),
     )
     started = asyncio.Event()
     release = asyncio.Event()
@@ -247,7 +247,7 @@ async def test_one_shot_finishing_during_edit_keeps_new_schedule(cron_store):
         cron_expression=None,
         payload={},
         run_once=True,
-        run_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+        run_at=datetime(2099, 1, 1, tzinfo=UTC),
     )
     started = asyncio.Event()
     release = asyncio.Event()
@@ -284,9 +284,7 @@ async def test_one_shot_finishing_during_edit_keeps_new_schedule(cron_store):
         stored = await db.get_cron_job(job.job_id)
         assert stored is not None
         assert stored.name == "Edited"
-        assert manager.get_next_run_time(job.job_id) == datetime(
-            2099, 2, 1, tzinfo=timezone.utc
-        )
+        assert manager.get_next_run_time(job.job_id) == datetime(2099, 2, 1, tzinfo=UTC)
     finally:
         release.set()
         if not run.done():

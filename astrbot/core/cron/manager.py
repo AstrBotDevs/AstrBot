@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 from weakref import WeakValueDictionary
@@ -36,7 +36,10 @@ PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT = (
     "If contacting the user, explain why and refer to the task naturally. "
     "Proceed according to your system instructions. "
     "Output using same language as previous conversation. "
-    "After completing your task, summarize and output your actions and results."
+    "You can use `send_message_to_user` to send images, files, and other generated artifacts. "
+    "Only messages sent through `send_message_to_user` are delivered to the user. "
+    "Use it for all user-facing messages, including any necessary summary. "
+    'When finished, respond only with "Task complete".'
     "\n</system_reminder>"
 )
 
@@ -451,7 +454,7 @@ class CronJobManager:
         aps_job = self.scheduler.get_job(scheduled.id) if scheduled else None
         if not aps_job or aps_job.next_run_time is None:
             return None
-        return aps_job.next_run_time.astimezone(timezone.utc)
+        return aps_job.next_run_time.astimezone(UTC)
 
     async def run_job_now(self, job_id: str) -> None:
         await self._run_job(job_id, manual=True)
@@ -490,7 +493,7 @@ class CronJobManager:
                     job = await self.db.get_cron_job(job_id)
                 if not job or (not job.enabled and not manual):
                     return
-                start_time = datetime.now(timezone.utc)
+                start_time = datetime.now(UTC)
                 await self.db.update_cron_job(
                     job_id, status="running", last_run_at=start_time, last_error=None
                 )
@@ -522,8 +525,7 @@ class CronJobManager:
                             current is not None
                             and current.status == "running"
                             and current.last_run_at is not None
-                            and current.last_run_at.replace(tzinfo=timezone.utc)
-                            == start_time
+                            and current.last_run_at.replace(tzinfo=UTC) == start_time
                         )
                     if owns_status:
                         await self.db.update_cron_job(
@@ -586,8 +588,11 @@ class CronJobManager:
         role = (
             "admin"
             if (
-                payload.get("origin", "tool") == "api"
-                or payload.get("sender_id") in (cfg.get("admins_id") or [])
+                payload.get("allow_admin_role") is not False
+                and (
+                    payload.get("origin", "tool") == "api"
+                    or payload.get("sender_id") in (cfg.get("admins_id") or [])
+                )
             )
             else "member"
         )

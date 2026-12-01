@@ -41,8 +41,8 @@ AstrBot 默认配置如下：
             "interval": "1.5,3.5",
             "log_base": 2.6,
             "words_count_threshold": 150,
-            "regex": ".*?[。？！~…]+|.+$",
-            "content_cleanup_rule": "",
+            "regex": "(?>“[^”]*”|\\[[^\\]]*\\]|「[^」]*」|（[^）]*）|[^。])*?。|[\\s\\S]+\\Z",
+            "content_cleanup_rule": "[。.]+(?=\\s*\\Z)",
         },
         "no_permission_reply": True,
         "empty_mention_waiting": True,
@@ -225,8 +225,8 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 - `interval`: 分段间隔时间。对于 `random` 方法，填写两个逗号分隔的数字，表示最小和最大间隔时间（单位：秒）。对于 `log` 方法，填写一个数字，表示对数基底。默认为 `"1.5,3.5"`。
 - `log_base`: 对数基底，仅在 `interval_method` 为 `log` 时适用。默认为 `2.6`。
 - `words_count_threshold`: 分段回复的字数上限。只有字数小于此值的消息才会被分段，超过此值的长消息将直接发送（不分段）。默认为 `150`。
-- `regex`: 用于分隔一段消息。默认情况下会根据句号、问号等标点符号分隔。`re.findall(r'<regex>', text)`。默认值为 `".*?[。？！~…]+|.+$"`。
-- `content_cleanup_rule`: 移除分段后的内容中的指定的内容。支持正则表达式。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。`re.sub(r'<regex>', '', text)`。
+- `regex`: 用于分段的正则表达式。默认按成对引号和括号外的中文句号分段，保留引号和括号内的标点。
+- `content_cleanup_rule`: 用于清理每段内容的正则表达式。默认移除每段末尾的中英文句号，更符合常见的中文群聊风格。比如`我到了。你慢慢来。`会分成`我到了`和`你慢慢来`两条消息。
 
 #### `platform_settings.no_permission_reply`
 

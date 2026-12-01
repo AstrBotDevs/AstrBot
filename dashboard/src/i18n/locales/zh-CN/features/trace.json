@@ -1,5 +1,6 @@
 {
   "title": "追踪",
+  "configProfile": "配置文件",
   "autoScroll": {
     "enabled": "自动滚动：开",
     "disabled": "自动滚动：关"
