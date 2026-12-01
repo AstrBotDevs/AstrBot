@@ -1902,9 +1902,6 @@
         "description": "URL コンテキスト機能を有効化",
         "hint": "関数ツールとの併用は Gemini 3 以降のモデルのみ対応しています。"
       },
-      "gm_vertex_models": {
-        "description": "この Vertex AI ソースのモデル ID"
-      },
       "gm_vertexai": {
         "description": "Vertex AI を有効化"
       },

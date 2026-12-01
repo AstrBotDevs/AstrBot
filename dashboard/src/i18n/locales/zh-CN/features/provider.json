@@ -164,7 +164,6 @@
     "available": "可用模型",
     "configured": "已配置的模型",
     "empty": "暂无已配置的模型，点击上方的\"获取模型列表\"添加",
-    "vertexEmpty": "请在高级配置中填写此 Vertex 来源的模型 ID 后重新获取，或选择自定义模型。",
     "noModelsFound": "未找到可用模型",
     "fetchError": "获取模型列表失败",
     "addSuccess": "模型 {model} 添加成功",

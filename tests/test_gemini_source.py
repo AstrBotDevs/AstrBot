@@ -350,47 +350,35 @@ def test_project_bound_key_explains_old_sdk(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_vertex_picker_does_not_advertise_publisher_catalog():
+@pytest.mark.parametrize(
+    "image,expected", [(False, ["new-model"]), (True, ["image-model"])]
+)
+async def test_vertex_discovery_checks_candidates_with_source_client(
+    monkeypatch, image, expected
+):
+    monkeypatch.setattr(
+        gemini_source,
+        "VERTEX_GEMINI_OUTPUTS",
+        {
+            "new-model": ["text"],
+            "denied": ["text"],
+            "retired": ["text"],
+            "image-model": ["text", "image"],
+            "tts": ["audio"],
+        },
+    )
+
+    async def count_tokens(*, model, contents):
+        if model in ("denied", "retired"):
+            raise gemini_source.APIError(
+                403 if model == "denied" else 404, {"error": {"message": "Unavailable"}}
+            )
+
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     provider.vertexai = True
-    provider.provider_config = {"gm_vertex_models": [" allowed ", "allowed", ""]}
-    assert await provider.get_models() == ["allowed"]
-    provider.provider_config = {}
-    assert await provider.get_models() == []
-
-
-@pytest.mark.asyncio
-async def test_vertex_picker_legacy_sources_only_inherit_their_own_models(monkeypatch):
-    from astrbot.dashboard.services.config_service import ProviderConfigService
-
-    config = {
-        "provider_sources": [
-            {
-                "id": "legacy",
-                "type": "googlegenai_chat_completion",
-                "gm_vertexai": True,
-            },
-            {"id": "cleared", "gm_vertexai": True, "gm_vertex_models": []},
-        ],
-        "provider": [
-            {"provider_source_id": "legacy", "model": " allowed "},
-            {"provider_source_id": "legacy", "model": "allowed"},
-            {"provider_source_id": "cleared", "model": "other"},
-        ],
-    }
-    service = ProviderConfigService(
-        SimpleNamespace(astrbot_config=config, provider_manager=None)
-    )
-    service.provider_manager = MagicMock()
-    monkeypatch.setattr(
-        gemini_source.genai, "Client", lambda **kw: pytest.fail("Unexpected SDK client")
-    )
-    result = await service.list_provider_source_models("legacy")
-    assert result["models"] == ["allowed"]
-    legacy, cleared = service.list_provider_sources()["provider_sources"]
-    assert legacy["gm_vertex_models"] == ["allowed"]
-    assert cleared["gm_vertex_models"] == []
-    assert "gm_vertex_models" not in config["provider_sources"][0]
+    provider.provider_config = {"gm_resp_image_modal": image}
+    provider.client = SimpleNamespace(models=SimpleNamespace(count_tokens=count_tokens))
+    assert await provider.get_models() == expected
 
 
 def _gemini_part(*, text=None, thought=None, function_call=None):

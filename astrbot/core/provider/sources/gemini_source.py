@@ -22,6 +22,7 @@ from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
+from astrbot.core.utils.llm_metadata import VERTEX_GEMINI_OUTPUTS, update_llm_metadata
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
     is_recoverable_image_error,
@@ -32,7 +33,7 @@ from astrbot.core.utils.network_utils import is_connection_error, log_connection
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
-from .gemini_api_common import gemini_api_version, vertex_model_ids
+from .gemini_api_common import gemini_api_version
 from .request_retry import retry_provider_request
 
 GEMINI_4_FALLBACK_THINKING_LEVELS = ("LOW", "MEDIUM", "HIGH", "XHIGH")
@@ -1360,7 +1361,39 @@ class ProviderGoogleGenAI(Provider):
 
     async def get_models(self):
         if self.vertexai:
-            return vertex_model_ids(self.provider_config)
+            if not VERTEX_GEMINI_OUTPUTS:
+                await update_llm_metadata()
+            if not VERTEX_GEMINI_OUTPUTS:
+                raise RuntimeError(
+                    "Vertex model catalog unavailable. Retry Fetch Models."
+                )
+            image_output = self.provider_config.get("gm_resp_image_modal", False)
+            candidates = [
+                model
+                for model, outputs in VERTEX_GEMINI_OUTPUTS.items()
+                if "text" in outputs and ("image" in outputs) == image_output
+            ]
+
+            async def check(model: str) -> str | None:
+                try:
+                    await self.client.models.count_tokens(model=model, contents="Hi")
+                except APIError as exc:
+                    if exc.code in (403, 404):
+                        return None
+                    raise
+                return model
+
+            available = []
+            for i in range(0, len(candidates), 4):
+                results = await asyncio.gather(
+                    *(check(m) for m in candidates[i : i + 4]), return_exceptions=True
+                )
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
+                    if result is not None:
+                        available.append(result)
+            return sorted(available)
         try:
             models = await retry_provider_request(
                 "Gemini",

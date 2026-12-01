@@ -1798,9 +1798,6 @@
         "description": "Enable URL context",
         "hint": "Only Gemini 3 and later models support using this together with function tools."
       },
-      "gm_vertex_models": {
-        "description": "Model IDs for this Vertex AI source"
-      },
       "gm_vertexai": {
         "description": "Enable Vertex AI"
       },

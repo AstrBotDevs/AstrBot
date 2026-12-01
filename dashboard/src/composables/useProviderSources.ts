@@ -641,7 +641,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
           metadata: metadataMap?.[model] || null
         }))
         if (availableModels.value.length === 0) {
-          showMessage(tm(selectedProviderSource.value?.gm_vertexai ? 'models.vertexEmpty' : 'models.noModelsFound'), 'info')
+          showMessage(tm('models.noModelsFound'), 'info')
         }
       } else {
         throw new Error(response.data.message || tm('models.fetchError'))

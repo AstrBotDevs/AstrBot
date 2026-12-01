@@ -1612,32 +1612,13 @@ class ProviderConfigService:
         return {
             "config_schema": config_schema,
             "providers": providers,
-            **self.list_provider_sources(),
+            "provider_sources": self.config.get("provider_sources", []),
             "model_metadata": model_metadata,
         }
 
     def list_provider_sources(self) -> dict:
-        sources = [
-            self._with_vertex_model_defaults(source)
-            for source in self.config.get("provider_sources", [])
-        ]
-        return {"provider_sources": copy.deepcopy(sources)}
-
-    def _with_vertex_model_defaults(self, source: dict) -> dict:
-        if not source.get("gm_vertexai") or "gm_vertex_models" in source:
-            return source
-        models = (
-            p.get("model")
-            for p in self.config.get("provider", [])
-            if p.get("provider_source_id") == source["id"]
-        )
         return {
-            **source,
-            "gm_vertex_models": list(
-                dict.fromkeys(
-                    m.strip() for m in models if isinstance(m, str) and m.strip()
-                )
-            ),
+            "provider_sources": copy.deepcopy(self.config.get("provider_sources", []))
         }
 
     def get_provider_source(self, source_id: str) -> dict:
@@ -1744,31 +1725,26 @@ class ProviderConfigService:
         if cls_type is None or not issubclass(cls_type, Provider):
             raise ValueError(f"Provider source {source_id} does not support model list")
 
-        if provider_type == "googlegenai_chat_completion" and source.get("gm_vertexai"):
-            from astrbot.core.provider.sources.gemini_api_common import vertex_model_ids
-
-            models = vertex_model_ids(source)
-        else:
-            inst = cls_type(source, {})
-            init_fn = getattr(inst, "initialize", None)
-            if callable(init_fn):
-                await run_maybe_async(init_fn)
-            try:
-                models = await inst.get_models() or []
-            finally:
-                terminate_fn = getattr(inst, "terminate", None)
-                if callable(terminate_fn):
-                    await run_maybe_async(terminate_fn)
-
-        return {
-            "models": models,
-            "provider_source_id": source_id,
-            "model_metadata": {
-                model_id: LLM_METADATAS[model_id]
-                for model_id in models
-                if model_id in LLM_METADATAS
-            },
-        }
+        inst = cls_type(source, {})
+        init_fn = getattr(inst, "initialize", None)
+        if callable(init_fn):
+            await run_maybe_async(init_fn)
+        try:
+            models = await inst.get_models()
+            models = models or []
+            return {
+                "models": models,
+                "provider_source_id": source_id,
+                "model_metadata": {
+                    model_id: LLM_METADATAS[model_id]
+                    for model_id in models
+                    if model_id in LLM_METADATAS
+                },
+            }
+        finally:
+            terminate_fn = getattr(inst, "terminate", None)
+            if callable(terminate_fn):
+                await run_maybe_async(terminate_fn)
 
     async def list_provider_source_models_for_dashboard(
         self,
@@ -2034,7 +2010,7 @@ class ProviderConfigService:
     def _find_provider_source(self, source_id: str) -> dict | None:
         for source in self.config.get("provider_sources", []):
             if source.get("id") == source_id:
-                return self._with_vertex_model_defaults(source)
+                return source
         return None
 
     def _resolve_provider_type(self, capability: str | None) -> str | None:

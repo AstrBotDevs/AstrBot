@@ -1902,9 +1902,6 @@
                 "description": "Включить контекст URL",
                 "hint": "Одновременное использование с инструментами функций поддерживается только моделями Gemini 3 и новее."
             },
-            "gm_vertex_models": {
-                "description": "ID моделей этого источника Vertex AI"
-            },
             "gm_vertexai": {
                 "description": "Включить Vertex AI"
             },

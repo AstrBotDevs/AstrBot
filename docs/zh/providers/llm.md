@@ -12,4 +12,4 @@
 
 ## Google Vertex AI
 
-选择 **Google Vertex AI**。使用 express 模式密钥时，项目 ID 留空；使用绑定项目的密钥时，填写项目和区域（需 `google-genai>=2.15.0`）。使用应用默认凭据（包括 `GOOGLE_APPLICATION_CREDENTIALS`）时，API Key 留空。在来源高级设置中填写此凭据可用的模型 ID，「保存并获取模型」将显示这些 ID。也可点击「保存配置 → 自定义模型」，输入此凭据可调用的模型 ID，再点击「测试模型」验证权限。
+选择 **Google Vertex AI**。使用 express 模式密钥时，项目 ID 留空；使用绑定项目的密钥时，填写项目和区域（需 `google-genai>=2.15.0`）。使用应用默认凭据（包括 `GOOGLE_APPLICATION_CREDENTIALS`）时，API Key 留空。「获取模型」使用此来源的凭据和区域，通过 Google 免费的 `countTokens` 接口检查 AstrBot 目录中的 Vertex Gemini 模型。启用图片输出时检查图片模型。使用「测试模型」验证生成权限；目录中没有的 ID 可通过「自定义模型」添加。

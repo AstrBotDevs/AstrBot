@@ -14,13 +14,3 @@ def gemini_api_version() -> str | None:
     if os.getenv("GOOGLE_GENAI_API_VERSION") or enterprise.lower() in {"true", "1"}:
         return None
     return "v1beta"
-
-
-def vertex_model_ids(config: dict) -> list[str]:
-    """Return the configured picker IDs without initializing Google credentials."""
-    ids = config.get("gm_vertex_models", [config.get("model")])
-    if not isinstance(ids, list):
-        return []
-    return list(
-        dict.fromkeys(m.strip() for m in ids if isinstance(m, str) and m.strip())
-    )
