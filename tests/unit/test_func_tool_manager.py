@@ -25,7 +25,7 @@ async def test_async_tool_toggle_waits_for_preference_persistence(monkeypatch):
         return None
 
     manager.add_func("custom_tool", [], "Custom tool", handler)
-    get_async = AsyncMock(return_value=[])
+    get_async = AsyncMock(return_value={"permission": "admin"})
     put_async = AsyncMock()
     monkeypatch.setattr(ftm.sp, "get_async", get_async)
     monkeypatch.setattr(ftm.sp, "put_async", put_async)
@@ -33,22 +33,22 @@ async def test_async_tool_toggle_waits_for_preference_persistence(monkeypatch):
     assert await manager.deactivate_llm_tool_async("custom_tool") is True
     assert manager.get_func("custom_tool").active is False
     put_async.assert_awaited_once_with(
+        "global_resource_settings",
         "global",
-        "global",
-        "inactivated_llm_tools",
-        ["custom_tool"],
+        "astrbot/tools/custom_tool",
+        {"enabled": False, "permission": "admin"},
     )
 
-    get_async.return_value = ["custom_tool"]
+    get_async.return_value = {"enabled": False, "permission": "admin"}
     put_async.reset_mock()
 
     assert await manager.activate_llm_tool_async("custom_tool", {}) is True
     assert manager.get_func("custom_tool").active is True
     put_async.assert_awaited_once_with(
+        "global_resource_settings",
         "global",
-        "global",
-        "inactivated_llm_tools",
-        [],
+        "astrbot/tools/custom_tool",
+        {"enabled": True, "permission": "admin"},
     )
 
 
@@ -898,6 +898,33 @@ async def test_mcp_shutdown_cleanup_runs_in_lifecycle_task(monkeypatch):
 
     assert seen["cleanup_task"] is seen["connect_task"]
     assert "dummy" not in manager.mcp_client_dict
+
+
+@pytest.mark.asyncio
+async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
+    manager = FunctionToolManager()
+
+    async def fake_list_tools(self):
+        self.tools = [SimpleNamespace(name="search", description="", inputSchema={})]
+
+    monkeypatch.setattr(ftm.MCPClient, "connect_to_server", AsyncMock())
+    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
+    monkeypatch.setattr(ftm.MCPClient, "cleanup", AsyncMock())
+    server = "知识库"
+    namespace = ftm.MCPTool.server_namespace(server)
+    monkeypatch.setattr(
+        ftm, "legacy_setting", AsyncMock(return_value=[f"mcp__{namespace}__search"])
+    )
+    monkeypatch.setattr(ftm, "global_settings", AsyncMock(return_value={}))
+    config = {"command": "python"}
+    await manager.enable_mcp_server(server, config, timeout=5)
+    try:
+        tool = manager.get_func(f"mcp__{namespace}__search")
+        assert tool is not None and not tool.active
+        with pytest.raises(ftm.MCPInitError, match="share tool namespace"):
+            await manager.enable_mcp_server(namespace, config, timeout=5)
+    finally:
+        await manager.disable_mcp_server(server, timeout=5)
 
 
 @pytest.mark.asyncio

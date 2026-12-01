@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useChatHeaderStore } from "@/stores/chatHeader";
 import { useHeaderContextStore } from "@/stores/headerContext";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
-import { useCustomizerStore } from "@/stores/customizer";
+import { chatSidebarWidthFor, useCustomizerStore } from "@/stores/customizer";
 import axios from "axios";
 import Logo from "@/components/shared/Logo.vue";
 import { useAuthStore } from "@/stores/auth";
@@ -40,7 +40,7 @@ const mobileDrawer = useMobileDrawerStore();
 const isWindowsDesktop = ref(false);
 const astrbotDesktop = computed(() => window.astrbotDesktop);
 const theme = useTheme();
-const { smAndDown } = useDisplay();
+const { smAndDown, width: viewportWidth } = useDisplay();
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
 const route = useRoute();
@@ -153,12 +153,17 @@ const isDarkTheme = computed(
 );
 const chatHeaderStyle = computed(() => {
   if (!isChatPath.value) return undefined;
-  const sidebarWidth =
-    smAndDown.value || isOnboardingPath.value
-      ? 0
-      : customizer.chatSidebarCollapsed
-        ? 56
-        : 245;
+  const hasDesktopSidebar = !smAndDown.value && !isOnboardingPath.value;
+  const pairedNavigationWidth = hasDesktopSidebar && customizer.chatNavigationInSidebar ? 56 : 0;
+  const sidebarWidth = !hasDesktopSidebar
+    ? 0
+    : customizer.chatSidebarCollapsed
+      ? 56
+      : chatSidebarWidthFor(
+          customizer.chatSidebarWidth,
+          viewportWidth.value,
+          pairedNavigationWidth,
+        );
   return {
     // The chat toolbar is window chrome, so it must paint the full window. The
     // sidebar width remains available to contextual content through this CSS
@@ -166,14 +171,7 @@ const chatHeaderStyle = computed(() => {
     // window material in the top-left corner.
     left: "0px",
     width: "100%",
-    "--astrbot-chat-sidebar-width": `${
-      sidebarWidth +
-      (!smAndDown.value &&
-      !isOnboardingPath.value &&
-      customizer.chatNavigationInSidebar
-        ? 56
-        : 0)
-    }px`,
+    "--astrbot-chat-sidebar-width": `${sidebarWidth + pairedNavigationWidth}px`,
     "--astrbot-workbench-preferred-width": chatHeader.workbenchWidth ? `${chatHeader.workbenchWidth}px` : undefined,
   };
 });

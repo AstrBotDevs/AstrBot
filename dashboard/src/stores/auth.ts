@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { useCustomizerStore } from '@/stores/customizer';
+import { clampChatSidebarWidth, useCustomizerStore } from '@/stores/customizer';
 import { chatPreferences } from '@/utils/chatPreferences';
 import { router } from '@/router';
 import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
@@ -27,7 +27,10 @@ export const useAuthStore = defineStore("auth", {
       localStorage.setItem('user', this.username);
       localStorage.setItem('token', data.token);
       useProviderModelSelection();
-      useCustomizerStore().chatNavigationInSidebar = chatPreferences().global.navigationInSidebar === true;
+      const customizer = useCustomizerStore();
+      const preferences = chatPreferences().global;
+      customizer.chatNavigationInSidebar = preferences.navigationInSidebar === true;
+      customizer.chatSidebarWidth = clampChatSidebarWidth(preferences.sidebarWidth);
       const passwordUpgradeRequired = !!data?.password_upgrade_required;
       const md5PwdHint = !!data?.md5_pwd_hint;
       const passwordWarning =

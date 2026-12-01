@@ -189,6 +189,7 @@ metadata.author + "/" + metadata.name
 | `display_name` | string | 人类可读插件名称。 |
 | `short_desc` | string | 紧凑 UI 使用的短描述。 |
 | `download_url` | string | HTTPS ZIP 下载 URL。已安装包身份仍必须匹配 `author/name`。 |
+| `changelog_url` | string | 当前记录版本的更新日志 URL，见第 7.3 节。 |
 | `logo` | string | HTTPS 图片 URL 或相对静态资源路径。 |
 | `tags` | string[] | 标签列表。 |
 | `category` | string | 对同一市场源 `$meta.categories` 中一个分类 ID 的引用。 |
@@ -240,6 +241,12 @@ https://github.com/{owner}/{repository}/tree/{branch}
   "short_desc": "Localized short description"
 }
 ```
+
+### 7.3. 更新日志 URL
+
+`changelog_url` 必须是绝对 HTTPS URL。匿名 `GET` 必须返回 UTF-8 Markdown，响应的 `Content-Type` 必须是 `text/markdown` 或 `text/plain`。文档服务必须允许 Dashboard 从其他来源跨域读取。
+
+文档必须对应同一条插件记录的 `version`，可以包含截至该版本的历史更新日志。市场源发布新版本时，应同时更新 `version` 和 `changelog_url`。没有可用文档时应省略该字段。消费者应允许用户在确认更新前查看日志。日志加载失败时，用户仍可继续确认更新。
 
 ## 8. 保留字段
 
@@ -310,6 +317,7 @@ https://github.com/{owner}/{repository}/tree/{branch}
 23. `metadata.yaml.author` 等于 `author`。
 24. `metadata.yaml.name` 等于 `name`。
 25. `metadata.yaml.version` 等于 `version`。
+26. 如果存在，`changelog_url` 符合第 7.3 节的要求。
 
 ## 12. 安装规则
 
