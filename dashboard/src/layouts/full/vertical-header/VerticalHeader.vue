@@ -1097,6 +1097,7 @@ onMounted(async () => {
     :class="{
       'chat-mode-header': isChatPath,
       'chat-mode-header--dark': isChatPath && isDarkTheme,
+      'top-header--window-controls-inset': smAndDown || isOnboardingPath,
     }"
     :absolute="isChatPath"
     :style="chatHeaderStyle"
@@ -2609,12 +2610,9 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
   padding-inline-end: 24px !important;
 }
 
-/* On macOS the traffic lights sit over the toolbar's left zone once the sidebar
-   is no longer permanent, so the menu button must clear them. */
-@media (max-width: 959.98px) {
-  html[data-astrbot-desktop-platform='macos'] .top-header .v-toolbar__content {
-    padding-inline-start: 74px !important;
-  }
+/* On macOS the traffic lights overlay the toolbar when there is no permanent sidebar. */
+html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .v-toolbar__content {
+  padding-inline-start: 74px !important;
 }
 
 .top-header .header-menu-btn {
