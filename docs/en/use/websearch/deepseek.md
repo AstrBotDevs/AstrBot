@@ -20,7 +20,7 @@ Your conversation must use AstrBot Built-in AI, and both the chat model and its 
 4. Add your key to the `DeepSeek API Key` list. One key enables both web search and page extraction; you can also add multiple keys for rotation.
 5. Click `Save Configuration` at the bottom right.
 
-These settings apply to the selected profile, and search works with chat models from other providers. The [first-run guide](../webui.md#getting-started) can configure search in the default profile using an API key entered directly for the official DeepSeek chat provider.
+These settings apply only to the selected profile. Search is configured independently of the chat model: you can use a chat model from another provider. Even if your chat model already uses DeepSeek, enter the search key separately here; you may use the same key.
 
 ## Supported capabilities
 
@@ -69,7 +69,7 @@ Fetch reads one HTTP or HTTPS URL at a time. Login requirements, paywalls, site 
 
 ### Search reports a missing key even though the DeepSeek chat model is configured
 
-Enter the `DeepSeek API Key` under `AI → Capabilities → Web Search` for the active profile and save, or enable **Web search** in the first-run guide to set it up for the default profile.
+Enter the `DeepSeek API Key` separately under `AI → Capabilities → Web Search` for the active profile and save. The chat model key is not automatically used for search.
 
 ### Insufficient balance or rate limits
 

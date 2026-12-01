@@ -8,8 +8,6 @@ Sign in to the [DeepSeek Platform](https://platform.deepseek.com/) and create a 
 
 ## Add the Provider
 
-The [first-run guide](../use/webui.md#getting-started) can set up speech recognition in the default profile using an API key entered directly for the official DeepSeek chat provider.
-
 1. Open the AstrBot dashboard and go to **Providers → Speech to Text → Add**.
 2. Select **DeepSeek STT(API)**.
 3. Fill in and save the following settings, then enable the provider:
