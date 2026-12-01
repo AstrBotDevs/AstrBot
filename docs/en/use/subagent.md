@@ -4,7 +4,7 @@ Subagents let the built-in AI delegate tasks to background agents with independe
 
 ## Enable subagents
 
-Open **Config → AI → Capabilities → Subagents** in the target profile and enable the capability. You can use generic subagents immediately. The default concurrency limit is 3, and the default timeout is 600 seconds, including queue time. To prevent the main agent from calling tools explicitly assigned to enabled native subagents' personas directly, you can optionally enable **Remove Subagent Duplicate Tools from Main Agent** (disabled by default; removed tools remain delegable to those subagents).
+Open **Config → AI → Capabilities → Subagents** in the target profile and enable the capability. You can use generic subagents immediately. The default concurrency limit is 3, and the default timeout is 600 seconds, including queue time.
 
 ![Subagent capability settings](images/subagent-settings-en.png)
 
