@@ -308,6 +308,9 @@ async def test_gemini_get_models_retries_transient_request_error(monkeypatch):
     "key,project", [("test-key", ""), ("test-key", "p"), ("", "p")]
 )
 async def test_vertex_client_routing(monkeypatch, key, project):
+    monkeypatch.setattr(
+        gemini_source.genai, "__version__", "2.15.0" if key and project else "1.56.0"
+    )
     client = MagicMock()
     client.return_value.aio.aclose = AsyncMock()
     monkeypatch.setattr(gemini_source.genai, "Client", client)
@@ -330,6 +333,20 @@ async def test_vertex_client_routing(monkeypatch, key, project):
         assert options == expected
     finally:
         await provider.terminate()
+
+
+def test_project_bound_key_explains_old_sdk(monkeypatch):
+    monkeypatch.setattr(gemini_source.genai, "__version__", "2.14.0")
+    with pytest.raises(ValueError, match=r"google-genai>=2\.15\.0"):
+        ProviderGoogleGenAI(
+            {
+                "id": "vertex",
+                "key": ["key"],
+                "gm_vertexai": True,
+                "gm_vertex_project": "p",
+            },
+            {},
+        )
 
 
 @pytest.mark.asyncio

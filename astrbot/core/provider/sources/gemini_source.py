@@ -12,6 +12,7 @@ import httpx
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
+from packaging.version import Version
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
@@ -135,6 +136,23 @@ class ProviderGoogleGenAI(Provider):
 
     def _init_client(self) -> None:
         """初始化Gemini客户端"""
+        options = {}
+        if self.vertexai:
+            project = (self.provider_config.get("gm_vertex_project") or "").strip()
+            if (
+                project
+                and self.chosen_api_key
+                and Version(genai.__version__) < Version("2.15.0")
+            ):
+                raise ValueError(
+                    "Project-bound Vertex AI API keys require google-genai>=2.15.0."
+                )
+            if project or not self.chosen_api_key:
+                options["project"] = project or None
+                options["location"] = (
+                    self.provider_config.get("gm_vertex_location") or ""
+                ).strip() or "global"
+
         proxy = self.provider_config.get("proxy", "")
         http_options = types.HttpOptions(
             api_version=None if self.vertexai else gemini_api_version(),
@@ -161,14 +179,6 @@ class ProviderGoogleGenAI(Provider):
             self._http_client = httpx.AsyncClient(**async_client_kwargs)
         http_options.httpx_async_client = self._http_client
 
-        options = {}
-        if self.vertexai:
-            project = (self.provider_config.get("gm_vertex_project") or "").strip()
-            if project or not self.chosen_api_key:
-                options["project"] = project or None
-                options["location"] = (
-                    self.provider_config.get("gm_vertex_location") or ""
-                ).strip() or "global"
         self.client = genai.Client(
             vertexai=True if self.vertexai else None,
             api_key=self.chosen_api_key or None,
