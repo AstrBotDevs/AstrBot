@@ -151,7 +151,7 @@ ChatUI 支持以下常用能力：
 - `外观`：主题颜色。
 - `网络`：HTTP 代理、Python 依赖源和 GitHub 加速地址。Docker 下的代理填法见 [Docker 部署](/deploy/astrbot/docker.md)。
 - `安全`：WebUI HTTPS、登录限速和 TOTP。
-- `维护`：备份、恢复、诊断包导出和重启。
+- `维护`：备份、恢复、诊断包导出、重启和重新进入首次引导。
 - `OpenAPI`：开发者访问密钥。
 
 系统配置修改后自动保存，请确认保存成功提示；如果页面提示需要重启，再按提示重启 AstrBot。
