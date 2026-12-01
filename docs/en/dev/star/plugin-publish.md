@@ -14,26 +14,28 @@ Here is a complete plugin metadata example (`metadata.yaml`) that the system wil
 name: astrbot_plugin_example                 # Plugin identifier, English, unique
 display_name: Plugin Display Name            # Plugin display name
 # short_desc: A one-line summary of your plugin # (Optional) Short description for compact UI
-desc: Detailed description of your plugin's features, usage, etc.  # Detailed plugin description
+desc: |                                     # Detailed plugin description
+  Detailed description of your plugin's features, usage, etc.
   Supports multi-line text with Markdown formatting.
 version: 1.0.0                               # Plugin version (follow semantic versioning)
-author: your-name                           # Stable publisher namespace
+author: your-name                           # Required, non-empty string. Keep it stable because author and name form the plugin ID.
 repo: https://github.com/your-name/repo      # Plugin repository URL
-# authors:
-#   - name: Alice
-#     contact:
+# The detail page shows authors in order and falls back to author if there are no valid entries.
+# authors:                                  # (Optional) Author list
+#   - name: Alice                            # Required for each entry
+#     contact:                               # Public email and HTTPS homepage are both optional
 #       email: plugins@example.org
 #       homepage: https://alice.example.org
 #   - name: Bob
-# links:
+# links:                                    # (Optional) HTTPS project links
 #   homepage: https://example.org/plugin
 #   issues: https://github.com/your-name/repo/issues
 #   documentation: https://example.org/docs
 #   community: https://example.org/community
-#   funding:
+#   funding:                                # (Optional) One funding URL per platform
 #     github: https://github.com/sponsors/your-name
 #     afdian: https://afdian.com/a/your-name
-#     custom:
+#     custom:                               # List of additional funding URLs
 #       - https://example.org/support
 # category: utility                          # (Optional) Marketplace category ID
 # astrbot_version: ">=4.17.0"                # (Optional) AstrBot version range
@@ -48,12 +50,6 @@ repo: https://github.com/your-name/repo      # Plugin repository URL
 [Supported platform adapters](plugin-new.md#declare-supported-platforms-optional)
 
 [Recommended marketplace categories](plugin-new.md#recommended-marketplace-categories)
-
-The optional `authors` list supplies display names and contact details in the order shown on the detail page. Each entry needs a `name` and can include a `contact` object with a public `email`, an HTTPS `homepage`, or both. The detail page falls back to `author` when the list is absent or empty. Keep `author` stable because it forms the plugin ID together with `name`.
-
-Use optional HTTPS URLs under `links` for the plugin's `homepage`, `issues`, `documentation`, and `community`. The existing `repo` field supplies the repository link.
-
-Under `links.funding`, each of `github`, `afdian`, `open_collective`, `buy_me_a_coffee`, `patreon`, and `ko_fi` takes one optional HTTPS URL. Use `custom` for a list of additional HTTPS URLs. The detail page labels supported platforms by name and custom links by domain.
 
 ::: warning Size Limit
 The plugin zip package submitted to the marketplace **must not exceed 16MB**.
