@@ -21,10 +21,6 @@
             "task_timeout": {
               "description": "Task Timeout (seconds)",
               "hint": "Includes queue time. Default: 600 seconds."
-            },
-            "remove_main_duplicate_tools": {
-              "description": "Remove Subagent Duplicate Tools from Main Agent",
-              "hint": "When enabled, tools explicitly assigned to enabled native subagents are removed from the main agent toolset while remaining delegable to those subagents."
             }
           }
         }

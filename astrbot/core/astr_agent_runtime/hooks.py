@@ -41,8 +41,6 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
                 run_context,
                 conversation_id=conversation.cid if conversation is not None else None,
                 tools=self._request.func_tool,
-                extra_delegable_tools=self._request._subagent_deduped_tools,
-                config_snapshots=self._request._subagent_config_snapshots,
             )
         await call_event_hook(
             run_context.context.event,
