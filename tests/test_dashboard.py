@@ -23,6 +23,8 @@ from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
+from astrbot.core.resource_settings import ResourceRef
+from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.star import StarMetadata, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.auth_password import (
@@ -62,20 +64,30 @@ PLUGIN_PAGE_DEMO_PAGE_NAME = "bridge-demo"
 
 def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
     skills = [
-        SimpleNamespace(
+        SkillInfo(
             name="local-skill",
+            description="",
+            path="SKILL.md",
+            active=True,
             source_type="local_only",
-            plugin_name="",
         ),
-        SimpleNamespace(
+        SkillInfo(
             name="active-plugin-skill",
+            description="",
+            path="SKILL.md",
+            active=True,
             source_type="plugin",
             plugin_name="astrbot_plugin_active",
+            plugin_id="unknown/active",
         ),
-        SimpleNamespace(
+        SkillInfo(
             name="inactive-plugin-skill",
+            description="",
+            path="SKILL.md",
+            active=True,
             source_type="plugin",
             plugin_name="astrbot_plugin_inactive",
+            plugin_id="unknown/inactive",
         ),
     ]
     skill_manager = SimpleNamespace(
@@ -111,7 +123,10 @@ def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
 
     assert result["runtime"] == "none"
     skill_manager.list_skills.assert_called_once_with(
-        active_only=False, runtime="none", show_sandbox_path=False
+        active_only=False,
+        runtime="none",
+        show_sandbox_path=False,
+        include_same_names=True,
     )
     assert [skill["name"] for skill in result["skills"]] == [
         "local-skill",
@@ -122,6 +137,7 @@ def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
     assert result["skills"][1]["plugin_active"] is True
     assert result["skills"][2]["plugin_display_name"] == "Inactive Plugin"
     assert result["skills"][2]["plugin_active"] is False
+    assert result["skills"][2]["resource"]["source_id"] == "unknown/inactive"
 
 
 def _removed_md5_hint_alias_key() -> str:
@@ -3991,3 +4007,74 @@ async def test_skill_file_browser_and_editor_security(
     binary_data = await binary_response.get_json()
     assert binary_data["status"] == "error"
     assert binary_data["message"] == "File is not valid UTF-8 text"
+
+
+@pytest.mark.asyncio
+async def test_skill_editor_resolves_same_named_skills_by_source(
+    app, authenticated_header, monkeypatch, tmp_path
+):
+    skills_root = tmp_path / "skills"
+    plugins_root = tmp_path / "plugins"
+    local_ref = ResourceRef("skill", "local", None, "shared")
+    directories = {local_ref: skills_root / "shared"}
+    plugins = [
+        StarMetadata(
+            name="demo", author=author, root_dir_name=f"{author}_demo", activated=True
+        )
+        for author in ("alice", "bob")
+    ]
+    for plugin in plugins:
+        directories[ResourceRef("skill", "plugin", plugin.plugin_id, "shared")] = (
+            plugins_root / plugin.root_dir_name / "skills" / "shared"
+        )
+    for ref, directory in directories.items():
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(ref.key, encoding="utf-8")
+        (directory / f"{directory.parent.parent.name}.txt").touch()
+
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_skills_path", lambda: skills_root
+    )
+    monkeypatch.setattr(
+        "astrbot.core.skills.skill_manager.get_astrbot_plugin_path",
+        lambda: plugins_root,
+    )
+    monkeypatch.setattr("astrbot.core.star.star.star_registry", plugins)
+    monkeypatch.setattr(
+        "astrbot.dashboard.services.skills_service.sync_skills_to_active_sandboxes",
+        AsyncMock(),
+    )
+
+    client = app.test_client()
+    for ref, directory in directories.items():
+        params = {"skill_name": ref.name, "resource_key": ref.key}
+        response = await client.get(
+            "/api/v1/skills/files", params=params, headers=authenticated_header
+        )
+        data = await response.get_json()
+        assert data["status"] == "ok"
+        paths = {item["path"] for item in data["data"]["entries"]}
+        assert paths == {"SKILL.md", f"{directory.parent.parent.name}.txt"}
+
+        params["path"] = "SKILL.md"
+        response = await client.get(
+            "/api/v1/skills/file", params=params, headers=authenticated_header
+        )
+        data = await response.get_json()
+        assert data["status"] == "ok"
+        assert data["data"]["content"] == ref.key
+        assert data["data"]["editable"] is (ref == local_ref)
+
+        response = await client.put(
+            "/api/v1/skills/file",
+            json={**params, "content": "Updated"},
+            headers=authenticated_header,
+        )
+        data = await response.get_json()
+        editable = ref == local_ref
+        assert data["status"] == ("ok" if editable else "error")
+        if not editable:
+            assert data["message"] == "Plugin-provided skill is read-only."
+        assert (directory / "SKILL.md").read_text(encoding="utf-8") == (
+            "Updated" if editable else ref.key
+        )

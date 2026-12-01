@@ -749,7 +749,19 @@ function toggleSidebar() {
   visibility: hidden;
   pointer-events: none;
 }
-.chat-navigation-rail { border-right: 1px solid rgba(var(--v-theme-on-surface), 0.08) !important; }
+html:not([data-astrbot-desktop-platform]) .chat-navigation-rail {
+  border-right: 1px solid rgba(var(--v-theme-on-surface), 0.08) !important;
+}
+
+html[data-astrbot-desktop-platform] .chat-navigation-rail::after {
+  content: '';
+  position: absolute;
+  inset-block: var(--astrbot-toolbar-height, 42px) 0;
+  inset-inline-end: 0;
+  inline-size: 1px;
+  background: rgba(var(--v-theme-on-surface), 0.08);
+  pointer-events: none;
+}
 :global(.sidebar-rail-tooltip) { box-shadow: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .leftSidebar, .leftSidebar *, .leftSidebar :deep(*) { transition: none !important; }

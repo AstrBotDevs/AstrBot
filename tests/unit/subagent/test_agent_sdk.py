@@ -29,6 +29,7 @@ from astrbot.core.platform.astr_message_event import (
     event_context,
 )
 from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType
 
 
@@ -71,7 +72,6 @@ async def sdk(environment, monkeypatch):
     env.context.conversation_manager.update_conversation.side_effect = save
     env.platform_send = AsyncMock()
     env.context.platform_manager.platform_insts[0].send_by_session = env.platform_send
-    monkeypatch.setattr(native_session, "record_agent_stats", AsyncMock())
     monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
     try:
         yield env
@@ -291,7 +291,7 @@ async def test_metadata_reaches_hooks_without_becoming_model_input(
         SimpleNamespace(get_handlers_by_event_type=lambda *args, **kwargs: [handler]),
     )
     monkeypatch.setattr(
-        decorate, "star_map", {"metadata_test": SimpleNamespace(name="metadata_test")}
+        decorate, "star_map", {"metadata_test": StarMetadata(name="metadata_test")}
     )
     run = await sdk.context.agent.run_turn(
         umo=sdk.event.unified_msg_origin,
@@ -815,7 +815,7 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
 
     sdk.config["agent"] = {"runtime": "memory", "config": {}}
     sdk.config["plugin_set"] = ["Allowed"]
-    plugin = SimpleNamespace(
+    plugin = StarMetadata(
         name="Allowed", root_dir_name="allowed", activated=True, reserved=False
     )
     monkeypatch.setattr(agent_capabilities, "star_registry", [plugin])
@@ -834,6 +834,7 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
         active=True,
         source_type="plugin",
         plugin_name="allowed",
+        plugin_id=plugin.plugin_id,
     )
     monkeypatch.setattr(SkillManager, "list_skills", lambda *args, **kwargs: [skill])
     sdk.memory.release = asyncio.Event()
@@ -844,6 +845,10 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
     )
     await asyncio.wait_for(sdk.memory.started.get(), 2)
     assert sdk.memory.inputs[0].plugin_tools.get_tool("scoped_tool") is not None
+    assert (
+        sdk.memory.inputs[0].plugin_tools.get_tool("scoped_tool").resource_ref.source_id
+        == plugin.plugin_id
+    )
     assert [entry.name for entry in sdk.memory.inputs[0].plugin_skills] == [
         "scoped_skill"
     ]
