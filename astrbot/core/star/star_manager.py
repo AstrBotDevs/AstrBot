@@ -541,7 +541,12 @@ class PluginManager:
             raw_views = metadata.get("views", metadata.get("pages", []))
             if not isinstance(raw_views, list):
                 raise ValueError("Plugin views must be a list of declarations.")
-            views = [ViewSpec.model_validate(view) for view in raw_views]
+            views = [
+                ViewSpec.model_validate(
+                    {"name": view} if isinstance(view, str) else view
+                )
+                for view in raw_views
+            ]
             if len({view.name for view in views}) != len(views):
                 raise ValueError("Plugin view names must be unique.")
 
