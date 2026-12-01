@@ -9,10 +9,12 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import threading
+import time
 import zipfile
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -50,6 +52,10 @@ EXCLUDED_CACHE_DIR_NAMES = frozenset(
 )
 # Temporary/media cache directory names under plugins and plugin_data
 EXCLUDED_PLUGIN_CACHE_DIR_NAMES = frozenset({"cache", ".cache"})
+# SQLite 3 file header magic and transaction sidecar suffixes
+SQLITE_MAGIC_HEADER = b"SQLite format 3\x00"
+SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+SQLITE_BACKUP_TIMEOUT_SECONDS = 30.0
 # Bytecode and transient runtime PID files skipped during directory export
 EXCLUDED_TRANSIENT_FILE_SUFFIXES = (".pyc", ".pyo", ".pid")
 # Maximum number of skipped-file samples included in the summary warning
@@ -85,6 +91,78 @@ def _should_skip_backup_dir(dir_name: str, parent_dir: Path, subdir_name: str) -
             return True
         return not (parent_dir / subdir_name / "__init__.py").exists()
     return False
+
+
+def _write_sqlite_snapshot(
+    zf: zipfile.ZipFile,
+    file_path: Path,
+    archive_path: str,
+    cancel_event: threading.Event | None = None,
+) -> int | None:
+    """Snapshot a live SQLite database into the backup archive.
+
+    Detects SQLite databases via their 16-byte header regardless of file
+    extension, creates a consistent point-in-time snapshot via
+    ``sqlite3.Connection.backup()`` in an isolated temporary directory, and
+    writes that clean snapshot into ``zf``. Preserve opaque files and their
+    sidecars. Abort the archive if the live database stays busy.
+
+    Args:
+        zf: Open backup ZIP archive receiving the snapshot.
+        file_path: Source file path on disk.
+        archive_path: Destination member path inside ``zf``.
+        cancel_event: Signal to interrupt an in-progress snapshot.
+
+    Returns:
+        Snapshot size in bytes if ``file_path`` is a SQLite database and was
+        snapshotted into ``zf``, or ``None`` if ``file_path`` is not a SQLite
+        database or has an unrecognized SQLite payload.
+    """
+    with open(file_path, "rb") as f:
+        header = f.read(len(SQLITE_MAGIC_HEADER))
+    if header != SQLITE_MAGIC_HEADER:
+        return None
+
+    with tempfile.TemporaryDirectory(
+        prefix="astrbot_sqlite_snapshot_", ignore_cleanup_errors=True
+    ) as tmp_dir:
+        snapshot_path = Path(tmp_dir) / "snapshot.db"
+        try:
+            source_uri = f"{file_path.resolve().as_uri()}?mode=ro"
+            with (
+                closing(
+                    sqlite3.connect(
+                        source_uri, uri=True, timeout=SQLITE_BACKUP_TIMEOUT_SECONDS
+                    )
+                ) as src_conn,
+                closing(sqlite3.connect(str(snapshot_path))) as dst_conn,
+            ):
+                deadline = time.monotonic() + SQLITE_BACKUP_TIMEOUT_SECONDS
+
+                def check_progress(status: int, remaining: int, total: int) -> None:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise asyncio.CancelledError()
+                    if (
+                        status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                        and time.monotonic() >= deadline
+                    ):
+                        raise TimeoutError(
+                            f"SQLite snapshot stayed busy: {archive_path}"
+                        )
+
+                src_conn.backup(dst_conn, pages=256, progress=check_progress)
+        except sqlite3.Error as exc:
+            if getattr(exc, "sqlite_errorcode", None) not in {
+                sqlite3.SQLITE_CORRUPT,
+                sqlite3.SQLITE_NOTADB,
+            }:
+                raise
+            logger.warning("Unrecognized SQLite contents, preserving raw files")
+            return None
+
+        snapshot_size = snapshot_path.stat().st_size
+        zf.write(str(snapshot_path), archive_path)
+        return snapshot_size
 
 
 class AstrBotExporter:
@@ -734,20 +812,58 @@ class AstrBotExporter:
                         if not _should_skip_backup_dir(dir_name, root_path, d)
                     ]
 
+                    # Process primary files before SQLite sidecars (-wal/-shm/-journal)
+                    # so sidecars are skipped only for databases snapshotted cleanly
+                    primary_files: list[tuple[str, str | None]] = []
+                    sidecar_files: list[tuple[str, str | None]] = []
                     for file in files:
                         if cancel_event is not None and cancel_event.is_set():
                             raise asyncio.CancelledError()
                         # Skip bytecode and transient runtime PID files
                         if file.endswith(EXCLUDED_TRANSIENT_FILE_SUFFIXES):
                             continue
+                        lowered_file = file.lower()
+                        matched_suffix = next(
+                            (
+                                suffix
+                                for suffix in SQLITE_SIDECAR_SUFFIXES
+                                if lowered_file.endswith(suffix)
+                            ),
+                            None,
+                        )
+                        if matched_suffix is not None:
+                            sidecar_files.append((file, file[: -len(matched_suffix)]))
+                        else:
+                            primary_files.append((file, None))
+
+                    snapshotted_dbs: set[str] = set()
+                    for file, base_name in (*primary_files, *sidecar_files):
+                        if (
+                            base_name is not None
+                            and os.path.normcase(base_name) in snapshotted_dbs
+                        ):
+                            continue
 
                         file_path = root_path / file
                         try:
-                            # Compute relative path and stat before writing so stats match archived files on error
+                            # Compute relative path and size before writing so stats match archived files on error
                             rel_path = file_path.relative_to(full_path)
                             archive_path = f"directories/{dir_name}/{rel_path}"
-                            file_size = file_path.stat().st_size
-                            zf.write(str(file_path), archive_path)
+                            snapshot_size = (
+                                None
+                                if base_name is not None
+                                else _write_sqlite_snapshot(
+                                    zf, file_path, archive_path, cancel_event
+                                )
+                            )
+                            if snapshot_size is not None:
+                                file_size = snapshot_size
+                                snapshotted_dbs.add(os.path.normcase(file))
+                            else:
+                                file_size = file_path.stat().st_size
+                                zf.write(str(file_path), archive_path)
+                        except (TimeoutError, sqlite3.Error):
+                            raise
                         except Exception as e:
                             if isinstance(e, PermissionError) and file.endswith(
                                 ".lock"
@@ -770,6 +886,8 @@ class AstrBotExporter:
                 logger.debug(
                     f"导出目录 {dir_name}: {file_count} 个文件, {total_size} 字节"
                 )
+            except (TimeoutError, sqlite3.Error):
+                raise
             except Exception as e:
                 logger.warning(f"导出目录 {dir_path} 失败: {e}")
                 stats[dir_name] = {"files": 0, "size": 0}
