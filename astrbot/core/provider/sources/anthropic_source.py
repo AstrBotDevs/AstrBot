@@ -782,24 +782,14 @@ class ProviderAnthropic(Provider):
                             if tool_info.get("input_json"):
                                 tool_info["input"] = json.loads(tool_info["input_json"])
 
-                            # 添加到最终结果
+                            # Buffer tool chunks until the terminal stop reason is
+                            # known so truncated calls cannot execute early.
                             final_tool_calls.append(
                                 {
                                     "id": tool_info["id"],
                                     "name": tool_info["name"],
                                     "input": tool_info["input"],
                                 },
-                            )
-
-                            yield LLMResponse(
-                                role="tool",
-                                completion_text="",
-                                tools_call_args=[tool_info["input"]],
-                                tools_call_name=[tool_info["name"]],
-                                tools_call_ids=[tool_info["id"]],
-                                is_chunk=True,
-                                usage=usage,
-                                id=id,
                             )
                         except json.JSONDecodeError as exc:
                             tool_call_argument_error = ToolCallArgumentError(
@@ -816,14 +806,33 @@ class ProviderAnthropic(Provider):
                     if event.usage:
                         self._update_usage(usage, event.usage)
                         request.usage = usage
+                    if not tool_call_argument_error and stop_reason != "max_tokens":
+                        for tool_info in final_tool_calls:
+                            yield LLMResponse(
+                                role="tool",
+                                completion_text="",
+                                tools_call_args=[tool_info["input"]],
+                                tools_call_name=[tool_info["name"]],
+                                tools_call_ids=[tool_info["id"]],
+                                is_chunk=True,
+                                usage=usage,
+                                id=id,
+                            )
 
-        if tool_call_argument_error is not None:
-            if stop_reason == "max_tokens":
+        if stop_reason == "max_tokens" and (
+            final_tool_calls or tool_call_argument_error is not None
+        ):
+            if tool_call_argument_error is not None:
                 raise ToolCallArgumentError(
                     "Anthropic tool call arguments were truncated because the "
                     "response reached the output token limit; tool execution was "
                     "skipped."
                 ) from tool_call_argument_error
+            raise ToolCallArgumentError(
+                "Anthropic response reached the output token limit; tool calls "
+                "were not executed."
+            )
+        if tool_call_argument_error is not None:
             raise tool_call_argument_error
 
         # 返回最终的完整结果

@@ -606,19 +606,20 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 continue
 
             if item_type == "function_call" and tools is not None:
+                if status == "incomplete" and incomplete_reason == "max_output_tokens":
+                    raise ToolCallArgumentError(
+                        "OpenAI Responses reached the output token limit; tool "
+                        "calls were not executed."
+                    )
                 tool_name = str(self._field(item, "name", ""))
                 arguments = self._field(item, "arguments", "{}")
                 if isinstance(arguments, str):
                     try:
                         parsed_arguments = json.loads(arguments)
                     except json.JSONDecodeError as exc:
-                        if (
-                            status == "incomplete"
-                            and incomplete_reason == "max_output_tokens"
-                        ):
-                            detail = "the response reached the output token limit"
-                        else:
-                            detail = f"status={status}, incomplete_reason={incomplete_reason}"
+                        detail = (
+                            f"status={status}, incomplete_reason={incomplete_reason}"
+                        )
                         raise ToolCallArgumentError(
                             f"OpenAI Responses tool call '{tool_name}' has invalid "
                             f"JSON arguments ({detail}); tool execution was skipped."

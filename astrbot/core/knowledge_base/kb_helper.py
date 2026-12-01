@@ -99,12 +99,16 @@ Text chunk to process:
                 re.DOTALL,
             )
 
-            if matches:
-                # Further cleaning to ensure no empty strings are returned
-                return [m.strip() for m in matches if m.strip()]
-            else:
-                # Preserve the source when the model did not explicitly discard it.
+            if not matches:
                 return [chunk]
+
+            opening_tags = re.findall(r"<\s*repaired_text\s*>", llm_output)
+            cleaned_chunks = [m.strip() for m in matches]
+            if len(opening_tags) != len(matches) or any(
+                not cleaned for cleaned in cleaned_chunks
+            ):
+                return [chunk]
+            return cleaned_chunks
         except Exception as e:
             logger.warning(
                 f"  - LLM call failed on attempt {attempt + 1}/{max_retries + 1}. Error: {str(e)}"

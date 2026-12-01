@@ -1240,6 +1240,11 @@ class ProviderOpenAIOfficial(Provider):
 
         # parse tool calls if any
         if choice.message.tool_calls and tools is not None:
+            if choice.finish_reason == "length":
+                raise ToolCallArgumentError(
+                    "OpenAI response reached the output token limit; tool calls "
+                    "were not executed."
+                )
             args_ls = []
             func_name_ls = []
             tool_call_ids = []
@@ -1259,14 +1264,11 @@ class ProviderOpenAIOfficial(Provider):
                         try:
                             args = json.loads(tool_call.function.arguments)
                         except json.JSONDecodeError as e:
-                            if choice.finish_reason == "length":
-                                detail = "the response reached the output token limit"
-                            else:
-                                detail = f"finish_reason={choice.finish_reason}"
                             raise ToolCallArgumentError(
                                 f"OpenAI tool call '{tool_call.function.name}' has "
-                                f"invalid JSON arguments ({detail}); tool execution "
-                                "was skipped."
+                                "invalid JSON arguments "
+                                f"(finish_reason={choice.finish_reason}); tool "
+                                "execution was skipped."
                             ) from e
                     else:
                         args = tool_call.function.arguments
