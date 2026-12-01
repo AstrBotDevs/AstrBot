@@ -2709,6 +2709,12 @@ CONFIG_METADATA_2 = {
                         "type": "bool",
                         "hint": "仅 Gemini 3 及以上模型支持与函数工具同时使用",
                     },
+                    "gm_vertex_models": {
+                        "description": "此 Vertex AI 来源的模型 ID",
+                        "type": "list",
+                        "items": {"type": "string"},
+                        "condition": {"gm_vertexai": True},
+                    },
                     "gm_vertexai": {
                         "description": "启用 Vertex AI",
                         "type": "bool",
@@ -3471,6 +3477,7 @@ _provider_templates["Google Vertex AI"] = {
     "id": "google_vertex_ai",
     "api_base": "",
     "gm_vertexai": True,
+    "gm_vertex_models": [],
     "gm_vertex_project": "",
     "gm_vertex_location": "global",
 }

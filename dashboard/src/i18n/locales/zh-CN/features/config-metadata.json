@@ -1819,6 +1819,9 @@
         "description": "启用URL上下文功能",
         "hint": "仅 Gemini 3 及以上模型支持与函数工具同时使用"
       },
+      "gm_vertex_models": {
+        "description": "此 Vertex AI 来源的模型 ID"
+      },
       "gm_vertexai": {
         "description": "启用 Vertex AI"
       },

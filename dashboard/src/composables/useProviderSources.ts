@@ -448,6 +448,12 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       return source
     }
 
+    if (source.gm_vertexai && source.gm_vertex_models === undefined) {
+      source.gm_vertex_models = providers.value
+        .filter(p => p.provider_source_id === source.id && p.model)
+        .map(p => p.model)
+    }
+
     if (source.provider === 'ollama' && source.ollama_disable_thinking === undefined) {
       source.ollama_disable_thinking = false
     }

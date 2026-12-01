@@ -307,8 +307,10 @@ async def test_gemini_get_models_retries_transient_request_error(monkeypatch):
 async def test_vertex_picker_does_not_advertise_publisher_catalog():
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     provider.vertexai = True
-    with pytest.raises(ValueError, match="Custom Model"):
-        await provider.get_models()
+    provider.provider_config = {"gm_vertex_models": [" allowed ", "allowed", ""]}
+    assert await provider.get_models() == ["allowed"]
+    provider.provider_config = {}
+    assert await provider.get_models() == []
 
 
 def _gemini_part(*, text=None, thought=None, function_call=None):

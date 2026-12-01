@@ -1348,10 +1348,9 @@ class ProviderGoogleGenAI(Provider):
 
     async def get_models(self):
         if self.vertexai:
-            raise ValueError(
-                "Vertex AI does not list model access for this credential. "
-                "Use Custom Model to enter a model ID enabled for your project."
-            )
+            # Model Garden lists publisher models regardless of project prediction access.
+            model_ids = self.provider_config.get("gm_vertex_models", [])
+            return list(dict.fromkeys(m.strip() for m in model_ids if m.strip()))
         try:
             models = await retry_provider_request(
                 "Gemini",

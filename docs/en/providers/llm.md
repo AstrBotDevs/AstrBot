@@ -12,4 +12,4 @@ See [Connecting Model Services](./start.md) for detailed steps.
 
 ## Google Vertex AI
 
-Select **Google Vertex AI**. Leave the project empty for an express-mode key, or set the project and location for a project-bound key. Leave the key empty to use Application Default Credentials (including `GOOGLE_APPLICATION_CREDENTIALS`). Use **Save Configuration → Custom Model** to enter a model ID your credential can call, then **Test Model** to verify access.
+Select **Google Vertex AI**. Leave the project empty for an express-mode key, or set the project and location for a project-bound key. Leave the key empty to use Application Default Credentials (including `GOOGLE_APPLICATION_CREDENTIALS`). In the source’s advanced settings, enter the model IDs enabled for this credential. **Save and Fetch Models** shows those IDs. For a one-off model, use **Save Configuration → Custom Model** to enter a model ID your credential can call, then **Test Model** to verify access.

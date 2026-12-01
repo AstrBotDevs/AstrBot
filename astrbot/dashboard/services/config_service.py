@@ -1725,6 +1725,15 @@ class ProviderConfigService:
         if cls_type is None or not issubclass(cls_type, Provider):
             raise ValueError(f"Provider source {source_id} does not support model list")
 
+        if source.get("gm_vertexai") and "gm_vertex_models" not in source:
+            source = {
+                **source,
+                "gm_vertex_models": [
+                    p["model"]
+                    for p in self.config.get("provider", [])
+                    if p.get("provider_source_id") == source_id and p.get("model")
+                ],
+            }
         inst = cls_type(source, {})
         init_fn = getattr(inst, "initialize", None)
         if callable(init_fn):
