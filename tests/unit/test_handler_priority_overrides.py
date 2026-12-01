@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import sys
 import types
 
@@ -202,7 +201,8 @@ def test_invalid_or_stale_overrides_are_safely_ignored(isolated_registry):
     assert [h.handler_name for h in res] == ["h_a", "h_b"]
 
 
-def test_call_event_hook_executes_in_override_order_and_respects_stop_event(
+@pytest.mark.asyncio
+async def test_call_event_hook_executes_in_override_order_and_respects_stop_event(
     isolated_registry, monkeypatch
 ):
     reg, local_star_map = isolated_registry
@@ -245,13 +245,11 @@ def test_call_event_hook_executes_in_override_order_and_respects_stop_event(
     # Default order: a runs first, then b runs and stops propagation
     executed.clear()
     ev_default = _make_fake_event(None)
-    assert asyncio.run(call_event_hook(ev_default, EventType.OnLLMRequestEvent)) is True
+    assert await call_event_hook(ev_default, EventType.OnLLMRequestEvent) is True
     assert executed == ["a", "b"]
 
     # Promoted order: b runs first and stops propagation before a executes
     executed.clear()
     ev_promoted = _make_fake_event({"plug_b.main_h_b": {"sub_order": 100}})
-    assert (
-        asyncio.run(call_event_hook(ev_promoted, EventType.OnLLMRequestEvent)) is True
-    )
+    assert await call_event_hook(ev_promoted, EventType.OnLLMRequestEvent) is True
     assert executed == ["b"]
