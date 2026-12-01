@@ -1,3 +1,5 @@
+from typing import overload
+
 from astrbot import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.config.runtime import current_message_config
@@ -121,24 +123,50 @@ class PersonaManager:
         )
         return self.get_persona_v3_by_id(default_persona_id) or DEFAULT_PERSONALITY
 
+    @overload
     async def resolve_selected_persona(
         self,
         *,
         umo: str | MessageSession,
         platform_name: str,
-    ) -> tuple[str | None, Personality | None, bool]:
+    ) -> tuple[str | None, Personality | None, bool]: ...
+
+    @overload
+    async def resolve_selected_persona(
+        self,
+        *,
+        umo: str | MessageSession,
+        conversation_persona_id: str | None,
+        platform_name: str,
+        provider_settings: dict | None = None,
+    ) -> tuple[str | None, Personality | None, str | None, bool]: ...
+
+    async def resolve_selected_persona(
+        self,
+        *,
+        umo: str | MessageSession,
+        conversation_persona_id: str | None | object = NOT_GIVEN,
+        platform_name: str,
+        provider_settings: dict | None = None,
+    ) -> (
+        tuple[str | None, Personality | None, bool]
+        | tuple[str | None, Personality | None, str | None, bool]
+    ):
         """Resolve the persona from the effective session configuration.
 
         Args:
             umo: Session whose effective configuration selects the persona.
+            conversation_persona_id: Legacy argument. Passing it, even as
+                None, selects the four-item return format.
             platform_name: Platform name used for the WebChat default prompt.
+            provider_settings: Accepted for compatibility with legacy callers.
 
         Returns:
-            tuple:
-                - selected persona_id
-                - selected persona object
-                - whether use webchat special default persona
+            The selected persona ID, persona object, and WebChat default flag.
+            For legacy callers, the explicit session persona override ID or
+            None is inserted before the flag.
         """
+        del provider_settings
         scope = current_message_config.get()
         if (
             scope is not None
@@ -152,12 +180,21 @@ class PersonaManager:
         cfg = self.acm.get_conf(umo)
         agent_runner = cfg.get("agent", {})
         runner_config = agent_runner.get("config", {})
+        uses_builtin_runtime = agent_runner.get("runtime") == "astrbot"
         persona_id = (
             runner_config.get("persona", {}).get(
                 "persona_id", SYSTEM_DEFAULT_PERSONA_ID
             )
-            if agent_runner.get("runtime") == "astrbot"
+            if uses_builtin_runtime
             else runner_config.get("persona_id", SYSTEM_DEFAULT_PERSONA_ID)
+        )
+        persona_override_path = (
+            "agent.config.persona.persona_id"
+            if uses_builtin_runtime
+            else "agent.config.persona_id"
+        )
+        force_applied_persona_id = (
+            persona_id if persona_override_path in overrides else None
         )
 
         persona = next(
@@ -188,6 +225,14 @@ class PersonaManager:
         if not persona and platform_name == "webchat" and persona_id != "[%None]":
             persona_id = "_chatui_default_"
             use_webchat_special_default = True
+
+        if conversation_persona_id is not NOT_GIVEN:
+            return (
+                persona_id,
+                persona,
+                force_applied_persona_id,
+                use_webchat_special_default,
+            )
 
         return (
             persona_id,
