@@ -270,7 +270,10 @@ async function loadViews() {
   viewsLoading.value = true;
   viewsFailed.value = false;
   try {
-    const response = await fetchWithAuth("/api/v1/chat/workbench/views");
+    // A request that never answers would leave the spinner up with no Retry.
+    const response = await fetchWithAuth("/api/v1/chat/workbench/views", {
+      signal: AbortSignal.timeout(10000),
+    });
     if (!response.ok) throw new Error("Workbench catalog unavailable");
     const data = (await response.json()).data;
     if (request === viewsRequest) views.value = data;

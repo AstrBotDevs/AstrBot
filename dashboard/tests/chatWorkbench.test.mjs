@@ -275,6 +275,7 @@ test("only the latest view list request updates the workbench", async () => {
   const responses = [];
   const context = vm.createContext({
     ref,
+    AbortSignal,
     fetchWithAuth: () => new Promise((resolve) => responses.push(resolve)),
   });
   vm.runInContext(
@@ -293,5 +294,15 @@ test("only the latest view list request updates the workbench", async () => {
   responses[0](reply([]));
   await first;
   assert.equal(views.value.length, 1, "an older empty list does not hide +");
+  assert.equal(viewsLoading.value, false);
+
+  // A request that never answers is cut off, so New workbench can offer Retry.
+  context.AbortSignal = { timeout: () => AbortSignal.abort() };
+  context.fetchWithAuth = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      if (init?.signal?.aborted) reject(init.signal.reason);
+    });
+  await Promise.race([loadViews(), new Promise((r) => setTimeout(r, 50))]);
+  assert.equal(context.state.viewsFailed.value, true);
   assert.equal(viewsLoading.value, false);
 });
