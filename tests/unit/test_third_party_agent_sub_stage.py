@@ -197,3 +197,34 @@ async def test_third_party_skips_unavailable_attachment(
     request = runner.reset.await_args.kwargs["request"]
     assert getattr(request, request_attr) == []
     assert request.prompt == "hello"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "components", "expected"),
+    [("你好", [], "清漪 你好"), ("", [Image(file="image")], "")],
+)
+async def test_third_party_restores_wake_prefix_only_for_text(
+    monkeypatch, text, components, expected
+):
+    monkeypatch.setattr(
+        Image, "convert_to_base64", AsyncMock(return_value="data:image/png;base64,AA==")
+    )
+    event = MagicMock()
+    event.message_str = text
+    event.message_obj.message = components
+    event.get_platform_name.return_value = "test"
+    event.get_extra.side_effect = lambda key, default=None: (
+        "清漪 " if key == "_wake_prefix_for_llm" else default
+    )
+    hook = AsyncMock(return_value=True)
+    monkeypatch.setattr(third_party, "call_event_hook", hook)
+    stage = third_party.ThirdPartyAgentSubStage()
+    stage.ctx = MagicMock()
+    stage._resolve_persona_custom_error_message = AsyncMock(return_value=None)
+
+    async for _ in stage.process(event, ""):
+        pass
+
+    assert hook.await_args is not None
+    assert hook.await_args.args[2].prompt == expected

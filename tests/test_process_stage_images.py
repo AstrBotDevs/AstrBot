@@ -13,9 +13,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 from PIL import Image as PILImage
 
 from astrbot.core.agent.events import ExecutionMetrics, TextDelta
+from astrbot.core.agent.input import PlainInput
 from astrbot.core.agent.message import (
     ImageURLPart,
     Message,
@@ -24,7 +26,9 @@ from astrbot.core.agent.message import (
     load_messages,
 )
 from astrbot.core.agent.output import PlainOutput
+from astrbot.core.agent.runtime import AgentTurn
 from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.agent_input import prepare_agent_input
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime import main_agent as main
 from astrbot.core.astr_agent_runtime import session as native_session
@@ -36,7 +40,7 @@ from astrbot.core.astr_agent_runtime.main_agent import providers as providers_bu
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
 from astrbot.core.astr_agent_runtime.tools.subagent import SUBAGENT_TOOL_NAMES
 from astrbot.core.config.default import DEFAULT_CONFIG
-from astrbot.core.message.components import Image, Plain, Record, Reply
+from astrbot.core.message.components import At, File, Image, Plain, Record, Reply
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.pipeline import context_utils
 from astrbot.core.pipeline.preprocess_stage import stage as preprocess
@@ -44,6 +48,7 @@ from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
     internal,
 )
 from astrbot.core.pipeline.process_stage.stage import ProcessStage
+from astrbot.core.pipeline.waking_check import stage as waking
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
@@ -249,6 +254,152 @@ async def process_event(harness, event, *, preprocess_first=False, stage=None):
                 pass
     assert not event.send.await_count, event.send.await_args_list
     return stage
+
+
+@pytest_asyncio.fixture
+async def waking_stage(harness, monkeypatch):
+    harness.ctx.astrbot_config_id = "test"
+    harness.ctx.db_helper = MagicMock()
+    stage = waking.WakingCheckStage()
+    await stage.initialize(harness.ctx)
+    stage._umo_auto_name_recorder = MagicMock()
+    monkeypatch.setattr(
+        waking.star_handlers_registry,
+        "get_handlers_by_event_type",
+        lambda *args, **kwargs: [],
+    )
+    return stage
+
+
+async def prepare_native_request(harness, event, *, content=None, file_extract=False):
+    input = await prepare_agent_input(
+        harness.context,
+        event,
+        provider_wake_prefix=harness.config["provider_settings"]["wake_prefix"],
+        content=content,
+    )
+    assert input is not None
+    session = await harness.ctx.agent_runtimes["astrbot"].open_session(
+        event.unified_msg_origin, input=input
+    )
+    turn = AgentTurn(session, input)
+    config = session._build_config(turn)
+    config.file_extract_enabled = file_extract
+    result = await session._prepare_turn(turn, config)
+    assert result is not None
+    return result.provider_request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("off", "你好"),
+        ("on", "清漪 你好"),
+        ("request", "插件正文"),
+        ("content", "显式正文"),
+    ],
+)
+async def test_wake_prefix_model_input_and_explicit_boundaries(
+    harness, waking_stage, mode, expected
+):
+    harness.config["wake_prefix"] = ["清漪"]
+    harness.config["platform_settings"]["send_wake_prefix_to_llm"] = mode != "off"
+    event = make_event([Plain("清漪 你好")], text="清漪 你好")
+    event.message_obj.type = MessageType.GROUP_MESSAGE
+    if mode == "request":
+        event.set_extra("provider_request", ProviderRequest(prompt="插件正文"))
+
+    await waking_stage.process(event)
+    req = await prepare_native_request(
+        harness,
+        event,
+        content=[PlainInput(text="显式正文")] if mode == "content" else None,
+    )
+
+    assert event.message_str == "你好"
+    assert req.prompt == expected
+
+
+@pytest.mark.asyncio
+async def test_wake_prefix_preserves_mention_order_and_provider_prefix(
+    harness, waking_stage
+):
+    harness.config["wake_prefix"] = ["清漪"]
+    harness.config["platform_settings"]["send_wake_prefix_to_llm"] = True
+    harness.config["provider_settings"]["wake_prefix"] = "ask "
+    parts = [
+        At(qq="bot", name="机器人"),
+        Plain(" 清漪 ask 你好 "),
+        At(qq="alice", name="小明"),
+    ]
+    event = make_event(parts, text="清漪 ask 你好")
+    event.message_obj.type = MessageType.GROUP_MESSAGE
+
+    await waking_stage.process(event)
+    req = await prepare_native_request(harness, event)
+
+    assert event.get_extra("_consumed_wake_prefix") == "清漪"
+    assert req.prompt == "@机器人 清漪 你好 @小明"
+    assert req.prompt.count("清漪") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("with_mention", "file_extract", "expected_prompt", "expected_body"),
+    [
+        (False, True, "总结一下文件里面讲了什么？", None),
+        (True, False, "<attachment>", "清漪 @小明"),
+    ],
+)
+async def test_wake_prefix_preserves_attachment_default_prompts(
+    harness,
+    waking_stage,
+    tmp_path,
+    with_mention,
+    file_extract,
+    expected_prompt,
+    expected_body,
+):
+    harness.config["wake_prefix"] = ["清漪"]
+    harness.config["platform_settings"]["send_wake_prefix_to_llm"] = True
+    source = tmp_path / "report.txt"
+    source.write_text("content", encoding="utf-8")
+    parts = [Plain("清漪 " if with_mention else "清漪")]
+    if with_mention:
+        parts.append(At(qq="alice", name="小明"))
+    parts.append(File(file=str(source), name="report.txt"))
+    event = make_event(parts, text="清漪 " if with_mention else "清漪")
+    event.message_obj.type = MessageType.GROUP_MESSAGE
+
+    await waking_stage.process(event)
+    req = await prepare_native_request(harness, event, file_extract=file_extract)
+
+    assert req.prompt == expected_prompt
+    if expected_body:
+        assert expected_body in [
+            part.text
+            for part in req.extra_user_content_parts
+            if isinstance(part, TextPart)
+        ]
+
+
+@pytest.mark.asyncio
+async def test_follow_up_restores_wake_prefix_only_for_text(harness, waking_stage):
+    harness.config["wake_prefix"] = ["清漪"]
+    harness.config["platform_settings"]["send_wake_prefix_to_llm"] = True
+    text_event = make_event([Plain("清漪 继续")], text="清漪 继续")
+    text_event.message_obj.type = MessageType.GROUP_MESSAGE
+    media_event = make_event(
+        [Plain("清漪"), Image(file="image")], text="清漪", session="media"
+    )
+    media_event.message_obj.type = MessageType.GROUP_MESSAGE
+
+    await waking_stage.process(text_event)
+    await waking_stage.process(media_event)
+
+    assert follow_up_text(text_event) == ("清漪 继续", None)
+    assert follow_up_text(media_event) == (media_event.get_message_outline(), None)
 
 
 @pytest.mark.asyncio
