@@ -33,6 +33,19 @@
 - 请使用英文描述您的 PR。
 - 标题请使用 `fix: `, `feat: `, `docs: `, `style: `, `refactor: `, `test: `, `chore: ` 等语义化前缀，并简要描述更改内容。如：`fix: correct login page typo`。
 
+#### 测试政策
+
+测试是有成本的：CI 会在 Ubuntu / Windows / macOS 三矩阵全量运行 `tests/`，每个新增测试都会加进此后**所有** PR 的运行时间，因此未经论证的测试 diff 会在评审中被删除。以下细则与 `AGENTS.md` 的 Testing Policy 保持一致。
+
+- **默认不新增测试**：除非任务明确要求写测试。
+- **只为说得清的风险写测试**：只有当别人后续的改动可能悄悄改变某个未被现有测试看守的行为时，测试才值得写——调用方很多的共享接口、协议/存储/解析语义、各种非直觉边界（日期、编码、并发、权限）。在 PR 描述里写明这个风险，由 reviewer 判断。
+- **修 bug：最多一个回归测试**，且必须快、可复现（不联网、不 sleep、不启动整个应用）；否则就复现问题、确认修复，并把证据贴到 PR 里。启动 / Dashboard / 平台类问题用 `uv run scripts/smoke_startup_check.py` 加手动步骤验证。
+- **新功能：最多三个行为测试**，断言用户可见行为而非实现细节，并在 PR 描述里说明理由。
+- **重构：最多一个特征测试**，仅当被重构的代码脆弱且现有覆盖不足时，用它先固定当前行为。
+- **临时验证可以，提交不行**：需要证明时写个一次性测试，跑完删掉，把输出贴到 PR 里。
+- **不要提交**：穷举式枚举；断言实现细节的 mock 重测试；琐碎代码的测试；需要真实 API key 或启动整个应用的测试（确有必要时放 `tests/integration/` 并加 `@pytest.mark.slow`）。
+- **不要为了让改动通过而削弱已有测试**：改你的代码。因故意的行为变更而更新测试是允许的，在 PR 里说明即可。
+- **始终运行**本次改动涉及的既有测试，并把结果贴到 PR 里。
 #### 代码规范
 
 ##### WebUI 与文档同步
@@ -112,6 +125,19 @@ We use the `fix/` prefix for bug fixes and the `feat/` prefix for new features. 
 - Please use English to describe your PR.
 - Use semantic prefixes like `fix: `, `feat: `, `docs: `, `style: `, `refactor: `, `test: `, `chore: ` in the title, followed by a brief description of the changes, e.g., `fix: correct login page typo`.
 
+#### Testing policy
+
+Tests are not free: CI runs the whole `tests/` tree on Ubuntu / Windows / macOS, so every new test is added to the runtime of every future PR — unjustified test diffs get deleted in review. The rules below mirror the Testing Policy in `AGENTS.md`.
+
+- **Default: no new tests** — do not add tests unless the task explicitly asks for them.
+- **Write only for a risk you can name**: a later change by someone else could silently alter behaviour that no existing test guards — shared interfaces with many callers, protocol/storage/parsing semantics, or non-obvious edges (dates, encodings, concurrency, permissions). State the risk in the PR description; the reviewer verifies it.
+- **Bug fix: at most one regression test**, fast and deterministic (no network, no sleeps, no full app boot); otherwise reproduce the bug, confirm the fix and paste the evidence in the PR. Startup / dashboard / platform issues: `uv run scripts/smoke_startup_check.py` plus manual steps in the PR.
+- **Feature: at most three behavioural tests** asserting user-visible behaviour rather than implementation details, justified in the PR description.
+- **Refactor: at most one characterization test**, only when the code being restructured is fragile and existing coverage is thin — pin current behaviour before changing it.
+- **Scratch verification is fine; committing it is not**: write a throwaway test, run it, delete it, paste the output in the PR.
+- **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests that need real API keys or a running app (if unavoidable: `tests/integration/` with `@pytest.mark.slow`).
+- **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behaviour change is fine; say so in the PR.
+- **Always run** the existing tests your change touches and paste the results in the PR.
 #### Code Style
 
 ##### Keep WebUI and documentation in sync
