@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import locale
 import os
 import shutil
@@ -20,6 +21,7 @@ from typing import Any, BinaryIO, cast
 
 if sys.version_info < (3, 14):
     import python_ripgrep
+    from python_ripgrep import files as _ripgrep_files
     from python_ripgrep import search
 
 from astrbot.api import logger
@@ -42,7 +44,12 @@ from astrbot.core.utils.runtime_env import resolve_windows_shell
 
 from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
 from .base import ComputerBooter
-from .shipyard_search_file_util import _truncate_long_lines
+from .shipyard_search_file_util import (
+    _MAX_SEARCH_LINE_COLUMNS,
+    _MAX_SEARCH_OUTPUT_BYTES,
+    SearchGroupAccumulator,
+    _truncate_long_lines,
+)
 
 _BLOCKED_COMMAND_PATTERNS = [
     " rm -rf ",
@@ -60,23 +67,209 @@ _BLOCKED_COMMAND_PATTERNS = [
     " killall ",
 ]
 _LOCAL_SANDBOX_MAX_OUTPUT_BYTES = 10 * 1024 * 1024
+_SEARCH_LARGE_FILE_BYTES = 256 * 1024
+_SEARCH_CONTEXT_LARGE_FILE_MAX_COUNT = 16384
+_SEARCH_BATCH_SIZES = (1, 4, 16, 32)
+_SEARCH_LINE_READ_BYTES = (_MAX_SEARCH_LINE_COLUMNS + 1) * 4
+_SANDBOXED_SEARCH_PREFIX = '{"__astrbot_search__":'
 _SANDBOXED_PYTHON_RIPGREP = """
+import json
+import os
+from pathlib import Path
 import sys
+import uuid
 
 sys.path.insert(0, sys.argv[1])
-from python_ripgrep import search
+from python_ripgrep import files as rg_files, search
 
+pattern = sys.argv[2]
+path = sys.argv[3] or None
+glob = sys.argv[4] or None
 after_context = int(sys.argv[5]) if sys.argv[5] else None
 before_context = int(sys.argv[6]) if sys.argv[6] else None
-results = search(
-    patterns=[sys.argv[2]],
-    paths=[sys.argv[3]] if sys.argv[3] else None,
-    globs=[sys.argv[4]] if sys.argv[4] else None,
-    after_context=after_context,
-    before_context=before_context,
-    line_number=True,
-)
-sys.stdout.write("".join(results))
+result_limit = int(sys.argv[7]) if len(sys.argv) > 7 and sys.argv[7] else None
+
+if result_limit is None:
+    results = search(
+        patterns=[pattern],
+        paths=[path] if path else None,
+        globs=[glob] if glob else None,
+        after_context=after_context,
+        before_context=before_context,
+        line_number=True,
+    )
+    sys.stdout.write("".join(results))
+    raise SystemExit(0)
+
+max_cols = int(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8] else 1000
+max_bytes = int(sys.argv[9]) if len(sys.argv) > 9 and sys.argv[9] else 262144
+has_context = (after_context or 0) > 0 or (before_context or 0) > 0
+groups = []
+cur_lines = []
+cur_bytes = 0
+retained_bytes = 0
+truncated = False
+truncated_by_bytes = False
+
+def end_group():
+    global retained_bytes, cur_bytes
+    if not cur_lines:
+        return
+    sep = 3 if groups else 0
+    groups.append("".join(cur_lines))
+    retained_bytes += sep + cur_bytes
+    cur_lines.clear()
+    cur_bytes = 0
+
+def add_line(body):
+    global retained_bytes, cur_bytes, truncated, truncated_by_bytes
+    if truncated:
+        return False
+    if not body.strip():
+        return True
+    if has_context and body.strip() == "--":
+        end_group()
+        return True
+    norm = f"{body[:max_cols]}\\n"
+    nbytes = len(norm.encode("utf-8"))
+    if not has_context:
+        if len(groups) >= result_limit:
+            truncated = True
+            return False
+        if retained_bytes + nbytes > max_bytes:
+            if not groups:
+                clip = norm.encode("utf-8")[: max(1, max_bytes - 1)].decode("utf-8", errors="ignore") + "\\n"
+                groups.append(clip)
+                retained_bytes += len(clip.encode("utf-8"))
+            truncated = True
+            truncated_by_bytes = True
+            return False
+        groups.append(norm)
+        retained_bytes += nbytes
+        return True
+    if not cur_lines and len(groups) >= result_limit:
+        truncated = True
+        return False
+    sep = 3 if (groups and not cur_lines) else 0
+    if retained_bytes + sep + cur_bytes + nbytes > max_bytes:
+        if not groups and not cur_lines:
+            clip = norm.encode("utf-8")[: max(1, max_bytes - 1)].decode("utf-8", errors="ignore") + "\\n"
+            cur_lines.append(clip)
+            cur_bytes += len(clip.encode("utf-8"))
+        end_group()
+        truncated = True
+        truncated_by_bytes = True
+        return False
+    cur_lines.append(norm)
+    cur_bytes += nbytes
+    return True
+
+def add_chunk(text):
+    pos = 0
+    length = len(text)
+    while pos < length:
+        nl = text.find("\\n", pos)
+        raw_end = nl if nl != -1 else length
+        line_end = raw_end - 1 if raw_end > pos and text[raw_end - 1] == "\\r" else raw_end
+        slice_end = line_end if line_end - pos <= max_cols else pos + max_cols
+        if not add_line(text[pos:slice_end]):
+            return False
+        pos = raw_end + 1 if nl != -1 else length
+    if has_context:
+        end_group()
+    return not truncated
+
+target = Path(path or ".")
+if path and target.is_file():
+    batches = [[path]]
+    dir_mode = False
+elif path is None or target.exists():
+    cands = rg_files(
+        patterns=[],
+        paths=[path] if path else None,
+        globs=[glob] if glob else None,
+    )
+    batches = []
+    idx = 0
+    step = 0
+    sizes = (1, 4, 16, 32)
+    while idx < len(cands):
+        try:
+            fsize = os.path.getsize(cands[idx])
+        except OSError:
+            fsize = 0
+        if fsize > 262144:
+            batches.append([cands[idx]])
+            idx += 1
+            continue
+        cap = sizes[min(step, len(sizes) - 1)]
+        step += 1
+        batch = []
+        total_b = 0
+        while idx < len(cands) and len(batch) < cap:
+            try:
+                sz = os.path.getsize(cands[idx])
+            except OSError:
+                sz = 0
+            if sz > 262144:
+                break
+            if batch and total_b + sz > 262144:
+                break
+            batch.append(cands[idx])
+            total_b += sz
+            idx += 1
+        if batch:
+            batches.append(batch)
+    dir_mode = True
+else:
+    batches = [[path]] if path else [[]]
+    dir_mode = False
+
+for batch in batches:
+    if not batch and path is not None:
+        continue
+    if dir_mode and len(batch) == 1:
+        sentinel = str(Path(batch[0]).parent / f".__astrbot_missing_{uuid.uuid4().hex}")
+        call_paths = [batch[0], sentinel]
+    else:
+        call_paths = batch if batch else None
+    if not has_context:
+        mc = (result_limit - len(groups)) + 1
+    else:
+        mc = 16384 if any(os.path.getsize(p) > 524288 for p in batch if os.path.exists(p)) else None
+    try:
+        res = search(
+            patterns=[pattern],
+            paths=call_paths,
+            globs=[glob] if glob else None,
+            after_context=after_context,
+            before_context=before_context,
+            max_count=mc,
+            line_number=True,
+        )
+    except ValueError as exc:
+        sys.stderr.write(f"{exc}\\n")
+        raise SystemExit(2)
+    stopped = False
+    while res:
+        chunk = res.pop(0)
+        if not add_chunk(chunk):
+            stopped = True
+            del chunk
+            break
+        del chunk
+    del res
+    if stopped:
+        break
+
+end_group()
+sep = "--\\n" if has_context else ""
+sys.stdout.write(json.dumps({
+    "__astrbot_search__": True,
+    "content": sep.join(groups),
+    "truncated": truncated,
+    "truncated_by_bytes": truncated_by_bytes,
+}))
 """
 
 
@@ -1162,6 +1355,302 @@ class LocalFileSystemComponent(FileSystemComponent):
 
         return await asyncio.to_thread(_run)
 
+    @staticmethod
+    def _iter_search_batches(candidates: list[str]):
+        idx = 0
+        step = 0
+        total = len(candidates)
+        while idx < total:
+            try:
+                fsize = os.path.getsize(candidates[idx])
+            except OSError:
+                fsize = 0
+            if fsize > _SEARCH_LARGE_FILE_BYTES:
+                yield [candidates[idx]]
+                idx += 1
+                continue
+
+            cap = _SEARCH_BATCH_SIZES[min(step, len(_SEARCH_BATCH_SIZES) - 1)]
+            step += 1
+            batch: list[str] = []
+            batch_bytes = 0
+            while idx < total and len(batch) < cap:
+                try:
+                    sz = os.path.getsize(candidates[idx])
+                except OSError:
+                    sz = 0
+                if sz > _SEARCH_LARGE_FILE_BYTES:
+                    break
+                if batch and batch_bytes + sz > _SEARCH_LARGE_FILE_BYTES:
+                    break
+                batch.append(candidates[idx])
+                batch_bytes += sz
+                idx += 1
+            if batch:
+                yield batch
+
+    def _search_python_ripgrep_bounded(
+        self,
+        *,
+        pattern: str,
+        path: str | None,
+        glob: str | None,
+        after_context: int | None,
+        before_context: int | None,
+        result_limit: int,
+    ) -> dict[str, Any]:
+        has_context = (after_context or 0) > 0 or (before_context or 0) > 0
+        acc = SearchGroupAccumulator(
+            result_limit=result_limit,
+            has_context=has_context,
+            max_output_bytes=_MAX_SEARCH_OUTPUT_BYTES,
+        )
+        target = Path(path or ".")
+        if path and target.is_file():
+            dir_mode = False
+            batches: Any = [[path]]
+        elif path is None or target.exists():
+            candidates = _ripgrep_files(
+                patterns=[],
+                paths=[path] if path else None,
+                globs=[glob] if glob else None,
+            )
+            if not candidates:
+                return {
+                    "success": True,
+                    "content": "",
+                    "truncated": False,
+                    "truncated_by_bytes": False,
+                }
+            dir_mode = True
+            batches = self._iter_search_batches(candidates)
+        else:
+            dir_mode = False
+            batches = [[path] if path else []]
+
+        for batch in batches:
+            if dir_mode and len(batch) == 1:
+                sentinel = str(
+                    Path(batch[0]).parent / f".__astrbot_missing_{uuid.uuid4().hex}"
+                )
+                call_paths: list[str] | None = [batch[0], sentinel]
+            else:
+                call_paths = batch if batch else None
+
+            if not has_context:
+                max_count: int | None = (result_limit - len(acc.groups)) + 1
+            else:
+                has_large = any(
+                    os.path.getsize(item) > _SEARCH_LARGE_FILE_BYTES * 2
+                    for item in batch
+                    if os.path.exists(item)
+                )
+                max_count = _SEARCH_CONTEXT_LARGE_FILE_MAX_COUNT if has_large else None
+
+            try:
+                results = search(
+                    patterns=[pattern],
+                    paths=call_paths,
+                    globs=[glob] if glob else None,
+                    after_context=after_context,
+                    before_context=before_context,
+                    max_count=max_count,
+                    line_number=True,
+                )
+            except ValueError as exc:
+                return {"success": False, "content": "", "error": str(exc)}
+
+            while results:
+                chunk = results.pop(0)
+                if not acc.add_text(chunk, end_file_group=has_context):
+                    del chunk
+                    break
+                del chunk
+            del results
+            if acc.truncated:
+                break
+
+        content, truncated, truncated_by_bytes = acc.finish()
+        return {
+            "success": True,
+            "content": content,
+            "truncated": truncated,
+            "truncated_by_bytes": truncated_by_bytes,
+        }
+
+    @staticmethod
+    def _consume_bounded_rg_stdout(
+        stream: BinaryIO,
+        acc: SearchGroupAccumulator,
+    ) -> None:
+        line_buf = bytearray()
+        skipping_long_line = False
+        while chunk := stream.read(65536):
+            offset = 0
+            chunk_len = len(chunk)
+            while offset < chunk_len:
+                if skipping_long_line:
+                    nl_idx = chunk.find(b"\n", offset)
+                    if nl_idx == -1:
+                        offset = chunk_len
+                        continue
+                    skipping_long_line = False
+                    offset = nl_idx + 1
+                    continue
+
+                nl_idx = chunk.find(b"\n", offset)
+                if nl_idx == -1:
+                    remaining_cap = _SEARCH_LINE_READ_BYTES - len(line_buf)
+                    if chunk_len - offset <= remaining_cap:
+                        line_buf.extend(chunk[offset:])
+                        offset = chunk_len
+                        continue
+                    line_buf.extend(chunk[offset : offset + remaining_cap])
+                    line_text = _decode_bytes_with_fallback(
+                        bytes(line_buf), preferred_encoding="utf-8"
+                    ).rstrip("\r\n")
+                    line_buf.clear()
+                    if not acc.add_line_body(line_text):
+                        return
+                    skipping_long_line = True
+                    offset += remaining_cap
+                    continue
+
+                seg = chunk[offset:nl_idx]
+                if len(line_buf) + len(seg) <= _SEARCH_LINE_READ_BYTES:
+                    line_buf.extend(seg)
+                elif len(line_buf) < _SEARCH_LINE_READ_BYTES:
+                    take = _SEARCH_LINE_READ_BYTES - len(line_buf)
+                    line_buf.extend(seg[:take])
+                line_text = _decode_bytes_with_fallback(
+                    bytes(line_buf), preferred_encoding="utf-8"
+                ).rstrip("\r\n")
+                line_buf.clear()
+                if not acc.add_line_body(line_text):
+                    return
+                offset = nl_idx + 1
+
+        if line_buf and not skipping_long_line:
+            line_text = _decode_bytes_with_fallback(
+                bytes(line_buf), preferred_encoding="utf-8"
+            ).rstrip("\r\n")
+            acc.add_line_body(line_text)
+
+    def _run_rg_streaming(
+        self,
+        command: list[str],
+        *,
+        result_limit: int,
+        has_context: bool,
+    ) -> dict[str, Any]:
+        acc = SearchGroupAccumulator(
+            result_limit=result_limit,
+            has_context=has_context,
+            max_output_bytes=_MAX_SEARCH_OUTPUT_BYTES,
+        )
+        try:
+            proc = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as exc:
+            return {
+                "success": False,
+                "content": "",
+                "error": f"Unable to start ripgrep: {exc}",
+            }
+
+        assert proc.stdout is not None and proc.stderr is not None
+        stderr_chunks: list[bytes] = []
+        stderr_bytes = 0
+
+        def _drain_stderr() -> None:
+            nonlocal stderr_bytes
+            with suppress(OSError, ValueError):
+                while chunk := proc.stderr.read(8192):
+                    if stderr_bytes < 65536:
+                        take = chunk[: 65536 - stderr_bytes]
+                        stderr_chunks.append(take)
+                        stderr_bytes += len(take)
+
+        timed_out = threading.Event()
+
+        def _kill_on_timeout() -> None:
+            timed_out.set()
+            with suppress(OSError):
+                proc.kill()
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_thread.start()
+        timer = threading.Timer(30.0, _kill_on_timeout)
+        timer.start()
+
+        try:
+            self._consume_bounded_rg_stdout(proc.stdout, acc)
+            if acc.truncated:
+                with suppress(OSError):
+                    proc.terminate()
+                with suppress(OSError):
+                    proc.stdout.close()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    with suppress(OSError):
+                        proc.kill()
+                        proc.wait(timeout=2)
+                content, truncated, truncated_by_bytes = acc.finish()
+                return {
+                    "success": True,
+                    "content": content,
+                    "truncated": truncated,
+                    "truncated_by_bytes": truncated_by_bytes,
+                }
+            returncode = proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            _kill_on_timeout()
+            with suppress(OSError):
+                proc.wait(timeout=2)
+            returncode = -1
+        finally:
+            timer.cancel()
+            with suppress(OSError):
+                proc.stdout.close()
+            with suppress(OSError):
+                proc.stderr.close()
+            stderr_thread.join(timeout=1)
+
+        if timed_out.is_set():
+            return {
+                "success": False,
+                "content": "",
+                "error": "File search timed out after 30 seconds.",
+            }
+        if returncode == 0:
+            content, truncated, truncated_by_bytes = acc.finish()
+            return {
+                "success": True,
+                "content": content,
+                "truncated": truncated,
+                "truncated_by_bytes": truncated_by_bytes,
+            }
+        if returncode == 1:
+            return {
+                "success": True,
+                "content": "",
+                "truncated": False,
+                "truncated_by_bytes": False,
+            }
+        stderr = _decode_bytes_with_fallback(
+            b"".join(stderr_chunks), preferred_encoding="utf-8"
+        ).strip()
+        return {
+            "success": False,
+            "content": "",
+            "error": stderr or f"ripgrep exited with code {returncode}",
+            "exit_code": returncode,
+        }
+
     async def search_files(
         self,
         pattern: str,
@@ -1171,20 +1660,39 @@ class LocalFileSystemComponent(FileSystemComponent):
         before_context: int | None = None,
         sandboxed: bool = False,
         sandbox_root: str | None = None,
+        result_limit: int | None = None,
     ) -> dict[str, Any]:
+        if result_limit is not None and result_limit < 1:
+            raise ValueError("`result_limit` must be greater than or equal to 1.")
+
         def _run() -> dict[str, Any]:
+            has_context = (after_context or 0) > 0 or (before_context or 0) > 0
             if not sandboxed and sys.version_info < (3, 14):
-                results = search(
-                    patterns=[pattern],
-                    paths=[path] if path else None,
-                    globs=[glob] if glob else None,
-                    after_context=after_context,
-                    before_context=before_context,
-                    line_number=True,
-                )
+                if result_limit is not None:
+                    return self._search_python_ripgrep_bounded(
+                        pattern=pattern,
+                        path=path,
+                        glob=glob,
+                        after_context=after_context,
+                        before_context=before_context,
+                        result_limit=result_limit,
+                    )
+                try:
+                    results = search(
+                        patterns=[pattern],
+                        paths=[path] if path else None,
+                        globs=[glob] if glob else None,
+                        after_context=after_context,
+                        before_context=before_context,
+                        line_number=True,
+                    )
+                except ValueError as exc:
+                    return {"success": False, "content": "", "error": str(exc)}
                 return {
                     "success": True,
-                    "content": _truncate_long_lines("".join(results)),
+                    "content": "".join(
+                        _truncate_long_lines(chunk) for chunk in results
+                    ),
                 }
 
             if sandboxed and sys.version_info < (3, 14):
@@ -1204,6 +1712,14 @@ class LocalFileSystemComponent(FileSystemComponent):
                     "" if after_context is None else str(after_context),
                     "" if before_context is None else str(before_context),
                 ]
+                if result_limit is not None:
+                    command.extend(
+                        [
+                            str(result_limit),
+                            str(_MAX_SEARCH_LINE_COLUMNS),
+                            str(_MAX_SEARCH_OUTPUT_BYTES),
+                        ]
+                    )
             else:
                 rg_path = shutil.which("rg")
                 if not rg_path:
@@ -1230,7 +1746,16 @@ class LocalFileSystemComponent(FileSystemComponent):
                     command.extend(["-A", str(after_context)])
                 if before_context is not None:
                     command.extend(["-B", str(before_context)])
+                if result_limit is not None and not has_context:
+                    command.extend(["-m", str(result_limit + 1)])
                 command.extend(["--", path or "."])
+                if not sandboxed and result_limit is not None:
+                    return self._run_rg_streaming(
+                        command,
+                        result_limit=result_limit,
+                        has_context=has_context,
+                    )
+
             sandbox_workspace: Path | None = None
             if sandboxed:
                 if not sandbox_root:
@@ -1244,13 +1769,16 @@ class LocalFileSystemComponent(FileSystemComponent):
             try:
                 if sandboxed:
                     assert sandbox_workspace is not None
+                    run_kwargs: dict[str, Any] = {"timeout": 30}
+                    if result_limit is not None:
+                        run_kwargs["output_limit"] = _MAX_SEARCH_OUTPUT_BYTES * 2
                     result = create_process_sandbox().run(
                         command,
                         SandboxSpec(
                             workspace=sandbox_workspace,
                             workspace_writable=False,
                         ),
-                        timeout=30,
+                        **run_kwargs,
                     )
                 else:
                     result = subprocess.run(
@@ -1274,13 +1802,58 @@ class LocalFileSystemComponent(FileSystemComponent):
             stdout = _decode_bytes_with_fallback(
                 result.stdout, preferred_encoding="utf-8"
             )
-            if result.returncode == 0:
+            stdout_limited = bool(getattr(result, "stdout_limited", False))
+            if result_limit is not None and sys.version_info < (3, 14):
+                stripped_stdout = stdout.lstrip()
+                if stripped_stdout.startswith(_SANDBOXED_SEARCH_PREFIX):
+                    try:
+                        payload = json.loads(stripped_stdout)
+                    except ValueError:
+                        payload = None
+                    if isinstance(payload, dict) and payload.get("__astrbot_search__"):
+                        return {
+                            "success": True,
+                            "content": str(payload.get("content", "") or ""),
+                            "truncated": bool(payload.get("truncated", False)),
+                            "truncated_by_bytes": bool(
+                                payload.get("truncated_by_bytes", False)
+                            ),
+                        }
+
+            if result.returncode == 0 or (result_limit is not None and stdout_limited):
+                if result_limit is None:
+                    return {
+                        "success": True,
+                        "content": _truncate_long_lines(stdout),
+                    }
+                if (
+                    stdout_limited
+                    and not stdout.endswith(("\n", "\r"))
+                    and "\n" in stdout
+                ):
+                    stdout = stdout[: stdout.rfind("\n") + 1]
+                acc = SearchGroupAccumulator(
+                    result_limit=result_limit,
+                    has_context=has_context,
+                    max_output_bytes=_MAX_SEARCH_OUTPUT_BYTES,
+                )
+                acc.add_text(stdout)
+                content, truncated, truncated_by_bytes = acc.finish()
                 return {
                     "success": True,
-                    "content": _truncate_long_lines(stdout),
+                    "content": content,
+                    "truncated": truncated or stdout_limited,
+                    "truncated_by_bytes": truncated_by_bytes or stdout_limited,
                 }
             if result.returncode == 1:
-                return {"success": True, "content": ""}
+                if result_limit is None:
+                    return {"success": True, "content": ""}
+                return {
+                    "success": True,
+                    "content": "",
+                    "truncated": False,
+                    "truncated_by_bytes": False,
+                }
 
             stderr = _decode_bytes_with_fallback(
                 result.stderr, preferred_encoding="utf-8"
