@@ -148,6 +148,7 @@ const isChatPath = computed(
   () => route.path === "/chat" || route.path.startsWith("/chat/"),
 );
 const isOnboardingPath = computed(() => route.path === "/chat/onboarding");
+const showMobileMenu = computed(() => smAndDown.value && !isOnboardingPath.value);
 const isDarkTheme = computed(
   () => theme.global.current.value.dark || customizer.uiTheme.includes("Dark"),
 );
@@ -1097,6 +1098,7 @@ onMounted(async () => {
     :class="{
       'chat-mode-header': isChatPath,
       'chat-mode-header--dark': isChatPath && isDarkTheme,
+      'top-header--browser-menu': showMobileMenu && !isDesktopReleaseMode,
       'top-header--window-controls-inset': smAndDown || isOnboardingPath,
     }"
     :absolute="isChatPath"
@@ -1104,9 +1106,8 @@ onMounted(async () => {
   >
     <!-- Mobile: open the navigation drawer (sidebars become temporary overlays). -->
     <v-btn
-      v-if="$vuetify.display.smAndDown && !isOnboardingPath"
+      v-if="showMobileMenu"
       class="header-menu-btn"
-      :class="{ 'header-menu-btn--browser': !isDesktopReleaseMode }"
       icon
       rounded="lg"
       variant="text"
@@ -2610,6 +2611,10 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
   padding-inline-end: 24px !important;
 }
 
+.top-header.top-header--browser-menu .v-toolbar__content {
+  padding-inline-start: 8px;
+}
+
 /* On macOS the traffic lights overlay the toolbar when there is no permanent sidebar. */
 html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .v-toolbar__content {
   padding-inline-start: 74px !important;
@@ -2626,8 +2631,8 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
   color: rgba(var(--v-theme-on-surface), 0.9);
 }
 
-.top-header .v-toolbar__content > .header-menu-btn--browser:first-child {
-  margin-inline-start: -12px;
+.top-header--browser-menu .v-toolbar__content > .header-menu-btn:first-child {
+  margin-inline-start: 0;
   margin-inline-end: 12px;
 }
 
