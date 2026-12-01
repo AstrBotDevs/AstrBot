@@ -7862,6 +7862,10 @@
         "properties": {
           "display_name": {
             "type": "string"
+          },
+          "pinned": {
+            "type": "boolean",
+            "description": "Whether the ChatUI lists the conversation before the others."
           }
         },
         "additionalProperties": false
@@ -7996,6 +8000,10 @@
           "workspace_path": {
             "type": "string",
             "description": "Dashboard-only custom workspace path. API key callers cannot set this field."
+          },
+          "pinned": {
+            "type": "boolean",
+            "description": "Whether the ChatUI lists the project before the others."
           }
         },
         "additionalProperties": false

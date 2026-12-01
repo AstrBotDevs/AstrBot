@@ -83,6 +83,8 @@
     "share": "分享",
     "newChat": "创建对话",
     "deleteChat": "删除此对话",
+    "pin": "置顶",
+    "unpin": "取消置顶",
     "editTitle": "编辑标题",
     "fullscreen": "全屏模式",
     "exitFullscreen": "退出全屏",
@@ -124,6 +126,8 @@
     "displayName": "会话名称",
     "displayNameUpdated": "会话名称已更新",
     "displayNameUpdateFailed": "更新会话名称失败",
+    "pinned": "置顶",
+    "pinFailed": "置顶保存失败",
     "confirmDelete": "确定要删除“{name}”吗？此操作无法撤销。"
   },
   "modes": {
@@ -193,6 +197,7 @@
     "emoji": "图标 (Emoji)",
     "description": "项目描述（可选）",
     "moreSettings": "更多设置",
+    "delete": "删除项目",
     "workspace": {
       "type": "工作区",
       "session": "按会话分开",

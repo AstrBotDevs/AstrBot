@@ -177,6 +177,7 @@ class SQLiteDatabase(BaseDatabase):
             await self._ensure_persona_columns(conn)
             await self._ensure_platform_message_history_event_columns(conn)
             await self._ensure_chatui_project_workspace_columns(conn)
+            await self._ensure_chatui_pinned_columns(conn)
             # The table-level unique constraint already provides an index for UMO
             # lookups. Older schemas also created this redundant explicit index.
             await conn.execute(text("DROP INDEX IF EXISTS ix_umo_aliases_umo"))
@@ -286,6 +287,22 @@ class SQLiteDatabase(BaseDatabase):
                 "AND (LOWER(workspace_type) = 'custom' OR workspace_path IS NOT NULL)"
             )
         )
+
+    async def _ensure_chatui_pinned_columns(self, conn) -> None:
+        """Ensure ChatUI conversations and projects have the pinned column.
+
+        Args:
+            conn: Initialization transaction.
+        """
+        for table in ("platform_sessions", "chatui_projects"):
+            result = await conn.execute(text(f"PRAGMA table_info({table})"))
+            if "pinned" not in {row[1] for row in result.fetchall()}:
+                await conn.execute(
+                    text(
+                        f"ALTER TABLE {table} "
+                        "ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
 
     # ====
     # Platform Statistics
@@ -2307,6 +2324,7 @@ class SQLiteDatabase(BaseDatabase):
         creator: str,
         platform_id: str | None = None,
         exclude_project_sessions: bool = False,
+        with_pins: bool = False,
     ):
         query = (
             select(
@@ -2329,7 +2347,16 @@ class SQLiteDatabase(BaseDatabase):
 
         if platform_id:
             query = query.where(PlatformSession.platform_id == platform_id)
-        if exclude_project_sessions:
+        if exclude_project_sessions and with_pins:
+            # A pinned conversation stays listed although it is in a project,
+            # so the sidebar can show every pinned conversation in one place.
+            query = query.where(
+                or_(
+                    col(ChatUIProject.project_id).is_(None),
+                    col(PlatformSession.pinned),
+                )
+            )
+        elif exclude_project_sessions:
             query = query.where(col(ChatUIProject.project_id).is_(None))
 
         return query
@@ -2360,8 +2387,23 @@ class SQLiteDatabase(BaseDatabase):
         page: int = 1,
         page_size: int = 20,
         exclude_project_sessions: bool = False,
+        with_pins: bool = False,
     ) -> tuple[list[dict], int]:
-        """Get paginated Platform sessions for a creator with total count."""
+        """Get paginated Platform sessions for a creator with total count.
+
+        Args:
+            creator: Session owner.
+            platform_id: Only sessions of this platform, if given.
+            page: 1-based page number.
+            page_size: Sessions per page.
+            exclude_project_sessions: Leave out sessions that are in a project.
+            with_pins: Apply ChatUI pins: pinned sessions come first, and with
+                ``exclude_project_sessions`` a pinned session inside a project
+                is still listed. Off by default, which keeps the plain order.
+
+        Returns:
+            The sessions with their project info, and the total count.
+        """
         async with self.get_db() as session:
             session: AsyncSession
             offset = (page - 1) * page_size
@@ -2370,6 +2412,7 @@ class SQLiteDatabase(BaseDatabase):
                 creator=creator,
                 platform_id=platform_id,
                 exclude_project_sessions=exclude_project_sessions,
+                with_pins=with_pins,
             )
 
             total_result = await session.execute(
@@ -2377,13 +2420,10 @@ class SQLiteDatabase(BaseDatabase):
             )
             total = int(total_result.scalar_one() or 0)
 
-            result_query = (
-                base_query.order_by(
-                    desc(PlatformSession.updated_at), desc(PlatformSession.session_id)
-                )
-                .offset(offset)
-                .limit(page_size)
-            )
+            order = [desc(PlatformSession.updated_at), desc(PlatformSession.session_id)]
+            if with_pins:
+                order.insert(0, desc(PlatformSession.pinned))
+            result_query = base_query.order_by(*order).offset(offset).limit(page_size)
             result = await session.execute(result_query)
 
             sessions_with_projects = self._rows_to_session_dicts(result.all())
@@ -2393,12 +2433,27 @@ class SQLiteDatabase(BaseDatabase):
         self,
         session_id: str,
         display_name: str | None = None,
+        pinned: bool | None = None,
     ) -> None:
-        """Update a Platform session's updated_at timestamp and optionally display_name."""
+        """Update a Platform session's timestamp and the given fields.
+
+        Args:
+            session_id: Session ID.
+            display_name: New display name, or None to keep the current one.
+            pinned: Whether the conversation is pinned, or None to keep the
+                current state. Pinning alone is not activity, so it leaves the
+                timestamp and therefore the list order unchanged.
+        """
         async with self.get_db() as session:
             session: AsyncSession
             async with session.begin():
                 values: dict[str, T.Any] = {"updated_at": datetime.now(UTC)}
+                if pinned is not None:
+                    values["pinned"] = pinned
+                    if display_name is None:
+                        # Assigning the column to itself also stops the
+                        # model's automatic timestamp refresh.
+                        values["updated_at"] = col(PlatformSession.updated_at)
                 if display_name is not None:
                     values["display_name"] = display_name
 
@@ -2688,7 +2743,7 @@ class SQLiteDatabase(BaseDatabase):
             result = await session.execute(
                 select(ChatUIProject)
                 .where(col(ChatUIProject.creator) == creator)
-                .order_by(desc(ChatUIProject.updated_at))
+                .order_by(desc(ChatUIProject.pinned), desc(ChatUIProject.updated_at))
                 .limit(page_size)
                 .offset(offset),
             )
@@ -2702,12 +2757,33 @@ class SQLiteDatabase(BaseDatabase):
         description: str | None = None,
         workspace_type: str | None = None,
         workspace_path: str | None = None,
+        pinned: bool | None = None,
     ) -> None:
-        """Update a ChatUI project."""
+        """Update a ChatUI project.
+
+        Args:
+            project_id: Project ID.
+            title: New title, or None to keep the current one.
+            emoji: New emoji, or None to keep the current one.
+            description: New description, or None to keep the current one.
+            workspace_type: New workspace mode; also replaces the workspace path.
+            workspace_path: Custom workspace path stored with ``workspace_type``.
+            pinned: Whether the project is pinned. Pinning alone leaves the
+                timestamp and therefore the list order unchanged.
+        """
         async with self.get_db() as session:
             session: AsyncSession
             async with session.begin():
                 values: dict[str, T.Any] = {"updated_at": datetime.now(UTC)}
+                if pinned is not None:
+                    values["pinned"] = pinned
+                    if all(
+                        value is None
+                        for value in (title, emoji, description, workspace_type)
+                    ):
+                        # Assigning the column to itself also stops the
+                        # model's automatic timestamp refresh.
+                        values["updated_at"] = col(ChatUIProject.updated_at)
                 if title is not None:
                     values["title"] = title
                 if emoji is not None:
@@ -2796,7 +2872,9 @@ class SQLiteDatabase(BaseDatabase):
                     == col(SessionProjectRelation.session_id),
                 )
                 .where(col(SessionProjectRelation.project_id) == project_id)
-                .order_by(desc(PlatformSession.updated_at))
+                .order_by(
+                    desc(PlatformSession.pinned), desc(PlatformSession.updated_at)
+                )
                 .limit(page_size)
                 .offset(offset),
             )
