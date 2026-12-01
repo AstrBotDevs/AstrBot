@@ -1750,9 +1750,13 @@ async def test_deepseek_http_errors_do_not_retry(
 
 
 @pytest.mark.asyncio
-async def test_deepseek_search_and_fetch_share_round_robin_keys(deepseek_session):
+@pytest.mark.parametrize("first_key", ["first-key", "${TEST_DEEPSEEK_SEARCH_KEY}"])
+async def test_deepseek_search_and_fetch_share_round_robin_keys(
+    deepseek_session, monkeypatch, first_key
+):
+    monkeypatch.setenv("TEST_DEEPSEEK_SEARCH_KEY", "first-key")
     context = _context_with_provider_settings(
-        {"websearch_deepseek_key": ["first-key", "second-key"]}
+        {"websearch_deepseek_key": [first_key, "second-key"]}
     )
 
     await tools.DeepSeekWebSearchTool().call(context, query="AstrBot")

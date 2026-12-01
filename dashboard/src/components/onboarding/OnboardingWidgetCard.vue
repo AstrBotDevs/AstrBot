@@ -10,19 +10,8 @@
     <Transition v-else name="widget-fold" mode="out-in">
       <div v-if="status === 'active'" key="active" class="widget-card__pane">
         <div class="widget-card__header">
-          <div class="widget-card__title">
-            <v-icon :icon="icon" size="18" color="primary" />
-            <h2>{{ title }}</h2>
-          </div>
-          <span
-            v-if="badgeText"
-            class="widget-badge"
-            :class="`widget-badge--${badgeTone}`"
-            :title="badgeTone === 'ready' ? badgeText : undefined"
-          >
-            <span v-if="badgeTone === 'ready'" class="status-dot" aria-hidden="true" />
-            <span class="widget-badge__label">{{ badgeText }}</span>
-          </span>
+          <v-icon :icon="icon" size="18" color="primary" />
+          <h2>{{ title }}</h2>
         </div>
 
         <div
@@ -75,8 +64,6 @@ withDefaults(
     status?: 'active' | 'done' | 'skipped';
     icon?: string;
     title?: string;
-    badgeText?: string;
-    badgeTone?: 'active' | 'ready';
     summary?: string;
     actionLabel?: string;
     actionDisabled?: boolean;
@@ -88,8 +75,6 @@ withDefaults(
     status: 'active',
     icon: '',
     title: '',
-    badgeText: '',
-    badgeTone: 'active',
     summary: '',
     actionLabel: '',
     actionDisabled: false,
@@ -106,23 +91,22 @@ const emit = defineEmits<{ action: [] }>();
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  border: 1px solid rgba(var(--v-theme-borderLight), 0.42);
+  margin-top: 4px;
   border-radius: var(--astrbot-radius-card);
   background: rgb(var(--v-theme-surface));
   overflow: hidden;
   transform-origin: center top;
   animation: widget-spring-up 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+  transition: background-color 0.2s ease;
+}
+
+.v-theme--PurpleTheme .widget-card {
+  border: 1px solid rgba(var(--v-theme-borderLight), 0.42);
 }
 
 .widget-card__pane {
   width: 100%;
   min-width: 0;
-}
-
-.widget-card--active {
-  border-color: rgba(var(--v-theme-primary), 0.18);
-  box-shadow: 0 3px 16px rgba(var(--v-theme-primary), 0.035);
 }
 
 .widget-card--done,
@@ -131,7 +115,6 @@ const emit = defineEmits<{ action: [] }>();
 }
 
 .widget-card--welcome {
-  border-color: rgba(var(--v-theme-primary), 0.18);
   background: linear-gradient(
     180deg,
     rgba(var(--v-theme-primary), 0.04) 0%,
@@ -142,65 +125,16 @@ const emit = defineEmits<{ action: [] }>();
 .widget-card__header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   padding: 14px 20px;
   border-bottom: 1px solid rgba(var(--v-theme-borderLight), 0.32);
 }
 
-.widget-card__title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex-shrink: 0;
-}
-
-.widget-card__title h2 {
+.widget-card__header h2 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.4;
-}
-
-.widget-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex-shrink: 1;
-  padding: 2px 10px;
-  border-radius: var(--astrbot-radius-pill);
-  font-size: 12px;
-  font-weight: 500;
-  max-width: min(240px, 58%);
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.widget-badge__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.widget-badge--active {
-  background: rgba(var(--v-theme-primary), 0.11);
-  color: rgb(var(--v-theme-primary));
-}
-
-.widget-badge--ready {
-  background: rgba(var(--v-theme-success), 0.12);
-  color: rgb(var(--v-theme-on-surface));
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: rgb(var(--v-theme-success));
-  flex-shrink: 0;
 }
 
 .widget-card__body {

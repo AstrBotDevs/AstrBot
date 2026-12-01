@@ -40,7 +40,6 @@
       <div v-if="platformDraft" :inert="disabled || saving">
         <AddNewPlatform
           :key="selectedPlatformId"
-          ref="formRef"
           embedded
           :show="true"
           updating-mode
@@ -137,9 +136,7 @@ const canSave = computed(
   () =>
     !loading.value &&
     !loadError.value &&
-    (platformDraft.value
-      ? platformReady.value && Boolean(formRef.value?.initialPlatformRoutes)
-      : Boolean(formRef.value?.canSave)),
+    (platformDraft.value ? platformReady.value : Boolean(formRef.value?.canSave)),
 );
 
 watch(loading, (value) => emit('update:loading', value), { immediate: true });
@@ -188,11 +185,9 @@ async function save() {
     await formRef.value?.newPlatform();
     return;
   }
-  if (!platformReady.value || !formRef.value?.initialPlatformRoutes) return;
+  if (!platformReady.value) return;
   const original = configuredPlatforms.value.find((item) => item.id === selectedPlatformId.value);
-  const adapterChanged = JSON.stringify(original) !== JSON.stringify(platformDraft.value);
-  const routesChanged = formRef.value.routesChanged;
-  if (!adapterChanged && !routesChanged) {
+  if (JSON.stringify(original) === JSON.stringify(platformDraft.value)) {
     emit('saved', selectedPlatformId.value);
     return;
   }
@@ -200,13 +195,10 @@ async function save() {
   platformError.value = '';
   try {
     const draftCopy = JSON.parse(JSON.stringify(platformDraft.value));
-    if (adapterChanged) {
-      const result = await botApi.update(selectedPlatformId.value, draftCopy);
-      if (result.data.status !== 'ok') {
-        throw new Error(result.data.message || tm('guide.adapterSaveFailed'));
-      }
+    const result = await botApi.update(selectedPlatformId.value, draftCopy);
+    if (result.data.status !== 'ok') {
+      throw new Error(result.data.message || tm('guide.adapterSaveFailed'));
     }
-    if (routesChanged) await formRef.value.saveRoutesInternal();
     await loadPlatforms(draftCopy.id);
   } catch (error: any) {
     platformError.value =

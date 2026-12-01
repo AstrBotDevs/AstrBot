@@ -350,8 +350,8 @@
           </div>
         </div>
 
-        <div class="d-flex align-start mt-6">
-          <div v-if="!embedded">
+        <div v-if="!embedded" class="d-flex align-start mt-6">
+          <div>
             <v-icon icon="mdi-numeric-2-circle" class="mr-3"></v-icon>
           </div>
           <div style="flex: 1; min-width: 0">
@@ -371,10 +371,10 @@
                     >{{ tm("createDialog.optional") }}</v-chip
                   >
                 </div>
-                <small v-if="!embedded" style="color: grey">{{
+                <small style="color: grey">{{
                   tm("createDialog.configHint")
                 }}</small>
-                <small style="color: grey" v-if="!updatingMode && !embedded">{{
+                <small style="color: grey" v-if="!updatingMode">{{
                   tm("createDialog.configDefaultHint")
                 }}</small>
               </div>
@@ -405,8 +405,7 @@
                     </template>
                   </v-radio>
                   <div
-                    class="d-flex align-center my-2"
-                    :class="embedded ? 'ml-4' : 'ml-10'"
+                    class="d-flex align-center my-2 ml-10"
                     v-if="aBConfigRadioVal === '0'"
                   >
                     <v-select
@@ -419,7 +418,7 @@
                       rounded="md"
                       density="compact"
                       hide-details
-                      :style="embedded ? { width: '100%' } : { maxWidth: '30%', minWidth: '200px' }"
+                      style="max-width: 30%; min-width: 200px"
                     >
                     </v-select>
                     <v-btn
@@ -449,9 +448,8 @@
                       rounded="md"
                       density="compact"
                       hide-details
-                      :style="embedded ? { width: '100%' } : { maxWidth: '30%', minWidth: '200px' }"
-                      class="my-2"
-                      :class="embedded ? 'ml-4' : 'ml-10'"
+                      style="max-width: 30%; min-width: 200px"
+                      class="my-2 ml-10"
                     >
                     </v-text-field>
                   </div>
@@ -774,6 +772,7 @@
   </v-dialog>
 
   <ConfigProfileDrawer
+    v-if="!embedded"
     v-model="showConfigDrawer"
     :config-id="configDrawerTargetId || ''"
   />
@@ -860,7 +859,6 @@ export default {
 
       // 平台路由表
       platformRoutes: [],
-      initialPlatformRoutes: null,
       isEditingRoutes: false, // 编辑模式开关
 
       // ID冲突确认对话框
@@ -889,10 +887,6 @@ export default {
     return { tm };
   },
   computed: {
-    routesChanged() {
-      return this.initialPlatformRoutes !== null &&
-        JSON.stringify(this.platformRoutes) !== this.initialPlatformRoutes;
-    },
     showDialog: {
       get() {
         return this.show;
@@ -962,6 +956,8 @@ export default {
       ) {
         return false;
       }
+
+      if (this.embedded) return true;
 
       // 如果是使用现有配置文件模式
       if (this.aBConfigRadioVal === "0") {
@@ -1061,9 +1057,6 @@ export default {
       return "";
     },
   },
-  mounted() {
-    if (this.embedded) this.prepareData();
-  },
   watch: {
     loading(value) {
       if (this.embedded) this.$emit("update:busy", value);
@@ -1127,7 +1120,7 @@ export default {
       handler(newConfig) {
         if (this.updatingMode && newConfig && newConfig.id) {
           this.originalUpdatingPlatformId = newConfig.id;
-          this.getPlatformConfigs(newConfig.id);
+          if (!this.embedded) this.getPlatformConfigs(newConfig.id);
         }
       },
       immediate: true,
@@ -1145,7 +1138,7 @@ export default {
     // 监听编辑模式变化，自动展开配置文件部分
     updatingMode: {
       handler(newValue) {
-        if (newValue) {
+        if (newValue && !this.embedded) {
           this.showConfigSection = true;
           // 编辑模式下默认不开启路由编辑模式，用户需要手动点击
           this.isEditingRoutes = false;
@@ -1306,7 +1299,7 @@ export default {
         }
 
         // 同时更新路由表
-        await this.saveRoutesInternal();
+        if (!this.embedded) await this.saveRoutesInternal();
 
         this.loading = false;
         this.showDialog = false;
@@ -1356,14 +1349,15 @@ export default {
         const res = await botApi.create(this.selectedPlatformConfig);
 
         // 平台保存成功后，处理配置文件
-        await this.handleConfigFile();
+        if (!this.embedded) await this.handleConfigFile();
 
         this.loading = false;
         this.showDialog = false;
         this.resetForm();
         this.$emit("refresh-config", createdPlatformId);
         this.showSuccess(
-          res.data.message || this.tm("messages.addSuccessWithConfig"),
+          res.data.message ||
+            this.tm(this.embedded ? "messages.addSuccess" : "messages.addSuccessWithConfig"),
         );
       } catch (err) {
         this.loading = false;
@@ -1560,7 +1554,6 @@ export default {
 
     // 获取该平台适配器使用的所有配置文件（新版本：直接操作路由表）
     async getPlatformConfigs(platformId) {
-      this.initialPlatformRoutes = null;
       if (!platformId) {
         this.platformRoutes = [];
         return;
@@ -1602,11 +1595,9 @@ export default {
             configId: "default",
           });
         }
-        this.initialPlatformRoutes = JSON.stringify(this.platformRoutes);
       } catch (err) {
         console.error("获取平台路由配置失败:", err);
         this.platformRoutes = [];
-        if (this.embedded) this.showError(err.response?.data?.message || err.message);
       }
     },
 
@@ -1795,10 +1786,10 @@ export default {
     },
 
     prepareData() {
+      if (this.embedded) return;
       this.getConfigInfoList();
       this.getConfigForPreview(this.selectedAbConfId);
       if (
-        !this.embedded &&
         this.updatingMode &&
         this.updatingPlatformConfig &&
         this.updatingPlatformConfig.id
@@ -1902,21 +1893,4 @@ export default {
   width: 100%;
 }
 
-.platform-embedded .v-table {
-  max-width: 100%;
-}
-
-.platform-embedded .v-table__wrapper {
-  overflow-x: auto;
-}
-
-@media (max-width: 600px) {
-  .platform-embedded .route-source-cell {
-    min-width: 0;
-  }
-
-  .platform-embedded .route-source-input-row:not(.route-source-input-row--editing) {
-    min-width: 0 !important;
-  }
-}
 </style>

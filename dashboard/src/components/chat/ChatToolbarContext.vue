@@ -107,10 +107,7 @@ function onTitleMousemove(event: MouseEvent) {
   >
     <div v-if="isOnboardingWorkspace" class="chat-onboarding-brand Outfit">
       <ChatUILogo class="chat-onboarding-brand-logo" />
-      <span class="chat-onboarding-brand-copy">
-        <span class="chat-onboarding-brand-name">AstrBot</span>
-        <span class="chat-onboarding-brand-mode">ChatUI</span>
-      </span>
+      <span class="chat-onboarding-brand-name">AstrBot</span>
     </div>
     <StyledMenu v-else-if="isProviderWorkspace" location="bottom start" :offset="8">
       <template #activator="{ props }">
@@ -177,22 +174,9 @@ function onTitleMousemove(event: MouseEvent) {
   display: block;
 }
 
-.chat-onboarding-brand-copy {
-  min-width: 0;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-}
-
 .chat-onboarding-brand-name {
   font-size: 18px;
   font-weight: 800;
-}
-
-.chat-onboarding-brand-mode {
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 18px;
-  font-weight: 500;
 }
 
 .provider-type-trigger {
@@ -254,7 +238,6 @@ function onTitleMousemove(event: MouseEvent) {
 
   .chat-toolbar-context--onboarding .chat-onboarding-brand {
     flex-shrink: 0;
-    gap: 6px;
   }
 
   .chat-toolbar-context--onboarding .chat-onboarding-brand-logo {
@@ -263,8 +246,7 @@ function onTitleMousemove(event: MouseEvent) {
     flex: 0 0 19px;
   }
 
-  .chat-toolbar-context--onboarding .chat-onboarding-brand-name,
-  .chat-toolbar-context--onboarding .chat-onboarding-brand-mode {
+  .chat-toolbar-context--onboarding .chat-onboarding-brand-name {
     font-size: 15px;
   }
 
@@ -274,12 +256,6 @@ function onTitleMousemove(event: MouseEvent) {
     border-left: 1px solid rgba(var(--v-theme-on-surface), 0.16);
     font-size: 0.8125rem;
     line-height: 1.2;
-  }
-}
-
-@media (max-width: 599.98px) {
-  .chat-toolbar-context--onboarding .chat-onboarding-brand-mode {
-    display: none;
   }
 }
 

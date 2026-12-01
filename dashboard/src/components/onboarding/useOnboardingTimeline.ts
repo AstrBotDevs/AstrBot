@@ -1,7 +1,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 import type { ChatRecord } from '@/composables/useMessages';
 
-export type WidgetKind = 'notice' | 'model' | 'trial' | 'platform' | 'welcome';
+export type WidgetKind = 'notice' | 'model' | 'trial' | 'platform' | 'local-environment' | 'deepseek-tools' | 'welcome';
 export type WidgetStatus = 'active' | 'done' | 'skipped';
 
 export interface GuideStreamEntry {
@@ -210,6 +210,10 @@ export function useOnboardingTimeline(options: UseOnboardingTimelineOptions) {
               : 'guide.summaryTrialSkipped';
           } else if (item.widget === 'platform') {
             item.summaryKey = 'guide.summaryPlatformSkipped';
+          } else if (item.widget === 'local-environment') {
+            item.summaryKey = 'guide.summaryLocalEnvironmentSkipped';
+          } else if (item.widget === 'deepseek-tools') {
+            item.summaryKey = 'guide.summaryDeepSeekToolsSkipped';
           }
         }
       }

@@ -21,7 +21,32 @@
                 :is-message-streaming="isChatRecordStreaming"
                 @button-click="handleButtonClick"
                 @configure-models="reopenWidget('model')"
-              />
+              >
+                <template #after-message="{ message }">
+                  <div v-if="message === latestTrialReply" class="trial-reply-actions">
+                    <v-btn
+                      class="onboarding-action-card"
+                      rounded="lg"
+                      variant="text"
+                      prepend-icon="mdi-arrow-left"
+                      :disabled="busy"
+                      @click="reopenWidget('model')"
+                    >
+                      {{ tm('guide.changeModel') }}
+                    </v-btn>
+                    <v-btn
+                      class="onboarding-action-card"
+                      rounded="lg"
+                      variant="text"
+                      prepend-icon="mdi-arrow-right"
+                      :disabled="busy"
+                      @click="openPlatformStep()"
+                    >
+                      {{ tm('guide.continuePlatform') }}
+                    </v-btn>
+                  </div>
+                </template>
+              </ChatMessageList>
             </div>
 
             <!-- Guide User turn -->
@@ -47,7 +72,15 @@
 
               <div class="message-stack">
                 <div v-if="resolveEntryText(entry)" class="message-bubble bot">
-                  <p class="agent-copy">{{ resolveDisplayedText(entry) }}</p>
+                  <p v-if="entry.widget === 'deepseek-tools'" class="agent-copy">
+                    <component
+                      v-for="(part, index) in resolveDisplayedText(entry).split('**')"
+                      :is="index % 2 ? 'strong' : 'span'"
+                      :key="index"
+                      v-text="part.replace(/\*$/, '')"
+                    />
+                  </p>
+                  <p v-else class="agent-copy">{{ resolveDisplayedText(entry) }}</p>
                 </div>
 
                 <!-- Inline Widget: Usage Notice -->
@@ -56,7 +89,6 @@
                   :status="entry.widgetStatus"
                   icon="mdi-shield-check-outline"
                   :title="tm('guide.notice')"
-                  :badge-text="tm('guide.statusConfirm')"
                   body-variant="notice"
                   :summary="tm('guide.summaryNoticeDone')"
                   :action-label="tm(entry.expanded ? 'guide.collapse' : 'guide.view')"
@@ -95,50 +127,24 @@
                 </OnboardingWidgetCard>
 
                 <!-- Inline Widget: AI Model Configuration -->
-                <OnboardingWidgetCard
-                  v-else-if="entry.widget === 'model' && entry.typingDone !== false"
-                  :status="entry.widgetStatus"
-                  icon="mdi-creation-outline"
-                  :title="tm('guide.modelTitle')"
-                  :badge-text="tm('guide.statusPending')"
-                  footer-layout="split"
-                  :summary="resolveSummaryText(entry)"
-                  :action-label="tm(entry.widgetStatus === 'done' ? 'guide.edit' : 'guide.configure')"
-                  :action-disabled="busy || platformLoading || isChatRunning"
-                  @action="reopenWidget('model')"
-                >
+                <template v-else-if="entry.widget === 'model' && entry.typingDone !== false">
                   <OnboardingModel
+                    v-if="entry.widgetStatus === 'active'"
                     :ref="(el) => setModelFormRef(entry.id, el)"
-                    :disabled="busy"
-                    @update:busy="busy = $event"
+                    :disabled="busy || platformLoading || isChatRunning"
+                    @update:busy="formBusy = $event"
+                    @skip="skipModel"
+                    @continue="saveModel"
                   />
-                  <template #footer>
-                    <v-btn variant="text" :disabled="busy" @click="skipModel">
-                      {{ tm('guide.skipStep') }}
-                    </v-btn>
-                    <div class="widget-card__actions">
-                      <v-btn
-                        variant="tonal"
-                        prepend-icon="mdi-connection"
-                        :loading="Boolean(modelForm?.testing)"
-                        :disabled="busy || !modelForm?.ready"
-                        @click="testModel"
-                      >
-                        {{ tm('guide.testConnection') }}
-                      </v-btn>
-                      <v-btn
-                        variant="tonal"
-                        color="primary"
-                        append-icon="mdi-arrow-right"
-                        :loading="busy && !modelForm?.testing"
-                        :disabled="busy || !modelForm?.ready"
-                        @click="saveModel"
-                      >
-                        {{ tm('guide.saveContinue') }}
-                      </v-btn>
-                    </div>
-                  </template>
-                </OnboardingWidgetCard>
+                  <OnboardingWidgetCard
+                    v-else
+                    :status="entry.widgetStatus"
+                    :summary="resolveSummaryText(entry)"
+                    :action-label="tm(entry.widgetStatus === 'done' ? 'guide.edit' : 'guide.configure')"
+                    :action-disabled="busy || platformLoading || isChatRunning"
+                    @action="reopenWidget('model')"
+                  />
+                </template>
 
                 <!-- Inline Widget: Try Model -->
                 <OnboardingWidgetCard
@@ -146,8 +152,6 @@
                   :status="entry.widgetStatus"
                   icon="mdi-chat-processing-outline"
                   :title="tm('guide.trialTitle')"
-                  :badge-text="selectedModel"
-                  badge-tone="ready"
                   body-variant="trial"
                   :summary="resolveSummaryText(entry)"
                 >
@@ -166,10 +170,10 @@
                       <span>{{ tm(promptKey) }}</span>
                     </button>
                   </div>
-                  <template #footer>
+                  <template v-if="!isChatRunning && !latestTrialReply" #footer>
                     <v-btn
                       variant="text"
-                      :disabled="busy || isChatRunning"
+                      :disabled="busy"
                       @click="reopenWidget('model')"
                     >
                       {{ tm('guide.changeModel') }}
@@ -178,7 +182,7 @@
                       variant="tonal"
                       color="primary"
                       append-icon="mdi-arrow-right"
-                      :disabled="busy || isChatRunning"
+                      :disabled="busy"
                       @click="openPlatformStep()"
                     >
                       {{ tm('guide.continuePlatform') }}
@@ -192,7 +196,6 @@
                   :status="entry.widgetStatus"
                   icon="mdi-robot-outline"
                   :title="tm('guide.platform')"
-                  :badge-text="tm('guide.statusPending')"
                   footer-layout="platform"
                   :summary="resolveSummaryText(entry)"
                   :action-label="tm(entry.widgetStatus === 'done' ? 'guide.edit' : 'guide.configure')"
@@ -203,7 +206,7 @@
                     :ref="(el) => setPlatformFormRef(entry.id, el)"
                     :disabled="busy || isChatRunning"
                     @saved="completePlatformStep"
-                    @update:busy="busy = $event"
+                    @update:busy="formBusy = $event"
                     @update:loading="platformLoading = $event"
                   />
                   <template #footer>
@@ -233,6 +236,81 @@
                   </template>
                 </OnboardingWidgetCard>
 
+                <OnboardingWidgetCard
+                  v-else-if="entry.widget === 'local-environment' && entry.typingDone !== false"
+                  :status="entry.widgetStatus"
+                  icon="mdi-laptop"
+                  :title="tm('guide.localEnvironment')"
+                  :summary="resolveSummaryText(entry)"
+                >
+                  <div class="d-flex align-center justify-space-between ga-4">
+                    <div>
+                      <label :for="`${entry.id}-switch`" class="font-weight-medium">
+                        {{ tm('guide.allowLocalEnvironment') }}
+                      </label>
+                      <p :id="`${entry.id}-hint`" class="text-body-2 text-medium-emphasis mt-1 mb-0">
+                        {{ tm('guide.localEnvironmentHint') }}
+                      </p>
+                    </div>
+                    <v-switch
+                      :id="`${entry.id}-switch`"
+                      v-model="localEnvironmentAllowed"
+                      :aria-describedby="`${entry.id}-hint`"
+                      :disabled="busy || initialLocalEnvironmentAllowed === null || isChatRunning"
+                      class="flex-grow-0 flex-shrink-0"
+                      color="primary"
+                      density="compact"
+                      inset
+                      hide-details
+                    />
+                  </div>
+                  <v-alert
+                    v-if="localEnvironmentError"
+                    class="mt-3"
+                    type="error"
+                    variant="tonal"
+                    role="alert"
+                  >
+                    {{ localEnvironmentError }}
+                    <v-btn
+                      v-if="initialLocalEnvironmentAllowed === null"
+                      variant="text"
+                      :disabled="busy || isChatRunning"
+                      @click="loadLocalEnvironment"
+                    >
+                      {{ tm('guide.retry') }}
+                    </v-btn>
+                  </v-alert>
+                  <template #footer>
+                    <v-btn
+                      variant="tonal"
+                      color="primary"
+                      append-icon="mdi-arrow-right"
+                      :loading="busy"
+                      :disabled="busy || isChatRunning"
+                      @click="completeLocalEnvironmentStep"
+                    >
+                      {{ tm('guide.continue') }}
+                    </v-btn>
+                  </template>
+                </OnboardingWidgetCard>
+
+                <template v-else-if="entry.widget === 'deepseek-tools' && entry.typingDone !== false">
+                  <OnboardingDeepSeekTools
+                    v-if="entry.widgetStatus === 'active' && localEnvironmentProfile"
+                    :profile="localEnvironmentProfile"
+                    :selected-model="selectedModel"
+                    :disabled="busy || isChatRunning"
+                    @update:busy="formBusy = $event"
+                    @continue="completeDeepSeekToolsStep"
+                  />
+                  <OnboardingWidgetCard
+                    v-else
+                    :status="entry.widgetStatus"
+                    :summary="resolveSummaryText(entry)"
+                  />
+                </template>
+
                 <!-- Inline Widget: Welcome Celebration -->
                 <OnboardingWidgetCard
                   v-else-if="entry.widget === 'welcome' && entry.typingDone !== false"
@@ -240,15 +318,6 @@
                 >
                   <OnboardingWelcome />
                   <div class="widget-welcome-actions">
-                    <v-btn
-                      v-if="modelReady"
-                      variant="text"
-                      prepend-icon="mdi-chat-outline"
-                      :disabled="busy || isChatRunning"
-                      @click="openChatPage"
-                    >
-                      {{ tm('guide.enterChat') }}
-                    </v-btn>
                     <v-btn
                       variant="tonal"
                       color="primary"
@@ -286,44 +355,26 @@
         </Transition>
 
         <Transition name="float-pop">
-          <div v-if="showQuickBar" class="onboarding-quickbar">
-            <div class="composer-status">
-              <v-btn
-                v-if="stage !== 'notice' && stage !== 'done'"
-                size="small"
-                variant="text"
-                :disabled="busy || platformLoading || isChatRunning"
-                @click="close"
-              >
-                {{ tm('guide.skipAll') }}
-              </v-btn>
-            </div>
+          <div
+            v-if="showQuickBar"
+            class="onboarding-quickbar"
+            :class="{ 'onboarding-quickbar--standalone': !modelReady }"
+          >
+            <v-btn
+              class="skip-guide"
+              size="small"
+              variant="text"
+              :disabled="busy || platformLoading || isChatRunning"
+              @click="close"
+            >
+              {{ tm('guide.skipAll') }}
+            </v-btn>
 
-            <div v-if="stage === 'chat' && hasLiveChat" class="composer-shortcuts">
-              <v-btn
-                size="small"
-                variant="text"
-                prepend-icon="mdi-tune-variant"
-                :disabled="busy || isChatRunning"
-                @click="reopenWidget('model')"
-              >
-                {{ tm('guide.changeModel') }}
-              </v-btn>
-              <v-btn
-                size="small"
-                variant="tonal"
-                color="primary"
-                append-icon="mdi-arrow-right"
-                :disabled="busy || isChatRunning"
-                @click="openPlatformStep()"
-              >
-                {{ tm('guide.continuePlatform') }}
-              </v-btn>
-            </div>
           </div>
         </Transition>
 
         <ChatInput
+          v-if="modelReady"
           ref="inputRef"
           v-model:prompt="draft"
           :staged-images-url="[]"
@@ -349,10 +400,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { ArrowDown } from '@lucide/vue';
-import { authApi, chatApi, configRouteApi } from '@/api/v1';
+import { authApi, chatApi, configProfileApi, configRouteApi, type OpenConfig } from '@/api/v1';
 import { useModuleI18n } from '@/i18n/composables';
 import { useAuthStore } from '@/stores/auth';
 import { useCustomizerStore } from '@/stores/customizer';
@@ -362,8 +413,10 @@ import { buildWebchatUmoDetails } from '@/utils/chatConfigBinding';
 import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
 import OnboardingModel from '@/components/onboarding/OnboardingModel.vue';
 import OnboardingPlatform from '@/components/onboarding/OnboardingPlatform.vue';
+import OnboardingDeepSeekTools from '@/components/onboarding/OnboardingDeepSeekTools.vue';
 import OnboardingWelcome from '@/components/onboarding/OnboardingWelcome.vue';
 import OnboardingWidgetCard from '@/components/onboarding/OnboardingWidgetCard.vue';
+import { getDeepSeekChatKeys } from '@/components/onboarding/onboardingDeepSeekTools';
 import {
   useOnboardingTimeline,
   type GuideStreamEntry,
@@ -372,12 +425,11 @@ import ReadmeDialog from '@/components/shared/ReadmeDialog.vue';
 import ChatMessageList from '@/components/chat/ChatMessageList.vue';
 import ChatInput from '@/components/chat/ChatInput.vue';
 
-type OnboardingStage = 'notice' | 'model' | 'chat' | 'platform' | 'done';
+type OnboardingStage = 'notice' | 'model' | 'chat' | 'platform' | 'local-environment' | 'deepseek-tools' | 'done';
 
 const emit = defineEmits<{
   (event: 'model-saved', payload: { providerId: string; modelName: string }): void;
   (event: 'session-created', sessionId: string): void;
-  (event: 'open-session', sessionId?: string): void;
 }>();
 
 const FIRST_NOTICE_SEEN_KEY = 'astrbot:first_notice_seen:v1';
@@ -401,8 +453,14 @@ const platformForm = ref<InstanceType<typeof OnboardingPlatform>>();
 
 const stage = ref<OnboardingStage>('notice');
 const completed = ref(false);
-const busy = ref(false);
+const formBusy = ref(false);
+const localEnvironmentBusy = ref(false);
+const localEnvironmentProfile = shallowRef<OpenConfig>();
+const busy = computed(() => formBusy.value || localEnvironmentBusy.value);
 const platformLoading = ref(false);
+const initialLocalEnvironmentAllowed = ref<boolean | null>(null);
+const localEnvironmentAllowed = ref(false);
+const localEnvironmentError = ref('');
 const modelReady = ref(false);
 const selectedModel = ref('');
 const selectedModelName = ref('');
@@ -462,11 +520,25 @@ const {
 const isChatRunning = computed(() =>
   Boolean(currSessionId.value && isSessionRunning(currSessionId.value)),
 );
+const latestTrialReply = computed(() => {
+  if (stage.value !== 'chat' || isChatRunning.value) return;
+  const entries = timeline.value;
+  const entry = entries[entries.length - 1];
+  if (entry?.kind !== 'chat') return;
+  const { records } = entry;
+  const reply = records[records.length - 1];
+  if (reply?.content?.type === 'bot' && !reply.content.isLoading) return reply;
+});
+watch(latestTrialReply, reply => {
+  if (reply && shouldStickToBottom.value) scrollToBottom();
+});
+
 const showQuickBar = computed(() => stage.value !== 'notice' && stage.value !== 'done');
 const composerPlaceholder = computed(() => {
-  if (stage.value === 'done') return tm('guide.placeholderDone');
-  if (modelReady.value) return tm('guide.placeholderChat');
-  return tm('guide.placeholderSetup');
+  if (stage.value === 'local-environment' || stage.value === 'deepseek-tools') {
+    return chatTm('input.placeholder');
+  }
+  return tm(stage.value === 'done' ? 'guide.placeholderDone' : 'guide.placeholderChat');
 });
 
 function setModelFormRef(entryId: string, el: unknown) {
@@ -556,17 +628,12 @@ function confirmNotice() {
   );
 }
 
-async function testModel() {
-  if (busy.value || platformLoading.value || isChatRunning.value) return;
-  await modelForm.value?.test();
-}
-
 async function saveModel() {
   if (busy.value || platformLoading.value || isChatRunning.value) return;
   const active = findActiveWidget('model');
   if (!active || !modelForm.value) return;
 
-  busy.value = true;
+  formBusy.value = true;
   try {
     const saved = await modelForm.value.save(true);
     if (!saved) return;
@@ -621,7 +688,7 @@ async function saveModel() {
     }
     void nextTick(() => inputRef.value?.focusInput());
   } finally {
-    busy.value = false;
+    formBusy.value = false;
   }
 }
 
@@ -697,7 +764,7 @@ function completePlatformStep(savedId: string) {
     },
     'user',
   );
-  showWelcome();
+  openLocalEnvironmentStep();
 }
 
 function skipPlatform() {
@@ -711,6 +778,115 @@ function skipPlatform() {
   platformForm.value = undefined;
   platformLoading.value = false;
   pushGuideMessage({ role: 'user', textKey: 'guide.userSkippedPlatform' }, 'user');
+  openLocalEnvironmentStep();
+}
+
+function openLocalEnvironmentStep() {
+  if (completed.value) {
+    showWelcome();
+    return;
+  }
+  stage.value = 'local-environment';
+  pushGuideMessage(
+    {
+      role: 'assistant',
+      textKey: 'guide.agentAskLocalEnvironment',
+      widget: 'local-environment',
+      widgetStatus: 'active',
+    },
+    'widget-local-environment',
+  );
+  void loadLocalEnvironment();
+}
+
+async function loadLocalEnvironment() {
+  if (localEnvironmentBusy.value) return;
+  localEnvironmentBusy.value = true;
+  localEnvironmentProfile.value = undefined;
+  initialLocalEnvironmentAllowed.value = null;
+  localEnvironmentAllowed.value = false;
+  localEnvironmentError.value = '';
+  try {
+    const { data } = await configProfileApi.get('default');
+    const config = data.data?.config as OpenConfig | undefined;
+    if (data.status !== 'ok' || !config) {
+      throw new Error(data.message || tm('guide.localEnvironmentLoadFailed'));
+    }
+    localEnvironmentProfile.value = config;
+    const settings = config.provider_settings as OpenConfig | undefined;
+    initialLocalEnvironmentAllowed.value = settings?.computer_use_runtime === 'local';
+    localEnvironmentAllowed.value = initialLocalEnvironmentAllowed.value;
+  } catch (error: any) {
+    localEnvironmentError.value =
+      error?.response?.data?.message || error?.message || tm('guide.localEnvironmentLoadFailed');
+  } finally {
+    localEnvironmentBusy.value = false;
+  }
+}
+
+async function completeLocalEnvironmentStep() {
+  if (busy.value || isChatRunning.value) return;
+  const active = findActiveWidget('local-environment');
+  if (!active) return;
+
+  const initialAllowed = initialLocalEnvironmentAllowed.value;
+  if (initialAllowed !== null && localEnvironmentAllowed.value !== initialAllowed) {
+    localEnvironmentBusy.value = true;
+    localEnvironmentError.value = '';
+    try {
+      const { data } = await configProfileApi.get('default');
+      const config = data.data?.config as OpenConfig | undefined;
+      if (data.status !== 'ok' || !config) {
+        throw new Error(data.message || tm('guide.localEnvironmentLoadFailed'));
+      }
+      const settings = config.provider_settings as OpenConfig | undefined;
+      const runtime = settings?.computer_use_runtime ?? 'none';
+      const nextRuntime = localEnvironmentAllowed.value ? 'local' : 'none';
+      if (runtime !== nextRuntime && (localEnvironmentAllowed.value || runtime === 'local')) {
+        config.provider_settings = { ...settings, computer_use_runtime: nextRuntime };
+        const result = await configProfileApi.update('default', config);
+        if (result.data.status !== 'ok') {
+          throw new Error(result.data.message || tm('guide.localEnvironmentSaveFailed'));
+        }
+      }
+      localEnvironmentProfile.value = config;
+    } catch (error: any) {
+      localEnvironmentError.value =
+        error?.response?.data?.message || error?.message || tm('guide.localEnvironmentSaveFailed');
+      return;
+    } finally {
+      localEnvironmentBusy.value = false;
+    }
+  }
+
+  active.widgetStatus = initialAllowed === null ? 'skipped' : 'done';
+  active.summaryKey = initialAllowed === null
+    ? 'guide.summaryLocalEnvironmentSkipped'
+    : localEnvironmentAllowed.value
+      ? 'guide.summaryLocalEnvironmentEnabled'
+      : 'guide.summaryLocalEnvironmentDisabled';
+  if (localEnvironmentProfile.value &&
+    getDeepSeekChatKeys(localEnvironmentProfile.value, selectedModel.value).length) {
+    stage.value = 'deepseek-tools';
+    pushGuideMessage(
+      {
+        role: 'assistant',
+        textKey: 'guide.agentAskDeepSeekTools',
+        widget: 'deepseek-tools',
+        widgetStatus: 'active',
+      },
+      'widget-deepseek-tools',
+    );
+  } else {
+    showWelcome();
+  }
+}
+
+function completeDeepSeekToolsStep(enabled: boolean) {
+  const active = findActiveWidget('deepseek-tools');
+  if (!active) return;
+  active.widgetStatus = enabled ? 'done' : 'skipped';
+  active.summaryKey = enabled ? 'guide.summaryDeepSeekToolsDone' : 'guide.summaryDeepSeekToolsSkipped';
   showWelcome();
 }
 
@@ -833,34 +1009,13 @@ async function stopCurrentSession() {
 
 async function handleComposerSend() {
   const text = draft.value.trim();
-  if (!text || busy.value || platformLoading.value || isChatRunning.value) return;
+  if (!modelReady.value || !text || busy.value || platformLoading.value || isChatRunning.value) return;
   draft.value = '';
   const normalized = text.toLowerCase();
-
-  if (stage.value === 'notice') {
-    if (/^(跳过|跳过引导|skip|skip setup|スキップ|пропустить)$/i.test(normalized)) {
-      close();
-      return;
-    }
-    if (/^(继续|确认|同意|已阅读|我已阅读|ok|yes|continue|next|続行|はい|同意|далее|продолжить|да)$/i.test(normalized)) {
-      confirmNotice();
-      return;
-    }
-    flushTypingQueue();
-    pushGuideMessage({ role: 'user', rawText: text }, 'user');
-    pushGuideMessage({ role: 'assistant', textKey: 'guide.agentHintNotice' }, 'guide');
-    return;
-  }
 
   if (stage.value === 'model') {
     if (/^(跳过|跳过此步|跳过模型|skip|スキップ|пропустить)$/i.test(normalized)) {
       skipModel();
-      return;
-    }
-    if (!modelReady.value) {
-      flushTypingQueue();
-      pushGuideMessage({ role: 'user', rawText: text }, 'user');
-      pushGuideMessage({ role: 'assistant', textKey: 'guide.agentHintModel' }, 'guide');
       return;
     }
   }
@@ -877,17 +1032,9 @@ async function handleComposerSend() {
       skipPlatform();
       return;
     }
-    if (!modelReady.value) {
-      flushTypingQueue();
-      pushGuideMessage({ role: 'user', rawText: text }, 'user');
-      pushGuideMessage({ role: 'assistant', textKey: 'guide.agentAskPlatform' }, 'guide');
-      return;
-    }
   }
 
-  if (modelReady.value) {
-    await sendLiveMessage(text);
-  }
+  await sendLiveMessage(text);
 }
 
 function close() {
@@ -896,13 +1043,10 @@ function close() {
   void router.push(redirect || '/welcome');
 }
 
-function openChatPage() {
-  if (busy.value || platformLoading.value || isChatRunning.value) return;
-  emit('open-session', currSessionId.value || undefined);
-}
-
 onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning.value);
 </script>
+
+<style scoped src="./onboardingActionCard.css"></style>
 
 <style scoped>
 .onboarding-chat {
@@ -956,6 +1100,14 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 
 .stream-chat-segment :deep(.messages-list) {
   gap: 20px;
+}
+
+.trial-reply-actions {
+  display: grid;
+  grid-auto-rows: 1fr;
+  gap: 8px;
+  width: min(100%, 380px);
+  margin-top: 12px;
 }
 
 .message-row {
@@ -1175,10 +1327,7 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
   position: relative;
   z-index: 1;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  justify-content: center;
   width: var(--chat-content-width, 76%);
   max-width: var(--chat-content-max-width, 760px);
   margin: 0 auto 8px;
@@ -1189,18 +1338,6 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
   text-transform: none;
   letter-spacing: 0;
   border-radius: var(--astrbot-radius-pill);
-}
-
-.composer-status,
-.composer-shortcuts {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.composer-shortcuts {
-  margin-inline-start: auto;
 }
 
 .composer-shell :deep(.input-area) {
@@ -1330,6 +1467,10 @@ onBeforeRouteLeave(() => !busy.value && !platformLoading.value && !isChatRunning
 
   .onboarding-quickbar {
     margin-bottom: 0;
+  }
+
+  .onboarding-quickbar--standalone {
+    margin-bottom: 12px;
   }
 
   .widget-card__body--reopened {

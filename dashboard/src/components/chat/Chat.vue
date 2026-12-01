@@ -319,7 +319,6 @@
           :key="onboardingMountKey"
           @model-saved="handleOnboardingModelSaved"
           @session-created="handleOnboardingSessionCreated"
-          @open-session="handleOnboardingOpenSession"
         />
       </section>
 
@@ -1512,14 +1511,6 @@ function handleOnboardingModelSaved(payload: {
 
 function handleOnboardingSessionCreated() {
   void getSessions();
-}
-
-function handleOnboardingOpenSession(sessionId?: string) {
-  if (sessionId) {
-    void selectSession(sessionId);
-  } else {
-    void startNewChat();
-  }
 }
 
 async function openProviderWorkspace(type = "chat_completion") {

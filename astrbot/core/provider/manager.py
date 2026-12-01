@@ -1,6 +1,5 @@
 import asyncio
 import copy
-import os
 import traceback
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
@@ -12,6 +11,7 @@ from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.db import BaseDatabase
 from astrbot.core.session_overrides import PROVIDER_PATHS, update_overrides
 from astrbot.core.utils.error_redaction import safe_error
+from astrbot.core.utils.runtime_env import resolve_env_reference
 
 from .entities import ProviderType
 from .provider import (
@@ -686,26 +686,16 @@ class ProviderManager:
             return provider_config
         resolved_keys = []
         for idx, key in enumerate(keys):
-            if isinstance(key, str) and key.startswith("$"):
-                env_key = key[1:]
-                if env_key.startswith("{") and env_key.endswith("}"):
-                    env_key = env_key[1:-1]
-                if env_key:
-                    env_val = os.getenv(env_key)
-                    if env_val is None:
-                        provider_id = provider_config.get("id")
-                        logger.warning(
-                            f"Provider {provider_id} configuration key[{idx}] "
-                            f"references environment variable {env_key}, but it is "
-                            "not set.",
-                        )
-                        resolved_keys.append("")
-                    else:
-                        resolved_keys.append(env_val)
-                else:
-                    resolved_keys.append(key)
-            else:
-                resolved_keys.append(key)
+            resolved = resolve_env_reference(key) if isinstance(key, str) else key
+            if isinstance(key, str) and resolved is None:
+                logger.warning(
+                    "Provider %s configuration key[%s] references unset environment variable %s.",
+                    provider_config.get("id"),
+                    idx,
+                    key,
+                )
+                resolved = ""
+            resolved_keys.append(resolved)
         provider_config["key"] = resolved_keys[0] if single_key else resolved_keys
         return provider_config
 
