@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useChatHeaderStore } from "@/stores/chatHeader";
 import { useHeaderContextStore } from "@/stores/headerContext";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
-import { useCustomizerStore } from "@/stores/customizer";
+import { chatSidebarWidthFor, useCustomizerStore } from "@/stores/customizer";
 import axios from "axios";
 import Logo from "@/components/shared/Logo.vue";
 import { useAuthStore } from "@/stores/auth";
@@ -40,7 +40,7 @@ const mobileDrawer = useMobileDrawerStore();
 const isWindowsDesktop = ref(false);
 const astrbotDesktop = computed(() => window.astrbotDesktop);
 const theme = useTheme();
-const { smAndDown } = useDisplay();
+const { smAndDown, width: viewportWidth } = useDisplay();
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
 const route = useRoute();
@@ -156,7 +156,11 @@ const chatHeaderStyle = computed(() => {
     ? 0
     : customizer.chatSidebarCollapsed
       ? 56
-      : 245;
+      : chatSidebarWidthFor(
+          customizer.chatSidebarWidth,
+          viewportWidth.value,
+          customizer.chatNavigationInSidebar ? 56 : 0,
+        );
   return {
     // The chat toolbar is window chrome, so it must paint the full window. The
     // sidebar width remains available to contextual content through this CSS
