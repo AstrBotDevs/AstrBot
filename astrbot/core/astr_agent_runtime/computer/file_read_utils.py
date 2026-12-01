@@ -657,8 +657,6 @@ async def _read_local_supported_document_result(
 
     if not _text_exceeds_read_thresholds(content):
         if offset is None and limit is None:
-            # The whole document already passed the byte/token check above, so
-            # return it directly instead of measuring the same text a second time.
             return content
         selected_content = _slice_text_by_lines(content, offset=offset, limit=limit)
         if not selected_content:
