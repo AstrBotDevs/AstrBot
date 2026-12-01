@@ -10,7 +10,7 @@ import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.core.agent.message import ContentPart, Message
 from astrbot.core.agent.tool import ToolSet
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
 
@@ -560,7 +560,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             )
 
         incomplete_details = self._field(response, "incomplete_details")
-        if self._field(incomplete_details, "reason") == "content_filter":
+        incomplete_reason = self._field(incomplete_details, "reason")
+        if incomplete_reason == "content_filter":
             raise RuntimeError(
                 "Responses API output was rejected by the provider content filter. "
                 f"response_id={response_id}"
@@ -605,19 +606,29 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 continue
 
             if item_type == "function_call" and tools is not None:
+                tool_name = str(self._field(item, "name", ""))
                 arguments = self._field(item, "arguments", "{}")
                 if isinstance(arguments, str):
                     try:
                         parsed_arguments = json.loads(arguments)
                     except json.JSONDecodeError as exc:
-                        logger.error("Failed to parse function arguments: %s", exc)
-                        parsed_arguments = {}
+                        if (
+                            status == "incomplete"
+                            and incomplete_reason == "max_output_tokens"
+                        ):
+                            detail = "the response reached the output token limit"
+                        else:
+                            detail = f"status={status}, incomplete_reason={incomplete_reason}"
+                        raise ToolCallArgumentError(
+                            f"OpenAI Responses tool call '{tool_name}' has invalid "
+                            f"JSON arguments ({detail}); tool execution was skipped."
+                        ) from exc
                 else:
                     parsed_arguments = arguments
                 if parsed_arguments is None:
                     parsed_arguments = {}
                 llm_response.tools_call_args.append(parsed_arguments)
-                llm_response.tools_call_name.append(str(self._field(item, "name", "")))
+                llm_response.tools_call_name.append(tool_name)
                 llm_response.tools_call_ids.append(
                     str(self._field(item, "call_id", ""))
                 )

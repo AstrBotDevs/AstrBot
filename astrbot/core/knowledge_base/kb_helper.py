@@ -103,8 +103,8 @@ Text chunk to process:
                 # Further cleaning to ensure no empty strings are returned
                 return [m.strip() for m in matches if m.strip()]
             else:
-                # If no valid tags and not explicitly discarded, discard it to be safe.
-                return []
+                # Preserve the source when the model did not explicitly discard it.
+                return [chunk]
         except Exception as e:
             logger.warning(
                 f"  - LLM call failed on attempt {attempt + 1}/{max_retries + 1}. Error: {str(e)}"

@@ -15,7 +15,7 @@ from anthropic.types.usage import Usage
 from astrbot import logger
 from astrbot.api.provider import Provider
 from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
 from astrbot.core.utils.media_utils import (
@@ -682,6 +682,8 @@ class ProviderAnthropic(Provider):
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
         reasoning_content = ""
         reasoning_signature = ""
+        stop_reason = None
+        tool_call_argument_error: ToolCallArgumentError | None = None
 
         if "max_tokens" not in payloads:
             payloads["max_tokens"] = 65536
@@ -799,17 +801,30 @@ class ProviderAnthropic(Provider):
                                 usage=usage,
                                 id=id,
                             )
-                        except json.JSONDecodeError:
-                            # JSON 解析失败，跳过这个工具调用
-                            logger.warning(f"工具调用参数 JSON 解析失败: {tool_info}")
+                        except json.JSONDecodeError as exc:
+                            tool_call_argument_error = ToolCallArgumentError(
+                                f"Anthropic tool call '{tool_info['name']}' has "
+                                f"invalid JSON arguments ({exc}); tool execution "
+                                "was skipped."
+                            )
 
                         # 清理缓冲区
                         del tool_use_buffer[event.index]
 
                 elif event.type == "message_delta":
+                    stop_reason = event.delta.stop_reason
                     if event.usage:
                         self._update_usage(usage, event.usage)
                         request.usage = usage
+
+        if tool_call_argument_error is not None:
+            if stop_reason == "max_tokens":
+                raise ToolCallArgumentError(
+                    "Anthropic tool call arguments were truncated because the "
+                    "response reached the output token limit; tool execution was "
+                    "skipped."
+                ) from tool_call_argument_error
+            raise tool_call_argument_error
 
         # 返回最终的完整结果
         final_response = LLMResponse(
@@ -832,7 +847,7 @@ class ProviderAnthropic(Provider):
         self._ensure_usable_response(
             final_response,
             completion_id=id,
-            stop_reason=None,
+            stop_reason=stop_reason,
         )
         yield final_response
 
