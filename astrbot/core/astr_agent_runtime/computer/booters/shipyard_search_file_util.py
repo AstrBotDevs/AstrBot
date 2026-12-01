@@ -4,223 +4,17 @@ import shlex
 from typing import Any
 
 from ..olayer import ShellComponent
+from ..search_limit_utils import (
+    _MAX_SEARCH_LINE_COLUMNS,
+    _MAX_SEARCH_OUTPUT_BYTES,
+    SearchGroupAccumulator,
+)
+from ..search_limit_utils import (
+    truncate_long_lines as _truncate_long_lines,
+)
 
-_MAX_SEARCH_LINE_COLUMNS = 1000
-_MAX_SEARCH_OUTPUT_BYTES = 256 * 1024
-
-
-def _truncate_utf8_prefix(text: str, max_bytes: int) -> str:
-    """Return the longest prefix of *text* whose UTF-8 encoding fits *max_bytes*."""
-    if max_bytes <= 0 or not text:
-        return ""
-    encoded = text.encode("utf-8")
-    if len(encoded) <= max_bytes:
-        return text
-    return encoded[:max_bytes].decode("utf-8", errors="ignore")
-
-
-def truncate_search_line_parts(
-    line_body: str,
-    max_columns: int = _MAX_SEARCH_LINE_COLUMNS,
-) -> str:
-    """Truncate a single search result line body to *max_columns* characters."""
-    if len(line_body) > max_columns:
-        return line_body[:max_columns]
-    return line_body
-
-
-def _iter_line_slices(text: str, *, max_columns: int) -> list[str]:
-    """Yield formatted truncated lines from *text* without copying oversized suffixes."""
-    chunks: list[str] = []
-    pos = 0
-    length = len(text)
-    while pos < length:
-        nl = text.find("\n", pos)
-        cr = text.find("\r", pos)
-        if cr != -1 and (nl == -1 or cr < nl):
-            if cr + 1 < length and text[cr + 1] == "\n":
-                raw_end = cr
-                next_pos = cr + 2
-                ending = "\r\n"
-            else:
-                raw_end = cr
-                next_pos = cr + 1
-                ending = "\r"
-        elif nl != -1:
-            raw_end = nl
-            next_pos = nl + 1
-            ending = "\n"
-        else:
-            raw_end = length
-            next_pos = length
-            ending = ""
-
-        limit_end = pos + max_columns
-        body = text[pos : raw_end if raw_end <= limit_end else limit_end]
-        chunks.append(f"{body}{ending}")
-        pos = next_pos
-    return chunks
-
-
-def _truncate_long_lines(text: str) -> str:
-    if not text:
-        return ""
-    return "".join(_iter_line_slices(text, max_columns=_MAX_SEARCH_LINE_COLUMNS))
-
-
-class SearchGroupAccumulator:
-    """Incrementally collect grep result groups within count and byte budgets."""
-
-    def __init__(
-        self,
-        *,
-        result_limit: int | None = None,
-        has_context: bool = False,
-        max_output_bytes: int | None = _MAX_SEARCH_OUTPUT_BYTES,
-        max_line_columns: int = _MAX_SEARCH_LINE_COLUMNS,
-    ) -> None:
-        if result_limit is not None and result_limit < 1:
-            raise ValueError("`result_limit` must be greater than or equal to 1.")
-        if max_output_bytes is not None and max_output_bytes < 1:
-            raise ValueError("`max_output_bytes` must be greater than or equal to 1.")
-        self.result_limit = result_limit
-        self.has_context = has_context
-        self.max_output_bytes = max_output_bytes
-        self.max_line_columns = max_line_columns
-        self.groups: list[str] = []
-        self.retained_bytes = 0
-        self.truncated = False
-        self.truncated_by_bytes = False
-        self._current_lines: list[str] = []
-        self._current_bytes = 0
-
-    def _add_clipped_first_line(self, line_body: str) -> None:
-        assert self.max_output_bytes is not None
-        if self.max_output_bytes > 1:
-            clipped = _truncate_utf8_prefix(line_body, self.max_output_bytes - 1)
-            entry = f"{clipped}\n"
-        else:
-            entry = _truncate_utf8_prefix(line_body, self.max_output_bytes)
-        if not entry:
-            return
-        if self.has_context:
-            self._current_lines.append(entry)
-            self._current_bytes += len(entry.encode("utf-8"))
-        else:
-            self.groups.append(entry)
-            self.retained_bytes += len(entry.encode("utf-8"))
-
-    def end_group(self) -> None:
-        """Finalize any in-progress context group."""
-        if not self._current_lines:
-            return
-        sep_bytes = 3 if self.groups else 0
-        self.groups.append("".join(self._current_lines))
-        self.retained_bytes += sep_bytes + self._current_bytes
-        self._current_lines.clear()
-        self._current_bytes = 0
-
-    def add_line_body(self, line_body: str) -> bool:
-        """Add a single truncated line body (without line ending).
-
-        Returns:
-            ``True`` if collection may continue, ``False`` once bounded limits are hit.
-        """
-        if self.truncated:
-            return False
-        if not line_body.strip():
-            return True
-        if self.has_context and line_body.strip() == "--":
-            self.end_group()
-            return True
-
-        normalized = f"{truncate_search_line_parts(line_body, self.max_line_columns)}\n"
-        line_bytes = len(normalized.encode("utf-8"))
-
-        if not self.has_context:
-            if self.result_limit is not None and len(self.groups) >= self.result_limit:
-                self.truncated = True
-                return False
-            if (
-                self.max_output_bytes is not None
-                and self.retained_bytes + line_bytes > self.max_output_bytes
-            ):
-                if not self.groups:
-                    self._add_clipped_first_line(line_body)
-                self.truncated = True
-                self.truncated_by_bytes = True
-                return False
-            self.groups.append(normalized)
-            self.retained_bytes += line_bytes
-            return True
-
-        if not self._current_lines and (
-            self.result_limit is not None and len(self.groups) >= self.result_limit
-        ):
-            self.truncated = True
-            return False
-
-        sep_bytes = 3 if (self.groups and not self._current_lines) else 0
-        if (
-            self.max_output_bytes is not None
-            and self.retained_bytes + sep_bytes + self._current_bytes + line_bytes
-            > self.max_output_bytes
-        ):
-            if not self.groups and not self._current_lines:
-                self._add_clipped_first_line(line_body)
-            self.end_group()
-            self.truncated = True
-            self.truncated_by_bytes = True
-            return False
-
-        self._current_lines.append(normalized)
-        self._current_bytes += line_bytes
-        return True
-
-    def add_text(self, text: str, *, end_file_group: bool = False) -> bool:
-        """Stream lines from *text* into the accumulator without copying long tails."""
-        pos = 0
-        length = len(text)
-        limit = self.max_line_columns
-        while pos < length:
-            nl = text.find("\n", pos)
-            raw_end = nl if nl != -1 else length
-            if raw_end > pos and text[raw_end - 1] == "\r":
-                line_end = raw_end - 1
-            else:
-                line_end = raw_end
-            slice_end = line_end if line_end - pos <= limit else pos + limit
-            if not self.add_line_body(text[pos:slice_end]):
-                return False
-            pos = raw_end + 1 if nl != -1 else length
-        if end_file_group and self.has_context:
-            self.end_group()
-        return not self.truncated
-
-    def finish(self) -> tuple[str, bool, bool]:
-        """Return ``(content, truncated, truncated_by_bytes)``."""
-        self.end_group()
-        separator = "--\n" if self.has_context else ""
-        return separator.join(self.groups), self.truncated, self.truncated_by_bytes
-
-
-def format_search_limit_notice(
-    content: str,
-    *,
-    result_limit: int,
-    truncated: bool,
-    truncated_by_bytes: bool,
-    max_output_bytes: int = _MAX_SEARCH_OUTPUT_BYTES,
-) -> str:
-    """Format final grep output with a matching truncation notice when needed."""
-    stripped = content.rstrip()
-    if not stripped:
-        return "No matches found."
-    if not truncated:
-        return content if content.endswith("\n") else f"{stripped}\n"
-    if truncated_by_bytes:
-        return f"{stripped}\n\n[Truncated output at {max_output_bytes} bytes limit.]"
-    return f"{stripped}\n\n[Truncated to first {result_limit} result groups.]"
+_SHELL_EXIT_MARKER = "__ASTRBOT_SEARCH_EC__:"
+_SHELL_TRUNCATED_MARKER = "__ASTRBOT_SEARCH_TRUNCATED__"
 
 
 def _build_rg_command(
@@ -288,6 +82,19 @@ def build_search_command(
     before_context: int | None,
     result_limit: int | None = None,
 ) -> str:
+    """Build a shell search command supporting optional in-shell output bounds.
+
+    Args:
+        pattern: Search pattern passed to ``rg`` or ``grep``.
+        path: Directory or file target to search.
+        glob: Optional glob filter.
+        after_context: Optional lines after each match.
+        before_context: Optional lines before each match.
+        result_limit: Optional group limit enforced both in-shell and in Python.
+
+    Returns:
+        POSIX shell command string.
+    """
     has_context = (after_context or 0) > 0 or (before_context or 0) > 0
     max_count = (
         result_limit + 1 if result_limit is not None and not has_context else None
@@ -312,7 +119,7 @@ def build_search_command(
             max_count=max_count,
         )
     )
-    return (
+    core_search = (
         "if command -v rg >/dev/null 2>&1; then "
         f"{rg_command}; "
         "elif command -v grep >/dev/null 2>&1; then "
@@ -322,6 +129,62 @@ def build_search_command(
         "exit 127; "
         "fi"
     )
+    if result_limit is None:
+        return core_search
+
+    byte_cap = _MAX_SEARCH_OUTPUT_BYTES + 4096
+    max_lines = (result_limit + 1) if not has_context else 0
+    max_groups = (result_limit + 1) if has_context else 0
+    awk_program = (
+        f"BEGIN {{ bytes=0; lines=0; groups=0; in_group=0 }} "
+        f"/^{_SHELL_EXIT_MARKER}[0-9]+$/ {{ print $0; next }} "
+        "{ "
+        'sub(/\\r$/, ""); '
+        "if ($0 ~ /^[[:space:]]*$/) next; "
+        f"line=substr($0, 1, {_MAX_SEARCH_LINE_COLUMNS}); "
+        f"if ({byte_cap} > 0 && bytes + length(line) + 1 > {byte_cap}) "
+        f'{{ print "{_SHELL_TRUNCATED_MARKER}"; exit 0 }} '
+        f"if ({1 if has_context else 0}) {{ "
+        'if ($0 == "--") { if (in_group) { groups++; in_group=0 }; print "--"; bytes += 3; next } '
+        f"if (!in_group && {max_groups} > 0 && groups >= {result_limit}) "
+        f'{{ print "{_SHELL_TRUNCATED_MARKER}"; exit 0 }} '
+        "in_group=1; "
+        "} else { "
+        f"if ({max_lines} > 0 && lines >= {max_lines}) "
+        f'{{ print "{_SHELL_TRUNCATED_MARKER}"; exit 0 }} '
+        "lines++; "
+        "} "
+        "print line; "
+        "bytes += length(line) + 1; "
+        "}"
+    )
+    return (
+        "if command -v awk >/dev/null 2>&1; then "
+        f"{{ {core_search}; printf '\\n{_SHELL_EXIT_MARKER}%d\\n' \"$?\"; }} "
+        f"| awk {shlex.quote(awk_program)}; "
+        "else "
+        f"{core_search}; "
+        "fi"
+    )
+
+
+def _extract_shell_markers(raw_stdout: str) -> tuple[str, int | None, bool]:
+    lines = raw_stdout.splitlines(keepends=True)
+    exit_code: int | None = None
+    in_shell_truncated = False
+    kept: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped == _SHELL_TRUNCATED_MARKER:
+            in_shell_truncated = True
+            continue
+        if stripped.startswith(_SHELL_EXIT_MARKER):
+            code_str = stripped[len(_SHELL_EXIT_MARKER) :]
+            if code_str.isdigit():
+                exit_code = int(code_str)
+                continue
+        kept.append(line)
+    return "".join(kept), exit_code, in_shell_truncated
 
 
 async def search_files_via_shell(
@@ -335,6 +198,24 @@ async def search_files_via_shell(
     result_limit: int | None = None,
     timeout: int = 30,
 ) -> dict[str, Any]:
+    """Execute file search via remote shell while optionally bounding output.
+
+    Args:
+        shell: Remote shell execution component.
+        pattern: Search pattern.
+        path: Target file or directory path.
+        glob: Optional glob filter.
+        after_context: Trailing context line count.
+        before_context: Leading context line count.
+        result_limit: Optional group limit for bounded search.
+        timeout: Command timeout in seconds.
+
+    Returns:
+        Dictionary containing ``success``, ``content``, and optional truncation or error fields.
+
+    Raises:
+        ValueError: If ``result_limit`` is less than 1.
+    """
     if result_limit is not None and result_limit < 1:
         raise ValueError("`result_limit` must be greater than or equal to 1.")
     command = build_search_command(
@@ -349,6 +230,14 @@ async def search_files_via_shell(
     raw_stdout = str(result.get("stdout", "") or "")
     stderr = str(result.get("stderr", "") or "")
     exit_code = result.get("exit_code")
+    in_shell_truncated = False
+    if result_limit is not None:
+        raw_stdout, embedded_code, in_shell_truncated = _extract_shell_markers(
+            raw_stdout
+        )
+        if embedded_code is not None:
+            exit_code = embedded_code
+
     if exit_code in (0, None):
         if result_limit is None:
             return {"success": True, "content": _truncate_long_lines(raw_stdout)}
@@ -363,13 +252,18 @@ async def search_files_via_shell(
         return {
             "success": True,
             "content": content,
-            "truncated": truncated,
+            "truncated": truncated or in_shell_truncated,
             "truncated_by_bytes": truncated_by_bytes,
         }
     if exit_code == 1:
         if result_limit is None:
             return {"success": True, "content": ""}
-        return {"success": True, "content": "", "truncated": False}
+        return {
+            "success": True,
+            "content": "",
+            "truncated": False,
+            "truncated_by_bytes": False,
+        }
     return {
         "success": False,
         "content": "",

@@ -43,13 +43,15 @@ from astrbot.core.utils.astrbot_path import (
 from astrbot.core.utils.runtime_env import resolve_windows_shell
 
 from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
-from .base import ComputerBooter
-from .shipyard_search_file_util import (
+from ..search_limit_utils import (
     _MAX_SEARCH_LINE_COLUMNS,
     _MAX_SEARCH_OUTPUT_BYTES,
     SearchGroupAccumulator,
-    _truncate_long_lines,
 )
+from ..search_limit_utils import (
+    truncate_long_lines as _truncate_long_lines,
+)
+from .base import ComputerBooter
 
 _BLOCKED_COMMAND_PATTERNS = [
     " rm -rf ",
@@ -71,10 +73,10 @@ _SEARCH_LARGE_FILE_BYTES = 256 * 1024
 _SEARCH_CONTEXT_LARGE_FILE_MAX_COUNT = 16384
 _SEARCH_BATCH_SIZES = (1, 4, 16, 32)
 _SEARCH_LINE_READ_BYTES = (_MAX_SEARCH_LINE_COLUMNS + 1) * 4
+_SANDBOXED_SEARCH_OUTPUT_LIMIT = max(_MAX_SEARCH_OUTPUT_BYTES * 8, 2 * 1024 * 1024)
 _SANDBOXED_SEARCH_PREFIX = '{"__astrbot_search__":'
 _SANDBOXED_PYTHON_RIPGREP = """
 import json
-import os
 from pathlib import Path
 import sys
 import uuid
@@ -103,6 +105,7 @@ if result_limit is None:
 
 max_cols = int(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8] else 1000
 max_bytes = int(sys.argv[9]) if len(sys.argv) > 9 and sys.argv[9] else 262144
+envelope_limit = int(sys.argv[10]) if len(sys.argv) > 10 and sys.argv[10] else 2093056
 has_context = (after_context or 0) > 0 or (before_context or 0) > 0
 groups = []
 cur_lines = []
@@ -110,6 +113,12 @@ cur_bytes = 0
 retained_bytes = 0
 truncated = False
 truncated_by_bytes = False
+
+def file_size_or_zero(item):
+    try:
+        return Path(item).stat().st_size
+    except OSError:
+        return 0
 
 def end_group():
     global retained_bytes, cur_bytes
@@ -179,6 +188,22 @@ def add_chunk(text):
         end_group()
     return not truncated
 
+def count_matches_in_chunk(text, prefix):
+    matches = 0
+    pos = 0
+    length = len(text)
+    plen = len(prefix)
+    while pos < length:
+        nl = text.find("\\n", pos)
+        end = nl if nl != -1 else length
+        if text.startswith(prefix, pos, end):
+            rest_start = pos + plen
+            colon = text.find(":", rest_start, end)
+            if colon > rest_start and text[rest_start:colon].isdigit():
+                matches += 1
+        pos = end + 1 if nl != -1 else length
+    return matches
+
 target = Path(path or ".")
 if path and target.is_file():
     batches = [[path]]
@@ -194,11 +219,7 @@ elif path is None or target.exists():
     step = 0
     sizes = (1, 4, 16, 32)
     while idx < len(cands):
-        try:
-            fsize = os.path.getsize(cands[idx])
-        except OSError:
-            fsize = 0
-        if fsize > 262144:
+        if file_size_or_zero(cands[idx]) > 262144:
             batches.append([cands[idx]])
             idx += 1
             continue
@@ -207,10 +228,7 @@ elif path is None or target.exists():
         batch = []
         total_b = 0
         while idx < len(cands) and len(batch) < cap:
-            try:
-                sz = os.path.getsize(cands[idx])
-            except OSError:
-                sz = 0
+            sz = file_size_or_zero(cands[idx])
             if sz > 262144:
                 break
             if batch and total_b + sz > 262144:
@@ -236,7 +254,7 @@ for batch in batches:
     if not has_context:
         mc = (result_limit - len(groups)) + 1
     else:
-        mc = 16384 if any(os.path.getsize(p) > 524288 for p in batch if os.path.exists(p)) else None
+        mc = 16384 if any(file_size_or_zero(p) > 524288 for p in batch) else None
     try:
         res = search(
             patterns=[pattern],
@@ -251,25 +269,45 @@ for batch in batches:
         sys.stderr.write(f"{exc}\\n")
         raise SystemExit(2)
     stopped = False
+    file_idx = 0
     while res:
         chunk = res.pop(0)
+        if has_context and mc is not None and len(batch) == 1:
+            prefix = f"{batch[0]}:" if dir_mode else ""
+            if count_matches_in_chunk(chunk, prefix) >= mc:
+                truncated = True
         if not add_chunk(chunk):
             stopped = True
             del chunk
             break
         del chunk
+        file_idx += 1
     del res
-    if stopped:
+    if stopped or truncated:
         break
 
 end_group()
 sep = "--\\n" if has_context else ""
-sys.stdout.write(json.dumps({
-    "__astrbot_search__": True,
-    "content": sep.join(groups),
-    "truncated": truncated,
-    "truncated_by_bytes": truncated_by_bytes,
-}))
+content = sep.join(groups)
+while True:
+    encoded_payload = json.dumps(
+        {
+            "__astrbot_search__": True,
+            "content": content,
+            "truncated": truncated,
+            "truncated_by_bytes": truncated_by_bytes,
+        },
+        ensure_ascii=False,
+    )
+    if len(encoded_payload.encode("utf-8")) <= envelope_limit or not content:
+        break
+    truncated = True
+    truncated_by_bytes = True
+    trim_to = max(0, int(len(content) * 0.7))
+    nl = content.rfind("\\n", 0, trim_to)
+    content = content[: nl + 1] if nl != -1 else content[:trim_to]
+
+sys.stdout.write(encoded_payload)
 """
 
 
@@ -1356,16 +1394,36 @@ class LocalFileSystemComponent(FileSystemComponent):
         return await asyncio.to_thread(_run)
 
     @staticmethod
-    def _iter_search_batches(candidates: list[str]):
+    def _path_size_or_zero(candidate: str) -> int:
+        try:
+            return Path(candidate).stat().st_size
+        except OSError:
+            return 0
+
+    @staticmethod
+    def _count_matches_in_chunk(text: str, prefix: str) -> int:
+        matches = 0
+        pos = 0
+        length = len(text)
+        prefix_len = len(prefix)
+        while pos < length:
+            nl = text.find("\n", pos)
+            end = nl if nl != -1 else length
+            if text.startswith(prefix, pos, end):
+                rest_start = pos + prefix_len
+                colon = text.find(":", rest_start, end)
+                if colon > rest_start and text[rest_start:colon].isdigit():
+                    matches += 1
+            pos = end + 1 if nl != -1 else length
+        return matches
+
+    @classmethod
+    def _iter_search_batches(cls, candidates: list[str]):
         idx = 0
         step = 0
         total = len(candidates)
         while idx < total:
-            try:
-                fsize = os.path.getsize(candidates[idx])
-            except OSError:
-                fsize = 0
-            if fsize > _SEARCH_LARGE_FILE_BYTES:
+            if cls._path_size_or_zero(candidates[idx]) > _SEARCH_LARGE_FILE_BYTES:
                 yield [candidates[idx]]
                 idx += 1
                 continue
@@ -1375,10 +1433,7 @@ class LocalFileSystemComponent(FileSystemComponent):
             batch: list[str] = []
             batch_bytes = 0
             while idx < total and len(batch) < cap:
-                try:
-                    sz = os.path.getsize(candidates[idx])
-                except OSError:
-                    sz = 0
+                sz = cls._path_size_or_zero(candidates[idx])
                 if sz > _SEARCH_LARGE_FILE_BYTES:
                     break
                 if batch and batch_bytes + sz > _SEARCH_LARGE_FILE_BYTES:
@@ -1441,9 +1496,8 @@ class LocalFileSystemComponent(FileSystemComponent):
                 max_count: int | None = (result_limit - len(acc.groups)) + 1
             else:
                 has_large = any(
-                    os.path.getsize(item) > _SEARCH_LARGE_FILE_BYTES * 2
+                    self._path_size_or_zero(item) > _SEARCH_LARGE_FILE_BYTES * 2
                     for item in batch
-                    if os.path.exists(item)
                 )
                 max_count = _SEARCH_CONTEXT_LARGE_FILE_MAX_COUNT if has_large else None
 
@@ -1462,6 +1516,10 @@ class LocalFileSystemComponent(FileSystemComponent):
 
             while results:
                 chunk = results.pop(0)
+                if has_context and max_count is not None and len(batch) == 1:
+                    prefix = f"{batch[0]}:" if dir_mode else ""
+                    if self._count_matches_in_chunk(chunk, prefix) >= max_count:
+                        acc.truncated = True
                 if not acc.add_text(chunk, end_file_group=has_context):
                     del chunk
                     break
@@ -1485,7 +1543,8 @@ class LocalFileSystemComponent(FileSystemComponent):
     ) -> None:
         line_buf = bytearray()
         skipping_long_line = False
-        while chunk := stream.read(65536):
+        read_chunk = getattr(stream, "read1", stream.read)
+        while chunk := read_chunk(65536):
             offset = 0
             chunk_len = len(chunk)
             while offset < chunk_len:
@@ -1658,9 +1717,10 @@ class LocalFileSystemComponent(FileSystemComponent):
         glob: str | None = None,
         after_context: int | None = None,
         before_context: int | None = None,
+        result_limit: int | None = None,
+        *,
         sandboxed: bool = False,
         sandbox_root: str | None = None,
-        result_limit: int | None = None,
     ) -> dict[str, Any]:
         if result_limit is not None and result_limit < 1:
             raise ValueError("`result_limit` must be greater than or equal to 1.")
@@ -1718,6 +1778,7 @@ class LocalFileSystemComponent(FileSystemComponent):
                             str(result_limit),
                             str(_MAX_SEARCH_LINE_COLUMNS),
                             str(_MAX_SEARCH_OUTPUT_BYTES),
+                            str(_SANDBOXED_SEARCH_OUTPUT_LIMIT - 4096),
                         ]
                     )
             else:
@@ -1771,7 +1832,11 @@ class LocalFileSystemComponent(FileSystemComponent):
                     assert sandbox_workspace is not None
                     run_kwargs: dict[str, Any] = {"timeout": 30}
                     if result_limit is not None:
-                        run_kwargs["output_limit"] = _MAX_SEARCH_OUTPUT_BYTES * 2
+                        run_kwargs["output_limit"] = (
+                            _SANDBOXED_SEARCH_OUTPUT_LIMIT
+                            if sys.version_info < (3, 14)
+                            else _MAX_SEARCH_OUTPUT_BYTES * 2
+                        )
                     result = create_process_sandbox().run(
                         command,
                         SandboxSpec(

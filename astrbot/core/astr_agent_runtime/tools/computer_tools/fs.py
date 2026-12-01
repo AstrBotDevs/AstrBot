@@ -44,17 +44,17 @@ from astrbot.api.event import MessageChain
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import ToolExecResult
-from astrbot.core.astr_agent_runtime.computer.booters.shipyard_search_file_util import (
-    _MAX_SEARCH_OUTPUT_BYTES,
-    SearchGroupAccumulator,
-    format_search_limit_notice,
-)
 from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
 from astrbot.core.astr_agent_runtime.computer.file_read_utils import (
     read_file_tool_result,
 )
 from astrbot.core.astr_agent_runtime.computer.local_file_security import (
     open_file_in_allowed_roots,
+)
+from astrbot.core.astr_agent_runtime.computer.search_limit_utils import (
+    _MAX_SEARCH_OUTPUT_BYTES,
+    SearchGroupAccumulator,
+    format_search_limit_notice,
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
