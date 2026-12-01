@@ -35,6 +35,10 @@ repo: https://github.com/your-name/repo      # Plugin repository URL
 #   funding:                                # (Optional) One funding URL per platform
 #     github: https://github.com/sponsors/your-name
 #     afdian: https://afdian.com/a/your-name
+#     open_collective: https://opencollective.com/your-project
+#     buy_me_a_coffee: https://buymeacoffee.com/your-name
+#     patreon: https://www.patreon.com/your-name
+#     ko_fi: https://ko-fi.com/your-name
 #     custom:                               # List of additional funding URLs
 #       - https://example.org/support
 # category: utility                          # (Optional) Marketplace category ID

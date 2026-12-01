@@ -35,6 +35,10 @@ repo: https://github.com/your-name/repo      # 插件仓库地址
 #   funding:                                # （可选）赞助链接，每个平台一个地址
 #     github: https://github.com/sponsors/your-name
 #     afdian: https://afdian.com/a/your-name
+#     open_collective: https://opencollective.com/your-project
+#     buy_me_a_coffee: https://buymeacoffee.com/your-name
+#     patreon: https://www.patreon.com/your-name
+#     ko_fi: https://ko-fi.com/your-name
 #     custom:                               # 其他赞助链接列表
 #       - https://example.org/support
 # category: utility                          # （可选）插件市场分类 ID
