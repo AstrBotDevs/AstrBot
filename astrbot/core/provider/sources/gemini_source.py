@@ -6,7 +6,7 @@ import random
 import re
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import httpx
 from google import genai
@@ -38,6 +38,7 @@ from .request_retry import retry_provider_request
 
 GEMINI_3_FALLBACK_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
 GEMINI_3_THINKING_LEVELS = {
+    "gemini-3-pro": ("LOW", "HIGH"),
     "gemini-3.1-pro-preview": ("LOW", "MEDIUM", "HIGH"),
     "gemini-3.5-flash-lite": ("MINIMAL", "LOW", "MEDIUM", "HIGH"),
     "gemini-3.8-flash": ("LOW", "MEDIUM", "HIGH"),
@@ -61,13 +62,116 @@ _SERVER_SIDE_PART_ATTRS = (
 
 _GEMINI_MODEL_ID_RE = re.compile(r"(?<![a-z0-9])gemini-\d.*")
 # Default-deny allow-list of thinking-capable Gemini 2.5 families (pro, flash,
-# flash-lite) with optional preview/exp and dated/revision suffixes. Non-thinking
-# 2.5 variants (image, tts, native-audio, computer-use) reject thinkingConfig
-# with 400 INVALID_ARGUMENT and must not match.
+# flash-lite) with optional preview/exp/latest, dated/revision, and relay
+# -thinking suffixes. Non-thinking 2.5 variants (image, tts, native-audio,
+# computer-use) reject thinkingConfig with 400 INVALID_ARGUMENT and must not
+# match.
 _GEMINI_25_THINKING_MODEL_RE = re.compile(
     r"gemini-2\.5-(?:flash-lite|flash|pro)"
-    r"(?:-preview|-exp)?(?:-\d{2,3}|-\d{2}-\d{2,4})?$"
+    r"(?:-(?:preview|exp|latest))?"
+    r"(?:(?:-thinking)?(?:-\d{2,3}|-\d{2}-\d{2,4})?"
+    r"|(?:-\d{2,3}|-\d{2}-\d{2,4})-thinking)$"
 )
+
+_THINKING_CONFIG_CAMEL_MAP: dict[str, str] = {
+    "thinking_level": "thinkingLevel",
+    "thinking_budget": "thinkingBudget",
+    "include_thoughts": "includeThoughts",
+}
+_THINKING_CONFIG_SNAKE_MARKERS: tuple[bytes, ...] = (
+    b"thinking_level",
+    b"thinking_budget",
+    b"include_thoughts",
+)
+_THINKING_EXTRA_BODY_KEYS: frozenset[str] = frozenset(
+    {
+        "thinking_config",
+        "thinkingConfig",
+        "thinking_level",
+        "thinkingLevel",
+        "thinking_budget",
+        "thinkingBudget",
+        "include_thoughts",
+        "includeThoughts",
+        "reasoning_effort",
+    }
+)
+_THINKING_CONFIG_SUBKEYS: frozenset[str] = frozenset(
+    {
+        "thinking_level",
+        "thinkingLevel",
+        "level",
+        "thinking_budget",
+        "thinkingBudget",
+        "budget",
+        "include_thoughts",
+        "includeThoughts",
+    }
+)
+_SAFETY_EXTRA_BODY_KEYS: frozenset[str] = frozenset(
+    {"safety_settings", "safetySettings"}
+)
+
+
+def _normalize_thinking_config_body(body: bytes) -> bytes:
+    """Convert snake_case keys inside ``generationConfig.thinkingConfig`` to camelCase.
+
+    ``google-genai`` omits ``_ThinkingConfig_to_mldev`` / ``_to_vertex``, causing
+    ``types.ThinkingConfig`` to be serialized with snake_case field names on the
+    wire. Google's gateway tolerates both casings via Proto3 JSON, whereas strict
+    camelCase relays (e.g., Go ``encoding/json`` proxies) silently drop
+    snake_case keys.
+    """
+    if b"thinkingConfig" not in body or not any(
+        marker in body for marker in _THINKING_CONFIG_SNAKE_MARKERS
+    ):
+        return body
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, ValueError, TypeError):
+        return body
+    if not isinstance(payload, dict):
+        return body
+    gen_cfg = payload.get("generationConfig")
+    if not isinstance(gen_cfg, dict):
+        return body
+    thinking_cfg = gen_cfg.get("thinkingConfig")
+    if not isinstance(thinking_cfg, dict):
+        return body
+    changed = False
+    for snake_key, camel_key in _THINKING_CONFIG_CAMEL_MAP.items():
+        if snake_key in thinking_cfg:
+            value = thinking_cfg.pop(snake_key)
+            thinking_cfg.setdefault(camel_key, value)
+            changed = True
+    if not changed:
+        return body
+    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+
+class _GeminiAsyncClient(httpx.AsyncClient):
+    """Async httpx client that normalizes Gemini ``thinkingConfig`` keys on the wire."""
+
+    def build_request(
+        self,
+        method: str,
+        url: httpx.URL | str,
+        **kwargs,
+    ) -> httpx.Request:
+        content = kwargs.get("content")
+        if isinstance(content, (bytes, bytearray)) and method.upper() == "POST":
+            path = httpx.URL(url).path
+            if ":generateContent" in path or ":streamGenerateContent" in path:
+                raw = bytes(content)
+                normalized = _normalize_thinking_config_body(raw)
+                if normalized is not raw:
+                    kwargs["content"] = normalized
+                    headers = kwargs.get("headers")
+                    if headers is not None:
+                        updated = httpx.Headers(headers)
+                        updated.pop("content-length", None)
+                        kwargs["headers"] = updated
+        return super().build_request(method, url, **kwargs)
 
 
 def _normalize_gemini_model_name(model: str) -> str:
@@ -106,9 +210,11 @@ class ProviderGoogleGenAI(Provider):
         "hate_speech": types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
         "sexually_explicit": types.HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
         "dangerous_content": types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+        "civic_integrity": types.HarmCategory.HARM_CATEGORY_CIVIC_INTEGRITY,
     }
 
     THRESHOLD_MAPPING = {
+        "OFF": types.HarmBlockThreshold.OFF,
         "BLOCK_NONE": types.HarmBlockThreshold.BLOCK_NONE,
         "BLOCK_ONLY_HIGH": types.HarmBlockThreshold.BLOCK_ONLY_HIGH,
         "BLOCK_MEDIUM_AND_ABOVE": types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
@@ -162,7 +268,7 @@ class ProviderGoogleGenAI(Provider):
         # API key rotation rebuilds the SDK client, but its transport settings
         # remain unchanged and the existing connection pool can be reused.
         if self._http_client is None:
-            self._http_client = httpx.AsyncClient(**async_client_kwargs)
+            self._http_client = _GeminiAsyncClient(**async_client_kwargs)
         http_options.httpx_async_client = self._http_client
 
         self.client = genai.Client(
@@ -190,6 +296,156 @@ class ProviderGoogleGenAI(Provider):
             if (threshold_str := user_safety_config.get(config_key))
             and threshold_str in self.THRESHOLD_MAPPING
         ]
+
+    @classmethod
+    def _resolve_harm_category(cls, raw_category: Any) -> types.HarmCategory:
+        if not isinstance(raw_category, str) or not raw_category.strip():
+            raise ValueError(f"Invalid Gemini safety category: {raw_category!r}.")
+        cleaned = raw_category.strip()
+        mapped = cls.CATEGORY_MAPPING.get(cleaned.lower())
+        if mapped is not None:
+            return mapped
+        upper = cleaned.upper()
+        for category in cls.CATEGORY_MAPPING.values():
+            if category.value == upper:
+                return category
+        raise ValueError(f"Unsupported Gemini safety category: {raw_category!r}.")
+
+    @classmethod
+    def _resolve_harm_threshold(cls, raw_threshold: Any) -> types.HarmBlockThreshold:
+        if not isinstance(raw_threshold, str) or not raw_threshold.strip():
+            raise ValueError(f"Invalid Gemini safety threshold: {raw_threshold!r}.")
+        mapped = cls.THRESHOLD_MAPPING.get(raw_threshold.strip().upper())
+        if mapped is None:
+            raise ValueError(f"Unsupported Gemini safety threshold: {raw_threshold!r}.")
+        return mapped
+
+    def _resolve_safety_settings(
+        self, extra_body: dict[str, Any]
+    ) -> list[types.SafetySetting] | None:
+        if "safety_settings" in extra_body:
+            override = extra_body["safety_settings"]
+        elif "safetySettings" in extra_body:
+            override = extra_body["safetySettings"]
+        else:
+            return self.safety_settings if self.safety_settings else None
+
+        if override is None:
+            return None
+        if isinstance(override, dict):
+            merged: dict[types.HarmCategory, types.SafetySetting] = {
+                setting.category: setting
+                for setting in self.safety_settings
+                if setting.category is not None
+            }
+            for raw_cat, raw_threshold in override.items():
+                category = self._resolve_harm_category(raw_cat)
+                threshold = self._resolve_harm_threshold(raw_threshold)
+                merged[category] = types.SafetySetting(
+                    category=category,
+                    threshold=threshold,
+                )
+            return list(merged.values()) or None
+        if isinstance(override, list):
+            resolved: list[types.SafetySetting] = []
+            for item in override:
+                if not isinstance(item, dict):
+                    raise ValueError(
+                        "Each Gemini custom_extra_body safety_settings item must be a JSON object."
+                    )
+                category = self._resolve_harm_category(item.get("category"))
+                threshold = self._resolve_harm_threshold(item.get("threshold"))
+                resolved.append(
+                    types.SafetySetting(category=category, threshold=threshold)
+                )
+            return resolved or None
+        raise ValueError(
+            "Gemini custom_extra_body safety_settings must be a JSON object or list."
+        )
+
+    @staticmethod
+    def _extract_extra_thinking_overrides(
+        extra_body: dict[str, Any],
+    ) -> tuple[bool, Any, bool, Any, bool, Any]:
+        """Extract optional per-model thinking overrides from ``custom_extra_body``."""
+        has_level = False
+        level: Any = None
+        has_budget = False
+        budget: Any = None
+        has_include_thoughts = False
+        include_thoughts: Any = None
+
+        for container_key in ("thinking_config", "thinkingConfig"):
+            if container_key not in extra_body:
+                continue
+            nested = extra_body[container_key]
+            if nested is None:
+                continue
+            if not isinstance(nested, dict):
+                raise ValueError(
+                    f"Gemini custom_extra_body {container_key} must be a JSON object."
+                )
+            unknown_subkeys = nested.keys() - _THINKING_CONFIG_SUBKEYS
+            if unknown_subkeys:
+                raise ValueError(
+                    "Unsupported Gemini thinking_config parameters: "
+                    + ", ".join(sorted(unknown_subkeys))
+                )
+            for key in ("thinking_level", "thinkingLevel", "level"):
+                if key in nested:
+                    has_level = True
+                    level = nested[key]
+                    break
+            for key in ("thinking_budget", "thinkingBudget", "budget"):
+                if key in nested:
+                    has_budget = True
+                    budget = nested[key]
+                    break
+            for key in ("include_thoughts", "includeThoughts"):
+                if key in nested:
+                    has_include_thoughts = True
+                    include_thoughts = nested[key]
+                    break
+
+        for key in ("thinking_level", "thinkingLevel", "reasoning_effort"):
+            if key in extra_body:
+                has_level = True
+                level = extra_body[key]
+                break
+        for key in ("thinking_budget", "thinkingBudget"):
+            if key in extra_body:
+                has_budget = True
+                budget = extra_body[key]
+                break
+        for key in ("include_thoughts", "includeThoughts"):
+            if key in extra_body:
+                has_include_thoughts = True
+                include_thoughts = extra_body[key]
+                break
+
+        if has_level and level is not None and not isinstance(level, str):
+            raise ValueError("Gemini thinking_level must be a string or null.")
+        if (
+            has_budget
+            and budget is not None
+            and (isinstance(budget, bool) or not isinstance(budget, int))
+        ):
+            raise ValueError("Gemini thinking_budget must be an integer or null.")
+        if (
+            has_include_thoughts
+            and include_thoughts is not None
+            and not isinstance(include_thoughts, bool)
+        ):
+            raise ValueError("Gemini include_thoughts must be a boolean or null.")
+
+        return (
+            has_level,
+            level,
+            has_budget,
+            budget,
+            has_include_thoughts,
+            include_thoughts,
+        )
 
     async def _handle_api_error(
         self, e: APIError, keys: list[str], failed_key: str
@@ -332,7 +588,23 @@ class ProviderGoogleGenAI(Provider):
         if not isinstance(extra_body, dict):
             raise ValueError("Gemini custom_extra_body must be a JSON object.")
 
+        (
+            has_extra_level,
+            extra_level,
+            has_extra_budget,
+            extra_budget,
+            has_extra_include_thoughts,
+            extra_include_thoughts,
+        ) = self._extract_extra_thinking_overrides(extra_body)
+        safety_settings = self._resolve_safety_settings(extra_body)
+
         thinking_config = None
+        thinking_settings = self.provider_config.get("gm_thinking_config") or {}
+        include_thoughts = (
+            extra_include_thoughts
+            if has_extra_include_thoughts
+            else thinking_settings.get("include_thoughts")
+        )
         if model_name in [
             "gemini-2.5-pro",
             "gemini-2.5-pro-preview",
@@ -344,14 +616,31 @@ class ProviderGoogleGenAI(Provider):
             "gemini-live-2.5-flash-preview-native-audio-09-2025",
         ] or bool(_GEMINI_25_THINKING_MODEL_RE.fullmatch(model_name)):
             # The thinkingBudget parameter, introduced with the Gemini 2.5 series
-            thinking_settings = self.provider_config.get("gm_thinking_config") or {}
-            thinking_budget = thinking_settings.get("budget")
-            if thinking_budget not in (None, ""):
-                thinking_config = types.ThinkingConfig(
-                    thinking_budget=thinking_budget,
+            thinking_budget = (
+                extra_budget if has_extra_budget else thinking_settings.get("budget")
+            )
+            if thinking_budget == 0 and model_name.startswith("gemini-2.5-pro"):
+                logger.warning(
+                    "Gemini 2.5 Pro does not support disabling thinking "
+                    "(thinking_budget=0); omitting thinking_budget to use the "
+                    "model default (use -1 for dynamic thinking or >=128)."
                 )
+                thinking_budget = None
+            thinking_kwargs: dict[str, Any] = {}
+            if thinking_budget not in (None, "") and not isinstance(
+                thinking_budget, bool
+            ):
+                thinking_kwargs["thinking_budget"] = thinking_budget
+            if isinstance(include_thoughts, bool):
+                thinking_kwargs["include_thoughts"] = include_thoughts
+            if thinking_kwargs:
+                thinking_config = types.ThinkingConfig(**thinking_kwargs)
         elif is_gemini_3 or is_gemini_4:
-            thinking_level = extra_body.get("reasoning_effort")
+            thinking_level = (
+                extra_level
+                if has_extra_level
+                else (None if is_gemini_4 else thinking_settings.get("level"))
+            )
             model_levels, fallback_levels = (
                 (GEMINI_4_THINKING_LEVELS, GEMINI_4_FALLBACK_THINKING_LEVELS)
                 if is_gemini_4
@@ -365,12 +654,13 @@ class ProviderGoogleGenAI(Provider):
                 ),
                 fallback_levels,
             )
+            thinking_kwargs = {}
             if isinstance(thinking_level, str) and (
                 thinking_level := thinking_level.strip().upper()
             ) not in {"", "AUTO"}:
                 if thinking_level in allowed_levels:
-                    thinking_config = types.ThinkingConfig(
-                        thinking_level=types.ThinkingLevel(thinking_level)
+                    thinking_kwargs["thinking_level"] = types.ThinkingLevel(
+                        thinking_level
                     )
                 else:
                     logger.warning(
@@ -378,11 +668,21 @@ class ProviderGoogleGenAI(Provider):
                         thinking_level,
                         model_name,
                     )
+            if isinstance(include_thoughts, bool):
+                thinking_kwargs["include_thoughts"] = include_thoughts
+            if thinking_kwargs:
+                thinking_config = types.ThinkingConfig(**thinking_kwargs)
 
         sdk_fields = types.GenerateContentConfig.model_fields
         legacy_aliases = {"max_output_tokens": "max_tokens", "stop_sequences": "stop"}
-        generation_config = extra_body.copy()
+        generation_config = {
+            k: v
+            for k, v in extra_body.items()
+            if k not in _THINKING_EXTRA_BODY_KEYS and k not in _SAFETY_EXTRA_BODY_KEYS
+        }
         for name, field in sdk_fields.items():
+            if name in {"thinking_config", "safety_settings"}:
+                continue
             aliases = (name, legacy_aliases.get(name), field.alias)
             for alias in aliases[1:]:
                 if alias is not None and alias != name:
@@ -413,7 +713,7 @@ class ProviderGoogleGenAI(Provider):
             response_modalities=modalities,
             tools=cast(types.ToolListUnion | None, tool_list),
             tool_config=tool_config,
-            safety_settings=self.safety_settings if self.safety_settings else None,
+            safety_settings=safety_settings,
             thinking_config=thinking_config,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(
                 disable=True,
