@@ -51,32 +51,6 @@ After starting AstrBot, you can access the admin panel by visiting `http://local
 
 For first-time login, AstrBot generates a random initial password and prints it in startup logs. Please read the startup log line containing the WebUI credential and use that password to log in (username is usually `astrbot`). Change the password immediately after logging in.
 
-## Getting Started
-
-On a new AstrBot installation, Getting Started opens directly inside **ChatUI** (`/chat/onboarding`) after account setup. The assistant emits inline configuration widgets in the native ChatUI conversation stream, then transitions into an explicit **Try your model** card for live streaming replies. It does not open automatically after an upgrade, a password reset, or a later login.
-
-### Set Up AstrBot
-
-1. **Confirm the usage notice**: review the inline **Before we begin** card and select **I understand, continue**.
-2. **Configure an AI model**: select **Add an AI provider**, pick a provider, and save its connection settings. AstrBot fetches the available models in the background. Open **Choose a model** and pick a model from the list, or use **Custom Model** to enter its ID. Saving your choice starts the connection test automatically. If it fails, select **Test the model** to retry. When the checkmark appears, select **Save & continue** in the same card.
-3. **Try your model**. Saving the model sets it as the ChatUI default and opens the **Try your model** card and the chat input. Click a starter prompt or send a message. When the reply finishes, the guide adds two action cards below it. Select **Previous step: Change model** to edit settings.
-4. **Connect a messaging platform**. Select **Next step: Connect a messaging app** or type `next` to open the adapter setup for QQ, Lark, Telegram, and more. Fill in and save the adapter settings, or select **Skip** if you only want Web ChatUI. The **Try your model** card also offers this action before you send a message.
-5. **Allow complex tasks**. After the messaging platform step, turn on **Use the local environment** to give the Agent local access. The switch is off on new installations. Select **Continue** to apply your choice to the default configuration profile.
-6. **DeepSeek tools**. When you enter an API key directly for the official DeepSeek chat provider, you can enable **Web search** and **Speech to text** independently. Select **Continue** to save your choices in the default configuration profile. AstrBot reuses the chat provider’s API key when a service has no key. Turning off a service keeps its saved credentials and speech provider available for future use. Turning on a service that already uses another provider switches it to DeepSeek.
-
-When finished, select **Get started** on the welcome card to open Overview.
-
-### Skip or Return Later
-
-Account setup is required, while every onboarding step is optional. **Skip setup** opens the overview page and keeps settings you already saved. Skipping model setup jumps directly to the messaging platform card. You can return to the model steps and enable chat input by saving a model.
-
-To return later, open `System Settings → Maintenance → Reopen setup`. AstrBot preselects an existing model and prefills messaging platform settings. Select **Edit AI provider** to edit its connection settings. To choose another provider, select **Switch AI provider** in that dialog and save the new settings.
-
-> [!TIP]
-> Reopening the guide does not clear your configuration. Saved settings are kept, and skipping a later card does not undo earlier saves. Adapter settings are available in the guide. To edit configuration profiles and message routing, open the adapter on the **Platforms** page.
-
-Install plugins from `Extensions → Plugins → AstrBot Plugin Market`. Configure detailed computer access permissions under `Config → AI → Capabilities → Agent Computer Use`.
-
 ## Two-Factor Authentication
 
 AstrBot WebUI supports TOTP (Time-based One-Time Password) based two-factor authentication.
