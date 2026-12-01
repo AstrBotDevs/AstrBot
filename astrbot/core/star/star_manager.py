@@ -1259,7 +1259,8 @@ class PluginManager:
                     metadata.root_dir_name = root_dir_name
                     metadata.reserved = reserved
                     metadata.isolated_command = runtime
-                    if path in inactivated_plugins:
+                    plugin_disabled = is_plugin_disabled(path, metadata.plugin_id)
+                    if plugin_disabled:
                         await runtime.close()
                     star_handlers_registry.append(handler)
                     star_map[path] = metadata
