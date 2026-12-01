@@ -5,12 +5,19 @@ from .network_strategy import NetworkRenderStrategy
 
 
 class HtmlRenderer:
-    def __init__(self, endpoint_url: str | None = None) -> None:
-        self.network_strategy = NetworkRenderStrategy(endpoint_url)
+    def __init__(
+        self,
+        endpoint_url: str | None = None,
+        t2i_strategy: str = "remote",
+    ) -> None:
+        self.network_strategy = NetworkRenderStrategy(
+            endpoint_url,
+            t2i_strategy=t2i_strategy,
+        )
         self.local_strategy = LocalRenderStrategy()
 
-    async def initialize(self) -> None:
-        await self.network_strategy.initialize()
+    async def initialize(self, t2i_strategy: str | None = None) -> None:
+        await self.network_strategy.initialize(t2i_strategy=t2i_strategy)
 
     async def close(self) -> None:
         """Close underlying network rendering resources."""
