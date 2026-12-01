@@ -7,7 +7,10 @@
 import hashlib
 import json
 import os
+import sqlite3
+import tempfile
 import zipfile
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -41,6 +44,10 @@ EXCLUDED_CACHE_DIR_NAMES = frozenset(
 )
 # Temporary/media cache directory names under plugins and plugin_data
 EXCLUDED_PLUGIN_CACHE_DIR_NAMES = frozenset({"cache", ".cache"})
+# SQLite 3 file header magic and transaction sidecar suffixes
+SQLITE_MAGIC_HEADER = b"SQLite format 3\x00"
+SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+SQLITE_BACKUP_TIMEOUT_SECONDS = 30.0
 # Maximum number of skipped-file samples included in the summary warning
 SKIPPED_FILE_SAMPLE_LIMIT = 5
 
@@ -72,6 +79,73 @@ def _should_skip_backup_dir(dir_name: str, parent_dir: Path, subdir_name: str) -
             return True
         return not (parent_dir / subdir_name / "__init__.py").exists()
     return False
+
+
+def _write_sqlite_snapshot(
+    zf: zipfile.ZipFile,
+    file_path: Path,
+    archive_path: str,
+) -> int | None:
+    """Snapshot a live SQLite database into the backup archive.
+
+    Detects SQLite databases via their 16-byte header regardless of file
+    extension, creates a consistent point-in-time snapshot via
+    ``sqlite3.Connection.backup()`` in an isolated temporary directory, and
+    writes that clean snapshot into ``zf``. If creating the snapshot fails (for
+    example on a corrupted, encrypted, or persistently locked file), logs a
+    warning and returns ``None`` so the caller can fall back to copying the raw
+    file and its sidecars.
+
+    Args:
+        zf: Open backup ZIP archive receiving the snapshot.
+        file_path: Source file path on disk.
+        archive_path: Destination member path inside ``zf``.
+
+    Returns:
+        Snapshot size in bytes if ``file_path`` is a SQLite database and was
+        snapshotted into ``zf``, or ``None`` if ``file_path`` is not a SQLite
+        database or snapshot creation failed.
+    """
+    with open(file_path, "rb") as f:
+        header = f.read(len(SQLITE_MAGIC_HEADER))
+    if header != SQLITE_MAGIC_HEADER:
+        return None
+
+    try:
+        tmp_ctx = tempfile.TemporaryDirectory(
+            prefix="astrbot_sqlite_snapshot_",
+            ignore_cleanup_errors=True,
+        )
+    except OSError as e:
+        logger.warning(
+            f"Failed to create temporary directory for SQLite snapshot of "
+            f"{file_path}, falling back to raw copy: {e}"
+        )
+        return None
+
+    with tmp_ctx as tmp_dir:
+        snapshot_path = Path(tmp_dir) / "snapshot.db"
+        try:
+            source_uri = f"{file_path.resolve().as_uri()}?mode=ro"
+            with (
+                closing(
+                    sqlite3.connect(
+                        source_uri, uri=True, timeout=SQLITE_BACKUP_TIMEOUT_SECONDS
+                    )
+                ) as src_conn,
+                closing(sqlite3.connect(str(snapshot_path))) as dst_conn,
+            ):
+                src_conn.backup(dst_conn)
+        except (sqlite3.Error, OSError) as e:
+            logger.warning(
+                f"Failed to create SQLite online snapshot for {file_path}, "
+                f"falling back to raw copy: {e}"
+            )
+            return None
+
+        snapshot_size = snapshot_path.stat().st_size
+        zf.write(str(snapshot_path), archive_path)
+        return snapshot_size
 
 
 class AstrBotExporter:
@@ -380,18 +454,52 @@ class AstrBotExporter:
                         if not _should_skip_backup_dir(dir_name, root_path, d)
                     ]
 
+                    # Process primary files before SQLite sidecars (-wal/-shm/-journal)
+                    # so sidecars are skipped only for databases snapshotted cleanly
+                    primary_files: list[tuple[str, str | None]] = []
+                    sidecar_files: list[tuple[str, str | None]] = []
                     for file in files:
                         # Skip .pyc / .pyo bytecode files
                         if file.endswith((".pyc", ".pyo")):
                             continue
+                        lowered_file = file.lower()
+                        matched_suffix = next(
+                            (
+                                suffix
+                                for suffix in SQLITE_SIDECAR_SUFFIXES
+                                if lowered_file.endswith(suffix)
+                            ),
+                            None,
+                        )
+                        if matched_suffix is not None:
+                            sidecar_files.append((file, file[: -len(matched_suffix)]))
+                        else:
+                            primary_files.append((file, None))
+
+                    snapshotted_dbs: set[str] = set()
+                    for file, base_name in (*primary_files, *sidecar_files):
+                        if (
+                            base_name is not None
+                            and os.path.normcase(base_name) in snapshotted_dbs
+                        ):
+                            continue
 
                         file_path = root_path / file
                         try:
-                            # Compute relative path and stat before writing so stats match archived files on error
+                            # Compute relative path and size before writing so stats match archived files on error
                             rel_path = file_path.relative_to(full_path)
                             archive_path = f"directories/{dir_name}/{rel_path}"
-                            file_size = file_path.stat().st_size
-                            zf.write(str(file_path), archive_path)
+                            snapshot_size = (
+                                None
+                                if base_name is not None
+                                else _write_sqlite_snapshot(zf, file_path, archive_path)
+                            )
+                            if snapshot_size is not None:
+                                file_size = snapshot_size
+                                snapshotted_dbs.add(os.path.normcase(file))
+                            else:
+                                file_size = file_path.stat().st_size
+                                zf.write(str(file_path), archive_path)
                         except Exception as e:
                             skipped_files += 1
                             if len(skipped_samples) < SKIPPED_FILE_SAMPLE_LIMIT:
