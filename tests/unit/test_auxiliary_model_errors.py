@@ -181,15 +181,16 @@ async def test_failed_text_to_speech_sends_text_and_one_card():
 async def test_retrieval_collects_skipped_embedding_and_rerank_failures():
     vec_db = SimpleNamespace(
         retrieve=AsyncMock(side_effect=RuntimeError("embedding 404")),
-        rerank_provider=SimpleNamespace(
-            rerank=AsyncMock(side_effect=RuntimeError("rerank 401"))
-        ),
+    )
+    rerank_provider = SimpleNamespace(
+        rerank=AsyncMock(side_effect=RuntimeError("rerank 401"))
     )
     helper = SimpleNamespace(
         kb=SimpleNamespace(
             top_k_dense=5, top_k_sparse=5, top_m_final=5, rerank_provider_id="r"
         ),
         vec_db=vec_db,
+        get_rp=AsyncMock(return_value=rerank_provider),
     )
     fused = FusedResult(
         chunk_id="c", chunk_index=0, doc_id="d", kb_id="kb", content="text", score=1
