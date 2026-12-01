@@ -22,7 +22,7 @@ from astrbot.core.agent.context.compressor import LLMSummaryCompressor
 from astrbot.core.agent.message import Message
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.db.po import ChatRequestStat
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 from astrbot.core.provider.sources import chat_request
 from astrbot.core.provider.sources.groq_source import ProviderGroq
@@ -1716,11 +1716,21 @@ async def test_query_stream_ends_with_final_response_when_output_is_cut_off(
         ]
 
     try:
-        # Length cut-off with null-delta terminal keeps text and drops truncated tool call.
+        # A length cut-off with a truncated tool call reports the truncation.
+        with pytest.raises(ToolCallArgumentError, match="output token limit"):
+            await run(
+                [
+                    ({"role": "assistant", "content": "partial answer"}, None),
+                    ({"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "fn", "arguments": '{"k":'}}]}, None),
+                    (None, "length"),
+                ],
+                tools=ToolSet(),
+            )
+
+        # A text-only length cut-off still ends with a final response.
         res = await run(
             [
                 ({"role": "assistant", "content": "partial answer"}, None),
-                ({"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "fn", "arguments": '{"k":'}}]}, None),
                 (None, "length"),
             ],
             tools=ToolSet(),
