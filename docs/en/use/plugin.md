@@ -52,6 +52,8 @@ Search by plugin name or a keyword describing the feature you want. The **Catego
 
 If the description is incomplete, open the repository and read its README and usage documentation. Stars, downloads, and update dates can help you browse, but they do not replace compatibility checks or usage instructions.
 
+In the detail page's **Info** section, **Contributors** shows the people credited on the plugin and any public email addresses or homepages they provide. If no contributors are listed, **Author** shows the publisher. The section also shows links to the plugin homepage, issue tracker, documentation, community, and funding pages when available.
+
 ### 3. Install and check that it loads
 
 Click **Install**, confirm the installation source, and wait for the operation to finish. Return to **Installed**, find the plugin, and check that it is open and has no loading errors.
@@ -131,11 +133,13 @@ On the **Installed** page, you can:
 
 | Action | When to use it |
 | --- | --- |
-| Update | Download the author's new code. Read the changes first and back up configuration and data for important plugins. |
+| Update | Click the update icon on the card, then click **Confirm Update**. The dialog shows the target version's changelog when the marketplace provides one. To update all eligible plugins together, choose **Update All Plugins**. The confirmation button shows progress while the update runs. Back up configuration and data for important plugins. |
 | Reload | Load the existing code again, for example after fixing dependencies or editing code. Reloading does not download a new version. |
-| Open / Close plugin | Activate or stop the plugin. Close it when you temporarily do not need it, keeping its files for later use. |
+| Open / Close plugin | Use the switch on the card to activate or stop the plugin. Close it when you temporarily do not need it, keeping its files for later use. |
 | Handlers | Inspect the commands, tools, and other handlers registered by the plugin. |
 | Delete | Uninstall a plugin. The dialog lets you separately choose whether to also delete its configuration and persistent data. |
+
+Plugins with an available update are listed first so you can handle them before anything else; they return to their original position once updated.
 
 Pay attention to the options for deleting plugin configuration files and persistent data. Leave the corresponding option unchecked if you want to retain settings or business data.
 

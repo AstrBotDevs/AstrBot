@@ -519,8 +519,8 @@ export type PersonaRequest = {
     system_prompt: string;
     begin_dialogs?: Array<(string)>;
     folder_id?: string;
-    tools?: Array<(string)>;
-    skills?: Array<(string)>;
+    tools?: Array<(string | SourceSelectionGroup)> | null;
+    skills?: Array<(string | SourceSelectionGroup)> | null;
     custom_error_message?: string;
     [key: string]: unknown | string;
 };
@@ -700,12 +700,24 @@ export type SkillPatchRequest = {
     enabled?: boolean;
     display_name?: string;
     description?: string;
+    resource_key?: string;
 };
 
 export type SkillUploadRequest = {
     file: (Blob | File);
     overwrite?: boolean;
 };
+
+export type SourceSelectionGroup = {
+    kind: 'tool' | 'skill';
+    source: 'plugin' | 'mcp' | 'local' | 'astrbot';
+    source_id?: (string) | null;
+    items: Array<(string)> | null;
+};
+
+export type kind = 'tool' | 'skill';
+
+export type source = 'plugin' | 'mcp' | 'local' | 'astrbot';
 
 export type StatsDailyUsage = {
     tokens: number;
@@ -760,6 +772,7 @@ export type T2iTemplateRequest = {
 
 export type ToolPermissionPatch = {
     permission: 'admin' | 'member';
+    resource_key?: string;
 };
 
 export type permission = 'admin' | 'member';
@@ -2590,6 +2603,10 @@ export type ListCommandConflictsError = unknown;
 export type ListToolsData = {
     query?: {
         enabled?: boolean;
+        /**
+         * Include saved permissions and disabled-tool entries for unregistered tool names.
+         */
+        include_saved?: boolean;
         origin?: 'plugin' | 'mcp';
     };
 };
@@ -2598,8 +2615,22 @@ export type ListToolsResponse = (SuccessEnvelope);
 
 export type ListToolsError = unknown;
 
+export type DeleteSavedToolSettingsData = {
+    query: {
+        resource_key?: string;
+        tool_name: string;
+    };
+};
+
+export type DeleteSavedToolSettingsResponse = (SuccessEnvelope);
+
+export type DeleteSavedToolSettingsError = unknown;
+
 export type SetToolEnabledData = {
-    body: EnabledPatch;
+    body: {
+        enabled: boolean;
+        resource_key?: string;
+    };
     path: {
         tool_id: string;
     };
@@ -2769,6 +2800,7 @@ export type UpdateSkillByNameData = {
         skill_name: string;
         enabled?: boolean;
         active?: boolean;
+        resource_key?: string;
         [key: string]: unknown | string | boolean;
     };
 };
@@ -2800,6 +2832,10 @@ export type DownloadSkillByNameError = unknown;
 export type ListSkillFilesByNameData = {
     query: {
         path?: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
         skill_name: string;
     };
 };
@@ -2811,6 +2847,10 @@ export type ListSkillFilesByNameError = unknown;
 export type GetSkillFileByNameData = {
     query: {
         path: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
         skill_name: string;
     };
 };
@@ -2824,6 +2864,10 @@ export type UpdateSkillFileByNameData = {
         skill_name: string;
         path: string;
         content: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
     };
 };
 

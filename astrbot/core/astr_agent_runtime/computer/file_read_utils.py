@@ -656,6 +656,8 @@ async def _read_local_supported_document_result(
         return "No content found at the requested line offset."
 
     if not _text_exceeds_read_thresholds(content):
+        if offset is None and limit is None:
+            return content
         selected_content = _slice_text_by_lines(content, offset=offset, limit=limit)
         if not selected_content:
             return "No content found at the requested line offset."

@@ -105,6 +105,8 @@ class EventBus:
                 )
                 conf_id = conf_info["id"]
                 scheduler = self.pipeline_scheduler_mapping.get(conf_id)
+        conf_name = conf_info.get("name") or conf_id
+        event.trace.record("config_routed", config_name=conf_name)
         if not scheduler:
             logger.error(
                 f"PipelineScheduler not found for id: {conf_id}, event ignored."

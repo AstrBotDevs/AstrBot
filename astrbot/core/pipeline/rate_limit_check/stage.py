@@ -1,6 +1,5 @@
 import asyncio
 from collections import defaultdict, deque
-from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta
 
 from astrbot.core import logger
@@ -42,7 +41,7 @@ class RateLimitStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> None:
         """Apply the profile's rate-limit policy to an incoming event.
 
         Args:
