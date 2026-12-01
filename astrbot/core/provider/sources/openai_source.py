@@ -32,7 +32,7 @@ from astrbot.core.agent.message import (
     TextPart,
 )
 from astrbot.core.agent.tool import ToolSet
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
 from astrbot.core.utils.media_utils import (
@@ -1092,11 +1092,21 @@ class ProviderOpenAIOfficial(Provider):
 
         try:
             final_completion = state.get_final_completion()
-        except (LengthFinishReasonError, ContentFilterFinishReasonError):
-            # SDK refuses parsed output for cut-off finish reasons, but the snapshot
-            # holds the accumulated reply; drop incomplete tool calls.
+        except LengthFinishReasonError as e:
+            # The SDK refuses parsed output for a cut-off finish reason; the
+            # snapshot still holds the accumulated reply.
+            final_completion = state.current_completion_snapshot
+            if any(choice.message.tool_calls for choice in final_completion.choices):
+                raise ToolCallArgumentError(
+                    "OpenAI response reached the output token limit; incomplete "
+                    "tool call arguments were not executed."
+                ) from e
+            tools = None
+        except ContentFilterFinishReasonError:
             final_completion = state.current_completion_snapshot
             tools = None
+        except ToolCallArgumentError:
+            raise
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
             return
@@ -1319,8 +1329,15 @@ class ProviderOpenAIOfficial(Provider):
                         try:
                             args = json.loads(tool_call.function.arguments)
                         except json.JSONDecodeError as e:
-                            logger.error(f"解析参数失败: {e}")
-                            args = {}
+                            if choice.finish_reason == "length":
+                                detail = "the response reached the output token limit"
+                            else:
+                                detail = f"finish_reason={choice.finish_reason}"
+                            raise ToolCallArgumentError(
+                                f"OpenAI tool call '{tool_call.function.name}' has "
+                                f"invalid JSON arguments ({detail}); tool execution "
+                                "was skipped."
+                            ) from e
                     else:
                         args = tool_call.function.arguments
                     # Some API may return None for tools with no parameters
