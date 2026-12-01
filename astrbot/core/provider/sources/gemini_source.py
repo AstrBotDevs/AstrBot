@@ -92,6 +92,8 @@ logging.getLogger("google_genai.types").addFilter(SuppressNonTextPartsWarning())
     "Google Gemini Chat Completion 提供商适配器",
 )
 class ProviderGoogleGenAI(Provider):
+    _THOUGHT_SIGNATURE_TYPE = "google_thought_signature"
+
     CATEGORY_MAPPING = {
         "harassment": types.HarmCategory.HARM_CATEGORY_HARASSMENT,
         "hate_speech": types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
@@ -610,13 +612,29 @@ class ProviderGoogleGenAI(Provider):
                     for part in content:
                         # for most cases, assistant content only contains two parts: think and text
                         if part.get("type") == "think":
-                            thinking_signature = part.get("encrypted") or None
+                            raw_encrypted = part.get("encrypted")
+                            thinking_signature = None
+                            if isinstance(raw_encrypted, str):
+                                try:
+                                    state = json.loads(raw_encrypted)
+                                except json.JSONDecodeError:
+                                    state = None
+                                if (
+                                    isinstance(state, dict)
+                                    and state.get("type")
+                                    == self._THOUGHT_SIGNATURE_TYPE
+                                    and isinstance(state.get("signature"), str)
+                                    and state["signature"]
+                                ):
+                                    thinking_signature = state["signature"]
                         else:
                             text += str(part.get("text"))
 
                     if thinking_signature and isinstance(thinking_signature, str):
                         try:
-                            thinking_signature = base64.b64decode(thinking_signature)
+                            thinking_signature = base64.b64decode(
+                                thinking_signature, validate=True
+                            )
                         except Exception as e:
                             logger.warning(
                                 f"Failed to decode google gemini thinking signature: {e}",
@@ -844,7 +862,13 @@ class ProviderGoogleGenAI(Provider):
                 )
             elif ts := part.thought_signature:
                 # Only keep the last thinking signature from non-server-side parts.
-                llm_response.reasoning_signature = base64.b64encode(ts).decode("utf-8")
+                llm_response.reasoning_signature = json.dumps(
+                    {
+                        "type": self._THOUGHT_SIGNATURE_TYPE,
+                        "signature": base64.b64encode(ts).decode("utf-8"),
+                    },
+                    ensure_ascii=False,
+                )
 
         # Store server-side parts on the first custom tool call for replay.
         if server_side_parts and llm_response.tools_call_ids:

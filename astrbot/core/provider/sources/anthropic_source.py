@@ -40,6 +40,7 @@ from .request_retry import retry_provider_request
 )
 class ProviderAnthropic(Provider):
     _PROMPT_CACHE_CONTROL = {"type": "ephemeral"}
+    _THINKING_SIGNATURE_TYPE = "anthropic_thinking_signature"
 
     @staticmethod
     def _ensure_usable_response(
@@ -205,7 +206,21 @@ class ProviderAnthropic(Provider):
                         if part.get("type") == "think":
                             # only pick the last think part for now
                             reasoning_content = part.get("think")
-                            thinking_signature = part.get("encrypted")
+                            raw_encrypted = part.get("encrypted")
+                            thinking_signature = ""
+                            if isinstance(raw_encrypted, str):
+                                try:
+                                    state = json.loads(raw_encrypted)
+                                except json.JSONDecodeError:
+                                    state = None
+                                if (
+                                    isinstance(state, dict)
+                                    and state.get("type")
+                                    == self._THINKING_SIGNATURE_TYPE
+                                    and isinstance(state.get("signature"), str)
+                                    and state["signature"]
+                                ):
+                                    thinking_signature = state["signature"]
                         else:
                             blocks.append(part)
 
@@ -606,7 +621,17 @@ class ProviderAnthropic(Provider):
             if content_block.type == "thinking":
                 reasoning_content = str(content_block.thinking).strip()
                 llm_response.reasoning_content = reasoning_content
-                llm_response.reasoning_signature = content_block.signature
+                llm_response.reasoning_signature = (
+                    json.dumps(
+                        {
+                            "type": self._THINKING_SIGNATURE_TYPE,
+                            "signature": content_block.signature,
+                        },
+                        ensure_ascii=False,
+                    )
+                    if content_block.signature
+                    else None
+                )
 
             if content_block.type == "tool_use":
                 llm_response.tools_call_args.append(content_block.input)
@@ -759,7 +784,17 @@ class ProviderAnthropic(Provider):
                             )
                             reasoning_content += reasoning
                     elif event.delta.type == "signature_delta":
-                        reasoning_signature = event.delta.signature
+                        reasoning_signature = (
+                            json.dumps(
+                                {
+                                    "type": self._THINKING_SIGNATURE_TYPE,
+                                    "signature": event.delta.signature,
+                                },
+                                ensure_ascii=False,
+                            )
+                            if event.delta.signature
+                            else ""
+                        )
                     elif event.delta.type == "input_json_delta":
                         # 工具调用参数增量
                         if event.index in tool_use_buffer:
