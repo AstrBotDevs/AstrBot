@@ -61,7 +61,7 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
-from .star import star_map, star_registry
+from .star import PluginContributor, PluginFunding, star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
@@ -541,12 +541,85 @@ class PluginManager:
             raw_views = metadata.get("views", metadata.get("pages", []))
             if not isinstance(raw_views, list):
                 raise ValueError("Plugin views must be a list of declarations.")
-            views = [ViewSpec.model_validate(view) for view in raw_views]
+            views = [
+                ViewSpec.model_validate(
+                    {"name": view} if isinstance(view, str) else view
+                )
+                for view in raw_views
+            ]
             if len({view.name for view in views}) != len(views):
                 raise ValueError("Plugin view names must be unique.")
+
+            contributors: list[PluginContributor] = []
+            raw_contributors = metadata.get("contributors")
+            if isinstance(raw_contributors, list):
+                for item in raw_contributors:
+                    if not isinstance(item, dict):
+                        continue
+                    name = item.get("name")
+                    if not isinstance(name, str) or not name.strip():
+                        continue
+                    contributor: PluginContributor = {"name": name.strip()}
+                    raw_contact = item.get("contact")
+                    if isinstance(raw_contact, dict):
+                        contact = {
+                            key: value.strip()
+                            for key, value in raw_contact.items()
+                            if key in ("email", "homepage")
+                            and isinstance(value, str)
+                            and value.strip()
+                        }
+                        if contact:
+                            contributor["contact"] = contact
+                    contributors.append(contributor)
+
+            raw_links = metadata.get("links")
+            links: dict[str, str | PluginFunding] = (
+                {
+                    key: url.strip()
+                    for key, url in raw_links.items()
+                    if isinstance(key, str)
+                    and key != "funding"
+                    and isinstance(url, str)
+                    and url.strip()
+                }
+                if isinstance(raw_links, dict)
+                else {}
+            )
+            raw_funding = (
+                raw_links.get("funding") if isinstance(raw_links, dict) else None
+            )
+            if isinstance(raw_funding, dict):
+                platforms = (
+                    "github",
+                    "afdian",
+                    "open_collective",
+                    "buy_me_a_coffee",
+                    "patreon",
+                    "ko_fi",
+                )
+                funding: PluginFunding = {
+                    key: url.strip()
+                    for key, url in raw_funding.items()
+                    if key in platforms and isinstance(url, str) and url.strip()
+                }
+                raw_custom = raw_funding.get("custom")
+                if isinstance(raw_custom, list):
+                    custom = [
+                        url.strip()
+                        for url in raw_custom
+                        if isinstance(url, str) and url.strip()
+                    ]
+                    if custom:
+                        funding["custom"] = custom
+                if funding:
+                    links["funding"] = funding
+
             metadata = StarMetadata(
                 name=metadata["name"],
                 author=metadata["author"],
+                contributors=contributors,
+                links=links,
                 desc=metadata["desc"],
                 short_desc=(
                     metadata["short_desc"]
@@ -1239,6 +1312,8 @@ class PluginManager:
                         if metadata_yaml:
                             metadata.name = metadata_yaml.name
                             metadata.author = metadata_yaml.author
+                            metadata.contributors = metadata_yaml.contributors
+                            metadata.links = metadata_yaml.links
                             metadata.desc = metadata_yaml.desc
                             metadata.short_desc = metadata_yaml.short_desc
                             metadata.version = metadata_yaml.version
@@ -1756,8 +1831,12 @@ class PluginManager:
         async with self._pm_lock:
             temp_root = Path(get_astrbot_system_tmp_path())
             temp_root.mkdir(parents=True, exist_ok=True)
+            # A killed clone can still have files held by a surviving helper, and a
+            # staging teardown error here would replace the reason the install failed.
             with tempfile.TemporaryDirectory(
-                dir=temp_root, prefix=".plugin-install-"
+                dir=temp_root,
+                prefix=".plugin-install-",
+                ignore_cleanup_errors=True,
             ) as staging_dir:
                 plugin_path = await self._updater.install(
                     repo_url,

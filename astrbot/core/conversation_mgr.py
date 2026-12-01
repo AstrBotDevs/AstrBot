@@ -9,6 +9,8 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
+from deprecated import deprecated
+
 if TYPE_CHECKING:
     from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 
@@ -588,6 +590,48 @@ class ConversationManager:
                 content=history,
                 token_usage=token_usage,
             )
+
+    @deprecated(reason="Use update_conversation() with the title parameter instead.")
+    async def update_conversation_title(
+        self,
+        unified_msg_origin: str,
+        title: str,
+        conversation_id: str | None = None,
+    ) -> None:
+        """Update the title of a conversation.
+
+        Args:
+            unified_msg_origin: Message origin that identifies the session.
+            title: New conversation title.
+            conversation_id: Target conversation ID or None for the current one.
+        """
+        await self.update_conversation(
+            unified_msg_origin=unified_msg_origin,
+            conversation_id=conversation_id,
+            title=title,
+        )
+
+    @deprecated(
+        reason="Use update_conversation() with the persona_id parameter instead."
+    )
+    async def update_conversation_persona_id(
+        self,
+        unified_msg_origin: str,
+        persona_id: str,
+        conversation_id: str | None = None,
+    ) -> None:
+        """Update the persona through the current session override API.
+
+        Args:
+            unified_msg_origin: Message origin that identifies the session.
+            persona_id: Persona to use for the session.
+            conversation_id: Target conversation ID or None for the current one.
+        """
+        await self.update_conversation(
+            unified_msg_origin=unified_msg_origin,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+        )
 
     async def add_message_pair(
         self,

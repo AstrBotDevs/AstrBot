@@ -135,7 +135,14 @@
       "astrbotVersion": "AstrBot Version Requirement",
       "supportPlatforms": "Supported Platforms",
       "authorWebsite": "Author Website",
-      "repository": "Repository"
+      "pluginHomepage": "Plugin Homepage",
+      "funding": "Funding",
+      "fundingAfdian": "Afdian",
+      "repository": "Repository",
+      "contributors": "Contributors",
+      "issues": "Report issues",
+      "documentation": "Documentation",
+      "community": "Community"
     }
   },
   "market": {

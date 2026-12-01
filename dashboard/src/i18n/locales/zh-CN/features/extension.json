@@ -135,7 +135,14 @@
       "astrbotVersion": "AstrBot 版本要求",
       "supportPlatforms": "支持平台",
       "authorWebsite": "作者网站",
-      "repository": "仓库"
+      "pluginHomepage": "插件主页",
+      "funding": "赞助",
+      "fundingAfdian": "爱发电",
+      "repository": "仓库",
+      "contributors": "贡献者",
+      "issues": "问题反馈",
+      "documentation": "使用文档",
+      "community": "社区"
     }
   },
   "market": {

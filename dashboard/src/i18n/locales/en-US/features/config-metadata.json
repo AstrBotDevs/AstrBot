@@ -1234,7 +1234,6 @@
           },
           "split_mode": {
             "description": "Split Mode",
-            "hint": "Used to segment a message. By default, it will be separated by punctuation marks like period, question mark, etc. For example, filling `[。？！]` will remove all periods, question marks, and exclamation marks. re.findall(r'<regex>', text)",
             "labels": [
               "Regex",
               "Words List"
@@ -1242,7 +1241,7 @@
           },
           "regex": {
             "description": "Segmentation Regular Expression",
-            "hint": "Used to identify split points with a regular expression. Prefer patterns that match separators."
+            "hint": "Matches the segments of a message. For example, `[^。]+。?` splits at Chinese full stops."
           },
           "split_words": {
             "description": "Split Word List",
@@ -1250,7 +1249,7 @@
           },
           "content_cleanup_rule": {
             "description": "Content Filtering Regular Expression",
-            "hint": "Remove specified content from segmented content. For example, `[。?!]` will remove all periods, question marks, and exclamation marks."
+            "hint": "Removes matching text from each segment. For example, `。$` removes a trailing Chinese full stop."
           }
         }
       }
