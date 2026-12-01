@@ -43,6 +43,8 @@ views:
     title: Bridge Demo
 ```
 
+独立页面也可直接写成 `- bridge-demo`。`pages` 作为兼容别名，同样支持这两种写法。
+
 `main.py`：
 
 ```python

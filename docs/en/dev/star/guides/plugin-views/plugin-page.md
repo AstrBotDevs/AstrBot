@@ -43,6 +43,8 @@ views:
     title: Bridge Demo
 ```
 
+A plain name such as `- bridge-demo` also declares a standalone page. The `pages` alias supports both forms.
+
 `main.py`:
 
 ```python

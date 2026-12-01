@@ -187,6 +187,31 @@ def test_load_plugin_metadata_pages_alias_maps_to_views(tmp_path: Path):
     assert loaded_metadata.views[0].target == "plugin_page"
 
 
+@pytest.mark.parametrize("metadata_key", ["views", "pages"])
+def test_load_plugin_metadata_accepts_view_names_and_objects(
+    tmp_path: Path, metadata_key: str
+):
+    _write_local_test_plugin(tmp_path, TEST_PLUGIN_REPO)
+    metadata_path = tmp_path / "metadata.yaml"
+    metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
+    metadata[metadata_key] = [
+        "embedding-console",
+        {"name": "counter", "target": "chat_message", "actions": ["increment"]},
+    ]
+    metadata_path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
+
+    loaded_metadata = PluginManager._load_plugin_metadata(str(tmp_path))
+
+    assert loaded_metadata is not None
+    page, card = loaded_metadata.views
+    assert page.name == "embedding-console"
+    assert page.target == "plugin_page"
+    assert page.entry == Path("views/embedding-console/index.html")
+    assert card.name == "counter"
+    assert card.target == "chat_message"
+    assert card.actions == ["increment"]
+
+
 def test_load_plugin_metadata_accepts_yml_suffix(tmp_path: Path):
     plugin_path = tmp_path / "helloworld"
     _write_local_test_plugin(plugin_path, TEST_PLUGIN_REPO)
@@ -2951,7 +2976,19 @@ def test_metadata_registers_chat_views(tmp_path, target):
     assert spec.actions == ["demo:increment"]
 
 
-@pytest.mark.parametrize("views", [None, {}, [{"name": "../escape"}], [{"name": "a", "target": "invalid"}], [{"name": "a"}, {"name": "a"}], [{"name": "a", "target": "plugin_page", "actions": ["run"]}]])
+@pytest.mark.parametrize(
+    "views",
+    [
+        None,
+        {},
+        ["../escape"],
+        [{"name": "../escape"}],
+        [{"name": "a", "target": "invalid"}],
+        [{"name": "a"}, {"name": "a"}],
+        ["a", {"name": "a"}],
+        [{"name": "a", "target": "plugin_page", "actions": ["run"]}],
+    ],
+)
 def test_metadata_rejects_invalid_views(tmp_path, views):
     _write_local_test_plugin(tmp_path, TEST_PLUGIN_REPO)
     path = tmp_path / "metadata.yaml"
