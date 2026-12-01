@@ -21,7 +21,7 @@ version: 1.0.0                               # Plugin version (follow semantic v
 author: your-name                           # Required, non-empty string. Keep it stable because author and name form the plugin ID.
 repo: https://github.com/your-name/repo      # Plugin repository URL
 # The detail page shows contributors in order and falls back to author if there are no valid entries.
-# contributors:                             # (Optional) Contributor list
+# contributors:                             # (Optional) May include the plugin author and other contributors
 #   - name: Alice                            # Required for each entry
 #     contact:                               # Public email and HTTPS homepage are both optional
 #       email: plugins@example.org

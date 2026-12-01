@@ -21,7 +21,7 @@ version: 1.0.0                               # 插件版本号（遵循语义化
 author: your-name                           # 必填，非空字符串。与 name 共同组成插件 ID，请保持稳定。
 repo: https://github.com/your-name/repo      # 插件仓库地址
 # 详情页优先按顺序显示 contributors。省略 contributors 或没有有效条目时，显示 author。
-# contributors:                             # （可选）贡献者列表
+# contributors:                             # （可选）可列出插件作者和其他贡献者
 #   - name: Alice                            # 每项必填
 #     contact:                               # （可选）公开邮箱和 HTTPS 主页均可省略
 #       email: plugins@example.org
