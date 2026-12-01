@@ -6,14 +6,12 @@ import random
 import re
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
-from pathlib import Path
 from typing import Literal, cast
 
 import httpx
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
-from google.oauth2 import service_account
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
@@ -161,37 +159,20 @@ class ProviderGoogleGenAI(Provider):
             self._http_client = httpx.AsyncClient(**async_client_kwargs)
         http_options.httpx_async_client = self._http_client
 
-        client_kwargs: dict = {}
-        if self.chosen_api_key or not self.vertexai:
-            client_kwargs["api_key"] = self.chosen_api_key
+        options = {}
         if self.vertexai:
-            # Vertex AI: authenticate with an API key, a service account file or
-            # Application Default Credentials. The SDK resolves the regional
-            # endpoint from the location.
-            client_kwargs["vertexai"] = True
-            project = self.provider_config.get("gm_vertex_project", "") or None
-            location = self.provider_config.get("gm_vertex_location", "") or "global"
-            if self.chosen_api_key:
-                # Without a project, the key runs in express mode, which routes
-                # to a default region. With a project (e.g. a key bound to a
-                # service account), requests target the configured location.
-                if project:
-                    client_kwargs["project"] = project
-                    client_kwargs["location"] = location
-            else:
-                credentials_file = self.provider_config.get(
-                    "gm_vertex_credentials_file", ""
+            project = self.provider_config.get("gm_vertex_project")
+            if project or not self.chosen_api_key:
+                options["project"] = project or None
+                options["location"] = (
+                    self.provider_config.get("gm_vertex_location") or "global"
                 )
-                if credentials_file:
-                    credentials = service_account.Credentials.from_service_account_file(
-                        str(Path(credentials_file).expanduser()),
-                        scopes=["https://www.googleapis.com/auth/cloud-platform"],
-                    )
-                    client_kwargs["credentials"] = credentials
-                    project = project or credentials.project_id
-                client_kwargs["project"] = project
-                client_kwargs["location"] = location
-        self.client = genai.Client(**client_kwargs, http_options=http_options).aio
+        self.client = genai.Client(
+            vertexai=True if self.vertexai else None,
+            api_key=self.chosen_api_key or None,
+            http_options=http_options,
+            **options,
+        ).aio
         # Keep only AstrBot's UA across SDK versions that merge header case variants.
         headers = self.client._api_client._http_options.headers
         headers["user-agent"] = self.request_headers["User-Agent"]
@@ -1366,48 +1347,16 @@ class ProviderGoogleGenAI(Provider):
                 break
 
     async def get_models(self):
-        if self.vertexai and self.chosen_api_key:
-            # Publisher model discovery requires OAuth. Offer documented IDs for the key mode.
-            if not self.provider_config.get("gm_vertex_project"):
-                # https://cloud.google.com/vertex-ai/generative-ai/docs/start/express-mode/overview
-                return [
-                    "gemini-3-pro-image",
-                    "gemini-3.1-flash-image",
-                    "gemini-3.1-pro-preview",
-                    "gemini-3-flash-preview",
-                    "gemini-2.5-pro",
-                    "gemini-2.5-flash-image",
-                    "gemini-2.5-flash",
-                    "gemini-2.5-flash-lite",
-                ]
-            # https://cloud.google.com/vertex-ai/generative-ai/docs/learn/locations
-            return [
-                "gemini-4-neon",
-                "gemini-4-hydrogen",
-                "gemini-4-carbon",
-                "gemini-4-argon",
-                "gemini-3.8-flash",
-                "gemini-3.7-flash",
-                "gemini-3.6-flash",
-                "gemini-3.5-flash-lite",
-                "gemini-3.5-flash",
-                "gemini-3.1-flash-lite",
-                "gemini-nano-banana-2.1",
-                "gemini-3.1-flash-lite-image",
-                "gemini-3-pro-image",
-                "gemini-3.1-flash-image",
-                "gemini-3.1-pro-preview",
-                "gemini-3-flash-preview",
-            ]
+        if self.vertexai:
+            raise ValueError(
+                "Vertex AI does not list model access for this credential. "
+                "Use Custom Model to enter a model ID enabled for your project."
+            )
         try:
             models = await retry_provider_request(
                 "Gemini",
                 lambda: self.client.models.list(),
             )
-            if self.vertexai:
-                # Vertex AI returns publisher models ("publishers/google/models/x")
-                # without supported_actions, so keep them all and strip the prefix.
-                return [m.name.rsplit("/", 1)[-1] for m in models if m.name]
             return [
                 m.name.replace("models/", "")
                 for m in models

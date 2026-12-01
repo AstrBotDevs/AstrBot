@@ -12,11 +12,4 @@
 
 ## Google Vertex AI
 
-选择 `Google Vertex AI` 可通过 Google Cloud Vertex AI 调用 Gemini 模型，支持与 `Gemini Compatible` 相同的功能，如思考、原生搜索和安全过滤器。`API Base URL` 保持为空，接口地址会根据区域自动选择。可任选以下一种认证方式：
-
-- **绑定服务账号的 API Key（推荐）**：无需保存密钥文件。创建仅限 Vertex AI 使用的 Key，例如 `gcloud services api-keys create --service-account=SA_EMAIL --api-target=service=aiplatform.googleapis.com`，填入 `API Key`，并填写「Vertex AI 项目 ID」和「Vertex AI 区域」。区域需支持所用模型，部分模型仅在 `global` 提供。
-- **API Key（Vertex AI express 模式）**：在 `API Key` 中填写 express 模式 Key，「Vertex AI 项目 ID」留空。请求将发送到 Google 默认区域。
-- **服务账号**：`API Key` 留空，在「服务账号密钥文件」中填写具有 `Vertex AI User` 角色的服务账号 JSON 密钥路径，并设置「Vertex AI 区域」（默认 `global`）。「Vertex AI 项目 ID」留空时从密钥文件读取。使用 Docker 部署时，请将密钥文件挂载到容器内并填写容器内路径。
-- **应用默认凭据 (ADC)**：`API Key` 和密钥文件均留空，AstrBot 将使用 `GOOGLE_APPLICATION_CREDENTIALS` 或所在 Google Cloud 环境的凭据。
-
-使用 API Key 时，模型列表来自 Google 的 [express 模式模型表](https://cloud.google.com/vertex-ai/generative-ai/docs/start/express-mode/overview)；填写项目 ID 后则显示 [Vertex AI 区域表](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/locations)中的 Gemini 模型。实际可用性取决于项目和区域。其他支持的模型 ID 可通过「自定义模型」添加。
+选择 **Google Vertex AI**。使用 express 模式密钥时，项目 ID 留空；使用绑定项目的密钥时，填写项目和区域。使用应用默认凭据（包括 `GOOGLE_APPLICATION_CREDENTIALS`）时，API Key 留空。点击「保存配置 → 自定义模型」，输入此凭据可调用的模型 ID，再点击「测试模型」验证权限。
