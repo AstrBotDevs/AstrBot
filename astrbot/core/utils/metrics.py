@@ -214,12 +214,14 @@ class Metric:
 
     @staticmethod
     async def upload(**kwargs) -> None:
-        """上传相关非敏感的指标以更好地了解 AstrBot 的使用情况。上传的指标不会包含任何有关消息文本、用户信息等敏感信息。
+        """Record local platform counts and queue usage metrics when uploads are enabled.
 
-        Powered by TickStats.
+        Args:
+            **kwargs: Metric fields. The adapter name, if present, identifies the
+                platform for the local message count.
         """
+        await Metric._save_platform_stats(kwargs)
         if Metric._is_disabled():
             return
 
-        await Metric._save_platform_stats(kwargs)
         await Metric._add_pending_metrics(dict(kwargs))

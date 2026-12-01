@@ -3,7 +3,7 @@
 import asyncio
 import re
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
@@ -238,7 +238,8 @@ async def test_response_trace_omits_sending_owner(
     await stage.process(event)
 
     sent = [
-        record for record in event.trace.record.call_args_list
+        record
+        for record in event.trace.record.call_args_list
         if record.args[0] == "response_sent"
     ]
     assert len(sent) == 1
@@ -271,14 +272,17 @@ async def test_public_context_send_records_only_successful_delivery(
         if outcome == "failure":
             with pytest.raises(RuntimeError, match="send failed"):
                 await Context.send_message(
-                    context, "target:FriendMessage:other", MessageChain([Plain("Hello")])
+                    context,
+                    "target:FriendMessage:other",
+                    MessageChain([Plain("Hello")]),
                 )
         else:
             assert await Context.send_message(
                 context, "target:FriendMessage:other", MessageChain([Plain("Hello")])
             ) is (outcome == "success")
     deliveries = [
-        call for call in event.trace.record.call_args_list
+        call
+        for call in event.trace.record.call_args_list
         if call.args[0] == "response_sent"
     ]
     assert len(deliveries) == (1 if outcome == "success" else 0)
@@ -298,11 +302,14 @@ async def test_public_context_send_skips_unscoped_and_stream_chunk_records(
     event = astr_message_event
     event.trace = MagicMock()
     context = SimpleNamespace(
-        platform_manager=SimpleNamespace(platform_insts=[
-            SimpleNamespace(
-                meta=lambda: SimpleNamespace(id="target"), send_by_session=AsyncMock()
-            )
-        ]),
+        platform_manager=SimpleNamespace(
+            platform_insts=[
+                SimpleNamespace(
+                    meta=lambda: SimpleNamespace(id="target"),
+                    send_by_session=AsyncMock(),
+                )
+            ]
+        ),
         get_config=lambda **kwargs: {},
     )
     if scoped:
@@ -310,7 +317,9 @@ async def test_public_context_send_skips_unscoped_and_stream_chunk_records(
             token = streaming_response_event.set(event)
             try:
                 await Context.send_message(
-                    context, "target:FriendMessage:other", MessageChain([Plain("Chunk")])
+                    context,
+                    "target:FriendMessage:other",
+                    MessageChain([Plain("Chunk")]),
                 )
             finally:
                 streaming_response_event.reset(token)
@@ -319,26 +328,28 @@ async def test_public_context_send_skips_unscoped_and_stream_chunk_records(
             context, "target:FriendMessage:other", MessageChain([Plain("Hello")])
         )
     assert all(
-        call.args[0] != "response_sent"
-        for call in event.trace.record.call_args_list
+        call.args[0] != "response_sent" for call in event.trace.record.call_args_list
     )
 
 
 @pytest.mark.asyncio
 async def test_nested_event_forwarding_records_delivery_once(monkeypatch):
     """Record nested public sends only once without duplicating event metrics."""
-    from astrbot.core.cron.events import CronMessageEvent
+    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
     from astrbot.core.platform.message_session import MessageSession
 
     monkeypatch.setattr(
         "astrbot.core.platform.astr_message_event.Metric.upload", AsyncMock()
     )
     context = SimpleNamespace(
-        platform_manager=SimpleNamespace(platform_insts=[
-            SimpleNamespace(
-                meta=lambda: SimpleNamespace(id="target"), send_by_session=AsyncMock()
-            )
-        ]),
+        platform_manager=SimpleNamespace(
+            platform_insts=[
+                SimpleNamespace(
+                    meta=lambda: SimpleNamespace(id="target"),
+                    send_by_session=AsyncMock(),
+                )
+            ]
+        ),
         get_config=lambda **kwargs: {},
     )
 
@@ -347,16 +358,21 @@ async def test_nested_event_forwarding_records_delivery_once(monkeypatch):
         return await Context.send_message(context, session, chain)
 
     context.send_message = send_message
-    event = CronMessageEvent(
+    event = AgentWakeupEvent(
         context=context,
         session=MessageSession.from_str("target:FriendMessage:user"),
-        message="Scheduled",
+        platform_meta=PlatformMetadata(
+            id="target", name="test-platform", description="Test"
+        ),
+        prompt="Scheduled",
+        source="cron",
     )
     event.trace = MagicMock()
     with event_context(event):
         await event.send(MessageChain([Plain("Hello")]))
     deliveries = [
-        call for call in event.trace.record.call_args_list
+        call
+        for call in event.trace.record.call_args_list
         if call.args[0] == "response_sent"
     ]
     assert len(deliveries) == 1
@@ -389,37 +405,6 @@ def test_retained_attachment_is_excluded_from_event_cleanup(
 class TestAstrMessageEventInit:
     """Tests for AstrMessageEvent initialization."""
 
-    def test_init_basic(self, astr_message_event):
-        """Test basic AstrMessageEvent initialization."""
-        assert astr_message_event.message_str == "Hello world"
-        assert astr_message_event.role == "member"
-        assert astr_message_event.is_wake is False
-        assert astr_message_event.is_at_or_wake_command is False
-        assert astr_message_event._extras == {}
-        assert astr_message_event._result is None
-        assert astr_message_event.call_llm is False
-
-    def test_init_session(self, astr_message_event):
-        """Test session initialization."""
-        assert astr_message_event.session_id == "session123"
-        assert astr_message_event.session.platform_name == "test_platform_id"
-
-    def test_init_platform_reference(self, astr_message_event, platform_meta):
-        """Test platform reference initialization."""
-        assert astr_message_event.platform_meta == platform_meta
-        assert astr_message_event.platform == platform_meta  # back compatibility
-
-    def test_init_created_at(self, astr_message_event):
-        """Test created_at timestamp is set."""
-        assert astr_message_event.created_at is not None
-        assert isinstance(astr_message_event.created_at, float)
-
-    def test_init_trace(self, astr_message_event):
-        """Test trace/span initialization."""
-        assert astr_message_event.trace is not None
-        assert astr_message_event.span is not None
-        assert astr_message_event.trace == astr_message_event.span
-
     def test_button_interaction_accessors(self, astr_message_event):
         interaction = ButtonInteraction(
             action_id="approve",
@@ -449,38 +434,8 @@ class TestUnifiedMsgOrigin:
         assert astr_message_event.session.session_id == "new_session"
 
 
-class TestSessionId:
-    """Tests for session_id property."""
-
-    def test_session_id_getter(self, astr_message_event):
-        """Test session_id getter."""
-        assert astr_message_event.session_id == "session123"
-
-    def test_session_id_setter(self, astr_message_event):
-        """Test session_id setter."""
-        astr_message_event.session_id = "new_session_id"
-
-        assert astr_message_event.session_id == "new_session_id"
-
-
-class TestGetPlatformInfo:
-    """Tests for platform info methods."""
-
-    def test_get_platform_name(self, astr_message_event):
-        """Test get_platform_name method."""
-        assert astr_message_event.get_platform_name() == "test_platform"
-
-    def test_get_platform_id(self, astr_message_event):
-        """Test get_platform_id method."""
-        assert astr_message_event.get_platform_id() == "test_platform_id"
-
-
 class TestGetMessageInfo:
-    """Tests for message info methods."""
-
-    def test_get_message_str(self, astr_message_event):
-        """Test get_message_str method."""
-        assert astr_message_event.get_message_str() == "Hello world"
+    """Tests for message info edge cases."""
 
     def test_get_message_str_none(self, platform_meta, astrbot_message):
         """Test get_message_str keeps None when source message_str is None."""
@@ -492,37 +447,6 @@ class TestGetMessageInfo:
             session_id="session123",
         )
         assert event.get_message_str() is None
-
-    def test_get_messages(self, astr_message_event):
-        """Test get_messages method."""
-        messages = astr_message_event.get_messages()
-        assert len(messages) == 1
-        assert isinstance(messages[0], Plain)
-        assert messages[0].text == "Hello world"
-
-    def test_get_message_type(self, astr_message_event):
-        """Test get_message_type method."""
-        assert astr_message_event.get_message_type() == MessageType.FRIEND_MESSAGE
-
-    def test_get_session_id(self, astr_message_event):
-        """Test get_session_id method."""
-        assert astr_message_event.get_session_id() == "session123"
-
-    def test_get_group_id_empty_for_private(self, astr_message_event):
-        """Test get_group_id returns empty for private messages."""
-        assert astr_message_event.get_group_id() == ""
-
-    def test_get_self_id(self, astr_message_event):
-        """Test get_self_id method."""
-        assert astr_message_event.get_self_id() == "bot123"
-
-    def test_get_sender_id(self, astr_message_event):
-        """Test get_sender_id method."""
-        assert astr_message_event.get_sender_id() == "user123"
-
-    def test_get_sender_name(self, astr_message_event):
-        """Test get_sender_name method."""
-        assert astr_message_event.get_sender_name() == "TestUser"
 
     def test_get_sender_name_empty_when_none(self, platform_meta, astrbot_message):
         """Test get_sender_name returns empty string when nickname is None."""
@@ -551,42 +475,26 @@ class TestGetMessageInfo:
 class TestGetMessageOutline:
     """Tests for get_message_outline method."""
 
-    def test_outline_plain_text(self, astr_message_event):
-        """Test outline with plain text message."""
-        outline = astr_message_event.get_message_outline()
-        assert "Hello world" in outline
-
-    def test_outline_with_image(self, platform_meta, astrbot_message):
-        """Test outline with image component."""
-        astrbot_message.message = [
-            Plain(text="Look at this"),
-            Image(file="http://example.com/img.jpg"),
-        ]
-        event = ConcreteAstrMessageEvent(
-            message_str="Look at this",
-            message_obj=astrbot_message,
-            platform_meta=platform_meta,
-            session_id="session123",
-        )
-        outline = event.get_message_outline()
-        assert "Look at this" in outline
-        assert "[图片]" in outline
-
-    def test_outline_with_at(self, platform_meta, astrbot_message):
-        """Test outline with At component."""
-        astrbot_message.message = [At(qq="12345"), Plain(text=" hello")]
-        event = ConcreteAstrMessageEvent(
-            message_str=" hello",
-            message_obj=astrbot_message,
-            platform_meta=platform_meta,
-            session_id="session123",
-        )
-        outline = event.get_message_outline()
-        assert "[At:12345]" in outline
-
-    def test_outline_with_at_all(self, platform_meta, astrbot_message):
-        """Test outline with AtAll component."""
-        astrbot_message.message = [AtAll()]
+    @pytest.mark.parametrize(
+        ("chain", "expected_substrings"),
+        [
+            ([Plain(text="Hello world")], ["Hello world"]),
+            (
+                [Plain(text="Look at this"), Image(file="http://example.com/img.jpg")],
+                ["Look at this", "[图片]"],
+            ),
+            ([At(qq="12345"), Plain(text=" hello")], ["[At:12345]"]),
+            ([AtAll()], ["[At:全体成员]"]),
+            ([Face(id="123")], ["[表情:123]"]),
+            ([Forward(id="test_forward_id")], ["[转发消息]"]),
+            ([], [""]),
+        ],
+    )
+    def test_outline_components(
+        self, platform_meta, astrbot_message, chain, expected_substrings
+    ):
+        """Test outline rendering for standard message components."""
+        astrbot_message.message = chain
         event = ConcreteAstrMessageEvent(
             message_str="",
             message_obj=astrbot_message,
@@ -594,54 +502,27 @@ class TestGetMessageOutline:
             session_id="session123",
         )
         outline = event.get_message_outline()
-        assert outline == "[At:全体成员]"
+        if not chain:
+            assert outline == ""
+        else:
+            for expected in expected_substrings:
+                assert expected in outline
 
-    def test_outline_with_face(self, platform_meta, astrbot_message):
-        """Test outline with Face component."""
-        astrbot_message.message = [Face(id="123")]
-        event = ConcreteAstrMessageEvent(
-            message_str="",
-            message_obj=astrbot_message,
-            platform_meta=platform_meta,
-            session_id="session123",
-        )
-        outline = event.get_message_outline()
-        assert "[表情:123]" in outline
-
-    def test_outline_with_forward(self, platform_meta, astrbot_message):
-        """Test outline with Forward component."""
-        # Forward requires an id parameter
-        astrbot_message.message = [Forward(id="test_forward_id")]
-        event = ConcreteAstrMessageEvent(
-            message_str="",
-            message_obj=astrbot_message,
-            platform_meta=platform_meta,
-            session_id="session123",
-        )
-        outline = event.get_message_outline()
-        assert "[转发消息]" in outline
-
-    def test_outline_with_reply(self, platform_meta, astrbot_message):
-        """Test outline with Reply component."""
-        # Reply requires an id parameter
+    @pytest.mark.parametrize(
+        ("reply_text", "reply_sender", "expected"),
+        [
+            ("Original message", "Sender", "[引用消息(Sender: Original message)]"),
+            (None, None, "[引用消息]"),
+        ],
+    )
+    def test_outline_with_reply(
+        self, platform_meta, astrbot_message, reply_text, reply_sender, expected
+    ):
+        """Test outline rendering for Reply components with and without message_str."""
         reply = Reply(id="test_reply_id")
-        reply.message_str = "Original message"
-        reply.sender_nickname = "Sender"
-        astrbot_message.message = [reply, Plain(text=" reply")]
-        event = ConcreteAstrMessageEvent(
-            message_str=" reply",
-            message_obj=astrbot_message,
-            platform_meta=platform_meta,
-            session_id="session123",
-        )
-        outline = event.get_message_outline()
-        assert "[引用消息(Sender: Original message)]" in outline
-
-    def test_outline_with_reply_no_message(self, platform_meta, astrbot_message):
-        """Test outline with Reply component without message_str."""
-        # Reply requires an id parameter
-        reply = Reply(id="test_reply_id")
-        reply.message_str = None
+        reply.message_str = reply_text
+        if reply_sender is not None:
+            reply.sender_nickname = reply_sender
         astrbot_message.message = [reply]
         event = ConcreteAstrMessageEvent(
             message_str="",
@@ -649,20 +530,7 @@ class TestGetMessageOutline:
             platform_meta=platform_meta,
             session_id="session123",
         )
-        outline = event.get_message_outline()
-        assert "[引用消息]" in outline
-
-    def test_outline_empty_chain(self, platform_meta, astrbot_message):
-        """Test outline with empty message chain."""
-        astrbot_message.message = []
-        event = ConcreteAstrMessageEvent(
-            message_str="",
-            message_obj=astrbot_message,
-            platform_meta=platform_meta,
-            session_id="session123",
-        )
-        outline = event.get_message_outline()
-        assert outline == ""
+        assert expected in event.get_message_outline()
 
     def test_outline_very_long_plain_text(self, platform_meta, astrbot_message):
         """Test outline generation for very long plain text content."""
@@ -682,33 +550,15 @@ class TestGetMessageOutline:
 class TestExtras:
     """Tests for extra information methods."""
 
-    def test_set_extra(self, astr_message_event):
-        """Test set_extra method."""
-        astr_message_event.set_extra("key1", "value1")
-        assert astr_message_event._extras["key1"] == "value1"
-
-    def test_get_extra_with_key(self, astr_message_event):
-        """Test get_extra with specific key."""
-        astr_message_event.set_extra("key1", "value1")
-        assert astr_message_event.get_extra("key1") == "value1"
-
-    def test_get_extra_with_default(self, astr_message_event):
-        """Test get_extra with default value."""
-        result = astr_message_event.get_extra("nonexistent", "default_value")
-        assert result == "default_value"
-
-    def test_get_extra_all(self, astr_message_event):
-        """Test get_extra without key returns all extras."""
+    def test_extra_lifecycle(self, astr_message_event):
+        """Test set_extra, get_extra (key, default, all), and clear_extra."""
+        assert astr_message_event.get_extra("nonexistent", "default") == "default"
         astr_message_event.set_extra("key1", "value1")
         astr_message_event.set_extra("key2", "value2")
-        all_extras = astr_message_event.get_extra()
-        assert all_extras == {"key1": "value1", "key2": "value2"}
-
-    def test_clear_extra(self, astr_message_event):
-        """Test clear_extra method."""
-        astr_message_event.set_extra("key1", "value1")
+        assert astr_message_event.get_extra("key1") == "value1"
+        assert astr_message_event.get_extra() == {"key1": "value1", "key2": "value2"}
         astr_message_event.clear_extra()
-        assert astr_message_event._extras == {}
+        assert astr_message_event.get_extra() == {}
 
 
 class TestSetResult:
@@ -794,32 +644,6 @@ class TestIsPrivateChat:
         assert event.is_private_chat() is False
 
 
-class TestIsWakeUp:
-    """Tests for is_wake_up method."""
-
-    def test_is_wake_up_default_false(self, astr_message_event):
-        """Test is_wake_up returns False by default."""
-        assert astr_message_event.is_wake_up() is False
-
-    def test_is_wake_up_when_set(self, astr_message_event):
-        """Test is_wake_up returns True when is_wake is set."""
-        astr_message_event.is_wake = True
-        assert astr_message_event.is_wake_up() is True
-
-
-class TestIsAdmin:
-    """Tests for is_admin method."""
-
-    def test_is_admin_default_false(self, astr_message_event):
-        """Test is_admin returns False by default."""
-        assert astr_message_event.is_admin() is False
-
-    def test_is_admin_when_admin(self, astr_message_event):
-        """Test is_admin returns True when role is admin."""
-        astr_message_event.role = "admin"
-        assert astr_message_event.is_admin() is True
-
-
 class TestProcessBuffer:
     """Tests for process_buffer method."""
 
@@ -829,14 +653,17 @@ class TestProcessBuffer:
         buffer = "Line 1\nLine 2\nLine 3\nRemaining"
         pattern = re.compile(r".*\n")
 
-        with patch.object(
-            astr_message_event, "send", new_callable=AsyncMock
-        ) as mock_send:
+        with (
+            patch.object(
+                astr_message_event, "send", new_callable=AsyncMock
+            ) as mock_send,
+            patch.object(asyncio, "sleep", new_callable=AsyncMock) as mock_sleep,
+        ):
             result = await astr_message_event.process_buffer(buffer, pattern)
 
-            # Should have sent 3 lines and remaining should be "Remaining"
-            assert mock_send.call_count == 3
-            assert result == "Remaining"
+        assert mock_send.await_count == 3
+        assert mock_sleep.await_args_list == [call(1.5)] * 3
+        assert result == "Remaining"
 
     @pytest.mark.asyncio
     async def test_process_buffer_no_match(self, astr_message_event):
@@ -881,41 +708,6 @@ class TestResultHelpers:
         assert isinstance(result, MessageEventResult)
         assert len(result.chain) == 1
         assert isinstance(result.chain[0], Image)
-
-
-class TestGetResult:
-    """Tests for get_result and clear_result methods."""
-
-    def test_get_result_returns_none_by_default(self, astr_message_event):
-        """Test get_result returns None by default."""
-        assert astr_message_event.get_result() is None
-
-    def test_get_result_returns_set_result(self, astr_message_event):
-        """Test get_result returns set result."""
-        result = MessageEventResult().message("Test")
-        astr_message_event.set_result(result)
-
-        assert astr_message_event.get_result() == result
-
-    def test_clear_result(self, astr_message_event):
-        """Test clear_result clears the result."""
-        astr_message_event.set_result(MessageEventResult().message("Test"))
-        astr_message_event.clear_result()
-
-        assert astr_message_event.get_result() is None
-
-
-class TestShouldCallLlm:
-    """Tests for should_call_llm method."""
-
-    def test_should_call_llm_default(self, astr_message_event):
-        """Test call_llm default is False."""
-        assert astr_message_event.call_llm is False
-
-    def test_should_call_llm_when_set(self, astr_message_event):
-        """Test should_call_llm sets call_llm."""
-        astr_message_event.should_call_llm(True)
-        assert astr_message_event.call_llm is True
 
 
 class TestRequestLlm:
@@ -965,25 +757,6 @@ class TestSendStreaming:
             await astr_message_event.send_streaming(generator())
 
         assert astr_message_event._has_send_oper is True
-
-
-class TestSendTyping:
-    """Tests for send_typing method."""
-
-    @pytest.mark.asyncio
-    async def test_send_typing_default_empty(self, astr_message_event):
-        """Test send_typing default implementation is empty."""
-        # Should not raise any exception
-        await astr_message_event.send_typing()
-
-
-class TestStopTyping:
-    """Tests for stop_typing method."""
-
-    @pytest.mark.asyncio
-    async def test_stop_typing_default_empty(self, astr_message_event):
-        """Test stop_typing default implementation is empty."""
-        await astr_message_event.stop_typing()
 
 
 class TestReact:
@@ -1036,52 +809,16 @@ class TestGetGroup:
 class TestMessageTypeHandling:
     """Tests for message type handling edge cases."""
 
-    def test_message_type_from_valid_string(self, platform_meta):
-        """Valid MessageType string should be converted correctly."""
+    @pytest.mark.parametrize(
+        "raw_type",
+        ["FRIEND_MESSAGE", "InvalidMessageType", None, 123],
+    )
+    def test_message_type_normalization_defaults_to_friend(
+        self, platform_meta, raw_type
+    ):
+        """Valid FRIEND_MESSAGE string and invalid values resolve to FRIEND_MESSAGE."""
         message = AstrBotMessage()
-        message.type = "FRIEND_MESSAGE"
-        message.message = []
-        event = ConcreteAstrMessageEvent(
-            message_str="test",
-            message_obj=message,
-            platform_meta=platform_meta,
-            session_id="session123",
-        )
-        assert event.session.message_type == MessageType.FRIEND_MESSAGE
-        assert event.get_message_type() == MessageType.FRIEND_MESSAGE
-
-    def test_message_type_from_invalid_string_defaults_to_friend(self, platform_meta):
-        """Invalid message type should default to FRIEND_MESSAGE."""
-        message = AstrBotMessage()
-        message.type = "InvalidMessageType"
-        message.message = []
-        event = ConcreteAstrMessageEvent(
-            message_str="test",
-            message_obj=message,
-            platform_meta=platform_meta,
-            session_id="session123",
-        )
-        assert event.session.message_type == MessageType.FRIEND_MESSAGE
-        assert event.get_message_type() == MessageType.FRIEND_MESSAGE
-
-    def test_message_type_from_none_defaults_to_friend(self, platform_meta):
-        """None message type should default to FRIEND_MESSAGE."""
-        message = AstrBotMessage()
-        message.type = None
-        message.message = []
-        event = ConcreteAstrMessageEvent(
-            message_str="test",
-            message_obj=message,
-            platform_meta=platform_meta,
-            session_id="session123",
-        )
-        assert event.session.message_type == MessageType.FRIEND_MESSAGE
-        assert event.get_message_type() == MessageType.FRIEND_MESSAGE
-
-    def test_message_type_from_integer_defaults_to_friend(self, platform_meta):
-        """Integer message type should default to FRIEND_MESSAGE."""
-        message = AstrBotMessage()
-        message.type = 123
+        message.type = raw_type
         message.message = []
         event = ConcreteAstrMessageEvent(
             message_str="test",

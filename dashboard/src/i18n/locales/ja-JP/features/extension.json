@@ -66,8 +66,6 @@
   "status": {
     "enabled": "有効",
     "disabled": "無効",
-    "loaded": "有効",
-    "stopped": "無効",
     "system": "システム",
     "loading": "読み込み中…",
     "installed": "インストール済み",
@@ -137,21 +135,24 @@
       "astrbotVersion": "AstrBot バージョン要件",
       "supportPlatforms": "対応プラットフォーム",
       "authorWebsite": "開発者のウェブサイト",
-      "repository": "リポジトリ"
+      "pluginHomepage": "プラグインのホームページ",
+      "funding": "スポンサー",
+      "fundingAfdian": "Afdian",
+      "repository": "リポジトリ",
+      "contributors": "コントリビューター",
+      "issues": "問題を報告",
+      "documentation": "ドキュメント",
+      "community": "コミュニティ"
     }
   },
   "market": {
     "recommended": "🥳 おすすめ",
-    "allPlugins": "📦 すべてのプラグイン",
     "category": "カテゴリ",
+    "expandCategories": "すべてのカテゴリを表示",
+    "collapseCategories": "カテゴリを折りたたむ",
+    "refresh": "更新",
     "categories": {
-      "all": "すべて",
-      "ai_tools": "AI ツール",
-      "entertainment": "エンターテインメント",
-      "productivity": "生産性",
-      "integrations": "外部連携",
-      "utilities": "ユーティリティ",
-      "other": "その他"
+      "all": "すべて"
     },
     "showFullName": "正式名称",
     "devDocs": "プラグイン開発ドキュメント",
@@ -210,10 +211,6 @@
         "followGlobal": "グローバル設定に従う"
       }
     },
-    "loading": {
-      "title": "読み込み中…",
-      "logs": "ログ"
-    },
     "uninstall": {
       "title": "プラグインを削除",
       "message": "現在のプラグインを削除しますか？",
@@ -223,6 +220,16 @@
       "dataHint": "data/plugin_data、plugins_data ディレクトリ内のデータと、データベース内のプラグインの KV データを削除します"
     },
     "install": {
+      "sourceRequired": "このプラグインソースを追加してから、インストールを確認してください。続行すると AstrBot がこの URL にアクセスします。信頼できるソースのみ追加してください。",
+      "addSourceAndContinue": "追加して続行",
+      "validatingSource": "プラグインソースを確認中…",
+      "savingSource": "プラグインソースを追加中…",
+      "loadingPlugin": "プラグインを検索中…",
+      "retryPreview": "再試行",
+      "marketPluginNotFound": "指定されたプラグインソースにインストール可能なプラグインが見つかりませんでした。",
+      "invalidMarketPluginId": "プラグイン ID が無効です。author/name の形式を使用してください。",
+      "invalidRegistryUrl": "プラグインソースには有効な HTTPS URL を指定してください。",
+      "linkConflict": "インストールリンクに複数のソースが指定されています。",
       "title": "プラグインをインストール",
       "fromFile": "ファイルからインストール",
       "fromUrl": "URL からインストール",
@@ -235,7 +242,9 @@
       "title": "プラグインを更新",
       "sectionTitle": "更新",
       "downloadSource": "次の場所から更新パッケージをインストールします：",
-      "confirm": "更新する"
+      "confirm": "更新する",
+      "changelogUnavailable": "更新履歴を読み込めませんでした。",
+      "retryChangelog": "再試行"
     },
     "danger_warning": {
       "title": "警告",

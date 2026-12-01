@@ -7,17 +7,19 @@
     @after-leave="search = ''"
   >
     <template #activator="{ props: activatorProps }">
-      <v-btn
-        v-bind="activatorProps"
-        :disabled="sourceTypes.length === 0"
-        prepend-icon="mdi-plus"
-        color="primary"
-        variant="text"
-        size="small"
-        rounded="xl"
-      >
-        {{ tm('providerSources.add') }}
-      </v-btn>
+      <slot name="activator" :props="activatorProps">
+        <v-btn
+          v-bind="activatorProps"
+          :disabled="sourceTypes.length === 0"
+          prepend-icon="mdi-plus"
+          color="primary"
+          variant="text"
+          size="small"
+          rounded="xl"
+        >
+          {{ tm('providerSources.add') }}
+        </v-btn>
+      </slot>
     </template>
 
     <v-card class="source-dialog" elevation="0">

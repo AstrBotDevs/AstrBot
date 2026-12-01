@@ -19,4 +19,4 @@
 - **服务账号**：`API Key` 留空，在「服务账号密钥文件」中填写具有 `Vertex AI User` 角色的服务账号 JSON 密钥路径，并设置「Vertex AI 区域」（默认 `global`）。「Vertex AI 项目 ID」留空时从密钥文件读取。使用 Docker 部署时，请将密钥文件挂载到容器内并填写容器内路径。
 - **应用默认凭据 (ADC)**：`API Key` 和密钥文件均留空，AstrBot 将使用 `GOOGLE_APPLICATION_CREDENTIALS` 或所在 Google Cloud 环境的凭据。
 
-模型 ID 请使用 Vertex AI Model Garden 中显示的 ID，例如 `gemini-2.5-flash`。Google 不允许使用 API Key 获取模型列表，因此使用 API Key 认证时，请通过「自定义模型」手动添加模型。
+使用 API Key 时，模型列表来自 Google 的 [express 模式模型表](https://cloud.google.com/vertex-ai/generative-ai/docs/start/express-mode/overview)；填写项目 ID 后则显示 [Vertex AI 区域表](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/locations)中的 Gemini 模型。实际可用性取决于项目和区域。其他支持的模型 ID 可通过「自定义模型」添加。
