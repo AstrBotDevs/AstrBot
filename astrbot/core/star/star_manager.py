@@ -456,6 +456,9 @@ class PluginManager:
         )
 
         dependencies_installed = False
+        preinstall_error: (
+            PluginDependencyInstallError | DependencyConflictError | None
+        ) = None
         if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
             try:
                 pip_installer.prefer_installed_dependencies(
@@ -477,12 +480,23 @@ class PluginManager:
                     root_dir_name,
                     sorted(recovery_state.install_plan.missing_names),
                 )
-                await self._check_plugin_dept_update(target_plugin=root_dir_name)
-                dependencies_installed = True
+                try:
+                    await self._check_plugin_dept_update(target_plugin=root_dir_name)
+                    dependencies_installed = True
+                except (PluginDependencyInstallError, DependencyConflictError) as exc:
+                    preinstall_error = exc
+                    logger.warning(
+                        "Failed to pre-install missing dependencies for plugin %s; "
+                        "continuing to import anyway: %s",
+                        root_dir_name,
+                        exc,
+                    )
 
         try:
             return __import__(path, fromlist=[module_str])
         except ModuleNotFoundError as import_exc:
+            if preinstall_error is not None:
+                raise preinstall_error from import_exc
             if dependencies_installed:
                 raise
             if recovery_state.mode in {

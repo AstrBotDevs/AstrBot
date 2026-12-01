@@ -2173,6 +2173,121 @@ async def test_import_plugin_does_not_reinstall_twice_when_undeclared_import_sti
 
 
 @pytest.mark.asyncio
+async def test_import_plugin_continues_import_when_preinstall_fails_for_importable_or_optional_deps(
+    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
+):
+    requirements_path = local_updater / "requirements.txt"
+    requirements_path.write_text("bundled-dep\n", encoding="utf-8")
+    events = []
+    sentinel_module = object()
+
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        lambda *, requirements_path: events.append(("prefer", requirements_path)),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda requirements_path: MissingRequirementsPlan(
+            missing_names=frozenset({"bundled-dep"}),
+            install_lines=("bundled-dep",),
+            version_mismatch_names=frozenset(),
+        ),
+    )
+
+    async def failing_check_plugin_dept_update(*, target_plugin=None):
+        events.append(("install", target_plugin))
+        raise PluginDependencyInstallError(
+            plugin_label=target_plugin or TEST_PLUGIN_DIR,
+            requirements_path=str(requirements_path),
+            error=RuntimeError("offline index outage"),
+        )
+
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_check_plugin_dept_update",
+        failing_check_plugin_dept_update,
+    )
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        del globals, locals, level
+        events.append(("import", name, tuple(fromlist)))
+        return sentinel_module
+
+    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
+
+    imported_module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
+        path="data.plugins.helloworld.main",
+        module_str="main",
+        root_dir_name=TEST_PLUGIN_DIR,
+        requirements_path=str(requirements_path),
+    )
+
+    assert imported_module is sentinel_module
+    assert events == [
+        ("prefer", str(requirements_path)),
+        ("install", TEST_PLUGIN_DIR),
+        ("import", "data.plugins.helloworld.main", ("main",)),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_import_plugin_surfaces_preinstall_error_when_import_still_fails_with_module_not_found(
+    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
+):
+    requirements_path = local_updater / "requirements.txt"
+    requirements_path.write_text("missing-dep\n", encoding="utf-8")
+    events = []
+
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        lambda *, requirements_path: events.append(("prefer", requirements_path)),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda requirements_path: MissingRequirementsPlan(
+            missing_names=frozenset({"missing-dep"}),
+            install_lines=("missing-dep",),
+            version_mismatch_names=frozenset(),
+        ),
+    )
+
+    async def failing_check_plugin_dept_update(*, target_plugin=None):
+        events.append(("install", target_plugin))
+        raise PluginDependencyInstallError(
+            plugin_label=target_plugin or TEST_PLUGIN_DIR,
+            requirements_path=str(requirements_path),
+            error=RuntimeError("offline index outage"),
+        )
+
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_check_plugin_dept_update",
+        failing_check_plugin_dept_update,
+    )
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        del globals, locals, level
+        events.append(("import", name, tuple(fromlist)))
+        raise ModuleNotFoundError("missing_dep")
+
+    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
+
+    with pytest.raises(PluginDependencyInstallError, match="offline index outage"):
+        await plugin_manager_pm._import_plugin_with_dependency_recovery(
+            path="data.plugins.helloworld.main",
+            module_str="main",
+            root_dir_name=TEST_PLUGIN_DIR,
+            requirements_path=str(requirements_path),
+        )
+
+    assert events == [
+        ("prefer", str(requirements_path)),
+        ("install", TEST_PLUGIN_DIR),
+        ("import", "data.plugins.helloworld.main", ("main",)),
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dependency_install_fails", [False, True])
 async def test_update_plugin_dependency_install_flow(
     plugin_manager_pm: PluginManager,
