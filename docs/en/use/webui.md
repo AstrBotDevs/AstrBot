@@ -66,10 +66,6 @@ On a new AstrBot installation, Getting Started opens directly inside **ChatUI** 
 
 When finished, select **Get started** on the welcome card to open Overview.
 
-![Add a provider, choose a model, and test it](/webui-onboarding-en.png)
-
-![Try a conversation during setup](/webui-onboarding-trial-en.png)
-
 ### Skip or Return Later
 
 Account setup is required, while every onboarding step is optional. **Skip setup** opens the overview page and keeps settings you already saved. Skipping model setup jumps directly to the messaging platform card. You can return to the model steps and enable chat input by saving a model.
@@ -78,12 +74,6 @@ To return later, open `System Settings → Maintenance → Reopen setup`. AstrBo
 
 > [!TIP]
 > Reopening the guide does not clear your configuration. Saved settings are kept, and skipping a later card does not undo earlier saves. Adapter settings are available in the guide. To edit configuration profiles and message routing, open the adapter on the **Platforms** page.
-
-![Review or edit an existing messaging platform](/webui-onboarding-adapter-en.png)
-
-![Choose whether to allow the Agent to use the local environment](/webui-onboarding-local-environment-en.png)
-
-![Configure DeepSeek web search and speech to text](/webui-onboarding-deepseek-en.png)
 
 Install plugins from `Extensions → Plugins → AstrBot Plugin Market`. Configure detailed computer access permissions under `Config → AI → Capabilities → Agent Computer Use`.
 
