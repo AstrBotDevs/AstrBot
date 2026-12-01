@@ -84,6 +84,12 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
   const manualModelId = ref('')
   const modelSearch = ref('')
 
+  let modelFetch = 0
+  watch(selectedProviderSourceOriginalId, () => {
+    ++modelFetch
+    loadingModels.value = false
+  }, { flush: 'sync' })
+
   let suppressSourceWatch = false
   const unsavedProviderSourceMarker = Symbol('unsavedProviderSource')
 
@@ -581,6 +587,8 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
         throw new Error(response.data.message || tm('providerSources.saveError'))
       }
 
+      if (selectedProviderSource.value !== sourceBeingSaved) return false
+
       if (editableProviderSource.value!.id !== originalId) {
         providers.value = providers.value.map((p) =>
           p.provider_source_id === originalId
@@ -625,10 +633,12 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       }
     }
 
+    const request = ++modelFetch
     loadingModels.value = true
     try {
       const sourceId = String(editableProviderSource.value?.id || selectedProviderSource.value.id || '')
       const response = await providerApi.sourceModels(sourceId)
+      if (request !== modelFetch) return
       if (response.data.status === 'ok') {
         const metadataMap = (response.data.data.model_metadata || {}) as Record<string, any>
         modelMetadata.value = { ...modelMetadata.value, ...metadataMap }
@@ -643,9 +653,9 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
         throw new Error(response.data.message || tm('models.fetchError'))
       }
     } catch (error: any) {
-      showMessage(error.response?.data?.message || error.message || tm('models.fetchError'), 'error')
+      if (request === modelFetch) showMessage(error.response?.data?.message || error.message || tm('models.fetchError'), 'error')
     } finally {
-      loadingModels.value = false
+      if (request === modelFetch) loadingModels.value = false
     }
   }
 

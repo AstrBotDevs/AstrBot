@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -301,6 +301,35 @@ async def test_gemini_get_models_retries_transient_request_error(monkeypatch):
 
     assert await provider.get_models() == ["gemini-a"]
     assert models.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key,project", [("test-key", ""), ("test-key", "p"), ("", "p")]
+)
+async def test_vertex_client_routing(monkeypatch, key, project):
+    client = MagicMock()
+    client.return_value.aio.aclose = AsyncMock()
+    monkeypatch.setattr(gemini_source.genai, "Client", client)
+    provider = ProviderGoogleGenAI(
+        {
+            "id": "vertex",
+            "key": [key],
+            "gm_vertexai": True,
+            "gm_vertex_project": project,
+        },
+        {},
+    )
+    try:
+        options = client.call_args.kwargs.copy()
+        http = options.pop("http_options")
+        assert http.base_url is None and http.api_version is None
+        expected = {"vertexai": True, "api_key": key or None}
+        if project:
+            expected.update(project=project, location="global")
+        assert options == expected
+    finally:
+        await provider.terminate()
 
 
 @pytest.mark.asyncio
