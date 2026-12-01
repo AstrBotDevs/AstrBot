@@ -106,8 +106,9 @@
                   @click="resetToDefault"
                   :loading="resetLoading"
                   color="warning"
+                  :disabled="isCreatingNew || selectedTemplate === 'base' || !selectedTemplate"
                 >
-                  {{ tm('t2iTemplateEditor.resetBase') }}
+                  {{ tm('t2iTemplateEditor.resetTemplate') }}
                 </v-btn>
                 <v-btn
                   variant="text"
@@ -201,7 +202,7 @@
       <v-card>
         <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{ tm('t2iTemplateEditor.confirmReset') }}</v-card-title>
         <v-card-text>
-          {{ tm('t2iTemplateEditor.confirmResetMessage') }}
+          {{ tm('t2iTemplateEditor.confirmResetMessage', { name: templateToReset }) }}
         </v-card-text>
         <v-card-actions>
           <v-spacer></v-spacer>
@@ -273,6 +274,7 @@ const isCreatingNew = ref(false)
 
 // 对话框状态
 const resetDialog = ref(false)
+const templateToReset = ref(null)
 const deleteDialog = ref(false)
 const applyAndCloseDialog = ref(false)
 
@@ -499,16 +501,16 @@ const confirmDelete = async () => {
 }
 
 const confirmReset = async () => {
+  const nameToReset = templateToReset.value
+  if (isCreatingNew.value || !nameToReset || nameToReset === 'base') return
   resetLoading.value = true
   try {
-    await t2iApi.resetDefaultTemplate()
+    await t2iApi.updateTemplate(nameToReset, '')
     resetDialog.value = false
-    if (selectedTemplate.value === 'base') {
-      await loadTemplateContent('base')
+    if (selectedTemplate.value === nameToReset) {
+      templateContent.value = ''
     }
-    if (activeTemplate.value !== 'base') {
-        await setActiveTemplate('base')
-    }
+    templateToReset.value = null
   } catch (error) {
     const msg = error?.response?.data?.message || error?.message || String(error)
     console.error('重置模板失败:', msg)
@@ -521,7 +523,10 @@ const confirmReset = async () => {
 // --- UI 交互方法 ---
 
 const resetToDefault = () => {
-  resetDialog.value = true
+  if (!isCreatingNew.value && selectedTemplate.value && selectedTemplate.value !== 'base') {
+    templateToReset.value = selectedTemplate.value
+    resetDialog.value = true
+  }
 }
 
 const newTemplate = () => {

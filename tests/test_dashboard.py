@@ -2918,6 +2918,79 @@ async def test_t2i_reset_default_template_syncs_all_configs(
 
 
 @pytest.mark.asyncio
+async def test_t2i_clear_single_template_preserves_other_templates_and_active(
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+):
+    test_client = app.test_client()
+    template_name = f"clear_tpl_{uuid.uuid4().hex[:8]}"
+    other_name = f"clear_other_{uuid.uuid4().hex[:8]}"
+
+    try:
+        for name, content in (
+            (template_name, "<html><body>{{ text }} clear me</body></html>"),
+            (other_name, "<html><body>{{ text }} keep me</body></html>"),
+        ):
+            response = await test_client.post(
+                "/api/t2i/templates/create",
+                json={"name": name, "content": content},
+                headers=authenticated_header,
+            )
+            assert response.status_code == 201
+
+        response = await test_client.post(
+            "/api/t2i/templates/set_active",
+            json={"name": template_name},
+            headers=authenticated_header,
+        )
+        assert response.status_code == 200
+
+        response = await test_client.get(
+            "/api/t2i/templates/base", headers=authenticated_header
+        )
+        assert response.status_code == 200
+        base_before = (await response.get_json())["data"]["content"]
+        response = await test_client.get(
+            f"/api/t2i/templates/{other_name}", headers=authenticated_header
+        )
+        assert response.status_code == 200
+        other_before = (await response.get_json())["data"]["content"]
+
+        response = await test_client.put(
+            f"/api/v1/t2i/templates/{template_name}",
+            json={"content": ""},
+            headers=authenticated_header,
+        )
+        assert response.status_code == 200
+        assert (await response.get_json())["status"] == "ok"
+
+        for name, expected in (
+            (template_name, ""),
+            (other_name, other_before),
+            ("base", base_before),
+        ):
+            response = await test_client.get(
+                f"/api/t2i/templates/{name}", headers=authenticated_header
+            )
+            assert response.status_code == 200
+            assert (await response.get_json())["data"]["content"] == expected
+
+        for conf in core_lifecycle_td.astrbot_config_mgr.confs.values():
+            assert conf.get("t2i_active_template") == template_name
+    finally:
+        await test_client.post(
+            "/api/t2i/templates/set_active",
+            json={"name": "base"},
+            headers=authenticated_header,
+        )
+        for name in (template_name, other_name):
+            await test_client.delete(
+                f"/api/t2i/templates/{name}", headers=authenticated_header
+            )
+
+
+@pytest.mark.asyncio
 async def test_t2i_update_active_template_reloads_all_schedulers(
     app: FastAPIAppAdapter,
     authenticated_header: dict,
