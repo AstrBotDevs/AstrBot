@@ -1744,26 +1744,31 @@ class ProviderConfigService:
         if cls_type is None or not issubclass(cls_type, Provider):
             raise ValueError(f"Provider source {source_id} does not support model list")
 
-        inst = cls_type(source, {})
-        init_fn = getattr(inst, "initialize", None)
-        if callable(init_fn):
-            await run_maybe_async(init_fn)
-        try:
-            models = await inst.get_models()
-            models = models or []
-            return {
-                "models": models,
-                "provider_source_id": source_id,
-                "model_metadata": {
-                    model_id: LLM_METADATAS[model_id]
-                    for model_id in models
-                    if model_id in LLM_METADATAS
-                },
-            }
-        finally:
-            terminate_fn = getattr(inst, "terminate", None)
-            if callable(terminate_fn):
-                await run_maybe_async(terminate_fn)
+        if provider_type == "googlegenai_chat_completion" and source.get("gm_vertexai"):
+            from astrbot.core.provider.sources.gemini_api_common import vertex_model_ids
+
+            models = vertex_model_ids(source)
+        else:
+            inst = cls_type(source, {})
+            init_fn = getattr(inst, "initialize", None)
+            if callable(init_fn):
+                await run_maybe_async(init_fn)
+            try:
+                models = await inst.get_models() or []
+            finally:
+                terminate_fn = getattr(inst, "terminate", None)
+                if callable(terminate_fn):
+                    await run_maybe_async(terminate_fn)
+
+        return {
+            "models": models,
+            "provider_source_id": source_id,
+            "model_metadata": {
+                model_id: LLM_METADATAS[model_id]
+                for model_id in models
+                if model_id in LLM_METADATAS
+            },
+        }
 
     async def list_provider_source_models_for_dashboard(
         self,

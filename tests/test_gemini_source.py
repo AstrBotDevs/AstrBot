@@ -342,12 +342,17 @@ async def test_vertex_picker_does_not_advertise_publisher_catalog():
     assert await provider.get_models() == []
 
 
-def test_vertex_picker_legacy_sources_only_inherit_their_own_models():
+@pytest.mark.asyncio
+async def test_vertex_picker_legacy_sources_only_inherit_their_own_models(monkeypatch):
     from astrbot.dashboard.services.config_service import ProviderConfigService
 
     config = {
         "provider_sources": [
-            {"id": "legacy", "gm_vertexai": True},
+            {
+                "id": "legacy",
+                "type": "googlegenai_chat_completion",
+                "gm_vertexai": True,
+            },
             {"id": "cleared", "gm_vertexai": True, "gm_vertex_models": []},
         ],
         "provider": [
@@ -359,6 +364,12 @@ def test_vertex_picker_legacy_sources_only_inherit_their_own_models():
     service = ProviderConfigService(
         SimpleNamespace(astrbot_config=config, provider_manager=None)
     )
+    service.provider_manager = MagicMock()
+    monkeypatch.setattr(
+        gemini_source.genai, "Client", lambda **kw: pytest.fail("Unexpected SDK client")
+    )
+    result = await service.list_provider_source_models("legacy")
+    assert result["models"] == ["allowed"]
     legacy, cleared = service.list_provider_sources()["provider_sources"]
     assert legacy["gm_vertex_models"] == ["allowed"]
     assert cleared["gm_vertex_models"] == []

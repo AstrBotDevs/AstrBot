@@ -31,7 +31,7 @@ from astrbot.core.utils.network_utils import is_connection_error, log_connection
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
-from .gemini_api_common import gemini_api_version
+from .gemini_api_common import gemini_api_version, vertex_model_ids
 from .request_retry import retry_provider_request
 
 GEMINI_4_FALLBACK_THINKING_LEVELS = ("LOW", "MEDIUM", "HIGH", "XHIGH")
@@ -1350,17 +1350,7 @@ class ProviderGoogleGenAI(Provider):
 
     async def get_models(self):
         if self.vertexai:
-            # Model Garden lists publisher models regardless of project prediction access.
-            model_ids = self.provider_config.get(
-                "gm_vertex_models", [self.provider_config.get("model")]
-            )
-            if not isinstance(model_ids, list):
-                return []
-            return list(
-                dict.fromkeys(
-                    m.strip() for m in model_ids if isinstance(m, str) and m.strip()
-                )
-            )
+            return vertex_model_ids(self.provider_config)
         try:
             models = await retry_provider_request(
                 "Gemini",
