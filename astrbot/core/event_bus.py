@@ -55,26 +55,20 @@ class EventBus:
         # 持有正在执行的 pipeline 任务的强引用, 防止 task 在 pending 状态被 GC 回收
         self._pending_tasks: dict[asyncio.Task, AstrMessageEvent] = {}
         self.stopped_platforms: set[str] = set()
+        self._closed = False
 
     async def dispatch(self) -> None:
-        while True:
+        while not self._closed:
             event: AstrMessageEvent = await self.event_queue.get()
-            if event.get_platform_id() in self.stopped_platforms:
+            if self._closed or event.get_platform_id() in self.stopped_platforms:
                 event.trace.record("pipeline_end", status="cancelled")
                 continue
             original_umo = event.unified_msg_origin
             conf_info = self.astrbot_config_mgr.get_conf_info(original_umo)
             conf_id = conf_info["id"]
             scheduler = self.pipeline_scheduler_mapping.get(conf_id)
-            if not scheduler:
-                logger.error(
-                    f"PipelineScheduler not found for id: {conf_id}, event ignored."
-                )
-                event.trace.record(
-                    "pipeline_end", status="error", error=_MISSING_SCHEDULER_TRACE_ERROR
-                )
-                continue
-            self._apply_session_isolation(event, scheduler.ctx.astrbot_config)
+            if scheduler:
+                self._apply_session_isolation(event, scheduler.ctx.astrbot_config)
             if event.unified_msg_origin != original_umo:
                 # Isolation changes the routing key. Match the scheduler to the
                 # same final UMO used by providers and other configuration readers.
@@ -83,22 +77,29 @@ class EventBus:
                 )
                 conf_id = conf_info["id"]
                 scheduler = self.pipeline_scheduler_mapping.get(conf_id)
-                if not scheduler:
-                    logger.error(
-                        f"PipelineScheduler not found for id: {conf_id}, event ignored."
-                    )
-                    event.trace.record(
-                        "pipeline_end",
-                        status="error",
-                        error=_MISSING_SCHEDULER_TRACE_ERROR,
-                    )
-                    continue
             conf_name = conf_info.get("name") or conf_id
+            event.trace.record("config_routed", config_name=conf_name)
+            if not scheduler:
+                logger.error(
+                    f"PipelineScheduler not found for id: {conf_id}, event ignored."
+                )
+                event.trace.record(
+                    "pipeline_end", status="error", error=_MISSING_SCHEDULER_TRACE_ERROR
+                )
+                continue
             with event.trace.context():
                 self._print_event(event, conf_name)
             task = asyncio.create_task(scheduler.execute(event))
             self._pending_tasks[task] = event
             task.add_done_callback(self._on_task_done)
+
+    async def close(self) -> None:
+        """Stop dispatching and let active message pipelines finish cancellation."""
+        self._closed = True
+        tasks = list(self._pending_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def stop_platform(self, platform_id: str) -> None:
         """Block queued messages and drain an adapter's active executions.

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import httpx
@@ -18,7 +18,7 @@ async def test_project_session_pages_reach_older_sessions_and_preserve_scope(tmp
     """Project pagination must reach old sessions without crossing project ownership."""
     db = SQLiteDatabase(str(tmp_path / "projects.db"))
     await db.initialize()
-    timestamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
     try:
         async with db.get_db() as session:
             async with session.begin():

@@ -228,6 +228,18 @@
                         <div class="settings-list-card">
                             <div class="settings-item">
                                 <div class="settings-item__label">
+                                    <div class="settings-item__title">{{ tm('system.onboarding.title') }}</div>
+                                    <div class="settings-item__subtitle">{{ tm('system.onboarding.subtitle') }}</div>
+                                </div>
+                                <div class="settings-item__control">
+                                    <v-btn color="primary" variant="tonal" prepend-icon="mdi-restart" to="/chat/onboarding">
+                                        {{ tm('system.onboarding.button') }}
+                                    </v-btn>
+                                </div>
+                            </div>
+
+                            <div class="settings-item">
+                                <div class="settings-item__label">
                                     <div class="settings-item__title">{{ tm('system.backup.title') }}</div>
                                     <div class="settings-item__subtitle">{{ tm('system.backup.subtitle') }}</div>
                                 </div>
@@ -797,12 +809,15 @@ const systemConfigGroups = computed(() => {
         ]),
         createGroup('tempStorage', [
             'temp_dir_max_size'
+        ]),
+        createGroup('usageData', [
+            'disable_metrics'
         ])
     ].filter((group) => Object.keys(group.metadata[group.key].items).length > 0);
 });
 
 const generalSystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
-    group.key === 'runtime' || group.key === 'logs' || group.key === 'tempStorage'
+    group.key === 'runtime' || group.key === 'logs' || group.key === 'tempStorage' || group.key === 'usageData'
 )));
 const networkSystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
     group.key === 'network'

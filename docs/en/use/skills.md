@@ -83,7 +83,7 @@ See [Agent Sandbox](/en/use/astrbot-agent-sandbox) for file scopes, code executi
 ### Select Skills for the Current Persona
 
 1. Open **Personas** and edit the persona used by the conversation.
-2. Select Skills under **Persona Capabilities**. Plugin-provided Skills are grouped by plugin; use the cog button to select individual Skills.
+2. Select local and plugin Skills under **Persona Capabilities**. Plugin Skills are grouped by plugin. Use the cog button to select individual Skills.
 3. Save the persona and ensure the conversation uses it. The default persona uses all available capabilities; use a custom persona to restrict the selection.
 4. Ask, “Use the weekly-report Skill to organize these notes,” and supply the notes. You can also describe a matching task and let the Agent choose the Skill.
 
@@ -114,9 +114,9 @@ AstrBot discovers Skills from these locations. Workspace Skills are available to
 
 A workspace path is usually `data/workspaces/<normalized_umo>/skills/<skill_name>/SKILL.md`. UMO identifies the session, and its directory name is normalized. Workspace Skills are not written to the global configuration or automatically synchronized to third-party sandboxes yet.
 
-For duplicate names, request-time priority is **Workspace > Local > Plugin > Sandbox-only**. A workspace override applies only to the current request.
+For configurable Skills with duplicate names, the default request-time priority is **Workspace > Local > Plugin**. A workspace override applies only to the current request.
 
-A persona's explicit Skill list filters local, plugin, and sandbox Skills, **but not workspace Skills**. Explicitly selecting no Skills disables workspace Skills as well. When a local Skill has been synchronized to a sandbox, AstrBot treats it as the same Skill and uses its sandbox-readable path for sandbox requests.
+A persona's Skill list filters local and plugin Skills. Workspace Skills are discovered per request in the local runtime and are excluded when the persona selects no Skills. Sandbox presets are provided automatically to sessions using that sandbox. Synchronized local Skills still follow the persona selection and use their sandbox paths during sandbox requests.
 
 ### Shipyard Neo Skills
 

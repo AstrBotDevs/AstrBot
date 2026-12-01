@@ -207,7 +207,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
         }
       }
       return {
-        type: 'configured',
+        type: 'configured' as const,
         provider,
         metadata: displayMetadata,
         hasModelMetadata: Boolean(metadata)
@@ -222,7 +222,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       .map((item: any) => {
         const name = typeof item === 'string' ? item : item?.name
         return {
-          type: 'available',
+          type: 'available' as const,
           model: name,
           metadata: typeof item === 'object' ? item?.metadata : getModelMetadata(name),
           hasModelMetadata: Boolean(typeof item === 'object' ? item?.metadata : getModelMetadata(name))
@@ -503,7 +503,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     }
   }
 
-  function addProviderSource(templateKey: string) {
+  function addProviderSource(templateKey: string, options?: { draftOnly?: boolean }) {
     const sponsor = templateKey.startsWith('sponsor:')
       ? sponsorCatalog.value?.sponsors.find(item => `sponsor:${item.id}` === templateKey)
       : null
@@ -525,6 +525,8 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       provider: template.provider,
       enable: true
     })
+
+    if (options?.draftOnly) return newSource
 
     newSource[unsavedProviderSourceMarker] = true
     providerSources.value.push(newSource)
