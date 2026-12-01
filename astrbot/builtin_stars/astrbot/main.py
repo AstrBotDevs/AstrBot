@@ -1,5 +1,6 @@
 import copy
 import traceback
+from asyncio import QueueFull
 from collections.abc import Iterable
 from sys import maxsize
 
@@ -9,6 +10,7 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Image, Json, Plain
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.core import logger
+from astrbot.core.event_queue import EventQueueUnavailable
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.session_waiter import (
@@ -146,7 +148,12 @@ class Main(star.Star):
                     Comp.At(qq=event.get_self_id(), name=event.get_self_id()),
                 )
                 new_event = copy.copy(event)
-                self.context.get_event_queue().put_nowait(new_event)
+                try:
+                    self.context.get_event_queue().put_nowait(new_event)
+                except QueueFull:
+                    new_event.discard_before_pipeline("queue_full")
+                except EventQueueUnavailable as exc:
+                    new_event.discard_before_pipeline(str(exc), status="cancelled")
                 event.stop_event()
                 controller.stop()
 

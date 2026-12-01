@@ -1,25 +1,18 @@
-"""事件总线, 用于处理事件的分发和处理
-事件总线是一个异步队列, 用于接收各种消息事件, 并将其发送到Scheduler调度器进行处理
-其中包含了一个无限循环的调度函数, 用于从事件队列中获取新的事件, 并创建一个新的异步任务来执行管道调度器的处理逻辑
-
-class:
-    EventBus: 事件总线, 用于处理事件的分发和处理
-
-工作流程:
-1. 维护一个异步队列, 来接受各种消息事件
-2. 无限循环的调度函数, 从事件队列中获取新的事件, 打印日志并创建一个新的异步任务来执行管道调度器的处理逻辑
-"""
+"""Dispatch queued platform and programmatic events to message pipelines."""
 
 import asyncio
 from asyncio import Queue
 from collections.abc import Callable
+from time import monotonic
 
 from astrbot.core import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.config import AstrBotConfig
+from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.pipeline.scheduler import PipelineScheduler
 from astrbot.core.platform.message_type import MessageType
 
+from .event_queue import EventQueue
 from .platform import AstrMessageEvent
 from .utils.active_event_registry import active_event_registry
 
@@ -40,73 +33,113 @@ UNIQUE_SESSION_ID_BUILDERS: dict[str, Callable[[AstrMessageEvent], str | None]] 
 
 
 class EventBus:
-    """用于处理事件的分发和处理"""
+    """Dispatch events within a fixed pipeline concurrency limit."""
 
     def __init__(
         self,
         event_queue: Queue,
         pipeline_scheduler_mapping: dict[str, PipelineScheduler],
         astrbot_config_mgr: AstrBotConfigManager,
+        *,
+        max_in_flight: int = DEFAULT_CONFIG["message_ingress"]["max_in_flight"],
+        queue_ttl: int = DEFAULT_CONFIG["message_ingress"]["queue_ttl"],
     ) -> None:
-        self.event_queue = event_queue  # 事件队列
-        # abconf uuid -> scheduler
+        self.event_queue = event_queue
         self.pipeline_scheduler_mapping = pipeline_scheduler_mapping
         self.astrbot_config_mgr = astrbot_config_mgr
-        # 持有正在执行的 pipeline 任务的强引用, 防止 task 在 pending 状态被 GC 回收
         self._pending_tasks: dict[asyncio.Task, AstrMessageEvent] = {}
-        self.stopped_platforms: set[str] = set()
+        self.stopped_platforms = (
+            event_queue.stopped_platforms
+            if isinstance(event_queue, EventQueue)
+            else set()
+        )
+        self._max_in_flight = max(1, max_in_flight)
+        self._queue_ttl = max(1, queue_ttl)
+        self._capacity_available = asyncio.Event()
+        self._dispatch_task: asyncio.Task | None = None
         self._closed = False
 
     async def dispatch(self) -> None:
-        while not self._closed:
-            event: AstrMessageEvent = await self.event_queue.get()
-            if self._closed or event.get_platform_id() in self.stopped_platforms:
-                event.trace.record("pipeline_end", status="cancelled")
-                continue
-            original_umo = event.unified_msg_origin
-            conf_info = self.astrbot_config_mgr.get_conf_info(original_umo)
-            conf_id = conf_info["id"]
-            scheduler = self.pipeline_scheduler_mapping.get(conf_id)
-            if not scheduler:
-                logger.error(
-                    f"PipelineScheduler not found for id: {conf_id}, event ignored."
-                )
-                event.trace.record(
-                    "pipeline_end", status="error", error=_MISSING_SCHEDULER_TRACE_ERROR
-                )
-                continue
+        """Consume ingress only when a pipeline slot is available."""
+        if self._dispatch_task is not None:
+            raise RuntimeError("EventBus already has a dispatcher.")
+        self._dispatch_task = asyncio.current_task()
+        try:
+            while not self._closed:
+                while len(self._pending_tasks) >= self._max_in_flight:
+                    self._capacity_available.clear()
+                    await self._capacity_available.wait()
+                event = await self.event_queue.get()
+                try:
+                    self._dispatch_event(event)
+                finally:
+                    self.event_queue.task_done()
+        except asyncio.CancelledError:
+            if not self._closed:
+                raise
+        finally:
+            self._dispatch_task = None
+
+    def _dispatch_event(self, event: AstrMessageEvent) -> None:
+        if event.get_platform_id() in self.stopped_platforms:
+            event.discard_before_pipeline("platform_stopped", status="cancelled")
+            return
+        if (
+            event.event_kind == "message"
+            and not event.requires_reliable_admission
+            and monotonic() - event.queued_at >= self._queue_ttl
+        ):
+            event.discard_before_pipeline("queue_expired")
+            return
+
+        original_umo = event.unified_msg_origin
+        conf_info = self.astrbot_config_mgr.get_conf_info(original_umo)
+        conf_id = conf_info["id"]
+        scheduler = self.pipeline_scheduler_mapping.get(conf_id)
+        if scheduler:
             self._apply_session_isolation(event, scheduler.ctx.astrbot_config)
             if event.unified_msg_origin != original_umo:
-                # Isolation changes the routing key. Match the scheduler to the
-                # same final UMO used by providers and other configuration readers.
+                # Isolation changes the routing key used by downstream stages.
                 conf_info = self.astrbot_config_mgr.get_conf_info(
                     event.unified_msg_origin
                 )
                 conf_id = conf_info["id"]
                 scheduler = self.pipeline_scheduler_mapping.get(conf_id)
-                if not scheduler:
-                    logger.error(
-                        f"PipelineScheduler not found for id: {conf_id}, event ignored."
-                    )
-                    event.trace.record(
-                        "pipeline_end",
-                        status="error",
-                        error=_MISSING_SCHEDULER_TRACE_ERROR,
-                    )
-                    continue
-            conf_name = conf_info.get("name") or conf_id
-            with event.trace.context():
-                self._print_event(event, conf_name)
-            task = asyncio.create_task(scheduler.execute(event))
-            self._pending_tasks[task] = event
-            task.add_done_callback(self._on_task_done)
+        if not scheduler:
+            logger.error(
+                f"PipelineScheduler not found for id: {conf_id}, event ignored."
+            )
+            event.discard_before_pipeline(
+                "missing_scheduler",
+                status="error",
+                error=_MISSING_SCHEDULER_TRACE_ERROR,
+            )
+            return
+
+        conf_name = conf_info.get("name") or conf_id
+        with event.trace.context():
+            self._print_event(event, conf_name)
+        task = asyncio.create_task(scheduler.execute(event))
+        self._pending_tasks[task] = event
+        task.add_done_callback(self._on_task_done)
 
     async def close(self) -> None:
         """Stop dispatching and let active message pipelines finish cancellation."""
         self._closed = True
+        if isinstance(self.event_queue, EventQueue):
+            self.event_queue.close()
+        dispatcher = self._dispatch_task
+        if dispatcher is not None:
+            dispatcher.cancel()
+        while not self.event_queue.empty():
+            event = self.event_queue.get_nowait()
+            self.event_queue.task_done()
+            event.discard_before_pipeline("bus_closed", status="cancelled")
         tasks = list(self._pending_tasks)
         for task in tasks:
             task.cancel()
+        if dispatcher is not None:
+            tasks.append(dispatcher)
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def stop_platform(self, platform_id: str) -> None:
@@ -116,15 +149,22 @@ class EventBus:
             platform_id: Exact adapter instance being deleted.
         """
         self.stopped_platforms.add(platform_id)
+        if isinstance(self.event_queue, EventQueue):
+            self.event_queue.wake_waiters()
         retained = []
         while not self.event_queue.empty():
             event = self.event_queue.get_nowait()
             if event.get_platform_id() == platform_id:
-                event.trace.record("pipeline_end", status="cancelled")
+                self.event_queue.task_done()
+                event.discard_before_pipeline("platform_stopped", status="cancelled")
             else:
                 retained.append(event)
         for event in retained:
-            self.event_queue.put_nowait(event)
+            if isinstance(self.event_queue, EventQueue):
+                self.event_queue.put_nowait(event, preserve_timestamp=True)
+            else:
+                self.event_queue.put_nowait(event)
+            self.event_queue.task_done()
         tasks = [
             task
             for task, event in self._pending_tasks.items()
@@ -161,9 +201,11 @@ class EventBus:
                 event.set_extra("_session_isolated", True)
 
     def _on_task_done(self, task: asyncio.Task) -> None:
-        """pipeline 任务结束回调: 移除强引用并暴露未捕获的异常"""
-        self._pending_tasks.pop(task, None)
+        """Release capacity and report failed executions."""
+        event = self._pending_tasks.pop(task)
+        self._capacity_available.set()
         if task.cancelled():
+            event.discard_before_pipeline("pipeline_cancelled", status="cancelled")
             return
         exc = task.exception()
         if exc is not None:

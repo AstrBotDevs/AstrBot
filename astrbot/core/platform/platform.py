@@ -8,6 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from astrbot.core.event_queue import EventQueue, EventQueueUnavailable
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.utils.metrics import Metric
 
@@ -145,8 +146,38 @@ class Platform(abc.ABC):
         )
 
     def commit_event(self, event: AstrMessageEvent) -> None:
-        """提交一个事件到事件队列。"""
-        self._event_queue.put_nowait(event)
+        """Submit an event without blocking a synchronous adapter callback.
+
+        Args:
+            event: Incoming event to enqueue or clean up if admission fails.
+        """
+        try:
+            self._event_queue.put_nowait(event)
+        except asyncio.QueueFull:
+            event.discard_before_pipeline("queue_full")
+        except EventQueueUnavailable as exc:
+            event.discard_before_pipeline(str(exc), status="cancelled")
+
+    async def submit_event(self, event: AstrMessageEvent) -> None:
+        """Wait for control-event capacity or try chat admission immediately.
+
+        Args:
+            event: Event whose kind determines the admission policy.
+        """
+        if not event.requires_reliable_admission:
+            self.commit_event(event)
+            return
+        try:
+            await self._event_queue.put(event)
+        except EventQueueUnavailable:
+            # The queue has already finalized the rejected event.
+            return
+        except asyncio.CancelledError:
+            if not isinstance(self._event_queue, EventQueue):
+                event.discard_before_pipeline(
+                    "submission_cancelled", status="cancelled"
+                )
+            raise
 
     def create_event(self, message: AstrBotMessage) -> AstrMessageEvent:
         """Creates a message event for this platform.

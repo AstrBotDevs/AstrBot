@@ -675,4 +675,4 @@ class KookPlatformAdapter(Platform):
         )
 
     async def handle_msg(self, message: AstrBotMessage):
-        self.commit_event(self.create_event(message))
+        await self.submit_event(self.create_event(message))

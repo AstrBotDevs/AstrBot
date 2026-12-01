@@ -8,12 +8,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from astrbot.core.event_bus import EventBus
+from astrbot.core.event_queue import EventQueue, EventQueueUnavailable
 from astrbot.core.message.components import Plain
 from astrbot.core.pipeline.scheduler import PipelineScheduler
 from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
+from astrbot.core.platform.platform import Platform
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.utils.active_event_registry import ActiveEventRegistry
 
@@ -105,7 +107,9 @@ async def test_stop_platform_drains_only_owned_messages(event_bus, monkeypatch):
         assert not unrelated.done()
         assert event_bus.event_queue.get_nowait() is other
         assert event_bus.event_queue.empty()
-        owned.trace.record.assert_called_once_with("pipeline_end", status="cancelled")
+        owned.discard_before_pipeline.assert_called_once_with(
+            "platform_stopped", status="cancelled"
+        )
         assert event_bus.stopped_platforms == {"bot"}
     finally:
         for task in (foreground, background, unrelated):
@@ -342,7 +346,9 @@ async def test_session_isolation_precedes_registration(
         plugin_manager=SimpleNamespace(
             context=SimpleNamespace(
                 get_config=lambda **_: config,
-                astrbot_config_mgr=SimpleNamespace(_create_message_config=lambda _: (config, frozenset())),
+                astrbot_config_mgr=SimpleNamespace(
+                    _create_message_config=lambda _: (config, frozenset())
+                ),
             )
         ),
         db_helper=None,
@@ -898,3 +904,244 @@ class TestEventFiltering:
 
             # Verify error was logged for missing scheduler
             mock_logger.error.assert_called_once()
+
+
+def _message_event(session_id, *, platform_id="bot", kind="message"):
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.sender = MessageMember("sender", "Sender")
+    message.message = [Plain(session_id)]
+    event = AstrMessageEvent(
+        session_id,
+        message,
+        PlatformMetadata(name="test", description="", id=platform_id),
+        session_id,
+    )
+    event.event_kind = kind
+    return event
+
+
+class _TestPlatform(Platform):
+    async def run(self):
+        pass
+
+    def meta(self):
+        return PlatformMetadata("bot", "test", "")
+
+
+@pytest.mark.asyncio
+async def test_pipeline_capacity_leaves_backlog_bounded_and_cancel_releases_slot(
+    mock_pipeline_scheduler, mock_config_manager, tmp_path, caplog
+):
+    queue = EventQueue(1)
+    platform = _TestPlatform({}, queue)
+    bus = EventBus(
+        queue,
+        {"test-conf-id": mock_pipeline_scheduler},
+        mock_config_manager,
+        max_in_flight=1,
+    )
+    started = asyncio.Queue()
+
+    async def execute(event):
+        started.put_nowait(event)
+        await asyncio.Event().wait()
+
+    mock_pipeline_scheduler.execute.side_effect = execute
+    first, queued, dropped = (
+        _message_event(name) for name in ("first", "queued", "dropped")
+    )
+    temporary_file = tmp_path / "dropped.txt"
+    temporary_file.touch()
+    dropped.track_temporary_local_file(str(temporary_file))
+    platform.commit_event(first)
+    dispatcher = asyncio.create_task(bus.dispatch())
+    try:
+        assert await asyncio.wait_for(started.get(), 1) is first
+        platform.commit_event(queued)
+        with patch.object(dropped.trace, "record", wraps=dropped.trace.record) as trace:
+            platform.commit_event(dropped)
+            trace.assert_called_once_with(
+                "pipeline_end", status="discarded", reason="queue_full", error=None
+            )
+        assert not temporary_file.exists()
+        assert "queue_full" in caplog.text
+        assert queue.full()
+        assert mock_pipeline_scheduler.execute.await_count == 1
+        next(iter(bus._pending_tasks)).cancel()
+        assert await asyncio.wait_for(started.get(), 1) is queued
+    finally:
+        await asyncio.wait_for(bus.close(), 1)
+        await dispatcher
+
+
+@pytest.mark.asyncio
+async def test_expiration_preserves_control_events_and_does_not_consume_capacity(
+    mock_pipeline_scheduler, mock_config_manager, monkeypatch, tmp_path
+):
+    queue = EventQueue(3)
+    bus = EventBus(
+        queue,
+        {"test-conf-id": mock_pipeline_scheduler},
+        mock_config_manager,
+        max_in_flight=1,
+        queue_ttl=5,
+    )
+    stale = _message_event("stale")
+    control = _message_event("control", kind="agent_wakeup")
+    fresh = _message_event("fresh")
+    temp_file = tmp_path / "stale.txt"
+    temp_file.touch()
+    stale.track_temporary_local_file(str(temp_file))
+    when = 10
+    monkeypatch.setattr("astrbot.core.event_queue.monotonic", lambda: when)
+    monkeypatch.setattr("astrbot.core.event_bus.monotonic", lambda: when)
+    queue.put_nowait(stale)
+    queue.put_nowait(control)
+    when += 5
+    queue.put_nowait(fresh)
+    processed = asyncio.Queue()
+    mock_pipeline_scheduler.execute.side_effect = processed.put_nowait
+    with patch.object(stale.trace, "record", wraps=stale.trace.record) as trace:
+        dispatcher = asyncio.create_task(bus.dispatch())
+        try:
+            assert await asyncio.wait_for(processed.get(), 1) is control
+            assert await asyncio.wait_for(processed.get(), 1) is fresh
+            assert not temp_file.exists()
+            trace.assert_called_once_with(
+                "pipeline_end", status="discarded", reason="queue_expired", error=None
+            )
+        finally:
+            await bus.close()
+            await dispatcher
+
+
+@pytest.mark.asyncio
+async def test_close_releases_saturated_dispatcher_and_waiting_ingress(
+    mock_pipeline_scheduler, mock_config_manager, tmp_path
+):
+    queue = EventQueue(1)
+    bus = EventBus(
+        queue,
+        {"test-conf-id": mock_pipeline_scheduler},
+        mock_config_manager,
+        max_in_flight=1,
+    )
+    started = asyncio.Event()
+    cleaned = asyncio.Event()
+
+    async def execute(event):
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            cleaned.set()
+
+    mock_pipeline_scheduler.execute.side_effect = execute
+    queue.put_nowait(_message_event("running"))
+    dispatcher = asyncio.create_task(bus.dispatch())
+    await asyncio.wait_for(started.wait(), 1)
+    queued, waiting = (
+        _message_event(name, kind="agent_wakeup") for name in ("queued", "waiting")
+    )
+    paths = [tmp_path / event.session_id for event in (queued, waiting)]
+    for event, path in zip((queued, waiting), paths, strict=True):
+        path.touch()
+        event.track_temporary_local_file(str(path))
+    queue.put_nowait(queued)
+    attempting = asyncio.Event()
+
+    async def put():
+        attempting.set()
+        await queue.put(waiting)
+
+    producer = asyncio.create_task(put())
+    await asyncio.wait_for(attempting.wait(), 1)
+    try:
+        with pytest.raises(EventQueueUnavailable, match="queue_waiter_limit"):
+            await queue.put(_message_event("excess", kind="agent_wakeup"))
+        assert not producer.done()
+    finally:
+        await asyncio.wait_for(bus.close(), 1)
+        await dispatcher
+        with pytest.raises(EventQueueUnavailable, match="bus_closed"):
+            await asyncio.wait_for(producer, 1)
+    assert cleaned.is_set()
+    assert not any(path.exists() for path in paths)
+    await asyncio.wait_for(queue.join(), 1)
+    assert mock_pipeline_scheduler.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_cancelled_control_submission_releases_admission_waiter(tmp_path):
+    queue = EventQueue(1)
+    platform = _TestPlatform({}, queue)
+    first = _message_event("first")
+    abandoned = _message_event("abandoned", kind="agent_wakeup")
+    temp_file = tmp_path / "abandoned"
+    temp_file.touch()
+    abandoned.track_temporary_local_file(str(temp_file))
+    replacement = _message_event("replacement", kind="agent_wakeup")
+    platform.commit_event(first)
+
+    async def submit(event, attempting):
+        attempting.set()
+        await platform.submit_event(event)
+
+    attempting = asyncio.Event()
+    producer = asyncio.create_task(submit(abandoned, attempting))
+    await asyncio.wait_for(attempting.wait(), 1)
+    producer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await producer
+    assert not temp_file.exists()
+    attempting.clear()
+    producer = asyncio.create_task(submit(replacement, attempting))
+    await asyncio.wait_for(attempting.wait(), 1)
+    assert queue.get_nowait() is first
+    await asyncio.wait_for(producer, 1)
+    assert queue.get_nowait() is replacement
+
+
+@pytest.mark.asyncio
+async def test_stop_platform_preserves_other_events_enqueue_time(
+    mock_config_manager, monkeypatch
+):
+    queue = EventQueue(2)
+    bus = EventBus(queue, {}, mock_config_manager)
+    retained = _message_event("retained", platform_id="other")
+    stopped = _message_event("stopped")
+    when = 10
+    monkeypatch.setattr("astrbot.core.event_queue.monotonic", lambda: when)
+    queue.put_nowait(retained)
+    queue.put_nowait(stopped)
+    when += 30
+    await bus.stop_platform("bot")
+
+    assert queue.get_nowait() is retained
+    assert retained.queued_at == 10
+    queue.task_done()
+    await asyncio.wait_for(queue.join(), 1)
+    with pytest.raises(EventQueueUnavailable, match="platform_stopped"):
+        await queue.put(_message_event("late", kind="agent_wakeup"))
+
+
+@pytest.mark.asyncio
+async def test_stopping_blocked_producer_preserves_other_platforms_backlog(
+    mock_config_manager,
+):
+    queue = EventQueue(1)
+    bus = EventBus(queue, {}, mock_config_manager)
+    retained = _message_event("retained", platform_id="other")
+    queue.put_nowait(retained)
+    joining = asyncio.create_task(queue.join())
+    producer = asyncio.create_task(queue.put(_message_event("waiting")))
+    await asyncio.sleep(0)
+    assert not producer.done()
+    await bus.stop_platform("bot")
+    with pytest.raises(EventQueueUnavailable, match="platform_stopped"):
+        await asyncio.wait_for(producer, 1)
+    assert not joining.done()
+    assert queue.get_nowait() is retained
+    queue.task_done()
+    await asyncio.wait_for(joining, 1)

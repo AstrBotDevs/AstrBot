@@ -1065,6 +1065,10 @@
           },
           "strategy": {
             "description": "Rate Limit Strategy"
+          },
+          "stall_pending_limit": {
+            "description": "Session stall capacity",
+            "hint": "Maximum messages per session waiting for the rate-limit window or session lock. Minimum 1."
           }
         }
       }
@@ -1383,6 +1387,20 @@
       "disable_metrics": {
         "description": "Disable Anonymous Usage Statistics",
         "hint": "When disabled, AstrBot will not upload anonymous usage statistics."
+      },
+      "message_ingress": {
+        "queue_capacity": {
+          "description": "Message queue capacity",
+          "hint": "Maximum queued messages. Minimum: 1. Restart AstrBot to apply."
+        },
+        "max_in_flight": {
+          "description": "Concurrent message pipeline limit",
+          "hint": "Maximum active message pipelines across all platforms. Minimum: 1. Restart AstrBot to apply."
+        },
+        "queue_ttl": {
+          "description": "Queued chat expiration (seconds)",
+          "hint": "Drop ordinary chat messages that wait this long for a pipeline slot. Minimum: 1. Restart AstrBot to apply."
+        }
       },
       "dashboard": {
         "trust_proxy_headers": {

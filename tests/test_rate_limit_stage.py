@@ -111,3 +111,71 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
     assert sleep_durations == pytest.approx([expected_stall, expected_stall])
     timestamps = list(limiter.event_timestamps[FakeEvent.unified_msg_origin])
     assert timestamps == sorted(timestamps)
+
+
+@pytest.mark.asyncio
+async def test_stall_limit_counts_lock_waiters_and_releases_slots(monkeypatch):
+    limiter = rate_limit_stage.RateLimitStage()
+    limiter.rate_limit_count = 1
+    limiter.rate_limit_time = timedelta(seconds=60)
+    limiter.rl_strategy = "stall"
+    limiter.stall_pending_limit = 2
+    sleeping = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fail_stall(_duration):
+        sleeping.set()
+        await release.wait()
+        raise RuntimeError("stall failed")
+
+    monkeypatch.setattr(rate_limit_stage.asyncio, "sleep", fail_stall)
+    await limiter.process(FakeEvent())
+    sleeper = asyncio.create_task(limiter.process(FakeEvent()))
+    await asyncio.wait_for(sleeping.wait(), 1)
+    attempting = asyncio.Event()
+
+    async def wait_for_lock():
+        attempting.set()
+        await limiter.process(FakeEvent())
+
+    waiter = asyncio.create_task(wait_for_lock())
+    await asyncio.wait_for(attempting.wait(), 1)
+    try:
+        excess = FakeEvent()
+        await asyncio.wait_for(limiter.process(excess), 1)
+        assert excess.stopped
+        independent = FakeEvent(unified_msg_origin="other:GroupMessage:test-session")
+        await asyncio.wait_for(limiter.process(independent), 1)
+        assert not independent.stopped
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+
+        attempting.clear()
+        waiter = asyncio.create_task(wait_for_lock())
+        await asyncio.wait_for(attempting.wait(), 1)
+        assert not waiter.done()
+        release.set()
+        for task in (sleeper, waiter):
+            with pytest.raises(RuntimeError, match="stall failed"):
+                await asyncio.wait_for(task, 1)
+        # The window remains exhausted, so a newly admitted event reaches sleep.
+        with pytest.raises(RuntimeError, match="stall failed"):
+            await asyncio.wait_for(limiter.process(FakeEvent()), 1)
+    finally:
+        sleeper.cancel()
+        waiter.cancel()
+        await asyncio.gather(sleeper, waiter, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_control_event_skips_chat_stall():
+    limiter = rate_limit_stage.RateLimitStage()
+    limiter.rate_limit_count = 1
+    limiter.rate_limit_time = timedelta(seconds=60)
+    limiter.rl_strategy = "stall"
+    await limiter.process(FakeEvent())
+    control = FakeEvent()
+    control.requires_reliable_admission = True
+    await asyncio.wait_for(limiter.process(control), 1)
+    assert not control.stopped
