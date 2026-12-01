@@ -217,6 +217,8 @@ class ProviderAnthropic(Provider):
                                     isinstance(state, dict)
                                     and state.get("type")
                                     == self._THINKING_SIGNATURE_TYPE
+                                    and state.get("base_url")
+                                    == (getattr(self, "base_url", "") or "")
                                     and isinstance(state.get("signature"), str)
                                     and state["signature"]
                                 ):
@@ -625,6 +627,7 @@ class ProviderAnthropic(Provider):
                     json.dumps(
                         {
                             "type": self._THINKING_SIGNATURE_TYPE,
+                            "base_url": getattr(self, "base_url", "") or "",
                             "signature": content_block.signature,
                         },
                         ensure_ascii=False,
@@ -788,6 +791,7 @@ class ProviderAnthropic(Provider):
                             json.dumps(
                                 {
                                     "type": self._THINKING_SIGNATURE_TYPE,
+                                    "base_url": getattr(self, "base_url", "") or "",
                                     "signature": event.delta.signature,
                                 },
                                 ensure_ascii=False,
