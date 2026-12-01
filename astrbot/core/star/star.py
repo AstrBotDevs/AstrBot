@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from astrbot.core.message.interactive_ui import ViewSpec
 
     from . import Star
+    from .isolated_command import IsolatedCommand
 
 
 @dataclass
@@ -76,6 +77,10 @@ class StarMetadata:
 
     views: list[ViewSpec] = field(default_factory=list)
     """插件注册的 Views 元数据。"""
+
+    isolated_command: IsolatedCommand | None = field(
+        default=None, repr=False, compare=False
+    )
 
     @property
     def plugin_id(self) -> str:
