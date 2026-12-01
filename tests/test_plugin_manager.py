@@ -2960,3 +2960,90 @@ def test_metadata_rejects_invalid_views(tmp_path, views):
     path.write_text(yaml.safe_dump(raw))
     with pytest.raises(ValueError):
         PluginManager._load_plugin_metadata(str(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_isolated_command_dispatch_and_reload(
+    plugin_manager_pm, local_updater, mock_event, monkeypatch
+):
+    from astrbot.core.message.message_event_result import MessageEventResult
+    from astrbot.core.pipeline.context_utils import call_handler
+
+    plugin_dir = local_updater
+    (plugin_dir / "main.py").write_text("raise AssertionError('legacy import')")
+    (plugin_dir / "isolated-command.json").write_text(
+        '{"command":"echo","permission":"admin"}'
+    )
+    (plugin_dir / "isolated.py").write_text(
+        'import os\n'
+        'def handle(text):\n'
+        '    os.write(1, b"noise")\n'
+        '    assert "ASTRBOT_ISOLATION_TEST_SECRET" not in os.environ\n'
+        '    return f"{os.getpid()}:{text}"\n'
+    )
+    monkeypatch.setenv("ASTRBOT_ISOLATION_TEST_SECRET", "private")
+    preferences = {}
+
+    async def get(key, default=None):
+        return preferences.get(key, default)
+
+    async def put(key, value):
+        preferences[key] = value
+
+    monkeypatch.setattr(star_manager_module.sp, "global_get", get)
+    monkeypatch.setattr(star_manager_module.sp, "global_put", put)
+    monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
+    monkeypatch.setattr(
+        plugin_manager_pm.context, "stars", star_manager_module.star_registry
+    )
+    module = f"data.plugins.{TEST_PLUGIN_DIR}.main"
+    try:
+        assert await plugin_manager_pm.load(specified_dir_name=TEST_PLUGIN_DIR) == (
+            True,
+            None,
+        )
+        assert module not in sys.modules
+        [handler] = star_manager_module.star_handlers_registry.get_handlers_by_module_name(
+            module
+        )
+        command, permission = handler.event_filters
+        mock_event.is_admin.return_value = False
+        assert not permission.filter(mock_event, {})
+        mock_event.is_admin.return_value = True
+        assert permission.filter(mock_event, {})
+        mock_event.get_message_str.return_value = "echo  hello   world"
+        assert command.filter(mock_event, {})
+        params = mock_event.set_extra.call_args.args[1]
+        mock_event.plain_result.side_effect = lambda text: MessageEventResult().message(
+            text
+        )
+        async for _ in call_handler(mock_event, handler.handler, **params):
+            pass
+        result = mock_event.set_result.call_args.args[0].get_plain_text()
+        pid, text = result.split(":", 1)
+        assert int(pid) != os.getpid()
+        assert text == "hello world"
+
+        await plugin_manager_pm.turn_off_plugin(TEST_PLUGIN_NAME)
+        with pytest.raises(RuntimeError, match="disabled"):
+            await handler.handler(mock_event, "stale event")
+        await plugin_manager_pm.turn_on_plugin(TEST_PLUGIN_NAME)
+        [reloaded] = star_manager_module.star_handlers_registry.get_handlers_by_module_name(
+            module
+        )
+        assert (
+            await reloaded.handler(mock_event, "again")
+        ).get_plain_text().endswith(":again")
+
+        (plugin_dir / "isolated-command.json").write_text("{}")
+        success, error = await plugin_manager_pm.reload(TEST_PLUGIN_NAME)
+        assert not success and "isolated command" in error
+        assert module not in sys.modules
+        assert not star_manager_module.star_handlers_registry.get_handlers_by_module_name(module)
+        _write_requirements(plugin_dir)
+        with pytest.raises(ValueError, match="cannot install requirements"):
+            await plugin_manager_pm._ensure_plugin_requirements(
+                str(plugin_dir), TEST_PLUGIN_NAME
+            )
+    finally:
+        plugin_manager_pm._cleanup_plugin_state(TEST_PLUGIN_DIR)

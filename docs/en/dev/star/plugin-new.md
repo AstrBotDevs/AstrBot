@@ -182,6 +182,29 @@ Currently, AstrBot manages plugin dependencies using pip's built-in `requirement
 
 > For the complete format of `requirements.txt`, please refer to the [pip official documentation](https://pip.pypa.io/en/stable/reference/requirements-file-format/).
 
+### Opt in to an isolated text command
+
+For a stateless, standard-library-only command, keep the usual `metadata.yaml` and add these two files at the plugin root. Do not include a legacy `main.py` or `<directory>.py`; older hosts will then skip the plugin instead of importing it. Without the manifest, existing plugins keep their normal in-process lifecycle.
+
+`isolated-command.json` selects one command and its initial caller permission (`admin` or `member`):
+
+```json
+{"command":"echo", "permission":"member"}
+```
+
+`isolated.py` implements one synchronous function:
+
+```python
+def handle(text: str) -> str | None:
+    return text or None
+```
+
+With `/` as the wake prefix, `/echo hello world` passes `"hello world"`. Command matching, whitespace normalization, permissions and command overrides use the regular host command pipeline. Return plain text to reply, or `None` for no reply. No event, sender ID, bot context, credentials or message history is sent. A call has a 10-second deadline and each UTF-8 JSON frame is limited to 64 KiB, including its envelope. The host rejects overlapping calls to the same plugin as busy.
+
+Each accepted call starts a fresh Python process. Module globals do not persist. Failure or timeout does not replay the request; the next call starts clean. Disabling, reloading or stopping the plugin cancels its worker. Worker stdout/stderr are discarded. Hooks, decorators, async functions, generators, SDK objects, rich replies, views, config schemas and `requirements.txt` are not supported. To migrate a legacy plugin, extract its text-only logic into `handle` before opting in; plugins needing other APIs should remain in process.
+
+This boundary isolates the interpreter, **not the OS user**. It does not sandbox filesystem or network access, memory usage or child processes. Only install trusted plugins; a worker runs with the bot's OS permissions.
+
 ## Development Principles
 
 Thank you for contributing to the AstrBot ecosystem. Please follow these principles when developing plugins, which are also good programming practices:
