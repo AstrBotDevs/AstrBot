@@ -454,12 +454,6 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       return source
     }
 
-    if (source.gm_vertexai && source.gm_vertex_models === undefined) {
-      source.gm_vertex_models = providers.value
-        .filter(p => p.provider_source_id === source.id && p.model)
-        .map(p => p.model)
-    }
-
     if (source.provider === 'ollama' && source.ollama_disable_thinking === undefined) {
       source.ollama_disable_thinking = false
     }
@@ -647,7 +641,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
           metadata: metadataMap?.[model] || null
         }))
         if (availableModels.value.length === 0) {
-          showMessage(tm('models.noModelsFound'), 'info')
+          showMessage(tm(selectedProviderSource.value?.gm_vertexai ? 'models.vertexEmpty' : 'models.noModelsFound'), 'info')
         }
       } else {
         throw new Error(response.data.message || tm('models.fetchError'))

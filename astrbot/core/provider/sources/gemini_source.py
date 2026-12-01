@@ -122,7 +122,9 @@ class ProviderGoogleGenAI(Provider):
         self.vertexai: bool = bool(provider_config.get("gm_vertexai", False))
         # An empty API base lets the SDK pick the default endpoint (required for
         # Vertex AI, whose endpoint depends on the configured location).
-        self.api_base: str | None = provider_config.get("api_base", None) or None
+        self.api_base: str | None = (
+            provider_config.get("api_base") or ""
+        ).strip() or None
         if self.api_base and self.api_base.endswith("/"):
             self.api_base = self.api_base[:-1]
 
@@ -161,12 +163,12 @@ class ProviderGoogleGenAI(Provider):
 
         options = {}
         if self.vertexai:
-            project = self.provider_config.get("gm_vertex_project")
+            project = (self.provider_config.get("gm_vertex_project") or "").strip()
             if project or not self.chosen_api_key:
                 options["project"] = project or None
                 options["location"] = (
-                    self.provider_config.get("gm_vertex_location") or "global"
-                )
+                    self.provider_config.get("gm_vertex_location") or ""
+                ).strip() or "global"
         self.client = genai.Client(
             vertexai=True if self.vertexai else None,
             api_key=self.chosen_api_key or None,
@@ -1349,8 +1351,16 @@ class ProviderGoogleGenAI(Provider):
     async def get_models(self):
         if self.vertexai:
             # Model Garden lists publisher models regardless of project prediction access.
-            model_ids = self.provider_config.get("gm_vertex_models", [])
-            return list(dict.fromkeys(m.strip() for m in model_ids if m.strip()))
+            model_ids = self.provider_config.get(
+                "gm_vertex_models", [self.provider_config.get("model")]
+            )
+            if not isinstance(model_ids, list):
+                return []
+            return list(
+                dict.fromkeys(
+                    m.strip() for m in model_ids if isinstance(m, str) and m.strip()
+                )
+            )
         try:
             models = await retry_provider_request(
                 "Gemini",

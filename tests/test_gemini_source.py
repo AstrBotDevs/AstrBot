@@ -342,6 +342,29 @@ async def test_vertex_picker_does_not_advertise_publisher_catalog():
     assert await provider.get_models() == []
 
 
+def test_vertex_picker_legacy_sources_only_inherit_their_own_models():
+    from astrbot.dashboard.services.config_service import ProviderConfigService
+
+    config = {
+        "provider_sources": [
+            {"id": "legacy", "gm_vertexai": True},
+            {"id": "cleared", "gm_vertexai": True, "gm_vertex_models": []},
+        ],
+        "provider": [
+            {"provider_source_id": "legacy", "model": " allowed "},
+            {"provider_source_id": "legacy", "model": "allowed"},
+            {"provider_source_id": "cleared", "model": "other"},
+        ],
+    }
+    service = ProviderConfigService(
+        SimpleNamespace(astrbot_config=config, provider_manager=None)
+    )
+    legacy, cleared = service.list_provider_sources()["provider_sources"]
+    assert legacy["gm_vertex_models"] == ["allowed"]
+    assert cleared["gm_vertex_models"] == []
+    assert "gm_vertex_models" not in config["provider_sources"][0]
+
+
 def _gemini_part(*, text=None, thought=None, function_call=None):
     return SimpleNamespace(
         text=text,

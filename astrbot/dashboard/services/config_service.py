@@ -1612,13 +1612,32 @@ class ProviderConfigService:
         return {
             "config_schema": config_schema,
             "providers": providers,
-            "provider_sources": self.config.get("provider_sources", []),
+            **self.list_provider_sources(),
             "model_metadata": model_metadata,
         }
 
     def list_provider_sources(self) -> dict:
+        sources = [
+            self._with_vertex_model_defaults(source)
+            for source in self.config.get("provider_sources", [])
+        ]
+        return {"provider_sources": copy.deepcopy(sources)}
+
+    def _with_vertex_model_defaults(self, source: dict) -> dict:
+        if not source.get("gm_vertexai") or "gm_vertex_models" in source:
+            return source
+        models = (
+            p.get("model")
+            for p in self.config.get("provider", [])
+            if p.get("provider_source_id") == source["id"]
+        )
         return {
-            "provider_sources": copy.deepcopy(self.config.get("provider_sources", []))
+            **source,
+            "gm_vertex_models": list(
+                dict.fromkeys(
+                    m.strip() for m in models if isinstance(m, str) and m.strip()
+                )
+            ),
         }
 
     def get_provider_source(self, source_id: str) -> dict:
@@ -1725,15 +1744,6 @@ class ProviderConfigService:
         if cls_type is None or not issubclass(cls_type, Provider):
             raise ValueError(f"Provider source {source_id} does not support model list")
 
-        if source.get("gm_vertexai") and "gm_vertex_models" not in source:
-            source = {
-                **source,
-                "gm_vertex_models": [
-                    p["model"]
-                    for p in self.config.get("provider", [])
-                    if p.get("provider_source_id") == source_id and p.get("model")
-                ],
-            }
         inst = cls_type(source, {})
         init_fn = getattr(inst, "initialize", None)
         if callable(init_fn):
@@ -2019,7 +2029,7 @@ class ProviderConfigService:
     def _find_provider_source(self, source_id: str) -> dict | None:
         for source in self.config.get("provider_sources", []):
             if source.get("id") == source_id:
-                return source
+                return self._with_vertex_model_defaults(source)
         return None
 
     def _resolve_provider_type(self, capability: str | None) -> str | None:

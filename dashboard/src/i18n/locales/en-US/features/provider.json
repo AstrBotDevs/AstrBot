@@ -164,6 +164,7 @@
     "available": "Available Models",
     "configured": "Configured Models",
     "empty": "No configured models yet. Click \"Fetch Models\" above to add.",
+    "vertexEmpty": "Add model IDs for this Vertex source under Advanced Configuration, then fetch again, or choose Custom Model.",
     "noModelsFound": "No available models found",
     "fetchError": "Failed to fetch models",
     "addSuccess": "Model {model} added successfully",
