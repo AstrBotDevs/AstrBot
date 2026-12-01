@@ -61,6 +61,7 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
+from .sdk_plugin_metadata import is_sdk_plugin_dir
 from .star import star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
@@ -227,6 +228,9 @@ class PluginManager:
         self.failed_plugin_dict = {}
         """加载失败插件的信息，用于后续可能的热重载"""
 
+        self._sdk_plugin_manager = None
+        """新版 SDK 插件管理器（懒加载，未安装 astrbot-sdk 时保持为 None）"""
+
         self.failed_plugin_info = ""
         if os.getenv("ASTRBOT_RELOAD", "0") == "1":
             asyncio.create_task(self._watch_plugins_changes())
@@ -307,6 +311,8 @@ class PluginManager:
             if d.startswith((".plugin-install-", ".plugin-upload-", ".plugin-backup-")):
                 continue
             if os.path.isdir(os.path.join(path, d)):
+                if is_sdk_plugin_dir(os.path.join(path, d)):
+                    continue
                 if os.path.exists(os.path.join(path, d, "main.py")):
                     module_str = "main"
                 elif os.path.exists(os.path.join(path, d, d + ".py")):
@@ -1027,12 +1033,13 @@ class PluginManager:
             else:
                 return False, error
 
-    async def reload(self, specified_plugin_name=None):
+    async def reload(self, specified_plugin_name=None, *, config_only: bool = False):
         """重新加载插件
 
         Args:
             specified_plugin_name (str, optional): 要重载的特定插件名称。
                                                  如果为 None，则重载所有插件。
+            config_only: Apply saved settings in place for an SDK Runner.
 
         Returns:
             tuple: 返回 load() 方法的结果，包含 (success, error_message)
@@ -1069,6 +1076,20 @@ class PluginManager:
             else:
                 # 只重载指定插件
                 smd = star_map.get(specified_module_path)
+                if smd is not None and specified_module_path.startswith(
+                    "sdk_bridge.",
+                ):
+                    # The bridge owns SDK plugin reloads.
+                    if self._sdk_plugin_manager is not None:
+                        if config_only and smd.config is not None:
+                            bridge = self._sdk_plugin_manager.bridges.get(
+                                smd.root_dir_name
+                            )
+                            if bridge is not None:
+                                await bridge.reconfigure(smd.config)
+                                return True, None
+                        await self._sdk_plugin_manager.unload(smd.root_dir_name)
+                    return await self.load(specified_dir_name=smd.root_dir_name)
                 if smd:
                     try:
                         await self._terminate_plugin(smd)
@@ -1590,10 +1611,116 @@ class PluginManager:
             logger.error(f"Failed to synchronize command configuration: {e!s}")
             logger.error(traceback.format_exc())
 
+        if not specified_module_path:
+            sdk_dirs = []
+            if os.path.isdir(self.plugin_store_path):
+                # Iterate in raw os.listdir order to match the in-process
+                # loader (_get_modules): handler registration order follows
+                # plugin load order, so both runtimes must agree.
+                sdk_dirs = [
+                    d
+                    for d in os.listdir(self.plugin_store_path)
+                    if is_sdk_plugin_dir(
+                        os.path.join(self.plugin_store_path, d),
+                    )
+                ]
+            if specified_dir_name:
+                sdk_dirs = [d for d in sdk_dirs if d == specified_dir_name]
+            if sdk_dirs:
+                has_load_error = (
+                    await self._load_sdk_plugins(sdk_dirs) or has_load_error
+                )
+            has_load_error = (
+                await self._load_external_sdk_plugins(specified_dir_name)
+                or has_load_error
+            )
+
         self._rebuild_failed_plugin_info()
         if has_load_error:
             return False, self.failed_plugin_info
         return True, None
+
+    async def _load_sdk_plugins(self, sdk_dirs: list[str]) -> bool:
+        """加载新版 SDK 插件（schema_version 2，隔离运行）。
+
+        Args:
+            sdk_dirs: 通过 metadata.yaml 识别出的 SDK 插件目录名列表。
+
+        Returns:
+            是否有插件加载失败。
+        """
+        try:
+            from .sdk_bridge import SDKPluginManager
+        except ImportError as e:
+            logger.error(
+                "检测到新版 SDK 插件，但当前环境未安装 astrbot-sdk，跳过加载: %s",
+                e,
+            )
+            return True
+
+        if self._sdk_plugin_manager is None:
+            self._sdk_plugin_manager = SDKPluginManager(
+                self.context,
+                self.plugin_store_path,
+            )
+
+        has_error = False
+        for dir_name in sdk_dirs:
+            try:
+                await self._sdk_plugin_manager.load_all(
+                    specified_dir_name=dir_name,
+                )
+            except Exception as e:
+                error_trace = traceback.format_exc()
+                logger.error(f"Failed to load SDK plugin {dir_name}: {e!s}")
+                logger.error(error_trace)
+                self.failed_plugin_dict[dir_name] = self._build_failed_plugin_record(
+                    root_dir_name=dir_name,
+                    plugin_dir_path=os.path.join(
+                        self.plugin_store_path,
+                        dir_name,
+                    ),
+                    reserved=False,
+                    error=e,
+                    error_trace=error_trace,
+                )
+                has_error = True
+        return has_error
+
+    async def _load_external_sdk_plugins(
+        self,
+        specified_name: str | None = None,
+    ) -> bool:
+        """加载外部 SDK 插件（Runner 通过 WebSocket 拨入，非本地目录）。
+
+        Args:
+            specified_name: 仅加载该名称的外部插件。
+
+        Returns:
+            是否有插件加载失败。
+        """
+        try:
+            from .sdk_bridge import SDKPluginManager
+        except ImportError:
+            # astrbot-sdk is optional; without it there are no external
+            # plugins to load either.
+            return False
+
+        if self._sdk_plugin_manager is None:
+            self._sdk_plugin_manager = SDKPluginManager(
+                self.context,
+                self.plugin_store_path,
+            )
+
+        try:
+            await self._sdk_plugin_manager.load_external(
+                specified_name=specified_name,
+            )
+        except Exception as e:
+            logger.error(f"Failed to load external SDK plugins: {e!s}")
+            logger.error(traceback.format_exc())
+            return True
+        return False
 
     async def _cleanup_failed_plugin_install(
         self,

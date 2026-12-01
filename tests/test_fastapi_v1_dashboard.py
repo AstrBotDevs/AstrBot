@@ -693,6 +693,7 @@ def fake_core_lifecycle():
 
     demo_plugin = SimpleNamespace(
         name="astrbot_plugin_demo",
+        module_path="data.plugins.astrbot_plugin_demo.main",
         repo=None,
         author="demo",
         desc="Demo plugin",
