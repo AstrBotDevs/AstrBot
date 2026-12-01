@@ -15,7 +15,7 @@
 >
 > - `self.context.conversation_manager` 保留为 `self.context.conversations` 的兼容别名。
 > - 将 `event.conversation_events` 和 `get_conversation_events()` 替换为 `append_message()` 或 `append_plugin_event()`。
-> - 将 `update_conversation_title()` 和 `update_conversation_persona_id()` 替换为 `update_conversation(..., title=...)` 和 `update_conversation(..., persona_id=...)`。
+> - `update_conversation_title()` 和 `update_conversation_persona_id()` 作为已弃用的兼容方法保留，分别调用 `update_conversation(..., title=...)` 和 `update_conversation(..., persona_id=...)`。人格更新对整个会话生效。
 > - 平台历史关联中的 `llm_checkpoint_id` 改用 `turn_id` 和 `context_event_id`。
 
 ### 追加模型消息 `append_message`

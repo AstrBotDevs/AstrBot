@@ -368,6 +368,26 @@ async def test_explicit_switches_lists_restore_and_profile_changes(
 
 
 @pytest.mark.asyncio
+async def test_legacy_conversation_update_methods(override_environment):
+    _, acm, db = override_environment
+    conversations = ConversationManager(db, acm)
+    previous_id = await conversations.new_conversation(UMO, title="previous")
+    current_id = await conversations.new_conversation(UMO, title="current")
+
+    with pytest.warns(DeprecationWarning, match="title parameter"):
+        await conversations.update_conversation_title(UMO, "renamed", previous_id)
+    with pytest.warns(DeprecationWarning, match="persona_id parameter"):
+        await conversations.update_conversation_persona_id(UMO, "B")
+
+    previous = await db.get_conversation_by_id(previous_id)
+    current = await db.get_conversation_by_id(current_id)
+    assert previous.title == "renamed"
+    assert current.title == "current"
+    assert current.persona_id == "B"
+    assert (await overrides.get_overrides(UMO))["agent.config.persona.persona_id"] == "B"
+
+
+@pytest.mark.asyncio
 async def test_model_and_persona_writes_use_same_overrides(override_environment):
     prefs, acm, db = override_environment
     manager = ProviderManager.__new__(ProviderManager)
