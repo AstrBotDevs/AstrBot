@@ -66,6 +66,18 @@
           </div>
         </div>
         <div class="d-flex align-center ga-1">
+          <v-btn
+            v-if="isEntryModified(entry)"
+            icon
+            size="small"
+            variant="text"
+            color="primary"
+            :title="resetEntryText"
+            :aria-label="resetEntryText"
+            @click.stop="resetEntry(entryIndex)"
+          >
+            <v-icon>mdi-restore</v-icon>
+          </v-btn>
           <v-btn icon size="small" variant="text" color="error" @click.stop="removeEntry(entryIndex)">
             <v-icon>mdi-delete</v-icon>
           </v-btn>
@@ -164,6 +176,10 @@ import { computed, ref, watch } from 'vue'
 import ConfigItemRenderer from './ConfigItemRenderer.vue'
 import { useI18n } from '@/i18n/composables'
 import { useConfigTextResolver } from '@/composables/useConfigTextResolver'
+import {
+  getPluginConfigDefaultValue,
+  isPluginConfigValueModified
+} from '@/utils/pluginConfigDefaults.mjs'
 
 const props = defineProps({
   modelValue: {
@@ -197,6 +213,7 @@ const expandedEntries = ref({})
 const safeText = (val, fallback) => (val && typeof val === 'string' ? val : fallback)
 const addButtonText = computed(() => safeText(t('core.common.templateList.addEntry'), '添加条目'))
 const emptyHintText = computed(() => safeText(t('core.common.templateList.empty'), '暂无条目，请先选择模板并添加。'))
+const resetEntryText = computed(() => safeText(t('core.common.templateList.resetEntry'), '还原此条目的模板默认值'))
 const defaultValueMap = {
   int: 0,
   float: 0.0,
@@ -339,6 +356,31 @@ function removeEntry(index) {
     rebuilt[idx] = expandedEntries.value[sourceIdx] ?? false
   })
   expandedEntries.value = rebuilt
+  emit('update:modelValue', next)
+}
+
+function isEntryModified(entry) {
+  const template = getTemplate(entry)
+  if (!template) return false
+  return isPluginConfigValueModified(entry, {
+    default: {
+      __template_key: entry.__template_key,
+      ...buildDefaults(template.items || {})
+    }
+  })
+}
+
+function resetEntry(index) {
+  const entry = props.modelValue?.[index]
+  if (!entry || !isEntryModified(entry)) return
+  const template = getTemplate(entry)
+  const next = [...props.modelValue]
+  next[index] = getPluginConfigDefaultValue({
+    default: {
+      __template_key: entry.__template_key,
+      ...buildDefaults(template.items || {})
+    }
+  })
   emit('update:modelValue', next)
 }
 
