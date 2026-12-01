@@ -127,7 +127,7 @@ class ResultDecorateStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> AsyncGenerator[None, None]:
         result = event.get_result()
         if result is None or not result.chain:
             return
@@ -302,7 +302,10 @@ class ResultDecorateStage(Stage):
             ):
                 # inject reasoning content to chain
                 reasoning_content = str(event.get_extra("_llm_reasoning_content"))
-                if event.get_platform_name() == "lark":
+                if event.get_platform_name() == "webchat":
+                    # Deliver reasoning with the reply, outside its plain-text segments.
+                    event.set_extra("_webchat_pending_reasoning", reasoning_content)
+                elif event.get_platform_name() == "lark":
                     result.chain.insert(
                         0,
                         Json(

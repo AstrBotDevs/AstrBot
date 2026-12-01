@@ -26,6 +26,7 @@ export interface ChatPreferences {
     projectsExpanded?: boolean;
     sessionsExpanded?: boolean;
     navigationInSidebar?: boolean;
+    sidebarWidth?: number;
     draft?: string;
     workbench?: WorkbenchLayout;
   };

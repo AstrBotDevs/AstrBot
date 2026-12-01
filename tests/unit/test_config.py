@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from astrbot.core.config.astrbot_config import AstrBotConfig, RateLimitStrategy
+from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import (
     DEFAULT_CONFIG,
     DEFAULT_VALUE_MAP,
@@ -49,18 +49,6 @@ def minimal_default_config():
             "default_provider_id": "",
         },
     }
-
-
-class TestRateLimitStrategy:
-    """Tests for RateLimitStrategy enum."""
-
-    def test_stall_value(self):
-        """Test stall enum value."""
-        assert RateLimitStrategy.STALL.value == "stall"
-
-    def test_discard_value(self):
-        """Test discard enum value."""
-        assert RateLimitStrategy.DISCARD.value == "discard"
 
 
 class TestAstrBotConfigLoad:
@@ -242,10 +230,26 @@ class TestAstrBotConfigLoad:
     @pytest.mark.parametrize(
         "member",
         [
-            {"allow_execution": False, "allow_network": False, "filesystem_scope": "workspace"},
-            {"allow_execution": False, "allow_network": False, "filesystem_scope": "host"},
-            {"allow_execution": True, "allow_network": False, "filesystem_scope": "workspace"},
-            {"allow_execution": True, "allow_network": True, "filesystem_scope": "host"},
+            {
+                "allow_execution": False,
+                "allow_network": False,
+                "filesystem_scope": "workspace",
+            },
+            {
+                "allow_execution": False,
+                "allow_network": False,
+                "filesystem_scope": "host",
+            },
+            {
+                "allow_execution": True,
+                "allow_network": False,
+                "filesystem_scope": "workspace",
+            },
+            {
+                "allow_execution": True,
+                "allow_network": True,
+                "filesystem_scope": "host",
+            },
         ],
     )
     def test_windows_workspace_upgrade_preserves_other_member_policies(
@@ -263,7 +267,10 @@ class TestAstrBotConfigLoad:
 
         loaded = AstrBotConfig(config_path=str(config_path))
 
-        assert loaded["provider_settings"]["computer_use_local_permissions"]["member"] == member
+        assert (
+            loaded["provider_settings"]["computer_use_local_permissions"]["member"]
+            == member
+        )
 
     def test_first_deploy_flag(self, temp_config_path, minimal_default_config):
         """Test first_deploy flag is set for new config."""

@@ -711,7 +711,7 @@ class ChatService:
             return {"text": text.strip(), "provider_id": provider.meta().id}
         except UploadTooLargeError as exc:
             raise ChatServiceError("Recording exceeds the 25 MB limit") from exc
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise ChatServiceError("Audio transcription timed out") from exc
         except ChatServiceError:
             raise
@@ -1086,7 +1086,7 @@ class ChatService:
                         break
                     try:
                         item = await asyncio.wait_for(subscriber.get(), timeout=1)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         yield SSE_HEARTBEAT
                         continue
                     if item is None:
@@ -1212,6 +1212,7 @@ class ChatService:
                 },
             )
 
+        finalized = False
         self.running_convs[run.session_id] = True
         try:
             while True:
@@ -1239,7 +1240,9 @@ class ChatService:
                             **await self._resolve_chat_provider(thread_umo),
                         }
                     await save_reply(final=True)
-                    run.status = "completed"
+                    finalized = True
+                    if run.status != "failed":
+                        run.status = "completed"
                     break
 
                 if chain_type == "agent_stats":
@@ -1286,6 +1289,7 @@ class ChatService:
                             },
                         }
                 elif msg_type == "error":
+                    run.status = "failed"
                     error = (
                         result_text
                         if isinstance(result_text, dict)
@@ -1346,7 +1350,7 @@ class ChatService:
             self._publish_chat_run(run, {"type": "error", "data": error})
         finally:
             try:
-                if run.status != "completed":
+                if not finalized:
                     await save_reply(final=True)
             except Exception as exc:
                 logger.exception(

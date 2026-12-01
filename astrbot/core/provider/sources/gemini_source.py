@@ -5,7 +5,7 @@ import logging
 import random
 import re
 from collections.abc import AsyncGenerator
-from contextlib import AsyncExitStack, aclosing, asynccontextmanager
+from contextlib import AsyncExitStack, aclosing
 from typing import Literal, cast
 
 import httpx
@@ -23,6 +23,7 @@ from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
+    is_recoverable_image_error,
     resolve_media_ref_to_base64_data,
 )
 from astrbot.core.utils.network_utils import is_connection_error, log_connection_failure
@@ -123,8 +124,6 @@ class ProviderGoogleGenAI(Provider):
             self.api_base = self.api_base[:-1]
 
         self._http_client: httpx.AsyncClient | None = None
-        self._stale_http_clients: list[httpx.AsyncClient] = []
-        self._request_lock = asyncio.Lock()
         self._init_client()
         self.set_model(provider_config.get("model", "unknown"))
         self._init_safety_settings()
@@ -151,13 +150,10 @@ class ProviderGoogleGenAI(Provider):
         else:
             async_client_kwargs["trust_env"] = True
 
-        # Track the previous client so it can be closed in terminate() instead
-        # of leaking when _init_client is called again (e.g. via set_key).
-        # Only the most recent stale client is kept to avoid unbounded growth.
-        if self._http_client is not None:
-            self._stale_http_clients = [self._http_client]
-
-        self._http_client = httpx.AsyncClient(**async_client_kwargs)
+        # API key rotation rebuilds the SDK client, but its transport settings
+        # remain unchanged and the existing connection pool can be reused.
+        if self._http_client is None:
+            self._http_client = httpx.AsyncClient(**async_client_kwargs)
         http_options.httpx_async_client = self._http_client
 
         self.client = genai.Client(
@@ -168,41 +164,6 @@ class ProviderGoogleGenAI(Provider):
         headers = self.client._api_client._http_options.headers
         headers["user-agent"] = self.request_headers["User-Agent"]
         headers.pop("User-Agent", None)
-
-    @asynccontextmanager
-    async def _conversation_header(self, conversation_id: str | None):
-        """Temporarily attach a conversation ID to a Gemini HTTP request.
-
-        Args:
-            conversation_id: AstrBot conversation ID to associate with the request.
-
-        Yields:
-            Control while the request is using the temporary header.
-        """
-        http_options = getattr(getattr(self, "client", None), "_api_client", None)
-        http_options = getattr(http_options, "_http_options", None)
-        headers = getattr(http_options, "headers", None)
-        conversation_headers = build_conversation_headers(conversation_id)
-        if not isinstance(headers, dict) or not conversation_headers:
-            yield
-            return
-
-        request_lock = getattr(self, "_request_lock", None)
-        if request_lock is None:
-            request_lock = asyncio.Lock()
-            self._request_lock = request_lock
-        header_name, header_value = next(iter(conversation_headers.items()))
-        missing = object()
-        async with request_lock:
-            previous_value = headers.get(header_name, missing)
-            headers[header_name] = header_value
-            try:
-                yield
-            finally:
-                if previous_value is missing:
-                    headers.pop(header_name, None)
-                else:
-                    headers[header_name] = previous_value
 
     def _init_safety_settings(self) -> None:
         """初始化安全设置"""
@@ -217,13 +178,16 @@ class ProviderGoogleGenAI(Provider):
             and threshold_str in self.THRESHOLD_MAPPING
         ]
 
-    async def _handle_api_error(self, e: APIError, keys: list[str]) -> bool:
+    async def _handle_api_error(
+        self, e: APIError, keys: list[str], failed_key: str
+    ) -> bool:
         """处理API错误，返回是否需要重试"""
         if e.message is None:
             e.message = ""
 
         if e.code == 429 or "API key not valid" in e.message:
-            keys.remove(self.chosen_api_key)
+            if failed_key in keys:
+                keys.remove(failed_key)
             if len(keys) > 0:
                 self.set_key(random.choice(keys))
                 logger.warning(
@@ -253,6 +217,7 @@ class ProviderGoogleGenAI(Provider):
         tool_choice: Literal["auto", "required"] = "auto",
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
+        conversation_id: str | None = None,
     ) -> types.GenerateContentConfig:
         """Build the shared generation config for regular and streaming requests.
 
@@ -262,6 +227,7 @@ class ProviderGoogleGenAI(Provider):
             tool_choice: Whether function calling is automatic or required.
             system_instruction: System prompt for the request.
             modalities: Requested response modalities.
+            conversation_id: Conversation ID sent through request-scoped headers.
 
         Returns:
             SDK config with explicit generation parameters and adapter settings.
@@ -460,8 +426,12 @@ class ProviderGoogleGenAI(Provider):
                     continue
                 break
 
+        conversation_headers = build_conversation_headers(conversation_id)
         return types.GenerateContentConfig(
             **generation_config,
+            http_options=types.HttpOptions(headers=conversation_headers)
+            if conversation_headers
+            else None,
             system_instruction=system_instruction,
             response_modalities=modalities,
             tools=cast(types.ToolListUnion | None, tool_list),
@@ -482,21 +452,35 @@ class ProviderGoogleGenAI(Provider):
                 logger.warning("Text content is empty, added a space as placeholder.")
             return types.Part.from_text(text=content_a)
 
-        async def process_image_url(image_url_dict: dict) -> types.Part:
+        async def resolve_image_url(image_url_dict: dict) -> tuple[bytes, str] | None:
             url = image_url_dict["url"]
-            image_data = await resolve_media_ref_to_base64_data(
-                url,
-                media_type="image",
-                strict=True,
-            )
-            if image_data is None:
-                raise ValueError(
-                    f"Failed to resolve Gemini history image: {describe_media_ref(url)}"
+            try:
+                image_data = await resolve_media_ref_to_base64_data(
+                    url,
+                    media_type="image",
+                    strict=True,
                 )
-            return types.Part.from_bytes(
-                data=base64.b64decode(image_data.base64_data),
-                mime_type=image_data.mime_type,
-            )
+            except Exception as exc:
+                if not is_recoverable_image_error(exc):
+                    raise
+                # Strict resolution exposes the cause. A declared-recoverable
+                # image error drops only this image, not the whole request.
+                logger.warning(
+                    "Conversation payload image is unavailable (%s): %s",
+                    type(exc).__name__,
+                    describe_media_ref(url),
+                )
+                return None
+            if image_data is None:
+                # Strict resolution raises instead of returning None today, so
+                # a future contract change must still skip the image rather
+                # than fail when the data is dereferenced below.
+                logger.warning(
+                    "Conversation payload image is unavailable (no data): %s",
+                    describe_media_ref(url),
+                )
+                return None
+            return base64.b64decode(image_data.base64_data), image_data.mime_type
 
         async def process_audio_url(audio_url_dict: dict) -> types.Part:
             url = audio_url_dict["url"]
@@ -525,6 +509,12 @@ class ProviderGoogleGenAI(Provider):
             else:
                 contents.append(content_cls(parts=part))
 
+        model = _normalize_gemini_model_name(payloads.get("model", ""))
+        version = re.match(r"gemini-(\d+)(?:[.-]|$)", model)
+        native_tool_images = version is not None and int(version[1]) >= 3
+        # Parallel calls to the same tool may lack distinct call IDs. The runner
+        # records the producing response's position when it reads each image.
+        tool_responses: dict[int, types.FunctionResponse] = {}
         gemini_contents: list[types.Content] = []
         tool_call_names: dict[str, str] = {}
         messages = payloads["messages"]
@@ -538,9 +528,42 @@ class ProviderGoogleGenAI(Provider):
                         if item["type"] == "text":
                             parts.append(types.Part.from_text(text=item["text"] or " "))
                         elif item["type"] == "image_url":
-                            parts.append(await process_image_url(item["image_url"]))
+                            image_url = item["image_url"]
+                            resolved_image = await resolve_image_url(image_url)
+                            if resolved_image is None:
+                                continue
+                            data, mime_type = resolved_image
+                            response = tool_responses.get(
+                                image_url.get("tool_result_index")
+                            )
+                            if response is not None and mime_type in {
+                                "image/png",
+                                "image/jpeg",
+                                "image/webp",
+                            }:
+                                if response.parts is None:
+                                    response.parts = []
+                                response.parts.append(
+                                    types.FunctionResponsePart.from_bytes(
+                                        data=data, mime_type=mime_type
+                                    )
+                                )
+                            else:
+                                parts.append(
+                                    types.Part.from_bytes(
+                                        data=data, mime_type=mime_type
+                                    )
+                                )
                         elif item["type"] == "audio_url":
                             parts.append(await process_audio_url(item["audio_url"]))
+                    if not parts and not (
+                        gemini_contents
+                        and isinstance(gemini_contents[-1], types.UserContent)
+                        and gemini_contents[-1].parts
+                    ):
+                        # An image-only turn whose image was skipped still needs
+                        # a non-empty UserContent for a valid request.
+                        parts = [types.Part.from_text(text=" ")]
                 else:
                     parts = [create_text_part(content)]
                 append_or_extend(gemini_contents, parts, types.UserContent)
@@ -653,22 +676,26 @@ class ProviderGoogleGenAI(Provider):
                         ),
                         tool_call_id,
                     )
-                part = types.Part.from_function_response(
+                response = types.FunctionResponse(
                     name=func_name,
                     response={
                         "name": func_name,
                         "content": message["content"],
                     },
                 )
-                if (
-                    tool_call_id
-                    and tool_call_id != func_name
-                    and part.function_response is not None
-                ):
-                    part.function_response.id = tool_call_id
+                if tool_call_id and tool_call_id != func_name:
+                    response.id = tool_call_id
 
-                parts = [part]
-                append_or_extend(gemini_contents, parts, types.UserContent)
+                if native_tool_images:
+                    tool_responses[len(tool_responses)] = response
+                append_or_extend(
+                    gemini_contents,
+                    [types.Part(function_response=response)],
+                    types.UserContent,
+                )
+
+            if role != "tool":
+                tool_responses.clear()
 
         if gemini_contents and isinstance(gemini_contents[0], types.ModelContent):
             gemini_contents.pop(0)
@@ -693,6 +720,8 @@ class ProviderGoogleGenAI(Provider):
         `prompt_token_count` includes tokens served from cache, so subtract
         `cached_content_token_count` to avoid double-counting cached input
         (matching the OpenAI provider's TokenUsage accounting).
+        `candidates_token_count` excludes thinking tokens, which Gemini bills
+        as output, so add `thoughts_token_count` to the output.
         """
         prompt_tokens = usage_metadata.prompt_token_count or 0
         cached = usage_metadata.cached_content_token_count or 0
@@ -853,8 +882,10 @@ class ProviderGoogleGenAI(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        client=None,
     ) -> LLMResponse:
         """非流式请求 Gemini API"""
+        client = client if client is not None else self.client
         system_instruction = next(
             (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
             None,
@@ -878,22 +909,22 @@ class ProviderGoogleGenAI(Provider):
                     payloads.get("tool_choice", "auto"),
                     system_instruction,
                     modalities,
+                    conversation_id,
                 )
-                async with self._conversation_header(conversation_id):
-                    async with chat_request(
-                        self,
-                        "Gemini",
-                        model,
-                        lambda: self.client.models.generate_content(
-                            model=model,
-                            contents=cast(types.ContentListUnion, conversation),
-                            config=config,
-                        ),
-                        conversation_id=conversation_id,
-                        max_attempts=request_max_retries,
-                    ) as (result, request):
-                        if result.usage_metadata is not None:
-                            request.usage = self._extract_usage(result.usage_metadata)
+                async with chat_request(
+                    self,
+                    "Gemini",
+                    model,
+                    lambda: client.models.generate_content(
+                        model=model,
+                        contents=cast(types.ContentListUnion, conversation),
+                        config=config,
+                    ),
+                    conversation_id=conversation_id,
+                    max_attempts=request_max_retries,
+                ) as (result, request):
+                    if result.usage_metadata is not None:
+                        request.usage = self._extract_usage(result.usage_metadata)
                 logger.debug(f"genai result: {result}")
 
                 if not result.candidates:
@@ -952,6 +983,10 @@ class ProviderGoogleGenAI(Provider):
         llm_response.id = result.response_id
         if result.usage_metadata:
             llm_response.usage = self._extract_usage(result.usage_metadata)
+            # Internal thinking is billed, but its tokens are not replayed as history.
+            llm_response.context_token_usage = llm_response.usage.total - (
+                result.usage_metadata.thoughts_token_count or 0
+            )
         return llm_response
 
     async def _query_stream(
@@ -961,8 +996,10 @@ class ProviderGoogleGenAI(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        client=None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式请求 Gemini API"""
+        client = client if client is not None else self.client
         system_instruction = next(
             (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
             None,
@@ -975,14 +1012,12 @@ class ProviderGoogleGenAI(Provider):
         accumulated_reasoning = ""
         final_response = None
         tool_response = None
+        context_token_usage = None
         finished = False
         # Buffer server-side tool parts until a custom tool call is emitted.
         pending_server_side_parts: list[dict] = []
 
-        async with (
-            self._conversation_header(conversation_id),
-            AsyncExitStack() as request_stack,
-        ):
+        async with AsyncExitStack() as request_stack:
             while True:
                 try:
                     config = await self._prepare_query_config(
@@ -990,13 +1025,14 @@ class ProviderGoogleGenAI(Provider):
                         tools,
                         payloads.get("tool_choice", "auto"),
                         system_instruction,
+                        conversation_id=conversation_id,
                     )
                     result, request = await request_stack.enter_async_context(
                         chat_request(
                             self,
                             "Gemini",
                             model,
-                            lambda: self.client.models.generate_content_stream(
+                            lambda: client.models.generate_content_stream(
                                 model=model,
                                 contents=cast(types.ContentListUnion, conversation),
                                 config=config,
@@ -1027,6 +1063,9 @@ class ProviderGoogleGenAI(Provider):
             async for chunk in result:
                 if chunk.usage_metadata is not None:
                     request.usage = self._extract_usage(chunk.usage_metadata)
+                    context_token_usage = request.usage.total - (
+                        chunk.usage_metadata.thoughts_token_count or 0
+                    )
                 # Some endpoints send their final usage in a metadata-only frame.
                 if finished:
                     continue
@@ -1120,6 +1159,7 @@ class ProviderGoogleGenAI(Provider):
 
         if tool_response is not None:
             tool_response.usage = request.usage
+            tool_response.context_token_usage = context_token_usage
             yield tool_response
             return
 
@@ -1128,6 +1168,7 @@ class ProviderGoogleGenAI(Provider):
             final_response = LLMResponse("assistant", is_chunk=False)
 
         final_response.usage = request.usage
+        final_response.context_token_usage = context_token_usage
 
         # Set the complete accumulated reasoning in the final response
         if accumulated_reasoning:
@@ -1204,6 +1245,10 @@ class ProviderGoogleGenAI(Provider):
         keys = self.api_keys.copy()
 
         for _ in range(retry):
+            # Keep the credential and SDK client paired if another request
+            # rotates the provider while this attempt is in flight.
+            request_key = self.chosen_api_key
+            request_client = self.client
             try:
                 query_kwargs = {}
                 if conversation_id:
@@ -1212,10 +1257,11 @@ class ProviderGoogleGenAI(Provider):
                     payloads,
                     func_tool,
                     request_max_retries=request_max_retries,
+                    client=request_client,
                     **query_kwargs,
                 )
             except APIError as e:
-                if await self._handle_api_error(e, keys):
+                if await self._handle_api_error(e, keys, request_key):
                     continue
                 break
 
@@ -1278,6 +1324,8 @@ class ProviderGoogleGenAI(Provider):
         keys = self.api_keys.copy()
 
         for _ in range(retry):
+            request_key = self.chosen_api_key
+            request_client = self.client
             try:
                 query_kwargs = {}
                 if conversation_id:
@@ -1287,6 +1335,7 @@ class ProviderGoogleGenAI(Provider):
                         payloads,
                         func_tool,
                         request_max_retries=request_max_retries,
+                        client=request_client,
                         **query_kwargs,
                     )
                 ) as responses:
@@ -1294,7 +1343,7 @@ class ProviderGoogleGenAI(Provider):
                         yield response
                 break
             except APIError as e:
-                if await self._handle_api_error(e, keys):
+                if await self._handle_api_error(e, keys, request_key):
                     continue
                 break
 
@@ -1461,9 +1510,5 @@ class ProviderGoogleGenAI(Provider):
                 pass
             self.client = None
 
-        # Close all tracked httpx clients (stale + current).
-        for client in self._stale_http_clients:
-            await self._close_httpx_client(client)
-        self._stale_http_clients.clear()
         await self._close_httpx_client(self._http_client)
         self._http_client = None

@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -7,9 +8,15 @@ from google.genai import types
 import astrbot.core.message.components as Comp
 import astrbot.core.provider.sources.gemini_source as gemini_source
 import astrbot.core.provider.sources.request_retry as request_retry
+from astrbot.core.agent.hooks import BaseAgentRunHooks
+from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
+from astrbot.core.astr_agent_runtime.history import save_agent_history
+from astrbot.core.db.po import Conversation
 from astrbot.core.exceptions import EmptyModelOutputError
-from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
+from astrbot.core.utils.io import DownloadFileHTTPError
 
 
 @pytest.mark.asyncio
@@ -246,6 +253,23 @@ def test_gemini_extract_usage_without_cache_keeps_full_prompt_tokens():
     assert usage.output == 20
 
 
+def test_gemini_extract_usage_counts_thinking_tokens_as_output():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+
+    usage_metadata = SimpleNamespace(
+        prompt_token_count=100,
+        cached_content_token_count=0,
+        candidates_token_count=20,
+        thoughts_token_count=300,
+    )
+
+    usage = provider._extract_usage(usage_metadata)
+
+    # candidates_token_count excludes thinking tokens, which Gemini bills as
+    # output, so they must be added or output is under-counted.
+    assert usage.output == 320
+
+
 @pytest.mark.asyncio
 async def test_gemini_get_models_retries_transient_request_error(monkeypatch):
     monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
@@ -322,6 +346,7 @@ def _gemini_stream_provider():
     provider.provider_config = {}
     provider.provider_settings = {}
     provider.model_name = "gemini-3.7-flash"
+    provider.chosen_api_key = "unused"
     provider.safety_settings = []
     provider.client = SimpleNamespace(
         models=SimpleNamespace(generate_content_stream=lambda **kwargs: None)
@@ -392,23 +417,28 @@ async def test_gemini_stream_keeps_narration_emitted_before_tool_call(monkeypatc
 async def test_gemini_stream_keeps_conversation_header_until_consumed(
     monkeypatch,
 ):
-    """The conversation header must be present while the stream is consumed."""
+    """The conversation header must stay attached to the streaming request."""
     provider = _gemini_stream_provider()
-    headers: dict[str, str] = {}
+    shared_headers: dict[str, str] = {}
     provider.client._api_client = SimpleNamespace(
-        _http_options=SimpleNamespace(headers=headers),
+        _http_options=SimpleNamespace(headers=shared_headers),
     )
     observed_headers: list[str | None] = []
 
-    async def fake_stream():
-        observed_headers.append(headers.get("x-astrbot-conversation-id"))
-        yield _gemini_stream_chunk(text="ok")
-
     async def generate_content_stream(**kwargs):
+        observed_headers.append(
+            kwargs["config"].http_options.headers.get("x-astrbot-conversation-id")
+        )
+
+        async def fake_stream():
+            yield _gemini_stream_chunk(text="ok")
+
         return fake_stream()
 
     monkeypatch.setattr(
-        provider.client.models, "generate_content_stream", generate_content_stream
+        provider.client.models,
+        "generate_content_stream",
+        generate_content_stream,
     )
     responses = [
         response
@@ -424,7 +454,7 @@ async def test_gemini_stream_keeps_conversation_header_until_consumed(
 
     assert responses[-1].completion_text == "ok"
     assert observed_headers == ["conversation-1"]
-    assert "x-astrbot-conversation-id" not in headers
+    assert shared_headers == {}
 
 
 @pytest.mark.asyncio
@@ -552,3 +582,107 @@ async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts():
         assert (call.function_call.name, call.function_call.id) == (name, "call_0")
         response = contents[i + 1].parts[0].function_response
         assert (response.name, response.id) == (name, "call_0")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_gemini_thinking_usage_preserves_context_estimate(streaming):
+    provider = _gemini_stream_provider()
+    provider.model_name = "gemini-2.5-flash"
+    provider.api_keys = ["unused"]
+    response = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.ModelContent(parts=[types.Part(text="Answer")]),
+                finish_reason="STOP",
+            )
+        ],
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=78_000,
+            candidates_token_count=2000,
+            thoughts_token_count=12000,
+        ),
+    )
+
+    async def stream():
+        yield response.model_copy(update={"usage_metadata": None})
+        yield types.GenerateContentResponse(usage_metadata=response.usage_metadata)
+
+    query = AsyncMock(return_value=response)
+    stream_query = AsyncMock(side_effect=lambda **kwargs: stream())
+    provider.client.models.generate_content = query
+    provider.client.models.generate_content_stream = stream_query
+    conversation = Conversation(platform_id="test", user_id="test", cid="test")
+    request = ProviderRequest(
+        prompt="Question",
+        contexts=[
+            {"role": "user", "content": "Previous question"},
+            {"role": "assistant", "content": "Previous answer"},
+        ],
+        conversation=conversation,
+    )
+    runner = ToolLoopAgentRunner()
+    options = {
+        "provider": provider,
+        "run_context": ContextWrapper(context=None),
+        "tool_executor": SimpleNamespace(),
+        "agent_hooks": BaseAgentRunHooks(),
+        "streaming": streaming,
+        "max_context_tokens": 100000,
+    }
+    await runner.reset(request=request, **options)
+    async for _ in runner.step_until_done(3):
+        pass
+
+    commit = AsyncMock()
+    await save_agent_history(
+        req=request,
+        llm_response=runner.final_llm_resp,
+        all_messages=runner.run_context.messages,
+        runner_stats=runner.stats,
+        commit=commit,
+    )
+    history, stored_context_tokens = commit.call_args.args
+    assert runner.stats.token_usage.total == 92_000
+    assert conversation.token_usage == stored_context_tokens == 80_000
+
+    conversation.token_usage = stored_context_tokens
+    await runner.reset(
+        request=ProviderRequest(
+            prompt="Continue", contexts=history, conversation=conversation
+        ),
+        **options,
+    )
+    async for _ in runner.step_until_done(3):
+        pass
+    last_call = (stream_query if streaming else query).call_args
+    sent_contents = last_call.kwargs["contents"]
+    assert any(
+        part.text == "Previous question"
+        for content in sent_contents
+        for part in content.parts
+    )
+
+
+@pytest.mark.asyncio
+async def test_gemini_prepare_conversation_skips_undownloadable_images(monkeypatch):
+    err = DownloadFileHTTPError("HTTP 400")
+    resolver = AsyncMock(side_effect=[err, None, RuntimeError("boom")])
+    monkeypatch.setattr(gemini_source, "resolve_media_ref_to_base64_data", resolver)
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    img = {"type": "image_url", "image_url": {"url": "https://example.com/a.jpg"}}
+    contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "keep"}, img]},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": [img]},
+            ]
+        }
+    )
+    assert [p.text for p in contents[0].parts or []] == ["keep"]
+    assert [p.text for p in contents[2].parts or []] == [" "]
+    with pytest.raises(RuntimeError, match="boom"):
+        await provider._prepare_conversation(
+            {"messages": [{"role": "user", "content": [img]}]}
+        )

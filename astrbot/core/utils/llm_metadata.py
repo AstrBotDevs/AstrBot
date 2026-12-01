@@ -1,4 +1,3 @@
-import asyncio
 import os
 from typing import Any, Literal, TypedDict
 from urllib.parse import urlsplit
@@ -305,11 +304,7 @@ async def update_llm_metadata() -> None:
                     data = await response.json()
                     if not isinstance(data, dict):
                         raise ValueError("LLM metadata response must be a JSON object")
-            except (
-                aiohttp.ClientError,
-                asyncio.TimeoutError,
-                ValueError,
-            ) as e:
+            except (TimeoutError, aiohttp.ClientError, ValueError) as e:
                 last_error = e
                 logger.warning(f"Endpoint {url} failed: {e}, trying next...")
                 continue

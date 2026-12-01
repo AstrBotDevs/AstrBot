@@ -548,7 +548,7 @@ def test_resolve_model_metadata_adds_none_for_anthropic_effort_models():
 
 @pytest.mark.asyncio
 async def test_chat_service_session_and_thread_expose_backend_resolved_default_provider():
-    from datetime import datetime, timezone
+    from datetime import UTC, datetime
     from unittest.mock import AsyncMock
 
     from astrbot.core.provider.entities import ProviderType
@@ -562,8 +562,8 @@ async def test_chat_service_session_and_thread_expose_backend_resolved_default_p
                 creator="alice",
                 display_name="Chat",
                 is_group=0,
-                created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+                updated_at=datetime(2026, 1, 1, tzinfo=UTC),
             )
 
         async def get_project_by_session(self, **kwargs):
@@ -581,8 +581,8 @@ async def test_chat_service_session_and_thread_expose_backend_resolved_default_p
                 creator="alice",
                 selected_text="quote",
                 title="Thread",
-                created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+                updated_at=datetime(2026, 1, 1, tzinfo=UTC),
             )
 
     class FakeHistoryMgr:
