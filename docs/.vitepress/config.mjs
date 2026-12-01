@@ -1,11 +1,47 @@
 import { defineConfig } from "vitepress";
 import { head } from "./config/head";
 
+// 首页已移除：dev/preview 服务器里把 / 直接 308 到 /what-is-astrbot
+// （生产环境的 301 在 vercel.json 与 public/_redirects 中）
+const homepageRedirects = {
+  "/": "/what-is-astrbot",
+  "/en": "/en/what-is-astrbot",
+  "/en/": "/en/what-is-astrbot",
+};
+
+function homepageRedirectPlugin() {
+  const middleware = (req, res, next) => {
+    const url = req.url ?? "";
+    const pathname = url.split(/[?#]/)[0];
+    const target = homepageRedirects[pathname];
+    if (target) {
+      res.statusCode = 308;
+      // keep the original query string and hash in the redirect target
+      res.setHeader("Location", target + url.slice(pathname.length));
+      res.end();
+    } else {
+      next();
+    }
+  };
+  return {
+    name: "homepage-redirect",
+    configureServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+  };
+}
+
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
   title: "AstrBot",
   description: "AstrBot",
   head: head,
+  vite: {
+    plugins: [homepageRedirectPlugin()],
+  },
 
   rewrites: {
     'zh/:rest*': ':rest*'
@@ -214,7 +250,18 @@ export default defineConfig({
                   { text: "接收消息事件", link: "/guides/listen-message-event" },
                   { text: "发送消息", link: "/guides/send-message" },
                   { text: "插件配置", link: "/guides/plugin-config" },
-                  { text: "插件可视化视图", link: "/guides/plugin-pages" },
+                  {
+                    text: "插件可视化视图",
+                    collapsed: true,
+                    items: [
+                      { text: "概览", link: "/guides/plugin-views/" },
+                      { text: "独立插件页面", link: "/guides/plugin-views/plugin-page" },
+                      { text: "消息交互组件", link: "/guides/plugin-views/chat-message" },
+                      { text: "工作台页面", link: "/guides/plugin-views/workbench" },
+                      { text: "共享 Bridge API", link: "/guides/plugin-views/bridge" },
+                      { text: "后端 Web API", link: "/guides/plugin-views/web-api" },
+                    ],
+                  },
                   { text: "插件国际化", link: "/guides/plugin-i18n" },
                   {
                     text: "AI",
@@ -242,6 +289,7 @@ export default defineConfig({
                 collapsed: true,
                 items: [
                   { text: "版本列表", link: "/" },
+                  { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
               },
@@ -298,6 +346,7 @@ export default defineConfig({
           text: '发现文档有问题？在 GitHub 上编辑此页',
         },
         logo: '/favicon.svg',
+        logoLink: '/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],
@@ -506,7 +555,18 @@ export default defineConfig({
                   { text: "Listen to Message Events", link: "/guides/listen-message-event" },
                   { text: "Send Messages", link: "/guides/send-message" },
                   { text: "Plugin Configuration", link: "/guides/plugin-config" },
-                  { text: "Plugin Views", link: "/guides/plugin-pages" },
+                  {
+                    text: "Plugin Views",
+                    collapsed: true,
+                    items: [
+                      { text: "Overview", link: "/guides/plugin-views/" },
+                      { text: "Standalone plugin page", link: "/guides/plugin-views/plugin-page" },
+                      { text: "Interactive message component", link: "/guides/plugin-views/chat-message" },
+                      { text: "Workbench page", link: "/guides/plugin-views/workbench" },
+                      { text: "Shared Bridge API", link: "/guides/plugin-views/bridge" },
+                      { text: "Backend Web APIs", link: "/guides/plugin-views/web-api" },
+                    ],
+                  },
                   { text: "Plugin Internationalization", link: "/guides/plugin-i18n" },
                   {
                     text: "AI",
@@ -532,6 +592,7 @@ export default defineConfig({
                 collapsed: true,
                 items: [
                   { text: "Versions", link: "/" },
+                  { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
               },
@@ -585,6 +646,7 @@ export default defineConfig({
           text: 'Edit this page on GitHub',
         },
         logo: '/favicon.svg',
+        logoLink: '/en/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],

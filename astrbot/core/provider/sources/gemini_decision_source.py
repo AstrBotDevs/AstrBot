@@ -329,7 +329,7 @@ class GeminiDecisionProvider(DecisionProvider):
 
         try:
             body = await asyncio.wait_for(_request(), timeout=self.total_timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning(
                 f"[Gemini Decision] Total request timed out after "
                 f"{self.total_timeout:g}s"
