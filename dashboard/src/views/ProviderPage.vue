@@ -415,7 +415,8 @@ const decisionHintKeys = {
 const speechHintKeys = {
   deepseek_tts_api: 'deepseekTtsHints',
   deepseek_stt_api: 'deepseekSttHints',
-  stepfun_tts_api: 'stepfunTtsHints'
+  stepfun_tts_api: 'stepfunTtsHints',
+  volcengine_seed_tts: 'volcengineSeedTtsHints'
 }
 
 const legacyConfigSchema = computed(() => {
@@ -449,8 +450,8 @@ const legacyConfigSchema = computed(() => {
   if (speechHintKey && items.api_base) {
     items.api_base.hint = tm(`providers.${speechHintKey}.apiBase`)
   }
-  if (providerType === 'stepfun_tts_api' && items.model) {
-    items.model.hint = tm('providers.stepfunTtsHints.model')
+  if ((providerType === 'stepfun_tts_api' || providerType === 'volcengine_seed_tts') && items.model) {
+    items.model.hint = tm(`providers.${speechHintKey}.model`)
   }
   return schema
 })

@@ -1747,6 +1747,34 @@
         "description": "Volume",
         "hint": "Volume, range 0.0 to 2.0, default 1.0."
       },
+      "volcengine_seed_tts_voice_id": {
+        "description": "Voice ID",
+        "hint": "Seed TTS 3.0 voice ID (3.0 voices only; 2.0/1.0 voices are not supported). Defaults to multi_female_tuanzi_v3_uranus_bigtts."
+      },
+      "volcengine_seed_tts_language_code": {
+        "description": "Language code",
+        "hint": "Language or dialect code, default auto (e.g. zh, en, zh-CN-x-sichuan)."
+      },
+      "volcengine_seed_tts_speed": {
+        "description": "Speech speed",
+        "hint": "Speech speed multiplier, range 0.5 to 2.0, default 1.0."
+      },
+      "volcengine_seed_tts_volume": {
+        "description": "Volume",
+        "hint": "Volume multiplier, range 0.5 to 2.0, default 1.0."
+      },
+      "volcengine_seed_tts_pitch": {
+        "description": "Pitch offset",
+        "hint": "Pitch offset, integer range -12 to 12, default 0."
+      },
+      "volcengine_seed_tts_instruction": {
+        "description": "Delivery instruction",
+        "hint": "Optional expression instruction (leave empty to omit). Inline audio emotion tags like [happy] are also supported directly in text."
+      },
+      "volcengine_seed_tts_enable_markdown_filter": {
+        "description": "Enable Markdown filter",
+        "hint": "Parse Markdown formatting in input text (required for reading LaTeX aloud). Disabled by default."
+      },
       "azure_tts_voice": {
         "description": "Voice style",
         "hint": "API voice name"

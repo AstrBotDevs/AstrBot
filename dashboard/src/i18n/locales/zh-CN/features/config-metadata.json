@@ -1768,6 +1768,34 @@
         "description": "音量设置",
         "hint": "音量设置，范围为 0.0 到 2.0,默认值为 1.0"
       },
+      "volcengine_seed_tts_voice_id": {
+        "description": "音色 ID",
+        "hint": "Seed TTS 3.0 音色 ID（仅支持 3.0 音色，不支持 2.0/1.0 音色），默认为 multi_female_tuanzi_v3_uranus_bigtts。"
+      },
+      "volcengine_seed_tts_language_code": {
+        "description": "语种代码",
+        "hint": "语种或方言代码，默认为 auto，可填如 zh、en、zh-CN-x-sichuan 等。"
+      },
+      "volcengine_seed_tts_speed": {
+        "description": "语速倍率",
+        "hint": "语速倍率，范围为 0.5 到 2.0，默认值为 1.0。"
+      },
+      "volcengine_seed_tts_volume": {
+        "description": "音量倍率",
+        "hint": "音量倍率，范围为 0.5 到 2.0，默认值为 1.0。"
+      },
+      "volcengine_seed_tts_pitch": {
+        "description": "音高偏移",
+        "hint": "音高偏移，整数范围 -12 到 12，默认值为 0。"
+      },
+      "volcengine_seed_tts_instruction": {
+        "description": "表达指令",
+        "hint": "可选表达指令（如“温柔自然”），留空则不发送；也支持直接在文本中嵌入 [happy] 等内联音频情感标签。"
+      },
+      "volcengine_seed_tts_enable_markdown_filter": {
+        "description": "启用 Markdown 过滤",
+        "hint": "开启后解析输入文本中的 Markdown 格式（如需朗读 LaTeX 需开启此项），默认关闭。"
+      },
       "azure_tts_voice": {
         "description": "音色设置",
         "hint": "API 音色"

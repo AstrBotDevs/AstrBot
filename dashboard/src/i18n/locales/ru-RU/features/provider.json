@@ -45,6 +45,10 @@
         "stepfunTtsHints": {
             "model": "ID модели StepFun TTS. По умолчанию используется stepaudio-3-tts.",
             "apiBase": "Для API в Китае используется https://api.stepfun.com/v1 (по умолчанию), за пределами Китая — https://api.stepfun.ai/v1. Для Step Plan используйте https://api.stepfun.com/step_plan/v1 в Китае или https://api.stepfun.ai/step_plan/v1 за его пределами. AstrBot автоматически добавляет /audio/speech."
+        },
+        "volcengineSeedTtsHints": {
+            "model": "ID модели Volcengine Seed TTS 3.0. По умолчанию используется doubao-seed-tts-3.0 (на BytePlus — dola-seed-tts-3.0).",
+            "apiBase": "Базовый URL для Китая по умолчанию: https://voice.cn-beijing.volces.com (для BytePlus: https://voice.ap-southeast-1.bytepluses.com). AstrBot автоматически добавляет /api/v3/text-to-speech/{voice_id}/streaming."
         }
     },
     "availability": {

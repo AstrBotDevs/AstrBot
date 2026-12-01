@@ -45,6 +45,10 @@
     "stepfunTtsHints": {
       "model": "StepFun TTS model ID. Defaults to stepaudio-3-tts.",
       "apiBase": "Use https://api.stepfun.com/v1 for the China API (default) or https://api.stepfun.ai/v1 for the international API. For Step Plan, use https://api.stepfun.com/step_plan/v1 in China or https://api.stepfun.ai/step_plan/v1 internationally. AstrBot appends /audio/speech."
+    },
+    "volcengineSeedTtsHints": {
+      "model": "Volcengine Seed TTS 3.0 model ID. Defaults to doubao-seed-tts-3.0 (use dola-seed-tts-3.0 on BytePlus).",
+      "apiBase": "China endpoint origin defaults to https://voice.cn-beijing.volces.com (or https://voice.ap-southeast-1.bytepluses.com on BytePlus). AstrBot appends /api/v3/text-to-speech/{voice_id}/streaming."
     }
   },
   "availability": {
