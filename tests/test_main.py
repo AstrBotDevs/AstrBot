@@ -1,11 +1,9 @@
 import os
-import subprocess
 import sys
 
 # 将项目根目录添加到 sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -44,28 +42,6 @@ def test_check_env():
         # Verify all calls used exist_ok=True
         for call_args in mock_makedirs.call_args_list:
             assert call_args[1].get("exist_ok") is True
-
-
-@pytest.mark.parametrize("version", [(3, 10), (3, 11)])
-def test_startup_rejects_unsupported_python_before_importing_dependencies(version):
-    main_path = Path(__file__).resolve().parents[1] / "main.py"
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-S",
-            "-c",
-            "import runpy, sys; "
-            f"sys.version_info = {version!r}; "
-            "runpy.run_path(sys.argv[1], run_name='__main__')",
-            str(main_path),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 1
-    assert result.stderr.strip() == "Please run this project with Python 3.12 or later."
 
 
 def test_apply_startup_env_flags_sets_reset_password_env(monkeypatch):

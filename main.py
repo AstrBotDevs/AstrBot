@@ -5,11 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-# This entry point must report the minimum before importing application code.
-if sys.version_info < (3, 12):  # noqa: UP036
-    raise SystemExit("Please run this project with Python 3.12 or later.")
-
-import runtime_bootstrap  # noqa: E402
+import runtime_bootstrap
 
 runtime_bootstrap.initialize_runtime_bootstrap()
 
