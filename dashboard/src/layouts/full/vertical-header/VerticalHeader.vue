@@ -495,16 +495,16 @@ function getVersion() {
   statsApi
     .version()
     .then((res) => {
-      botCurrVersion.value = "v" + (res.data.data.version || "");
-      dashboardCurrentVersion.value = res.data.data?.dashboard_version || "";
+      const { status, data } = res.data;
+      if (status !== "ok" || !data) return;
+
+      botCurrVersion.value = "v" + (data.version || "");
+      dashboardCurrentVersion.value = data.dashboard_version || "";
       commonStore.setAstrBotVersion(
-        res.data.data.version || "",
-        res.data.data?.dashboard_version || undefined,
+        data.version || "",
+        data.dashboard_version || undefined,
       );
-      const change_pwd_hint = res.data.data?.change_pwd_hint;
-      const md5_pwd_hint = res.data.data?.md5_pwd_hint;
-      const password_upgrade_required =
-        res.data.data?.password_upgrade_required;
+      const { change_pwd_hint, md5_pwd_hint, password_upgrade_required } = data;
       if (change_pwd_hint || md5_pwd_hint || password_upgrade_required) {
         dialog.value = true;
         accountWarning.value = true;
@@ -530,6 +530,10 @@ function getVersion() {
           localStorage.removeItem("password_upgrade_required");
         }
       } else {
+        if (accountWarning.value) {
+          dialog.value = false;
+          accountWarning.value = false;
+        }
         accountWarningMd5.value = false;
         accountWarningUpgrade.value = false;
         localStorage.removeItem("change_pwd_hint");
