@@ -135,7 +135,7 @@
                 <span v-if="source.subtitle" class="source-card__subtitle">{{ source.subtitle }}</span>
               </span>
               <v-tooltip
-                v-if="source.isSponsor && source.subtitle"
+                v-if="supportsHover && source.isSponsor && source.subtitle"
                 activator="parent"
                 location="top"
                 max-width="320"
@@ -165,9 +165,22 @@ const props = defineProps({
 const emit = defineEmits(['select'])
 const open = ref(false)
 const search = ref('')
+const supportsHover = ref(false)
 
-watch(open, value => {
-  if (value) void loadSponsorCatalog()
+watch(open, (value, _, onCleanup) => {
+  if (!value) return
+  void loadSponsorCatalog()
+
+  const hoverQuery = window.matchMedia('(hover: hover) and (pointer: fine)')
+  const updateHover = () => {
+    supportsHover.value = hoverQuery.matches
+  }
+  updateHover()
+  hoverQuery.addEventListener('change', updateHover)
+  onCleanup(() => {
+    hoverQuery.removeEventListener('change', updateHover)
+    supportsHover.value = false
+  })
 })
 
 const groups = computed(() => {
@@ -368,11 +381,6 @@ function selectSource(value) {
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.source-card:hover {
-  background: rgba(var(--v-theme-on-surface), 0.045);
-  border-color: rgba(var(--v-theme-on-surface), 0.2);
-}
-
 .source-card__select {
   position: absolute;
   inset: 0;
@@ -404,12 +412,6 @@ function selectSource(value) {
   color: inherit;
   text-decoration: none;
   border-radius: 3px;
-}
-
-.source-card__link:hover {
-  color: rgb(var(--v-theme-primary));
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .source-card__icon {
@@ -475,6 +477,19 @@ function selectSource(value) {
   padding: 40px 24px;
   color: rgba(var(--v-theme-on-surface), 0.55);
   font-size: 14px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .source-card:hover {
+    background: rgba(var(--v-theme-on-surface), 0.045);
+    border-color: rgba(var(--v-theme-on-surface), 0.2);
+  }
+
+  .source-card__link:hover {
+    color: rgb(var(--v-theme-primary));
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 @media (max-width: 700px) {
