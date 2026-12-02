@@ -8,6 +8,7 @@ from openai.types.chat.chat_completion import ChatCompletion
 from sqlalchemy import event
 from sqlmodel import select
 
+import astrbot
 from astrbot.core.db import chat_usage_writer
 from astrbot.core.db.po import ChatRequestStat
 from astrbot.core.pipeline.process_stage.method import star_request
@@ -19,10 +20,13 @@ from astrbot.dashboard.services.stat_service import StatService
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("version", ["4.30.0", "4.32.0"])
 async def test_direct_plugin_chat_counts_each_attempt_and_keeps_historical_tokens(
     temp_db,
     monkeypatch,
+    version,
 ):
+    monkeypatch.setattr(astrbot, "__version__", version)
     monkeypatch.setattr(chat_request, "db_helper", temp_db)
     monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
     monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
@@ -96,7 +100,9 @@ async def test_direct_plugin_chat_counts_each_attempt_and_keeps_historical_token
         rows = (
             (
                 await session.execute(
-                    select(ChatRequestStat).order_by(ChatRequestStat.id)
+                    select(ChatRequestStat)
+                    .where(ChatRequestStat.legacy_agent_type.is_(None))
+                    .order_by(ChatRequestStat.id)
                 )
             )
             .scalars()

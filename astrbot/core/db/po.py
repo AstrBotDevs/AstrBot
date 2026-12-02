@@ -61,10 +61,7 @@ class PlatformStat(SQLModel, table=True):
 
 
 class ProviderStat(TimestampMixin, SQLModel, table=True):
-    """Deprecated per-turn statistics retained for historical totals and backups.
-
-    See https://github.com/AstrBotDevs/AstrBot/issues/11400 for the migration plan.
-    """
+    """Legacy per-turn rows used by pre-v4.32 releases and backup imports."""
 
     __tablename__: str = "provider_stats"
 
@@ -88,7 +85,7 @@ class ProviderStat(TimestampMixin, SQLModel, table=True):
 
 
 class ChatRequestStat(SQLModel, table=True):
-    """Usage reported for one upstream chat request attempt."""
+    """Usage for a chat request or a migrated historical Agent turn."""
 
     __tablename__: str = "chat_request_stats"
 
@@ -99,6 +96,8 @@ class ChatRequestStat(SQLModel, table=True):
     umo: str | None = Field(default=None, index=True)
     conversation_id: str | None = Field(default=None, index=True)
     plugin_id: str | None = None
+    # NULL identifies an upstream request. Legacy totals only included internal turns.
+    legacy_agent_type: str | None = None
     status: str
     token_input_other: int | None = None
     token_input_cached: int | None = None

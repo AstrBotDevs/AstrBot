@@ -32,9 +32,9 @@ from astrbot.core.db import po
 from astrbot.core.db.po import (
     AgentConfigRecord,
     ApiKey,
+    ChatRequestStat,
     ConversationV2,
     DashboardTrustedDevice,
-    ProviderStat,
     UmoAlias,
     UmoSender,
 )
@@ -684,7 +684,7 @@ class TestAstrBotImporter:
 
     @pytest.mark.asyncio
     async def test_import_replace_fails_when_clear_main_db_fails(
-        self, mock_main_db, tmp_path
+        self, temp_db, tmp_path
     ):
         """测试 replace 模式下主库清空失败会直接终止导入"""
         zip_path = tmp_path / "valid_backup.zip"
@@ -698,18 +698,17 @@ class TestAstrBotImporter:
             zf.writestr("manifest.json", json.dumps(manifest))
             zf.writestr("databases/main_db.json", json.dumps(main_data))
 
-        importer = AstrBotImporter(main_db=mock_main_db)
+        importer = AstrBotImporter(main_db=temp_db)
         importer._clear_main_db = AsyncMock(
             side_effect=DatabaseClearError("清空表 platform_stats 失败: db locked")
         )
-        importer._import_main_database = AsyncMock(return_value={})
 
         result = await importer.import_all(str(zip_path), mode="replace")
 
         assert result.success is False
         assert any("清空主数据库失败" in err for err in result.errors)
         assert any("清空表 platform_stats 失败" in err for err in result.errors)
-        importer._import_main_database.assert_not_awaited()
+        importer._clear_main_db.assert_awaited_once()
 
 
 class TestSecureFilename:
@@ -993,7 +992,7 @@ class TestVersionCompatibility:
     def test_check_version_compatibility_match(self, mock_main_db):
         """测试版本完全匹配"""
         importer = AstrBotImporter(main_db=mock_main_db)
-        result = importer._check_version_compatibility(VERSION)
+        result = importer._check_version_compatibility({"astrbot_version": VERSION})
 
         assert result["status"] == "match"
         assert result["can_import"] is True
@@ -1004,7 +1003,9 @@ class TestVersionCompatibility:
         minor_diff_version = f"{major_version}.999"
 
         importer = AstrBotImporter(main_db=mock_main_db)
-        result = importer._check_version_compatibility(minor_diff_version)
+        result = importer._check_version_compatibility(
+            {"astrbot_version": minor_diff_version}
+        )
 
         assert result["status"] == "minor_diff"
         assert result["can_import"] is True
@@ -1012,7 +1013,7 @@ class TestVersionCompatibility:
     def test_check_version_compatibility_major_diff(self, mock_main_db):
         """测试主版本差异"""
         importer = AstrBotImporter(main_db=mock_main_db)
-        result = importer._check_version_compatibility("0.0.1")
+        result = importer._check_version_compatibility({"astrbot_version": "0.0.1"})
 
         assert result["status"] == "major_diff"
         assert result["can_import"] is False
@@ -1020,7 +1021,7 @@ class TestVersionCompatibility:
     def test_check_version_compatibility_empty_version(self, mock_main_db):
         """测试空版本号"""
         importer = AstrBotImporter(main_db=mock_main_db)
-        result = importer._check_version_compatibility("")
+        result = importer._check_version_compatibility({"astrbot_version": ""})
 
         assert result["status"] == "major_diff"
         assert result["can_import"] is False
@@ -1119,7 +1120,7 @@ class TestBackupIntegration:
                 },
             ),
             (
-                ProviderStat,
+                ChatRequestStat,
                 {
                     "umo": "qq:GroupMessage:123",
                     "conversation_id": "conversation-1",
@@ -1129,8 +1130,8 @@ class TestBackupIntegration:
                     "token_input_other": 120,
                     "token_input_cached": 80,
                     "token_output": 40,
-                    "start_time": 10.0,
-                    "end_time": 12.5,
+                    "created_at": datetime(2026, 1, 1),
+                    "duration": 2.5,
                     "time_to_first_token": 0.5,
                 },
             ),
@@ -1161,7 +1162,7 @@ class TestBackupIntegration:
             ),
         ],
         ids=[
-            "agent-config", "umo-alias", "umo-sender", "provider-stats",
+            "agent-config", "umo-alias", "umo-sender", "chat-request-stats",
             "api-key", "revoked-api-key",
         ],
     )

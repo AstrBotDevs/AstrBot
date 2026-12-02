@@ -30,7 +30,7 @@ from astrbot.core.dashboard_assets import (
     get_dashboard_version,
 )
 from astrbot.core.db import BaseDatabase
-from astrbot.core.db.chat_usage import chat_usage
+from astrbot.core.db.chat_usage import get_chat_usage
 from astrbot.core.db.po import PlatformStat
 from astrbot.core.desktop_runtime import (
     DESKTOP_MANAGED_RESTART_MESSAGE,
@@ -256,6 +256,7 @@ class StatService:
         """
         today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
         result = {}
+        chat_usage = get_chat_usage()
         async with self.db_helper.get_db() as session:
             for label, start in (
                 ("today", today),
@@ -481,6 +482,7 @@ class StatService:
             query_start_local = min(range_start_local, today_start_local)
             query_start_utc = query_start_local.astimezone(UTC)
 
+            chat_usage = get_chat_usage()
             async with self.db_helper.get_db() as session:
                 result = await session.execute(
                     select(chat_usage).where(chat_usage.c.created_at >= query_start_utc)

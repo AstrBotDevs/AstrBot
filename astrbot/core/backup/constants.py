@@ -5,6 +5,7 @@
 
 from sqlmodel import SQLModel
 
+from astrbot.core.db.migration.migra_provider_stats import uses_legacy_provider_stats
 from astrbot.core.db.po import (
     AgentConfigRecord,
     ApiKey,
@@ -76,6 +77,18 @@ MAIN_DB_MODELS: dict[str, type[SQLModel]] = {
     "umo_senders": UmoSender,
     "api_keys": ApiKey,
 }
+
+
+def active_main_db_models() -> dict[str, type[SQLModel]]:
+    """Return the tables present on this release for export and replace restore."""
+    if uses_legacy_provider_stats():
+        return MAIN_DB_MODELS
+    return {
+        name: model
+        for name, model in MAIN_DB_MODELS.items()
+        if model is not ProviderStat
+    }
+
 
 # Device trust must be re-established after restore, never copied from a backup.
 EXCLUDED_MAIN_DB_MODELS: dict[str, type[SQLModel]] = {
