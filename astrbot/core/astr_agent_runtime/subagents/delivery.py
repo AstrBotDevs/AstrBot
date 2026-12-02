@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from astrbot.core.star.context import Context
 
     from .caller import AgentCaller
-    from .store import SubAgentStore
+    from .store import AgentRecord, SubAgentStore
 
 
 class AgentResultDelivery:
@@ -217,7 +217,9 @@ class AgentResultDelivery:
                         continue
                     await active.result()
                     continue
-                event = self._wakeup_event(scope, parent, prompt)
+                event = self._wakeup_event(
+                    scope, parent, prompt, owning_agent=records[0][0]
+                )
                 await context.get_event_queue().put(event)
                 queued = True
                 return
@@ -232,6 +234,8 @@ class AgentResultDelivery:
         scope: AgentScope,
         parent: AgentSessionRef,
         prompt: str,
+        *,
+        owning_agent: AgentRecord | None = None,
     ) -> AgentWakeupEvent:
         """Preserve the caller's transport and authorization for a targeted parent turn.
 
@@ -239,6 +243,7 @@ class AgentResultDelivery:
             scope: Original message source and caller ownership.
             parent: Exact runtime conversation receiving the queued turn.
             prompt: Complete result input, including durable receipt markers.
+            owning_agent: Agent whose pending results this wakeup delivers.
 
         Returns:
             An ordinary pipeline event with an explicit parent session.
@@ -256,7 +261,7 @@ class AgentResultDelivery:
             raise ValueError(
                 f"Platform adapter {session.platform_id!r} not found for agent wakeup"
             )
-        agent = self.store.list(scope)[0]
+        agent = owning_agent or self.store.list(scope)[0]
         event = AgentWakeupEvent(
             context=context,
             session=session,

@@ -9,7 +9,11 @@ from astrbot.core.agent.runtime import AgentSessionRef, InputReceipt, TurnResult
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime.main_agent import subagent
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
-from astrbot.core.astr_agent_runtime.subagents.store import AgentState, SubAgentStore
+from astrbot.core.astr_agent_runtime.subagents.store import (
+    AgentState,
+    DeliveryStage,
+    SubAgentStore,
+)
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.utils.active_event_registry import active_event_registry
 
@@ -153,6 +157,56 @@ async def test_restart_reconciles_result_receipts_from_parent_history(
     if not saved:
         event = env.context.get_event_queue().get_nowait()
         assert event.get_sender_id() == env.event.get_sender_id()
+
+
+@pytest.mark.asyncio
+async def test_restart_wakeup_uses_the_delivering_agents_owner(environment):
+    env = environment
+    first = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "First"}], runtime="memory"
+    )
+    await env.service.wait(env.root, [first["agent_id"]], 2000, "all")
+    first_record = env.store.get(first["agent_id"], env.scope)
+    first_record.current.delivery = DeliveryStage.COMMITTED
+    await env.store.save(first_record)
+
+    env.event.message_obj.sender.user_id = "bob"
+    second = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Second"}], runtime="memory"
+    )
+    await env.service.wait(env.root, [second["agent_id"]], 2000, "all")
+    await env.service.close()
+    while not env.context.get_event_queue().empty():
+        env.context.get_event_queue().get_nowait()
+
+    restarted = SubAgentService(SubAgentStore(env.db), {"memory": env.memory})
+    native = AstrAgentRuntime(
+        env.context, agent_configs=env.agent_configs, subagents=restarted
+    )
+    restarted.runtimes["astrbot"] = native
+    env.root.runtime = native
+    await restarted.start(env.context)
+    await asyncio.gather(*list(restarted.delivery._notifications.values()))
+    while not env.context.get_event_queue().empty():
+        env.context.get_event_queue().get_nowait()
+
+    # Restored store order is unspecified; pin the delivering agent after the
+    # committed one so the wakeup must not borrow the first agent's owner.
+    first_record = restarted.store.get(first["agent_id"], env.scope)
+    second_record = restarted.store.get(second["agent_id"], env.scope)
+    restarted.store.agents.clear()
+    restarted.store.agents[first_record.agent_id] = first_record
+    restarted.store.agents[second_record.agent_id] = second_record
+    restarted.delivery._notifications.clear()
+    restarted.delivery.schedule(env.scope)
+    await asyncio.gather(*list(restarted.delivery._notifications.values()))
+
+    events = []
+    while not env.context.get_event_queue().empty():
+        events.append(env.context.get_event_queue().get_nowait())
+    receipt = f"[subagent-result:{second['agent_id']}:1]"
+    wakeup = next(event for event in events if receipt in event.message_str)
+    assert wakeup.get_sender_id() == "bob"
 
 
 @pytest.mark.asyncio
