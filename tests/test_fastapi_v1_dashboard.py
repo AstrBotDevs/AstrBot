@@ -5247,9 +5247,9 @@ async def test_session_auth_rejects_scoped_asset_token(asgi_client, asgi_app):
             },
         )
         assert resp.status_code == 401
-    with pytest.raises(LiveChatAuthError):
+    with pytest.raises(LiveChatAuthError, match="Invalid token"):
         asgi_app.state.services.live_chat.authenticate_token(asset_token, JWT_SECRET)
-    with pytest.raises(BackupServiceError):
+    with pytest.raises(BackupServiceError, match="Token 无效"):
         asgi_app.state.services.backups.prepare_download(
             filename="sample.zip", token=asset_token, jwt_secret=JWT_SECRET
         )
