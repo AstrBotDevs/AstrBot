@@ -516,7 +516,7 @@ function selectSource(value) {
 }
 
 @media (max-width: 480px) {
-  .source-grid {
+  .source-group--providers .source-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
