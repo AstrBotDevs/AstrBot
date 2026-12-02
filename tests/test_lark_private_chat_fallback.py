@@ -26,7 +26,7 @@ def private_chat(monkeypatch):
     """
     routes = {}
     preferences = MagicMock()
-    preferences.put_async = AsyncMock(
+    preferences.ensure_string = AsyncMock(
         side_effect=lambda scope, scope_id, key, value: routes.__setitem__(
             (scope, scope_id, key), value
         )
@@ -255,7 +255,7 @@ async def test_group_send_keeps_chat_id_routing(private_chat, session_id):
         "chat_id",
         "oc_group",
     )
-    lark_adapter.sp.put_async.assert_not_awaited()
+    lark_adapter.sp.ensure_string.assert_not_awaited()
 
 
 @pytest.mark.asyncio
