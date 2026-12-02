@@ -142,9 +142,10 @@ async def test_openai_text_chat_sends_rendered_request_headers(monkeypatch):
     )
 
     assert response.completion_text == "ok"
-    assert _sent_headers(provider.custom_headers, captured[0]["extra_headers"]) == (
-        _expected_headers()
-    )
+    assert _sent_headers(provider.custom_headers, captured[0]["extra_headers"]) == {
+        **_expected_headers(),
+        "Authorization": "Bearer test-key",
+    }
     # Dynamic templates must never reach SDK default headers.
     assert "x-session" not in provider.custom_headers
     assert "x-astrbot-conversation-id" not in provider.custom_headers
@@ -206,9 +207,10 @@ async def test_openai_text_chat_reuses_headers_across_transport_retries(monkeypa
 
     assert attempts == 2
     assert captured[0]["extra_headers"] == captured[1]["extra_headers"]
-    assert _sent_headers(provider.custom_headers, captured[1]["extra_headers"]) == (
-        _expected_headers(model="gpt-4o-mini")
-    )
+    assert _sent_headers(provider.custom_headers, captured[1]["extra_headers"]) == {
+        **_expected_headers(model="gpt-4o-mini"),
+        "Authorization": "Bearer test-key",
+    }
 
 
 @pytest.mark.asyncio
@@ -270,9 +272,10 @@ async def test_openai_text_chat_stream_sends_rendered_request_headers(monkeypatc
         await provider.terminate()
 
     assert responses[-1].completion_text == "ok"
-    assert _sent_headers(provider.custom_headers, captured[0]["extra_headers"]) == (
-        _expected_headers()
-    )
+    assert _sent_headers(provider.custom_headers, captured[0]["extra_headers"]) == {
+        **_expected_headers(),
+        "Authorization": "Bearer test-key",
+    }
 
 
 @pytest.mark.asyncio
@@ -438,10 +441,15 @@ async def test_openai_key_rotation_reuses_rendered_headers(monkeypatch):
     assert response.completion_text == "ok"
     assert len(captured) == 2
     assert captured[0][0] != captured[1][0]
-    assert captured[0][1] == captured[1][1]
-    assert _sent_headers(provider.custom_headers, captured[1][1]) == _expected_headers(
-        model="gpt-4o-mini"
-    )
+    assert captured[0][1]["Authorization"] == f"Bearer {captured[0][0]}"
+    assert captured[1][1]["Authorization"] == f"Bearer {captured[1][0]}"
+    assert {k: v for k, v in captured[0][1].items() if k != "Authorization"} == {
+        k: v for k, v in captured[1][1].items() if k != "Authorization"
+    }
+    assert _sent_headers(provider.custom_headers, captured[1][1]) == {
+        **_expected_headers(model="gpt-4o-mini"),
+        "Authorization": f"Bearer {captured[1][0]}",
+    }
 
 
 @pytest.mark.asyncio
