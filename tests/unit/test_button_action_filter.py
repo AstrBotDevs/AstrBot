@@ -30,7 +30,22 @@ def test_button_action_filter_matches_action():
 
 
 def test_public_button_action_decorator_registers_filter():
-    assert callable(filter.button_action("approve"))
+    async def handle_approve(self, event):
+        pass
+
+    full_name = f"{handle_approve.__module__}_{handle_approve.__name__}"
+    try:
+        decorated = filter.button_action("approve")(handle_approve)
+        assert decorated is handle_approve
+        metadata = star_handlers_registry.get_handler_by_full_name(full_name)
+        assert metadata is not None
+        assert len(metadata.event_filters) == 1
+        assert isinstance(metadata.event_filters[0], ButtonActionFilter)
+        assert metadata.event_filters[0].action_id == "approve"
+    finally:
+        metadata = star_handlers_registry.get_handler_by_full_name(full_name)
+        if metadata is not None:
+            star_handlers_registry.remove(metadata)
 
 
 @pytest.mark.asyncio
@@ -101,10 +116,6 @@ async def test_button_click_only_activates_button_handlers(monkeypatch):
         "get_handlers_by_event_type",
         lambda *_args, **_kwargs: [ordinary_handler, button_handler],
     )
-
-    async def return_handlers(_event, handlers):
-        return handlers
-
 
     interaction = ButtonInteraction(
         action_id="approve",

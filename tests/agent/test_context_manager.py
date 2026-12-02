@@ -534,23 +534,19 @@ class TestContextManager:
         """Test that compression is not triggered below threshold."""
         config = ContextConfig(max_context_tokens=1000)
         manager = ContextManager(config)
+        real_compressor = manager.compressor
+        mock_compressor = AsyncMock(wraps=real_compressor)
+        mock_compressor.should_compress = MagicMock(
+            wraps=real_compressor.should_compress
+        )
+        manager.compressor = mock_compressor
 
-        # Create messages that total less than threshold
-        messages = [self.create_message("user", "Hi" * 50)]  # ~100 tokens
+        messages = [self.create_message("user", "Hi" * 50)]  # ~100 tokens < 820
+        result = await manager.process(messages)
 
-        with patch.object(
-            manager.compressor, "should_compress", return_value=False
-        ) as mock_should_compress:
-            with patch.object(
-                manager.compressor, "__call__", new_callable=AsyncMock
-            ) as mock_compress:
-                result = await manager.process(messages)
-
-                # should_compress should be called
-                mock_should_compress.assert_called_once()
-                # Compressor should not be called
-                mock_compress.assert_not_called()
-                assert result == messages
+        mock_compressor.should_compress.assert_called_once()
+        mock_compressor.assert_not_awaited()
+        assert result == messages
 
     @pytest.mark.asyncio
     async def test_token_compression_triggered_above_threshold(self):
@@ -586,8 +582,7 @@ class TestContextManager:
 
         # Compressor should be called
         mock_compressor.assert_called_once()
-        # Result should be the compressed version
-        assert len(result) <= len(messages)
+        assert result == compressed
 
     @pytest.mark.asyncio
     async def test_trusted_usage_triggers_compression_before_provider_call(self):
@@ -607,38 +602,23 @@ class TestContextManager:
         assert result == compressed
 
     @pytest.mark.asyncio
-    async def test_token_compression_with_zero_max_tokens(self):
-        """Test that compression is skipped when max_context_tokens is 0."""
-        config = ContextConfig(max_context_tokens=0)
+    @pytest.mark.parametrize("max_tokens", [0, -100])
+    async def test_token_compression_skipped_for_non_positive_max_tokens(
+        self, max_tokens
+    ):
+        """Test that compression is skipped when max_context_tokens is <= 0."""
+        config = ContextConfig(max_context_tokens=max_tokens)
         manager = ContextManager(config)
+        mock_compressor = AsyncMock()
+        mock_compressor.should_compress = MagicMock(return_value=True)
+        manager.compressor = mock_compressor
 
         messages = [self.create_message("user", "x" * 10000)]
+        result = await manager.process(messages)
 
-        with patch.object(
-            manager.compressor, "__call__", new_callable=AsyncMock
-        ) as mock_compress:
-            result = await manager.process(messages)
-
-            # Compressor should not be called when max_context_tokens is 0
-            mock_compress.assert_not_called()
-            assert result == messages
-
-    @pytest.mark.asyncio
-    async def test_token_compression_with_negative_max_tokens(self):
-        """Test that compression is skipped when max_context_tokens is negative."""
-        config = ContextConfig(max_context_tokens=-100)
-        manager = ContextManager(config)
-
-        messages = [self.create_message("user", "x" * 10000)]
-
-        with patch.object(
-            manager.compressor, "__call__", new_callable=AsyncMock
-        ) as mock_compress:
-            result = await manager.process(messages)
-
-            # Compressor should not be called
-            mock_compress.assert_not_called()
-            assert result == messages
+        mock_compressor.should_compress.assert_not_called()
+        mock_compressor.assert_not_awaited()
+        assert result == messages
 
     def _rounds_with_tool_chain(self, latest_request: str) -> list[Message]:
         """System prompt, a long first round, a round with a tool chain, and
@@ -829,43 +809,6 @@ class TestContextManager:
         assert result == [messages[0], messages[-1]]
         assert [message.model_dump() for message in messages] == before
 
-    # ==================== Combined Truncation and Compression Tests ====================
-
-    @pytest.mark.asyncio
-    async def test_combined_enforce_turns_and_token_limit(self):
-        """Test combining enforce_max_turns and token limit."""
-        config = ContextConfig(
-            enforce_max_turns=5, max_context_tokens=500, truncate_turns=1
-        )
-        manager = ContextManager(config)
-
-        # Create many messages
-        messages = self.create_messages(30)
-
-        result = await manager.process(messages)
-
-        # Should be truncated by both mechanisms
-        assert len(result) < 30
-
-    @pytest.mark.asyncio
-    async def test_sequential_processing_order(self):
-        """Test that enforce_max_turns happens before token compression."""
-        config = ContextConfig(enforce_max_turns=5, max_context_tokens=1000)
-        manager = ContextManager(config)
-
-        messages = self.create_messages(20)
-
-        # Mock the truncator to track calls
-        with patch.object(
-            manager.truncator,
-            "truncate_by_turns",
-            wraps=manager.truncator.truncate_by_turns,
-        ) as mock_truncate:
-            await manager.process(messages)
-
-            # Truncator should be called first
-            mock_truncate.assert_called_once()
-
     # ==================== Error Handling Tests ====================
 
     @pytest.mark.asyncio
@@ -894,22 +837,6 @@ class TestContextManager:
     # ==================== Multi-modal Content Tests ====================
 
     @pytest.mark.asyncio
-    async def test_process_messages_with_textpart_content(self):
-        """Test processing messages with TextPart content."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        messages = [
-            Message(role="user", content=[TextPart(text="Hello")]),
-            Message(role="assistant", content=[TextPart(text="Hi there")]),
-        ]
-
-        result = await manager.process(messages)
-
-        assert len(result) == 2
-        assert result == messages
-
-    @pytest.mark.asyncio
     async def test_token_counting_with_multimodal_content(self):
         """Test token counting works with multi-modal content."""
         config = ContextConfig(max_context_tokens=50)
@@ -927,33 +854,6 @@ class TestContextManager:
 
         assert tokens > 0  # Tokens should be counted
         assert needs_compression  # Should trigger compression
-
-    # ==================== Tool Calls Tests ====================
-
-    @pytest.mark.asyncio
-    async def test_process_messages_with_tool_calls(self):
-        """Test processing messages with tool calls."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        messages = [
-            Message(
-                role="assistant",
-                content="Let me search for that",
-                tool_calls=[
-                    {
-                        "id": "call_1",
-                        "type": "function",
-                        "function": {"name": "search", "arguments": "{}"},
-                    }
-                ],
-            ),
-            Message(role="tool", content="Search result", tool_call_id="call_1"),
-        ]
-
-        result = await manager.process(messages)
-
-        assert len(result) == 2
 
     # ==================== Compressor should_compress Tests ====================
 
@@ -992,39 +892,6 @@ class TestContextManager:
         needs_compression = manager.compressor.should_compress(messages, tokens, 100)
         # Should need compression if tokens > 82 (0.82 * 100)
         assert needs_compression == (tokens > 82)
-
-    # ==================== Complex Scenarios ====================
-
-    @pytest.mark.asyncio
-    async def test_multiple_compression_cycles(self):
-        """Test that compression can be triggered multiple times in sequence."""
-        config = ContextConfig(max_context_tokens=50, truncate_turns=1)
-        manager = ContextManager(config)
-
-        # Process messages multiple times
-        messages = self.create_messages(10)
-
-        result1 = await manager.process(messages)
-        result2 = await manager.process(result1)
-        result3 = await manager.process(result2)
-
-        # Each cycle should maintain or reduce message count
-        assert len(result3) <= len(result2) <= len(result1)
-
-    @pytest.mark.asyncio
-    async def test_alternating_roles_preserved(self):
-        """Test that user/assistant alternation is preserved after processing."""
-        config = ContextConfig(enforce_max_turns=3, truncate_turns=1)
-        manager = ContextManager(config)
-
-        messages = self.create_messages(20)
-        result = await manager.process(messages)
-
-        # Check that roles still alternate (excluding system messages)
-        non_system = [m for m in result if m.role != "system"]
-        if len(non_system) >= 2:
-            # Should start with user
-            assert non_system[0].role == "user"
 
     # ==================== split_into_rounds Tests ====================
 

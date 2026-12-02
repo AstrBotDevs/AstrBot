@@ -1995,22 +1995,6 @@ def test_skills_like_requery_preserves_existing_context_prefix():
 
 
 @pytest.mark.asyncio
-async def test_follow_up_accepted_when_active_and_not_stopping(
-    runner, mock_provider, provider_request, mock_tool_executor, mock_hooks
-):
-    """Test that follow-up is accepted when runner is active and stop is not requested."""
-
-    await runner.reset(
-        provider=mock_provider,
-        request=provider_request,
-        run_context=ContextWrapper(context=None),
-        tool_executor=mock_tool_executor,
-        agent_hooks=mock_hooks,
-        streaming=False,
-    )
-
-
-@pytest.mark.asyncio
 async def test_large_tool_result_is_spilled_to_file_and_replaced_with_read_notice(
     tmp_path,
 ):

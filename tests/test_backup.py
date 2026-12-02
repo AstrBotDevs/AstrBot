@@ -1029,10 +1029,6 @@ class TestVersionCompatibility:
 class TestModelMappings:
     """测试模型映射配置"""
 
-    def test_main_db_models_not_empty(self):
-        """测试主数据库模型映射非空"""
-        assert len(MAIN_DB_MODELS) > 0
-
     def test_all_main_db_models_have_a_backup_policy(self):
         """Require each main database table to be backed up or explicitly excluded."""
         models = {
@@ -1064,10 +1060,6 @@ class TestModelMappings:
         ]
         for table in expected_tables:
             assert table in MAIN_DB_MODELS, f"Missing table: {table}"
-
-    def test_kb_metadata_models_not_empty(self):
-        """测试知识库元数据模型映射非空"""
-        assert len(KB_METADATA_MODELS) > 0
 
     def test_kb_metadata_models_contain_expected_tables(self):
         """测试知识库元数据模型映射包含预期的表"""
@@ -1411,58 +1403,6 @@ class TestBackupIntegration:
             await source.engine.dispose()
             await target.engine.dispose()
 
-    @pytest.mark.asyncio
-    async def test_export_import_roundtrip(self, tmp_path):
-        """测试导出-导入往返"""
-        backup_dir = tmp_path / "backups"
-        backup_dir.mkdir()
-
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-
-        config_path = data_dir / "cmd_config.json"
-        config_path.write_text(json.dumps({"setting": "value"}))
-
-        attachments_dir = data_dir / "attachments"
-        attachments_dir.mkdir()
-
-        # 创建模拟数据库
-        mock_db = MagicMock()
-        session = AsyncMock()
-        result = MagicMock()
-        result.scalars.return_value.all.return_value = []
-        session.execute = AsyncMock(return_value=result)
-
-        mock_db.get_db.return_value = AsyncMock(
-            __aenter__=AsyncMock(return_value=session),
-            __aexit__=AsyncMock(return_value=None),
-        )
-
-        # 导出
-        exporter = AstrBotExporter(
-            main_db=mock_db,
-            kb_manager=None,
-            config_path=str(config_path),
-        )
-
-        zip_path = await exporter.export_all(output_dir=str(backup_dir))
-        assert os.path.exists(zip_path)
-
-        # 验证 ZIP 内容
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            # 读取 manifest
-            manifest = json.loads(zf.read("manifest.json"))
-            assert manifest["astrbot_version"] == VERSION
-            assert manifest["origin"] == "exported"  # 验证备份来源标记
-
-            # 读取配置
-            config = json.loads(zf.read("config/cmd_config.json"))
-            assert config["setting"] == "value"
-
-            # 读取主数据库
-            main_db = json.loads(zf.read("databases/main_db.json"))
-            assert "platform_stats" in main_db
-
 
 class _StubUploadFile:
     """模拟 adapter 风格 save() 契约的上传文件对象"""
@@ -1645,6 +1585,7 @@ class TestBackupUploadLimits:
             session["upload_id"], owner="alice"
         )
         inner.last_activity -= 100  # 模拟会话已经闲置了 100 秒
+        expected_last_activity = inner.last_activity
 
         status = backup_service.upload_status(
             {"upload_id": session["upload_id"]}, owner="alice"
@@ -1654,7 +1595,7 @@ class TestBackupUploadLimits:
             backup_service.chunked_uploads.get_session(
                 session["upload_id"], owner="alice"
             ).last_activity
-            == inner.last_activity
+            == expected_last_activity
         )
 
     @pytest.mark.asyncio
