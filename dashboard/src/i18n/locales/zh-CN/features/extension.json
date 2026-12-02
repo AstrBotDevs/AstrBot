@@ -69,6 +69,7 @@
     "system": "系统",
     "loading": "加载中...",
     "installed": "已安装",
+    "loadFailed": "加载失败",
     "preset": "预置",
     "unknown": "未知",
     "unsupported": "版本不兼容"
