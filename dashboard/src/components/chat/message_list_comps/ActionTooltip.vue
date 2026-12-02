@@ -4,8 +4,9 @@
     v-model="open"
     activator="parent"
     location="top"
-    :open-delay="300"
+    :open-on-hover="false"
     :max-width="240"
+    transition="action-tooltip-rise"
     content-class="action-tooltip"
   >
     <div class="action-tooltip-title">{{ title }}</div>
@@ -15,32 +16,58 @@
   </v-tooltip>
 </template>
 
+<script lang="ts">
+// When any action hint last closed. Moving on to the next action within
+// 500 ms shows its hint at once instead of waiting again.
+let lastHintClosedAt = 0;
+</script>
+
 <script setup lang="ts">
-import { getCurrentInstance, onBeforeUnmount, onMounted, ref } from "vue";
+import { getCurrentInstance, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 defineProps<{ title: string; description?: string }>();
 
-// Vuetify opens a tooltip on focus of the activator itself only. Edit and
+// Hover and keyboard focus open the hint here instead of in Vuetify: the
+// hover delay depends on whether a hint was just shown, and edit and
 // regenerate wrap their (possibly disabled) button in a span so a disabled
-// button still explains itself on hover, so also open on keyboard focus
-// anywhere inside the activator.
+// button still explains itself, so keyboard focus counts anywhere inside the
+// activator.
 const open = ref(false);
 const instance = getCurrentInstance();
 let activator: HTMLElement | null = null;
+let openTimer: ReturnType<typeof setTimeout> | undefined;
+const onMouseEnter = () => {
+  if (Date.now() - lastHintClosedAt < 500) open.value = true;
+  else openTimer = setTimeout(() => (open.value = true), 300);
+};
+const onClose = () => {
+  clearTimeout(openTimer);
+  open.value = false;
+};
 const onFocusIn = (event: FocusEvent) => {
   if ((event.target as HTMLElement).matches(":focus-visible")) open.value = true;
 };
-const onFocusOut = () => {
-  open.value = false;
-};
+watch(open, (isOpen, wasOpen) => {
+  if (wasOpen && !isOpen) lastHintClosedAt = Date.now();
+});
 onMounted(() => {
+  // The same element as Vuetify's "parent" activator: inside a button that is
+  // the button, not its content span.
   activator = (instance?.proxy?.$el as Node | null)?.parentElement ?? null;
+  while (activator?.hasAttribute("data-no-activator")) {
+    activator = activator.parentElement;
+  }
+  activator?.addEventListener("mouseenter", onMouseEnter);
+  activator?.addEventListener("mouseleave", onClose);
   activator?.addEventListener("focusin", onFocusIn);
-  activator?.addEventListener("focusout", onFocusOut);
+  activator?.addEventListener("focusout", onClose);
 });
 onBeforeUnmount(() => {
+  clearTimeout(openTimer);
+  activator?.removeEventListener("mouseenter", onMouseEnter);
+  activator?.removeEventListener("mouseleave", onClose);
   activator?.removeEventListener("focusin", onFocusIn);
-  activator?.removeEventListener("focusout", onFocusOut);
+  activator?.removeEventListener("focusout", onClose);
 });
 </script>
 
@@ -69,5 +96,32 @@ onBeforeUnmount(() => {
   margin-top: 1px;
   font-size: 0.72rem;
   color: rgba(var(--v-theme-on-surface), 0.62);
+}
+
+/* Rises 3px as it fades in, and fades out faster. As specific as the rule
+   above, which sets the opacity, and after it. */
+.v-tooltip > .v-overlay__content.action-tooltip-rise-enter-active {
+  transition:
+    opacity 160ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.v-tooltip > .v-overlay__content.action-tooltip-rise-leave-active {
+  transition: opacity 100ms ease;
+}
+
+.v-tooltip > .v-overlay__content.action-tooltip-rise-enter-from {
+  opacity: 0;
+  transform: translateY(3px);
+}
+
+.v-tooltip > .v-overlay__content.action-tooltip-rise-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v-tooltip > .v-overlay__content.action-tooltip-rise-enter-from {
+    transform: none;
+  }
 }
 </style>
