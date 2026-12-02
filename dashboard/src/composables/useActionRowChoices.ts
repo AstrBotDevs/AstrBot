@@ -23,8 +23,16 @@ function readChosenCallbacks(): string[] {
 }
 
 export const chosenCallbacks = ref<string[]>(readChosenCallbacks());
+// When each choice was made in this page, so only a fresh answer animates.
+const chosenAt = new Map<string, number>();
+
+/** Whether the callback was chosen in this page within the last second. */
+export function chosenJustNow(callbackData: string) {
+  return Date.now() - (chosenAt.get(callbackData) ?? 0) < 1000;
+}
 
 export function rememberChosenCallback(callbackData: string) {
+  chosenAt.set(callbackData, Date.now());
   const next = chosenCallbacks.value.filter((item) => item !== callbackData);
   next.push(callbackData);
   chosenCallbacks.value = next.slice(-CHOSEN_STORAGE_LIMIT);

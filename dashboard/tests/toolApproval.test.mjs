@@ -100,6 +100,20 @@ test("an approval card locks once chosen, answered or expired, and a failed deli
   assert.equal(choices.approvalCardState(expired).open, false);
 });
 
+test("only a fresh answer animates its record, not one reloaded later", (t) => {
+  const choices = load("../src/composables/useActionRowChoices.ts", { vue });
+  let now = 1_000_000;
+  t.mock.method(Date, "now", () => now);
+  assert.equal(choices.chosenJustNow("approve-1"), false);
+  choices.rememberChosenCallback("approve-1");
+  // The list re-creates the record right after the click...
+  now += 200;
+  assert.equal(choices.chosenJustNow("approve-1"), true);
+  // ...and again when it reloads history once the reply ends.
+  now += 2000;
+  assert.equal(choices.chosenJustNow("approve-1"), false);
+});
+
 test("the newest open approval card is the one docked on the input box", () => {
   const choices = load("../src/composables/useActionRowChoices.ts", { vue });
   const older = approvalCard("old");

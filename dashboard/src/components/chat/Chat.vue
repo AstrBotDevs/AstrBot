@@ -535,18 +535,26 @@
             @clear-reply="replyTarget = null"
           >
             <template #extension>
-              <ButtonActionRow
-                v-if="dockedApproval"
-                :key="String(dockedApproval.message.id)"
-                :part="dockedApproval.part"
-                docked
-                @callback="
-                  handleButtonClick({
-                    message: dockedApproval.message,
-                    callbackData: $event,
-                  })
-                "
-              />
+              <transition name="approval-dock" mode="out-in">
+                <div
+                  v-if="dockedApproval"
+                  :key="dockedApprovalKey"
+                  class="approval-dock"
+                >
+                  <div class="approval-dock-inner">
+                    <ButtonActionRow
+                      :part="dockedApproval.part"
+                      docked
+                      @callback="
+                        handleButtonClick({
+                          message: dockedApproval.message,
+                          callbackData: $event,
+                        })
+                      "
+                    />
+                  </div>
+                </div>
+              </transition>
             </template>
           </ChatInput>
         </section>
@@ -1338,10 +1346,12 @@ provide("approvalPermissionMode", permissionMode);
 // The newest unanswered approval card is shown on the input box instead of
 // in the message list; the list keeps a one-line record once it is answered.
 const dockedApproval = computed(() => latestOpenApproval(activeMessages.value));
-provide(
-  "approvalDockKey",
-  computed(() => approvalCardKey(dockedApproval.value?.part)),
+// The card's own identity: the reply's id changes once it is saved, which
+// would close and reopen the docked card.
+const dockedApprovalKey = computed(() =>
+  approvalCardKey(dockedApproval.value?.part),
 );
+provide("approvalDockKey", dockedApprovalKey);
 
 watch(
   [chatHeaderTitle, chatHeaderSubtitle, activeProject, currentSession, isProviderWorkspace, isOnboardingWorkspace],
@@ -3318,6 +3328,42 @@ async function stopCurrentSession() {
   left: 0;
   pointer-events: none;
   background: var(--chat-page-bg);
+}
+
+/* The docked approval card grows and shrinks instead of making the input jump. */
+.approval-dock {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.approval-dock-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.approval-dock-enter-active {
+  transition:
+    grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease 40ms;
+}
+
+.approval-dock-leave-active {
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease;
+}
+
+.approval-dock-enter-from,
+.approval-dock-leave-to {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .approval-dock-enter-active,
+  .approval-dock-leave-active {
+    transition: none;
+  }
 }
 
 .composer-shell :deep(.input-area),

@@ -5,7 +5,11 @@
       title
         ? [
             'action-card',
-            { 'is-trace': locked && !docked, 'is-docked': docked },
+            {
+              'is-trace': locked && !docked,
+              'is-docked': docked,
+              'is-resolving': resolving,
+            },
           ]
         : 'button-action-row'
     "
@@ -15,6 +19,26 @@
   >
     <template v-if="title">
       <div class="action-card-header">
+        <span
+          v-if="resultIcon"
+          class="action-card-result-icon"
+          :class="`is-${resultIcon}`"
+          aria-hidden="true"
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+            <path
+              :d="
+                resultIcon === 'approved'
+                  ? 'M2.5 6.2l2.3 2.3 4.7-5'
+                  : 'M3 3l6 6M9 3l-6 6'
+              "
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </span>
         <span class="action-card-title">{{ title }}</span>
         <span v-if="stateLabel" class="action-card-state">{{
           stateLabel
@@ -34,14 +58,20 @@
         }}</span>
         <v-icon
           size="18"
-          class="action-card-chevron"
-          :class="{ expanded: showDetail }"
+          class="process-chevron"
+          :class="{ 'is-expanded': showDetail }"
           >mdi-chevron-right</v-icon
         >
       </button>
-      <pre v-if="detail && showDetail" class="action-card-detail">{{
-        detail
-      }}</pre>
+      <div
+        v-if="detail"
+        class="action-card-fold process-collapse"
+        :class="{ 'is-expanded': showDetail }"
+      >
+        <div class="process-collapse-inner">
+          <pre class="action-card-detail">{{ detail }}</pre>
+        </div>
+      </div>
       <!-- The app's own buttons, the decision last. -->
       <div v-if="!locked" class="action-card-actions">
         <v-btn
@@ -51,7 +81,13 @@
           rounded="xl"
           class="action-card-btn"
           :variant="CARD_VARIANTS[button.style]"
-          :color="button.style === 'danger' ? undefined : 'primary'"
+          :color="
+            button.id === ALLOW_CONVERSATION_ACTION_ID
+              ? wideScopeColor
+              : button.style === 'danger'
+                ? undefined
+                : 'primary'
+          "
           @click="choose(button)"
         >
           {{ button.label }}
@@ -99,11 +135,14 @@ import { computed, inject, ref, watchEffect, type Ref } from "vue";
 import {
   approvalCardKey,
   approvalCardState,
+  chosenJustNow,
   rememberChosenCallback,
   wakeApprovalClockAt,
 } from "@/composables/useActionRowChoices";
 import type { MessagePart } from "@/composables/useMessages";
 import { useModuleI18n } from "@/i18n/composables";
+import { useCustomizerStore } from "@/stores/customizer";
+import "@/components/chat/message_list_comps/processCollapse.css";
 
 type ButtonStyle = "default" | "primary" | "success" | "danger";
 
@@ -173,6 +212,28 @@ const stateLabel = computed(() => {
   return expired ? tm("actionCard.expired") : "";
 });
 
+// Check or cross before the answered card's title.
+const resultIcon = computed(() => {
+  if (!locked.value || !title.value) return "";
+  const { outcome, expired } = cardState.value;
+  if (outcome === "rejected") return "rejected";
+  if (outcome === "expired" || (expired && !chosen.value && !outcome)) {
+    return "expired";
+  }
+  const button = buttons.value.find(
+    (item) =>
+      item.action.type === "callback" &&
+      item.action.callback_data === chosen.value,
+  );
+  return button?.style === "danger" ? "rejected" : "approved";
+});
+// Animate only a fresh answer. The list re-creates the record when a card is
+// answered and again when it reloads history, so this is decided by when the
+// choice was made, not by watching the lock.
+const resolving = computed(
+  () => !props.docked && Boolean(chosen.value) && chosenJustNow(chosen.value),
+);
+
 // "Don't ask again in this conversation" also switches the provided
 // permission mode (the conversation's in Chat.vue, the thread's own in
 // ThreadPanel.vue), like the backend: workspace stays confined.
@@ -180,6 +241,10 @@ const ALLOW_CONVERSATION_ACTION_ID = "astrbot_tool_approval_conversation";
 const permissionMode = inject<Ref<string> | null>(
   "approvalPermissionMode",
   null,
+);
+// It is the wider grant, so amber instead of primary, readable on both themes.
+const wideScopeColor = computed(() =>
+  useCustomizerStore().uiTheme === "PurpleThemeDark" ? "#fbbf24" : "#b45309",
 );
 
 function choose(button: MessageButton) {
@@ -311,15 +376,6 @@ const buttons = computed<MessageButton[]>(() => {
   color: rgba(var(--v-theme-on-surface), 0.88);
 }
 
-.action-card-chevron {
-  color: currentcolor;
-  transition: transform 0.2s ease;
-}
-
-.action-card-chevron.expanded {
-  transform: rotate(90deg);
-}
-
 .action-card-detail {
   max-height: 240px;
   margin: 6px 0 0;
@@ -346,6 +402,77 @@ const buttons = computed<MessageButton[]>(() => {
 .action-card-btn {
   letter-spacing: 0;
   text-transform: none;
+  transition: transform 120ms ease;
+}
+
+.action-card-btn:active {
+  transform: scale(0.96);
+}
+
+.action-card-result-icon {
+  display: inline-grid;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.action-card-result-icon.is-approved {
+  background: rgba(34, 197, 94, 0.16);
+  color: rgb(22, 163, 74);
+}
+
+.action-card-result-icon.is-rejected {
+  background: rgba(239, 68, 68, 0.14);
+  color: rgb(220, 38, 38);
+}
+
+.action-card-result-icon.is-expired {
+  background: rgba(var(--v-theme-on-surface), 0.08);
+  color: rgba(var(--v-theme-on-surface), 0.56);
+}
+
+/* Answered while shown: the record fades in from a blur, the icon pops and
+   draws its stroke. */
+.action-card.is-resolving {
+  animation: action-card-blur-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.action-card.is-resolving .action-card-result-icon {
+  animation: action-card-pop 460ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.action-card.is-resolving .action-card-result-icon path {
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  animation: action-card-draw 360ms cubic-bezier(0.22, 1, 0.36, 1) 160ms
+    forwards;
+}
+
+@keyframes action-card-blur-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(3px);
+  }
+}
+
+@keyframes action-card-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+
+  55% {
+    transform: scale(1.1);
+  }
+}
+
+@keyframes action-card-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 /* Answered approval: a quiet one-line record under the reply. */
@@ -402,7 +529,7 @@ const buttons = computed<MessageButton[]>(() => {
   justify-self: start;
 }
 
-.action-card.is-docked .action-card-detail {
+.action-card.is-docked .action-card-fold {
   grid-column: 1 / -1;
   grid-row: 3;
 }
@@ -486,6 +613,21 @@ const buttons = computed<MessageButton[]>(() => {
 .message-button.style-primary {
   background: rgb(var(--v-theme-primary));
   color: rgb(var(--v-theme-on-primary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-card.is-resolving,
+  .action-card.is-resolving .action-card-result-icon,
+  .action-card.is-resolving .action-card-result-icon path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .action-card-btn,
+  .action-card-btn:active {
+    transition: none;
+    transform: none;
+  }
 }
 
 @media (max-width: 520px) {
