@@ -175,8 +175,11 @@ async def test_retrieve_does_not_truncate_ranked_ids_at_storage_limit() -> None:
         "query",
         k=1,
         fetch_k=len(ranked_ids),
+        metadata_filters={"manual": "sports"},
     )
 
+    vec_db.embedding_storage.search.assert_awaited_once()
+    assert vec_db.embedding_storage.search.await_args.kwargs["k"] == len(ranked_ids)
     assert results[0].data["id"] == 101
     call_kwargs = vec_db.document_storage.get_documents.await_args.kwargs
     assert call_kwargs["limit"] is None
