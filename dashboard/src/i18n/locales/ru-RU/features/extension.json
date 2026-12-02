@@ -66,8 +66,6 @@
     "status": {
         "enabled": "Включен",
         "disabled": "Выключен",
-        "loaded": "Открыт",
-        "stopped": "Закрыт",
         "system": "Системный",
         "loading": "Загрузка...",
         "installed": "Установлен",
@@ -137,21 +135,24 @@
             "astrbotVersion": "Требуемая версия AstrBot",
             "supportPlatforms": "Поддерживаемые платформы",
             "authorWebsite": "Сайт автора",
-            "repository": "Репозиторий"
+            "pluginHomepage": "Сайт плагина",
+            "funding": "Поддержать проект",
+            "fundingAfdian": "Afdian",
+            "repository": "Репозиторий",
+            "contributors": "Контрибьюторы",
+            "issues": "Сообщить о проблеме",
+            "documentation": "Документация",
+            "community": "Сообщество"
         }
     },
     "market": {
         "recommended": "🥳 Рекомендуем",
-        "allPlugins": "📦 Все плагины",
         "category": "Категория",
+        "expandCategories": "Показать все категории",
+        "collapseCategories": "Свернуть категории",
+        "refresh": "Обновить",
         "categories": {
-            "all": "Все",
-            "ai_tools": "AI Tools",
-            "entertainment": "Развлечения",
-            "productivity": "Продуктивность",
-            "integrations": "Интеграции",
-            "utilities": "Утилиты",
-            "other": "Другое"
+            "all": "Все"
         },
         "showFullName": "Полное имя",
         "devDocs": "Документация для разработчиков",
@@ -210,10 +211,6 @@
                 "followGlobal": "Как глобально"
             }
         },
-        "loading": {
-            "title": "Загрузка...",
-            "logs": "Логи"
-        },
         "uninstall": {
             "title": "Подтверждение удаления",
             "message": "Вы уверены, что хотите удалить этот плагин?",
@@ -223,6 +220,16 @@
             "dataHint": "Данные находятся в data/plugin_data и data/plugins_data, а также KV-данные в базе данных"
         },
         "install": {
+            "sourceRequired": "Добавьте этот источник плагинов, чтобы перейти к подтверждению установки. При продолжении AstrBot обратится к этому URL. Добавляйте только доверенные источники.",
+      "addSourceAndContinue": "Добавить и продолжить",
+      "validatingSource": "Проверка источника плагинов…",
+      "savingSource": "Добавление источника плагинов…",
+      "loadingPlugin": "Поиск плагина…",
+      "retryPreview": "Повторить",
+      "marketPluginNotFound": "В указанном источнике нет этого плагина, доступного для установки.",
+      "invalidMarketPluginId": "Недопустимый идентификатор плагина. Используйте формат author/name.",
+      "invalidRegistryUrl": "Укажите корректный HTTPS-адрес источника плагинов.",
+      "linkConflict": "В ссылке установки указано несколько источников.",
             "title": "Установка плагина",
             "fromFile": "Из файла",
             "fromUrl": "По ссылке",
@@ -235,7 +242,9 @@
             "title": "Обновление плагина",
             "sectionTitle": "Обновление",
             "downloadSource": "Пакет обновления будет установлен из:",
-            "confirm": "Подтвердить обновление"
+            "confirm": "Подтвердить обновление",
+            "changelogUnavailable": "Не удалось загрузить журнал изменений.",
+            "retryChangelog": "Повторить"
         },
         "danger_warning": {
             "title": "Внимание!",
