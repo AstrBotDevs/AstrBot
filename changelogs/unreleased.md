@@ -24,6 +24,9 @@
 - WebUI 排队的提示条现在会按时自动关闭：前一条提示显示期间到达的提示不再一直停留到手动关闭。
 - WebUI: a toast that is queued while another is shown now closes after its timeout instead of staying until closed by hand.
 
+- 桌面端：首次设置 WebUI 密码不再要求输入从未展示过的初始密码。设置过一次后，修改密码仍需当前密码。
+- Desktop: setting the WebUI password for the first time no longer asks for the generated password, which Desktop never shows. Later changes still require the current password.
+
 ### ChatUI right panels / ChatUI 右侧面板
 
 - ChatUI 右侧面板之间切换时只显示一个面板，不再出现离开和进入的两个面板并排；单独关闭面板仍有滑出动画。顶栏的面板按钮在面板打开时保持高亮。没有插件提供可选视图时，工作台不显示「＋」（视图列表加载失败时仍显示，以便重试）。

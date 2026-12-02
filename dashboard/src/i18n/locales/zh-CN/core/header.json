@@ -116,7 +116,8 @@
       "passwordHint": "长度至少 8 位，且包含大写字母、小写字母和数字",
       "confirmPasswordHint": "请再次输入新密码以确认",
       "usernameHint": "留空表示不修改用户名",
-      "defaultCredentials": "默认用户名为 astrbot，初始密码会在首次启动时自动生成并显示在控制台中。"
+      "defaultCredentials": "默认用户名为 astrbot，初始密码会在首次启动时自动生成并显示在控制台中。",
+      "noPasswordYet": "还没有设置过密码。在这里设置后，就能从浏览器或其他设备登录。"
     },
     "validation": {
       "passwordRequired": "请输入密码",

@@ -409,7 +409,10 @@ class AuthService:
         if not isinstance(req_password, str):
             return self.error("Invalid request payload")
 
-        if not verify_dashboard_password(password, req_password):
+        if (
+            not await self.can_set_password_without_current()
+            and not verify_dashboard_password(password, req_password)
+        ):
             return self.error("原密码错误")
 
         new_pwd = post_data.get("new_password", None)
@@ -450,6 +453,13 @@ class AuthService:
         self.config.save_config()
 
         return AuthServiceResult(message="Updated account successfully")
+
+    async def can_set_password_without_current(self) -> bool:
+        """Desktop signs in without a password, so its user never saw the generated one."""
+        return is_desktop_session_auth_enabled() and await is_password_change_required(
+            self.db,
+            self.config,
+        )
 
     def generate_jwt(self, username: str, *, auth_source: str = "password"):
         payload = {

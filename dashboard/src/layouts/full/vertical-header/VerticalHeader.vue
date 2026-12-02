@@ -51,6 +51,7 @@ let dialog = ref(false);
 let accountWarning = ref(false);
 let accountWarningMd5 = ref(false);
 let accountWarningUpgrade = ref(false);
+const setPasswordWithoutCurrent = ref(false);
 let updateStatusDialog = ref(false);
 let aboutDialog = ref(false);
 const username = localStorage.getItem("user");
@@ -501,6 +502,8 @@ function getVersion() {
         res.data.data.version || "",
         res.data.data?.dashboard_version || undefined,
       );
+      setPasswordWithoutCurrent.value =
+        !!res.data.data?.set_password_without_current;
       const change_pwd_hint = res.data.data?.change_pwd_hint;
       const md5_pwd_hint = res.data.data?.md5_pwd_hint;
       const password_upgrade_required =
@@ -1947,6 +1950,7 @@ onMounted(async () => {
 
           <v-form v-model="formValid" @submit.prevent="accountEdit">
             <v-text-field
+              v-if="!setPasswordWithoutCurrent"
               ref="currentPasswordInput"
               v-model="password"
               :append-inner-icon="showPassword ? 'mdi-eye-off' : 'mdi-eye'"
@@ -2016,7 +2020,13 @@ onMounted(async () => {
           </v-form>
 
           <div class="text-caption text-medium-emphasis mt-2">
-            {{ t("core.header.accountDialog.form.defaultCredentials") }}
+            {{
+              t(
+                setPasswordWithoutCurrent
+                  ? "core.header.accountDialog.form.noPasswordYet"
+                  : "core.header.accountDialog.form.defaultCredentials",
+              )
+            }}
           </div>
         </v-card-text>
 
