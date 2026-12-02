@@ -11,6 +11,14 @@
     "titles": {
         "installedAstrBotPlugins": "Установленные"
     },
+    "failedPlugins": {
+        "title": "Ошибка загрузки ({count})",
+        "hint": "Эти плагины не удалось загрузить. Вы можете попробовать перезагрузить их или удалить.",
+        "columns": {
+            "plugin": "Плагин",
+            "error": "Ошибка"
+        }
+    },
     "search": {
         "placeholder": "Поиск плагинов...",
         "marketPlaceholder": "Поиск в магазине..."

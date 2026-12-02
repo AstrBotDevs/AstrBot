@@ -152,6 +152,9 @@ const openPluginView = (extension) => {
 };
 
 const pinnedExtensionNames = ref(readPinnedExtensions());
+const failedPlugins = computed(() =>
+  filteredExtensions.value.filter((extension) => extension.failed),
+);
 
 const pinnedExtensionOrder = computed(() => {
   const order = new Map();
@@ -253,6 +256,80 @@ const togglePinnedExtension = (extension) => {
         </div>
       </div>
     </div>
+
+    <v-card
+      v-if="failedPlugins.length > 0"
+      class="mb-4 rounded-lg"
+      variant="tonal"
+      color="warning"
+    >
+      <v-card-title class="d-flex align-center">
+        <v-icon color="warning" class="mr-2">mdi-alert-circle</v-icon>
+        {{ tm("failedPlugins.title", { count: failedPlugins.length }) }}
+      </v-card-title>
+      <v-card-text class="pt-0">
+        <div class="text-body-2 mb-3">
+          {{ tm("failedPlugins.hint") }}
+        </div>
+        <v-table density="compact">
+          <thead>
+            <tr>
+              <th>{{ tm("failedPlugins.columns.plugin") }}</th>
+              <th>{{ tm("failedPlugins.columns.error") }}</th>
+              <th class="text-right">{{ tm("buttons.actions") }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="plugin in failedPlugins" :key="plugin.root_dir_name">
+              <td>
+                <div class="font-weight-medium">
+                  {{ plugin.display_name || plugin.name }}
+                </div>
+                <div class="text-caption text-medium-emphasis">
+                  {{ plugin.root_dir_name }}
+                </div>
+              </td>
+              <td style="max-width: 520px">
+                <div
+                  class="text-caption text-medium-emphasis"
+                  style="
+                    display: -webkit-box;
+                    -webkit-line-clamp: 2;
+                    line-clamp: 2;
+                    -webkit-box-orient: vertical;
+                    overflow: hidden;
+                  "
+                >
+                  {{ plugin.error || tm("status.unknown") }}
+                </div>
+              </td>
+              <td class="text-right">
+                <v-btn
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  class="mr-2"
+                  prepend-icon="mdi-refresh"
+                  @click="reloadFailedPlugin(plugin.root_dir_name)"
+                >
+                  {{ tm("buttons.reload") }}
+                </v-btn>
+                <v-btn
+                  size="small"
+                  variant="tonal"
+                  color="error"
+                  prepend-icon="mdi-delete"
+                  :disabled="plugin.reserved"
+                  @click="uninstallExtension(plugin.name, false, plugin.root_dir_name)"
+                >
+                  {{ tm("buttons.uninstall") }}
+                </v-btn>
+              </td>
+            </tr>
+          </tbody>
+        </v-table>
+      </v-card-text>
+    </v-card>
 
     <v-fade-transition hide-on-leave>
       <div>

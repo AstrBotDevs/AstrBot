@@ -11,6 +11,14 @@
   "titles": {
     "installedAstrBotPlugins": "インストール済み"
   },
+  "failedPlugins": {
+    "title": "読み込みに失敗したプラグイン（{count}）",
+    "hint": "これらのプラグインは読み込みに失敗しました。再読み込みするか、直接削除できます。",
+    "columns": {
+      "plugin": "プラグイン",
+      "error": "エラー"
+    }
+  },
   "search": {
     "placeholder": "プラグインを検索…",
     "marketPlaceholder": "マーケットのプラグインを検索…"

@@ -90,8 +90,8 @@
 
 ### Plugin load failures / 插件加载失败
 
-- 「已安装 → 加载失败插件列表」移至「已安装」中标记为「加载失败」的插件卡片。卡片会显示错误，并支持从插件源直接更新。新版本加载失败时会恢复原插件文件。
-- Installed → Failed to Load Plugins list moves to the plugin cards marked **Failed to load** under Installed. The card shows the error and lets you update from the plugin source. If the new version fails to load, the previous plugin files are restored.
+- 加载失败的插件也会在「已安装」中显示卡片，支持从插件源直接更新。新版本加载失败时会恢复原插件文件。
+- Plugins that fail to load have cards under **Installed** and can be updated from their plugin source. If the new version fails to load, the previous plugin files are restored.
 - `GET /api/v1/plugins` 返回已安装的失败插件，每条记录通过 `failed` 标识是否加载失败。
 - `GET /api/v1/plugins` includes failed installations. The `failed` field indicates whether each plugin failed to load.
 

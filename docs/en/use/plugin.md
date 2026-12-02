@@ -165,13 +165,13 @@ For URL installations, check the repository address. For file installations, che
 
 ### A plugin fails to load
 
-Under **Installed**, find the plugin card marked **Failed to load** and read its error, or open **Data & Logs → Logs** for details.
+The **Failed to Load Plugins** panel at the top of **Installed** lists the affected plugins and their errors. You can also read the error on a card marked **Failed to load** or open **Data & Logs → Logs** for details.
 
 - **Missing Python dependency**: install the dependency as documented by the plugin. The logs page also provides a Pip package installation option. Install into the Python environment actually running AstrBot; with Docker, installing only on the host is insufficient.
 - **Missing external program or service**: configure the required program, account, or service according to the plugin documentation.
 - **Code errors or incompatible versions**: check the plugin and AstrBot versions, review known issues, and contact the author if necessary.
 
-If a newer plugin version fixes the issue, click **Update** on the card. If you resolved the issue locally, click **Reload** to try again.
+Open the plugin card’s **…** menu and choose **Update to** the available version or **Reinstall**. If you resolved the issue locally, click **Reload** to try again.
 
 ### Installation succeeds, but the bot does not respond
 

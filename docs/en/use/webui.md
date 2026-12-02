@@ -19,7 +19,6 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Config → System Config | System Settings → General, Appearance, Network, or Security, depending on the setting |
 | Commands / Command Management | Extensions → Handlers → Command |
 | Standalone MCP / Skills entries | Extensions → MCP Servers / Skills |
-| Installed → Failed to Load Plugins list | Installed → Plugin cards marked **Failed to load** |
 | System Settings → General → Cache → Export diagnostics | System Settings → Maintenance → Diagnostics → Export diagnostics |
 | System Settings → Appearance → Customize Sidebar | Removed; the sidebar uses the default menu layout |
 | Custom Rules / Session Management | Config → Manage session mappings; old links redirect automatically |
@@ -169,7 +168,7 @@ On either plugin list, you can also click `Install Plugin` (+) in the bottom rig
 
 ### Handling Plugin Load Failures
 
-Under `Installed`, plugin cards marked **Failed to load** show the error. Click **Update** on the card if a newer version fixes the problem. After fixing the local environment or code, click the refresh icon on the card to reload the plugin.
+The **Failed to Load Plugins** panel at the top of `Installed` lists errors and offers **Reload** and **Delete**. Open the plugin card’s **…** menu to update or reinstall it.
 
 ## Data & Logs {#data}
 

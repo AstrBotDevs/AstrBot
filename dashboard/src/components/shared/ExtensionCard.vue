@@ -365,27 +365,6 @@ const openView = () => {
     <v-card-actions class="extension-actions">
       <template v-if="!marketMode">
         <v-spacer></v-spacer>
-        <v-tooltip
-          v-if="loadFailed && !extension.reserved"
-          location="top"
-          :disabled="canUpdateExtension"
-          :text="updateDisabledReason"
-        >
-          <template #activator="{ props: actionProps }">
-            <span v-bind="actionProps">
-              <v-btn
-                color="primary"
-                variant="tonal"
-                size="small"
-                prepend-icon="mdi-update"
-                :disabled="!canUpdateExtension"
-                @click.stop="updateExtension"
-              >
-                {{ tm("buttons.update") }}
-              </v-btn>
-            </span>
-          </template>
-        </v-tooltip>
         <v-tooltip location="top">
           <template v-slot:activator="{ props: pinTooltipProps }">
             <v-btn
@@ -489,7 +468,6 @@ const openView = () => {
           </v-list-item>
 
           <v-tooltip
-            v-if="!loadFailed"
             location="left"
             :disabled="canUpdateExtension"
             :text="updateDisabledReason"
