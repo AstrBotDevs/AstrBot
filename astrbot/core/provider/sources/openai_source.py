@@ -4,6 +4,7 @@ import inspect
 import json
 import random
 import re
+import uuid
 from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager
@@ -42,7 +43,7 @@ from astrbot.core.utils.network_utils import (
 )
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
-from ..headers import build_conversation_headers
+from ..headers import build_conversation_headers, match_header_names
 from ..register import register_provider_adapter
 from .chat_request import chat_request
 from .request_retry import retry_provider_request
@@ -193,6 +194,7 @@ class ProviderOpenAIOfficial(Provider):
         stream: bool,
         conversation_id: str | None,
         request_max_retries: int | None,
+        request_headers: dict[str, str] | None = None,
     ) -> AsyncIterator[tuple[Any, Any]]:
         """Open a chat completion request with legacy empty-schema 400 fallback.
 
@@ -208,6 +210,7 @@ class ProviderOpenAIOfficial(Provider):
             stream: Whether to request a streaming response.
             conversation_id: Optional conversation ID for correlation headers.
             request_max_retries: Transport retry budget forwarded to ``chat_request``.
+            request_headers: Optional per-request headers prepared by ``text_chat``.
 
         Yields:
             Tuple of ``(response_or_stream, chat_attempt)`` from ``chat_request``.
@@ -217,16 +220,22 @@ class ProviderOpenAIOfficial(Provider):
         )
         # Pin the selected API key into per-request headers so a concurrent
         # request mutating self.client.api_key cannot redirect the retry.
-        request_headers = dict(build_conversation_headers(conversation_id) or {})
+        resolved_headers = (
+            dict(request_headers)
+            if request_headers is not None
+            else dict(build_conversation_headers(conversation_id) or {})
+        )
         pinned_api_key = getattr(self.client, "api_key", None)
         if isinstance(pinned_api_key, str) and pinned_api_key:
             configured_headers = getattr(self, "custom_headers", None) or {}
-            existing_keys = {k.lower() for k in (*configured_headers, *request_headers)}
+            existing_keys = {
+                k.lower() for k in (*configured_headers, *resolved_headers)
+            }
             if isinstance(self.client, AsyncAzureOpenAI):
                 if "api-key" not in existing_keys:
-                    request_headers["api-key"] = pinned_api_key
+                    resolved_headers["api-key"] = pinned_api_key
             elif "authorization" not in existing_keys:
-                request_headers["Authorization"] = f"Bearer {pinned_api_key}"
+                resolved_headers["Authorization"] = f"Bearer {pinned_api_key}"
 
         active_payloads = payloads
         active_extra_body = extra_body
@@ -236,7 +245,7 @@ class ProviderOpenAIOfficial(Provider):
                 **active_payloads,
                 "stream": stream,
                 "extra_body": active_extra_body,
-                "extra_headers": request_headers,
+                "extra_headers": resolved_headers,
             }
             if stream:
                 request_kwargs["stream_options"] = {"include_usage": True}
@@ -555,6 +564,18 @@ class ProviderOpenAIOfficial(Provider):
                 http_client=self._create_http_client(provider_config),
             )
 
+        # A configured header that differs only in case from an SDK default takes
+        # the SDK's spelling, so the SDK sends one header instead of two.
+        custom_headers = self.client._custom_headers
+        self.client._custom_headers = match_header_names(
+            custom_headers,
+            [
+                name
+                for name in self.client.default_headers
+                if name not in custom_headers
+            ],
+        )
+
         self.default_params = inspect.signature(
             self.client.chat.completions.create,
         ).parameters.keys()
@@ -811,6 +832,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        request_headers: dict[str, str] | None = None,
     ) -> LLMResponse:
         if tools:
             tool_list = (
@@ -846,6 +868,7 @@ class ProviderOpenAIOfficial(Provider):
             stream=False,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
+            request_headers=request_headers,
         ) as (completion, request):
             if isinstance(completion, ChatCompletion):
                 usage = completion.usage
@@ -872,6 +895,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        request_headers: dict[str, str] | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式查询API，逐步返回结果"""
         if tools:
@@ -926,6 +950,7 @@ class ProviderOpenAIOfficial(Provider):
             stream=True,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
+            request_headers=request_headers,
         ) as (stream, request):
             async for chunk in stream:
                 choice = chunk.choices[0] if chunk.choices else None
@@ -1547,6 +1572,8 @@ class ProviderOpenAIOfficial(Provider):
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
+        umo = kwargs.pop("umo", None)
+        request_id = kwargs.pop("request_id", None) or uuid.uuid4().hex
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
             image_urls,
@@ -1561,6 +1588,14 @@ class ProviderOpenAIOfficial(Provider):
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
+        request_headers = self.resolve_request_headers(
+            conversation_id=conversation_id,
+            umo=umo,
+            request_id=request_id,
+            model=str(payloads.get("model", "")),
+            default_headers=self.client.default_headers,
+        )
+
         llm_response = None
         max_retries = 10
         available_api_keys = self.api_keys.copy()
@@ -1572,7 +1607,7 @@ class ProviderOpenAIOfficial(Provider):
         for retry_cnt in range(max_retries):
             try:
                 self.client.api_key = chosen_key
-                query_kwargs = {}
+                query_kwargs: dict[str, Any] = {"request_headers": request_headers}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
                 llm_response = await self._query(
@@ -1630,6 +1665,8 @@ class ProviderOpenAIOfficial(Provider):
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式对话，与服务商交互并逐步返回结果"""
         conversation_id = kwargs.pop("conversation_id", None)
+        umo = kwargs.pop("umo", None)
+        request_id = kwargs.pop("request_id", None) or uuid.uuid4().hex
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
             image_urls,
@@ -1643,6 +1680,14 @@ class ProviderOpenAIOfficial(Provider):
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
+        request_headers = self.resolve_request_headers(
+            conversation_id=conversation_id,
+            umo=umo,
+            request_id=request_id,
+            model=str(payloads.get("model", "")),
+            default_headers=self.client.default_headers,
+        )
+
         max_retries = 10
         available_api_keys = self.api_keys.copy()
         chosen_key = random.choice(available_api_keys)
@@ -1653,7 +1698,7 @@ class ProviderOpenAIOfficial(Provider):
         for retry_cnt in range(max_retries):
             try:
                 self.client.api_key = chosen_key
-                query_kwargs = {}
+                query_kwargs: dict[str, Any] = {"request_headers": request_headers}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
                 async with aclosing(

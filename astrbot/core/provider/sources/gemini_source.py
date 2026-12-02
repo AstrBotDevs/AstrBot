@@ -4,9 +4,10 @@ import json
 import logging
 import random
 import re
+import uuid
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import httpx
 from google import genai
@@ -84,6 +85,33 @@ class SuppressNonTextPartsWarning(logging.Filter):
         return "there are non-text parts in the response" not in record.getMessage()
 
 
+# google-genai prefixes user-agent and x-goog-api-client with this label, or
+# sends the label alone as an extra header value.
+_GENAI_SDK_LABEL_RE = re.compile(r"^google-genai-sdk/\S+ gl-python/\S+ ?")
+
+
+async def _dedupe_request_headers(request: httpx.Request) -> None:
+    """Keep exactly one value for every header, preferring configured values.
+
+    google-genai merges its default headers, the client headers and per-request
+    HttpOptions case-sensitively, so a configured header whose case differs from
+    a default would otherwise be sent twice. Configured values come last, so the
+    last value wins. The SDK's own telemetry label is removed from user-agent
+    and x-goog-api-client when a configured value is present.
+
+    Args:
+        request: Outgoing request, modified in place.
+    """
+    for name in {name for name, _ in request.headers.multi_items()}:
+        original = request.headers.get_list(name)
+        values = original
+        if name in ("user-agent", "x-goog-api-client"):
+            labelled = (_GENAI_SDK_LABEL_RE.sub("", v) for v in original)
+            values = [v for v in labelled if v] or original
+        if len(values) > 1 or values != original:
+            request.headers[name] = values[-1]
+
+
 logging.getLogger("google_genai.types").addFilter(SuppressNonTextPartsWarning())
 
 
@@ -143,6 +171,7 @@ class ProviderGoogleGenAI(Provider):
         async_client_kwargs: dict = {
             "base_url": self.api_base,
             "timeout": self.timeout,
+            "event_hooks": {"request": [_dedupe_request_headers]},
         }
         if proxy:
             async_client_kwargs["proxy"] = proxy
@@ -217,7 +246,7 @@ class ProviderGoogleGenAI(Provider):
         tool_choice: Literal["auto", "required"] = "auto",
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
-        conversation_id: str | None = None,
+        request_headers: dict[str, str] | None = None,
     ) -> types.GenerateContentConfig:
         """Build the shared generation config for regular and streaming requests.
 
@@ -227,7 +256,7 @@ class ProviderGoogleGenAI(Provider):
             tool_choice: Whether function calling is automatic or required.
             system_instruction: System prompt for the request.
             modalities: Requested response modalities.
-            conversation_id: Conversation ID sent through request-scoped headers.
+            request_headers: Per-request HTTP headers sent through ``http_options``.
 
         Returns:
             SDK config with explicit generation parameters and adapter settings.
@@ -416,12 +445,8 @@ class ProviderGoogleGenAI(Provider):
                     continue
                 break
 
-        conversation_headers = build_conversation_headers(conversation_id)
         return types.GenerateContentConfig(
             **generation_config,
-            http_options=types.HttpOptions(headers=conversation_headers)
-            if conversation_headers
-            else None,
             system_instruction=system_instruction,
             response_modalities=modalities,
             tools=cast(types.ToolListUnion | None, tool_list),
@@ -430,6 +455,11 @@ class ProviderGoogleGenAI(Provider):
             thinking_config=thinking_config,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(
                 disable=True,
+            ),
+            http_options=(
+                types.HttpOptions(headers=dict(request_headers))
+                if request_headers
+                else None
             ),
         )
 
@@ -872,6 +902,7 @@ class ProviderGoogleGenAI(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        request_headers: dict[str, str] | None = None,
         client=None,
     ) -> LLMResponse:
         """非流式请求 Gemini API"""
@@ -899,7 +930,11 @@ class ProviderGoogleGenAI(Provider):
                     payloads.get("tool_choice", "auto"),
                     system_instruction,
                     modalities,
-                    conversation_id,
+                    request_headers=(
+                        request_headers
+                        if request_headers is not None
+                        else build_conversation_headers(conversation_id)
+                    ),
                 )
                 async with chat_request(
                     self,
@@ -986,6 +1021,7 @@ class ProviderGoogleGenAI(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        request_headers: dict[str, str] | None = None,
         client=None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式请求 Gemini API"""
@@ -1015,7 +1051,11 @@ class ProviderGoogleGenAI(Provider):
                         tools,
                         payloads.get("tool_choice", "auto"),
                         system_instruction,
-                        conversation_id=conversation_id,
+                        request_headers=(
+                            request_headers
+                            if request_headers is not None
+                            else build_conversation_headers(conversation_id)
+                        ),
                     )
                     result, request = await request_stack.enter_async_context(
                         chat_request(
@@ -1195,6 +1235,8 @@ class ProviderGoogleGenAI(Provider):
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
+        umo = kwargs.pop("umo", None)
+        request_id = kwargs.pop("request_id", None) or uuid.uuid4().hex
         if contexts is None:
             contexts = []
         new_record = None
@@ -1229,6 +1271,23 @@ class ProviderGoogleGenAI(Provider):
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
+        # Match existing client header casing so SDK 3.4 replaces defaults
+        # instead of concatenating case variants.
+        client_headers = getattr(
+            getattr(getattr(self.client, "_api_client", None), "_http_options", None),
+            "headers",
+            None,
+        )
+        request_headers = self.resolve_request_headers(
+            conversation_id=conversation_id,
+            umo=umo,
+            request_id=request_id,
+            model=str(payloads.get("model", "")),
+            default_headers=client_headers
+            if isinstance(client_headers, dict)
+            else None,
+        )
+
         retry = 10
         keys = self.api_keys.copy()
 
@@ -1238,7 +1297,7 @@ class ProviderGoogleGenAI(Provider):
             request_key = self.chosen_api_key
             request_client = self.client
             try:
-                query_kwargs = {}
+                query_kwargs: dict[str, Any] = {"request_headers": request_headers}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
                 return await self._query(
@@ -1272,6 +1331,8 @@ class ProviderGoogleGenAI(Provider):
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
         conversation_id = kwargs.pop("conversation_id", None)
+        umo = kwargs.pop("umo", None)
+        request_id = kwargs.pop("request_id", None) or uuid.uuid4().hex
         if contexts is None:
             contexts = []
         new_record = None
@@ -1306,6 +1367,23 @@ class ProviderGoogleGenAI(Provider):
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
+        # Match existing client header casing so SDK 3.4 replaces defaults
+        # instead of concatenating case variants.
+        client_headers = getattr(
+            getattr(getattr(self.client, "_api_client", None), "_http_options", None),
+            "headers",
+            None,
+        )
+        request_headers = self.resolve_request_headers(
+            conversation_id=conversation_id,
+            umo=umo,
+            request_id=request_id,
+            model=str(payloads.get("model", "")),
+            default_headers=client_headers
+            if isinstance(client_headers, dict)
+            else None,
+        )
+
         retry = 10
         keys = self.api_keys.copy()
 
@@ -1313,7 +1391,7 @@ class ProviderGoogleGenAI(Provider):
             request_key = self.chosen_api_key
             request_client = self.client
             try:
-                query_kwargs = {}
+                query_kwargs: dict[str, Any] = {"request_headers": request_headers}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
                 async with aclosing(
