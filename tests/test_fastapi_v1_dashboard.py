@@ -5214,3 +5214,33 @@ async def test_chat_transcription_requires_auth_and_passes_selected_provider(
     assert response.status_code == 200
     assert response.json()["data"] == {"text": "dictated words", "provider_id": "stt-2"}
     assert received == [(b"recording", "stt-2")]
+
+
+@pytest.mark.asyncio
+async def test_session_auth_rejects_scoped_asset_token(asgi_client, asgi_app):
+    from astrbot.dashboard.services.backup_service import BackupServiceError
+    from astrbot.dashboard.services.live_chat_service import LiveChatAuthError
+
+    asset_token = asgi_app.state.services.plugin_pages.issue_plugin_page_asset_token(
+        plugin_name="demo_plugin",
+        view_name="main",
+        jwt_secret=JWT_SECRET,
+        username="admin",
+        locale="en-US",
+    )
+    session_token = _jwt_headers()["Authorization"].removeprefix("Bearer ")
+    for path in ("/api/v1/plugins", "/api/plugin/get"):
+        resp = await asgi_client.get(
+            path,
+            headers={
+                "Authorization": f"bearer {asset_token}",
+                "Cookie": f"{DASHBOARD_JWT_COOKIE_NAME}={session_token}",
+            },
+        )
+        assert resp.status_code == 401
+    with pytest.raises(LiveChatAuthError, match="Invalid token"):
+        asgi_app.state.services.live_chat.authenticate_token(asset_token, JWT_SECRET)
+    with pytest.raises(BackupServiceError, match="Token 无效"):
+        asgi_app.state.services.backups.prepare_download(
+            filename="sample.zip", token=asset_token, jwt_secret=JWT_SECRET
+        )
