@@ -196,8 +196,6 @@ async def test_run_subprocess_streaming_handles_newlines_long_lines_and_keeps_ho
         lambda line, *args: logged_lines.append(line % args if args else line),
     )
 
-    before_meta_path = list(sys.meta_path)
-    before_handlers = list(logging.getLogger().handlers)
     script = (
         "import sys; "
         "sys.stdout.buffer.write(b'first\\r\\n\\r\\nprogress 50%\\r    indented\\n'); "
@@ -215,6 +213,20 @@ async def test_run_subprocess_streaming_handles_newlines_long_lines_and_keeps_ho
     assert len(lines[5]) == 70000
     assert lines[6] == "tail"
     assert logged_lines == lines
+
+    monkeypatch.setattr(pip_installer_module, "_MAX_PIP_LINE_BYTES", 1024)
+    rc_bounded, bounded_lines = await pip_installer_module._run_subprocess_streaming(
+        [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'a' * 2500)"]
+    )
+    assert rc_bounded == 0
+    assert [len(chunk) for chunk in bounded_lines] == [1024, 1024, 452]
+
+    # Exercise the actual _run_pip_subprocess path and confirm host state stays clean.
+    monkeypatch.delattr("sys.frozen", raising=False)
+    before_meta_path = list(sys.meta_path)
+    before_handlers = list(logging.getLogger().handlers)
+    pip_rc = await PipInstaller("")._run_pip_subprocess(["--version"])
+    assert pip_rc == 0
     assert sys.meta_path == before_meta_path
     assert logging.getLogger().handlers == before_handlers
 
@@ -1871,74 +1883,107 @@ async def test_run_pip_subprocess_preserves_venv_symlink_and_rejects_frozen_runt
 
 
 @pytest.mark.parametrize(
-    ("env_vars", "pypi_index_url", "mirror", "expected_index"),
+    ("env_vars", "pip_arg", "pypi_index_url", "mirror", "expected_args"),
     [
         (
             {"PIP_INDEX_URL": "https://pip.example/simple"},
+            "",
             None,
             None,
-            "https://pip.example/simple",
+            ["install", "demo-package", "-i", "https://pip.example/simple"],
         ),
         (
             {"UV_DEFAULT_INDEX": "https://uv-default.example/simple"},
             "",
+            "",
             None,
-            "https://uv-default.example/simple",
+            ["install", "demo-package", "-i", "https://uv-default.example/simple"],
         ),
         (
             {"UV_INDEX_URL": "https://uv-legacy.example/simple"},
+            "",
             "   ",
             None,
-            "https://uv-legacy.example/simple",
+            ["install", "demo-package", "-i", "https://uv-legacy.example/simple"],
+        ),
+        (
+            {"PIP_INDEX_URL": "https://pip.example/simple"},
+            "--isolated",
+            None,
+            None,
+            ["install", "demo-package", "-i", "https://pypi.org/simple", "--isolated"],
         ),
         (
             {
                 "PIP_INDEX_URL": "https://pip.example/simple",
                 "UV_DEFAULT_INDEX": "https://uv-default.example/simple",
             },
+            "",
             "https://config.example/simple",
             None,
-            "https://config.example/simple",
+            ["install", "demo-package", "-i", "https://config.example/simple"],
         ),
         (
             {"PIP_INDEX_URL": "https://pip.example/simple"},
+            "",
             "https://config.example/simple",
             "https://mirror.example/simple",
-            "https://mirror.example/simple",
+            ["install", "demo-package", "-i", "https://mirror.example/simple"],
         ),
     ],
 )
 def test_build_pip_args_respects_env_index_url_and_precedence(
     monkeypatch,
     env_vars,
+    pip_arg,
     pypi_index_url,
     mirror,
-    expected_index,
+    expected_args,
 ):
     for key in pip_installer_module._ENV_INDEX_URL_KEYS:
         monkeypatch.delenv(key, raising=False)
     for key, value in env_vars.items():
         monkeypatch.setenv(key, value)
 
-    args, _ = PipInstaller("", pypi_index_url=pypi_index_url)._build_pip_args(
+    args, _ = PipInstaller(pip_arg, pypi_index_url=pypi_index_url)._build_pip_args(
         "demo-package", None, mirror
     )
 
-    assert args == ["install", "demo-package", "-i", expected_index]
+    assert args == expected_args
 
 
 @pytest.mark.asyncio
-async def test_install_timeout_terminates_subprocess_and_releases_lock(monkeypatch):
+async def test_install_timeout_terminates_subprocess_and_releases_lock(
+    monkeypatch, tmp_path
+):
     monkeypatch.delattr("sys.frozen", raising=False)
-    monkeypatch.setattr(pip_installer_module, "_DEFAULT_INSTALL_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(pip_installer_module, "_DEFAULT_INSTALL_TIMEOUT_SECONDS", 0.5)
     real_run_subprocess = pip_installer_module._run_subprocess_streaming
+    real_create_subprocess_exec = pip_installer_module.asyncio.create_subprocess_exec
+    spawned_processes = []
+    grandchild_pid_file = tmp_path / "grandchild.pid"
+
+    async def tracking_create_subprocess_exec(*cmd, **kwargs):
+        proc = await real_create_subprocess_exec(*cmd, **kwargs)
+        spawned_processes.append(proc)
+        return proc
+
+    monkeypatch.setattr(
+        pip_installer_module.asyncio,
+        "create_subprocess_exec",
+        tracking_create_subprocess_exec,
+    )
+
+    script = (
+        "import pathlib, subprocess, sys, time; "
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        f"pathlib.Path({str(grandchild_pid_file)!r}).write_text(str(child.pid), encoding='utf-8'); "
+        "time.sleep(30)"
+    )
 
     async def hang_subprocess(cmd, *, env=None):
         del cmd
-        return await real_run_subprocess(
-            [sys.executable, "-c", "import time; time.sleep(30)"],
-            env=env,
-        )
+        return await real_run_subprocess([sys.executable, "-c", script], env=env)
 
     monkeypatch.setattr(
         pip_installer_module, "_run_subprocess_streaming", hang_subprocess
@@ -1953,13 +1998,29 @@ async def test_install_timeout_terminates_subprocess_and_releases_lock(monkeypat
     assert exc_info.value.timed_out is True
     assert exc_info.value.code == 124
     assert not installer._install_lock.locked()
+    assert spawned_processes
+    assert spawned_processes[0].returncode is not None
+
+    if sys.platform != "win32" and grandchild_pid_file.is_file():
+        grandchild_pid = int(grandchild_pid_file.read_text(encoding="utf-8").strip())
+        # Give the OS a brief moment to reap the killed process-group member.
+        for _ in range(20):
+            try:
+                pip_installer_module.os.kill(grandchild_pid, 0)
+            except ProcessLookupError:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            pytest.fail(f"Grandchild process {grandchild_pid} survived timeout cleanup")
 
 
 @pytest.mark.asyncio
 async def test_install_import_guard_serializes_imports_with_subprocess_install(
-    monkeypatch,
+    monkeypatch, tmp_path
 ):
     monkeypatch.delattr("sys.frozen", raising=False)
+    monkeypatch.setenv("ASTRBOT_DESKTOP_CLIENT", "1")
+    site_packages_path = tmp_path / "site-packages"
 
     install_started = asyncio.Event()
     release_install = asyncio.Event()
@@ -1974,10 +2035,21 @@ async def test_install_import_guard_serializes_imports_with_subprocess_install(
         return 0
 
     monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", slow_subprocess)
+    monkeypatch.setattr(
+        "astrbot.core.utils.pip_installer.get_astrbot_site_packages_path",
+        lambda: str(site_packages_path),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.utils.pip_installer._prepend_sys_path", lambda path: None
+    )
+    monkeypatch.setattr(
+        "astrbot.core.utils.pip_installer._ensure_plugin_dependencies_preferred",
+        lambda path, requirements: events.append("prefer"),
+    )
 
     installer = PipInstaller("")
     install_task = asyncio.create_task(
-        installer._run_pip_with_classification(["install", "demo-package"])
+        installer.install(package_name="demo-package", bypass_core_constraints=True)
     )
     await install_started.wait()
 
@@ -1991,4 +2063,4 @@ async def test_install_import_guard_serializes_imports_with_subprocess_install(
 
     release_install.set()
     await asyncio.gather(install_task, import_task)
-    assert events == ["install-start", "install-end", "import"]
+    assert events == ["install-start", "install-end", "prefer", "import"]

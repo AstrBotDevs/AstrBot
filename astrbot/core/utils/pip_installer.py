@@ -9,6 +9,7 @@ import ntpath
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -52,6 +53,7 @@ _SENSITIVE_PIP_VALUE_KEYS = frozenset(
     {"password", "passwd", "pass", "api_token", "token", "auth_token"}
 )
 _MAX_PIP_OUTPUT_LINES = 200
+_MAX_PIP_LINE_BYTES = 128 * 1024
 _DEFAULT_INSTALL_TIMEOUT_SECONDS = 600
 
 
@@ -198,6 +200,8 @@ async def _run_subprocess_streaming(
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         if creationflags:
             subprocess_kwargs["creationflags"] = creationflags
+    else:
+        subprocess_kwargs["start_new_session"] = True
 
     process = await asyncio.create_subprocess_exec(*cmd, **subprocess_kwargs)
     output_lines: deque[str] = deque(maxlen=_MAX_PIP_OUTPUT_LINES)
@@ -229,11 +233,15 @@ async def _run_subprocess_streaming(
                 cr_pos = buffer.find(b"\r")
                 is_trailing_flush = False
                 if nl_pos == -1 and cr_pos == -1:
-                    if not eof or not buffer:
+                    if len(buffer) >= _MAX_PIP_LINE_BYTES:
+                        raw_line = bytes(buffer[:_MAX_PIP_LINE_BYTES])
+                        del buffer[:_MAX_PIP_LINE_BYTES]
+                    elif eof and buffer:
+                        raw_line = bytes(buffer)
+                        del buffer[:]
+                        is_trailing_flush = True
+                    else:
                         break
-                    raw_line = bytes(buffer)
-                    del buffer[:]
-                    is_trailing_flush = True
                 elif cr_pos != -1 and (nl_pos == -1 or cr_pos < nl_pos):
                     raw_line = bytes(buffer[:cr_pos])
                     if cr_pos == len(buffer) - 1:
@@ -269,15 +277,38 @@ async def _run_subprocess_streaming(
         result_code = await process.wait()
     except BaseException:
         if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.terminate()
-            try:
-                await asyncio.wait_for(process.wait(), timeout=3)
-            except BaseException:
-                with contextlib.suppress(ProcessLookupError):
-                    process.kill()
+            if sys.platform == "win32":
+                with contextlib.suppress(OSError):
+                    killer = await asyncio.create_subprocess_exec(
+                        "taskkill",
+                        "/F",
+                        "/T",
+                        "/PID",
+                        str(process.pid),
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    with contextlib.suppress(BaseException):
+                        await asyncio.wait_for(killer.wait(), timeout=5)
+                if process.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        process.kill()
                 with contextlib.suppress(BaseException):
-                    await process.wait()
+                    await asyncio.wait_for(process.wait(), timeout=3)
+            else:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=3)
+                except BaseException:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    with contextlib.suppress(BaseException):
+                        await process.wait()
+                else:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
         raise
 
     return result_code, list(output_lines)
@@ -916,17 +947,22 @@ class PipInstaller:
             shlex.split(self.pip_install_arg) if self.pip_install_arg else []
         )
 
-        if not _package_specs_override_index([*args[1:], *pip_install_args]):
+        combined_specs = [*args[1:], *pip_install_args]
+        if not _package_specs_override_index(combined_specs):
             # Never bypass TLS verification for the configured index. Users of
             # self-signed/private-CA mirrors can opt in explicitly through
             # pip_install_arg (e.g. --cert /path/to/ca.pem or --trusted-host).
-            env_index_url = next(
-                (
-                    value.strip()
-                    for key in _ENV_INDEX_URL_KEYS
-                    if (value := os.environ.get(key)) and value.strip()
-                ),
-                None,
+            env_index_url = (
+                None
+                if "--isolated" in combined_specs
+                else next(
+                    (
+                        value.strip()
+                        for key in _ENV_INDEX_URL_KEYS
+                        if (value := os.environ.get(key)) and value.strip()
+                    ),
+                    None,
+                )
             )
             index_url = (
                 (mirror or "").strip()
@@ -975,44 +1011,45 @@ class PipInstaller:
             )
             return
 
-        target_site_packages = None
-        if is_packaged_desktop_runtime():
-            target_site_packages = get_astrbot_site_packages_path()
-            os.makedirs(target_site_packages, exist_ok=True)
-            _prepend_sys_path(target_site_packages)
-            # `allow_target_upgrade` only matters for packaged desktop installs that
-            # write into the shared `data/site-packages` target directory.
-            args.extend(["--target", target_site_packages])
-            if allow_target_upgrade:
-                args.extend(
-                    [
-                        "--upgrade",
-                        "--upgrade-strategy",
-                        "only-if-needed",
-                    ]
+        async with self._install_lock:
+            target_site_packages = None
+            if is_packaged_desktop_runtime():
+                target_site_packages = get_astrbot_site_packages_path()
+                os.makedirs(target_site_packages, exist_ok=True)
+                _prepend_sys_path(target_site_packages)
+                # `allow_target_upgrade` only matters for packaged desktop installs that
+                # write into the shared `data/site-packages` target directory.
+                args.extend(["--target", target_site_packages])
+                if allow_target_upgrade:
+                    args.extend(
+                        [
+                            "--upgrade",
+                            "--upgrade-strategy",
+                            "only-if-needed",
+                        ]
+                    )
+
+            with (
+                contextlib.nullcontext(None)
+                if bypass_core_constraints
+                else self._core_constraints.constraints_file()
+            ) as constraints_file_path:
+                if constraints_file_path:
+                    args.extend(["-c", constraints_file_path])
+
+                logger.info(
+                    "Pip package manager argv: %s",
+                    ["pip", *_redact_pip_args_for_logging(args)],
                 )
+                await self._run_pip_with_classification(args, _hold_lock=False)
 
-        with (
-            contextlib.nullcontext(None)
-            if bypass_core_constraints
-            else self._core_constraints.constraints_file()
-        ) as constraints_file_path:
-            if constraints_file_path:
-                args.extend(["-c", constraints_file_path])
-
-            logger.info(
-                "Pip package manager argv: %s",
-                ["pip", *_redact_pip_args_for_logging(args)],
-            )
-            await self._run_pip_with_classification(args)
-
-        if target_site_packages:
-            _prepend_sys_path(target_site_packages)
-            _ensure_plugin_dependencies_preferred(
-                target_site_packages,
-                requested_requirements,
-            )
-        importlib.invalidate_caches()
+            if target_site_packages:
+                _prepend_sys_path(target_site_packages)
+                _ensure_plugin_dependencies_preferred(
+                    target_site_packages,
+                    requested_requirements,
+                )
+            importlib.invalidate_caches()
 
     def prefer_installed_dependencies(self, requirements_path: str) -> None:
         """优先使用已安装在插件 site-packages 中的依赖，不执行安装。"""
@@ -1087,17 +1124,27 @@ class PipInstaller:
 
         return result_code
 
-    async def _run_pip_with_classification(self, args: list[str]) -> None:
+    async def _run_pip_with_classification(
+        self,
+        args: list[str],
+        *,
+        _hold_lock: bool = True,
+    ) -> None:
         """Execute serialized pip subprocess installation with timeout handling.
 
         Args:
             args: Subcommand and arguments passed to ``python -m pip``.
+            _hold_lock: Whether to acquire ``self._install_lock`` around the
+                subprocess call. ``install()`` holds the lock across the full
+                install and post-install reload sequence and passes ``False``.
 
         Raises:
             DependencyConflictError: If pip fails due to a dependency conflict.
             PipInstallError: If installation times out or exits with non-zero status.
         """
-        async with self._install_lock:
+        async with contextlib.AsyncExitStack() as stack:
+            if _hold_lock:
+                await stack.enter_async_context(self._install_lock)
             try:
                 async with asyncio.timeout(_DEFAULT_INSTALL_TIMEOUT_SECONDS):
                     result_code = await self._run_pip_subprocess(args)
