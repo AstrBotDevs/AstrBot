@@ -81,7 +81,7 @@ async def test_volcengine_seed_tts_jsonl_streaming_success(
     async def handle_tts(request: web.Request):
         captured["method"] = request.method
         captured["path"] = request.path
-        captured["headers"] = dict(request.headers)
+        captured["headers"] = request.headers
         captured["body"] = await request.json()
 
         response = web.StreamResponse(
