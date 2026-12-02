@@ -187,7 +187,18 @@ class AgentResultDelivery:
                         await active.result()
                         continue
                     return
-                batch = [agent.describe(turn, result=True) for agent, turn in records]
+                if active is not None:
+                    selected = records
+                else:
+                    # One wakeup carries one owner snapshot; remaining owners are
+                    # delivered by later schedules under their own identity.
+                    groups: dict[str, list] = {}
+                    for agent, turn in records:
+                        groups.setdefault(
+                            json.dumps(agent.owner, sort_keys=True), []
+                        ).append((agent, turn))
+                    selected = next(iter(groups.values()))
+                batch = [agent.describe(turn, result=True) for agent, turn in selected]
                 prompt = (
                     "<system_reminder>\n[Subagent results]\n"
                     + " ".join(item["receipt"] for item in batch)
@@ -218,7 +229,7 @@ class AgentResultDelivery:
                     await active.result()
                     continue
                 event = self._wakeup_event(
-                    scope, parent, prompt, owning_agent=records[0][0]
+                    scope, parent, prompt, owning_agent=selected[0][0]
                 )
                 await context.get_event_queue().put(event)
                 queued = True
