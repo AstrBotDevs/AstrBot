@@ -279,17 +279,31 @@ const deleteDialog = ref(false)
 const applyAndCloseDialog = ref(false)
 
 const previewFrame = ref(null)
+let templateLoadVersion = 0
+let templateWriteTail = Promise.resolve()
+
+const queueTemplateWrite = (operation) => {
+  const result = templateWriteTail.then(operation)
+  templateWriteTail = result.catch(() => {})
+  return result
+}
+
+const invalidateTemplateLoads = () => {
+  templateLoadVersion += 1
+  previewLoading.value = false
+}
 
 // --- 编辑器配置 ---
 const editorTheme = computed(() => 'vs-light')
-const editorOptions = {
+const editorOptions = computed(() => ({
   automaticLayout: true,
   fontSize: 12,
   lineNumbers: 'on',
   wordWrap: 'on',
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
-}
+  readOnly: saveLoading.value || resetLoading.value,
+}))
 
 // --- 预览逻辑 ---
 const previewVersion = ref('v4.0.0')
@@ -421,9 +435,13 @@ const loadInitialData = async () => {
 
 const loadTemplateContent = async (name) => {
   if (!name) return
+  const loadVersion = ++templateLoadVersion
   previewLoading.value = true
   try {
     const response = await t2iApi.getTemplate(name)
+    if (loadVersion !== templateLoadVersion || selectedTemplate.value !== name) {
+      return
+    }
     if (response.data.status === 'ok') {
       templateContent.value = response.data.data.content
     } else {
@@ -432,7 +450,7 @@ const loadTemplateContent = async (name) => {
   } catch (error) {
     console.error(`加载模板 '${name}' 失败:`, error)
   } finally {
-    previewLoading.value = false
+    if (loadVersion === templateLoadVersion) previewLoading.value = false
   }
 }
 
@@ -441,7 +459,7 @@ const saveTemplate = async () => {
   try {
     if (isCreatingNew.value) {
       // --- 创建新模板 ---
-      if (!editingName.value) return
+      if (!editingName.value) return false
       const response = await t2iApi.createTemplate({
         name: editingName.value,
         content: templateContent.value
@@ -451,13 +469,22 @@ const saveTemplate = async () => {
       isCreatingNew.value = false
     } else {
       // --- 更新现有模板 ---
-      if (!selectedTemplate.value) return
-      await t2iApi.updateTemplate(selectedTemplate.value, templateContent.value)
+      if (!selectedTemplate.value) return false
+      const nameToSave = selectedTemplate.value
+      const contentToSave = templateContent.value
+      if (selectedTemplate.value === nameToSave) invalidateTemplateLoads()
+      await queueTemplateWrite(() => t2iApi.updateTemplate(nameToSave, contentToSave))
+      if (selectedTemplate.value === nameToSave) {
+        invalidateTemplateLoads()
+        templateContent.value = contentToSave
+      }
     }
+    return true
   } catch (error) {
     const msg = error?.response?.data?.message || error?.message || String(error)
     console.error('保存模板失败:', msg)
     toast.error(msg)
+    return false
   } finally {
     saveLoading.value = false
   }
@@ -468,10 +495,12 @@ const setActiveTemplate = async (name) => {
   try {
     await t2iApi.setActiveTemplate(name)
     activeTemplate.value = name
+    return true
   } catch (error) {
     const msg = error?.response?.data?.message || error?.message || String(error)
     console.error(`应用模板 '${name}' 失败:`, msg)
     toast.error(msg)
+    return false
   } finally {
     applyLoading.value = false
   }
@@ -482,7 +511,9 @@ const confirmDelete = async () => {
   saveLoading.value = true
   try {
     const nameToDelete = selectedTemplate.value
-    await t2iApi.deleteTemplate(nameToDelete)
+    invalidateTemplateLoads()
+    await queueTemplateWrite(() => t2iApi.deleteTemplate(nameToDelete))
+    if (selectedTemplate.value === nameToDelete) invalidateTemplateLoads()
     deleteDialog.value = false
 
     // 如果删除的是当前活动模板，则将活动模板重置为base
@@ -505,9 +536,11 @@ const confirmReset = async () => {
   if (isCreatingNew.value || !nameToReset || nameToReset === 'base') return
   resetLoading.value = true
   try {
-    await t2iApi.updateTemplate(nameToReset, '')
+    if (selectedTemplate.value === nameToReset) invalidateTemplateLoads()
+    await queueTemplateWrite(() => t2iApi.updateTemplate(nameToReset, ''))
     resetDialog.value = false
     if (selectedTemplate.value === nameToReset) {
+      invalidateTemplateLoads()
       templateContent.value = ''
     }
     templateToReset.value = null
@@ -560,10 +593,13 @@ const promptApplyAndClose = () => {
 }
 
 const confirmApplyAndClose = async () => {
-  if (isCreatingNew.value) return
-  
-  await saveTemplate()
-  await setActiveTemplate(selectedTemplate.value)
+  if (isCreatingNew.value || !selectedTemplate.value) return
+
+  const nameToApply = selectedTemplate.value
+  const saved = await saveTemplate()
+  if (!saved) return
+  const applied = await setActiveTemplate(nameToApply)
+  if (!applied) return
   applyAndCloseDialog.value = false
   closeDialog()
 }
