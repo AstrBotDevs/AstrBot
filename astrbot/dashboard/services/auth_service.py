@@ -396,7 +396,12 @@ class AuthService:
             )
         return result
 
-    async def edit_account(self, post_data: object) -> AuthServiceResult:
+    async def edit_account(
+        self,
+        post_data: object,
+        *,
+        desktop_session: bool = False,
+    ) -> AuthServiceResult:
         if self.demo_mode:
             return self.error("You are not permitted to do this operation in demo mode")
 
@@ -409,18 +414,24 @@ class AuthService:
         if not isinstance(req_password, str):
             return self.error("Invalid request payload")
 
-        if (
-            not await self.can_set_password_without_current()
-            and not verify_dashboard_password(password, req_password)
+        password_change_required = await is_password_change_required(
+            self.db,
+            self.config,
+        )
+        # A Desktop session signs in without a password, so its user never saw the
+        # generated one and cannot type it here.
+        first_desktop_password = (
+            desktop_session
+            and is_desktop_session_auth_enabled()
+            and password_change_required
+        )
+        if not first_desktop_password and not verify_dashboard_password(
+            password, req_password
         ):
             return self.error("原密码错误")
 
         new_pwd = post_data.get("new_password", None)
         new_username = post_data.get("new_username", None)
-        password_change_required = await is_password_change_required(
-            self.db,
-            self.config,
-        )
         if (not storage_upgraded or password_change_required) and not new_pwd:
             return self.error("请设置新密码以完成安全升级")
         if not new_pwd and not new_username:
@@ -453,13 +464,6 @@ class AuthService:
         self.config.save_config()
 
         return AuthServiceResult(message="Updated account successfully")
-
-    async def can_set_password_without_current(self) -> bool:
-        """Desktop signs in without a password, so its user never saw the generated one."""
-        return is_desktop_session_auth_enabled() and await is_password_change_required(
-            self.db,
-            self.config,
-        )
 
     def generate_jwt(self, username: str, *, auth_source: str = "password"):
         payload = {

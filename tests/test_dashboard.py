@@ -685,7 +685,7 @@ async def test_desktop_user_sets_first_password_without_the_generated_one(
             response = await client.get("/api/v1/stats/version", headers=headers)
             return (await response.get_json())["data"]
 
-        async def set_password(new_password: str):
+        async def set_password(new_password: str, headers: dict = headers):
             response = await client.post(
                 "/api/auth/account/edit",
                 headers=headers,
@@ -698,6 +698,17 @@ async def test_desktop_user_sets_first_password_without_the_generated_one(
             return await response.get_json()
 
         assert (await version())["set_password_without_current"] is True
+
+        # Only the Desktop session may skip the current password.
+        jwt_secret = core_lifecycle_td.astrbot_config["dashboard"]["jwt_secret"]
+        claims = jwt.decode(token, jwt_secret, algorithms=["HS256"])
+        claims.pop("auth_source")
+        other_token = jwt.encode(claims, jwt_secret, algorithm="HS256")
+        rejected = await set_password(
+            "FirstPassword123", {"Authorization": f"Bearer {other_token}"}
+        )
+        assert rejected["message"] == "原密码错误"
+
         assert (await set_password("FirstPassword123"))["status"] == "ok"
 
         # Once a password exists, changing it needs the current one again.

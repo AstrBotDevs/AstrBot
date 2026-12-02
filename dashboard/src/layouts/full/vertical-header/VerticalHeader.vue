@@ -1976,7 +1976,13 @@ onMounted(async () => {
               variant="outlined"
               clearable
               @click:append-inner="showNewPassword = !showNewPassword"
-              @keydown.tab.shift.prevent="currentPasswordInput?.focus()"
+              @keydown.tab.shift="
+                (event: KeyboardEvent) => {
+                  if (!currentPasswordInput) return;
+                  event.preventDefault();
+                  currentPasswordInput.focus();
+                }
+              "
               @keydown.tab.exact.prevent="confirmPasswordInput?.focus()"
               prepend-inner-icon="mdi-lock-plus-outline"
               :hint="t('core.header.accountDialog.form.passwordHint')"
