@@ -1,6 +1,6 @@
 <template>
   <div class="template-list-editor">
-    <div class="top-bar d-flex align-center justify-end mb-3">
+    <div v-if="!readonly" class="top-bar d-flex align-center justify-end mb-3">
       <v-menu transition="fade-transition">
         <template #activator="{ props: menuProps }">
           <v-btn
@@ -56,7 +56,7 @@
             <v-icon>{{ expandedEntries[entryIndex] ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
           </v-btn>
           <div class="d-flex flex-column">
-            <v-list-item-title class="property-name">{{ templateLabel(entry.__template_key) }}</v-list-item-title>
+            <v-list-item-title class="property-name">{{ templateLabel(getTemplateKey(entry)) }}</v-list-item-title>
             <v-list-item-subtitle class="property-hint entry-display-text" v-if="templateDisplayText(entry)">
               {{ templateDisplayText(entry) }}
             </v-list-item-subtitle>
@@ -67,7 +67,7 @@
         </div>
         <div class="d-flex align-center ga-1">
           <v-btn
-            v-if="isEntryModified(entry)"
+            v-if="!readonly && isEntryModified(entry)"
             icon
             size="small"
             variant="text"
@@ -78,7 +78,7 @@
           >
             <v-icon>mdi-restore</v-icon>
           </v-btn>
-          <v-btn icon size="small" variant="text" color="error" @click.stop="removeEntry(entryIndex)">
+          <v-btn v-if="!readonly" icon size="small" variant="text" color="error" @click.stop="removeEntry(entryIndex)">
             <v-icon>mdi-delete</v-icon>
           </v-btn>
         </div>
@@ -97,10 +97,10 @@
               >
                 <div class="config-section mb-2">
                   <v-list-item-title class="config-title">
-                    {{ templateItemText(entry.__template_key, itemKey, 'description', itemMeta?.description) || itemKey }}
+                    {{ templateItemText(getTemplateKey(entry), itemKey, 'description', itemMeta?.description) || itemKey }}
                   </v-list-item-title>
                   <v-list-item-subtitle class="config-hint" v-if="itemMeta?.hint">
-                    {{ templateItemText(entry.__template_key, itemKey, 'hint', itemMeta.hint) }}
+                    {{ templateItemText(getTemplateKey(entry), itemKey, 'hint', itemMeta.hint) }}
                   </v-list-item-subtitle>
                 </div>
                 <div v-for="(childMeta, childKey, childIndex) in itemMeta.items" :key="childKey">
@@ -109,20 +109,20 @@
                       <v-col cols="12" sm="6" class="property-info">
                         <v-list-item density="compact">
                           <v-list-item-title class="property-name">
-                            {{ templateItemText(entry.__template_key, `${itemKey}.${childKey}`, 'description', childMeta?.description) || childKey }}
+                            {{ templateItemText(getTemplateKey(entry), `${itemKey}.${childKey}`, 'description', childMeta?.description) || childKey }}
                           </v-list-item-title>
                           <v-list-item-subtitle class="property-hint">
-                            {{ templateItemText(entry.__template_key, `${itemKey}.${childKey}`, 'hint', childMeta?.hint) }}
+                            {{ templateItemText(getTemplateKey(entry), `${itemKey}.${childKey}`, 'hint', childMeta?.hint) }}
                           </v-list-item-subtitle>
                         </v-list-item>
                       </v-col>
                       <v-col cols="12" sm="6" class="config-input">
                         <ConfigItemRenderer
                           v-model="entry[itemKey][childKey]"
-                          :item-meta="childMeta"
+                          :item-meta="{ ...childMeta, readonly: readonly || itemMeta?.readonly || childMeta?.readonly }"
                           :plugin-name="pluginName"
                           :plugin-i18n="pluginI18n"
-                          :config-key="templateItemPath(entry.__template_key, `${itemKey}.${childKey}`)"
+                          :config-key="templateItemPath(getTemplateKey(entry), `${itemKey}.${childKey}`)"
                         />
                       </v-col>
                     </v-row>
@@ -140,21 +140,21 @@
                   <v-col cols="12" sm="6" class="property-info">
                     <v-list-item density="compact">
                       <v-list-item-title class="property-name">
-                        <span v-if="itemMeta?.description">{{ templateItemText(entry.__template_key, itemKey, 'description', itemMeta?.description) }} <span class="property-key">({{ itemKey }})</span></span>
+                        <span v-if="itemMeta?.description">{{ templateItemText(getTemplateKey(entry), itemKey, 'description', itemMeta?.description) }} <span class="property-key">({{ itemKey }})</span></span>
                         <span v-else>{{ itemKey }}</span>
                       </v-list-item-title>
                       <v-list-item-subtitle class="property-hint">
-                        {{ templateItemText(entry.__template_key, itemKey, 'hint', itemMeta?.hint) }}
+                        {{ templateItemText(getTemplateKey(entry), itemKey, 'hint', itemMeta?.hint) }}
                       </v-list-item-subtitle>
                     </v-list-item>
                   </v-col>
                   <v-col cols="12" sm="6" class="config-input">
                     <ConfigItemRenderer
                       v-model="entry[itemKey]"
-                      :item-meta="itemMeta"
+                      :item-meta="{ ...itemMeta, readonly: readonly || itemMeta?.readonly }"
                       :plugin-name="pluginName"
                       :plugin-i18n="pluginI18n"
-                      :config-key="templateItemPath(entry.__template_key, itemKey)"
+                      :config-key="templateItemPath(getTemplateKey(entry), itemKey)"
                     />
                   </v-col>
                 </v-row>
@@ -201,6 +201,10 @@ const props = defineProps({
   configPath: {
     type: String,
     default: ''
+  },
+  readonly: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -265,9 +269,12 @@ function buildDefaults(itemsMeta = {}) {
       : defaultValueMap[meta.type]
 
     if (meta.type === 'object') {
-      result[k] = buildDefaults(meta.items || {})
+      const nested = buildDefaults(meta.items || {})
+      result[k] = Object.prototype.hasOwnProperty.call(meta, 'default')
+        ? { ...nested, ...getPluginConfigDefaultValue({ default: fallback }) }
+        : nested
     } else {
-      result[k] = fallback
+      result[k] = getPluginConfigDefaultValue({ default: fallback })
     }
   }
   return result
@@ -290,7 +297,7 @@ function applyDefaults(target, itemsMeta = {}) {
         }
       }
     } else if (!(k in target)) {
-      target[k] = fallback
+      target[k] = getPluginConfigDefaultValue({ default: fallback })
       changed = true
     }
   }
@@ -310,7 +317,7 @@ function ensureEntryDefaults() {
     let entryChanged = applyDefaults(newEntry, template.items)
     
     if (!Object.prototype.hasOwnProperty.call(newEntry, '__template_key')) {
-      newEntry.__template_key = ''
+      newEntry.__template_key = newEntry.template || ''
       entryChanged = true
     }
     
@@ -336,7 +343,7 @@ watch(
 )
 
 function addEntry(templateKey) {
-  if (!templateKey) return
+  if (props.readonly || !templateKey) return
   const template = props.templates?.[templateKey]
   if (!template) return
   const newEntry = {
@@ -348,6 +355,7 @@ function addEntry(templateKey) {
 }
 
 function removeEntry(index) {
+  if (props.readonly) return
   const next = [...(props.modelValue || [])]
   next.splice(index, 1)
   const rebuilt = {}
@@ -359,27 +367,45 @@ function removeEntry(index) {
   emit('update:modelValue', next)
 }
 
+function entryDefaults(entry, template) {
+  const defaults = getPluginConfigDefaultValue({
+    default: {
+      __template_key: getTemplateKey(entry),
+      ...buildDefaults(template.items || {})
+    }
+  })
+  for (const [itemKey, itemMeta] of Object.entries(template.items || {})) {
+    if (!Object.prototype.hasOwnProperty.call(entry, itemKey)) continue
+    if (itemMeta?.readonly) {
+      defaults[itemKey] = getPluginConfigDefaultValue({ default: entry[itemKey] })
+      continue
+    }
+    if (itemMeta?.type !== 'object' || !entry[itemKey] || typeof entry[itemKey] !== 'object') continue
+    if (!defaults[itemKey] || typeof defaults[itemKey] !== 'object' || Array.isArray(defaults[itemKey])) continue
+    for (const [childKey, childMeta] of Object.entries(itemMeta.items || {})) {
+      if (!childMeta?.readonly || !Object.prototype.hasOwnProperty.call(entry[itemKey], childKey)) continue
+      defaults[itemKey][childKey] = getPluginConfigDefaultValue({ default: entry[itemKey][childKey] })
+    }
+  }
+  return defaults
+}
+
 function isEntryModified(entry) {
   const template = getTemplate(entry)
   if (!template) return false
   return isPluginConfigValueModified(entry, {
-    default: {
-      __template_key: entry.__template_key,
-      ...buildDefaults(template.items || {})
-    }
+    default: entryDefaults(entry, template)
   })
 }
 
 function resetEntry(index) {
+  if (props.readonly) return
   const entry = props.modelValue?.[index]
   if (!entry || !isEntryModified(entry)) return
   const template = getTemplate(entry)
   const next = [...props.modelValue]
   next[index] = getPluginConfigDefaultValue({
-    default: {
-      __template_key: entry.__template_key,
-      ...buildDefaults(template.items || {})
-    }
+    default: entryDefaults(entry, template)
   })
   emit('update:modelValue', next)
 }
@@ -388,9 +414,13 @@ function toggleEntry(index) {
   expandedEntries.value[index] = !expandedEntries.value[index]
 }
 
+function getTemplateKey(entry) {
+  return entry?.__template_key || entry?.template || ''
+}
+
 function getTemplate(entry) {
   if (!entry) return null
-  const key = entry.__template_key
+  const key = getTemplateKey(entry)
   if (!key) return null
   return props.templates?.[key] || null
 }
@@ -398,7 +428,7 @@ function getTemplate(entry) {
 function templateHintText(entry) {
   const template = getTemplate(entry)
   if (!template || template.hide_hint_in_list) return ''
-  return templateText(entry.__template_key, 'hint', template.hint || template.description || '')
+  return templateText(getTemplateKey(entry), 'hint', template.hint || template.description || '')
 }
 
 function getItemMetaBySelector(itemsMeta = {}, selector = '') {
@@ -430,7 +460,7 @@ function templateDisplayText(entry) {
   if (typeof value !== 'string' || !value.trim()) return ''
 
   const label = templateItemText(
-    entry.__template_key,
+    getTemplateKey(entry),
     displayItem,
     'description',
     displayMeta.description || displayItem,
