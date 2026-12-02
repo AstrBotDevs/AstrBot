@@ -10,6 +10,8 @@ from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from .agent import get_runtime_config_default
 
+PLUGIN_DEFAULT_REGISTRY_URL = "https://cloud.astrbot.app/api/v1/market/plugins.json"
+
 
 def get_local_permission_defaults(system: str | None = None) -> dict:
     """Return fresh Local permission defaults shared by all operating systems.
@@ -93,6 +95,7 @@ WEBHOOK_SUPPORTED_PLATFORMS = [
 DEFAULT_CONFIG = {
     "config_version": 6,
     "platform_settings": {
+        "locale": "zh-CN",
         "unique_session": False,
         "rate_limit": {
             "time": 60,
@@ -118,7 +121,8 @@ DEFAULT_CONFIG = {
             "log_base": 2.6,
             "words_count_threshold": 150,
             "split_mode": "regex",  # regex 或 words
-            "regex": ".*?[。？！~…]+|.+$",
+            # Match a complete pair atomically, but allow an unmatched opener as plain text.
+            "regex": r"(?>“[^”]*”|\[[^\]]*\]|「[^」]*」|（[^）]*）|[^。])*?。|[\s\S]+\Z",
             "split_words": [
                 "。",
                 "？",
@@ -126,7 +130,7 @@ DEFAULT_CONFIG = {
                 "~",
                 "…",
             ],  # 当 split_mode 为 words 时使用
-            "content_cleanup_rule": "",
+            "content_cleanup_rule": r"[。.]+(?=\s*\Z)",
         },
         "no_permission_reply": True,
         "empty_mention_waiting": True,
@@ -256,6 +260,7 @@ DEFAULT_CONFIG = {
         "pbkdf2_password": "",
         "password_storage_upgraded": False,
         "password_change_required": False,
+        "onboarding_pending": False,
         "jwt_secret": "",
         "host": "0.0.0.0",
         "port": 6185,
@@ -343,7 +348,6 @@ CONFIG_METADATA_2 = {
                         "secret": "",
                         "enable_group_c2c": True,
                         "enable_guild_direct_message": True,
-                        "use_markdown": True,
                     },
                     "QQ 官方机器人(Webhook)": {
                         "id": "default",
@@ -351,7 +355,6 @@ CONFIG_METADATA_2 = {
                         "enable": True,
                         "appid": "",
                         "secret": "",
-                        "use_markdown": True,
                         "is_sandbox": False,
                         "unified_webhook_mode": True,
                         "webhook_uuid": "",
@@ -944,11 +947,6 @@ CONFIG_METADATA_2 = {
                         "type": "bool",
                         "hint": "启用后，机器人可以接收到频道的私聊消息。",
                     },
-                    "use_markdown": {
-                        "description": "主动消息使用 Markdown",
-                        "type": "bool",
-                        "hint": "启用后，机器人主动发送消息默认以 Markdown 模式发送；插件显式调用 use_markdown() 指定行为时不受此配置影响。",
-                    },
                     "ws_reverse_host": {
                         "description": "反向 Websocket 主机",
                         "type": "string",
@@ -1150,6 +1148,10 @@ CONFIG_METADATA_2 = {
             "platform_settings": {
                 "type": "object",
                 "items": {
+                    "locale": {
+                        "type": "string",
+                        "options": ["zh-CN", "en-US"],
+                    },
                     "unique_session": {
                         "type": "bool",
                     },
@@ -1722,7 +1724,7 @@ CONFIG_METADATA_2 = {
                         "enable": False,
                         "api_key": "",
                         "api_base": "",
-                        "model": "whisper-1",
+                        "model": "gpt-transcribe",
                         "proxy": "",
                     },
                     "MiMo STT(API)": {
@@ -1778,6 +1780,19 @@ CONFIG_METADATA_2 = {
                         "model": "tts-1",
                         "openai-tts-voice": "alloy",
                         "timeout": "20",
+                        "proxy": "",
+                    },
+                    "StepFun TTS(API)": {
+                        "id": "stepfun_tts",
+                        "type": "stepfun_tts_api",
+                        "provider": "stepfun",
+                        "provider_type": "text_to_speech",
+                        "enable": False,
+                        "api_key": "",
+                        "api_base": "https://api.stepfun.com/v1",
+                        "model": "stepaudio-3-tts",
+                        "stepfun-tts-voice": "wenrounvsheng",
+                        "timeout": "60",
                         "proxy": "",
                     },
                     "DeepSeek TTS(API)": {
@@ -1894,6 +1909,8 @@ CONFIG_METADATA_2 = {
                         "model": "s2-pro",
                         "fishaudio-tts-character": "可莉",
                         "fishaudio-tts-reference-id": "",
+                        "fishaudio-tts-format": "wav",
+                        "fishaudio-tts-mp3-bitrate": "128",
                         "timeout": "20",
                         "proxy": "",
                     },
@@ -2063,6 +2080,22 @@ CONFIG_METADATA_2 = {
                         "embedding_api_key": "",
                         "embedding_api_base": "https://dashscope.aliyuncs.com/api/v1",
                         "embedding_model": "text-embedding-v4",
+                        "embedding_dimensions": 1024,
+                        "timeout": 60,
+                        "proxy": "",
+                    },
+                    "Volcengine Embedding": {
+                        "id": "volcengine_embedding",
+                        "type": "volcengine_embedding",
+                        "provider": "volcengine",
+                        "provider_type": "embedding",
+                        "hint": "provider_group.provider.volcengine_embedding.hint",
+                        "enable": True,
+                        "embedding_api_key": "",
+                        # Agent Plan: https://ark.cn-beijing.volces.com/api/plan/v3
+                        # Use its dedicated API key and doubao-embedding-vision model.
+                        "embedding_api_base": "https://ark.cn-beijing.volces.com/api/v3",
+                        "embedding_model": "doubao-embedding-vision-251215",
                         "embedding_dimensions": 1024,
                         "timeout": 60,
                         "proxy": "",
@@ -2949,6 +2982,10 @@ CONFIG_METADATA_2 = {
                         "type": "string",
                         "hint": "OpenAI TTS 的声音。OpenAI 默认支持：'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'",
                     },
+                    "stepfun-tts-voice": {
+                        "description": "音色 ID",
+                        "type": "string",
+                    },
                     "deepseek-tts-voice": {
                         "description": "音色",
                         "type": "string",
@@ -2995,6 +3032,18 @@ CONFIG_METADATA_2 = {
                         "description": "reference_id",
                         "type": "string",
                         "hint": "fishaudio TTS 的参考模型ID（可选）。如果填入此字段，将直接使用模型ID而不通过角色名称查询。例如：626bb6d3f3364c9cbc3aa6a67300a664。更多模型请访问：https://fish.audio/zh-CN/discovery，进入模型详情界面后可复制模型ID",
+                    },
+                    "fishaudio-tts-format": {
+                        "description": "音频格式",
+                        "type": "string",
+                        "options": ["wav", "mp3"],
+                        "hint": "FishAudio TTS 返回的音频格式。默认 wav 保持兼容；长语音场景推荐选择 mp3 以显著减小音频体积并降低传输开销。",
+                    },
+                    "fishaudio-tts-mp3-bitrate": {
+                        "description": "MP3 码率 (kbps)",
+                        "type": "string",
+                        "options": ["64", "128", "192"],
+                        "hint": "仅当音频格式选择 mp3 时生效，可选 64 / 128 / 192 kbps，默认 128。",
                     },
                     "whisper_hint": {
                         "description": "本地部署 Whisper 模型须知",
@@ -3340,9 +3389,9 @@ CONFIG_METADATA_2 = {
                 "type": "string",
             },
             "disable_metrics": {
-                "description": "禁用匿名使用统计",
+                "description": "禁用用户体验改进计划",
                 "type": "bool",
-                "hint": "禁用后，AstrBot 将不再上传匿名使用统计数据。",
+                "hint": "开启后，AstrBot 将不再上传用户体验改进计划所需的匿名使用数据。",
             },
             "log_level": {
                 "type": "string",
@@ -4503,6 +4552,13 @@ CONFIG_METADATA_3 = {
                 "description": "基本",
                 "type": "object",
                 "items": {
+                    "platform_settings.locale": {
+                        "description": "系统语言",
+                        "type": "string",
+                        "options": ["zh-CN", "en-US"],
+                        "labels": ["🇨🇳 简体中文", "🇺🇸 English"],
+                        "hint": "设置系统的语言，用于插件、错误信息回复等地方。不会改变模型回答或 WebUI 的语言。",
+                    },
                     "platform_settings.unique_session": {
                         "description": "隔离对话",
                         "type": "bool",
@@ -4523,6 +4579,7 @@ CONFIG_METADATA_3 = {
                         "description": "回复时的文本前缀",
                         "hint": "回复中附带的文本前缀。",
                         "type": "string",
+                        "collapsed": True,
                     },
                     "platform_settings.reply_with_mention": {
                         "description": "回复时 @ 发送人",
@@ -4538,16 +4595,19 @@ CONFIG_METADATA_3 = {
                         "description": "转发消息的字数阈值",
                         "hint": "在受支持的平台上，当回复消息过长时，采用 “合并消息转发” 的方式发送消息。",
                         "type": "int",
+                        "collapsed": True,
                     },
                     "platform_settings.empty_mention_waiting": {
                         "description": "只 @ 机器人是否触发等待",
                         "hint": "当发送一条只有提及机器人的消息时，是否在接下来的 1 分钟内保持唤醒状态等待用户的第二条消息。",
                         "type": "bool",
+                        "collapsed": True,
                     },
                     "disable_builtin_commands": {
                         "description": "禁用自带指令",
                         "type": "bool",
                         "hint": "禁用所有 AstrBot 的自带指令，如 help, sid, new 等。",
+                        "collapsed": True,
                     },
                 },
             },
@@ -4828,7 +4888,7 @@ CONFIG_METADATA_3 = {
                     },
                     "platform_settings.segmented_reply.regex": {
                         "description": "分段正则表达式",
-                        "hint": "用于分隔一段消息。默认情况下会根据句号、问号等标点符号分隔。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。re.findall(r'<regex>', text)",
+                        "hint": "用于匹配消息中的各个分段。例如，`[^。]+。?`按中文句号分段。",
                         "type": "string",
                         "condition": {
                             "platform_settings.segmented_reply.enable": True,
@@ -4847,7 +4907,7 @@ CONFIG_METADATA_3 = {
                     "platform_settings.segmented_reply.content_cleanup_rule": {
                         "description": "内容过滤正则表达式",
                         "type": "string",
-                        "hint": "移除分段后内容中的指定内容。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。",
+                        "hint": "用于移除每段中匹配的内容。例如，`。$`移除段末的中文句号。",
                         "condition": {
                             "platform_settings.segmented_reply.enable": True,
                         },
@@ -5125,6 +5185,11 @@ CONFIG_METADATA_3_SYSTEM = {
                         "description": "直连地址列表",
                         "type": "list",
                         "items": {"type": "string"},
+                    },
+                    "disable_metrics": {
+                        "description": "禁用用户体验改进计划",
+                        "type": "bool",
+                        "hint": "开启后，AstrBot 将不再上传用户体验改进计划所需的匿名使用数据。",
                     },
                 },
             },

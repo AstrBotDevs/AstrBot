@@ -1,5 +1,6 @@
 {
   "title": "トレース",
+  "configProfile": "設定ファイル",
   "autoScroll": {
     "enabled": "自動スクロール：オン",
     "disabled": "自動スクロール：オフ"

@@ -191,6 +191,7 @@ class TraceSpan:
                         if key
                         in {
                             "astrbot.kind",
+                            "astrbot.config_name",
                             "astrbot.plugin",
                             "astrbot.handler",
                             "astrbot.handler_full_name",
@@ -239,7 +240,8 @@ class TraceSpan:
             self._summary["truncated"] = True
         if fields.get("status") == "error":
             self._summary["has_errors"] = True
-        if action == "event_received":
+        root_update = action in {"event_received", "config_routed"}
+        if root_update:
             self._summary["attributes"].update(
                 {key: value for key, value in attrs.items() if key != "astrbot.message"}
             )
@@ -247,7 +249,9 @@ class TraceSpan:
         if not self._started:
             self._started = True
             self._emit(span=self._root)
-        if action == "event_received":
+        elif action == "config_routed":
+            self._emit()
+        if root_update:
             return
 
         current = otel_trace.get_current_span()

@@ -8,6 +8,7 @@ import { useRouterLoadingStore } from "@/stores/routerLoading";
 import { useCommonStore } from "@/stores/common";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
 import { statsApi } from "@/api/v1";
+import { useDisplay } from "vuetify";
 import { useI18n } from "@/i18n/composables";
 
 const Chat = defineAsyncComponent(() => import("@/components/chat/Chat.vue"));
@@ -24,6 +25,7 @@ const routerLoadingStore = useRouterLoadingStore();
 const isCurrentChatRoute = computed(
   () => route.path === "/chat" || route.path.startsWith("/chat/"),
 );
+const isOnboardingRoute = computed(() => route.path === "/chat/onboarding");
 const isPluginViewRoute = computed(
   () => route.path.startsWith("/plugin-view/") || route.path.startsWith("/plugin-page/"),
 );
@@ -42,7 +44,12 @@ const isFullScreenRoute = computed(
 );
 const shouldMountChat = ref(isCurrentChatRoute.value);
 
-const showSidebar = computed(() => !isCurrentChatRoute.value);
+const { smAndDown } = useDisplay();
+const showSidebar = computed(
+  () =>
+    !isCurrentChatRoute.value ||
+    (!isOnboardingRoute.value && customizer.chatNavigationInSidebar && !smAndDown.value),
+);
 
 const hasFirstNotice = ref(false);
 const showFirstNoticeDialog = ref(false);
@@ -63,7 +70,7 @@ watch(
 );
 
 const maybeShowFirstNotice = async () => {
-  if (localStorage.getItem(FIRST_NOTICE_SEEN_KEY) === "1") {
+  if (isOnboardingRoute.value || localStorage.getItem(FIRST_NOTICE_SEEN_KEY) === "1") {
     return;
   }
 
@@ -117,6 +124,7 @@ onMounted(() => {
       :theme="useCustomizerStore().uiTheme"
       :class="[
         customizer.fontTheme,
+        { 'sidebar-navigation-shell': customizer.chatNavigationInSidebar },
         customizer.mini_sidebar ? 'mini-sidebar' : '',
         customizer.inputBg ? 'inputWithbg' : '',
       ]"
@@ -138,6 +146,7 @@ onMounted(() => {
           class="page-wrapper"
           :class="{
             'chat-mode-container': isCurrentChatRoute,
+            'onboarding-mode-container': isOnboardingRoute,
             'viewport-locked-container':
               isProviderPageRoute || isPlatformPageRoute,
             'fullscreen-container': isFullScreenRoute,
@@ -180,6 +189,22 @@ onMounted(() => {
   padding-top: 0 !important;
 }
 
+/* Keep the content offset and both drawers on the same motion curve. */
+:global(.sidebar-navigation-shell .v-main),
+:global(.sidebar-navigation-shell .v-navigation-drawer),
+:global(.sidebar-navigation-shell .app-header-context) {
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-left 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.sidebar-navigation-shell .v-main),
+  :global(.sidebar-navigation-shell .v-navigation-drawer),
+  :global(.sidebar-navigation-shell .app-header-context) { transition: none; }
+}
+
 /* The header takes its own row in the flow, so the content area owns the remaining
    height and scrolls on its own instead of sliding under the header. */
 :global(html),
@@ -217,6 +242,11 @@ onMounted(() => {
   overflow: hidden;
   border: 0;
   border-radius: 16px;
+}
+
+:global(.page-wrapper.onboarding-mode-container) {
+  width: calc(100% - 2 * var(--astrbot-content-gap));
+  margin: 0 auto;
 }
 
 /* Let the content fill the available width on small screens. */

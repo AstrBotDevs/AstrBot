@@ -190,7 +190,9 @@ async def get_file(
 async def delete_file(
     attachment_id: str,
     _auth: AuthContext = Depends(require_file_scope),
+    service: ChatService = Depends(get_chat_service),
 ):
+    await service.delete_attachments([attachment_id])
     return ok({"attachment_id": attachment_id})
 
 
