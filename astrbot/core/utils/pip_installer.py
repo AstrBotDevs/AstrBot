@@ -4,16 +4,20 @@ import importlib
 import importlib.metadata as importlib_metadata
 import importlib.util
 import io
+import locale
 import logging
 import ntpath
 import os
 import re
 import shlex
+import shutil
+import subprocess
 import sys
 import threading
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlparse
 
 from astrbot.core.utils.astrbot_path import get_astrbot_site_packages_path
@@ -27,7 +31,10 @@ from astrbot.core.utils.requirements_utils import (
     extract_requirement_names,
     parse_package_install_input,
 )
-from astrbot.core.utils.runtime_env import is_packaged_desktop_runtime
+from astrbot.core.utils.runtime_env import (
+    is_frozen_runtime,
+    is_packaged_desktop_runtime,
+)
 
 logger = logging.getLogger("astrbot")
 
@@ -36,6 +43,27 @@ _SITE_PACKAGES_IMPORT_LOCK = threading.RLock()
 _PIP_IN_PROCESS_ENV_LOCK = threading.RLock()
 _WINDOWS_UNC_PATH_PREFIXES = ("\\\\?\\UNC\\", "\\??\\UNC\\")
 _WINDOWS_EXTENDED_PATH_PREFIXES = ("\\\\?\\", "\\??\\")
+_ENV_INDEX_URL_KEYS = ("PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL")
+_UV_INCOMPATIBLE_OPTIONS = frozenset({"--upgrade-strategy"})
+_UV_UNSUPPORTED_ARG_PATTERNS = (
+    re.compile(r"error:\s+unexpected argument\b", re.IGNORECASE),
+    re.compile(r"error:\s+pip's\s+`[^`]+`\s+is unsupported\b", re.IGNORECASE),
+    re.compile(
+        r"error:\s+the argument\s+'[^']+'\s+cannot be used with\b", re.IGNORECASE
+    ),
+)
+_UV_NO_SOLUTION_PATTERN = re.compile(
+    r"(?:\bno solution found when resolving dependencies\b|\byour requirements are unsatisfiable\b)",
+    re.IGNORECASE,
+)
+_UV_DIRECT_CONFLICT_PATTERN = re.compile(
+    r"\bbecause you require\s+.+\s+and\s+.+,\s+we can conclude\b",
+    re.IGNORECASE,
+)
+_UV_NOT_FOUND_PATTERN = re.compile(
+    r"\b(?:was not found in the (?:package registry|cache)|there is no version of)\b",
+    re.IGNORECASE,
+)
 _PIP_FAILURE_PATTERNS = {
     "error_prefix": re.compile(r"^\s*error:", re.IGNORECASE),
     "user_requested": re.compile(r"\bthe user requested\b", re.IGNORECASE),
@@ -181,15 +209,243 @@ def _package_specs_override_index(package_specs: list[str]) -> bool:
     for index, spec in enumerate(package_specs):
         if spec == "--no-index":
             return True
-        if spec in {"-i", "--index-url"}:
+        if spec in {"-i", "--index-url", "--default-index"}:
             if index + 1 < len(package_specs):
                 return True
             continue
-        if spec.startswith("--index-url="):
+        if spec.startswith(("--index-url=", "--default-index=")):
             return True
         if spec.startswith("-i") and spec != "-i":
             return True
     return False
+
+
+def _resolve_env_index_url(env: Mapping[str, str] | None = None) -> str | None:
+    """Return the first non-empty index URL configured in environment variables."""
+    source_env = os.environ if env is None else env
+    for key in _ENV_INDEX_URL_KEYS:
+        value = source_env.get(key)
+        if value and value.strip():
+            return value.strip()
+    return None
+
+
+def _get_python_subprocess_executable() -> str | None:
+    """Return the current Python interpreter path for non-frozen subprocesses.
+
+    Symlinks are intentionally preserved so virtual environment interpreters keep
+    their venv context instead of resolving back to the base interpreter.
+    """
+    if is_frozen_runtime():
+        return None
+
+    executable = sys.executable
+    if not executable:
+        return None
+
+    if sys.platform == "win32" and executable.startswith(
+        (*_WINDOWS_UNC_PATH_PREFIXES, *_WINDOWS_EXTENDED_PATH_PREFIXES)
+    ):
+        return _normalize_windows_native_build_path(executable)
+
+    return executable
+
+
+def _find_uv_executable(python_executable: str | None = None) -> str | None:
+    """Locate the ``uv`` executable on PATH or beside the active Python interpreter."""
+    uv_executable = shutil.which("uv")
+    if uv_executable:
+        return uv_executable
+
+    if python_executable:
+        python_dir = os.path.dirname(python_executable)
+        if python_dir:
+            return shutil.which("uv", path=python_dir)
+
+    return None
+
+
+def _args_have_uv_incompatible_option(args: Sequence[str]) -> bool:
+    for arg in args:
+        option = arg.split("=", 1)[0]
+        if option in _UV_INCOMPATIBLE_OPTIONS:
+            return True
+    return False
+
+
+def _is_uv_unsupported_argument_failure(
+    result_code: int,
+    output_lines: Sequence[str],
+) -> bool:
+    if result_code != 2:
+        return False
+    return any(
+        pattern.search(line)
+        for line in output_lines
+        for pattern in _UV_UNSUPPORTED_ARG_PATTERNS
+    )
+
+
+def _decode_subprocess_line(raw_line: bytes) -> str:
+    """Decode one subprocess output line across UTF-8, locale, and Windows GBK."""
+    cleaned = raw_line.rstrip(b"\r\n")
+    try:
+        return cleaned.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+
+    preferred_encoding = locale.getpreferredencoding(False)
+    if preferred_encoding and preferred_encoding.lower() not in {"utf-8", "utf8"}:
+        try:
+            return cleaned.decode(preferred_encoding)
+        except UnicodeDecodeError:
+            pass
+
+    if sys.platform == "win32":
+        try:
+            return cleaned.decode("gbk")
+        except UnicodeDecodeError:
+            pass
+
+    return cleaned.decode("utf-8", errors="replace")
+
+
+def _build_subprocess_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    env.setdefault("UV_NO_PROGRESS", "1")
+    env.setdefault("NO_COLOR", "1")
+    env_updates = _build_packaged_windows_runtime_build_env(base_env=env)
+    if env_updates:
+        updated_upper = {key.upper() for key in env_updates}
+        for existing_key in [key for key in env if key.upper() in updated_upper]:
+            env.pop(existing_key, None)
+        env.update(env_updates)
+    return env
+
+
+async def _run_subprocess_streaming(
+    cmd: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> tuple[int, list[str]]:
+    """Run an installer command in a subprocess and stream output to the logger.
+
+    Args:
+        cmd: Full command and argument vector to execute.
+        env: Optional environment mapping passed to the child process.
+
+    Returns:
+        Tuple of the process exit code and the bounded tail of decoded output lines.
+    """
+    subprocess_kwargs: dict[str, object] = {
+        "stdout": asyncio.subprocess.PIPE,
+        "stderr": asyncio.subprocess.STDOUT,
+        "env": dict(env) if env is not None else None,
+    }
+    if sys.platform == "win32":
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if creationflags:
+            subprocess_kwargs["creationflags"] = creationflags
+
+    process = await asyncio.create_subprocess_exec(*cmd, **subprocess_kwargs)
+    output_lines: deque[str] = deque(maxlen=_MAX_PIP_OUTPUT_LINES)
+    buffer = bytearray()
+    pending_cr = False
+
+    try:
+        assert process.stdout is not None
+        while True:
+            chunk = await process.stdout.read(4096)
+            if not chunk:
+                break
+
+            if pending_cr:
+                if chunk.startswith(b"\n"):
+                    chunk = chunk[1:]
+                pending_cr = False
+
+            buffer.extend(chunk)
+            while True:
+                nl_pos = buffer.find(b"\n")
+                cr_pos = buffer.find(b"\r")
+                if nl_pos == -1 and cr_pos == -1:
+                    break
+
+                if cr_pos != -1 and (nl_pos == -1 or cr_pos < nl_pos):
+                    raw_line = bytes(buffer[:cr_pos])
+                    if cr_pos == len(buffer) - 1:
+                        del buffer[:]
+                        pending_cr = True
+                    elif buffer[cr_pos + 1] == ord("\n"):
+                        del buffer[: cr_pos + 2]
+                    else:
+                        del buffer[: cr_pos + 1]
+                else:
+                    raw_line = bytes(buffer[:nl_pos])
+                    del buffer[: nl_pos + 1]
+
+                line = _decode_subprocess_line(raw_line)
+                logger.info(line)
+                output_lines.append(line)
+
+        if buffer:
+            line = _decode_subprocess_line(bytes(buffer))
+            if line:
+                logger.info(line)
+                output_lines.append(line)
+
+        result_code = await process.wait()
+    except BaseException:
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=3)
+            except BaseException:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+                with contextlib.suppress(BaseException):
+                    await process.wait()
+        raise
+
+    return result_code, list(output_lines)
+
+
+def _load_constraint_specs_from_args(args: Sequence[str]) -> tuple[str, ...]:
+    """Read pinned requirement specs from constraint files referenced in argv."""
+    constraint_paths: list[str] = []
+    read_next = False
+
+    for arg in args:
+        if read_next:
+            constraint_paths.append(arg)
+            read_next = False
+            continue
+        if arg in {"-c", "--constraint", "--constraints"}:
+            read_next = True
+            continue
+        if arg.startswith(("--constraint=", "--constraints=")):
+            constraint_paths.append(arg.split("=", 1)[1])
+            continue
+        if arg.startswith("-c") and arg != "-c":
+            constraint_paths.append(arg[2:])
+
+    specs: list[str] = []
+    for raw_path in constraint_paths:
+        path = Path(raw_path)
+        if not path.is_file():
+            continue
+        try:
+            content = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for raw_line in content.splitlines():
+            line = raw_line.split("#", 1)[0].strip()
+            if line:
+                specs.append(line)
+
+    return tuple(dict.fromkeys(specs))
 
 
 class _StreamingLogWriter(io.TextIOBase):
@@ -258,16 +514,19 @@ def _run_pip_main_with_temporary_environ(
     pip_main,
     args: list[str],
 ) -> tuple[int, list[str]]:
-    # os.environ is process-wide; serialize reading current INCLUDE/LIB values
-    # together with the temporary mutation window around the in-process pip
-    # invocation.
+    # os.environ, sys.stdout/stderr redirection, and root logging handlers are
+    # process-wide; serialize the full in-process pip execution window.
     with _PIP_IN_PROCESS_ENV_LOCK:
-        env_updates = _build_packaged_windows_runtime_build_env(base_env=os.environ)
-        if not env_updates:
-            return _run_pip_main_streaming(pip_main, args)
+        original_handlers = list(logging.getLogger().handlers)
+        try:
+            env_updates = _build_packaged_windows_runtime_build_env(base_env=os.environ)
+            if not env_updates:
+                return _run_pip_main_streaming(pip_main, args)
 
-        with _temporary_environ(env_updates):
-            return _run_pip_main_streaming(pip_main, args)
+            with _temporary_environ(env_updates):
+                return _run_pip_main_streaming(pip_main, args)
+        finally:
+            _cleanup_added_root_handlers(original_handlers)
 
 
 def _normalize_windows_native_build_path(path: str) -> str:
@@ -433,7 +692,57 @@ def _build_pip_conflict_context(output_lines: list[str]) -> PipConflictContext |
     )
 
 
-def _classify_pip_failure(output_lines: list[str]) -> DependencyConflictError | None:
+def _classify_pip_failure(
+    output_lines: list[str],
+    *,
+    constraint_specs: Sequence[str] = (),
+) -> DependencyConflictError | None:
+    if any(_UV_NO_SOLUTION_PATTERN.search(line) for line in output_lines):
+        normalized_text = " ".join(
+            line.strip() for line in output_lines if line.strip()
+        )
+        matched_constraints = [
+            spec
+            for spec in constraint_specs
+            if re.search(
+                rf"(?<![A-Za-z0-9_.-]){re.escape(spec)}(?![A-Za-z0-9_.-])",
+                normalized_text,
+                re.IGNORECASE,
+            )
+        ]
+        has_not_found = bool(_UV_NOT_FOUND_PATTERN.search(normalized_text))
+        has_uv_conflict = bool(matched_constraints) or (
+            not has_not_found
+            and (
+                bool(_UV_DIRECT_CONFLICT_PATTERN.search(normalized_text))
+                or _matches_pip_failure_pattern(normalized_text, "dependency_detail")
+            )
+        )
+        if not has_uv_conflict:
+            return None
+
+        is_core_conflict = bool(matched_constraints)
+        detail = (
+            f" Conflict details: core constraint {matched_constraints[0]} could not be satisfied."
+            if is_core_conflict
+            else ""
+        )
+        if is_core_conflict:
+            message = (
+                f"A core dependency version protection conflict was detected.{detail} "
+                "The dependency version required by the plugin is incompatible with "
+                "AstrBot Core. The downgrade was blocked to preserve system stability. "
+                "Contact the plugin author or adjust requirements.txt."
+            )
+        else:
+            message = f"A dependency conflict was detected.{detail}"
+
+        return DependencyConflictError(
+            message,
+            list(output_lines),
+            is_core_conflict=is_core_conflict,
+        )
+
     context = _build_pip_conflict_context(output_lines)
     if context is None:
         return None
@@ -960,6 +1269,33 @@ class PipInstaller:
         self.pypi_index_url = pypi_index_url
         self.core_dist_name = core_dist_name
         self._core_constraints = CoreConstraintsProvider(core_dist_name)
+        self._install_lock = asyncio.Lock()
+
+    def can_batch_preinstall(self) -> bool:
+        """Return whether merged batch plugin pre-installation via uv is available."""
+        if is_frozen_runtime() or is_packaged_desktop_runtime():
+            return False
+
+        python_executable = _get_python_subprocess_executable()
+        if not python_executable:
+            return False
+
+        if self.pip_install_arg:
+            pip_install_args = shlex.split(self.pip_install_arg)
+            if _args_have_uv_incompatible_option(pip_install_args):
+                return False
+
+        return _find_uv_executable(python_executable) is not None
+
+    @contextlib.asynccontextmanager
+    async def frozen_import_guard(self):
+        """Serialize plugin imports against in-process pip installs in frozen runtimes."""
+        if not is_frozen_runtime():
+            yield
+            return
+
+        async with self._install_lock:
+            yield
 
     def _build_pip_args(
         self,
@@ -1000,7 +1336,12 @@ class PipInstaller:
             # Never bypass TLS verification for the configured index. Users of
             # self-signed/private-CA mirrors can opt in explicitly through
             # pip_install_arg (e.g. --cert /path/to/ca.pem or --trusted-host).
-            index_url = mirror or self.pypi_index_url or "https://pypi.org/simple"
+            index_url = (
+                (mirror or "").strip()
+                or (self.pypi_index_url or "").strip()
+                or _resolve_env_index_url()
+                or "https://pypi.org/simple"
+            )
             args.extend(["-i", index_url])
 
         if pip_install_args:
@@ -1101,29 +1442,113 @@ class PipInstaller:
         )
         importlib.invalidate_caches()
 
+    async def _run_pip_subprocess(self, args: list[str]) -> int:
+        python_executable = _get_python_subprocess_executable()
+        if not python_executable:
+            logger.warning(
+                "No standalone Python executable available for subprocess install; "
+                "falling back to in-process pip."
+            )
+            return await self._run_pip_in_process(args)
+
+        env = _build_subprocess_env()
+        uv_executable = _find_uv_executable(python_executable)
+        if (
+            uv_executable
+            and args
+            and args[0] == "install"
+            and not _args_have_uv_incompatible_option(args[1:])
+        ):
+            uv_cmd = [
+                uv_executable,
+                "pip",
+                "install",
+                "--python",
+                python_executable,
+            ]
+            if not any(
+                arg in {"--compile-bytecode", "--no-compile-bytecode"}
+                for arg in args[1:]
+            ):
+                uv_cmd.append("--compile-bytecode")
+            uv_cmd.extend(args[1:])
+
+            logger.info(
+                "Pip package manager subprocess argv: %s",
+                _redact_pip_args_for_logging(uv_cmd),
+            )
+            try:
+                result_code, output_lines = await _run_subprocess_streaming(
+                    uv_cmd,
+                    env=env,
+                )
+            except OSError as exc:
+                logger.warning(
+                    "Failed to launch uv subprocess (%s); falling back to "
+                    "python -m pip subprocess: %s",
+                    uv_executable,
+                    exc,
+                )
+            else:
+                if result_code == 0:
+                    return 0
+                if _is_uv_unsupported_argument_failure(result_code, output_lines):
+                    logger.warning(
+                        "uv pip install rejected pip-specific arguments; falling "
+                        "back to python -m pip subprocess."
+                    )
+                else:
+                    conflict = _classify_pip_failure(
+                        output_lines,
+                        constraint_specs=_load_constraint_specs_from_args(args),
+                    )
+                    if conflict:
+                        raise conflict
+                    return result_code
+
+        pip_cmd = [python_executable, "-m", "pip", *args]
+        logger.info(
+            "Pip package manager subprocess argv: %s",
+            _redact_pip_args_for_logging(pip_cmd),
+        )
+        result_code, output_lines = await _run_subprocess_streaming(pip_cmd, env=env)
+        if result_code != 0:
+            conflict = _classify_pip_failure(
+                output_lines,
+                constraint_specs=_load_constraint_specs_from_args(args),
+            )
+            if conflict:
+                raise conflict
+
+        return result_code
+
     async def _run_pip_in_process(self, args: list[str]) -> int:
         pip_main = _get_pip_main()
         _patch_distlib_finder_for_frozen_runtime()
 
-        original_handlers = list(logging.getLogger().handlers)
-        try:
-            result_code, output_lines = await asyncio.to_thread(
-                _run_pip_main_with_temporary_environ,
-                pip_main,
-                args,
-            )
-        finally:
-            _cleanup_added_root_handlers(original_handlers)
+        result_code, output_lines = await asyncio.to_thread(
+            _run_pip_main_with_temporary_environ,
+            pip_main,
+            args,
+        )
 
         if result_code != 0:
-            conflict = _classify_pip_failure(output_lines)
+            conflict = _classify_pip_failure(
+                output_lines,
+                constraint_specs=_load_constraint_specs_from_args(args),
+            )
             if conflict:
                 raise conflict
 
         return result_code
 
     async def _run_pip_with_classification(self, args: list[str]) -> None:
-        result_code = await self._run_pip_in_process(args)
+        async with self._install_lock:
+            if is_frozen_runtime():
+                result_code = await self._run_pip_in_process(args)
+            else:
+                result_code = await self._run_pip_subprocess(args)
+
         if result_code != 0:
             raise PipInstallError(
                 f"Installation failed with error code {result_code}",

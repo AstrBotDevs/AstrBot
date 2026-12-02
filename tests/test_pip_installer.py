@@ -104,7 +104,7 @@ async def test_install_targets_site_packages_for_desktop_client(monkeypatch, tmp
     prepend_sys_path_calls = []
     ensure_preferred_calls = []
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
     monkeypatch.setattr(
         "astrbot.core.utils.pip_installer.get_astrbot_site_packages_path",
         lambda: str(site_packages_path),
@@ -140,7 +140,7 @@ async def test_install_keeps_target_upgrade_enabled_by_default_for_desktop_clien
     site_packages_path = tmp_path / "site-packages"
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
     monkeypatch.setattr(
         "astrbot.core.utils.pip_installer.get_astrbot_site_packages_path",
         lambda: str(site_packages_path),
@@ -166,7 +166,7 @@ async def test_install_skips_target_upgrade_when_disabled_for_desktop_client(
     site_packages_path = tmp_path / "site-packages"
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
     monkeypatch.setattr(
         "astrbot.core.utils.pip_installer.get_astrbot_site_packages_path",
         lambda: str(site_packages_path),
@@ -695,7 +695,7 @@ async def test_install_raises_dedicated_pip_install_error_on_non_conflict_failur
         del self, args
         return 2
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", failing_run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", failing_run_pip)
 
     installer = PipInstaller("")
 
@@ -714,7 +714,7 @@ async def test_run_pip_with_classification_raises_install_error_on_non_conflict_
         del self, args
         return 3
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", failing_run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", failing_run_pip)
 
     installer = PipInstaller("")
 
@@ -1103,7 +1103,7 @@ async def test_install_adds_desktop_core_lock_constraints_for_packaged_runtime(
         captured_constraints.append(Path(constraints_path).read_text(encoding="utf-8"))
         return 0
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", capture_pip_args)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", capture_pip_args)
     monkeypatch.setattr(
         "astrbot.core.utils.pip_installer.get_astrbot_site_packages_path",
         lambda: str(site_packages_path),
@@ -1198,7 +1198,9 @@ def test_build_pip_args_extracts_requested_requirements():
     assert requested == {"demo-package"}
 
 
-def test_build_pip_args_appends_default_index_when_not_overridden():
+def test_build_pip_args_appends_default_index_when_not_overridden(monkeypatch):
+    for key in ("PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"):
+        monkeypatch.delenv(key, raising=False)
     installer = PipInstaller("")
 
     args, requested = installer._build_pip_args("demo-package", None, None)
@@ -1211,7 +1213,7 @@ def test_build_pip_args_appends_default_index_when_not_overridden():
 async def test_install_splits_space_separated_packages(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name="demo-package another-package>=1.0")
@@ -1226,7 +1228,7 @@ async def test_install_splits_space_separated_packages(monkeypatch):
 async def test_install_splits_three_space_separated_packages(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(
@@ -1248,7 +1250,7 @@ async def test_install_splits_three_space_separated_packages(monkeypatch):
 async def test_install_splits_three_bare_packages(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name="demo-package another-package extra-package")
@@ -1275,7 +1277,7 @@ async def test_install_tracks_multiline_packages_for_desktop_client(
     run_pip = _make_run_pip_mock()
     ensure_preferred_calls = []
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
     monkeypatch.setattr(
         "astrbot.core.utils.pip_installer.get_astrbot_site_packages_path",
         lambda: str(site_packages_path),
@@ -1307,7 +1309,7 @@ async def test_install_splits_space_separated_packages_within_multiline_input(
 ):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(
@@ -1329,7 +1331,7 @@ async def test_install_splits_space_separated_packages_within_multiline_input(
 async def test_install_keeps_single_requirement_with_marker_intact(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name="demo-package ; python_version < '4'")
@@ -1347,7 +1349,7 @@ async def test_install_keeps_single_requirement_with_marker_intact(monkeypatch):
 async def test_install_keeps_single_requirement_with_compact_marker_intact(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name='demo-package; python_version < "4"')
@@ -1365,7 +1367,7 @@ async def test_install_keeps_single_requirement_with_compact_marker_intact(monke
 async def test_install_keeps_single_requirement_with_version_range_intact(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name="demo-package >= 1.0, < 2.0")
@@ -1390,7 +1392,7 @@ async def test_install_tracks_only_real_requirement_names_for_spaced_single_requ
     run_pip = _make_run_pip_mock()
     ensure_preferred_calls = []
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
     monkeypatch.setattr(
         "astrbot.core.utils.pip_installer.get_astrbot_site_packages_path",
         lambda: str(site_packages_path),
@@ -1448,7 +1450,7 @@ def test_prefer_installed_dependencies_prefers_modules_for_requirements_in_deskt
 async def test_install_multiline_input_strips_comments_and_splits_options(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(
@@ -1475,7 +1477,7 @@ async def test_install_multiline_input_strips_comments_and_splits_options(monkey
 async def test_install_single_line_input_strips_inline_comment(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name="requests==2.31.0  # latest")
@@ -1490,7 +1492,7 @@ async def test_install_single_line_input_strips_inline_comment(monkeypatch):
 async def test_install_splits_single_line_editable_option_input(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name="-e .")
@@ -1505,7 +1507,7 @@ async def test_install_splits_single_line_editable_option_input(monkeypatch):
 async def test_install_splits_single_line_option_with_url(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(
@@ -1536,7 +1538,7 @@ async def test_install_tracks_requirement_name_for_single_line_option_input(
     run_pip = _make_run_pip_mock()
     ensure_preferred_calls = []
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
     monkeypatch.setattr(
         "astrbot.core.utils.pip_installer.get_astrbot_site_packages_path",
         lambda: str(site_packages_path),
@@ -1562,7 +1564,7 @@ async def test_install_tracks_requirement_name_for_single_line_option_input(
 async def test_install_keeps_equals_form_index_override(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(
@@ -1584,7 +1586,7 @@ async def test_install_keeps_equals_form_index_override(monkeypatch):
 async def test_install_keeps_short_form_index_override(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name="-ihttps://example.com/simple demo-package")
@@ -1604,7 +1606,7 @@ async def test_install_keeps_short_form_index_override(monkeypatch):
 async def test_install_preserves_url_fragment_in_option_input(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(
@@ -1656,7 +1658,7 @@ def test_find_missing_requirements_returns_none_for_editable_local_path_variants
 async def test_install_strips_inline_comment_from_option_line(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(
@@ -1680,7 +1682,7 @@ async def test_install_strips_inline_comment_from_option_line(monkeypatch):
 async def test_install_falls_back_to_raw_input_for_invalid_token_string(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     raw_input = "demo-package !!! another-package"
@@ -1696,7 +1698,7 @@ async def test_install_falls_back_to_raw_input_for_invalid_token_string(monkeypa
 async def test_install_ignores_whitespace_only_package_string(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name="   ")
@@ -1708,7 +1710,7 @@ async def test_install_ignores_whitespace_only_package_string(monkeypatch):
 async def test_install_ignores_missing_package_and_requirements(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install()
@@ -1720,7 +1722,7 @@ async def test_install_ignores_missing_package_and_requirements(monkeypatch):
 async def test_install_respects_index_override_in_pip_install_arg(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("--index-url https://example.com/simple")
     await installer.install(package_name="demo-package")
@@ -1741,7 +1743,7 @@ async def test_install_respects_index_override_in_pip_install_arg(monkeypatch):
 async def test_install_respects_no_index_with_find_links(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(
@@ -1822,7 +1824,7 @@ async def test_install_logs_redacted_pip_argv_when_credentials_present(monkeypat
     run_pip = _make_run_pip_mock()
     logged_lines = []
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
     monkeypatch.setattr(
         "astrbot.core.utils.pip_installer.logger.info",
         lambda line, *args: logged_lines.append(line % args if args else line),
@@ -1845,9 +1847,11 @@ async def test_install_logs_redacted_pip_argv_when_credentials_present(monkeypat
 
 @pytest.mark.asyncio
 async def test_install_does_not_add_trusted_host_for_default_index(monkeypatch):
+    for key in ("PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"):
+        monkeypatch.delenv(key, raising=False)
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("")
     await installer.install(package_name="demo-package")
@@ -1868,7 +1872,7 @@ async def test_install_does_not_add_trusted_host_for_default_index(monkeypatch):
 async def test_install_does_not_add_trusted_host_for_aliyun_index(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller("", pypi_index_url="https://mirrors.aliyun.com/simple")
     await installer.install(package_name="demo-package")
@@ -1889,7 +1893,7 @@ async def test_install_does_not_add_trusted_host_for_aliyun_index(monkeypatch):
 async def test_install_keeps_explicit_trusted_host_from_pip_install_arg(monkeypatch):
     run_pip = _make_run_pip_mock()
 
-    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", run_pip)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
 
     installer = PipInstaller(
         "--trusted-host mirrors.aliyun.com",
@@ -1928,36 +1932,50 @@ class TestHasLoadedCExtension:
 
     def test_detects_pyd_extension(self, monkeypatch):
         """已加载子模块的 __file__ 为 .pyd 时应返回 True。"""
-        _set_modules(monkeypatch, {
-            "pikepdf": _make_fake_module("/site-packages/pikepdf/__init__.py"),
-            "pikepdf._core": _make_fake_module("/site-packages/pikepdf/_core.pyd"),
-        })
+        _set_modules(
+            monkeypatch,
+            {
+                "pikepdf": _make_fake_module("/site-packages/pikepdf/__init__.py"),
+                "pikepdf._core": _make_fake_module("/site-packages/pikepdf/_core.pyd"),
+            },
+        )
         assert pip_installer_module._has_loaded_c_extension("pikepdf") is True
 
     def test_detects_so_extension(self, monkeypatch):
         """已加载子模块的 __file__ 为 .so 时应返回 True。"""
-        _set_modules(monkeypatch, {
-            "pikepdf": _make_fake_module("/site-packages/pikepdf/__init__.py"),
-            "pikepdf._core": _make_fake_module("/site-packages/pikepdf/_core.cpython-311-x86_64-linux-gnu.so"),
-        })
+        _set_modules(
+            monkeypatch,
+            {
+                "pikepdf": _make_fake_module("/site-packages/pikepdf/__init__.py"),
+                "pikepdf._core": _make_fake_module(
+                    "/site-packages/pikepdf/_core.cpython-311-x86_64-linux-gnu.so"
+                ),
+            },
+        )
         assert pip_installer_module._has_loaded_c_extension("pikepdf") is True
 
     def test_detects_extension_case_insensitive(self, monkeypatch):
         """后缀比较应忽略大小写（.PYD / .SO 也视为 C 扩展）。"""
-        _set_modules(monkeypatch, {
-            "pikepdf": _make_fake_module("/site-packages/pikepdf/__init__.py"),
-            "pikepdf._core": _make_fake_module("/site-packages/pikepdf/_core.PYD"),
-        })
+        _set_modules(
+            monkeypatch,
+            {
+                "pikepdf": _make_fake_module("/site-packages/pikepdf/__init__.py"),
+                "pikepdf._core": _make_fake_module("/site-packages/pikepdf/_core.PYD"),
+            },
+        )
         assert pip_installer_module._has_loaded_c_extension("pikepdf") is True
 
     # ── 纯 Python 不受影响 ──
 
     def test_returns_false_for_pure_python(self, monkeypatch):
         """不含任何 C 扩展时应返回 False，保留原重载路径。"""
-        _set_modules(monkeypatch, {
-            "img2pdf": _make_fake_module("/site-packages/img2pdf/__init__.py"),
-            "img2pdf.core": _make_fake_module("/site-packages/img2pdf/core.py"),
-        })
+        _set_modules(
+            monkeypatch,
+            {
+                "img2pdf": _make_fake_module("/site-packages/img2pdf/__init__.py"),
+                "img2pdf.core": _make_fake_module("/site-packages/img2pdf/core.py"),
+            },
+        )
         assert pip_installer_module._has_loaded_c_extension("img2pdf") is False
 
     def test_module_not_in_sys_modules(self, monkeypatch):
@@ -1982,20 +2000,434 @@ class TestHasLoadedCExtension:
 
     def test_no_matching_keys(self, monkeypatch):
         """sys.modules 键名完全不匹配时返回 False。"""
-        _set_modules(monkeypatch, {
-            "other": _make_fake_module("/.../other.pyd"),
-        })
+        _set_modules(
+            monkeypatch,
+            {
+                "other": _make_fake_module("/.../other.pyd"),
+            },
+        )
         assert pip_installer_module._has_loaded_c_extension("target") is False
 
     def test_extension_in_parent_not_submodule(self, monkeypatch):
         """C 扩展不在 target 的子树下时不触发。"""
-        _set_modules(monkeypatch, {
-            "other.core": _make_fake_module("/.../core.pyd"),
-            "target": _make_fake_module("/.../target/__init__.py"),
-        })
+        _set_modules(
+            monkeypatch,
+            {
+                "other.core": _make_fake_module("/.../core.pyd"),
+                "target": _make_fake_module("/.../target/__init__.py"),
+            },
+        )
         assert pip_installer_module._has_loaded_c_extension("target") is False
 
     def test_empty_sys_modules(self, monkeypatch):
         """sys.modules 为空时安全返回 False。"""
         _set_modules(monkeypatch, {})
         assert pip_installer_module._has_loaded_c_extension("anything") is False
+
+
+@pytest.mark.asyncio
+async def test_install_prefers_uv_subprocess_in_non_frozen_runtime(monkeypatch):
+    monkeypatch.delattr("sys.frozen", raising=False)
+    monkeypatch.delenv("ASTRBOT_DESKTOP_CLIENT", raising=False)
+    for key in ("PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"):
+        monkeypatch.delenv(key, raising=False)
+
+    executed_cmds = []
+
+    async def fake_run_subprocess(cmd, *, env=None):
+        del env
+        executed_cmds.append(list(cmd))
+        return 0, ["Installed 1 package"]
+
+    async def unexpected_in_process(self, args):
+        del self, args
+        raise AssertionError("in-process pip must not run in non-frozen runtime")
+
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_get_python_subprocess_executable",
+        lambda: "/venv/bin/python",
+    )
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_find_uv_executable",
+        lambda python_executable=None: "/usr/local/bin/uv",
+    )
+    monkeypatch.setattr(
+        pip_installer_module, "_run_subprocess_streaming", fake_run_subprocess
+    )
+    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", unexpected_in_process)
+
+    await PipInstaller("").install(
+        package_name="demo-package", bypass_core_constraints=True
+    )
+
+    assert executed_cmds == [
+        [
+            "/usr/local/bin/uv",
+            "pip",
+            "install",
+            "--python",
+            "/venv/bin/python",
+            "--compile-bytecode",
+            "demo-package",
+            "-i",
+            "https://pypi.org/simple",
+        ]
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("uv_path", "uv_result", "pip_arg"),
+    [
+        (None, None, ""),
+        ("/bad/uv", OSError("exec format error"), ""),
+        (
+            "/usr/local/bin/uv",
+            (2, ["error: unexpected argument '--cert' found"]),
+            "--cert /tmp/ca.pem",
+        ),
+    ],
+)
+async def test_install_falls_back_to_python_m_pip_subprocess(
+    monkeypatch,
+    uv_path,
+    uv_result,
+    pip_arg,
+):
+    monkeypatch.delattr("sys.frozen", raising=False)
+    monkeypatch.delenv("ASTRBOT_DESKTOP_CLIENT", raising=False)
+    for key in ("PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"):
+        monkeypatch.delenv(key, raising=False)
+
+    executed_cmds = []
+
+    async def fake_run_subprocess(cmd, *, env=None):
+        del env
+        executed_cmds.append(list(cmd))
+        if uv_path and cmd[0] == uv_path:
+            if isinstance(uv_result, Exception):
+                raise uv_result
+            return uv_result
+        return 0, []
+
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_get_python_subprocess_executable",
+        lambda: "/venv/bin/python",
+    )
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_find_uv_executable",
+        lambda python_executable=None: uv_path,
+    )
+    monkeypatch.setattr(
+        pip_installer_module, "_run_subprocess_streaming", fake_run_subprocess
+    )
+
+    await PipInstaller(pip_arg).install(
+        package_name="demo-package", bypass_core_constraints=True
+    )
+
+    assert executed_cmds[-1][:4] == ["/venv/bin/python", "-m", "pip", "install"]
+    assert len(executed_cmds) == (2 if uv_path else 1)
+
+
+@pytest.mark.asyncio
+async def test_install_skips_uv_for_desktop_upgrade_strategy(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASTRBOT_DESKTOP_CLIENT", "1")
+    monkeypatch.delattr("sys.frozen", raising=False)
+
+    executed_cmds = []
+
+    async def fake_run_subprocess(cmd, *, env=None):
+        del env
+        executed_cmds.append(list(cmd))
+        return 0, []
+
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_get_python_subprocess_executable",
+        lambda: "/desktop/python",
+    )
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_find_uv_executable",
+        lambda python_executable=None: "/usr/local/bin/uv",
+    )
+    monkeypatch.setattr(
+        pip_installer_module, "_run_subprocess_streaming", fake_run_subprocess
+    )
+    monkeypatch.setattr(
+        "astrbot.core.utils.pip_installer.get_astrbot_site_packages_path",
+        lambda: str(tmp_path / "site-packages"),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.utils.pip_installer._prepend_sys_path", lambda path: None
+    )
+    monkeypatch.setattr(
+        "astrbot.core.utils.pip_installer._ensure_plugin_dependencies_preferred",
+        lambda path, requirements: None,
+    )
+
+    await PipInstaller("").install(
+        package_name="demo-package", bypass_core_constraints=True
+    )
+
+    assert len(executed_cmds) == 1
+    assert executed_cmds[0][:4] == ["/desktop/python", "-m", "pip", "install"]
+    assert "--upgrade-strategy" in executed_cmds[0]
+
+
+@pytest.mark.asyncio
+async def test_install_uses_in_process_pip_only_in_frozen_runtime(monkeypatch):
+    monkeypatch.setattr(pip_installer_module.sys, "frozen", True, raising=False)
+    in_process_mock = _make_run_pip_mock()
+
+    async def unexpected_subprocess(self, args):
+        del self, args
+        raise AssertionError("subprocess install must not run in frozen runtime")
+
+    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", in_process_mock)
+    monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", unexpected_subprocess)
+
+    await PipInstaller("").install(
+        package_name="demo-package", bypass_core_constraints=True
+    )
+
+    in_process_mock.assert_awaited_once()
+
+
+def test_get_python_subprocess_executable_preserves_venv_symlink(monkeypatch, tmp_path):
+    target = tmp_path / "base-python"
+    target.write_text("", encoding="utf-8")
+    symlink_python = tmp_path / "venv-python"
+    symlink_python.symlink_to(target)
+
+    monkeypatch.delattr("sys.frozen", raising=False)
+    monkeypatch.setattr(pip_installer_module.sys, "executable", str(symlink_python))
+
+    assert pip_installer_module._get_python_subprocess_executable() == str(
+        symlink_python
+    )
+
+
+def test_build_subprocess_env_injects_windows_runtime_build_env_without_mutating_parent(
+    monkeypatch,
+):
+    monkeypatch.setenv("ASTRBOT_DESKTOP_CLIENT", "1")
+    monkeypatch.setenv("INCLUDE", EXISTING_WINDOWS_INCLUDE_DIR)
+    monkeypatch.setenv("LIB", EXISTING_WINDOWS_LIB_DIR)
+    monkeypatch.setattr(pip_installer_module.sys, "platform", "win32")
+    monkeypatch.setattr(
+        pip_installer_module.sys, "executable", WINDOWS_PACKAGED_RUNTIME_EXECUTABLE
+    )
+    monkeypatch.setattr(
+        pip_installer_module.os.path,
+        "isdir",
+        lambda path: path in {WINDOWS_RUNTIME_INCLUDE_DIR, WINDOWS_RUNTIME_LIBS_DIR},
+    )
+
+    child_env = pip_installer_module._build_subprocess_env()
+
+    assert (
+        child_env["INCLUDE"]
+        == f"{WINDOWS_RUNTIME_INCLUDE_DIR};{EXISTING_WINDOWS_INCLUDE_DIR}"
+    )
+    assert child_env["LIB"] == f"{WINDOWS_RUNTIME_LIBS_DIR};{EXISTING_WINDOWS_LIB_DIR}"
+    assert pip_installer_module.os.environ["INCLUDE"] == EXISTING_WINDOWS_INCLUDE_DIR
+    assert pip_installer_module.os.environ["LIB"] == EXISTING_WINDOWS_LIB_DIR
+
+
+@pytest.mark.parametrize(
+    ("env_vars", "pypi_index_url", "mirror", "expected_index"),
+    [
+        (
+            {"PIP_INDEX_URL": "https://pip.example/simple"},
+            None,
+            None,
+            "https://pip.example/simple",
+        ),
+        (
+            {"UV_DEFAULT_INDEX": "https://uv-default.example/simple"},
+            "",
+            None,
+            "https://uv-default.example/simple",
+        ),
+        (
+            {
+                "PIP_INDEX_URL": "https://pip.example/simple",
+                "UV_DEFAULT_INDEX": "https://uv-default.example/simple",
+            },
+            "https://config.example/simple",
+            None,
+            "https://config.example/simple",
+        ),
+        (
+            {"PIP_INDEX_URL": "https://pip.example/simple"},
+            "https://config.example/simple",
+            "https://mirror.example/simple",
+            "https://mirror.example/simple",
+        ),
+    ],
+)
+def test_build_pip_args_respects_env_index_url_and_precedence(
+    monkeypatch,
+    env_vars,
+    pypi_index_url,
+    mirror,
+    expected_index,
+):
+    for key in ("PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env_vars.items():
+        monkeypatch.setenv(key, value)
+
+    args, _ = PipInstaller("", pypi_index_url=pypi_index_url)._build_pip_args(
+        "demo-package", None, mirror
+    )
+
+    assert args == ["install", "demo-package", "-i", expected_index]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("uv_lines", "constraint_text", "expected_exc", "expected_core"),
+    [
+        (
+            [
+                "  × No solution found when resolving dependencies:",
+                "  ╰─▶ Because fastapi>=0.115 depends on starlette>=0.40 and",
+                "      starlette==0.20.0, we can conclude that your requirements are unsatisfiable.",
+            ],
+            "starlette==0.20.0\n",
+            pip_installer_module.DependencyConflictError,
+            True,
+        ),
+        (
+            [
+                "  × No solution found when resolving dependencies:",
+                "  ╰─▶ Because you require httpx<0.20 and httpx>=0.25, we can conclude that",
+                "      your requirements are unsatisfiable.",
+            ],
+            None,
+            pip_installer_module.DependencyConflictError,
+            False,
+        ),
+        (
+            [
+                "  × No solution found when resolving dependencies:",
+                "  ╰─▶ Because nonexistent was not found in the package registry and you",
+                "      require nonexistent, we can conclude that your requirements are unsatisfiable.",
+            ],
+            None,
+            pip_installer_module.PipInstallError,
+            None,
+        ),
+    ],
+)
+async def test_run_pip_subprocess_classifies_uv_failures(
+    monkeypatch,
+    tmp_path,
+    uv_lines,
+    constraint_text,
+    expected_exc,
+    expected_core,
+):
+    async def fake_run_subprocess(cmd, *, env=None):
+        del cmd, env
+        return 1, uv_lines
+
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_get_python_subprocess_executable",
+        lambda: "/venv/bin/python",
+    )
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_find_uv_executable",
+        lambda python_executable=None: "/usr/local/bin/uv",
+    )
+    monkeypatch.setattr(
+        pip_installer_module, "_run_subprocess_streaming", fake_run_subprocess
+    )
+
+    args = ["install", "demo-package"]
+    if constraint_text is not None:
+        constraints_file = tmp_path / "constraints.txt"
+        constraints_file.write_text(constraint_text, encoding="utf-8")
+        args.extend(["-c", str(constraints_file)])
+
+    with pytest.raises(expected_exc) as exc_info:
+        await PipInstaller("")._run_pip_with_classification(args)
+
+    if expected_core is not None:
+        assert exc_info.value.is_core_conflict is expected_core
+
+
+@pytest.mark.asyncio
+async def test_run_subprocess_streaming_streams_output_without_polluting_meta_path(
+    monkeypatch,
+):
+    import sys
+
+    logged_lines = []
+    monkeypatch.setattr(
+        "astrbot.core.utils.pip_installer.logger.info",
+        lambda line, *args: logged_lines.append(line % args if args else line),
+    )
+
+    before_meta_path = list(sys.meta_path)
+    script = (
+        "import sys; "
+        "sys.stdout.buffer.write(b'first\\r\\nprogress 50%\\r    indented\\n'); "
+        "sys.stdout.buffer.write(b'x' * 70000 + b'\\ntail')"
+    )
+    rc, lines = await pip_installer_module._run_subprocess_streaming(
+        [sys.executable, "-c", script]
+    )
+
+    assert rc == 0
+    assert lines[:3] == ["first", "progress 50%", "    indented"]
+    assert len(lines[3]) == 70000
+    assert lines[4] == "tail"
+    assert logged_lines == lines
+    assert sys.meta_path == before_meta_path
+
+
+@pytest.mark.asyncio
+async def test_frozen_import_guard_serializes_against_in_process_install(monkeypatch):
+    monkeypatch.setattr(pip_installer_module.sys, "frozen", True, raising=False)
+
+    install_started = asyncio.Event()
+    release_install = asyncio.Event()
+    events = []
+
+    async def slow_in_process(self, args):
+        del self, args
+        events.append("install-start")
+        install_started.set()
+        await release_install.wait()
+        events.append("install-end")
+        return 0
+
+    monkeypatch.setattr(PipInstaller, "_run_pip_in_process", slow_in_process)
+
+    installer = PipInstaller("")
+    install_task = asyncio.create_task(
+        installer._run_pip_with_classification(["install", "demo-package"])
+    )
+    await install_started.wait()
+
+    async def guarded_import():
+        async with installer.frozen_import_guard():
+            events.append("import")
+
+    import_task = asyncio.create_task(guarded_import())
+    await asyncio.sleep(0.05)
+    assert events == ["install-start"]
+
+    release_install.set()
+    await asyncio.gather(install_task, import_task)
+    assert events == ["install-start", "install-end", "import"]
