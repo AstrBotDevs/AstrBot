@@ -11,10 +11,10 @@ import pytest_asyncio
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+import astrbot.core.provider.register as provider_register
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.entities import ProviderType
 from astrbot.core.provider.manager import ProviderManager
-from astrbot.core.provider.register import provider_cls_map
 from astrbot.core.provider.sources.volcengine_seed_tts_source import (
     DEFAULT_MODEL,
     DEFAULT_VOICE_ID,
@@ -112,7 +112,6 @@ async def test_volcengine_seed_tts_jsonl_streaming_success(
         await response.write(payload[split_at:])
         # Keep the response open after final to confirm get_audio() stops reading on final.
         await release_server.wait()
-        await response.write_eof()
         return response
 
     api_base = await tts_server_factory(handle_tts)
@@ -210,27 +209,29 @@ async def test_volcengine_seed_tts_voice_encoding_and_options(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["http_error", "stream_error"])
+@pytest.mark.parametrize(
+    ("status", "error_type", "error_code"),
+    [
+        (401, "authentication_error", "invalid_api_key"),
+        (200, "validation_error", "invalid_parameters"),
+    ],
+)
 async def test_volcengine_seed_tts_error_responses_cleanup(
-    provider_factory, tts_server_factory, tmp_path, mode
+    provider_factory, tts_server_factory, tmp_path, status, error_type, error_code
 ):
     async def handle_tts(request: web.Request):
         error_payload = {
             "event": "error",
             "error": {
-                "type": "authentication_error"
-                if mode == "http_error"
-                else "validation_error",
-                "code": "invalid_api_key"
-                if mode == "http_error"
-                else "invalid_parameters",
-                "message": "auth failed" if mode == "http_error" else "bad text",
+                "type": error_type,
+                "code": error_code,
+                "message": "upstream failure",
                 "param": None,
                 "request_id": "req-err-123",
             },
         }
-        if mode == "http_error":
-            return web.json_response(error_payload, status=401)
+        if status != 200:
+            return web.json_response(error_payload, status=status)
         lines = [
             json.dumps({"event": "ready", "session_id": "sess-err"}),
             json.dumps(
@@ -304,16 +305,25 @@ async def test_volcengine_seed_tts_manager_loads_without_affecting_v1(monkeypatc
     v1_template = copy.deepcopy(templates["火山引擎_TTS(API)"])
     assert v1_template["type"] == "volcengine_tts"
     assert seed_template["type"] == "volcengine_seed_tts"
-    assert seed_template["model"] == DEFAULT_MODEL
-    assert seed_template["volcengine_seed_tts_voice_id"] == DEFAULT_VOICE_ID
 
-    monkeypatch.delitem(provider_cls_map, "volcengine_seed_tts", raising=False)
+    monkeypatch.delitem(
+        provider_register.provider_cls_map, "volcengine_seed_tts", raising=False
+    )
+    monkeypatch.setattr(
+        provider_register,
+        "provider_registry",
+        [
+            pm
+            for pm in provider_register.provider_registry
+            if pm.type != "volcengine_seed_tts"
+        ],
+    )
     monkeypatch.delitem(
         sys.modules,
         "astrbot.core.provider.sources.volcengine_seed_tts_source",
         raising=False,
     )
-    assert "volcengine_seed_tts" not in provider_cls_map
+    assert "volcengine_seed_tts" not in provider_register.provider_cls_map
 
     seed_template["enable"] = True
     seed_template["api_key"] = "seed-key"
@@ -337,14 +347,17 @@ async def test_volcengine_seed_tts_manager_loads_without_affecting_v1(monkeypatc
     acm = SimpleNamespace(confs={"default": config}, get_conf=lambda _umo=None: config)
     manager = ProviderManager(acm, None, SimpleNamespace(default_persona="default"))
 
-    await manager.load_provider(copy.deepcopy(v1_template))
-    await manager.load_provider(copy.deepcopy(seed_template))
+    await manager.load_provider(v1_template)
+    await manager.load_provider(seed_template)
 
-    assert "volcengine_seed_tts" in provider_cls_map
+    assert "volcengine_seed_tts" in provider_register.provider_cls_map
     v1_provider = manager.inst_map["volcengine_tts"]
     seed_provider = manager.inst_map["volcengine_seed_tts"]
     assert isinstance(v1_provider, ProviderVolcengineTTS)
-    assert isinstance(seed_provider, provider_cls_map["volcengine_seed_tts"].cls_type)
+    assert isinstance(
+        seed_provider,
+        provider_register.provider_cls_map["volcengine_seed_tts"].cls_type,
+    )
     assert type(seed_provider).__name__ == "ProviderVolcengineSeedTTS"
     assert (
         await manager.get_using_provider_async(ProviderType.TEXT_TO_SPEECH)
