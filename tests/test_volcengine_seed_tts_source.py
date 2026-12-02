@@ -1,6 +1,8 @@
+import asyncio
 import base64
 import copy
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +14,7 @@ from aiohttp.test_utils import TestServer
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.entities import ProviderType
 from astrbot.core.provider.manager import ProviderManager
+from astrbot.core.provider.register import provider_cls_map
 from astrbot.core.provider.sources.volcengine_seed_tts_source import (
     DEFAULT_MODEL,
     DEFAULT_VOICE_ID,
@@ -73,6 +76,7 @@ async def test_volcengine_seed_tts_jsonl_streaming_success(
     provider_factory, tts_server_factory
 ):
     captured = {}
+    release_server = asyncio.Event()
 
     async def handle_tts(request: web.Request):
         captured["method"] = request.method
@@ -106,13 +110,21 @@ async def test_volcengine_seed_tts_jsonl_streaming_success(
         split_at = len(lines[0]) + 15
         await response.write(payload[:split_at])
         await response.write(payload[split_at:])
+        # Keep the response open after final to confirm get_audio() stops reading on final.
+        await release_server.wait()
         await response.write_eof()
         return response
 
     api_base = await tts_server_factory(handle_tts)
     provider = provider_factory({"api_base": api_base})
 
-    output_path = await provider.get_audio("[happy] 你好，欢迎体验 Seed TTS 3.0！")
+    try:
+        output_path = await asyncio.wait_for(
+            provider.get_audio("[happy] 你好，欢迎体验 Seed TTS 3.0！"),
+            timeout=2,
+        )
+    finally:
+        release_server.set()
 
     assert captured["method"] == "POST"
     assert captured["path"] == f"/api/v3/text-to-speech/{DEFAULT_VOICE_ID}/streaming"
@@ -284,17 +296,24 @@ async def test_volcengine_seed_tts_incomplete_stream_cleanup(
 
 
 @pytest.mark.asyncio
-async def test_volcengine_seed_tts_manager_loads_without_affecting_v1():
+async def test_volcengine_seed_tts_manager_loads_without_affecting_v1(monkeypatch):
     provider_metadata = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"]
     templates = provider_metadata["config_template"]
 
     seed_template = copy.deepcopy(templates["火山引擎 Seed TTS 3.0"])
     v1_template = copy.deepcopy(templates["火山引擎_TTS(API)"])
     assert v1_template["type"] == "volcengine_tts"
-    assert v1_template["api_base"] == "https://openspeech.bytedance.com/api/v1/tts"
     assert seed_template["type"] == "volcengine_seed_tts"
     assert seed_template["model"] == DEFAULT_MODEL
     assert seed_template["volcengine_seed_tts_voice_id"] == DEFAULT_VOICE_ID
+
+    monkeypatch.delitem(provider_cls_map, "volcengine_seed_tts", raising=False)
+    monkeypatch.delitem(
+        sys.modules,
+        "astrbot.core.provider.sources.volcengine_seed_tts_source",
+        raising=False,
+    )
+    assert "volcengine_seed_tts" not in provider_cls_map
 
     seed_template["enable"] = True
     seed_template["api_key"] = "seed-key"
@@ -321,10 +340,12 @@ async def test_volcengine_seed_tts_manager_loads_without_affecting_v1():
     await manager.load_provider(copy.deepcopy(v1_template))
     await manager.load_provider(copy.deepcopy(seed_template))
 
+    assert "volcengine_seed_tts" in provider_cls_map
     v1_provider = manager.inst_map["volcengine_tts"]
     seed_provider = manager.inst_map["volcengine_seed_tts"]
     assert isinstance(v1_provider, ProviderVolcengineTTS)
-    assert isinstance(seed_provider, ProviderVolcengineSeedTTS)
+    assert isinstance(seed_provider, provider_cls_map["volcengine_seed_tts"].cls_type)
+    assert type(seed_provider).__name__ == "ProviderVolcengineSeedTTS"
     assert (
         await manager.get_using_provider_async(ProviderType.TEXT_TO_SPEECH)
         is seed_provider

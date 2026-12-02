@@ -163,6 +163,8 @@ class ProviderVolcengineSeedTTS(TTSProvider):
                                 frame.get("is_final") is True
                                 and frame.get("reason") == FINAL_CLOSED_REASON
                             )
+                            if finished:
+                                break
 
                 if not finished or audio_bytes == 0:
                     raise VolcengineSeedTTSError(
