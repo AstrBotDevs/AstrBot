@@ -2937,12 +2937,22 @@ async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
         _clear_star_runtime_state()
 
 
-@pytest.mark.parametrize("target", ["chat_message", "chat_workbench", "chat_workbench_with_launcher"])
+@pytest.mark.parametrize(
+    "target", ["chat_message", "chat_workbench", "chat_workbench_with_launcher"]
+)
 def test_metadata_registers_chat_views(tmp_path, target):
     _write_local_test_plugin(tmp_path, TEST_PLUGIN_REPO)
     path = tmp_path / "metadata.yaml"
     raw = yaml.safe_load(path.read_text())
-    raw["views"] = [{"name": "counter", "target": target, "title": "Counter", "description": "Count items", "actions": ["demo:increment"]}]
+    raw["views"] = [
+        {
+            "name": "counter",
+            "target": target,
+            "title": "Counter",
+            "description": "Count items",
+            "actions": ["demo:increment"],
+        }
+    ]
     path.write_text(yaml.safe_dump(raw))
     spec = PluginManager._load_plugin_metadata(str(tmp_path)).views[0]
     assert spec.target == target
@@ -2951,7 +2961,17 @@ def test_metadata_registers_chat_views(tmp_path, target):
     assert spec.actions == ["demo:increment"]
 
 
-@pytest.mark.parametrize("views", [None, {}, [{"name": "../escape"}], [{"name": "a", "target": "invalid"}], [{"name": "a"}, {"name": "a"}], [{"name": "a", "target": "plugin_page", "actions": ["run"]}]])
+@pytest.mark.parametrize(
+    "views",
+    [
+        None,
+        {},
+        [{"name": "../escape"}],
+        [{"name": "a", "target": "invalid"}],
+        [{"name": "a"}, {"name": "a"}],
+        [{"name": "a", "target": "plugin_page", "actions": ["run"]}],
+    ],
+)
 def test_metadata_rejects_invalid_views(tmp_path, views):
     _write_local_test_plugin(tmp_path, TEST_PLUGIN_REPO)
     path = tmp_path / "metadata.yaml"
@@ -2960,3 +2980,190 @@ def test_metadata_rejects_invalid_views(tmp_path, views):
     path.write_text(yaml.safe_dump(raw))
     with pytest.raises(ValueError):
         PluginManager._load_plugin_metadata(str(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_preinstall_enabled_plugin_requirements_merges_enabled_plugins_only(
+    plugin_manager_pm: PluginManager, monkeypatch
+):
+    store = Path(plugin_manager_pm.plugin_store_path)
+    store.mkdir(parents=True, exist_ok=True)
+
+    for pname, reqs in (
+        ("plugin_a", "pkg-a>=1.0\nshared-pkg>=2.0\n"),
+        ("plugin_b", "pkg-b>=1.0\nshared-pkg>=2.0\n"),
+        ("plugin_disabled", "pkg-disabled>=1.0\n"),
+        ("plugin_satisfied", "pkg-ok>=1.0\n"),
+    ):
+        plugin_dir = store / pname
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        (plugin_dir / "requirements.txt").write_text(reqs, encoding="utf-8")
+
+    def fake_plan(requirements_path: str):
+        parent = Path(requirements_path).parent.name
+        if parent == "plugin_a":
+            return MissingRequirementsPlan(
+                missing_names=frozenset({"pkg-a", "shared-pkg"}),
+                install_lines=("pkg-a>=1.0", "shared-pkg>=2.0"),
+            )
+        if parent == "plugin_b":
+            return MissingRequirementsPlan(
+                missing_names=frozenset({"pkg-b", "shared-pkg"}),
+                install_lines=("pkg-b>=1.0", "shared-pkg>=2.0"),
+                version_mismatch_names=frozenset({"pkg-b"}),
+            )
+        if parent == "plugin_disabled":
+            return MissingRequirementsPlan(
+                missing_names=frozenset({"pkg-disabled"}),
+                install_lines=("pkg-disabled>=1.0",),
+            )
+        return MissingRequirementsPlan(
+            missing_names=frozenset(),
+            install_lines=(),
+        )
+
+    captured = []
+
+    async def fake_install(*, requirements_path=None, allow_target_upgrade=True, **kw):
+        del kw
+        assert requirements_path is not None
+        captured.append(
+            (
+                Path(requirements_path).read_text(encoding="utf-8").splitlines(),
+                allow_target_upgrade,
+            )
+        )
+
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.can_batch_preinstall",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        fake_plan,
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.install",
+        fake_install,
+    )
+
+    await plugin_manager_pm._preinstall_enabled_plugin_requirements(
+        plugin_modules=[
+            {"pname": "plugin_a", "module": "main"},
+            {"pname": "plugin_b", "module": "main"},
+            {"pname": "plugin_disabled", "module": "main"},
+            {"pname": "plugin_satisfied", "module": "main"},
+            {"pname": "builtin_one", "module": "main", "reserved": True},
+        ],
+        inactivated_plugins={"data.plugins.plugin_disabled.main"},
+        recovered_switches={},
+    )
+
+    assert captured == [
+        (["pkg-a>=1.0", "shared-pkg>=2.0", "pkg-b>=1.0"], True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_preinstall_enabled_plugin_requirements_falls_back_on_conflict(
+    plugin_manager_pm: PluginManager, monkeypatch
+):
+    store = Path(plugin_manager_pm.plugin_store_path)
+    store.mkdir(parents=True, exist_ok=True)
+    for pname in ("plugin_a", "plugin_b"):
+        plugin_dir = store / pname
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        (plugin_dir / "requirements.txt").write_text(f"{pname}-dep\n", encoding="utf-8")
+
+    warnings = []
+
+    async def failing_install(**kwargs):
+        del kwargs
+        raise star_manager_module.DependencyConflictError(
+            "conflict", [], is_core_conflict=False
+        )
+
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.can_batch_preinstall",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda req_path: MissingRequirementsPlan(
+            missing_names=frozenset({Path(req_path).parent.name}),
+            install_lines=(f"{Path(req_path).parent.name}-dep",),
+        ),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.install",
+        failing_install,
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.logger.warning",
+        lambda msg, *args: warnings.append(msg % args if args else msg),
+    )
+
+    await plugin_manager_pm._preinstall_enabled_plugin_requirements(
+        plugin_modules=[
+            {"pname": "plugin_a", "module": "main"},
+            {"pname": "plugin_b", "module": "main"},
+        ],
+        inactivated_plugins=set(),
+        recovered_switches={},
+    )
+
+    assert any("falling back to per-plugin installation" in line for line in warnings)
+
+
+@pytest.mark.asyncio
+async def test_import_plugin_uses_frozen_import_guard_without_deadlocking_on_install(
+    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
+):
+    requirements_path = local_updater / "requirements.txt"
+    requirements_path.write_text("networkx\n", encoding="utf-8")
+    sentinel_module = object()
+    attempts = {"count": 0}
+    events = []
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda requirements_path: MissingRequirementsPlan(
+            missing_names=frozenset({"networkx"}),
+            install_lines=("networkx>=3",),
+            version_mismatch_names=frozenset({"networkx"}),
+        ),
+    )
+
+    async def mock_check_plugin_dept_update(*, target_plugin=None):
+        del target_plugin
+        assert not star_manager_module.pip_installer._install_lock.locked()
+        async with star_manager_module.pip_installer._install_lock:
+            events.append("install")
+
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_check_plugin_dept_update",
+        mock_check_plugin_dept_update,
+    )
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        del name, globals, locals, fromlist, level
+        assert star_manager_module.pip_installer._install_lock.locked()
+        attempts["count"] += 1
+        events.append(f"import-{attempts['count']}")
+        if attempts["count"] == 1:
+            raise ModuleNotFoundError("networkx")
+        return sentinel_module
+
+    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
+
+    module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
+        path="data.plugins.helloworld.main",
+        module_str="main",
+        root_dir_name=TEST_PLUGIN_DIR,
+        requirements_path=str(requirements_path),
+    )
+
+    assert module is sentinel_module
+    assert events == ["import-1", "install", "import-2"]

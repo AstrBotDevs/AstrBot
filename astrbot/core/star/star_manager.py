@@ -441,6 +441,98 @@ class PluginManager:
             )
             return None
 
+    async def _preinstall_enabled_plugin_requirements(
+        self,
+        *,
+        plugin_modules: list[dict],
+        inactivated_plugins: set[str],
+        recovered_switches: dict[str, bool],
+    ) -> None:
+        """Attempt one merged uv install for enabled plugins with missing deps.
+
+        Falls back to the normal per-plugin import recovery path when batch
+        installation is unavailable or fails.
+
+        Args:
+            plugin_modules: Discovered plugin module descriptors.
+            inactivated_plugins: Disabled plugin module paths.
+            recovered_switches: Optional recovered enablement map keyed by plugin_id.
+        """
+        if not pip_installer.can_batch_preinstall():
+            return
+
+        merged_install_lines: list[str] = []
+        seen_lines: set[str] = set()
+        batch_plugin_names: list[str] = []
+        has_version_mismatch = False
+
+        for plugin_module in plugin_modules:
+            if plugin_module.get("reserved", False):
+                continue
+
+            root_dir_name = plugin_module["pname"]
+            module_str = plugin_module["module"]
+            plugin_dir_path = os.path.join(self.plugin_store_path, root_dir_name)
+            requirements_path = os.path.join(plugin_dir_path, "requirements.txt")
+            if not os.path.exists(requirements_path):
+                continue
+
+            path = f"data.plugins.{root_dir_name}.{module_str}"
+            plugin_id: str | None = None
+            try:
+                metadata_yaml = self._load_plugin_metadata(plugin_path=plugin_dir_path)
+                if metadata_yaml:
+                    plugin_id = metadata_yaml.plugin_id
+            except Exception:
+                plugin_id = None
+
+            if plugin_id is not None and plugin_id in recovered_switches:
+                if not recovered_switches[plugin_id]:
+                    continue
+            elif path in inactivated_plugins:
+                continue
+
+            install_plan = plan_missing_requirements_install(requirements_path)
+            if (
+                install_plan is None
+                or not install_plan.missing_names
+                or not install_plan.install_lines
+            ):
+                continue
+
+            batch_plugin_names.append(root_dir_name)
+            if install_plan.version_mismatch_names:
+                has_version_mismatch = True
+            for line in install_plan.install_lines:
+                if line not in seen_lines:
+                    seen_lines.add(line)
+                    merged_install_lines.append(line)
+
+        if len(batch_plugin_names) < 2 or not merged_install_lines:
+            return
+
+        logger.info(
+            "Batch pre-installing missing dependencies for %d enabled plugins: %s",
+            len(batch_plugin_names),
+            batch_plugin_names,
+        )
+        try:
+            with _temporary_filtered_requirements_file(
+                install_lines=tuple(merged_install_lines),
+            ) as merged_requirements_path:
+                await pip_installer.install(
+                    requirements_path=merged_requirements_path,
+                    allow_target_upgrade=has_version_mismatch,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "Merged batch dependency pre-installation failed (%s); falling back "
+                "to per-plugin installation during plugin loading.",
+                exc,
+            )
+
     async def _import_plugin_with_dependency_recovery(
         self,
         path: str,
@@ -457,9 +549,10 @@ class PluginManager:
 
         if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
             try:
-                pip_installer.prefer_installed_dependencies(
-                    requirements_path=requirements_path
-                )
+                async with pip_installer.frozen_import_guard():
+                    pip_installer.prefer_installed_dependencies(
+                        requirements_path=requirements_path
+                    )
             except Exception as preload_exc:
                 logger.info(
                     f"Plugin {root_dir_name} could not preload installed "
@@ -467,19 +560,21 @@ class PluginManager:
                 )
 
         try:
-            return __import__(path, fromlist=[module_str])
+            async with pip_installer.frozen_import_guard():
+                return __import__(path, fromlist=[module_str])
         except ModuleNotFoundError as import_exc:
             if recovery_state.mode in {
                 ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
                 ImportDependencyRecoveryMode.RECOVER_ON_FAILURE,
             }:
-                recovered_module = self._try_import_from_installed_dependencies(
-                    path,
-                    module_str,
-                    root_dir_name,
-                    requirements_path,
-                    import_exc,
-                )
+                async with pip_installer.frozen_import_guard():
+                    recovered_module = self._try_import_from_installed_dependencies(
+                        path,
+                        module_str,
+                        root_dir_name,
+                        requirements_path,
+                        import_exc,
+                    )
                 if recovered_module is not None:
                     return recovered_module
             elif (
@@ -494,7 +589,8 @@ class PluginManager:
                 )
 
             await self._check_plugin_dept_update(target_plugin=root_dir_name)
-            return __import__(path, fromlist=[module_str])
+            async with pip_installer.frozen_import_guard():
+                return __import__(path, fromlist=[module_str])
 
     @staticmethod
     def _load_plugin_metadata(plugin_path: str, plugin_obj=None) -> StarMetadata | None:
@@ -1219,6 +1315,13 @@ class PluginManager:
         plugin_modules = self._get_plugin_modules()
         if plugin_modules is None:
             return False, "未找到任何插件模块"
+
+        if not specified_module_path and not specified_dir_name:
+            await self._preinstall_enabled_plugin_requirements(
+                plugin_modules=plugin_modules,
+                inactivated_plugins=inactivated_plugins,
+                recovered_switches=recovered_switches,
+            )
 
         has_load_error = False
 
