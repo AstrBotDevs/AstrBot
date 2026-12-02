@@ -1,8 +1,12 @@
+import asyncio
 import copy
+import hashlib
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 import pytest_asyncio
 from aiohttp import web
+from openai.types.chat.chat_completion import ChatCompletion
 
 from astrbot import __version__
 from astrbot.core.provider.headers import DEFAULT_USER_AGENT, build_provider_headers
@@ -199,6 +203,204 @@ async def test_custom_headers_replace_sdk_defaults_of_other_case(
             "application/json; m=test-model"
         ]
         assert requests[0].headers.getall("X-Stainless-Lang") == ["static-lang"]
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_cls", "provider_type", "model"),
+    [
+        (ProviderOpenAIOfficial, "openai_chat_completion", "gpt-4o"),
+        (ProviderOpenAIResponses, "openai_responses", "gpt-5"),
+        (ProviderAnthropic, "anthropic_chat_completion", "claude-sonnet-4"),
+        (ProviderGoogleGenAI, "googlegenai_chat_completion", "gemini-2.5-pro"),
+    ],
+)
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_chat_providers_send_rendered_request_headers(
+    provider_cls, provider_type, model, streaming, provider_http_server
+):
+    base_url, requests = provider_http_server
+    umo = "aiocqhttp:GroupMessage:100"
+    provider = provider_cls(
+        {
+            "id": "provider-1",
+            "type": provider_type,
+            "model": "default-model",
+            "key": ["test-key"],
+            "api_base": base_url,
+            "custom_headers": {
+                "x-session": "{sha256:{conversation_id}}",
+                "x-umo": "{umo}",
+                "x-umo-uuid": "{uuid5:{umo}}",
+                "x-request": "{request_id}",
+                "x-model": "{model}",
+                "x-provider": "{provider_id}",
+                "x-version": "{version}",
+                "X-Astrbot-Conversation-Id": "spoofed",
+            },
+        },
+        {},
+    )
+    try:
+        try:
+            if streaming:
+                async for _ in provider.text_chat_stream(
+                    prompt="hi",
+                    umo=umo,
+                    conversation_id="cid-1",
+                    request_id="rid-1",
+                    model=model,
+                    request_max_retries=1,
+                ):
+                    pass
+            else:
+                await provider.text_chat(
+                    prompt="hi",
+                    umo=umo,
+                    conversation_id="cid-1",
+                    request_id="rid-1",
+                    model=model,
+                    request_max_retries=1,
+                )
+        except Exception:
+            if not requests:
+                raise
+
+        assert len(requests) == 1
+        expected = {
+            "x-session": hashlib.sha256(b"cid-1").hexdigest(),
+            "x-umo": umo,
+            "x-umo-uuid": str(uuid5(NAMESPACE_URL, "astrbot:provider-header:" + umo)),
+            "x-request": "rid-1",
+            "x-model": model,
+            "x-provider": "provider-1",
+            "x-version": __version__,
+            "x-astrbot-conversation-id": "cid-1",
+        }
+        for name, value in expected.items():
+            assert requests[0].headers.getall(name) == [value]
+
+        static_headers = (
+            provider.client._api_client._http_options.headers
+            if provider_cls is ProviderGoogleGenAI
+            else provider.custom_headers
+        )
+        assert "x-session" not in static_headers
+        assert "x-astrbot-conversation-id" not in static_headers
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_openai_key_rotation_reuses_rendered_headers(monkeypatch):
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    provider = ProviderOpenAIOfficial(
+        {
+            "id": "provider-1",
+            "type": "openai_chat_completion",
+            "model": "gpt-4o-mini",
+            "key": ["key-a", "key-b"],
+            "custom_headers": {
+                "x-request": "{request_id}",
+                "x-session": "{sha256:{conversation_id}}",
+            },
+        },
+        {},
+    )
+    captured: list[tuple[str, dict[str, str]]] = []
+
+    async def fake_create(**kwargs):
+        captured.append((provider.client.api_key, dict(kwargs["extra_headers"])))
+        if len(captured) == 1:
+            raise Exception("429 too many requests, slow down")
+        return ChatCompletion.model_validate(
+            {
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 1,
+                    "completion_tokens": 1,
+                    "total_tokens": 2,
+                },
+            }
+        )
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+    try:
+        response = await provider.text_chat(prompt="hi", conversation_id="cid-1")
+    finally:
+        await provider.terminate()
+
+    assert response.completion_text == "ok"
+    assert len(captured) == 2
+    assert captured[0][0] != captured[1][0]
+    assert captured[0][1]["Authorization"] == f"Bearer {captured[0][0]}"
+    assert captured[1][1]["Authorization"] == f"Bearer {captured[1][0]}"
+    assert {k: v for k, v in captured[0][1].items() if k != "Authorization"} == {
+        k: v for k, v in captured[1][1].items() if k != "Authorization"
+    }
+    assert captured[1][1]["x-request"]
+    assert captured[1][1]["x-session"] == hashlib.sha256(b"cid-1").hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_openai_text_chat_generates_distinct_request_ids_without_session_leak(
+    provider_http_server,
+):
+    base_url, requests = provider_http_server
+    provider = ProviderOpenAIOfficial(
+        {
+            "id": "provider-1",
+            "type": "openai_chat_completion",
+            "model": "gpt-4o-mini",
+            "key": ["test-key"],
+            "api_base": base_url,
+            "custom_headers": {
+                "x-request": "{request_id}",
+                "x-session": "{sha256:{conversation_id}}",
+                "x-umo": "{umo}",
+            },
+        },
+        {},
+    )
+    try:
+        for prompt in ("hi", "hi again"):
+            before = len(requests)
+            try:
+                await provider.text_chat(
+                    prompt=prompt,
+                    session_id="aiocqhttp:GroupMessage:100",
+                    request_max_retries=1,
+                )
+            except Exception:
+                if len(requests) == before:
+                    raise
+
+        assert len(requests) == 2
+        first_id = requests[0].headers["x-request"]
+        second_id = requests[1].headers["x-request"]
+        assert first_id and second_id and first_id != second_id
+        for req in requests:
+            assert "x-astrbot-conversation-id" not in req.headers
+            assert "x-umo" not in req.headers
+            assert (
+                req.headers["x-session"]
+                == hashlib.sha256(req.headers["x-request"].encode()).hexdigest()
+            )
     finally:
         await provider.terminate()
 

@@ -1,4 +1,5 @@
 import hashlib
+from unittest.mock import patch
 from urllib.parse import unquote
 from uuid import NAMESPACE_URL, uuid5
 
@@ -11,6 +12,7 @@ from astrbot.core.provider.headers import (
     render_request_headers,
     split_provider_headers,
 )
+from astrbot.core.provider.provider import Provider
 
 FULL_CONTEXT = RequestHeaderContext(
     conversation_id="conversation-1",
@@ -147,3 +149,60 @@ def test_split_provider_headers_sends_auth_headers_as_configured():
 
     assert static_headers == custom_headers
     assert templates == {}
+
+
+def test_provider_resolve_request_headers_omits_missing_values_and_logs_once():
+    class _StubProvider(Provider):
+        def get_current_key(self) -> str:
+            return ""
+
+        def set_key(self, key: str) -> None:
+            return None
+
+        async def get_models(self) -> list[str]:
+            return []
+
+        async def text_chat(self, *args, **kwargs):
+            raise NotImplementedError
+
+        async def text_chat_stream(self, *args, **kwargs):
+            raise NotImplementedError
+
+    provider = _StubProvider(
+        {
+            "id": "provider-1",
+            "model": "gpt-test",
+            "custom_headers": {
+                "x-session": "{sha256:{conversation_id}}",
+                "x-request": "{request_id}",
+                "x-umo": "{umo}",
+                "x-umo-uuid": "{uuid5:{umo}}",
+            },
+        },
+        {},
+    )
+
+    with patch("astrbot.core.provider.provider.logger.warning") as mock_warning:
+        first = provider.resolve_request_headers(
+            conversation_id=None,
+            umo=None,
+            request_id="rid-1",
+            model="gpt-test",
+        )
+        second = provider.resolve_request_headers(
+            conversation_id=None,
+            umo=None,
+            request_id="rid-2",
+            model="gpt-test",
+        )
+
+    assert first == {
+        "x-session": hashlib.sha256(b"rid-1").hexdigest(),
+        "x-request": "rid-1",
+    }
+    assert second == {
+        "x-session": hashlib.sha256(b"rid-2").hexdigest(),
+        "x-request": "rid-2",
+    }
+    assert provider._omitted_header_logs == {"x-umo", "x-umo-uuid"}
+    assert mock_warning.call_count == 2
