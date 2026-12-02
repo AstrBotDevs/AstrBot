@@ -92,9 +92,13 @@ class CoreConstraintsProvider:
     def __init__(self, core_dist_name: str | None) -> None:
         self._core_dist_name = core_dist_name
 
-    @contextlib.contextmanager
-    def constraints_file(self) -> Iterator[str | None]:
-        constraints = tuple(
+    def get_constraints(self) -> tuple[str, ...]:
+        """Return deduplicated core and desktop dependency lock constraints.
+
+        Returns:
+            Tuple of pinned ``name==version`` constraint specifications.
+        """
+        return tuple(
             dict.fromkeys(
                 (
                     *_get_core_constraints(self._core_dist_name),
@@ -102,6 +106,10 @@ class CoreConstraintsProvider:
                 )
             )
         )
+
+    @contextlib.contextmanager
+    def constraints_file(self) -> Iterator[str | None]:
+        constraints = self.get_constraints()
         if not constraints:
             yield None
             return

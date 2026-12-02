@@ -3,7 +3,6 @@ import contextlib
 import importlib
 import importlib.metadata as importlib_metadata
 import importlib.util
-import io
 import locale
 import logging
 import ntpath
@@ -15,7 +14,7 @@ import subprocess
 import sys
 import threading
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -38,13 +37,25 @@ from astrbot.core.utils.runtime_env import (
 
 logger = logging.getLogger("astrbot")
 
-_DISTLIB_FINDER_PATCH_ATTEMPTED = False
 _SITE_PACKAGES_IMPORT_LOCK = threading.RLock()
-_PIP_IN_PROCESS_ENV_LOCK = threading.RLock()
 _WINDOWS_UNC_PATH_PREFIXES = ("\\\\?\\UNC\\", "\\??\\UNC\\")
 _WINDOWS_EXTENDED_PATH_PREFIXES = ("\\\\?\\", "\\??\\")
 _ENV_INDEX_URL_KEYS = ("PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL")
 _UV_INCOMPATIBLE_OPTIONS = frozenset({"--upgrade-strategy"})
+_UV_INCOMPATIBLE_PIP_ENV_KEYS = frozenset(
+    {
+        "PIP_NO_INDEX",
+        "PIP_FIND_LINKS",
+        "PIP_EXTRA_INDEX_URL",
+        "PIP_TRUSTED_HOST",
+        "PIP_CERT",
+        "PIP_CLIENT_CERT",
+        "PIP_PROXY",
+        "PIP_TIMEOUT",
+        "PIP_RETRIES",
+        "PIP_CONFIG_FILE",
+    }
+)
 _UV_UNSUPPORTED_ARG_PATTERNS = (
     re.compile(r"error:\s+unexpected argument\b", re.IGNORECASE),
     re.compile(r"error:\s+pip's\s+`[^`]+`\s+is unsupported\b", re.IGNORECASE),
@@ -56,12 +67,20 @@ _UV_NO_SOLUTION_PATTERN = re.compile(
     r"(?:\bno solution found when resolving dependencies\b|\byour requirements are unsatisfiable\b)",
     re.IGNORECASE,
 )
+_UV_NO_SOLUTION_HEADER_PATTERN = re.compile(
+    r"\bno solution found when resolving dependencies\b",
+    re.IGNORECASE,
+)
+_UV_AVAILABLE_VERSIONS_PATTERN = re.compile(
+    r"\bonly the following versions of\b.+\bare available:\s*$",
+    re.IGNORECASE,
+)
 _UV_DIRECT_CONFLICT_PATTERN = re.compile(
-    r"\bbecause you require\s+.+\s+and\s+.+,\s+we can conclude\b",
+    r"\byou require\s+.+\s+and\s+.+",
     re.IGNORECASE,
 )
 _UV_NOT_FOUND_PATTERN = re.compile(
-    r"\b(?:was not found in the (?:package registry|cache)|there is no version of)\b",
+    r"\b(?:was not found in the (?:package registry|cache)|there is no version of|was not found)\b",
     re.IGNORECASE,
 )
 _PIP_FAILURE_PATTERNS = {
@@ -77,6 +96,7 @@ _SENSITIVE_PIP_VALUE_KEYS = frozenset(
     {"password", "passwd", "pass", "api_token", "token", "auth_token"}
 )
 _MAX_PIP_OUTPUT_LINES = 200
+_DEFAULT_INSTALL_TIMEOUT_SECONDS = 600
 
 
 class DependencyConflictError(Exception):
@@ -93,9 +113,16 @@ class DependencyConflictError(Exception):
 class PipInstallError(Exception):
     """Raised when pip install fails without a classified dependency conflict."""
 
-    def __init__(self, message: str, *, code: int) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: int,
+        timed_out: bool = False,
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.timed_out = timed_out
 
 
 @dataclass
@@ -108,40 +135,12 @@ class PipConflictContext:
     has_contextual_conflict_signal: bool
 
 
-def _get_pip_main():
-    try:
-        from pip._internal.cli.main import main as pip_main
-    except ImportError:
-        try:
-            from pip import main as pip_main
-        except ImportError as exc:
-            raise ImportError(
-                "pip module is unavailable "
-                f"(sys.executable={sys.executable}, "
-                f"frozen={getattr(sys, 'frozen', False)}, "
-                f"ASTRBOT_DESKTOP_CLIENT={os.environ.get('ASTRBOT_DESKTOP_CLIENT')})"
-            ) from exc
-
-    return pip_main
-
-
 def _prepend_sys_path(path: str) -> None:
     normalized_target = os.path.realpath(path)
     sys.path[:] = [
         item for item in sys.path if os.path.realpath(item) != normalized_target
     ]
     sys.path.insert(0, normalized_target)
-
-
-def _cleanup_added_root_handlers(original_handlers: list[logging.Handler]) -> None:
-    root_logger = logging.getLogger()
-    original_handler_ids = {id(handler) for handler in original_handlers}
-
-    for handler in list(root_logger.handlers):
-        if id(handler) not in original_handler_ids:
-            root_logger.removeHandler(handler)
-            with contextlib.suppress(Exception):
-                handler.close()
 
 
 def _normalize_sensitive_pip_key(raw_key: str) -> str:
@@ -221,7 +220,14 @@ def _package_specs_override_index(package_specs: list[str]) -> bool:
 
 
 def _resolve_env_index_url(env: Mapping[str, str] | None = None) -> str | None:
-    """Return the first non-empty index URL configured in environment variables."""
+    """Return the first non-empty index URL configured in environment variables.
+
+    Args:
+        env: Optional environment mapping to inspect. Defaults to ``os.environ``.
+
+    Returns:
+        The trimmed index URL string if present, otherwise ``None``.
+    """
     source_env = os.environ if env is None else env
     for key in _ENV_INDEX_URL_KEYS:
         value = source_env.get(key)
@@ -235,6 +241,10 @@ def _get_python_subprocess_executable() -> str | None:
 
     Symlinks are intentionally preserved so virtual environment interpreters keep
     their venv context instead of resolving back to the base interpreter.
+
+    Returns:
+        Path to the current Python interpreter, or ``None`` in frozen runtimes
+        or when ``sys.executable`` is empty.
     """
     if is_frozen_runtime():
         return None
@@ -252,23 +262,55 @@ def _get_python_subprocess_executable() -> str | None:
 
 
 def _find_uv_executable(python_executable: str | None = None) -> str | None:
-    """Locate the ``uv`` executable on PATH or beside the active Python interpreter."""
+    """Locate the ``uv`` executable on PATH or beside the active Python interpreter.
+
+    Args:
+        python_executable: Optional Python interpreter path whose parent
+            directory is checked as a fallback when ``uv`` is not on ``PATH``.
+
+    Returns:
+        Resolved path to the ``uv`` executable, or ``None`` if not found.
+    """
     uv_executable = shutil.which("uv")
     if uv_executable:
         return uv_executable
 
     if python_executable:
-        python_dir = os.path.dirname(python_executable)
-        if python_dir:
-            return shutil.which("uv", path=python_dir)
+        python_path = Path(python_executable)
+        if python_path.is_absolute() or len(python_path.parts) > 1 or python_path.drive:
+            return shutil.which("uv", path=str(python_path.parent))
 
     return None
 
 
 def _args_have_uv_incompatible_option(args: Sequence[str]) -> bool:
+    """Return whether CLI flags include options unsupported by ``uv pip``.
+
+    Args:
+        args: Installer argument tokens excluding the subcommand name.
+
+    Returns:
+        ``True`` if any flag matches an option requiring ``pip``.
+    """
     for arg in args:
         option = arg.split("=", 1)[0]
         if option in _UV_INCOMPATIBLE_OPTIONS:
+            return True
+    return False
+
+
+def _has_uv_incompatible_pip_env(env: Mapping[str, str] | None = None) -> bool:
+    """Return whether pip-specific environment variables require running pip directly.
+
+    Args:
+        env: Environment mapping to inspect. Defaults to ``os.environ``.
+
+    Returns:
+        ``True`` when any pip-only environment variable is set to a non-empty value.
+    """
+    source_env = os.environ if env is None else env
+    for key, value in source_env.items():
+        if key.upper() in _UV_INCOMPATIBLE_PIP_ENV_KEYS and value and value.strip():
             return True
     return False
 
@@ -277,6 +319,15 @@ def _is_uv_unsupported_argument_failure(
     result_code: int,
     output_lines: Sequence[str],
 ) -> bool:
+    """Return whether ``uv pip`` exited because of an unsupported pip option.
+
+    Args:
+        result_code: Subprocess exit code returned by ``uv``.
+        output_lines: Captured stdout/stderr output lines from ``uv``.
+
+    Returns:
+        ``True`` when exit code and CLI diagnostics indicate unsupported flags.
+    """
     if result_code != 2:
         return False
     return any(
@@ -287,7 +338,14 @@ def _is_uv_unsupported_argument_failure(
 
 
 def _decode_subprocess_line(raw_line: bytes) -> str:
-    """Decode one subprocess output line across UTF-8, locale, and Windows GBK."""
+    """Decode one subprocess output line across UTF-8, locale, and Windows GBK.
+
+    Args:
+        raw_line: Raw bytes of a single output line from the child process.
+
+    Returns:
+        Decoded text with trailing CR/LF characters stripped.
+    """
     cleaned = raw_line.rstrip(b"\r\n")
     try:
         return cleaned.decode("utf-8")
@@ -311,6 +369,12 @@ def _decode_subprocess_line(raw_line: bytes) -> str:
 
 
 def _build_subprocess_env() -> dict[str, str]:
+    """Build the isolated environment mapping passed to installer subprocesses.
+
+    Returns:
+        Copy of ``os.environ`` configured for non-interactive streaming and any
+        packaged Windows native build headers/libraries.
+    """
     env = dict(os.environ)
     env.setdefault("PYTHONUNBUFFERED", "1")
     env.setdefault("UV_NO_PROGRESS", "1")
@@ -410,123 +474,6 @@ async def _run_subprocess_streaming(
         raise
 
     return result_code, list(output_lines)
-
-
-def _load_constraint_specs_from_args(args: Sequence[str]) -> tuple[str, ...]:
-    """Read pinned requirement specs from constraint files referenced in argv."""
-    constraint_paths: list[str] = []
-    read_next = False
-
-    for arg in args:
-        if read_next:
-            constraint_paths.append(arg)
-            read_next = False
-            continue
-        if arg in {"-c", "--constraint", "--constraints"}:
-            read_next = True
-            continue
-        if arg.startswith(("--constraint=", "--constraints=")):
-            constraint_paths.append(arg.split("=", 1)[1])
-            continue
-        if arg.startswith("-c") and arg != "-c":
-            constraint_paths.append(arg[2:])
-
-    specs: list[str] = []
-    for raw_path in constraint_paths:
-        path = Path(raw_path)
-        if not path.is_file():
-            continue
-        try:
-            content = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        for raw_line in content.splitlines():
-            line = raw_line.split("#", 1)[0].strip()
-            if line:
-                specs.append(line)
-
-    return tuple(dict.fromkeys(specs))
-
-
-class _StreamingLogWriter(io.TextIOBase):
-    def __init__(self, log_func, *, max_lines: int | None = None) -> None:
-        self._log_func = log_func
-        self._lines = deque(maxlen=max_lines or _MAX_PIP_OUTPUT_LINES)
-        self._buffer = ""
-
-    def write(self, text: str) -> int:
-        if not text:
-            return 0
-
-        self._buffer += text.replace("\r\n", "\n").replace("\r", "\n")
-        while "\n" in self._buffer:
-            raw_line, self._buffer = self._buffer.split("\n", 1)
-            line = raw_line.rstrip("\r\n")
-            self._log_func(line)
-            self._lines.append(line)
-        return len(text)
-
-    def flush(self) -> None:
-        line = self._buffer.rstrip("\r\n")
-        if line:
-            self._log_func(line)
-            self._lines.append(line)
-        self._buffer = ""
-
-    @property
-    def lines(self) -> list[str]:
-        return list(self._lines)
-
-
-def _run_pip_main_streaming(pip_main, args: list[str]) -> tuple[int, list[str]]:
-    stream = _StreamingLogWriter(logger.info, max_lines=_MAX_PIP_OUTPUT_LINES)
-    with (
-        contextlib.redirect_stdout(stream),
-        contextlib.redirect_stderr(stream),
-    ):
-        result_code = pip_main(args)
-    stream.flush()
-    return result_code, stream.lines
-
-
-@contextlib.contextmanager
-def _temporary_environ(updates: Mapping[str, str]):
-    if not updates:
-        yield
-        return
-
-    missing = object()
-    previous_values = {key: os.environ.get(key, missing) for key in updates}
-
-    try:
-        os.environ.update(updates)
-        yield
-    finally:
-        for key, previous_value in previous_values.items():
-            if previous_value is missing:
-                os.environ.pop(key, None)
-            else:
-                assert isinstance(previous_value, str)
-                os.environ[key] = previous_value
-
-
-def _run_pip_main_with_temporary_environ(
-    pip_main,
-    args: list[str],
-) -> tuple[int, list[str]]:
-    # os.environ, sys.stdout/stderr redirection, and root logging handlers are
-    # process-wide; serialize the full in-process pip execution window.
-    with _PIP_IN_PROCESS_ENV_LOCK:
-        original_handlers = list(logging.getLogger().handlers)
-        try:
-            env_updates = _build_packaged_windows_runtime_build_env(base_env=os.environ)
-            if not env_updates:
-                return _run_pip_main_streaming(pip_main, args)
-
-            with _temporary_environ(env_updates):
-                return _run_pip_main_streaming(pip_main, args)
-        finally:
-            _cleanup_added_root_handlers(original_handlers)
 
 
 def _normalize_windows_native_build_path(path: str) -> str:
@@ -692,31 +639,89 @@ def _build_pip_conflict_context(output_lines: list[str]) -> PipConflictContext |
     )
 
 
+def _extract_uv_causal_clauses(output_lines: Sequence[str]) -> list[str]:
+    """Extract causal resolver sentences from ``uv`` no-solution output.
+
+    Args:
+        output_lines: Captured stdout/stderr lines from ``uv pip install``.
+
+    Returns:
+        List of normalized ``Because ...`` causal reason clauses, excluding
+        pre-failure logs, available-version enumerations, and trailing hints.
+    """
+    start_index = 0
+    for index, line in enumerate(output_lines):
+        if _UV_NO_SOLUTION_HEADER_PATTERN.search(line):
+            start_index = index + 1
+            break
+
+    filtered_lines: list[str] = []
+    in_available_versions = False
+    for raw_line in output_lines[start_index:]:
+        stripped = raw_line.strip()
+        if not stripped:
+            in_available_versions = False
+            continue
+
+        cleaned = stripped.removeprefix("╰─▶").strip()
+        if _UV_AVAILABLE_VERSIONS_PATTERN.search(cleaned):
+            in_available_versions = True
+            continue
+
+        if in_available_versions:
+            if cleaned.lower().startswith("we can conclude"):
+                in_available_versions = False
+                continue
+            if re.match(r"^(?:and\s+)?because\b", cleaned, re.IGNORECASE):
+                in_available_versions = False
+            else:
+                continue
+
+        if cleaned.lower().startswith("hint:"):
+            break
+
+        filtered_lines.append(cleaned)
+
+    joined = " ".join(filtered_lines)
+    return [
+        match.group(1).strip()
+        for match in re.finditer(
+            r"\b(?:and\s+)?because\s+(.+?)(?=(?:,\s+we can conclude\b|\.\s+(?:and\s+)?because\b|$))",
+            joined,
+            re.IGNORECASE,
+        )
+    ]
+
+
 def _classify_pip_failure(
     output_lines: list[str],
     *,
     constraint_specs: Sequence[str] = (),
 ) -> DependencyConflictError | None:
     if any(_UV_NO_SOLUTION_PATTERN.search(line) for line in output_lines):
-        normalized_text = " ".join(
-            line.strip() for line in output_lines if line.strip()
-        )
+        causal_clauses = _extract_uv_causal_clauses(output_lines)
+        if not causal_clauses:
+            return None
+
+        if any(_UV_NOT_FOUND_PATTERN.search(clause) for clause in causal_clauses):
+            return None
+
         matched_constraints = [
             spec
             for spec in constraint_specs
-            if re.search(
-                rf"(?<![A-Za-z0-9_.-]){re.escape(spec)}(?![A-Za-z0-9_.-])",
-                normalized_text,
-                re.IGNORECASE,
+            if any(
+                re.search(
+                    rf"(?<![A-Za-z0-9_.-]){re.escape(spec)}(?![A-Za-z0-9_.-])",
+                    clause,
+                    re.IGNORECASE,
+                )
+                for clause in causal_clauses
             )
         ]
-        has_not_found = bool(_UV_NOT_FOUND_PATTERN.search(normalized_text))
-        has_uv_conflict = bool(matched_constraints) or (
-            not has_not_found
-            and (
-                bool(_UV_DIRECT_CONFLICT_PATTERN.search(normalized_text))
-                or _matches_pip_failure_pattern(normalized_text, "dependency_detail")
-            )
+        has_uv_conflict = bool(matched_constraints) or any(
+            _UV_DIRECT_CONFLICT_PATTERN.search(clause)
+            or _matches_pip_failure_pattern(clause, "dependency_detail")
+            for clause in causal_clauses
         )
         if not has_uv_conflict:
             return None
@@ -1154,110 +1159,6 @@ def _ensure_plugin_dependencies_preferred(
     _ensure_preferred_modules(candidate_modules, target_site_packages)
 
 
-def _get_loader_for_package(package: object) -> object | None:
-    loader = getattr(package, "__loader__", None)
-    if loader is not None:
-        return loader
-
-    spec = getattr(package, "__spec__", None)
-    if spec is None:
-        return None
-    return getattr(spec, "loader", None)
-
-
-def _try_register_distlib_finder(
-    distlib_resources: object,
-    finder_registry: dict[type, object],
-    register_finder,
-    resource_finder: object,
-    loader: object,
-    package_name: str,
-) -> bool:
-    loader_type = type(loader)
-    if loader_type in finder_registry:
-        return False
-
-    try:
-        register_finder(loader, resource_finder)
-    except Exception as exc:
-        logger.warning(
-            "Failed to patch pip distlib finder for loader %s (%s): %s",
-            loader_type.__name__,
-            package_name,
-            exc,
-        )
-        return False
-
-    updated_registry = getattr(distlib_resources, "_finder_registry", finder_registry)
-    if isinstance(updated_registry, dict) and loader_type not in updated_registry:
-        logger.warning(
-            "Distlib finder patch did not take effect for loader %s (%s).",
-            loader_type.__name__,
-            package_name,
-        )
-        return False
-
-    logger.info(
-        "Patched pip distlib finder for frozen loader: %s (%s)",
-        loader_type.__name__,
-        package_name,
-    )
-    return True
-
-
-def _patch_distlib_finder_for_frozen_runtime() -> None:
-    global _DISTLIB_FINDER_PATCH_ATTEMPTED
-
-    if not getattr(sys, "frozen", False):
-        return
-    if _DISTLIB_FINDER_PATCH_ATTEMPTED:
-        return
-
-    _DISTLIB_FINDER_PATCH_ATTEMPTED = True
-
-    try:
-        from pip._vendor.distlib import resources as distlib_resources
-    except Exception:
-        return
-
-    finder_registry = getattr(distlib_resources, "_finder_registry", None)
-    register_finder = getattr(distlib_resources, "register_finder", None)
-    resource_finder = getattr(distlib_resources, "ResourceFinder", None)
-
-    if not isinstance(finder_registry, dict):
-        logger.warning(
-            "Skip patching distlib finder because _finder_registry is unavailable."
-        )
-        return
-    if not callable(register_finder) or resource_finder is None:
-        logger.warning(
-            "Skip patching distlib finder because register API is unavailable."
-        )
-        return
-
-    for package_name in ("pip._vendor.distlib", "pip._vendor"):
-        try:
-            package = importlib.import_module(package_name)
-        except Exception:
-            continue
-
-        loader = _get_loader_for_package(package)
-        if loader is None:
-            continue
-
-        if _try_register_distlib_finder(
-            distlib_resources,
-            finder_registry,
-            register_finder,
-            resource_finder,
-            loader,
-            package_name,
-        ):
-            finder_registry = getattr(
-                distlib_resources, "_finder_registry", finder_registry
-            )
-
-
 class PipInstaller:
     def __init__(
         self,
@@ -1272,7 +1173,12 @@ class PipInstaller:
         self._install_lock = asyncio.Lock()
 
     def can_batch_preinstall(self) -> bool:
-        """Return whether merged batch plugin pre-installation via uv is available."""
+        """Return whether merged batch plugin pre-installation via ``uv`` is available.
+
+        Returns:
+            ``True`` when running outside frozen/desktop target modes with ``uv``
+            available and no incompatible CLI flags or pip-only environment vars.
+        """
         if is_frozen_runtime() or is_packaged_desktop_runtime():
             return False
 
@@ -1280,20 +1186,26 @@ class PipInstaller:
         if not python_executable:
             return False
 
+        if _has_uv_incompatible_pip_env():
+            return False
+
         if self.pip_install_arg:
-            pip_install_args = shlex.split(self.pip_install_arg)
+            try:
+                pip_install_args = shlex.split(self.pip_install_arg)
+            except ValueError:
+                return False
             if _args_have_uv_incompatible_option(pip_install_args):
                 return False
 
         return _find_uv_executable(python_executable) is not None
 
     @contextlib.asynccontextmanager
-    async def frozen_import_guard(self):
-        """Serialize plugin imports against in-process pip installs in frozen runtimes."""
-        if not is_frozen_runtime():
-            yield
-            return
+    async def install_import_guard(self) -> AsyncIterator[None]:
+        """Serialize plugin imports with active package installation subprocesses.
 
+        Yields:
+            Control while holding the installer lock.
+        """
         async with self._install_lock:
             yield
 
@@ -1392,27 +1304,28 @@ class PipInstaller:
             # write into the shared `data/site-packages` target directory.
             args.extend(["--target", target_site_packages])
             if allow_target_upgrade:
-                args.extend(
-                    [
-                        "--upgrade",
-                        "--upgrade-strategy",
-                        "only-if-needed",
-                    ]
-                )
+                args.append("--upgrade")
+                if not is_frozen_runtime():
+                    args.extend(["--upgrade-strategy", "only-if-needed"])
 
         with (
             contextlib.nullcontext(None)
             if bypass_core_constraints
             else self._core_constraints.constraints_file()
         ) as constraints_file_path:
+            constraint_specs: tuple[str, ...] = ()
             if constraints_file_path:
                 args.extend(["-c", constraints_file_path])
+                constraint_specs = self._core_constraints.get_constraints()
 
             logger.info(
                 "Pip package manager argv: %s",
                 ["pip", *_redact_pip_args_for_logging(args)],
             )
-            await self._run_pip_with_classification(args)
+            await self._run_pip_with_classification(
+                args,
+                constraint_specs=constraint_specs,
+            )
 
         if target_site_packages:
             _prepend_sys_path(target_site_packages)
@@ -1442,30 +1355,91 @@ class PipInstaller:
         )
         importlib.invalidate_caches()
 
-    async def _run_pip_subprocess(self, args: list[str]) -> int:
-        python_executable = _get_python_subprocess_executable()
-        if not python_executable:
-            logger.warning(
-                "No standalone Python executable available for subprocess install; "
-                "falling back to in-process pip."
+    async def _run_pip_subprocess(
+        self,
+        args: list[str],
+        *,
+        constraint_specs: Sequence[str] = (),
+    ) -> int:
+        """Run package installation in an isolated ``uv`` or ``pip`` subprocess.
+
+        Args:
+            args: Installer arguments starting with ``install``.
+            constraint_specs: Internal core constraint specs used for conflict
+                classification.
+
+        Returns:
+            Subprocess exit code.
+
+        Raises:
+            DependencyConflictError: If dependency resolution fails due to a
+                package or core constraint conflict.
+            PipInstallError: If no isolated subprocess runtime is available.
+        """
+        frozen_runtime = is_frozen_runtime()
+        python_executable = (
+            None if frozen_runtime else _get_python_subprocess_executable()
+        )
+        if not frozen_runtime and not python_executable:
+            raise PipInstallError(
+                "No standalone Python executable is available for subprocess installation.",
+                code=1,
             )
-            return await self._run_pip_in_process(args)
 
         env = _build_subprocess_env()
         uv_executable = _find_uv_executable(python_executable)
+        has_target_arg = any(
+            arg in {"-t", "--target"}
+            or arg.startswith("--target=")
+            or (arg.startswith("-t") and arg != "-t")
+            for arg in args[1:]
+        )
+        has_pip_only_env = _has_uv_incompatible_pip_env(env)
+        has_uv_incompatible_opts = _args_have_uv_incompatible_option(args[1:])
+
+        if frozen_runtime:
+            if not args or args[0] != "install":
+                raise PipInstallError(
+                    "Isolated subprocess installation in a frozen runtime only supports install commands.",
+                    code=1,
+                )
+            if not has_target_arg:
+                raise PipInstallError(
+                    "Isolated subprocess installation in a frozen runtime requires a --target directory.",
+                    code=1,
+                )
+            if not uv_executable:
+                raise PipInstallError(
+                    "Cannot install packages in a frozen runtime without uv available on PATH.",
+                    code=1,
+                )
+            if has_pip_only_env or has_uv_incompatible_opts:
+                raise PipInstallError(
+                    "Configured pip-only options require a standalone Python interpreter for subprocess installation.",
+                    code=1,
+                )
+
         if (
             uv_executable
             and args
             and args[0] == "install"
-            and not _args_have_uv_incompatible_option(args[1:])
+            and not has_uv_incompatible_opts
+            and not has_pip_only_env
         ):
-            uv_cmd = [
-                uv_executable,
-                "pip",
-                "install",
-                "--python",
-                python_executable,
-            ]
+            uv_cmd = [uv_executable, "pip", "install"]
+            if python_executable:
+                uv_cmd.extend(["--python", python_executable])
+            elif not any(
+                arg in {"-p", "--python", "--python-version"}
+                or arg.startswith(("--python=", "--python-version="))
+                for arg in args[1:]
+            ):
+                uv_cmd.extend(
+                    [
+                        "--python-version",
+                        f"{sys.version_info.major}.{sys.version_info.minor}",
+                    ]
+                )
             if not any(
                 arg in {"--compile-bytecode", "--no-compile-bytecode"}
                 for arg in args[1:]
@@ -1483,6 +1457,11 @@ class PipInstaller:
                     env=env,
                 )
             except OSError as exc:
+                if python_executable is None:
+                    raise PipInstallError(
+                        f"Failed to launch uv subprocess ({uv_executable}): {exc}",
+                        code=1,
+                    ) from exc
                 logger.warning(
                     "Failed to launch uv subprocess (%s); falling back to "
                     "python -m pip subprocess: %s",
@@ -1493,6 +1472,11 @@ class PipInstaller:
                 if result_code == 0:
                     return 0
                 if _is_uv_unsupported_argument_failure(result_code, output_lines):
+                    if python_executable is None:
+                        raise PipInstallError(
+                            "uv pip install rejected pip-specific arguments and no standalone Python interpreter is available.",
+                            code=result_code,
+                        )
                     logger.warning(
                         "uv pip install rejected pip-specific arguments; falling "
                         "back to python -m pip subprocess."
@@ -1500,12 +1484,13 @@ class PipInstaller:
                 else:
                     conflict = _classify_pip_failure(
                         output_lines,
-                        constraint_specs=_load_constraint_specs_from_args(args),
+                        constraint_specs=constraint_specs,
                     )
                     if conflict:
                         raise conflict
                     return result_code
 
+        assert python_executable is not None
         pip_cmd = [python_executable, "-m", "pip", *args]
         logger.info(
             "Pip package manager subprocess argv: %s",
@@ -1515,39 +1500,43 @@ class PipInstaller:
         if result_code != 0:
             conflict = _classify_pip_failure(
                 output_lines,
-                constraint_specs=_load_constraint_specs_from_args(args),
+                constraint_specs=constraint_specs,
             )
             if conflict:
                 raise conflict
 
         return result_code
 
-    async def _run_pip_in_process(self, args: list[str]) -> int:
-        pip_main = _get_pip_main()
-        _patch_distlib_finder_for_frozen_runtime()
+    async def _run_pip_with_classification(
+        self,
+        args: list[str],
+        *,
+        constraint_specs: Sequence[str] = (),
+    ) -> None:
+        """Execute serialized subprocess installation with timeout and error handling.
 
-        result_code, output_lines = await asyncio.to_thread(
-            _run_pip_main_with_temporary_environ,
-            pip_main,
-            args,
-        )
+        Args:
+            args: Installer arguments starting with the subcommand name.
+            constraint_specs: Internal core constraint specs used for conflict
+                classification.
 
-        if result_code != 0:
-            conflict = _classify_pip_failure(
-                output_lines,
-                constraint_specs=_load_constraint_specs_from_args(args),
-            )
-            if conflict:
-                raise conflict
-
-        return result_code
-
-    async def _run_pip_with_classification(self, args: list[str]) -> None:
+        Raises:
+            DependencyConflictError: If package resolution fails due to a conflict.
+            PipInstallError: If installation times out or exits with non-zero status.
+        """
         async with self._install_lock:
-            if is_frozen_runtime():
-                result_code = await self._run_pip_in_process(args)
-            else:
-                result_code = await self._run_pip_subprocess(args)
+            try:
+                async with asyncio.timeout(_DEFAULT_INSTALL_TIMEOUT_SECONDS):
+                    result_code = await self._run_pip_subprocess(
+                        args,
+                        constraint_specs=constraint_specs,
+                    )
+            except TimeoutError as exc:
+                raise PipInstallError(
+                    f"Installation timed out after {_DEFAULT_INSTALL_TIMEOUT_SECONDS} seconds",
+                    code=124,
+                    timed_out=True,
+                ) from exc
 
         if result_code != 0:
             raise PipInstallError(

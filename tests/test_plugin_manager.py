@@ -3116,7 +3116,59 @@ async def test_preinstall_enabled_plugin_requirements_falls_back_on_conflict(
 
 
 @pytest.mark.asyncio
-async def test_import_plugin_uses_frozen_import_guard_without_deadlocking_on_install(
+async def test_preinstall_enabled_plugin_requirements_skips_failing_precheck(
+    plugin_manager_pm: PluginManager, monkeypatch
+):
+    store = Path(plugin_manager_pm.plugin_store_path)
+    store.mkdir(parents=True, exist_ok=True)
+
+    (store / "plugin_bad").mkdir(parents=True, exist_ok=True)
+    (store / "plugin_bad" / "requirements.txt").write_text(
+        'example; os_name ~= "posix"\n',
+        encoding="utf-8",
+    )
+    for pname in ("plugin_a", "plugin_b"):
+        plugin_dir = store / pname
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        (plugin_dir / "requirements.txt").write_text(f"{pname}-dep\n", encoding="utf-8")
+
+    captured = []
+
+    async def fake_install(*, requirements_path=None, **kwargs):
+        del kwargs
+        assert requirements_path is not None
+        captured.append(
+            Path(requirements_path).read_text(encoding="utf-8").splitlines()
+        )
+
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.can_batch_preinstall",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "astrbot.core.utils.requirements_utils.collect_installed_distribution_versions",
+        lambda paths: {},
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.install",
+        fake_install,
+    )
+
+    await plugin_manager_pm._preinstall_enabled_plugin_requirements(
+        plugin_modules=[
+            {"pname": "plugin_bad", "module": "main"},
+            {"pname": "plugin_a", "module": "main"},
+            {"pname": "plugin_b", "module": "main"},
+        ],
+        inactivated_plugins=set(),
+        recovered_switches={},
+    )
+
+    assert captured == [["plugin_a-dep", "plugin_b-dep"]]
+
+
+@pytest.mark.asyncio
+async def test_import_plugin_uses_install_import_guard_without_deadlocking_on_install(
     plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
 ):
     requirements_path = local_updater / "requirements.txt"
@@ -3125,7 +3177,7 @@ async def test_import_plugin_uses_frozen_import_guard_without_deadlocking_on_ins
     attempts = {"count": 0}
     events = []
 
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setattr(
         "astrbot.core.star.star_manager.plan_missing_requirements_install",
         lambda requirements_path: MissingRequirementsPlan(

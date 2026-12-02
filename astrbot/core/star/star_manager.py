@@ -472,15 +472,17 @@ class PluginManager:
 
             root_dir_name = plugin_module["pname"]
             module_str = plugin_module["module"]
-            plugin_dir_path = os.path.join(self.plugin_store_path, root_dir_name)
-            requirements_path = os.path.join(plugin_dir_path, "requirements.txt")
-            if not os.path.exists(requirements_path):
+            plugin_dir_path = Path(self.plugin_store_path) / root_dir_name
+            requirements_path = plugin_dir_path / "requirements.txt"
+            if not requirements_path.is_file():
                 continue
 
             path = f"data.plugins.{root_dir_name}.{module_str}"
             plugin_id: str | None = None
             try:
-                metadata_yaml = self._load_plugin_metadata(plugin_path=plugin_dir_path)
+                metadata_yaml = self._load_plugin_metadata(
+                    plugin_path=str(plugin_dir_path)
+                )
                 if metadata_yaml:
                     plugin_id = metadata_yaml.plugin_id
             except Exception:
@@ -492,7 +494,16 @@ class PluginManager:
             elif path in inactivated_plugins:
                 continue
 
-            install_plan = plan_missing_requirements_install(requirements_path)
+            try:
+                install_plan = plan_missing_requirements_install(str(requirements_path))
+            except Exception as exc:
+                logger.warning(
+                    "Batch precheck failed for plugin %s (%s); skipping from batch "
+                    "pre-installation.",
+                    root_dir_name,
+                    exc,
+                )
+                continue
             if (
                 install_plan is None
                 or not install_plan.missing_names
@@ -549,7 +560,7 @@ class PluginManager:
 
         if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
             try:
-                async with pip_installer.frozen_import_guard():
+                async with pip_installer.install_import_guard():
                     pip_installer.prefer_installed_dependencies(
                         requirements_path=requirements_path
                     )
@@ -560,14 +571,14 @@ class PluginManager:
                 )
 
         try:
-            async with pip_installer.frozen_import_guard():
+            async with pip_installer.install_import_guard():
                 return __import__(path, fromlist=[module_str])
         except ModuleNotFoundError as import_exc:
             if recovery_state.mode in {
                 ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
                 ImportDependencyRecoveryMode.RECOVER_ON_FAILURE,
             }:
-                async with pip_installer.frozen_import_guard():
+                async with pip_installer.install_import_guard():
                     recovered_module = self._try_import_from_installed_dependencies(
                         path,
                         module_str,
@@ -589,7 +600,7 @@ class PluginManager:
                 )
 
             await self._check_plugin_dept_update(target_plugin=root_dir_name)
-            async with pip_installer.frozen_import_guard():
+            async with pip_installer.install_import_guard():
                 return __import__(path, fromlist=[module_str])
 
     @staticmethod
