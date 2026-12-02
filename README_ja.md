@@ -44,14 +44,11 @@ AstrBot は、主要なインスタントメッセージングアプリと統合
 ## 主な機能
 
 1. 💯 無料 & オープンソース。
-2. ✨ AI大規模言語モデル対話、マルチモーダル、Agent、MCP、Skills、ナレッジベース、ペルソナ設定、対話の自動圧縮。
-3. 🤖 Dify、Alibaba Cloud Bailian（百煉）、Coze などのAgentプラットフォームへの接続をサポート。
-4. 🌐 マルチプラットフォーム：QQ、企業微信（WeCom）、飛書（Lark）、釘釘（DingTalk）、WeChat公式アカウント、Telegram、Slack、[その他](#サポートされているメッセージプラットフォーム)に対応。
-5. 📦 プラグイン拡張：1000を超える既存プラグインをワンクリックでインストール可能。
-6. 🛡️  隔離環境[Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html)：コードの安全な実行、Shell呼び出し、セッションレベルのリソース再利用。
-7. 💻 WebUI 対応。
-8. 🌈 Web ChatUI 対応：ChatUI内にAgent Sandboxやウェブ検索などを内蔵。
-9. 🌐 多言語対応（i18n）。
+2. ✨ 優れたエージェント実行基盤（Agent Harness）を内蔵。
+3. 🧩 [3,000 以上のプラグイン](https://cloud.astrbot.app/)をワンクリックでインストール可能。
+4. 🌐 QQ、WeChat、飛書（Lark）、釘釘（DingTalk）、Telegram、Slack、[その他のプラットフォーム](#サポートされているメッセージプラットフォーム)と連携。
+5. 🛡️ [Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html) により、隔離環境での安全なコード実行やシェル呼び出し、セッション内でのリソースの再利用が可能。
+6. 🌈 Web ChatUI に対応。
 
 ## クイックスタート
 
@@ -63,39 +60,35 @@ AstrBot をワンクリックで 24 時間稼働させたいものの、サー�
 
 ### ワンクリックデプロイ
 
-> [!NOTE]
-> [uv](https://docs.astral.sh/uv/) のインストールが必要です。
-> macOS ユーザーの場合：macOS のセキュリティチェックにより、`astrbot` コマンドの初回実行に時間がかかる場合があります（約 10〜20 秒）。
-
-AstrBot を素早く試したいユーザーで、コマンドラインに慣れており `uv` 環境を自分でインストールできる場合は、`uv` のワンクリックデプロイをおすすめします ⚡️:
+**macOS / Linux / WSL**
 
 ```bash
-uv tool install astrbot --python 3.12
-astrbot init # 初回のみ実行して環境を初期化します
-astrbot run
+curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-`astrbot` の更新：
+**Windows（PowerShell）**
 
-```bash
-uv tool upgrade astrbot --python 3.12
+```powershell
+irm https://docs.astrbot.app/install.ps1 | iex
 ```
+
+インストール後の更新には `uv tool upgrade astrbot --python 3.12` を実行してください。
 
 ### Docker デプロイ
 
-コンテナ運用に慣れており、より安定した本番向けのデプロイ方法を求めるユーザーには、Docker / Docker Compose での AstrBot デプロイをおすすめします。
+コンテナ運用に慣れていて、より安定した本番環境向けのデプロイ方法を求めるユーザー向けです。
 
 公式ドキュメント [Docker を使用した AstrBot のデプロイ](https://docs.astrbot.app/deploy/astrbot/docker.html#%E4%BD%BF%E7%94%A8-docker-%E9%83%A8%E7%BD%B2-astrbot) をご参照ください。
 
 ### デスクトップアプリのデプロイ
 
-デスクトップで AstrBot を使い、主に ChatUI を入口として利用するユーザーには、AstrBot App をおすすめします。
+デスクトップで AstrBot を使い、主に ChatUI を利用するユーザー向けです。
 
 [AstrBot-desktop](https://github.com/AstrBotDevs/AstrBot-desktop) からダウンロードしてインストールしてください。この方式はデスクトップ向けであり、サーバー用途には推奨されません。
 
 ### ランチャーのデプロイ
 
-同じくデスクトップで、素早くデプロイしつつ環境を分離して多重起動したいユーザーには、AstrBot Launcher をおすすめします。
+デスクトップで素早くデプロイし、複数のインスタンスを独立した環境で動かしたいユーザー向けです。
 
 [AstrBot Launcher](https://github.com/Raven95676/astrbot-launcher) からダウンロードしてインストールしてください。
 
