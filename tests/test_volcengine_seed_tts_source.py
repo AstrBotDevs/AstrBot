@@ -25,12 +25,11 @@ from astrbot.core.provider.sources.volcengine_seed_tts_source import (
 from astrbot.core.provider.sources.volcengine_tts import ProviderVolcengineTTS
 
 
-@pytest_asyncio.fixture
-async def provider_factory(tmp_path, monkeypatch):
+@pytest.fixture
+def provider_factory(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
-    providers = []
 
     def make_provider(overrides=None):
         config = copy.deepcopy(
@@ -41,13 +40,9 @@ async def provider_factory(tmp_path, monkeypatch):
         config["enable"] = True
         config["api_key"] = "secret-seed-key"
         config.update(overrides or {})
-        provider = ProviderVolcengineSeedTTS(config, {})
-        providers.append(provider)
-        return provider
+        return ProviderVolcengineSeedTTS(config, {})
 
-    yield make_provider
-    for provider in providers:
-        await provider.terminate()
+    return make_provider
 
 
 @pytest_asyncio.fixture
@@ -363,4 +358,3 @@ async def test_volcengine_seed_tts_manager_loads_without_affecting_v1(monkeypatc
         await manager.get_using_provider_async(ProviderType.TEXT_TO_SPEECH)
         is seed_provider
     )
-    await seed_provider.terminate()

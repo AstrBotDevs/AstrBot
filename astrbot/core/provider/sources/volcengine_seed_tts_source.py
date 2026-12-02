@@ -60,10 +60,8 @@ class ProviderVolcengineSeedTTS(TTSProvider):
         self.enable_markdown_filter = bool(
             provider_config.get("volcengine_seed_tts_enable_markdown_filter", False)
         )
-        self.client = httpx.AsyncClient(
-            timeout=float(provider_config.get("timeout") or 60),
-            proxy=provider_config.get("proxy") or None,
-        )
+        self.timeout = float(provider_config.get("timeout") or 60)
+        self.proxy = provider_config.get("proxy") or None
 
     async def get_audio(self, text: str) -> str:
         """Synthesize text into a local MP3 file via Seed TTS 3.0 HTTP JSONL streaming.
@@ -110,14 +108,15 @@ class ProviderVolcengineSeedTTS(TTSProvider):
         }
 
         temp_dir = Path(get_astrbot_temp_path())
-        temp_dir.mkdir(parents=True, exist_ok=True)
         output_path = temp_dir / f"volcengine_seed_tts_{uuid.uuid4().hex}.mp3"
 
         completed = False
         try:
-            async with self.client.stream(
-                "POST", url, headers=headers, json=payload
-            ) as response:
+            temp_dir.mkdir(parents=True, exist_ok=True)
+            async with (
+                httpx.AsyncClient(timeout=self.timeout, proxy=self.proxy) as client,
+                client.stream("POST", url, headers=headers, json=payload) as response,
+            ):
                 if response.status_code != 200:
                     raw = await response.aread()
                     try:
@@ -192,7 +191,3 @@ class ProviderVolcengineSeedTTS(TTSProvider):
                     output_path.unlink(missing_ok=True)
 
         return str(output_path)
-
-    async def terminate(self) -> None:
-        """Close the shared HTTP client."""
-        await self.client.aclose()
