@@ -168,7 +168,7 @@ On either plugin list, you can also click `Install Plugin` (+) in the bottom rig
 
 ### Handling Plugin Load Failures
 
-The **Failed to Load Plugins** panel at the top of `Installed` lists errors and offers **Reload** and **Delete**. Open the plugin card’s **…** menu to update or reinstall it.
+The **Failed to Load Plugins** panel at the top of `Installed` lists errors and offers **Reload** and **Delete**. When a new version is available, its row also offers **Update**. The plugin card’s **…** menu also lets you update or reinstall it.
 
 ## Data & Logs {#data}
 

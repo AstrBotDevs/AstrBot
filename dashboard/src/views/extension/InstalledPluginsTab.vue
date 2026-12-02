@@ -305,6 +305,17 @@ const togglePinnedExtension = (extension) => {
               </td>
               <td class="text-right">
                 <v-btn
+                  v-if="plugin.has_update"
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  class="mr-2"
+                  prepend-icon="mdi-update"
+                  @click="updateExtension(plugin.name, { failedDirName: plugin.root_dir_name })"
+                >
+                  {{ tm("buttons.update") }}
+                </v-btn>
+                <v-btn
                   size="small"
                   variant="tonal"
                   color="primary"
