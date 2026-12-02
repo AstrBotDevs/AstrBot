@@ -1,6 +1,7 @@
 """Read historical turn totals alongside the request-level chat ledger."""
 
 from sqlalchemy import literal, or_, union_all
+from sqlalchemy.sql.selectable import Subquery
 from sqlmodel import func, select
 
 from astrbot.core.db.migration.migra_provider_stats import uses_legacy_provider_stats
@@ -50,8 +51,12 @@ combined_usage = union_all(
 ).subquery("chat_usage")
 
 
-def get_chat_usage():
-    """Select the usage sources available in this release."""
+def get_chat_usage() -> Subquery:
+    """Select the usage sources available in this release.
+
+    Returns:
+        A subquery combining chat requests and internal Agent turns.
+    """
     return (
         combined_usage
         if uses_legacy_provider_stats()

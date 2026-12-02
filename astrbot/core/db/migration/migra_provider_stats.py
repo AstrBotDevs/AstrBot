@@ -12,6 +12,9 @@ def uses_legacy_provider_stats(version: str | None = None) -> bool:
 
     Args:
         version: AstrBot version to check. Defaults to the running version.
+
+    Returns:
+        True for releases before the v4.32 migration, including v4.30 and v4.31.
     """
     version = version or astrbot.__version__
     # Include v4.32 prereleases in the new schema.

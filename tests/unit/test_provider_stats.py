@@ -5,12 +5,14 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from openai.types.chat.chat_completion import ChatCompletion
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlmodel import select
 
 import astrbot
+from astrbot.core.backup.exporter import AstrBotExporter
 from astrbot.core.db import chat_usage_writer
 from astrbot.core.db.po import ChatRequestStat
+from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.pipeline.process_stage.method import star_request
 from astrbot.core.provider.sources import chat_request, request_retry
 from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
@@ -162,3 +164,158 @@ async def test_usage_queue_batches_writes_and_drains_on_close(temp_db, monkeypat
             select(ChatRequestStat.token_output).order_by(ChatRequestStat.id)
         )
         assert result.scalars().all() == [0, 1, 2]
+
+
+@pytest.mark.asyncio
+async def test_upgrade_waits_for_legacy_worker_to_disconnect(temp_db, monkeypatch):
+    monkeypatch.setattr(astrbot, "__version__", "4.30.0")
+    await temp_db.initialize()
+    upgraded = SQLiteDatabase(temp_db.db_path)
+
+    @event.listens_for(upgraded.engine.sync_engine, "connect")
+    def shorten_busy_timeout(connection, _):
+        connection.execute("PRAGMA busy_timeout=20")
+
+    try:
+        monkeypatch.setattr(astrbot, "__version__", "4.32.0")
+        with pytest.raises(RuntimeError, match="Stop .*SQLite"):
+            await upgraded.initialize()
+
+        # The idle worker can still commit its last turn after the refused upgrade.
+        monkeypatch.setattr(astrbot, "__version__", "4.30.0")
+        with pytest.warns(DeprecationWarning):
+            await temp_db.insert_provider_stat(
+                umo="bot:group:1",
+                provider_id="old",
+                stats={"token_usage": {"output": 7}},
+            )
+        await temp_db.engine.dispose()
+
+        monkeypatch.setattr(astrbot, "__version__", "4.32.0")
+        await upgraded.initialize()
+        stats = await StatService(upgraded, MagicMock(), {}).get_provider_token_stats(1)
+        assert stats["range_total_tokens"] == 7
+        exported = await AstrBotExporter(upgraded)._export_main_database()
+        assert "provider_stats" not in exported
+        assert [row["token_output"] for row in exported["chat_request_stats"]] == [7]
+        async with temp_db.engine.connect() as other_connection:
+            assert (
+                await other_connection.scalar(
+                    text("SELECT count(*) FROM chat_request_stats")
+                )
+                == 1
+            )
+    finally:
+        await upgraded.engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_requests", [False, True], ids=["legacy-only", "mixed"])
+async def test_direct_upgrade_and_restart(
+    temp_db, monkeypatch, historical_turns, with_requests
+):
+    monkeypatch.setattr(astrbot, "__version__", "4.31.0")
+    async with temp_db.get_db() as session, session.begin():
+        session.add_all(historical_turns)
+        if with_requests:
+            session.add(
+                ChatRequestStat(
+                    id=1,
+                    created_at=datetime.now(timezone.utc),
+                    provider_id="new",
+                    provider_model="model",
+                    plugin_id="plugin",
+                    status="completed",
+                    token_input_other=11,
+                    token_input_cached=3,
+                    token_output=8,
+                    duration=1,
+                )
+            )
+    before = await StatService(temp_db, MagicMock(), {}).get_provider_token_stats(1)
+    assert before["range_total_tokens"] == (47 if with_requests else 25)
+    assert before["range_total_calls"] == (2 if with_requests else 1)
+    # Match the released schemas, including the original request ledger.
+    async with temp_db.engine.begin() as conn:
+        await conn.execute(
+            text(
+                "ALTER TABLE chat_request_stats DROP COLUMN legacy_agent_type"
+                if with_requests
+                else "DROP TABLE chat_request_stats"
+            )
+        )
+    await temp_db.engine.dispose()
+
+    monkeypatch.setattr(astrbot, "__version__", "4.32.0")
+    for _ in range(2):
+        upgraded = SQLiteDatabase(temp_db.db_path)
+        try:
+            after = await StatService(
+                upgraded, MagicMock(), {}
+            ).get_provider_token_stats(1)
+            for key in before:
+                if key.startswith("range_"):
+                    assert after[key] == before[key], key
+            async with upgraded.get_db() as session:
+                assert not await session.scalar(
+                    text("SELECT 1 FROM sqlite_master WHERE name='provider_stats'")
+                )
+                turns = (
+                    (
+                        await session.execute(
+                            select(ChatRequestStat)
+                            .where(ChatRequestStat.legacy_agent_type.is_not(None))
+                            .order_by(ChatRequestStat.provider_id)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                assert [
+                    (
+                        r.legacy_agent_type,
+                        r.token_input_other,
+                        r.token_input_cached,
+                        r.token_output,
+                    )
+                    for r in turns
+                ] == [("external", 2, 3, 4), ("internal", 13, 5, 7)]
+                turn = turns[1]
+                assert turn.conversation_id == "c1"
+                assert turn.created_at == historical_turns[0].created_at.replace(
+                    tzinfo=None
+                )
+                assert turn.provider_model == ""
+                assert turn.time_to_first_token == 0.25
+                assert turn.duration == 2.5
+        finally:
+            await upgraded.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_failed_verification_rolls_back_and_can_retry(
+    temp_db, monkeypatch, historical_turns
+):
+    monkeypatch.setattr(astrbot, "__version__", "4.30.0")
+    async with temp_db.get_db() as session, session.begin():
+        session.add_all(historical_turns)
+        await session.execute(
+            text("""
+            CREATE TRIGGER change_cached_usage AFTER INSERT ON chat_request_stats BEGIN
+                UPDATE chat_request_stats SET token_input_cached = token_input_cached + 1
+                WHERE id = NEW.id;
+            END
+        """)
+        )
+    monkeypatch.setattr(astrbot, "__version__", "4.32.0")
+    with pytest.raises(RuntimeError, match="failed verification"):
+        await temp_db.initialize()
+    async with temp_db.engine.begin() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM provider_stats")) == 2
+        assert await conn.scalar(text("SELECT count(*) FROM chat_request_stats")) == 0
+        await conn.execute(text("DROP TRIGGER change_cached_usage"))
+    await temp_db.initialize()
+    async with temp_db.get_db() as session:
+        assert (
+            await session.scalar(text("SELECT count(*) FROM chat_request_stats")) == 2
+        )

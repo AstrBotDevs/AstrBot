@@ -37,7 +37,6 @@ from .constants import (
     EXCLUDED_MAIN_DB_MODELS,
     KB_METADATA_MODELS,
     MAIN_DB_MODELS,
-    active_main_db_models,
     get_backup_directories,
 )
 
@@ -577,8 +576,10 @@ class AstrBotImporter:
         """
         # Replace restores also invalidate device trust on the target instance.
         for table_name, model_class in reversed(
-            (active_main_db_models() | EXCLUDED_MAIN_DB_MODELS).items()
+            (MAIN_DB_MODELS | EXCLUDED_MAIN_DB_MODELS).items()
         ):
+            if table_name == "provider_stats" and not uses_legacy_provider_stats():
+                continue
             try:
                 await session.execute(delete(model_class))
                 logger.debug(f"已清空表 {table_name}")

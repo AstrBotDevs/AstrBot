@@ -11,6 +11,7 @@ from deprecated import deprecated
 from sqlalchemy import CursorResult, Row, bindparam, case, event, literal, not_
 from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
@@ -166,10 +167,37 @@ class SQLiteDatabase(BaseDatabase):
 
     async def _initialize_schema(self) -> None:
         """Initialize the database by creating tables if they do not exist."""
-        async with self.engine.begin() as conn:
-            await conn.execute(text("PRAGMA journal_mode=WAL"))
+        async with self.engine.connect() as conn:
+            journal_mode = await conn.scalar(text("PRAGMA journal_mode=WAL"))
             await conn.execute(text("BEGIN IMMEDIATE"))
             legacy_stats = uses_legacy_provider_stats()
+            if (
+                not legacy_stats
+                and journal_mode == "wal"
+                and await conn.scalar(
+                    text(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_stats'"
+                    )
+                )
+            ):
+                # A WAL write lock still allows idle legacy workers to stay connected.
+                # Switch modes before starting the destructive transaction. Detaching
+                # closes this connection (and releases its lock) on success or failure.
+                await conn.rollback()
+                await conn.run_sync(lambda sync_conn: sync_conn.detach())
+                await conn.execute(text("PRAGMA locking_mode=EXCLUSIVE"))
+                try:
+                    await conn.execute(text("BEGIN EXCLUSIVE"))
+                except OperationalError as exc:
+                    if (
+                        getattr(exc.orig, "sqlite_errorcode", None)
+                        == sqlite3.SQLITE_BUSY
+                    ):
+                        raise RuntimeError(
+                            "Stop other instances using this SQLite database and retry "
+                            "the provider usage migration."
+                        ) from exc
+                    raise
             await conn.run_sync(
                 lambda sync_conn: SQLModel.metadata.create_all(
                     sync_conn,
