@@ -24,6 +24,7 @@ import astrbot.dashboard.services.config_service as config_service
 import astrbot.dashboard.services.stat_service as stat_service
 from astrbot.core import file_token_service
 from astrbot.core.agent.mcp_client import MCPTool
+from astrbot.core.star.star import StarMetadata
 from astrbot.core.utils import llm_metadata
 from astrbot.dashboard.api.app import create_dashboard_asgi_app
 from astrbot.dashboard.api.backups import download_backup as download_backup_route
@@ -691,23 +692,13 @@ def fake_core_lifecycle():
     async def terminate_platform(platform_id: str) -> None:
         terminated_platform_ids.append(platform_id)
 
-    demo_plugin = SimpleNamespace(
+    demo_plugin = StarMetadata(
         name="astrbot_plugin_demo",
-        repo=None,
         author="demo",
         desc="Demo plugin",
         version="1.0.0",
-        reserved=False,
-        activated=True,
         display_name="AstrBot Plugin Demo",
-        logo=None,
-        logo_path=None,
-        support_platforms=[],
         astrbot_version="",
-        i18n={},
-        root_dir_name=None,
-        star_handler_full_names=[],
-        skills=[],
     )
 
     async def turn_off_plugin(plugin_name: str) -> None:

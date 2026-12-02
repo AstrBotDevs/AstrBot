@@ -52,6 +52,8 @@ Search by plugin name or a keyword describing the feature you want. The **Catego
 
 If the description is incomplete, open the repository and read its README and usage documentation. Stars, downloads, and update dates can help you browse, but they do not replace compatibility checks or usage instructions.
 
+In the detail page's **Info** section, **Contributors** shows the people credited on the plugin and any public email addresses or homepages they provide. If no contributors are listed, **Author** shows the publisher. The section also shows links to the plugin homepage, issue tracker, documentation, community, and funding pages when available.
+
 ### 3. Install and check that it loads
 
 Click **Install**, confirm the installation source, and wait for the operation to finish. Return to **Installed**, find the plugin, and check that it is open and has no loading errors.

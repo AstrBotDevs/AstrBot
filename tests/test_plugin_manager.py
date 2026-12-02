@@ -2990,11 +2990,14 @@ async def test_disabled_plugin_with_metadata_skips_import_and_loads_on_enable(
     module_path = f"data.plugins.{plugin_dir_name}.main"
     plugin_root = tmp_path / "plugins" / plugin_dir_name
     plugin_root.mkdir(parents=True)
-    (plugin_root / "metadata.yaml").write_text(
+    metadata_path = plugin_root / "metadata.yaml"
+    metadata_path.write_text(
         yaml.safe_dump(
             {
                 "name": "lazy_disabled",
                 "author": "AstrBot Team",
+                "contributors": [{"name": "Original Contributor"}],
+                "links": {"homepage": "https://example.com/original"},
                 "desc": "Skipped while disabled",
                 "version": "1.2.3",
                 "repo": "https://github.com/AstrBotDevs/lazy_disabled",
@@ -3086,6 +3089,8 @@ async def test_disabled_plugin_with_metadata_skips_import_and_loads_on_enable(
         assert len(star_manager_module.star_registry) == 1
         assert md.name == "lazy_disabled"
         assert md.author == "AstrBot Team"
+        assert md.contributors == [{"name": "Original Contributor"}]
+        assert md.links == {"homepage": "https://example.com/original"}
         assert md.desc == "Skipped while disabled"
         assert md.version == "1.2.3"
         assert md.display_name == "Lazy Disabled"
@@ -3099,12 +3104,19 @@ async def test_disabled_plugin_with_metadata_skips_import_and_loads_on_enable(
         assert md.config is not None
         assert md.config["token"] == "abc"
 
+        raw_metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
+        raw_metadata["contributors"] = [{"name": "Updated Contributor"}]
+        raw_metadata["links"] = {"homepage": "https://example.com/updated"}
+        metadata_path.write_text(yaml.safe_dump(raw_metadata), encoding="utf-8")
+
         # Enabling later imports and initializes the plugin in-place without duplicates.
         await plugin_manager_pm.turn_on_plugin("lazy_disabled")
         assert import_calls == [module_path]
         assert len(star_manager_module.star_registry) == 1
         assert star_manager_module.star_map[module_path] is md
         assert md.activated is True
+        assert md.contributors == [{"name": "Updated Contributor"}]
+        assert md.links == {"homepage": "https://example.com/updated"}
         assert md.module is not None
         assert md.star_cls is not None
         assert md.star_cls.initialized is True
