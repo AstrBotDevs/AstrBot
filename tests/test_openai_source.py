@@ -243,6 +243,128 @@ async def test_text_chat_passes_request_max_retries_to_query():
 
 
 @pytest.mark.asyncio
+async def test_text_chat_forwards_structured_output_params_and_overrides_extra_body():
+    provider = _make_provider(
+        {"custom_extra_body": {"temperature": 0.9, "max_tokens": 4096}}
+    )
+    schema_format = {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "verdict",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {"ok": {"type": "boolean"}},
+                "required": ["ok"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    captured: dict[str, object] = {}
+
+    from openai.types.chat.chat_completion import ChatCompletion, Choice
+    from openai.types.chat.chat_completion_message import ChatCompletionMessage
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            captured.update(kwargs)
+            return ChatCompletion(
+                id="chatcmpl-1",
+                object="chat.completion",
+                created=0,
+                model="gpt-4o-mini",
+                choices=[
+                    Choice(
+                        index=0,
+                        finish_reason="stop",
+                        message=ChatCompletionMessage(
+                            role="assistant",
+                            content='{"ok": true}',
+                        ),
+                    )
+                ],
+            )
+
+    original_client = provider.client
+    provider.client = SimpleNamespace(
+        api_key="test-key",
+        base_url=SimpleNamespace(host="api.openai.com"),
+        chat=SimpleNamespace(completions=FakeCompletions()),
+    )
+    try:
+        payloads, _ = await provider._prepare_chat_payload(
+            prompt="hello",
+            response_format=schema_format,
+            max_tokens=128,
+            temperature=0.0,
+        )
+        assert payloads["response_format"] == schema_format
+        assert payloads["max_tokens"] == 128
+        assert payloads["temperature"] == 0.0
+
+        # Wire-level _query strips conflicting static defaults from extra_body.
+        response = await provider._query(payloads, None, request_max_retries=1)
+        assert response.completion_text == '{"ok": true}'
+        assert captured["response_format"] == schema_format
+        assert captured["max_tokens"] == 128
+        assert captured["temperature"] == 0.0
+        assert "temperature" not in captured["extra_body"]
+        assert "max_tokens" not in captured["extra_body"]
+    finally:
+        provider.client = original_client
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_text_chat_request_max_retries_one_fails_fast_without_outer_loop():
+    provider = ProviderOpenAIOfficial.__new__(ProviderOpenAIOfficial)
+    provider.provider_config = {}
+    provider.api_keys = ["key-1", "key-2", "key-3"]
+    provider.client = SimpleNamespace(api_key=None)
+    calls = 0
+
+    async def fake_prepare_chat_payload(*args, **kwargs):
+        return {"messages": [], "model": "gpt-4o-mini"}, []
+
+    async def fake_query(payloads, func_tool, *, request_max_retries=None):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("Error code: 429 - rate limit")
+
+    async def fake_query_stream(payloads, func_tool, *, request_max_retries=None):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("Error code: 429 - rate limit")
+        yield LLMResponse(role="assistant", completion_text="ok", is_chunk=False)
+
+    provider._prepare_chat_payload = fake_prepare_chat_payload
+    provider._query = fake_query
+    provider._query_stream = fake_query_stream
+
+    with pytest.raises(RuntimeError, match="429"):
+        await provider.text_chat(prompt="hi", request_max_retries=1)
+    assert calls == 1
+
+    calls = 0
+    with pytest.raises(RuntimeError, match="429"):
+        async for _ in provider.text_chat_stream(prompt="hi", request_max_retries=1):
+            pass
+    assert calls == 1
+
+    # Succeeding on attempt 1 with request_max_retries=1 must not falsely raise.
+    async def ok_stream(payloads, func_tool, *, request_max_retries=None):
+        yield LLMResponse(role="assistant", completion_text="ok", is_chunk=False)
+
+    provider._query_stream = ok_stream
+    chunks = [
+        c async for c in provider.text_chat_stream(prompt="hi", request_max_retries=1)
+    ]
+    assert len(chunks) == 1
+    assert chunks[0].completion_text == "ok"
+
+
+@pytest.mark.asyncio
 async def test_handle_api_error_content_moderated_removes_images():
     provider = _make_provider(
         {"image_moderation_error_patterns": ["file:content-moderated"]}

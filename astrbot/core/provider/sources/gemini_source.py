@@ -402,6 +402,8 @@ class ProviderGoogleGenAI(Provider):
         # The adapter owns transport settings and expects a parsed SDK response.
         if "should_return_http_response" in sdk_fields:
             generation_config["should_return_http_response"] = None
+
+        self._apply_response_format(generation_config, payloads.get("response_format"))
         conversation_headers = build_conversation_headers(conversation_id)
         generation_config.update(
             http_options=(
@@ -1177,6 +1179,52 @@ class ProviderGoogleGenAI(Provider):
 
         yield final_response
 
+    @classmethod
+    def _strip_additional_properties(cls, node: object) -> object:
+        """Recursively strip schema keys rejected by Gemini response_schema."""
+        if isinstance(node, list):
+            return [cls._strip_additional_properties(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        cleaned: dict = {}
+        for key, value in node.items():
+            if key in {"additionalProperties", "additional_properties", "$schema"}:
+                continue
+            if key in {"properties", "$defs", "definitions"} and isinstance(
+                value, dict
+            ):
+                cleaned[key] = {
+                    prop_name: cls._strip_additional_properties(prop_schema)
+                    for prop_name, prop_schema in value.items()
+                }
+            else:
+                cleaned[key] = cls._strip_additional_properties(value)
+        return cleaned
+
+    @classmethod
+    def _apply_response_format(
+        cls,
+        generation_config: dict,
+        response_format: dict | None,
+    ) -> None:
+        """Translate OpenAI-style response_format into Gemini GenerateContentConfig fields."""
+        if not isinstance(response_format, dict):
+            return
+        rf_type = response_format.get("type")
+        if rf_type == "json_object":
+            generation_config["response_mime_type"] = "application/json"
+            return
+        if rf_type == "json_schema":
+            spec = response_format.get("json_schema")
+            if not isinstance(spec, dict):
+                spec = response_format
+            schema = spec.get("schema")
+            generation_config["response_mime_type"] = "application/json"
+            if isinstance(schema, dict):
+                generation_config["response_schema"] = cls._strip_additional_properties(
+                    schema
+                )
+
     async def text_chat(
         self,
         prompt=None,
@@ -1191,6 +1239,9 @@ class ProviderGoogleGenAI(Provider):
         extra_user_content_parts=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
@@ -1227,11 +1278,19 @@ class ProviderGoogleGenAI(Provider):
         payloads = {"messages": context_query, "model": model}
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
+        if response_format is not None:
+            payloads["response_format"] = response_format
+        if max_tokens is not None:
+            payloads["max_tokens"] = max_tokens
+        if temperature is not None:
+            payloads["temperature"] = temperature
 
-        retry = 10
+        retry = (
+            max(1, int(request_max_retries)) if request_max_retries is not None else 10
+        )
         keys = self.api_keys.copy()
 
-        for _ in range(retry):
+        for attempt in range(retry):
             # Keep the credential and SDK client paired if another request
             # rotates the provider while this attempt is in flight.
             request_key = self.chosen_api_key
@@ -1248,6 +1307,11 @@ class ProviderGoogleGenAI(Provider):
                     **query_kwargs,
                 )
             except APIError as e:
+                if attempt >= retry - 1:
+                    if is_connection_error(e):
+                        proxy = getattr(self, "provider_config", {}).get("proxy", "")
+                        log_connection_failure("Gemini", e, proxy)
+                    raise
                 if await self._handle_api_error(e, keys, request_key):
                     continue
                 break
@@ -1267,6 +1331,9 @@ class ProviderGoogleGenAI(Provider):
         model=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         *,
         extra_user_content_parts=None,
         **kwargs,
@@ -1305,11 +1372,19 @@ class ProviderGoogleGenAI(Provider):
         payloads = {"messages": context_query, "model": model}
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
+        if response_format is not None:
+            payloads["response_format"] = response_format
+        if max_tokens is not None:
+            payloads["max_tokens"] = max_tokens
+        if temperature is not None:
+            payloads["temperature"] = temperature
 
-        retry = 10
+        retry = (
+            max(1, int(request_max_retries)) if request_max_retries is not None else 10
+        )
         keys = self.api_keys.copy()
 
-        for _ in range(retry):
+        for attempt in range(retry):
             request_key = self.chosen_api_key
             request_client = self.client
             try:
@@ -1329,6 +1404,11 @@ class ProviderGoogleGenAI(Provider):
                         yield response
                 break
             except APIError as e:
+                if attempt >= retry - 1:
+                    if is_connection_error(e):
+                        proxy = getattr(self, "provider_config", {}).get("proxy", "")
+                        log_connection_failure("Gemini", e, proxy)
+                    raise
                 if await self._handle_api_error(e, keys, request_key):
                     continue
                 break

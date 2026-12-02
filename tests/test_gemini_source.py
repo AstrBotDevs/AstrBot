@@ -345,6 +345,108 @@ async def test_gemini_get_models_retries_transient_request_error(monkeypatch):
     assert models.calls == 2
 
 
+@pytest.mark.asyncio
+async def test_gemini_prepare_query_config_translates_response_format_and_strips_additional_properties():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {}
+    provider.provider_settings = {}
+    provider.model_name = "gemini-2.5-flash"
+    provider.safety_settings = []
+
+    raw_schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"label": {"type": "string"}},
+                },
+            },
+            "additionalProperties": {"type": "string"},
+        },
+        "required": ["items"],
+    }
+    config = await provider._prepare_query_config(
+        {
+            "model": "gemini-2.5-flash",
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "out", "strict": True, "schema": raw_schema},
+            },
+            "max_tokens": 300,
+            "temperature": 0.2,
+        }
+    )
+
+    assert config.response_mime_type == "application/json"
+    assert config.max_output_tokens == 300
+    assert config.temperature == 0.2
+    assert isinstance(config.response_schema, dict)
+    assert "$schema" not in config.response_schema
+    assert "additionalProperties" not in config.response_schema
+    assert (
+        "additionalProperties"
+        not in config.response_schema["properties"]["items"]["items"]
+    )
+    # Property keys inside "properties" must not be stripped.
+    assert "additionalProperties" in config.response_schema["properties"]
+    # Caller input dict must remain unmutated.
+    assert raw_schema["additionalProperties"] is False
+
+    json_obj_cfg = await provider._prepare_query_config(
+        {
+            "model": "gemini-2.5-flash",
+            "response_format": {"type": "json_object"},
+        }
+    )
+    assert json_obj_cfg.response_mime_type == "application/json"
+    assert json_obj_cfg.response_schema is None
+
+
+@pytest.mark.asyncio
+async def test_gemini_text_chat_request_max_retries_one_fails_fast():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {}
+    provider.provider_settings = {}
+    provider.model_name = "gemini-2.5-flash"
+    provider.api_keys = ["key-1", "key-2", "key-3"]
+    provider.chosen_api_key = "key-1"
+    provider.client = SimpleNamespace()
+    calls = 0
+
+    async def fake_query(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        raise gemini_source.APIError(
+            429, {"error": {"message": "rate limited"}}, response=None
+        )
+
+    async def fake_query_stream(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        raise gemini_source.APIError(
+            429, {"error": {"message": "rate limited"}}, response=None
+        )
+        yield  # pragma: no cover
+
+    provider._query = fake_query
+    provider._query_stream = fake_query_stream
+
+    with pytest.raises(gemini_source.APIError):
+        await provider.text_chat(prompt="hi", request_max_retries=1)
+    assert calls == 1
+
+    calls = 0
+    with pytest.raises(gemini_source.APIError):
+        async for _ in provider.text_chat_stream(prompt="hi", request_max_retries=1):
+            pass
+    assert calls == 1
+
+
 def _gemini_part(*, text=None, thought=None, function_call=None):
     return SimpleNamespace(
         text=text,
