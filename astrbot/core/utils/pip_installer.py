@@ -1437,7 +1437,7 @@ class PipInstaller:
                 uv_cmd.extend(
                     [
                         "--python-version",
-                        f"{sys.version_info.major}.{sys.version_info.minor}",
+                        f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
                     ]
                 )
             if not any(
@@ -1445,7 +1445,42 @@ class PipInstaller:
                 for arg in args[1:]
             ):
                 uv_cmd.append("--compile-bytecode")
-            uv_cmd.extend(args[1:])
+
+            uv_args: list[str] = []
+            has_explicit_index = False
+            stop_option_translation = False
+            for arg in args[1:]:
+                if stop_option_translation:
+                    uv_args.append(arg)
+                elif arg == "--":
+                    stop_option_translation = True
+                    uv_args.append(arg)
+                elif arg in {"-i", "--index-url"}:
+                    has_explicit_index = True
+                    uv_args.append("--default-index")
+                elif arg.startswith("--index-url="):
+                    has_explicit_index = True
+                    uv_args.append(f"--default-index={arg.split('=', 1)[1]}")
+                elif arg.startswith("-i") and arg != "-i":
+                    has_explicit_index = True
+                    uv_args.append(f"--default-index={arg[2:]}")
+                else:
+                    if arg in {"--default-index", "--no-index"} or arg.startswith(
+                        "--default-index="
+                    ):
+                        has_explicit_index = True
+                    uv_args.append(arg)
+            uv_cmd.extend(uv_args)
+
+            uv_env = (
+                {
+                    key: value
+                    for key, value in env.items()
+                    if key.upper() not in {"UV_DEFAULT_INDEX", "UV_INDEX_URL"}
+                }
+                if has_explicit_index
+                else env
+            )
 
             logger.info(
                 "Pip package manager subprocess argv: %s",
@@ -1454,7 +1489,7 @@ class PipInstaller:
             try:
                 result_code, output_lines = await _run_subprocess_streaming(
                     uv_cmd,
-                    env=env,
+                    env=uv_env,
                 )
             except OSError as exc:
                 if python_executable is None:

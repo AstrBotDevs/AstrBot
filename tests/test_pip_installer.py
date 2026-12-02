@@ -1668,10 +1668,88 @@ async def test_install_prefers_uv_subprocess_in_non_frozen_runtime(monkeypatch):
             "/venv/bin/python",
             "--compile-bytecode",
             "demo-package",
-            "-i",
+            "--default-index",
             "https://pypi.org/simple",
         ]
     ]
+
+
+@pytest.mark.asyncio
+async def test_install_uv_translates_index_flags_and_clears_competing_uv_env(
+    monkeypatch,
+):
+    monkeypatch.delattr("sys.frozen", raising=False)
+    monkeypatch.delenv("ASTRBOT_DESKTOP_CLIENT", raising=False)
+    for key in pip_installer_module._UV_INCOMPATIBLE_PIP_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("UV_DEFAULT_INDEX", "https://launcher-env.example/simple")
+    monkeypatch.setenv("UV_INDEX_URL", "https://legacy-env.example/simple")
+    monkeypatch.delenv("PIP_INDEX_URL", raising=False)
+
+    executed: list[tuple[list[str], dict[str, str] | None]] = []
+
+    async def fake_run_subprocess(cmd, *, env=None):
+        executed.append((list(cmd), dict(env) if env is not None else None))
+        if cmd[0] == "/usr/local/bin/uv" and "--cert" in cmd:
+            return 2, ["error: unexpected argument '--cert' found"]
+        return 0, []
+
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_get_python_subprocess_executable",
+        lambda: "/venv/bin/python",
+    )
+    monkeypatch.setattr(
+        pip_installer_module,
+        "_find_uv_executable",
+        lambda python_executable=None: "/usr/local/bin/uv",
+    )
+    monkeypatch.setattr(
+        pip_installer_module, "_run_subprocess_streaming", fake_run_subprocess
+    )
+
+    await PipInstaller("").install(
+        package_name="demo-package",
+        mirror="https://mirror.example/simple",
+        bypass_core_constraints=True,
+    )
+    uv_cmd, uv_env = executed[-1]
+    assert uv_cmd == [
+        "/usr/local/bin/uv",
+        "pip",
+        "install",
+        "--python",
+        "/venv/bin/python",
+        "--compile-bytecode",
+        "demo-package",
+        "--default-index",
+        "https://mirror.example/simple",
+    ]
+    assert uv_env is not None
+    assert "UV_DEFAULT_INDEX" not in uv_env
+    assert "UV_INDEX_URL" not in uv_env
+
+    await PipInstaller("--index-url=https://custom.example/simple").install(
+        package_name="demo-package",
+        bypass_core_constraints=True,
+    )
+    assert "--default-index=https://custom.example/simple" in executed[-1][0]
+    assert "-i" not in executed[-1][0]
+
+    executed.clear()
+    await PipInstaller("--cert /tmp/ca.pem").install(
+        package_name="demo-package",
+        mirror="https://mirror.example/simple",
+        bypass_core_constraints=True,
+    )
+    assert len(executed) == 2
+    assert "--default-index" in executed[0][0]
+    assert executed[1][0][:4] == ["/venv/bin/python", "-m", "pip", "install"]
+    assert ["-i", "https://mirror.example/simple"] == executed[1][0][5:7]
+    assert (
+        pip_installer_module.os.environ["UV_DEFAULT_INDEX"]
+        == "https://launcher-env.example/simple"
+    )
 
 
 @pytest.mark.asyncio
@@ -1867,7 +1945,10 @@ async def test_frozen_runtime_uses_uv_target_subprocess_or_fails_without_in_proc
 
     assert len(executed_cmds) == 1
     assert executed_cmds[0][:3] == ["/usr/local/bin/uv", "pip", "install"]
-    assert "--python-version" in executed_cmds[0]
+    version_idx = executed_cmds[0].index("--python-version")
+    assert executed_cmds[0][version_idx + 1] == (
+        f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    )
     assert "--target" in executed_cmds[0]
     assert "--upgrade-strategy" not in executed_cmds[0]
 
