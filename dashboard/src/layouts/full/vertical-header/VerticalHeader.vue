@@ -529,7 +529,11 @@ function getVersion() {
         } else {
           localStorage.removeItem("password_upgrade_required");
         }
-      } else {
+      } else if (
+        change_pwd_hint === false &&
+        md5_pwd_hint === false &&
+        password_upgrade_required === false
+      ) {
         if (accountWarning.value) {
           dialog.value = false;
           accountWarning.value = false;
