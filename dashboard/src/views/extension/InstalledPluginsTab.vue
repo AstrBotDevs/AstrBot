@@ -88,12 +88,10 @@ const {
   paginatedPlugins,
   updatableExtensions,
   toast,
-  failedPluginItems,
   getExtensions,
   reloadFailedPlugin,
   checkUpdate,
   uninstallExtension,
-  requestUninstallFailedPlugin,
   handleUninstallConfirm,
   updateExtension,
   showUpdateAllConfirm,
@@ -134,7 +132,7 @@ const {
 } = props.state;
 
 const openPluginDetail = (extension) => {
-  if (!extension?.name) return;
+  if (!extension?.name || extension.failed) return;
   router.push({
     name: "ExtensionDetails",
     params: { pluginId: extension.name },
@@ -256,80 +254,6 @@ const togglePinnedExtension = (extension) => {
       </div>
     </div>
 
-    <v-card
-      v-if="failedPluginItems.length > 0"
-      class="mb-4 rounded-lg"
-      variant="tonal"
-      color="warning"
-    >
-      <v-card-title class="d-flex align-center">
-        <v-icon color="warning" class="mr-2">mdi-alert-circle</v-icon>
-        {{ tm("failedPlugins.title", { count: failedPluginItems.length }) }}
-      </v-card-title>
-      <v-card-text class="pt-0">
-        <div class="text-body-2 mb-3">
-          {{ tm("failedPlugins.hint") }}
-        </div>
-        <v-table density="compact">
-          <thead>
-            <tr>
-              <th>{{ tm("failedPlugins.columns.plugin") }}</th>
-              <th>{{ tm("failedPlugins.columns.error") }}</th>
-              <th class="text-right">{{ tm("buttons.actions") }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="plugin in failedPluginItems" :key="plugin.dir_name">
-              <td>
-                <div class="font-weight-medium">
-                  {{ plugin.display_name }}
-                </div>
-                <div class="text-caption text-medium-emphasis">
-                  {{ plugin.dir_name }}
-                </div>
-              </td>
-              <td style="max-width: 520px">
-                <div
-                  class="text-caption text-medium-emphasis"
-                  style="
-                    display: -webkit-box;
-                    -webkit-line-clamp: 2;
-                    line-clamp: 2;
-                    -webkit-box-orient: vertical;
-                    overflow: hidden;
-                  "
-                >
-                  {{ plugin.error || tm("status.unknown") }}
-                </div>
-              </td>
-              <td class="text-right">
-                <v-btn
-                  size="small"
-                  variant="tonal"
-                  color="primary"
-                  class="mr-2"
-                  prepend-icon="mdi-refresh"
-                  @click="reloadFailedPlugin(plugin.dir_name)"
-                >
-                  {{ tm("buttons.reload") }}
-                </v-btn>
-                <v-btn
-                  size="small"
-                  variant="tonal"
-                  color="error"
-                  prepend-icon="mdi-delete"
-                  :disabled="plugin.reserved"
-                  @click="requestUninstallFailedPlugin(plugin.dir_name)"
-                >
-                  {{ tm("buttons.uninstall") }}
-                </v-btn>
-              </td>
-            </tr>
-          </tbody>
-        </v-table>
-      </v-card-text>
-    </v-card>
-
     <v-fade-transition hide-on-leave>
       <div>
         <v-row v-if="sortedInstalledPlugins.length === 0" class="text-center">
@@ -349,7 +273,7 @@ const togglePinnedExtension = (extension) => {
             cols="12"
             md="6"
             v-for="extension in sortedInstalledPlugins"
-            :key="extension.name"
+            :key="extension.failed ? `failed:${extension.root_dir_name}` : extension.name"
             class="pb-2"
           >
             <ExtensionCard
@@ -361,10 +285,18 @@ const togglePinnedExtension = (extension) => {
               @toggle-pin="togglePinnedExtension(extension)"
               @configure="openExtensionConfig(extension.name)"
               @uninstall="
-                (ext, options) => uninstallExtension(ext.name, options)
+                (ext, options) => uninstallExtension(ext.name, options, ext.failed ? ext.root_dir_name : null)
               "
-              @update="updateExtension(extension.name)"
-              @reload="reloadPlugin(extension.name)"
+              @update="
+                updateExtension(extension.name, {
+                  failedDirName: extension.failed ? extension.root_dir_name : null,
+                })
+              "
+              @reload="
+                extension.failed
+                  ? reloadFailedPlugin(extension.root_dir_name)
+                  : reloadPlugin(extension.name)
+              "
               @toggle-activation="
                 extension.activated ? pluginOff(extension) : pluginOn(extension)
               "

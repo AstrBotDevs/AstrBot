@@ -1984,7 +1984,23 @@ paths:
             type: boolean
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          description: Installed plugins, including plugins that failed to load.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  message:
+                    type: string
+                    nullable: true
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/InstalledPlugin"
 
   /api/v1/plugins/by-id:
     get:
@@ -6587,12 +6603,35 @@ components:
           type: string
           format: binary
 
+    InstalledPlugin:
+      type: object
+      required: [name, root_dir_name, activated, failed]
+      properties:
+        name:
+          type: string
+          nullable: true
+        root_dir_name:
+          type: string
+          nullable: true
+        activated:
+          type: boolean
+        failed:
+          type: boolean
+          description: Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
+        error:
+          type: string
+          description: The load error for a failed plugin.
+      additionalProperties: true
+
     PluginUpdateRequest:
       type: object
       properties:
         reinstall:
           type: boolean
           default: false
+        failed_dir_name:
+          type: string
+          description: Installed directory of a plugin that failed to load.
       additionalProperties: false
 
     PluginSourceBindRequest:
@@ -6605,6 +6644,9 @@ components:
           nullable: true
         market_plugin_id:
           type: string
+        failed_dir_name:
+          type: string
+          description: Installed directory of a plugin that failed to load.
       additionalProperties: false
 
     PluginBatchUpdateRequest:
@@ -6617,6 +6659,14 @@ components:
           type: array
           items:
             type: string
+        failed_dir_name:
+          type: string
+          description: Installed directory for a single failed plugin update with plugin_id.
+        failed_dir_names:
+          type: array
+          items:
+            type: string
+          description: Installed directories of failed plugins to include in a batch update.
         reinstall:
           type: boolean
           default: false

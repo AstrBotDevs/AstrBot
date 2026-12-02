@@ -11,14 +11,6 @@
   "titles": {
     "installedAstrBotPlugins": "已安装"
   },
-  "failedPlugins": {
-    "title": "加载失败插件（{count}）",
-    "hint": "这些插件加载失败，仍可尝试重载或直接删除。",
-    "columns": {
-      "plugin": "插件",
-      "error": "错误"
-    }
-  },
   "search": {
     "placeholder": "搜索插件...",
     "marketPlaceholder": "搜索市场插件..."
@@ -69,6 +61,7 @@
     "system": "系统",
     "loading": "加载中...",
     "installed": "已安装",
+    "loadFailed": "加载失败",
     "preset": "预置",
     "unknown": "未知",
     "unsupported": "版本不兼容"

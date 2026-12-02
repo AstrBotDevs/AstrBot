@@ -88,6 +88,13 @@
 - 已安装插件列表：检测到有新版本的插件自动排在列表最前面，其余插件保持原有顺序；用户置顶的插件仍按置顶顺序排在更新分组之后。
 - Installed plugins: entries with an available update are listed first, followed by user-pinned plugins in their pinned order and the remaining plugins in their original order.
 
+### Plugin load failures / 插件加载失败
+
+- 「已安装 → 加载失败插件列表」移至「已安装」中标记为「加载失败」的插件卡片。卡片会显示错误，并支持从插件源直接更新。新版本加载失败时会恢复原插件文件。
+- Installed → Failed to Load Plugins list moves to the plugin cards marked **Failed to load** under Installed. The card shows the error and lets you update from the plugin source. If the new version fails to load, the previous plugin files are restored.
+- `GET /api/v1/plugins` 返回已安装的失败插件，每条记录通过 `failed` 标识是否加载失败。
+- `GET /api/v1/plugins` includes failed installations. The `failed` field indicates whether each plugin failed to load.
+
 ### First-run onboarding / 首次使用引导
 
 - 使用 DeepSeek 官方对话 API 时，首次引导可以复用 API Key，分别配置网页搜索和语音转文字。

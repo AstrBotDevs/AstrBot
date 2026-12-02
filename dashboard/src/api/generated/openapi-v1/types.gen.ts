@@ -332,6 +332,21 @@ export type ImMessageRequest = {
     message: (string | Array<MessagePart>);
 };
 
+export type InstalledPlugin = {
+    name: (string) | null;
+    root_dir_name: (string) | null;
+    activated: boolean;
+    /**
+     * Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
+     */
+    failed: boolean;
+    /**
+     * The load error for a failed plugin.
+     */
+    error?: string;
+    [key: string]: unknown | string | boolean;
+};
+
 export type JsonSchema = {
     [key: string]: unknown;
 };
@@ -536,6 +551,14 @@ export type PluginBatchUpdateRequest = {
      */
     plugin_id?: string;
     plugin_ids?: Array<(string)>;
+    /**
+     * Installed directory for a single failed plugin update with plugin_id.
+     */
+    failed_dir_name?: string;
+    /**
+     * Installed directories of failed plugins to include in a batch update.
+     */
+    failed_dir_names?: Array<(string)>;
     reinstall?: boolean;
     update_all?: boolean;
     [key: string]: unknown | string | boolean;
@@ -570,6 +593,10 @@ export type PluginSourceBindRequest = {
     install_method?: string;
     registry_url?: (string) | null;
     market_plugin_id?: string;
+    /**
+     * Installed directory of a plugin that failed to load.
+     */
+    failed_dir_name?: string;
 };
 
 export type PluginSourceRequest = {
@@ -580,6 +607,10 @@ export type PluginSourceRequest = {
 
 export type PluginUpdateRequest = {
     reinstall?: boolean;
+    /**
+     * Installed directory of a plugin that failed to load.
+     */
+    failed_dir_name?: string;
 };
 
 export type PluginUploadInstallRequest = {
@@ -1947,7 +1978,11 @@ export type ListPluginsData = {
     };
 };
 
-export type ListPluginsResponse = (SuccessEnvelope);
+export type ListPluginsResponse = ({
+    status: "ok";
+    message?: (string) | null;
+    data: Array<InstalledPlugin>;
+});
 
 export type ListPluginsError = unknown;
 

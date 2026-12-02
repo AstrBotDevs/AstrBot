@@ -11,14 +11,6 @@
   "titles": {
     "installedAstrBotPlugins": "Installed"
   },
-  "failedPlugins": {
-    "title": "Failed to Load Plugins ({count})",
-    "hint": "These plugins failed to load. You can try reloading or deleting them directly.",
-    "columns": {
-      "plugin": "Plugin",
-      "error": "Error"
-    }
-  },
   "search": {
     "placeholder": "Search extensions...",
     "marketPlaceholder": "Search market extensions..."
@@ -69,6 +61,7 @@
     "system": "System",
     "loading": "Loading...",
     "installed": "Installed",
+    "loadFailed": "Failed to load",
     "preset": "Preset",
     "unknown": "Unknown",
     "unsupported": "Incompatible version"

@@ -628,6 +628,7 @@ class PluginSourceBindRequest(OpenModel):
     install_method: str | None = None
     registry_url: str | None = None
     market_plugin_id: str | None = None
+    failed_dir_name: str | None = None
 
 
 class PluginUpdateRequest(OpenModel):
@@ -638,6 +639,8 @@ class PluginUpdateRequest(OpenModel):
     proxy: str | None = None
     download_url: str | None = None
     download_urls: dict[str, str] | None = None
+    failed_dir_name: str | None = None
+    failed_dir_names: list[str] | None = None
 
 
 class PluginByIdRequest(OpenModel):

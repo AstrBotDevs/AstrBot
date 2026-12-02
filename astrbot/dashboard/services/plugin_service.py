@@ -169,23 +169,33 @@ class PluginService:
         installed_at_resolver: InstalledAtResolver,
         serialize_pages: PluginPagesSerializer,
     ) -> tuple[list[dict], str | None]:
+        install_sources = await self.get_plugin_install_sources()
         plugins = [
             plugin
             for plugin in self.plugin_manager.context.get_all_stars()
-            if not (plugin_name and plugin.name != plugin_name)
+            if not self.is_ghost_plugin(plugin)
         ]
-        install_sources = await self.get_plugin_install_sources()
+        loaded_dirs = {(plugin.root_dir_name, plugin.reserved) for plugin in plugins}
+        failed_plugins = [
+            (self.get_failed_plugin_metadata(dir_name), record)
+            for dir_name, record in self.plugin_manager.failed_plugin_dict.items()
+        ]
+        failed_info = getattr(self.plugin_manager, "failed_plugin_info", None)
 
         async def process_plugin(plugin: StarMetadata):
             logo_url = await self.resolve_plugin_logo_url(plugin, logo_token_resolver)
             pages = await serialize_pages(plugin)
             return plugin, logo_url, pages
 
-        results = await asyncio.gather(*(process_plugin(plugin) for plugin in plugins))
+        results = await asyncio.gather(
+            *(
+                process_plugin(plugin)
+                for plugin in plugins
+                if not plugin_name or plugin.name == plugin_name
+            )
+        )
         payload = []
         for plugin, logo_url, pages in results:
-            if self.is_ghost_plugin(plugin):
-                continue
             payload.append(
                 {
                     **self.serialize_plugin_base(
@@ -197,11 +207,40 @@ class PluginService:
                             install_sources,
                         ),
                     ),
+                    "failed": False,
                     "pages": [page["name"] for page in pages],
                     "views": pages,
                 }
             )
-        return payload, getattr(self.plugin_manager, "failed_plugin_info", None)
+        for plugin, record in failed_plugins:
+            if (
+                plugin is None
+                or (plugin.root_dir_name, plugin.reserved) in loaded_dirs
+                or (
+                    plugin_name
+                    and plugin_name not in (plugin.name, plugin.root_dir_name)
+                )
+            ):
+                continue
+            payload.append(
+                {
+                    **self.serialize_plugin_base(
+                        plugin,
+                        logo_url=None,
+                        installed_at=None,
+                        install_source=self.resolve_effective_plugin_install_source(
+                            plugin, install_sources
+                        ),
+                    ),
+                    "failed": True,
+                    "error": record.get("error", "")
+                    if isinstance(record, dict)
+                    else str(record),
+                    "pages": [],
+                    "views": [],
+                }
+            )
+        return payload, failed_info
 
     async def list_plugins_from_dashboard_query(
         self,
@@ -674,6 +713,33 @@ class PluginService:
             if updates_enabled
             else PLUGIN_UPDATE_DISABLED_MESSAGE,
         }
+
+    def get_failed_plugin_metadata(self, dir_name: str) -> StarMetadata | None:
+        """Build management metadata for an installed plugin that failed to load.
+
+        Args:
+            dir_name: Installed directory recorded by the plugin manager.
+
+        Returns:
+            Metadata for the failed plugin, if the record still exists.
+        """
+        record = self.plugin_manager.failed_plugin_dict.get(dir_name)
+        if record is None:
+            return None
+        info = record if isinstance(record, dict) else {}
+        return StarMetadata(
+            name=info.get("name") or dir_name,
+            root_dir_name=dir_name,
+            activated=False,
+            reserved=bool(info.get("reserved")),
+            author=info.get("author"),
+            desc=info.get("desc"),
+            version=info.get("version"),
+            repo=info.get("repo"),
+            display_name=info.get("display_name"),
+            support_platforms=info.get("support_platforms") or [],
+            astrbot_version=info.get("astrbot_version"),
+        )
 
     def get_failed_plugins(self) -> dict:
         return self.plugin_manager.failed_plugin_dict
@@ -1400,11 +1466,14 @@ class PluginService:
             ),
         }
 
-    async def resolve_market_update_info(self, plugin_name: str) -> dict[str, Any]:
+    async def resolve_market_update_info(
+        self, plugin_name: str, *, failed_dir_name: str | None = None
+    ) -> dict[str, Any]:
         """Resolve update information from the original marketplace source.
 
         Args:
             plugin_name: Installed plugin metadata name.
+            failed_dir_name: Directory of a plugin that failed to load.
 
         Returns:
             Update information from the original registry entry.
@@ -1412,9 +1481,15 @@ class PluginService:
         Raises:
             PluginServiceError: If the plugin cannot be updated from a marketplace.
         """
-        plugin = self.find_plugin_by_name(plugin_name)
+        plugin = (
+            self.get_failed_plugin_metadata(failed_dir_name)
+            if failed_dir_name is not None
+            else self.find_plugin_by_name(plugin_name)
+        )
         if not plugin:
             raise PluginServiceError("插件不存在")
+        if failed_dir_name is not None and plugin.reserved:
+            raise PluginServiceError("该插件是 AstrBot 保留插件，无法更新。")
         records = await self.get_plugin_install_sources()
         record = self.resolve_plugin_install_source(plugin, records)
         if not isinstance(record, dict) or record.get("implicit"):
@@ -1480,14 +1555,25 @@ class PluginService:
         self._ensure_not_demo()
         payload = data if isinstance(data, dict) else {}
         plugin_name = str(payload.get("name") or "").strip()
-        plugin = self.find_plugin_by_name(plugin_name)
+        failed_dir_name = payload.get("failed_dir_name")
+        plugin = (
+            self.get_failed_plugin_metadata(failed_dir_name)
+            if failed_dir_name is not None
+            else self.find_plugin_by_name(plugin_name)
+        )
         if not plugin or not plugin.root_dir_name:
             raise PluginServiceError(
                 "插件不存在",
                 public_message="插件不存在",
             )
 
+        if failed_dir_name is not None and plugin.reserved:
+            raise PluginServiceError("该插件是 AstrBot 保留插件，无法更换插件源。")
         plugin_repo = str(plugin.repo or "").strip()
+        if not plugin_repo and failed_dir_name is not None:
+            records = await self.get_plugin_install_sources()
+            record = self.resolve_plugin_install_source(plugin, records) or {}
+            plugin_repo = str(record.get("repo") or "").strip()
         if not plugin_repo:
             raise PluginServiceError(
                 "当前插件缺少仓库地址，无法更换插件源。",
@@ -1520,9 +1606,8 @@ class PluginService:
                 record["name"] = plugin_name_value
                 record["marketplace_name"] = plugin_name_value.replace("_", "-")
 
-            for key in (plugin.root_dir_name, plugin.name):
-                if key:
-                    records.pop(key, None)
+            if plugin.name and failed_dir_name is None:
+                records.pop(plugin.name, None)
             records[plugin.root_dir_name] = record
             await self.save_plugin_install_sources(records)
             return record, "插件源已更新。"
@@ -1608,9 +1693,8 @@ class PluginService:
         if category is not None:
             record["category"] = category
 
-        for key in (plugin.root_dir_name, plugin.name):
-            if key:
-                records.pop(key, None)
+        if plugin.name and failed_dir_name is None:
+            records.pop(plugin.name, None)
         records[plugin.root_dir_name] = record
         await self.save_plugin_install_sources(records)
         return record, "插件源已更新。"
@@ -1619,14 +1703,28 @@ class PluginService:
         self,
         plugin_name: str,
         update_info: dict[str, Any],
+        *,
+        failed_dir_name: str | None = None,
     ) -> None:
         """Refresh stored source fields after a successful plugin update.
 
         Args:
             plugin_name: Installed plugin metadata name.
             update_info: Marketplace update information.
+            failed_dir_name: Directory of the recovered plugin.
         """
-        plugin = self.find_plugin_by_name(plugin_name)
+        plugin = (
+            next(
+                (
+                    star
+                    for star in self.plugin_manager.context.get_all_stars()
+                    if star.root_dir_name == failed_dir_name and not star.reserved
+                ),
+                None,
+            )
+            if failed_dir_name is not None
+            else self.find_plugin_by_name(plugin_name)
+        )
         if not plugin or not plugin.root_dir_name:
             return
         records = await self.get_plugin_install_sources()
@@ -1880,7 +1978,10 @@ class PluginService:
         payload = data if isinstance(data, dict) else {}
         plugin_name = payload["name"]
         proxy: str | None = payload.get("proxy", None)
-        update_info = await self.resolve_market_update_info(plugin_name)
+        failed_dir_name = payload.get("failed_dir_name")
+        update_info = await self.resolve_market_update_info(
+            plugin_name, failed_dir_name=failed_dir_name
+        )
         download_url = str(update_info.get("download_url") or "").strip()
         repo_url = str(update_info.get("repo") or "").strip()
         logger.info(f"Updating plugin {plugin_name}")
@@ -1889,9 +1990,11 @@ class PluginService:
             proxy or "",
             download_url=download_url,
             repo_url=repo_url,
+            failed_dir_name=failed_dir_name,
         )
-        await self.refresh_plugin_install_source_after_update(plugin_name, update_info)
-        await self.plugin_manager.reload(plugin_name)
+        await self.refresh_plugin_install_source_after_update(
+            plugin_name, update_info, failed_dir_name=failed_dir_name
+        )
         await self.sync_skills_after_plugin_change()
         logger.info(f"Updated plugin {plugin_name} successfully.")
         return None, "更新成功。"
@@ -1900,19 +2003,29 @@ class PluginService:
         self._ensure_not_demo()
         payload = data if isinstance(data, dict) else {}
         plugin_names: list[str] = payload.get("names") or []
+        failed_dir_names: list[str] = payload.get("failed_dir_names") or []
         proxy: str = payload.get("proxy", "")
 
-        if not isinstance(plugin_names, list) or not plugin_names:
+        if (
+            not isinstance(plugin_names, list)
+            or not isinstance(failed_dir_names, list)
+            or not (plugin_names or failed_dir_names)
+        ):
             raise PluginServiceError("插件列表不能为空")
+        targets = [(name, None) for name in plugin_names] + [
+            (dir_name, dir_name) for dir_name in failed_dir_names
+        ]
 
         results = []
         sem = asyncio.Semaphore(PLUGIN_UPDATE_CONCURRENCY)
 
-        async def _update_one(name: str):
+        async def _update_one(name: str, failed_dir_name: str | None):
             async with sem:
                 try:
                     logger.info(f"Updating plugin {name} as part of a batch update.")
-                    update_info = await self.resolve_market_update_info(name)
+                    update_info = await self.resolve_market_update_info(
+                        name, failed_dir_name=failed_dir_name
+                    )
                     download_url = str(update_info.get("download_url") or "").strip()
                     repo_url = str(update_info.get("repo") or "").strip()
                     await self.plugin_manager.update_plugin(
@@ -1920,10 +2033,12 @@ class PluginService:
                         proxy,
                         download_url=download_url,
                         repo_url=repo_url,
+                        failed_dir_name=failed_dir_name,
                     )
                     await self.refresh_plugin_install_source_after_update(
                         name,
                         update_info,
+                        failed_dir_name=failed_dir_name,
                     )
                     return {"name": name, "status": "ok", "message": "更新成功"}
                 except PluginServiceError as exc:
@@ -1947,10 +2062,10 @@ class PluginService:
                     }
 
         raw_results = await asyncio.gather(
-            *(_update_one(name) for name in plugin_names),
+            *(_update_one(name, dir_name) for name, dir_name in targets),
             return_exceptions=True,
         )
-        for name, result in zip(plugin_names, raw_results):
+        for (name, _), result in zip(targets, raw_results):
             if isinstance(result, asyncio.CancelledError):
                 raise result
             if isinstance(result, BaseException):
