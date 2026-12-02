@@ -309,12 +309,25 @@ class DelegatedAgentSession(NativeAgentSession):
             # 这些工具同样由插件注册表提供，所以按声明补全候选池；只在子代理显式
             # 声明了 tools 时补全，None（继承父代理）保持原行为，不扩大权限。
             resolve_candidates = list(resolve_candidates)
-            known_refs = {tool_ref(tool) for tool in resolve_candidates}
+            # 只把「父代理池里没有可用版本」的工具补进来：同名不同源时让父代理
+            # 已解析的实例继续占住 legacy name，避免后追加的变体把它顶掉。
+            known_refs = set()
+            known_names = set()
+            for candidate in resolve_candidates:
+                if getattr(candidate, "active", True):
+                    known_refs.add(tool_ref(candidate))
+                    known_names.add(candidate.name)
             for registered in plugin_tools:
                 ref = tool_ref(registered)
-                if ref not in known_refs:
-                    known_refs.add(ref)
-                    resolve_candidates.append(registered)
+                if (
+                    ref in known_refs
+                    or registered.name in known_names
+                    or not getattr(registered, "active", True)
+                ):
+                    continue
+                known_refs.add(ref)
+                known_names.add(registered.name)
+                resolve_candidates.append(registered)
         selected = resolve_tools(conversation.tools, resolve_candidates)
         registered_by_ref = {tool_ref(tool): tool for tool in plugin_tools}
         tools = ToolSet()
@@ -338,6 +351,10 @@ class DelegatedAgentSession(NativeAgentSession):
             ):
                 tool = registered_by_ref.get(tool_ref(tool))
             if tool is None or not tool.active:
+                continue
+            # 父代理捕获候选之后插件可能被重载或停用，按当前注册表再确认一次。
+            live_tool = manager.get_func(tool.name)
+            if live_tool is not None and not getattr(live_tool, "active", True):
                 continue
             metadata = (
                 star_map.get(tool.handler_module_path)

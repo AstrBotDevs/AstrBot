@@ -465,3 +465,77 @@ async def test_expert_tool_declared_outside_parent_toolset_still_resolves(
     worker_tools = create_runner.call_args.args[2].func_tool
     assert worker_tools is not None
     assert painter.name in worker_tools.names()
+
+
+@pytest.mark.asyncio
+async def test_expert_tool_disabled_after_parent_snapshot_is_not_exposed(
+    environment, monkeypatch
+):
+    env = environment
+    # 父代理侧的快照仍是 active；注册表里的同名工具此刻已经被停用。
+    snapshot = FunctionTool(
+        name="generate_selfie", description="Selfie", parameters={}
+    )
+    disabled = FunctionTool(
+        name="generate_selfie", description="Selfie", parameters={}, active=False
+    )
+    env.manager.func_list.append(disabled)
+    env.context.persona_manager.get_persona_v3_by_id.return_value = {
+        "prompt": "Painter instructions",
+        "tools": [snapshot.name],
+    }
+    env.root.delegable_tools = ToolSet()
+    env.root.plugin_tools = ToolSet([snapshot])
+    selected = await env.save_agent("painter", persona_id="painter")
+    from astrbot.core.astr_agent_runtime import delegated_session
+
+    create_runner = AsyncMock(wraps=delegated_session.create_native_runner)
+    monkeypatch.setattr(delegated_session, "create_native_runner", create_runner)
+    agent = await env.native.spawn_agent(
+        env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
+    )
+    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    assert create_runner.call_args.args[2].func_tool is None
+
+
+@pytest.mark.asyncio
+async def test_expert_same_name_variant_keeps_parent_selected_tool(
+    environment, monkeypatch
+):
+    env = environment
+    parent_tool = FunctionTool(
+        name="generate_image", description="Parent", parameters={}
+    )
+    from astrbot.core.star.star import StarMetadata, star_map
+
+    monkeypatch.setitem(
+        star_map,
+        "demo_plugin.main",
+        StarMetadata(name="demo_plugin", author="demo"),
+    )
+    variant = FunctionTool(
+        name="generate_image",
+        description="Registry variant",
+        parameters={},
+        handler_module_path="demo_plugin.main",
+    )
+    env.manager.func_list.extend([parent_tool, variant])
+    env.context.persona_manager.get_persona_v3_by_id.return_value = {
+        "prompt": "Painter instructions",
+        "tools": [parent_tool.name],
+    }
+    # 父代理解析出的是自己的实例；注册表快照里另有同名但不同来源的变体。
+    env.root.delegable_tools = ToolSet([parent_tool])
+    env.root.plugin_tools = ToolSet([parent_tool, variant])
+    selected = await env.save_agent("painter", persona_id="painter")
+    from astrbot.core.astr_agent_runtime import delegated_session
+
+    create_runner = AsyncMock(wraps=delegated_session.create_native_runner)
+    monkeypatch.setattr(delegated_session, "create_native_runner", create_runner)
+    agent = await env.native.spawn_agent(
+        env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
+    )
+    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+    worker_tools = create_runner.call_args.args[2].func_tool
+    assert worker_tools is not None
+    assert worker_tools.get_tool("generate_image") is parent_tool
