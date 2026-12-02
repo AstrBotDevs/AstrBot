@@ -3275,6 +3275,12 @@ async def test_v1_failed_plugin_can_bind_a_source_and_update(
     stars = manager.context.get_all_stars()
     monkeypatch.setattr(stars[0], "activated", False)
     monkeypatch.setattr(manager.context, "get_all_stars", lambda: stars)
+    monkeypatch.setattr(
+        manager.context,
+        "get_registered_star",
+        lambda name: next((star for star in stars if star.name == name), None),
+        raising=False,
+    )
     monkeypatch.setattr(manager, "plugin_store_path", str(tmp_path), raising=False)
     monkeypatch.setattr(service, "get_plugin_install_sources", AsyncMock(side_effect=lambda: sources.copy()))
     monkeypatch.setattr(service, "save_plugin_install_sources", AsyncMock(side_effect=sources.update))
@@ -3306,7 +3312,7 @@ async def test_v1_failed_plugin_can_bind_a_source_and_update(
 
     response = await asgi_client.post(
         f"/api/v1/plugins/{dir_name}/source",
-        json={"install_method": "repository", "failed_dir_name": dir_name},
+        json={"install_method": "repository"},
         headers=headers,
     )
     assert response.json()["status"] == "ok"
@@ -3314,9 +3320,7 @@ async def test_v1_failed_plugin_can_bind_a_source_and_update(
 
     response = await asgi_client.post(
         "/api/v1/plugins/update",
-        json={"failed_dir_names": [dir_name]}
-        if batch
-        else {"plugin_id": dir_name, "failed_dir_name": dir_name},
+        json={"plugin_ids": [dir_name]} if batch else {"plugin_id": dir_name},
         headers=headers,
     )
     assert response.json()["status"] == "ok"
@@ -3332,6 +3336,28 @@ async def test_v1_failed_plugin_can_bind_a_source_and_update(
     assert cards[0]["version"] == "2.0.0"
     response = await asgi_client.get("/api/v1/plugins/failed", headers=headers)
     assert response.json()["data"] == {}
+
+
+@pytest.mark.asyncio
+async def test_v1_plugin_update_rejects_ambiguous_installation_id(
+    asgi_app: FastAPI,
+    asgi_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    manager = asgi_app.state.services.plugins.plugin_manager
+    loaded = StarMetadata(name="shared_id", root_dir_name="loaded_dir")
+    manager.failed_plugin_dict["shared_id"] = {"name": "failed_plugin"}
+    monkeypatch.setattr(manager.context, "get_registered_star", Mock(return_value=loaded), raising=False)
+    update = AsyncMock()
+    monkeypatch.setattr(manager, "update_plugin", update, raising=False)
+
+    response = await asgi_client.post(
+        "/api/v1/plugins/update", json={"plugin_id": "shared_id"}, headers=_jwt_headers()
+    )
+
+    assert response.json()["status"] == "error"
+    assert "匹配多个安装" in response.json()["message"]
+    update.assert_not_awaited()
 
 
 @pytest.mark.asyncio

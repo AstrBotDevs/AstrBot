@@ -551,14 +551,6 @@ export type PluginBatchUpdateRequest = {
      */
     plugin_id?: string;
     plugin_ids?: Array<(string)>;
-    /**
-     * Installed directory for a single failed plugin update with plugin_id.
-     */
-    failed_dir_name?: string;
-    /**
-     * Installed directories of failed plugins to include in a batch update.
-     */
-    failed_dir_names?: Array<(string)>;
     reinstall?: boolean;
     update_all?: boolean;
     [key: string]: unknown | string | boolean;
@@ -593,10 +585,6 @@ export type PluginSourceBindRequest = {
     install_method?: string;
     registry_url?: (string) | null;
     market_plugin_id?: string;
-    /**
-     * Installed directory of a plugin that failed to load.
-     */
-    failed_dir_name?: string;
 };
 
 export type PluginSourceRequest = {
@@ -607,10 +595,6 @@ export type PluginSourceRequest = {
 
 export type PluginUpdateRequest = {
     reinstall?: boolean;
-    /**
-     * Installed directory of a plugin that failed to load.
-     */
-    failed_dir_name?: string;
 };
 
 export type PluginUploadInstallRequest = {

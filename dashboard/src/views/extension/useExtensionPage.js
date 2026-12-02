@@ -804,12 +804,10 @@ export const useExtensionPage = (initialTab = "installed") => {
 
     updateSubmitting.value = true;
     try {
-      const failedDirName = ext.failed ? ext.root_dir_name : undefined;
-      const res = await pluginApi.update(failedDirName || ext.name, {
+      const res = await pluginApi.update(ext.failed ? ext.root_dir_name : ext.name, {
         proxy: getUpdateDownloadUrl(ext)
           ? ""
           : getRepositoryProxy(ext.repo || ext.install_source?.repo),
-        failed_dir_name: failedDirName,
       });
 
       if (res.data.status === "error") {
@@ -851,10 +849,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     updateAllError.value = "";
     try {
       const res = await pluginApi.updateMany({
-        names: targets.filter((ext) => !ext.failed).map((ext) => ext.name),
-        failed_dir_names: targets
-          .filter((ext) => ext.failed)
-          .map((ext) => ext.root_dir_name),
+        plugin_ids: targets.map((ext) => ext.failed ? ext.root_dir_name : ext.name),
         proxy: getSelectedGitHubProxy(),
       });
 
@@ -1563,11 +1558,10 @@ export const useExtensionPage = (initialTab = "installed") => {
               registry_url: candidate.registry_url,
               market_plugin_id: candidate.market_plugin_id,
             };
-      const failedDirName = extension.failed ? extension.root_dir_name : undefined;
-      const res = await pluginApi.bindSource(failedDirName || extension.name, {
-        ...payload,
-        failed_dir_name: failedDirName,
-      });
+      const res = await pluginApi.bindSource(
+        extension.failed ? extension.root_dir_name : extension.name,
+        payload,
+      );
       if (res.data.status === "error") {
         toast(res.data.message, "error");
         return;

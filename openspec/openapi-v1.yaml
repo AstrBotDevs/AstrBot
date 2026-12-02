@@ -6629,9 +6629,6 @@ components:
         reinstall:
           type: boolean
           default: false
-        failed_dir_name:
-          type: string
-          description: Installed directory of a plugin that failed to load.
       additionalProperties: false
 
     PluginSourceBindRequest:
@@ -6644,9 +6641,6 @@ components:
           nullable: true
         market_plugin_id:
           type: string
-        failed_dir_name:
-          type: string
-          description: Installed directory of a plugin that failed to load.
       additionalProperties: false
 
     PluginBatchUpdateRequest:
@@ -6659,14 +6653,6 @@ components:
           type: array
           items:
             type: string
-        failed_dir_name:
-          type: string
-          description: Installed directory for a single failed plugin update with plugin_id.
-        failed_dir_names:
-          type: array
-          items:
-            type: string
-          description: Installed directories of failed plugins to include in a batch update.
         reinstall:
           type: boolean
           default: false
