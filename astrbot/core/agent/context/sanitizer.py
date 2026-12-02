@@ -1,7 +1,7 @@
 """Context Sanitizer for multi-turn conversations and agent execution.
 
 Addresses Issue #10195:
-- Strips historical reasoning chains (<think> blocks, ThinkPart) from prior completed turns.
+- Strips historical reasoning chains (<think> blocks, unsigned ThinkPart) from prior completed turns.
 - Compacts or truncates bulky historical tool call results (role='tool') from prior completed turns.
 - Prunes historical image parts and heavy data URIs when sanitize_historical_images is enabled.
 - Ensures the active/current turn retains full reasoning, tool execution, and multimedia content.
@@ -122,7 +122,7 @@ class ContextSanitizer:
     def _sanitize_assistant_message(
         self, msg: Message | dict[str, Any]
     ) -> Message | dict[str, Any]:
-        """Remove reasoning / thought content from a historical assistant message."""
+        """Strip unsigned reasoning while preserving provider-signed thinking blocks."""
         if isinstance(msg, dict):
             new_msg = copy.deepcopy(msg)
             content = new_msg.get("content")
@@ -130,8 +130,12 @@ class ContextSanitizer:
                 filtered_parts = []
                 for part in content:
                     if isinstance(part, ThinkPart):
-                        continue
-                    if isinstance(part, dict) and part.get("type") == "think":
+                        part = part.model_dump()
+                    if (
+                        isinstance(part, dict)
+                        and part.get("type") == "think"
+                        and not part.get("encrypted")
+                    ):
                         continue
                     if isinstance(part, TextPart):
                         cleaned_text = _THINK_TAG_REGEX.sub("", part.text).strip()
@@ -157,12 +161,15 @@ class ContextSanitizer:
 
         new_msg = copy.copy(msg)
         if isinstance(new_msg.content, list):
-            # Filter out ThinkPart
             filtered_parts = []
             for part in new_msg.content:
-                if isinstance(part, ThinkPart):
+                if isinstance(part, ThinkPart) and not part.encrypted:
                     continue
-                if isinstance(part, dict) and part.get("type") == "think":
+                if (
+                    isinstance(part, dict)
+                    and part.get("type") == "think"
+                    and not part.get("encrypted")
+                ):
                     continue
                 if isinstance(part, TextPart):
                     cleaned_text = _THINK_TAG_REGEX.sub("", part.text).strip()

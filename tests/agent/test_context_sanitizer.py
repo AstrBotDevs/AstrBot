@@ -1,5 +1,6 @@
 """Comprehensive test suite for ContextSanitizer (Issue #10195)."""
 
+import base64
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -102,6 +103,57 @@ class TestContextSanitizer:
         assert isinstance(turn2_assistant.content[0], ThinkPart)
         assert turn2_assistant.content[0].think == "Now thinking about 2+2."
         assert turn2_assistant.content[1].text == "2+2=4"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["message", "dict"])
+    async def test_signed_thought_survives_provider_serialization(self, as_dict):
+        from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
+        from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
+
+        signature = base64.b64encode(b"signature").decode("ascii")
+        history = [
+            Message(role="user", content="Count."),
+            Message(
+                role="assistant",
+                content=[
+                    ThinkPart(think="signed reasoning", encrypted=signature),
+                    ThinkPart(think="unsigned reasoning"),
+                    TextPart(text="Calling the tool."),
+                ],
+                tool_calls=[
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "count", "arguments": "{}"},
+                    }
+                ],
+            ),
+            Message(role="tool", tool_call_id="call-1", content="3"),
+            Message(role="user", content="Next question."),
+        ]
+        if as_dict:
+            history = [msg.model_dump(exclude_none=True) for msg in history]
+        projected = ContextSanitizer(sanitize_historical_thoughts=True).sanitize(
+            history
+        )
+        if not as_dict:
+            projected = [msg.model_dump(exclude_none=True) for msg in projected]
+
+        anthropic = ProviderAnthropic.__new__(ProviderAnthropic)
+        _, payload = anthropic._prepare_payload(projected)
+        assert payload[1]["content"][0] == {
+            "type": "thinking",
+            "thinking": "signed reasoning",
+            "signature": signature,
+        }
+        assert any(block.get("id") == "call-1" for block in payload[1]["content"])
+        gemini = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+        contents = await gemini._prepare_conversation({"messages": projected})
+        assert contents[1].parts[0].thought_signature == b"signature"
+        assert any(
+            p.function_call and p.function_call.name == "count"
+            for p in contents[1].parts
+        )
 
     def test_sanitize_historical_think_tags_in_plain_text(self):
         """Historical <think> tags in plain string content must be stripped."""
