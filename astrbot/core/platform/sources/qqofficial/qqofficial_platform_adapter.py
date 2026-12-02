@@ -240,14 +240,15 @@ class botClient(Client):
     async def on_group_at_message_create(
         self, message: botpy.message.GroupMessage
     ) -> None:
-        await self.on_group_message_create(message)
+        await self.on_group_message_create(message, force_group_mention=True)
 
     async def on_group_message_create(
-        self, message: botpy.message.GroupMessage
+        self, message: botpy.message.GroupMessage, *, force_group_mention: bool = False
     ) -> None:
         abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
             message,
             MessageType.GROUP_MESSAGE,
+            force_group_mention=force_group_mention,
             bot=self,
         )
         abm.group_id = cast(str, message.group_openid)
@@ -962,6 +963,7 @@ class QQOfficialPlatformAdapter(Platform):
         | botpy.message.C2CMessage,
         message_type: MessageType,
         *,
+        force_group_mention: bool = False,
         bot: Client | None = None,
     ) -> AstrBotMessage:
         """Parse a QQ message and optionally enrich its group before event creation.
@@ -969,6 +971,7 @@ class QQOfficialPlatformAdapter(Platform):
         Args:
             message: Incoming QQ message with preserved raw payload fields.
             message_type: AstrBot message type for this event.
+            force_group_mention: Treat a GROUP_AT_MESSAGE_CREATE event as a bot mention.
             bot: Authenticated client used for cached QQ group metadata lookups.
 
         Returns:
@@ -1075,11 +1078,18 @@ class QQOfficialPlatformAdapter(Platform):
                     for mention in mentions
                     if getattr(mention, "id", None) is not None
                 }
-                msg.extend(
-                    QQOfficialPlatformAdapter._parse_ordered_mentions(
-                        message.content, mention_names
-                    )
+                components = QQOfficialPlatformAdapter._parse_ordered_mentions(
+                    message.content, mention_names
                 )
+                # QQ may signal a bot mention without including an inline tag.
+                if (force_group_mention or bot_mentions) and not any(
+                    isinstance(component, At) and component.qq == abm.self_id
+                    for component in components
+                ):
+                    msg.append(
+                        At(qq=abm.self_id, name=mention_names.get(abm.self_id, ""))
+                    )
+                msg.extend(components)
                 if not msg:
                     msg.append(Plain(""))
             else:
