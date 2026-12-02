@@ -715,3 +715,403 @@ async def test_create_provider_rolls_back_when_loading_fails():
 
     assert providers == []
     config.save_config.assert_not_called()
+
+
+def _gemini_provider(handler, **overrides):
+    from astrbot.core.provider.sources.gemini_decision_source import (
+        GeminiDecisionProvider,
+    )
+
+    config = {
+        "id": "gemini_decision_test",
+        "type": "gemini_decision",
+        "api_base": "https://generativelanguage.googleapis.com/v1beta",
+        "model": "gemini-decision-1",
+        "key": "AIza-test-key",
+        "timeout": 5,
+        "custom_headers": {"X-Test": "yes"},
+    }
+    config.update(overrides)
+    return GeminiDecisionProvider(
+        config,
+        {},
+        transport=httpx.MockTransport(handler),
+    )
+
+
+@pytest.mark.asyncio
+async def test_gemini_decision_batch_noul_choice_score_and_float32_tolerance():
+    from astrbot.core.provider.entities import (
+        DecisionScoreAnswer,
+        DecisionScoreQuestion,
+    )
+
+    captured = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(
+            {
+                "url": str(request.url),
+                "x_goog": request.headers.get("x-goog-api-key"),
+                "auth": request.headers.get("authorization"),
+                "custom": request.headers.get("x-test"),
+                "body": json.loads(request.content),
+            }
+        )
+        body = captured[-1]["body"]
+        if "test" in body["questions"]:
+            return httpx.Response(
+                200,
+                json={"answers": {"test": {"type": "noul", "noul": 0.99, "confidence": 0.99}}},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "is_damaged": {"type": "noul", "noul": 0.94, "confidence": 0.94},
+                    "queue": {
+                        "type": "choice",
+                        "choice": "replacements",
+                        "confidence": 0.85,
+                        "probabilities": {
+                            "billing": 0.1500000143423677,
+                            "replacements": 0.8499999642372131,
+                        },
+                    },
+                    "severity": {
+                        "type": "score",
+                        "score": 0.9999,
+                        "confidence": 0.3333,
+                        "legend": {"0": "low", "1": "medium", "2": "high"},
+                        "probabilities": {"0": 0.3333, "1": 0.3333, "2": 0.3333},
+                    },
+                }
+            },
+        )
+
+    provider = _gemini_provider(handler)
+    try:
+        answers = await provider.ask(
+            {
+                "is_damaged": DecisionBooleanQuestion(
+                    "Did the item arrive damaged?",
+                    criteria={"true": "Physical damage", "false": "No damage"},
+                ),
+                "queue": DecisionChoiceQuestion(
+                    instructions="Which queue should handle this?",
+                    criteria={"billing": "Invoices", "replacements": "Damaged items"},
+                ),
+                "severity": DecisionScoreQuestion(
+                    instructions="How severe is this issue?",
+                    criteria=["low", "medium", "high"],
+                ),
+            },
+            "The blue mug arrived cracked.",
+        )
+        await provider.test()
+    finally:
+        await provider.terminate()
+
+    assert captured[0]["url"] == "https://generativelanguage.googleapis.com/v1beta/decisions"
+    assert captured[0]["x_goog"] == "AIza-test-key"
+    assert captured[0]["auth"] is None
+    assert captured[0]["custom"] == "yes"
+    assert captured[0]["body"] == {
+        "model": "gemini-decision-1",
+        "input": "The blue mug arrived cracked.",
+        "questions": {
+            "is_damaged": {
+                "type": "noul",
+                "instructions": "Did the item arrive damaged?",
+                "criteria": {
+                    "true_description": "Physical damage",
+                    "false_description": "No damage",
+                },
+            },
+            "queue": {
+                "type": "choice",
+                "instructions": "Which queue should handle this?",
+                "criteria": {"billing": "Invoices", "replacements": "Damaged items"},
+            },
+            "severity": {
+                "type": "score",
+                "instructions": "How severe is this issue?",
+                "criteria": ["low", "medium", "high"],
+            },
+        },
+    }
+    assert captured[1]["body"]["input"] == "{}"
+    assert "criteria" not in captured[1]["body"]["questions"]["test"]
+
+    assert answers["is_damaged"] == DecisionBooleanAnswer(probability=0.94)
+    assert isinstance(answers["queue"], DecisionChoiceAnswer)
+    assert answers["queue"].choice == "replacements"
+    assert answers["queue"].probability == pytest.approx(0.8499999642372131)
+    assert isinstance(answers["severity"], DecisionScoreAnswer)
+    assert answers["severity"].score == pytest.approx(0.9999)
+    assert answers["severity"].legend == {"0": "low", "1": "medium", "2": "high"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("api_base", "auth_mode", "expected_url", "expected_x_goog", "expected_auth"),
+    [
+        (
+            "https://generativelanguage.googleapis.com",
+            "auto",
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            "k1",
+            None,
+        ),
+        (
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            "auto",
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            "k1",
+            None,
+        ),
+        (
+            "https://openrouter.ai/api/v1",
+            "auto",
+            "https://openrouter.ai/api/v1/decisions",
+            None,
+            "Bearer k1",
+        ),
+        (
+            "https://relay.example.com/v1beta",
+            "auto",
+            "https://relay.example.com/v1beta/decisions",
+            None,
+            "Bearer k1",
+        ),
+        (
+            "https://relay.example.com/v1beta",
+            "x-goog-api-key",
+            "https://relay.example.com/v1beta/decisions",
+            "k1",
+            None,
+        ),
+        (
+            "https://generativelanguage.googleapis.com/v1beta",
+            "bearer",
+            "https://generativelanguage.googleapis.com/v1beta/decisions",
+            None,
+            "Bearer k1",
+        ),
+    ],
+)
+async def test_gemini_decision_endpoint_and_auth_modes(
+    api_base, auth_mode, expected_url, expected_x_goog, expected_auth
+):
+    provider = _gemini_provider(
+        lambda request: httpx.Response(200, json={"answers": {}}),
+        api_base=api_base,
+        auth_mode=auth_mode,
+        key="k1",
+    )
+    try:
+        assert provider.endpoint == expected_url
+        assert provider.client.headers.get("x-goog-api-key") == expected_x_goog
+        assert provider.client.headers.get("authorization") == expected_auth
+    finally:
+        await provider.terminate()
+
+    with pytest.raises(ValueError, match="auth_mode"):
+        _gemini_provider(
+            lambda request: httpx.Response(200, json={"answers": {}}),
+            auth_mode="invalid",
+        )
+
+
+@pytest.mark.asyncio
+async def test_gemini_decision_multimodal_input_and_plain_business_dict():
+    sent_bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent_bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"answers": {"ok": {"type": "noul", "noul": 0.8, "confidence": 0.8}}},
+        )
+
+    provider = _gemini_provider(handler)
+    try:
+        await provider.ask(
+            {"ok": DecisionBooleanQuestion("Visible damage in attachment?")},
+            [
+                "Customer photo and voice note",
+                {"type": "image", "data": b"\x89PNG", "mime_type": "image/png"},
+                {"type": "image", "data": "data:image/jpeg;base64,QUJD"},
+                {"type": "audio", "data": "UklGRg==", "mime_type": "audio/wav"},
+            ],
+        )
+        await provider.ask(
+            {"ok": DecisionBooleanQuestion("Needs escalation?")},
+            {"type": "refund", "amount": 42},
+        )
+    finally:
+        await provider.terminate()
+
+    assert sent_bodies[0]["input"] == [
+        {"type": "text", "text": "Customer photo and voice note"},
+        {"type": "image", "data": "iVBORw==", "mime_type": "image/png"},
+        {"type": "image", "data": "QUJD", "mime_type": "image/jpeg"},
+        {"type": "audio", "data": "UklGRg==", "mime_type": "audio/wav"},
+    ]
+    assert sent_bodies[1]["input"] == '{"type": "refund", "amount": 42}'
+
+
+@pytest.mark.asyncio
+async def test_gemini_decision_rejects_blocked_and_malformed_answers():
+    from astrbot.core.provider.entities import DecisionScoreQuestion
+
+    provider = _gemini_provider(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "prompt_feedback": {
+                    "block_reason": "safety",
+                    "block_reason_message": "Unsafe content",
+                }
+            },
+        )
+    )
+    try:
+        with pytest.raises(DecisionError, match="blocked \\(safety\\): Unsafe content"):
+            await provider.ask({"flag": DecisionBooleanQuestion("Safe?")}, "input")
+    finally:
+        await provider.terminate()
+
+    bad_payloads = [
+        {
+            "answers": {
+                "c": {
+                    "type": "choice",
+                    "choice": "a",
+                    "confidence": 0.4,
+                    "probabilities": {"a": 0.4, "b": 0.1},
+                }
+            }
+        },
+        {
+            "answers": {
+                "c": {
+                    "type": "choice",
+                    "choice": "a",
+                    "confidence": 0.9,
+                    "probabilities": {"a": float("nan"), "b": 1.0},
+                }
+            }
+        },
+        {
+            "answers": {
+                "c": {
+                    "type": "choice",
+                    "choice": "a",
+                    "confidence": 1.0,
+                    "probabilities": {"a": 1.0, "b": -0.0001},
+                }
+            }
+        },
+    ]
+    for payload in bad_payloads:
+        bad_provider = _gemini_provider(
+            lambda request, p=payload: httpx.Response(
+                200,
+                content=json.dumps(p, allow_nan=True).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+        )
+        try:
+            with pytest.raises(DecisionError, match="invalid choice answer"):
+                await bad_provider.ask(
+                    {"c": DecisionChoiceQuestion("Pick?", {"a": "A", "b": "B"})},
+                    "text",
+                )
+        finally:
+            await bad_provider.terminate()
+
+    bad_score_provider = _gemini_provider(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "s": {
+                        "type": "score",
+                        "score": 1.9,
+                        "confidence": 0.8,
+                        "legend": {"0": "low", "1": "mid", "2": "high"},
+                        "probabilities": {"0": 0.8, "1": 0.1, "2": 0.1},
+                    }
+                }
+            },
+        )
+    )
+    try:
+        with pytest.raises(DecisionError, match="invalid score answer"):
+            await bad_score_provider.ask(
+                {"s": DecisionScoreQuestion("Rate?", ["low", "mid", "high"])},
+                "text",
+            )
+    finally:
+        await bad_score_provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_gemini_decision_template_config_validation_and_provider_manager(
+    monkeypatch,
+):
+    from astrbot.core.provider.sources.gemini_decision_source import (
+        GeminiDecisionProvider,
+    )
+    from astrbot.dashboard.services.config_service import validate_config
+
+    monkeypatch.setenv("ASTRBOT_TEST_GEMINI_DECISION_KEY", "AIza-env")
+    metadata = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"]
+    template = metadata["config_template"]["Gemini Decisions"]
+    assert template["type"] == "gemini_decision"
+    assert template["provider"] == "google"
+    assert template["provider_type"] == "decision"
+    assert template["api_base"] == "https://generativelanguage.googleapis.com/v1beta"
+    assert template["model"] == "gemini-decision-1"
+    assert template["auth_mode"] == "auto"
+    assert metadata["items"]["auth_mode"]["condition"] == {"type": "gemini_decision"}
+
+    errors, saved = validate_config(
+        {"provider": [{**template, "key": "$ASTRBOT_TEST_GEMINI_DECISION_KEY"}]},
+        CONFIG_METADATA_2,
+        is_core=True,
+    )
+    assert errors == []
+    assert saved["provider"][0]["key"] == "$ASTRBOT_TEST_GEMINI_DECISION_KEY"
+
+    config = {
+        "provider": [],
+        "provider_sources": [],
+        "provider_settings": {},
+    }
+    acm = MagicMock()
+    acm.confs = {"default": config}
+    acm.get_conf.return_value = config
+    persona_manager = MagicMock()
+    persona_manager.default_persona = ""
+    manager = ProviderManager(acm, MagicMock(), persona_manager)
+
+    await manager.load_provider(
+        {
+            **template,
+            "id": "gemini_dec",
+            "key": "$ASTRBOT_TEST_GEMINI_DECISION_KEY",
+        }
+    )
+    loaded = manager.inst_map["gemini_dec"]
+    try:
+        assert isinstance(loaded, GeminiDecisionProvider)
+        assert loaded.meta().provider_type == ProviderType.DECISION
+        assert loaded.meta().model == "gemini-decision-1"
+        assert loaded.client.headers.get("x-goog-api-key") == "AIza-env"
+        assert manager.curr_decision_provider_inst is loaded
+    finally:
+        await manager.terminate_provider("gemini_dec")
+
+    assert loaded.client.is_closed
