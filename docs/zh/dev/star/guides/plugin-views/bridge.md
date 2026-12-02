@@ -11,6 +11,7 @@
 | `view.subscribe`、`view.action` | — | 支持 | — |
 | `apiGet`、`apiPost`、上传下载、SSE | 支持 | — | 支持 |
 | `chat.fill`、`chat.send` | — | — | 支持 |
+| `openExternal`（及 `<a target="_blank">` 外链） | 支持 | 支持 | 支持 |
 
 未支持的操作返回 `UNSUPPORTED_CAPABILITY`。`AstrBotPluginPage` 是兼容别名，新代码使用 `AstrBotPluginView`。
 
@@ -326,6 +327,22 @@ chat.send(text: string): Promise<ChatResult>
 
 `chat.fill()` 将文字追加到当前草稿并聚焦输入框，`chat.send()` 发到当前会话并保留原草稿与附件。两者成功都返回 `{ sessionId: string | null }`。`send` 要求已有会话且没有正在生成的回答，在发送请求被接受后完成，不等待回答。输入不能为空白，长度不能超过 100,000 个 UTF-16 码元。宿主条件与示例见[工作台页面](./workbench.md)。
 
+### `openExternal(url)`
+
+```ts
+openExternal(url: string): Promise<OpenExternalResult>
+```
+
+通过 Dashboard 宿主以 `noopener,noreferrer` 在新标签页中打开跨域 `http:` / `https:` 链接，无需放宽 iframe sandbox 权限：
+
+```js
+button.addEventListener("click", async () => {
+  await bridge.openExternal("https://docs.astrbot.app/");
+});
+```
+
+对于指向跨域 `http(s)` 地址的 `<a href="https://..." target="_blank">` 链接，bridge SDK 也会在真实用户点击时自动拦截并转交 `openExternal()` 打开。相对路径、与 Dashboard 同源的 URL、包含内嵌凭据的 URL、非 `http(s)` 协议（如 `javascript:`、`data:`）以及缺少用户手势激活的调用都会被宿主拒绝（`INVALID_EXTERNAL_URL` 或 `USER_ACTIVATION_REQUIRED`）。
+
 ## 返回值与错误类型 {#result-types}
 
 <<< ../../../../../public/types/astrbot-plugin-view.d.ts#results{ts}
@@ -478,7 +495,7 @@ AstrBot 通过路径令牌（path token）为视图资源鉴权：入口配置�
 allow-scripts allow-forms allow-downloads
 ```
 
-视图不能直接访问 Dashboard cookies、LocalStorage 或父页面 DOM，也不能绕过 bridge 复用 Dashboard auth。所有需要 Dashboard 身份的操作都应该走 bridge。
+视图不能直接访问 Dashboard cookies、LocalStorage 或父页面 DOM，也不能绕过 bridge 复用 Dashboard auth 或直接弹出脱离沙盒的新窗口。所有需要 Dashboard 身份或打开外部链接的操作都应该走 bridge（`openExternal` 会校验跨域 `http(s)` 地址、要求用户手势激活，并始终以 `noopener,noreferrer` 打开）。
 
 资源响应会带上安全头，包括：
 
