@@ -219,9 +219,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       const category = plugin.market_category;
       if (!category) continue;
       const item = categories.get(category.id);
-      if (item) {
-        item.count += 1;
-      } else {
+      if (!item) {
         categories.set(category.id, {
           value: category.id,
           label: categoryName(category),
