@@ -94,6 +94,8 @@ For authors, **Submit My Extension** at the bottom of the market opens the [Astr
 
 You can manually install a plugin that is not listed in the market, or a specific package supplied by its author. Click the **Install (+)** button in the lower-right corner of the installed plugins or market page.
 
+The WebUI blocks installation when the plugin's declared AstrBot version range excludes your current version. The marketplace disables the install button. For repository links and ZIP uploads, the WebUI shows the required version after reading the plugin metadata.
+
 ### Install from a URL
 
 1. Select **Install from URL**.

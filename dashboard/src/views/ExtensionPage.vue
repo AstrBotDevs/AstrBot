@@ -70,9 +70,7 @@ const {
   marketInstallLink,
   installSubmitting,
   resolveMarketInstallLink,
-  installSupport,
   installUrlValidation,
-  versionSupportDialog,
   showUninstallDialog,
   uninstallTarget,
   showSourceDialog,
@@ -155,9 +153,6 @@ const {
   saveCustomSource,
   trimExtensionName,
   checkAlreadyInstalled,
-  showVersionSupportWarning,
-  continueInstallIgnoringVersionWarning,
-  cancelInstallOnVersionWarning,
   newExtension,
   normalizePlatformList,
   getPlatformDisplayList,
@@ -172,7 +167,6 @@ const {
   selectedUpdateSourceUrl,
   updateUsesRepositorySource,
   updateUsesGithubArchiveSource,
-  checkInstallVersionSupport,
   refreshPluginMarket,
   handleLocaleChange,
   searchDebounceTimer,
@@ -634,31 +628,6 @@ const updateDialogPluginLogo = computed(() => {
     </v-card>
   </v-dialog>
 
-  <!-- 版本不兼容警告对话框 -->
-  <v-dialog v-model="versionSupportDialog.show" width="520" persistent>
-    <v-card>
-      <v-card-title class="text-h3 pa-4 pb-0 pl-6 d-flex align-center">
-        <v-icon color="warning" class="mr-2">mdi-alert</v-icon>
-        {{ tm("dialogs.versionSupport.title") }}
-      </v-card-title>
-      <v-card-text>
-        <div class="mb-2">{{ tm("dialogs.versionSupport.message") }}</div>
-        <div class="text-medium-emphasis">
-          {{ versionSupportDialog.message }}
-        </div>
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer></v-spacer>
-        <v-btn color="grey" variant="text" @click="cancelInstallOnVersionWarning">
-          {{ tm("dialogs.versionSupport.cancel") }}
-        </v-btn>
-        <v-btn color="warning" variant="tonal" @click="continueInstallIgnoringVersionWarning">
-          {{ tm("dialogs.versionSupport.confirm") }}
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
-
   <!-- 上传插件对话框 -->
   <v-dialog
     :model-value="dialog"
@@ -768,17 +737,14 @@ const updateDialogPluginLogo = computed(() => {
               }}
             </v-chip>
             <v-alert
-              v-if="
-                selectedInstallPlugin.astrbot_version &&
-                installSupport.checked &&
-                !installSupport.supported
-              "
-              type="warning"
+              v-if="selectedInstallPlugin.astrbot_version_supported === false"
+              type="error"
               variant="tonal"
               density="comfortable"
               class="market-install-alert mt-2 mb-3"
+              :title="tm('messages.incompatibleAstrbotVersion')"
             >
-              {{ installSupport.message }}
+              {{ selectedInstallPlugin.astrbot_support_message }}
             </v-alert>
           </div>
 
@@ -824,7 +790,7 @@ const updateDialogPluginLogo = computed(() => {
         </div>
 
         <template v-else>
-          <v-tabs v-model="uploadTab" color="primary">
+          <v-tabs v-model="uploadTab" color="primary" :disabled="installSubmitting">
             <v-tab value="file">{{ tm("dialogs.install.fromFile") }}</v-tab>
             <v-tab value="url">{{ tm("dialogs.install.fromUrl") }}</v-tab>
           </v-tabs>
@@ -879,6 +845,7 @@ const updateDialogPluginLogo = computed(() => {
                 <v-text-field
                   v-model="extension_url"
                   :label="tm('upload.enterUrl')"
+                  :readonly="installSubmitting"
                   variant="outlined"
                   prepend-inner-icon="mdi-link"
                   hide-details
@@ -915,19 +882,6 @@ const updateDialogPluginLogo = computed(() => {
                       ).join(", ")
                     }}
                   </v-chip>
-                  <v-alert
-                    v-if="
-                      selectedInstallPlugin.astrbot_version &&
-                      installSupport.checked &&
-                      !installSupport.supported
-                    "
-                    type="warning"
-                    variant="tonal"
-                    density="comfortable"
-                    class="market-install-alert mt-2 mb-3"
-                  >
-                    {{ installSupport.message }}
-                  </v-alert>
                 </div>
 
                 <div
@@ -947,11 +901,14 @@ const updateDialogPluginLogo = computed(() => {
                 </div>
 
                 <v-alert
-                  v-if="installUrlValidation.status === 'error'"
+                  v-if="['error', 'incompatible'].includes(installUrlValidation.status)"
                   type="error"
                   variant="tonal"
                   density="comfortable"
                   class="market-install-alert mb-4"
+                  :title="installUrlValidation.status === 'incompatible'
+                    ? tm('messages.incompatibleAstrbotVersion')
+                    : undefined"
                 >
                   {{ installUrlValidation.message }}
                 </v-alert>
@@ -1026,7 +983,11 @@ const updateDialogPluginLogo = computed(() => {
           color="primary"
           variant="text"
           :loading="installSubmitting"
-          :disabled="loading_ || installSubmitting"
+          :disabled="
+            loading_ ||
+            installSubmitting ||
+            selectedMarketInstallPlugin?.astrbot_version_supported === false
+          "
           @click="newExtension()"
           >{{ tm("buttons.install") }}</v-btn
         >

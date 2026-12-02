@@ -757,9 +757,9 @@ class PluginManager:
 
     @staticmethod
     def _validate_astrbot_version_specifier(
-        version_spec: str | None,
+        version_spec: object,
     ) -> tuple[bool, str | None]:
-        if not version_spec:
+        if not isinstance(version_spec, str):
             return True, None
 
         normalized_spec = version_spec.strip()
@@ -2205,6 +2205,13 @@ class PluginManager:
                 dir=temp_root, prefix=".plugin-upload-"
             ) as staging_dir:
                 plugin_path = Path(staging_dir) / "plugin"
+                if not ignore_version_check:
+                    inspection = self._updater.inspect_plugin_archive(zip_file_path)
+                    is_valid, message = self._validate_astrbot_version_specifier(
+                        inspection["metadata"].get("astrbot_version")
+                    )
+                    if not is_valid:
+                        raise PluginVersionUnsupportedError(message)
                 self._updater._extract_plugin_archive(zip_file_path, str(plugin_path))
                 plugin_info = await self._install_plugin_from_directory(
                     str(plugin_path), ignore_version_check=ignore_version_check
@@ -2257,6 +2264,14 @@ class PluginManager:
             )
             if plugin and plugin.reserved:
                 raise Exception("该插件是 AstrBot 保留插件，无法更新。")
+            if not ignore_version_check:
+                metadata = self._load_plugin_metadata(desti_dir)
+                if metadata:
+                    is_valid, message = self._validate_astrbot_version_specifier(
+                        metadata.astrbot_version
+                    )
+                    if not is_valid:
+                        raise PluginVersionUnsupportedError(message)
             if target_plugin_path.exists():
                 # Only replace a directory whose metadata identifies the same plugin.
                 if (
@@ -2269,13 +2284,6 @@ class PluginManager:
                         f"安装失败：目录 {target_plugin_path.name} 已存在。"
                     )
 
-                metadata = self._load_plugin_metadata(desti_dir)
-                if metadata and not ignore_version_check:
-                    is_valid, error_message = self._validate_astrbot_version_specifier(
-                        metadata.astrbot_version
-                    )
-                    if not is_valid:
-                        raise PluginVersionUnsupportedError(error_message)
                 dir_name = target_plugin_path.name
                 await self._ensure_plugin_requirements(desti_dir, dir_name)
 

@@ -352,6 +352,7 @@ class _PluginUpdater(_RepoZipUpdater):
             "version": str(normalized_metadata.get("version") or ""),
             "author": normalized_metadata.get("author"),
             "repo": str(normalized_metadata.get("repo") or normalized_url),
+            "astrbot_version": normalized_metadata.get("astrbot_version"),
         }
 
     async def install(
