@@ -414,26 +414,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         modalities = self.provider.provider_config.get("modalities", None)
         supports_image = not modalities or "image" in modalities
         supports_audio = not modalities or "audio" in modalities
-        supports_file = getattr(self.provider, "supports_file_input", False) is True
-        has_file_parts = any(
-            isinstance(part, FileURLPart) for part in request.extra_user_content_parts
-        )
-        if supports_image and supports_audio and (supports_file or not has_file_parts):
+        if supports_image and supports_audio:
             return await request.assemble_context()
 
         adjusted_request = replace(
             request,
             image_urls=request.image_urls if supports_image else [],
             audio_urls=request.audio_urls if supports_audio else [],
-            extra_user_content_parts=(
-                request.extra_user_content_parts
-                if supports_file
-                else [
-                    part
-                    for part in request.extra_user_content_parts
-                    if not isinstance(part, FileURLPart)
-                ]
-            ),
         )
         context = await adjusted_request.assemble_context()
         content = context.get("content")
@@ -604,6 +591,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         request_id = new_event_id()
         await self._flush_pending_response()
         payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
+        parts = self.req.extra_user_content_parts
+        if getattr(self.provider, "supports_file_input", False) is not True:
+            parts = [
+                part
+                for part in parts
+                if not isinstance(part, FileURLPart)
+                and not (isinstance(part, dict) and part.get("type") == "file_url")
+            ]
+        payload["extra_user_content_parts"] = parts
         if self._events.active:
             if completed := self._finish_message():
                 await self._events.emit(completed)
@@ -760,22 +756,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self, *, include_model: bool = True
     ) -> T.AsyncGenerator[LLMResponse, None]:
         """Yields chunks *and* a final LLMResponse."""
-        extra_user_content_parts = (
-            self.req.extra_user_content_parts
-            if getattr(self.provider, "supports_file_input", False) is True
-            else [
-                part
-                for part in self.req.extra_user_content_parts
-                if not isinstance(part, FileURLPart)
-            ]
-        )
         payload = {
             "func_tool": self._func_tool_for_provider(),
             "session_id": self.req.session_id,
             "conversation_id": (
                 self.req.conversation.cid if self.req.conversation else None
             ),
-            "extra_user_content_parts": extra_user_content_parts,  # list[ContentPart]
             "abort_signal": self._abort_signal,
             "request_max_retries": self.request_max_retries,
         }
@@ -1953,7 +1939,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         "func_tool": param_subset,
                         "model": self.req.model,
                         "session_id": self.req.session_id,
-                        "extra_user_content_parts": self.req.extra_user_content_parts,
                         # tool_choice="required",
                         "abort_signal": self._abort_signal,
                         "request_max_retries": self.request_max_retries,
@@ -1986,7 +1971,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             "func_tool": param_subset,
                             "model": self.req.model,
                             "session_id": self.req.session_id,
-                            "extra_user_content_parts": self.req.extra_user_content_parts,
                             # tool_choice="required",
                             "abort_signal": self._abort_signal,
                             "request_max_retries": self.request_max_retries,

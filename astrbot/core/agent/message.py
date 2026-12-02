@@ -149,7 +149,7 @@ class FileURLPart(ContentPart):
 
     class FileURL(BaseModel):
         url: str
-        """Local path or URL of the file."""
+        """Local filesystem path to the attachment."""
         name: str | None = None
         """Original filename, if known."""
         mime_type: str | None = None

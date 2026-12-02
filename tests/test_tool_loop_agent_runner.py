@@ -1062,7 +1062,7 @@ async def test_runner_clears_tools_for_provider_without_tool_use(
 
 
 @pytest.mark.asyncio
-async def test_runner_gates_file_parts_by_provider_file_support(
+async def test_fallback_provider_receives_file_parts_after_text_provider_fails(
     runner, mock_hooks, tool_set
 ):
     history_with_file = [
@@ -1086,9 +1086,13 @@ async def test_runner_gates_file_parts_by_provider_file_support(
         file_url=FileURLPart.FileURL(url="/tmp/new.docx", name="new.docx")
     )
 
-    non_file_provider = CapturingProvider(modalities=[])
+    non_file_provider = MockProvider()
+    non_file_provider.text_chat = AsyncMock(side_effect=RuntimeError("Unavailable"))
+    file_provider = CapturingProvider(modalities=[])
+    file_provider.supports_file_input = True
     await runner.reset(
         provider=non_file_provider,
+        fallback_providers=[file_provider],
         request=ProviderRequest(
             prompt="Check this",
             extra_user_content_parts=[
@@ -1106,7 +1110,9 @@ async def test_runner_gates_file_parts_by_provider_file_support(
     async for _ in runner.step_until_done(1):
         pass
 
-    sent_non_file = non_file_provider.received_contexts[0]
+    primary_payload = non_file_provider.text_chat.await_args.kwargs
+    assert current_file not in primary_payload["extra_user_content_parts"]
+    sent_non_file = primary_payload["contexts"]
     assert sent_non_file[0]["content"] == [
         {"type": "text", "text": "Old turn"},
         {"type": "text", "text": "[File]"},
@@ -1117,28 +1123,8 @@ async def test_runner_gates_file_parts_by_provider_file_support(
             "type": "text",
             "text": "[File Attachment: name new.docx, path /tmp/new.docx]",
         },
+        {"type": "text", "text": "[File]"},
     ]
-
-    file_provider = CapturingProvider(modalities=[])
-    file_provider.supports_file_input = True
-    await runner.reset(
-        provider=file_provider,
-        request=ProviderRequest(
-            prompt="Check this",
-            extra_user_content_parts=[
-                TextPart(text="[File Attachment: name new.docx, path /tmp/new.docx]"),
-                current_file,
-            ],
-            func_tool=tool_set,
-            contexts=history_with_file,
-        ),
-        run_context=ContextWrapper(context=None),
-        tool_executor=MockToolExecutor,
-        agent_hooks=mock_hooks,
-        streaming=False,
-    )
-    async for _ in runner.step_until_done(1):
-        pass
 
     sent_file = file_provider.received_contexts[0]
     assert any(
