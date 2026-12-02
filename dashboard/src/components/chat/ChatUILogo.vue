@@ -1,6 +1,6 @@
 <template>
   <svg
-    v-if="!moving"
+    v-if="phase === 'rest'"
     viewBox="0 0 24 24"
     aria-hidden="true"
     focusable="false"
@@ -21,10 +21,13 @@
   </svg>
   <svg
     v-else
+    ref="motionSvg"
     viewBox="0 0 24 24"
     aria-hidden="true"
     focusable="false"
     xmlns="http://www.w3.org/2000/svg"
+    :class="{ 'is-settling': phase === 'settling' }"
+    :style="{ '--settle-ms': `${settleMs}ms` }"
   >
     <defs>
       <linearGradient
@@ -95,28 +98,20 @@
         </template>
       </mask>
     </defs>
-    <!-- One colour field cut out by the stars: a gold tide rises with waves,
-         then a blue tide rises over it, taking turns without a seam. -->
+    <!-- One colour field cut out by the stars: a gold tide rises with a wavy
+         edge, then a blue tide rises over it, taking turns without a seam. -->
     <g :mask="`url(#${uid}-mask)`">
       <rect x="-2" y="-2" width="28" height="28" fill="#2f86bd" />
-      <g v-for="tide in TIDES" :key="tide.name">
+      <g v-for="tide in TIDES" :key="tide.name" class="tide">
         <animateTransform
           attributeName="transform"
           type="translate"
           values="0 26;0 26;0 -3;0 -3"
           :keyTimes="tide.rise"
-          dur="5.6s"
+          :dur="`${ORBIT_SECONDS * 2}s`"
           repeatCount="indefinite"
         />
-        <path :fill="`url(#${uid}-${tide.name})`" :d="WAVE">
-          <animateTransform
-            attributeName="transform"
-            type="translate"
-            :values="tide.drift"
-            dur="1.2s"
-            repeatCount="indefinite"
-          />
-        </path>
+        <path :fill="`url(#${uid}-${tide.name})`" :d="WAVE" />
       </g>
     </g>
   </svg>
@@ -168,11 +163,16 @@ const ORBIT = {
   translate: ORBIT_POINTS.map(([x, y]) => `${x} ${y}`).join(";"),
   scale: ORBIT_POINTS.map(([, , s]) => s).join(";"),
 };
-const LOOP = { dur: "2.8s", repeatCount: "indefinite" };
+const ORBIT_SECONDS = 3.6;
+const LOOP = { dur: `${ORBIT_SECONDS}s`, repeatCount: "indefinite" };
 
 // Drawing order in the mask: far copy, large star, near copy.
 const COPIES = [
-  { name: "far", attrs: { fill: "#8c8c8c" }, visibility: "hidden;visible" },
+  {
+    name: "far",
+    attrs: { class: "far", fill: "#8c8c8c" },
+    visibility: "hidden;visible",
+  },
   { name: "large" },
   {
     name: "near",
@@ -181,32 +181,19 @@ const COPIES = [
   },
 ];
 
-// A wave edge (period 12) wide enough to drift a full period, closed below.
+// A wavy edge across the field, closed below.
 const WAVE = `M-26 0 q3 -2 6 0${" t6 0".repeat(11)} V60 H-26 Z`;
 
-// One 5.6 s tide cycle is two orbits. Both tides reset while everything is
-// blue, centred on the orbit's start, so the small star then rests at the
-// top right.
+// One tide cycle is two orbits. Both tides reset while everything is blue,
+// centred on the orbit's start, so the small star then rests at the top right.
 const TIDES = [
-  {
-    name: "gold",
-    top: "#ffe08a",
-    bottom: "#f5a623",
-    rise: "0;0.06;0.45;1",
-    drift: "0 0;12 0",
-  },
-  {
-    name: "blue",
-    top: "#4aa3dc",
-    bottom: "#2f86bd",
-    rise: "0;0.5;0.94;1",
-    drift: "0 0;-12 0",
-  },
+  { name: "gold", top: "#ffe08a", bottom: "#f5a623", rise: "0;0.06;0.45;1" },
+  { name: "blue", top: "#4aa3dc", bottom: "#2f86bd", rise: "0;0.5;0.94;1" },
 ];
 </script>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { onBeforeUnmount, watch } from "vue";
 
 // The AstrBot mark: a large star and a small one. While a reply is in progress
 // the small star circles the large one on a tilted orbit, passing behind and in
@@ -217,8 +204,63 @@ const props = defineProps<{
   animated?: boolean;
 }>();
 
-const moving = computed(() => Boolean(props.animated) && !reduceMotion.value);
+// rest: the plain mark. moving: the animation. settling: the reply ended; the
+// tides fade and the small star finishes its orbit, where the plain mark has
+// it, so the swap back does not jump.
+const phase = ref<"rest" | "moving" | "settling">("rest");
+const motionSvg = ref<SVGSVGElement | null>(null);
+const settleMs = ref(300);
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+watch(
+  () => Boolean(props.animated) && !reduceMotion.value,
+  (on) => {
+    clearTimeout(timer);
+    if (on) {
+      if (phase.value === "settling") phase.value = "moving";
+      // A short reply ends before the mark starts to move. The animation's
+      // first frame is the plain mark, so starting needs no fade.
+      else if (phase.value === "rest") {
+        timer = setTimeout(() => (phase.value = "moving"), 300);
+      }
+      return;
+    }
+    if (phase.value !== "moving" || reduceMotion.value) {
+      phase.value = "rest";
+      return;
+    }
+    const now = motionSvg.value?.getCurrentTime() ?? 0;
+    const left =
+      (Math.ceil(now / ORBIT_SECONDS) * ORBIT_SECONDS - now) * 1000;
+    // The tides are gone by the time the orbit ends.
+    settleMs.value = Math.min(300, left);
+    phase.value = "settling";
+    timer = setTimeout(() => (phase.value = "rest"), left);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => clearTimeout(timer));
 
 // Several logos share a page, so each needs its own element ids.
 const uid = `chatui-logo-${++logoCount}`;
 </script>
+
+<style scoped>
+.tide {
+  transition: opacity var(--settle-ms) ease;
+}
+
+.is-settling .tide {
+  opacity: 0;
+}
+
+/* Behind the large star the small one is dimmed; while settling it brightens
+   so it does not light up when the plain mark takes over. */
+.far {
+  transition: fill var(--settle-ms) ease;
+}
+
+.is-settling .far {
+  fill: #fff;
+}
+</style>
