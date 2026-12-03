@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ChevronDown } from "@lucide/vue";
 import StyledMenu from "@/components/shared/StyledMenu.vue";
 import { useModuleI18n } from "@/i18n/composables";
+import ChatUILogo from "@/components/chat/ChatUILogo.vue";
 import ProviderModelMenu from "@/components/chat/ProviderModelMenu.vue";
 import { useChatHeaderStore } from "@/stores/chatHeader";
 
@@ -12,6 +13,7 @@ const router = useRouter();
 const { tm } = useModuleI18n("features/provider");
 const { tm: tmChat } = useModuleI18n("features/chat");
 const isProviderWorkspace = computed(() => route.params.conversationId === "models");
+const isOnboardingWorkspace = computed(() => route.params.conversationId === "onboarding");
 const providerTypes = computed(() => [
   { value: "chat_completion", label: tm("providers.tabs.chatCompletion") },
   { value: "speech_to_text", label: tm("providers.tabs.speechToText") },
@@ -99,8 +101,15 @@ function onTitleMousemove(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="chat-toolbar-context">
-    <StyledMenu v-if="isProviderWorkspace" location="bottom start" :offset="8">
+  <div
+    class="chat-toolbar-context"
+    :class="{ 'chat-toolbar-context--onboarding': isOnboardingWorkspace }"
+  >
+    <div v-if="isOnboardingWorkspace" class="chat-onboarding-brand Outfit">
+      <ChatUILogo class="chat-onboarding-brand-logo" />
+      <span class="chat-onboarding-brand-name">AstrBot</span>
+    </div>
+    <StyledMenu v-else-if="isProviderWorkspace" location="bottom start" :offset="8">
       <template #activator="{ props }">
         <button v-bind="props" type="button" class="provider-type-trigger">
           {{ selectedType.label }}
@@ -148,6 +157,28 @@ function onTitleMousemove(event: MouseEvent) {
 </template>
 
 <style scoped>
+.chat-onboarding-brand {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgb(var(--v-theme-on-surface));
+  line-height: 1.05;
+  user-select: none;
+}
+
+.chat-onboarding-brand-logo {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  display: block;
+}
+
+.chat-onboarding-brand-name {
+  font-size: 18px;
+  font-weight: 800;
+}
+
 .provider-type-trigger {
   display: inline-flex;
   align-items: center;
@@ -196,6 +227,36 @@ function onTitleMousemove(event: MouseEvent) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+@media (max-width: 959.98px) {
+  .chat-toolbar-context--onboarding {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .chat-toolbar-context--onboarding .chat-onboarding-brand {
+    flex-shrink: 0;
+  }
+
+  .chat-toolbar-context--onboarding .chat-onboarding-brand-logo {
+    width: 19px;
+    height: 19px;
+    flex: 0 0 19px;
+  }
+
+  .chat-toolbar-context--onboarding .chat-onboarding-brand-name {
+    font-size: 15px;
+  }
+
+  .chat-toolbar-context--onboarding .chat-toolbar-context-title {
+    max-width: 44vw;
+    padding-left: 10px;
+    border-left: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+    font-size: 0.8125rem;
+    line-height: 1.2;
+  }
 }
 
 /* The title drags the window from script (see onTitleMousemove); the input

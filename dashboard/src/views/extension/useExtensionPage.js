@@ -21,21 +21,6 @@ import {
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
-const buildFailedPluginItems = (raw) => {
-  return Object.entries(raw || {}).map(([dirName, info]) => {
-    const detail = info && typeof info === "object" ? info : {};
-    return {
-      ...detail,
-      dir_name: dirName,
-      name: detail.name || dirName,
-      display_name: detail.display_name || detail.name || dirName,
-      error: detail.error || "",
-      traceback: detail.traceback || "",
-      reserved: !!detail.reserved,
-    };
-  });
-};
-
 export const useExtensionPage = (initialTab = "installed") => {
   const commonStore = useCommonStore();
   const { t } = useI18n();
@@ -100,13 +85,24 @@ export const useExtensionPage = (initialTab = "installed") => {
   const snack_show = ref(false);
   const snack_success = ref("success");
   const configDialog = ref(false);
+  const configLoading = ref(false);
+  const configLoadError = ref("");
   const configSubmitting = ref(false);
+  let configLoadGeneration = 0;
   const extension_config = reactive({
-    metadata: {},
+    metadata: null,
     config: {},
     i18n: {},
     log_level: null,
   });
+  const canSaveConfig = computed(
+    () =>
+      configDialog.value &&
+      !configLoading.value &&
+      !configLoadError.value &&
+      !!extension_config.metadata &&
+      !configSubmitting.value,
+  );
   const pluginLogLevelSaving = ref(false);
   const pluginMarketData = ref([]);
   const updateCheckGeneration = ref(0);
@@ -125,6 +121,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const updateConfirmDialog = reactive({
     show: false,
     extensionName: "",
+    failedDirName: null,
     force: false,
   });
 
@@ -152,23 +149,11 @@ export const useExtensionPage = (initialTab = "installed") => {
   const selectedMarketInstallPlugin = ref(null);
   const marketInstallLink = ref(null);
   const installSubmitting = ref(false);
-  const installSupport = reactive({
-    checked: false,
-    supported: true,
-    message: "",
-  });
   const installUrlValidation = reactive({
     validating: false,
     status: "idle",
     message: "",
     version: "",
-    metadata: null,
-  });
-
-  // AstrBot 版本范围不兼容警告对话框
-  const versionSupportDialog = reactive({
-    show: false,
-    message: "",
   });
 
   // 卸载插件确认对话框（列表模式用）
@@ -215,6 +200,15 @@ export const useExtensionPage = (initialTab = "installed") => {
   const randomPluginNames = ref([]);
   const marketCategoryFilter = ref("");
 
+  const searchedMarketPlugins = computed(() => {
+    const query = buildSearchQuery(debouncedMarketSearch.value);
+    if (!query) return pluginMarketData.value;
+
+    return pluginMarketData.value.filter((plugin) =>
+      matchesPluginSearch(plugin, query),
+    );
+  });
+
   const marketCategoryItems = computed(() => {
     const categories = new Map();
 
@@ -222,23 +216,27 @@ export const useExtensionPage = (initialTab = "installed") => {
       const category = plugin.market_category;
       if (!category) continue;
       const item = categories.get(category.id);
-      if (item) {
-        item.count += 1;
-      } else {
+      if (!item) {
         categories.set(category.id, {
           value: category.id,
           label: categoryName(category),
           order: category.order,
-          count: 1,
+          count: 0,
         });
       }
+    }
+
+    for (const plugin of searchedMarketPlugins.value) {
+      const category = plugin.market_category;
+      const item = category && categories.get(category.id);
+      if (item) item.count += 1;
     }
 
     return [
       {
         value: "",
         label: tm("market.categories.all"),
-        count: pluginMarketData.value.length,
+        count: searchedMarketPlugins.value.length,
       },
       ...[...categories.values()].sort((left, right) => left.order - right.order),
     ];
@@ -246,8 +244,7 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   // 过滤要显示的插件
   const filteredExtensions = computed(() => {
-    const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
-    return data;
+    return Array.isArray(extension_data.data) ? extension_data.data : [];
   });
 
   const compareInstalledPluginNames = (left, right) =>
@@ -294,14 +291,11 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   // 过滤后的插件市场数据（带搜索）
   const filteredMarketPlugins = computed(() => {
-    const query = buildSearchQuery(debouncedMarketSearch.value);
     const targetCategory = marketCategoryFilter.value;
-    if (!query && !targetCategory) return pluginMarketData.value;
+    if (!targetCategory) return searchedMarketPlugins.value;
 
-    return pluginMarketData.value.filter(
-      (plugin) =>
-        (!targetCategory || plugin.market_category?.id === targetCategory) &&
-        (!query || matchesPluginSearch(plugin, query)),
+    return searchedMarketPlugins.value.filter(
+      (plugin) => plugin.market_category?.id === targetCategory,
     );
   });
 
@@ -405,10 +399,11 @@ export const useExtensionPage = (initialTab = "installed") => {
     return sortedPlugins.value.slice(start, end);
   });
 
-  const updatableExtensions = computed(() => {
-    const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
-    return data.filter((ext) => ext.has_update);
-  });
+  const updatableExtensions = computed(() =>
+    filteredExtensions.value.filter(
+      (ext) => ext.has_update && !(ext.failed && ext.install_source?.implicit),
+    ),
+  );
 
   // 方法
   const toast = (message, success) => {
@@ -416,11 +411,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     snack_show.value = true;
     snack_success.value = success;
   };
-
-  const failedPluginsDict = ref({});
-  const failedPluginItems = computed(() =>
-    buildFailedPluginItems(failedPluginsDict.value),
-  );
 
   const getExtensions = async ({ withLoading = true } = {}) => {
     if (withLoading) {
@@ -433,10 +423,8 @@ export const useExtensionPage = (initialTab = "installed") => {
       // 同步插件数据到侧边栏共享状态
       pluginSidebarState.plugins = res.data?.data || [];
 
-      const failRes = await pluginApi.failed();
-      failedPluginsDict.value = failRes.data.data || {};
-
       if (pluginMarketData.value.length > 0) {
+        checkAlreadyInstalled();
         await checkUpdate();
       }
     } catch (err) {
@@ -448,33 +436,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   };
 
-  const handleReloadAllFailed = async () => {
-    const dirNames = Object.keys(failedPluginsDict.value);
-    if (dirNames.length === 0) {
-      toast("没有需要重载的失败插件", "info");
-      return;
-    }
-
-    loading_.value = true;
-    try {
-      const promises = dirNames.map((dir) => pluginApi.reloadFailed(dir));
-      await Promise.all(promises);
-
-      toast("已尝试重载所有失败插件", "success");
-
-      // 清空 message 关闭对话框
-      extension_data.message = "";
-
-      // 刷新列表
-      await getExtensions();
-    } catch (e) {
-      console.error("重载失败:", e);
-      toast("批量重载过程中出现错误", "error");
-    } finally {
-      loading_.value = false;
-    }
-  };
-
   const reloadFailedPlugin = async (dirName) => {
     if (!dirName) return;
 
@@ -482,6 +443,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       const res = await pluginApi.reloadFailed(dirName);
       if (res.data.status === "error") {
         toast(res.data.message || tm("messages.reloadFailed"), "error");
+        await getExtensions({ withLoading: false });
         return;
       }
       toast(res.data.message || tm("messages.reloadSuccess"), "success");
@@ -537,11 +499,6 @@ export const useExtensionPage = (initialTab = "installed") => {
   const requestUninstallPlugin = (name) => {
     if (!name) return;
     uninstall({ kind: "normal", id: name }, { skipConfirm: false });
-  };
-
-  const requestUninstallFailedPlugin = (dirName) => {
-    if (!dirName) return;
-    uninstall({ kind: "failed", id: dirName }, { skipConfirm: false });
   };
 
   const normalizeInstallUrl = (value) =>
@@ -629,10 +586,12 @@ export const useExtensionPage = (initialTab = "installed") => {
     };
   };
 
-  const getInstalledExtensionByName = (extensionName) => {
-    const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
-    return data.find((extension) => extension.name === extensionName) || null;
-  };
+  const getInstalledExtension = (extensionName, failedDirName = null) =>
+    filteredExtensions.value.find((extension) =>
+      failedDirName
+        ? extension.failed && extension.root_dir_name === failedDirName
+        : !extension.failed && extension.name === extensionName,
+    ) || null;
 
   const findMarketPluginForExtension = (extension) => {
     if (!extension) return null;
@@ -690,10 +649,9 @@ export const useExtensionPage = (initialTab = "installed") => {
     // older market snapshot afterwards would restore stale update flags.
     updateCheckGeneration.value += 1;
     const generation = updateCheckGeneration.value;
-    const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
     const sourcePlugins = new Map();
 
-    data.forEach((extension) => {
+    filteredExtensions.value.forEach((extension) => {
       extension.online_version = "";
       extension.has_update = false;
       extension.update_market_plugin = null;
@@ -781,19 +739,18 @@ export const useExtensionPage = (initialTab = "installed") => {
   const uninstallExtension = async (
     extensionName,
     optionsOrSkipConfirm = false,
+    failedDirName = null,
   ) => {
     if (!extensionName) return;
 
-    if (typeof optionsOrSkipConfirm === "boolean") {
-      return uninstall(
-        { kind: "normal", id: extensionName },
-        { skipConfirm: optionsOrSkipConfirm },
-      );
-    }
-
     return uninstall(
-      { kind: "normal", id: extensionName },
-      { ...(optionsOrSkipConfirm || {}), skipConfirm: true },
+      {
+        kind: failedDirName ? "failed" : "normal",
+        id: failedDirName || extensionName,
+      },
+      typeof optionsOrSkipConfirm === "boolean"
+        ? { skipConfirm: optionsOrSkipConfirm }
+        : { ...optionsOrSkipConfirm, skipConfirm: true },
     );
   };
 
@@ -827,9 +784,10 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const updateExtension = async (extensionName, options = {}) => {
     if (updatingAll.value || updateSubmitting.value) return;
-    const ext = getInstalledExtensionByName(extensionName);
+    const ext = getInstalledExtension(extensionName, options.failedDirName);
     if (!ext) return;
 
+    const failedDirName = ext.failed ? ext.root_dir_name : null;
     const { repoUrl, needsSourceSelection } = buildUpdateContext(ext);
     if (needsSourceSelection && !options.skipSourceCheck) {
       if (!repoUrl) {
@@ -837,7 +795,7 @@ export const useExtensionPage = (initialTab = "installed") => {
         return;
       }
       await openPluginSourceBindingDialog(ext, {
-        pendingUpdate: { extensionName },
+        pendingUpdate: { extensionName, failedDirName },
       });
       return;
     }
@@ -851,6 +809,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
 
     updateConfirmDialog.extensionName = extensionName;
+    updateConfirmDialog.failedDirName = failedDirName;
     updateConfirmDialog.force = !ext.has_update;
     updateConfirmDialog.show = true;
   };
@@ -866,12 +825,15 @@ export const useExtensionPage = (initialTab = "installed") => {
 
     updateSubmitting.value = true;
     try {
-      const res = await pluginApi.update(ext.name, {
-        proxy: getUpdateDownloadUrl(ext) ? "" : getRepositoryProxy(ext.repo),
+      const res = await pluginApi.update(ext.failed ? ext.root_dir_name : ext.name, {
+        proxy: getUpdateDownloadUrl(ext)
+          ? ""
+          : getRepositoryProxy(ext.repo || ext.install_source?.repo),
       });
 
       if (res.data.status === "error") {
         toast(res.data.message || tm("messages.operationFailed"), "error");
+        await getExtensions({ withLoading: false });
         return;
       }
 
@@ -901,14 +863,14 @@ export const useExtensionPage = (initialTab = "installed") => {
       updatingAll.value ||
       updateSubmitting.value
     ) return;
-    const targets = updatableExtensions.value.map((ext) => ext.name);
+    const targets = updatableExtensions.value;
     if (targets.length === 0) return;
 
     updatingAll.value = true;
     updateAllError.value = "";
     try {
       const res = await pluginApi.updateMany({
-        names: targets,
+        plugin_ids: targets.map((ext) => ext.failed ? ext.root_dir_name : ext.name),
         proxy: getSelectedGitHubProxy(),
       });
 
@@ -955,6 +917,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       if (res.data.status === "error") {
         extension.activated = previousActivated;
         toast(res.data.message, "error");
+        await getExtensions({ withLoading: false });
         return;
       }
       toast(res.data.message, "success");
@@ -987,26 +950,38 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const openExtensionConfig = async (extension_name) => {
     if (configSubmitting.value) return;
+    // A plugin can be reopened or reloaded for a locale change before its last read finishes.
+    const generation = ++configLoadGeneration;
+    configLoading.value = true;
+    configLoadError.value = "";
     curr_namespace.value = extension_name;
     currentConfigPlugin.value = extension_name;
-    configDialog.value = true;
-    // Drop the previous plugin's schema immediately: the dialog keeps rendering the old
-    // metadata while the request is in flight, which would let the user toggle groups of
-    // one plugin under another plugin's namespace.
-    extension_config.metadata = {};
+    extension_config.metadata = null;
     extension_config.config = {};
+    extension_config.i18n = {};
     extension_config.log_level = null;
+    configDialog.value = true;
     try {
       const res = await pluginApi.config(extension_name);
-      // Discard the response if the user has already switched to another
-      // plugin's config dialog while the request was in flight.
-      if (curr_namespace.value !== extension_name) return;
+      if (generation !== configLoadGeneration || !configDialog.value) return;
+      if (res.data.status !== "ok") {
+        configLoadError.value =
+          res.data.message || tm("messages.operationFailed");
+        return;
+      }
       extension_config.metadata = res.data.data.metadata;
       extension_config.config = res.data.data.config;
       extension_config.i18n = res.data.data.i18n || {};
       extension_config.log_level = res.data.data.log_level ?? null;
     } catch (err) {
-      toast(err, "error");
+      if (generation === configLoadGeneration && configDialog.value) {
+        configLoadError.value = resolveErrorMessage(
+          err,
+          tm("messages.operationFailed"),
+        );
+      }
+    } finally {
+      if (generation === configLoadGeneration) configLoading.value = false;
     }
   };
 
@@ -1048,7 +1023,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const updateConfig = async () => {
-    if (!configDialog.value || configSubmitting.value) return;
+    if (!canSaveConfig.value) return;
     configSubmitting.value = true;
     try {
       const res = await pluginApi.updateConfig(
@@ -1063,7 +1038,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       toast(res.data.message, "success");
       configDialog.value = false;
       currentConfigPlugin.value = "";
-      extension_config.metadata = {};
+      extension_config.metadata = null;
       extension_config.config = {};
       extension_config.i18n = {};
       extension_config.log_level = null;
@@ -1090,6 +1065,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       const res = await pluginApi.reload(plugin_name);
       if (res.data.status === "error") {
         toast(res.data.message || tm("messages.reloadFailed"), "error");
+        await getExtensions({ withLoading: false });
         return;
       }
       toast(tm("messages.reloadSuccess"), "success");
@@ -1118,9 +1094,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     extension_url.value = "";
     upload_file.value = null;
     uploadTab.value = "file";
-    installSupport.checked = false;
-    installSupport.supported = true;
-    installSupport.message = "";
   };
 
   const openInstallDialog = () => {
@@ -1168,7 +1141,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     installUrlValidation.status = "idle";
     installUrlValidation.message = "";
     installUrlValidation.version = "";
-    installUrlValidation.metadata = null;
   };
 
   const validatePluginRepo = async (payload) => {
@@ -1195,7 +1167,10 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   // 为表格视图创建一个处理安装插件的函数
   const handleInstallPlugin = async (plugin) => {
-    if (plugin.tags && plugin.tags.includes("danger")) {
+    if (
+      plugin.astrbot_version_supported !== false &&
+      plugin.tags?.includes("danger")
+    ) {
       dialog.value = false;
       selectedDangerPlugin.value = plugin;
       dangerConfirmDialog.value = true;
@@ -1311,7 +1286,6 @@ export const useExtensionPage = (initialTab = "installed") => {
       resetInstallDialogState();
       resetInstallUrlValidation();
       cancelDangerInstall();
-      versionSupportDialog.show = false;
       if (link.repository) {
         extension_url.value = link.repository;
         uploadTab.value = "url";
@@ -1593,6 +1567,7 @@ export const useExtensionPage = (initialTab = "installed") => {
 
     await updateExtension(pendingUpdate.extensionName, {
       skipSourceCheck: true,
+      failedDirName: pendingUpdate.failedDirName,
     });
   };
 
@@ -1616,7 +1591,10 @@ export const useExtensionPage = (initialTab = "installed") => {
               registry_url: candidate.registry_url,
               market_plugin_id: candidate.market_plugin_id,
             };
-      const res = await pluginApi.bindSource(extension.name, payload);
+      const res = await pluginApi.bindSource(
+        extension.failed ? extension.root_dir_name : extension.name,
+        payload,
+      );
       if (res.data.status === "error") {
         toast(res.data.message, "error");
         return;
@@ -1836,13 +1814,12 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const checkAlreadyInstalled = () => {
-    const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
     const currentRegistryUrl = normalizeRegistryUrl(selectedSource.value);
     const installedByIdentifier = new Map();
     const installedByRepo = new Map();
     const installedByName = new Map();
 
-    data.forEach((ext) => {
+    filteredExtensions.value.forEach((ext) => {
       const source = ext.install_source || {};
       const isCurrentMarketInstall =
         source.install_method === "market" &&
@@ -1901,8 +1878,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     pluginMarketData.value = notInstalled.concat(installed);
   };
 
-  const normalizeAstrBotVersionSpec = (value) => String(value || "").trim();
-
   const normalizeVersionParts = (value) => {
     const version = String(value || "")
       .trim()
@@ -1928,103 +1903,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     return 0;
   };
 
-  const getSupportedReleaseUpperBound = (version) => {
-    const parts = normalizeVersionParts(version);
-    if (parts.length <= 2) {
-      return `${(parts[0] || 0) + 1}.0`;
-    }
-    return `${parts[0] || 0}.${(parts[1] || 0) + 1}.0`;
-  };
-
-  const checkVersionConstraint = (currentVersion, constraint) => {
-    const match = constraint.match(/^(<=|>=|==|!=|~=|<|>|=)\s*(.+)$/);
-    if (!match) return null;
-
-    const [, operator, targetVersion] = match;
-    const normalizedTarget = targetVersion.trim();
-    if (!normalizedTarget) return null;
-    if (!/^v?\d+/.test(normalizedTarget)) return null;
-
-    if (operator === "~=") {
-      return (
-        compareVersions(currentVersion, normalizedTarget) >= 0 &&
-        compareVersions(
-          currentVersion,
-          getSupportedReleaseUpperBound(normalizedTarget),
-        ) < 0
-      );
-    }
-
-    const comparison = compareVersions(currentVersion, normalizedTarget);
-    if (operator === ">" || operator === ">=") {
-      return operator === ">" ? comparison > 0 : comparison >= 0;
-    }
-    if (operator === "<" || operator === "<=") {
-      return operator === "<" ? comparison < 0 : comparison <= 0;
-    }
-    if (operator === "!=") return comparison !== 0;
-    return comparison === 0;
-  };
-
-  const checkAstrBotVersionSupport = (versionSpec, currentVersion) => {
-    const normalizedSpec = normalizeAstrBotVersionSpec(versionSpec);
-    if (!normalizedSpec) {
-      return { checked: false, supported: true, message: "" };
-    }
-    if (!currentVersion) {
-      return { checked: false, supported: true, message: "" };
-    }
-
-    const constraints = normalizedSpec
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-    if (!constraints.length) {
-      return { checked: false, supported: true, message: "" };
-    }
-
-    for (const constraint of constraints) {
-      const supported = checkVersionConstraint(currentVersion, constraint);
-      if (supported === null) {
-        return {
-          checked: true,
-          supported: false,
-          message:
-            "Invalid astrbot_version. Use a PEP 440 range, e.g. >=4.16,<5.",
-        };
-      }
-      if (!supported) {
-        return {
-          checked: true,
-          supported: false,
-          message: `AstrBot ${currentVersion} does not satisfy plugin astrbot_version: ${normalizedSpec}`,
-        };
-      }
-    }
-
-    return { checked: true, supported: true, message: "" };
-  };
-
-  const annotateMarketVersionSupport = async () => {
-    const currentVersion =
-      commonStore.astrbotVersion ||
-      (await commonStore.fetchAstrBotVersion().catch(() => ""));
-    pluginMarketData.value.forEach((plugin) => {
-      const result = checkAstrBotVersionSupport(
-        plugin?.astrbot_version,
-        currentVersion,
-      );
-      plugin.astrbot_support_checked = result.checked;
-      plugin.astrbot_version_supported = result.supported;
-      plugin.astrbot_support_message = result.message;
-    });
-  };
-
-  const showVersionSupportWarning = (message) => {
-    versionSupportDialog.message = message;
-    versionSupportDialog.show = true;
-  };
-
   const refreshExtensionsAfterInstallFailure = async () => {
     try {
       await getExtensions();
@@ -2036,41 +1914,10 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   };
 
-  const continueInstallIgnoringVersionWarning = async () => {
-    versionSupportDialog.show = false;
-    await newExtension(true);
-  };
-
-  const cancelInstallOnVersionWarning = () => {
-    versionSupportDialog.show = false;
-  };
-
-  const handleInstallResponse = async (resData) => {
-    if (
-      resData.status === "warning" &&
-      resData.data?.warning_type === "astrbot_version_unsupported"
-    ) {
-      toast(resData.message, "warning");
-      showVersionSupportWarning(resData.message);
-      await refreshExtensionsAfterInstallFailure();
-      return false;
-    }
-
-    if (resData.status === "error") {
-      toast(resData.message, "error");
-      await refreshExtensionsAfterInstallFailure();
-      return false;
-    }
-
-    return true;
-  };
-
-  const performInstallRequest = async ({ source, ignoreVersionCheck }) => {
-    const shouldIgnoreVersionCheck = ignoreVersionCheck === true;
+  const performInstallRequest = async (source) => {
     if (source === "file") {
       const formData = new FormData();
       formData.append("file", upload_file.value);
-      formData.append("ignore_version_check", String(shouldIgnoreVersionCheck));
       return pluginApi.installUpload(formData);
     }
 
@@ -2080,7 +1927,6 @@ export const useExtensionPage = (initialTab = "installed") => {
       proxy: selectedInstallDownloadUrl.value
         ? ""
         : getRepositoryProxy(extension_url.value),
-      ignore_version_check: shouldIgnoreVersionCheck,
       ...getMarketInstallSourcePayload(),
     };
 
@@ -2107,12 +1953,14 @@ export const useExtensionPage = (initialTab = "installed") => {
     await checkAndPromptConflicts();
   };
 
-  const newExtension = async (ignoreVersionCheck = false) => {
+  const newExtension = async () => {
     if (
       installSubmitting.value ||
+      selectedMarketInstallPlugin.value?.astrbot_version_supported === false ||
       (marketInstallLink.value && !selectedMarketInstallPlugin.value)
-    ) return;
-    const shouldIgnoreVersionCheck = ignoreVersionCheck === true;
+    ) {
+      return;
+    }
     if (extension_url.value === "" && upload_file.value === null) {
       toast(tm("messages.fillUrlOrFile"), "error");
       return;
@@ -2126,7 +1974,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     installSubmitting.value = true;
 
     try {
-      if (source === "url" && !selectedInstallDownloadUrl.value) {
+      if (source === "url" && !selectedMarketInstallPlugin.value) {
         if (!installUsesRepositorySource.value) {
           toast(tm("messages.invalidRepositoryUrl"), "error");
           return;
@@ -2141,13 +1989,16 @@ export const useExtensionPage = (initialTab = "installed") => {
         installUrlValidation.status = "loading";
         installUrlValidation.message = tm("messages.validatingPlugin");
         installUrlValidation.version = "";
-        installUrlValidation.metadata = null;
         try {
           const { data, message } = await validatePluginRepo(validationPayload);
+          if (data.astrbot_version_supported === false) {
+            installUrlValidation.status = "incompatible";
+            installUrlValidation.message = data.astrbot_support_message || "";
+            return;
+          }
           installUrlValidation.status = "valid";
           installUrlValidation.message = message;
           installUrlValidation.version = data.version || "";
-          installUrlValidation.metadata = data;
         } catch (error) {
           const message = resolveErrorMessage(
             error,
@@ -2162,12 +2013,12 @@ export const useExtensionPage = (initialTab = "installed") => {
         }
       }
 
-      const res = await performInstallRequest({
-        source,
-        ignoreVersionCheck: shouldIgnoreVersionCheck,
-      });
-      const canContinue = await handleInstallResponse(res.data);
-      if (!canContinue) return;
+      const res = await performInstallRequest(source);
+      if (res.data.status !== "ok") {
+        toast(res.data.message, "error");
+        await refreshExtensionsAfterInstallFailure();
+        return;
+      }
 
       await finalizeSuccessfulInstall(res.data);
     } catch (err) {
@@ -2207,7 +2058,10 @@ export const useExtensionPage = (initialTab = "installed") => {
   const selectedInstallPlugin = computed(() => resolveSelectedInstallPlugin());
 
   const selectedUpdateExtension = computed(() =>
-    getInstalledExtensionByName(updateConfirmDialog.extensionName),
+    getInstalledExtension(
+      updateConfirmDialog.extensionName,
+      updateConfirmDialog.failedDirName,
+    ),
   );
 
   const selectedUpdateMarketPlugin = computed(() =>
@@ -2228,7 +2082,10 @@ export const useExtensionPage = (initialTab = "installed") => {
   const selectedUpdateSourceUrl = computed(
     () =>
       selectedUpdateDownloadUrl.value ||
-      String(selectedUpdateExtension.value?.repo || "").trim(),
+      String(
+        selectedUpdateExtension.value?.repo ||
+          selectedUpdateExtension.value?.install_source?.repo || "",
+      ).trim(),
   );
 
   const updateUsesRepositorySource = computed(
@@ -2243,28 +2100,6 @@ export const useExtensionPage = (initialTab = "installed") => {
       isGithubArchiveUrl(selectedUpdateSourceUrl.value),
   );
 
-  const checkInstallVersionSupport = async () => {
-    installSupport.checked = false;
-    installSupport.supported = true;
-    installSupport.message = "";
-
-    const plugin = selectedInstallPlugin.value;
-    if (!plugin?.astrbot_version || uploadTab.value !== "url") {
-      return;
-    }
-
-    const currentVersion =
-      commonStore.astrbotVersion ||
-      (await commonStore.fetchAstrBotVersion().catch(() => ""));
-    const result = checkAstrBotVersionSupport(
-      plugin.astrbot_version,
-      currentVersion,
-    );
-    installSupport.checked = result.checked;
-    installSupport.supported = result.supported;
-    installSupport.message = result.message;
-  };
-
   const loadMarketPlugins = async (forceRefresh = false) => {
     const source = selectedSource.value;
     const data = await commonStore.getPluginCollections(forceRefresh, source);
@@ -2273,7 +2108,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     pluginMarketData.value = data;
     trimExtensionName();
     checkAlreadyInstalled();
-    await annotateMarketVersionSupport();
     await checkUpdate();
     refreshRandomPlugins();
     return source === selectedSource.value;
@@ -2370,18 +2204,11 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   watch(
     [() => dialog.value, () => extension_url.value, () => uploadTab.value],
-    async ([dialogOpen, _, currentUploadTab]) => {
+    ([dialogOpen]) => {
       resetInstallUrlValidation();
-      if (!dialogOpen || currentUploadTab !== "url") {
-        installSupport.checked = false;
-        installSupport.supported = true;
-        installSupport.message = "";
-        if (!dialogOpen) {
-          selectedMarketInstallPlugin.value = null;
-        }
-        return;
+      if (!dialogOpen) {
+        selectedMarketInstallPlugin.value = null;
       }
-      await checkInstallVersionSupport();
     },
   );
 
@@ -2460,7 +2287,10 @@ export const useExtensionPage = (initialTab = "installed") => {
     snack_show,
     snack_success,
     configDialog,
+    configLoading,
+    configLoadError,
     configSubmitting,
+    canSaveConfig,
     extension_config,
     pluginMarketData,
     curr_namespace,
@@ -2482,9 +2312,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     marketInstallLink,
     installSubmitting,
     resolveMarketInstallLink,
-    installSupport,
     installUrlValidation,
-    versionSupportDialog,
     showUninstallDialog,
     uninstallTarget,
     showSourceDialog,
@@ -2532,15 +2360,11 @@ export const useExtensionPage = (initialTab = "installed") => {
     paginatedPlugins,
     updatableExtensions,
     toast,
-    failedPluginsDict,
-    failedPluginItems,
     getExtensions,
-    handleReloadAllFailed,
     reloadFailedPlugin,
     checkUpdate,
     uninstallExtension,
     requestUninstallPlugin,
-    requestUninstallFailedPlugin,
     handleUninstallConfirm,
     updateExtension,
     confirmUpdatePlugin,
@@ -2576,9 +2400,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     confirmPluginSourceBinding,
     trimExtensionName,
     checkAlreadyInstalled,
-    showVersionSupportWarning,
-    continueInstallIgnoringVersionWarning,
-    cancelInstallOnVersionWarning,
     newExtension,
     normalizePlatformList,
     getPlatformDisplayList,
@@ -2593,7 +2414,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     selectedUpdateSourceUrl,
     updateUsesRepositorySource,
     updateUsesGithubArchiveSource,
-    checkInstallVersionSupport,
     refreshPluginMarket,
     handleLocaleChange,
     searchDebounceTimer,
