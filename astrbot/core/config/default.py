@@ -121,7 +121,8 @@ DEFAULT_CONFIG = {
             "log_base": 2.6,
             "words_count_threshold": 150,
             "split_mode": "regex",  # regex 或 words
-            "regex": ".*?[。？！~…]+|.+$",
+            # Match a complete pair atomically, but allow an unmatched opener as plain text.
+            "regex": r"(?>“[^”]*”|\[[^\]]*\]|「[^」]*」|（[^）]*）|[^。])*?。|[\s\S]+\Z",
             "split_words": [
                 "。",
                 "？",
@@ -129,7 +130,7 @@ DEFAULT_CONFIG = {
                 "~",
                 "…",
             ],  # 当 split_mode 为 words 时使用
-            "content_cleanup_rule": "",
+            "content_cleanup_rule": r"[。.]+(?=\s*\Z)",
         },
         "no_permission_reply": True,
         "empty_mention_waiting": True,
@@ -259,6 +260,7 @@ DEFAULT_CONFIG = {
         "pbkdf2_password": "",
         "password_storage_upgraded": False,
         "password_change_required": False,
+        "onboarding_pending": False,
         "jwt_secret": "",
         "host": "0.0.0.0",
         "port": 6185,
@@ -4263,12 +4265,6 @@ CONFIG_METADATA_3 = {
                         "hint": "包含排队时间，默认 600 秒。",
                         "condition": {"agent.config.subagents.enabled": True},
                     },
-                    "agent.config.subagents.remove_main_duplicate_tools": {
-                        "description": "主 Agent 去重子代理专属工具",
-                        "type": "bool",
-                        "hint": "开启后，已显式分配给启用中原生子代理的工具将从主 Agent 工具集中移除（子代理仍保留调用权限），避免主 Agent 绕过子代理直接执行同类工具。",
-                        "condition": {"agent.config.subagents.enabled": True},
-                    },
                 },
             },
             "proactive_capability": {
@@ -4306,15 +4302,6 @@ CONFIG_METADATA_3 = {
                         "type": "int",
                         "collapsed": True,
                         "hint": "当超过“压缩前最多保留对话轮数”且无法使用 LLM 压缩时，一次丢弃多少轮旧对话；请求期截断也会复用该值。",
-                        "condition": {
-                            "agent.runtime": "astrbot",
-                        },
-                    },
-                    "agent.config.compression.image_retention_turns": {
-                        "description": "历史图片保留轮数",
-                        "type": "int",
-                        "collapsed": True,
-                        "hint": "仅在最近 N 轮对话中保留原始图片，更早轮次的历史图片会被替换为紧凑文本占位符以节省上下文 token。-1 表示禁用（保留全部历史图片）；0 或 1 仅保留当前轮图片。",
                         "condition": {
                             "agent.runtime": "astrbot",
                         },
@@ -4901,7 +4888,7 @@ CONFIG_METADATA_3 = {
                     },
                     "platform_settings.segmented_reply.regex": {
                         "description": "分段正则表达式",
-                        "hint": "用于分隔一段消息。默认情况下会根据句号、问号等标点符号分隔。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。re.findall(r'<regex>', text)",
+                        "hint": "用于匹配消息中的各个分段。例如，`[^。]+。?`按中文句号分段。",
                         "type": "string",
                         "condition": {
                             "platform_settings.segmented_reply.enable": True,
@@ -4920,7 +4907,7 @@ CONFIG_METADATA_3 = {
                     "platform_settings.segmented_reply.content_cleanup_rule": {
                         "description": "内容过滤正则表达式",
                         "type": "string",
-                        "hint": "移除分段后内容中的指定内容。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。",
+                        "hint": "用于移除每段中匹配的内容。例如，`。$`移除段末的中文句号。",
                         "condition": {
                             "platform_settings.segmented_reply.enable": True,
                         },

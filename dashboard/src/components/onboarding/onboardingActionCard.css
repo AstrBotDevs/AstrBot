@@ -1,0 +1,38 @@
+.onboarding-action-card {
+  width: 100%;
+  min-height: 58px;
+  height: auto;
+  justify-content: flex-start;
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  background: rgba(var(--v-theme-on-surface), 0.055);
+  color: rgb(var(--v-theme-on-surface));
+  font-weight: 600;
+  text-align: start;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.onboarding-action-card.v-btn--disabled,
+.onboarding-action-card--disabled {
+  background: rgba(var(--v-theme-on-surface), 0.025);
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  opacity: 1;
+}
+
+.v-theme--PurpleTheme .onboarding-action-card {
+  border: 2px solid rgba(var(--v-theme-borderLight), 0.38);
+  background: rgb(var(--v-theme-surface));
+}
+
+.onboarding-action-card.v-btn :deep(.v-btn__content) {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  white-space: normal;
+}
+
+.onboarding-action-card small {
+  opacity: 0.72;
+  overflow-wrap: anywhere;
+}
