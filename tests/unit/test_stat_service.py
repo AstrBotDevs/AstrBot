@@ -167,26 +167,33 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
     """Seeded rows must aggregate into windowed platform sums and a global total."""
     now = datetime.now()
     seed = [
-        ("aiocqhttp", 3, now - timedelta(hours=1)),
-        ("aiocqhttp", 5, now - timedelta(hours=1, minutes=30)),
-        ("qqofficial", 2, now - timedelta(hours=2)),
-        ("webchat", 7, now - timedelta(minutes=10)),
+        ("minecraft-bot", "minecraft", 3, now - timedelta(hours=1)),
+        ("minecraft-bot", "minecraft", 5, now - timedelta(hours=1, minutes=30)),
+        ("qqofficial", "qq_official", 2, now - timedelta(hours=2)),
+        ("webchat", "webchat", 7, now - timedelta(minutes=10)),
         # Outside the 24h window: counted in the total but not in window stats.
-        ("aiocqhttp", 4, now - timedelta(hours=26)),
+        ("minecraft-bot", "minecraft", 4, now - timedelta(hours=26)),
     ]
-    for platform_id, count, ts in seed:
-        await temp_db.insert_platform_stats(platform_id, platform_id, count, ts)
+    for platform_id, platform_type, count, ts in seed:
+        await temp_db.insert_platform_stats(platform_id, platform_type, count, ts)
 
     result = await _make_service(temp_db).get_stat(86400)
 
     # Global total counts every row, including the one outside the window.
     assert result["message_count"] == 21
 
-    # Windowed per-platform sums, serialized with the legacy response keys.
-    platform = {entry["name"]: entry["count"] for entry in result["platform"]}
-    assert platform == {"aiocqhttp": 8, "qqofficial": 2, "webchat": 7}
+    # Windowed per-instance sums include the adapter type for icon lookup.
+    platform = {
+        entry["name"]: (entry["platform_type"], entry["count"])
+        for entry in result["platform"]
+    }
+    assert platform == {
+        "minecraft-bot": ("minecraft", 8),
+        "qqofficial": ("qq_official", 2),
+        "webchat": ("webchat", 7),
+    }
     for entry in result["platform"]:
-        assert set(entry) == {"name", "count", "timestamp"}
+        assert set(entry) == {"name", "platform_type", "count", "timestamp"}
 
     # Hourly buckets cover [now - offset, now) in ascending order.
     series = result["message_time_series"]
@@ -236,12 +243,23 @@ async def test_provider_token_ranking_includes_umo_display_names(temp_db):
     await temp_db.insert_provider_stat(
         umo=aliased_umo,
         provider_id="provider-1",
-        stats={"token_usage": {"input_other": 3, "input_cached": 4, "output": 5}},
+        status="aborted",
+        stats={
+            "token_usage": {"input_other": 3, "input_cached": 4, "output": 5},
+            "start_time": 100,
+            "end_time": 102,
+            "time_to_first_token": 0.25,
+        },
     )
     await temp_db.insert_provider_stat(
         umo=raw_umo,
         provider_id="provider-1",
-        stats={"token_usage": {"input_other": 1, "input_cached": 1, "output": 1}},
+        status="error",
+        stats={
+            "token_usage": {"input_other": 1, "input_cached": 1, "output": 1},
+            "start_time": 100,
+            "end_time": 104,
+        },
     )
     await temp_db.upsert_umo_alias(
         umo=aliased_umo,
@@ -256,6 +274,11 @@ async def test_provider_token_ranking_includes_umo_display_names(temp_db):
     }
     result = await service.get_provider_token_stats(1)
 
+    assert result["range_total_calls"] == 2
+    assert result["range_success_rate"] == 0.5
+    assert result["range_avg_ttft_ms"] == 250
+    assert result["range_avg_duration_ms"] == 3000
+    assert result["range_avg_tpm"] == 60
     assert result["range_by_umo"] == [
         {
             "umo": aliased_umo,

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
+from astrbot.builtin_stars.astrbot.i18n import MESSAGES
 from astrbot.builtin_stars.astrbot.main import Main
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.message.components import At, Image, Plain
@@ -255,6 +256,7 @@ async def test_empty_mention_captures_follow_up_during_greeting(
         )
     async with aclosing(main.handle_empty_mention(mention)) as handler:
         greeting = await anext(handler)
+        assert greeting.prompt == MESSAGES["en-US"]["empty_mention_prompt"]
         if group_context_enabled:
             assert queued_during_lookup == [False]
         else:

@@ -1,6 +1,6 @@
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TypedDict
 
 from deprecated import deprecated
@@ -13,13 +13,13 @@ from astrbot.core.utils.event_id import new_event_id
 class TimestampMixin(SQLModel):
     # Preserve legacy storage instead of SQLModel's inferred UTCDateTime type.
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         sa_type=DateTime(timezone=False),
     )
     updated_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         sa_type=DateTime(timezone=False),
-        sa_column_kwargs={"onupdate": lambda: datetime.now(timezone.utc)},
+        sa_column_kwargs={"onupdate": lambda: datetime.now(UTC)},
     )
 
 
@@ -61,7 +61,10 @@ class PlatformStat(SQLModel, table=True):
 
 
 class ProviderStat(TimestampMixin, SQLModel, table=True):
-    """Per-response provider stats for internal agent runs."""
+    """Deprecated per-turn statistics retained for historical totals and backups.
+
+    See https://github.com/AstrBotDevs/AstrBot/issues/11400 for the migration plan.
+    """
 
     __tablename__: str = "provider_stats"
 
@@ -82,6 +85,26 @@ class ProviderStat(TimestampMixin, SQLModel, table=True):
     start_time: float = Field(default=0.0, nullable=False)
     end_time: float = Field(default=0.0, nullable=False)
     time_to_first_token: float = Field(default=0.0, nullable=False)
+
+
+class ChatRequestStat(SQLModel, table=True):
+    """Usage reported for one upstream chat request attempt."""
+
+    __tablename__: str = "chat_request_stats"
+
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(sa_type=DateTime(timezone=False), index=True)
+    provider_id: str
+    provider_model: str
+    umo: str | None = Field(default=None, index=True)
+    conversation_id: str | None = Field(default=None, index=True)
+    plugin_id: str | None = None
+    status: str
+    token_input_other: int | None = None
+    token_input_cached: int | None = None
+    token_output: int | None = None
+    duration: float
+    time_to_first_token: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,7 +206,7 @@ class ConversationEvent(SQLModel, table=True):
         default_factory=dict, sa_column=Column(JSON(none_as_null=True), nullable=True)
     )
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         sa_type=DateTime(timezone=False),
     )
 
@@ -736,9 +759,9 @@ class Personality(TypedDict):
     begin_dialogs: list[str]
     mood_imitation_dialogs: list[str]
     """情感模拟对话预设。在 v4.0.0 版本及之后，已被废弃。"""
-    tools: list[str] | None
+    tools: list[str | dict] | None
     """工具列表。None 表示使用所有工具，空列表表示不使用任何工具"""
-    skills: list[str] | None
+    skills: list[str | dict] | None
     """Skills 列表。None 表示使用所有 Skills，空列表表示不使用任何 Skills"""
     custom_error_message: str | None
     """可选的人格自定义报错回复信息。配置后将优先发送给最终用户。"""
