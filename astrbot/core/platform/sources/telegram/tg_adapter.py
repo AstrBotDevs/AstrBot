@@ -300,6 +300,7 @@ class TelegramPlatformAdapter(Platform):
             self.client,
             message_chain,
             from_username,
+            get_client=self.get_client,
         )
         await super().send_by_session(session, message_chain)
 
