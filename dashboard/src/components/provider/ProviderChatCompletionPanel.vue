@@ -170,7 +170,7 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="showProviderEditDialog" width="800">
+    <v-dialog v-model="showProviderEditDialog" width="700">
       <v-card>
         <v-card-title class="text-h3 pa-4 pb-0 pl-6">
           {{ providerEditDialogTitle }}
@@ -268,6 +268,7 @@ const {
   supportsAudioInput,
   supportsToolCall,
   supportsReasoning,
+  getModelMetadata,
   formatContextLimit,
   selectProviderSource,
   addProviderSource,
@@ -313,6 +314,7 @@ const {
 } = useProviderModelConfigDialog({
   selectedProviderSource,
   configSchema,
+  getModelMetadata,
   buildModelProviderConfig,
   modelAlreadyConfigured,
   loadConfig,

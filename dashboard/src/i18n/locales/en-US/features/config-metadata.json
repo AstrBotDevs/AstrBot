@@ -1586,26 +1586,6 @@
         "description": "Custom request body parameters",
         "hint": "Add extra request parameters supported by the provider.",
         "template_schema": {
-          "temperature": {
-            "description": "Temperature",
-            "hint": "Controls output randomness, typically from 0 to 2. Higher values make low-probability tokens more likely to appear. Manual adjustment is not recommended.",
-            "name": "Temperature"
-          },
-          "top_p": {
-            "description": "Top-p sampling",
-            "hint": "Nucleus sampling parameter, typically from 0 to 1. Controls how the model filters out low-probability tokens. Manual adjustment is not recommended.",
-            "name": "Top-p"
-          },
-          "max_tokens": {
-            "description": "Max output tokens",
-            "hint": "Maximum number of output tokens allowed, including reasoning tokens. Manual adjustment is not recommended.",
-            "name": "Max Tokens"
-          },
-          "max_output_tokens": {
-            "description": "Max output tokens",
-            "hint": "Maximum number of output tokens allowed, including reasoning tokens. Manual adjustment is not recommended.",
-            "name": "Max Output Tokens"
-          },
           "reasoning_effort": {
             "description": "Reasoning effort",
             "hint": "Supported effort levels vary by model, and some options may have no effect.",
@@ -2044,7 +2024,7 @@
       },
       "max_context_tokens": {
         "description": "Model context window size",
-        "hint": "Maximum number of context tokens allowed. Must not exceed the model's maximum context length. When set to 0 or left empty, model metadata is used first, then the fallback context window size (configurable in context compression settings)."
+        "hint": "Maximum number of context tokens allowed. Must not exceed the model's maximum context length."
       },
       "dify_api_key": {
         "description": "API Key",

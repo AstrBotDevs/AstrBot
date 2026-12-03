@@ -4,7 +4,7 @@
       :model-value="selection"
       :items="items"
       @update:model-value="selectOption"
-      aria-label="Reasoning Effort"
+      :aria-label="ariaLabel"
       density="compact"
       variant="outlined"
       hide-details
@@ -29,7 +29,7 @@ import { useI18n } from '@/i18n/composables'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
-  suggestedValue: { type: String, default: '' }
+  ariaLabel: { type: String, required: true }
 })
 const emit = defineEmits(['update:modelValue'])
 const { t } = useI18n()
@@ -42,9 +42,9 @@ const selection = computed(() => customMode.value || (props.modelValue && !prese
   ? customOption
   : props.modelValue || '')
 const items = computed(() => [
-  { title: props.suggestedValue ? `Default (${props.suggestedValue})` : 'Default', value: '' },
-  { title: 'Custom', value: customOption },
-  ...presets.map(value => ({ title: value, value }))
+  { title: t('core.common.objectEditor.omitWhenEmpty'), value: '' },
+  { title: t('core.common.objectEditor.custom'), value: customOption },
+  ...presets.map(value => ({ title: t(`features.provider.models.reasoningEffort.${value}`), value }))
 ])
 
 watch(() => props.modelValue, value => {

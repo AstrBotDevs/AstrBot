@@ -669,10 +669,11 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       }
     }
 
-    let max_context_tokens = 0
-    if (metadata?.limit?.context && typeof metadata.limit.context === 'number') {
-      max_context_tokens = metadata.limit.context
-    }
+    const contextLimit = metadata?.limit?.context
+    const maxContextTokens = selectedProviderType.value !== 'chat_completion'
+      && typeof contextLimit === 'number' && contextLimit > 0
+      ? contextLimit
+      : undefined
 
     return {
       id: newId,
@@ -681,7 +682,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       model: modelName,
       modalities,
       custom_extra_body: {},
-      max_context_tokens: max_context_tokens
+      max_context_tokens: maxContextTokens
     }
   }
 

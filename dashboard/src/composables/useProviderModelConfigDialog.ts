@@ -1,9 +1,11 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, nextTick, ref, type Ref } from 'vue'
 import { providerApi } from '@/api/v1'
+import { formatContextLimit, type ProviderModelMetadata } from '@/utils/providerMetadata'
 
 interface UseProviderModelConfigDialogOptions {
   selectedProviderSource: Ref<any | null>
   configSchema: Ref<Record<string, any>>
+  getModelMetadata: (modelId: string) => ProviderModelMetadata | null | undefined
   buildModelProviderConfig?: (modelId: string) => any
   modelAlreadyConfigured?: (modelId: string) => boolean
   loadConfig: () => Promise<void> | void
@@ -40,14 +42,17 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
   const {
     selectedProviderSource,
     configSchema,
+    getModelMetadata,
     buildModelProviderConfig,
     modelAlreadyConfigured,
     loadConfig,
     tm,
     showMessage
   } = options
-
-  const providerEditForm = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
+  const providerEditForm = ref<{
+    $el: HTMLFormElement
+    validate: () => Promise<{ valid: boolean }>
+  } | null>(null)
   const showProviderEditDialog = ref(false)
   const providerEditData = ref<any | null>(null)
   const providerEditOriginalId = ref('')
@@ -61,36 +66,37 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
 
     const schema = JSON.parse(JSON.stringify(configSchema.value))
     const hiddenKeys = ['id', 'model']
-    const modelName = providerEditData.value?.model?.toLowerCase().split('/').pop() || ''
+    const modelId = providerEditData.value?.model || ''
+    const modelName = modelId.toLowerCase().split('/').pop() || ''
 
     if (schema.provider.items.max_context_tokens) {
-      schema.provider.items.max_context_tokens.required = false
-      schema.provider.items.max_context_tokens.placeholder = 'Use default.'
-      schema.provider.items.max_context_tokens.min = 0
-      schema.provider.items.max_context_tokens.integer = true
+      schema.provider.items.max_context_tokens._special = 'model_context_window'
+      schema.provider.items.max_context_tokens.default_context_limit = formatContextLimit(undefined, getModelMetadata(modelId))
     }
 
     const extraBody = schema.provider.items.custom_extra_body
     const adapterType = selectedProviderSource.value?.type || providerEditData.value?.type
     if (extraBody?.template_schema) {
       extraBody.render_type = 'inline'
-      if (adapterType === 'googlegenai_chat_completion') {
-        const { reasoning_effort, max_tokens, temperature, top_p } = extraBody.template_schema
-        const options = geminiReasoningLevels(modelName)
-        const geminiTemplates: Record<string, any> = {}
-        if (options) {
-          geminiTemplates.reasoning_effort = { ...reasoning_effort, default: undefined, options }
+      extraBody.inline_advanced_title = 'features.config.sections.advanced'
+      extraBody.inline_primary_fields = ['reasoning_effort']
+      const { reasoning_effort } = extraBody.template_schema
+      // Older backends may still include sampling and output presets in the schema.
+      extraBody.template_schema = {}
+      if (reasoning_effort) {
+        // Discard the generic reasoning suggestion from older schemas.
+        delete reasoning_effort.default
+        if (adapterType === 'googlegenai_chat_completion') {
+          const options = geminiReasoningLevels(modelName)
+          if (options) {
+            extraBody.template_schema.reasoning_effort = {
+              ...reasoning_effort,
+              options: options.map(value => ({ title: tm(`models.reasoningEffort.${value}`), value }))
+            }
+          }
+        } else {
+          extraBody.template_schema.reasoning_effort = { ...reasoning_effort, render_type: 'reasoning_effort' }
         }
-        // The Gemini SDK accepts max_output_tokens instead of max_tokens.
-        geminiTemplates.max_output_tokens = { ...max_tokens, name: 'Max Output Tokens' }
-        geminiTemplates.temperature = { ...temperature, default: 1 }
-        geminiTemplates.top_p = top_p
-        extraBody.template_schema = geminiTemplates
-      } else if (extraBody.template_schema.reasoning_effort) {
-        if (modelName.startsWith('gemini-')) {
-          delete extraBody.template_schema.reasoning_effort.default
-        }
-        extraBody.template_schema.reasoning_effort.render_type = 'reasoning_effort'
       }
       if (extraBody.template_schema.reasoning_effort) {
         extraBody.inline_fields_after = { reasoning_effort: 'max_context_tokens' }
@@ -118,9 +124,12 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
     const providerType = editableProvider.provider_type
       || selectedProviderSource.value?.provider_type
       || (editableProvider.provider_source_id ? 'chat_completion' : undefined)
+    if (providerType === 'chat_completion' || 'max_context_tokens' in editableProvider) {
+      // Older configurations use 0 for the default context window.
+      const maxContextTokens = Number(editableProvider.max_context_tokens)
+      editableProvider.max_context_tokens = maxContextTokens > 0 ? maxContextTokens : undefined
+    }
     if (providerType === 'chat_completion') {
-      // Omitted values still need an editable field when the dialog is reopened.
-      editableProvider.max_context_tokens ??= ''
       editableProvider.custom_extra_body ??= {}
     }
     // Keep model fields together without introducing fields on other provider types.
@@ -169,7 +178,13 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
 
   async function saveEditedProvider() {
     if (!providerEditData.value) return
-    if (providerEditForm.value && !(await providerEditForm.value.validate()).valid) return
+    const form = providerEditForm.value
+    if (form && !(await form.validate()).valid) {
+      // Reveal validation errors in the collapsed request parameters.
+      await nextTick()
+      form.$el.querySelector('details:not([open]) .v-input--error')?.closest('details')?.setAttribute('open', '')
+      return
+    }
 
     savingProviders.value.push(providerEditData.value.id)
     try {

@@ -418,7 +418,7 @@
     </v-card>
   </v-overlay>
 
-  <v-dialog v-model="showProviderEditDialog" width="800">
+  <v-dialog v-model="showProviderEditDialog" width="700">
     <v-card>
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">
         {{ providerEditDialogTitle }}
@@ -551,6 +551,7 @@ const {
 } = useProviderModelConfigDialog({
   selectedProviderSource,
   configSchema,
+  getModelMetadata: (modelId) => modelMetadata.value[modelId],
   loadConfig: () => loadProviderConfigs(true),
   tm: providerTm,
   showMessage: (message, color) =>
@@ -830,6 +831,10 @@ async function editProvider(provider: ProviderConfig) {
       throw new Error(providerTm("providerSources.saveError"));
     }
     configSchema.value = data.config_schema || {};
+    modelMetadata.value = {
+      ...modelMetadata.value,
+      ...(data.model_metadata as Record<string, ProviderModelMetadata> | undefined),
+    };
     selectedProviderSource.value =
       data.provider_sources?.find(
         (source) => source.id === storedProvider.provider_source_id,

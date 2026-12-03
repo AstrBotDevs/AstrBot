@@ -159,8 +159,15 @@
     "presets": "プリセット",
     "newKeyLabel": "新しいキー",
     "customBodyKeyPlaceholder": "カスタムリクエスト本文のキー名",
-    "omitWhenEmpty": "Use default.",
+    "omitWhenEmpty": "既定値を使用",
+    "omitWhenEmptyWithValue": "既定値を使用（{value}）",
     "custom": "カスタム",
+    "valueTypes": {
+      "string": "文字列",
+      "number": "数値",
+      "boolean": "真偽値",
+      "json": "JSON"
+    },
     "valueTypeLabel": "値の型",
     "keyExists": "キーはすでに存在します",
     "requiredField": "この項目を入力してください",

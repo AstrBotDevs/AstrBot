@@ -20,17 +20,26 @@
 
   <!-- Key-Value Management Dialog -->
   <component :is="inline ? 'div' : VDialog" v-bind="inline ? $attrs : {}" :class="{ 'object-editor-inline': inline }" v-model="dialog" :max-width="inline ? undefined : '600px'">
-    <component :is="inline ? 'div' : VCard">
+    <component
+      v-for="section in fieldSections"
+      :key="section.advanced ? 'advanced' : 'primary'"
+      :is="section.advanced ? 'details' : inline ? 'div' : VCard"
+      :class="{ 'object-editor-advanced': section.advanced }"
+    >
       <v-card-title v-if="!inline" class="text-h3 pa-4 pb-0 pl-6">
         {{ resolveDialogTitle }}
       </v-card-title>
 
+      <summary v-if="section.advanced">
+        {{ t(itemMeta.inline_advanced_title) }}
+      </summary>
+
       <v-card-text :class="inline ? 'pa-0' : 'pa-4'" :style="inline ? undefined : 'max-height: 400px; overflow-y: auto;'">
         <!-- Template schema fields -->
-        <div v-if="hasTemplateSchema" :class="{ 'mt-4': !inline }">
+        <div v-if="Object.keys(section.templates).length" :class="{ 'mt-4': !inline }">
           <v-divider v-if="!inline" class="mb-3"></v-divider>
           <div v-if="!inline" class="text-caption text-grey mb-2">{{ t('core.common.objectEditor.presets') }}</div>
-          <div v-for="(template, templateKey) in templateSchema" :key="templateKey" class="template-field" :class="{ 'template-field-inactive': !inline && !isTemplateKeyAdded(templateKey) }">
+          <div v-for="(template, templateKey) in section.templates" :key="templateKey" class="template-field" :class="{ 'template-field-inactive': !inline && !isTemplateKeyAdded(templateKey) }">
             <ConfigFieldRow :compact="!inline" :label-columns="inline ? 6 : 4">
               <template #title>{{ getTemplateTitle(template, templateKey) }}</template>
               <template v-if="template.hint" #hint>{{ resolveTemplateText(templateKey, 'hint', template.hint) }}</template>
@@ -39,7 +48,7 @@
                   <ReasoningEffortInput
                     v-if="template.render_type === 'reasoning_effort'"
                     :model-value="getTemplateValue(templateKey)"
-                    :suggested-value="template.default"
+                    :aria-label="getTemplateTitle(template, templateKey)"
                     @update:model-value="updateTemplateValue(templateKey, $event)"
                   />
                   <v-select
@@ -105,7 +114,7 @@
         </div>
 
         <!-- Regular key-value pairs (non-template) -->
-        <div v-if="nonTemplatePairs.length > 0">
+        <div v-if="section.showCustom && nonTemplatePairs.length > 0">
           <div v-for="pair in nonTemplatePairs" :key="pair._id" class="key-value-pair">
             <ConfigFieldRow :compact="!inline" :label-columns="inline ? 6 : 4">
               <template #label>
@@ -186,7 +195,7 @@
       </v-card-text>
 
       <!-- Add new key-value pair section -->
-      <v-card-text :class="inline ? 'pa-0' : 'pa-4'">
+      <v-card-text v-if="section.showCustom" :class="inline ? 'pa-0' : 'pa-4'">
         <ConfigFieldRow :compact="!inline" :label-columns="inline ? 6 : 4">
           <template #label>
             <v-text-field
@@ -200,12 +209,12 @@
               hide-details
             />
           </template>
-              <template #default>
+          <template #default>
             <div class="object-editor-value-group">
               <div class="object-editor-value">
                 <v-select
                   v-model="newValueType"
-                  :items="['string', 'number', 'boolean', { title: 'raw', value: 'json' }]"
+                  :items="valueTypes"
                   :label="t('core.common.objectEditor.valueTypeLabel')"
                   density="compact"
                   variant="outlined"
@@ -298,6 +307,12 @@ const originalKeyValuePairs = ref([])
 const newKey = ref('')
 const newValueType = ref('string')
 const nextPairId = ref(0)
+const valueTypes = computed(() => [
+  { title: t('core.common.objectEditor.valueTypes.string'), value: 'string' },
+  { title: t('core.common.objectEditor.valueTypes.number'), value: 'number' },
+  { title: t('core.common.objectEditor.valueTypes.boolean'), value: 'boolean' },
+  { title: t('core.common.objectEditor.valueTypes.json'), value: 'json' }
+])
 
 // Template schema support
 const templateSchema = computed(() => {
@@ -306,6 +321,24 @@ const templateSchema = computed(() => {
 
 const hasTemplateSchema = computed(() => {
   return Object.keys(templateSchema.value).length > 0
+})
+
+const fieldSections = computed(() => {
+  if (!props.inline || !props.itemMeta?.inline_advanced_title) {
+    return [{ advanced: false, templates: templateSchema.value, showCustom: true }]
+  }
+
+  const primaryKeys = new Set(props.itemMeta.inline_primary_fields)
+  const primaryTemplates = {}
+  const advancedTemplates = {}
+  for (const [key, template] of Object.entries(templateSchema.value)) {
+    const section = primaryKeys.has(key) ? primaryTemplates : advancedTemplates
+    section[key] = template
+  }
+  return [
+    { advanced: false, templates: primaryTemplates, showCustom: false },
+    { advanced: true, templates: advancedTemplates, showCustom: true }
+  ]
 })
 
 // 计算要显示的键名
@@ -606,6 +639,18 @@ function resolveTemplateText(templateKey, attr, fallback) {
 
 .object-editor-inline .config-field--full-width {
   width: 100%;
+}
+
+.object-editor-advanced > summary {
+  padding: 12px 16px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.object-editor-advanced > summary:hover {
+  background-color: rgba(var(--v-theme-on-surface), 0.05);
 }
 
 .object-editor-inline .object-editor-boolean {

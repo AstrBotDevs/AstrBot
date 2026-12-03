@@ -89,6 +89,35 @@
       </div>
     </template>
 
+    <div v-else-if="itemMeta?._special === 'model_context_window'" class="d-flex flex-column ga-2 w-100">
+      <v-select
+        :model-value="modelValue == null ? 'default' : 'custom'"
+        :items="[
+          {
+            title: itemMeta.default_context_limit
+              ? t('core.common.objectEditor.omitWhenEmptyWithValue', { value: itemMeta.default_context_limit })
+              : t('core.common.objectEditor.omitWhenEmpty'),
+            value: 'default'
+          },
+          { title: t('core.common.objectEditor.custom'), value: 'custom' }
+        ]"
+        :aria-label="getRaw(itemMeta.description) || itemMeta.description"
+        density="compact"
+        variant="outlined"
+        hide-details
+        @update:model-value="emit('update:modelValue', $event === 'default' ? undefined : '')"
+      />
+      <ConfigNumberInput
+        v-if="modelValue != null"
+        :model-value="modelValue"
+        :aria-label="getRaw(itemMeta.description) || itemMeta.description"
+        :min="1"
+        integer
+        required
+        @update:model-value="emit('update:modelValue', $event)"
+      />
+    </div>
+
     <div
       v-else-if="itemMeta?.type === 'list' && itemMeta?.options && itemMeta?.render_type === 'checkbox'"
       class="checkbox-group d-flex flex-wrap"
