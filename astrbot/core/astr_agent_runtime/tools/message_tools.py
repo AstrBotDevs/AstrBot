@@ -13,12 +13,12 @@ from pydantic.dataclasses import dataclass
 import astrbot.core.message.components as Comp
 from astrbot.api import logger
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import _remote_basename
 from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-    check_admin_permission,
     get_local_permission_policy,
     is_local_runtime,
     workspace_root,
@@ -214,11 +214,14 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
         # See https://github.com/AstrBotDevs/AstrBot/issues/7822
         current_session = context.context.event.unified_msg_origin
         session = kwargs.get("session") or current_session
-        if session != current_session:
-            if permission_error := check_admin_permission(
-                context, "Send message to another session"
-            ):
-                return permission_error
+        if session != current_session and not get_agent_permissions(context).is_admin:
+            return (
+                "error: Permission denied. Send message to another session is only allowed for admin users. "
+                "Tell user to add their user ID under `AstrBot WebUI -> Config -> "
+                "Access Control -> Administrators -> Administrator IDs` in the "
+                "profile used by this bot if they need this feature. "
+                f"User's ID is: {context.context.event.get_sender_id()}. User's ID can be found by using /sid command."
+            )
         messages = kwargs.get("messages")
         if not isinstance(messages, list) or not messages:
             return "error: messages parameter is empty or invalid."
