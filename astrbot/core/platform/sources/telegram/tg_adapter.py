@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import math
 import os
 import re
 import uuid
@@ -231,9 +232,17 @@ class TelegramPlatformAdapter(Platform):
 
     def _parse_positive_int_config(self, key: str, default: int) -> int:
         raw = self.config.get(key, default)
+        if isinstance(raw, bool):
+            logger.warning(
+                "Invalid %r value %r in config, falling back to default %s",
+                key,
+                raw,
+                default,
+            )
+            return default
         try:
             value = int(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             logger.warning(
                 "Invalid %r value %r in config, falling back to default %s",
                 key,
@@ -245,11 +254,27 @@ class TelegramPlatformAdapter(Platform):
 
     def _parse_positive_float_config(self, key: str, default: float) -> float:
         raw = self.config.get(key, default)
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
+        if isinstance(raw, bool):
             logger.warning(
                 "Invalid %r value %r in config, falling back to default %s",
+                key,
+                raw,
+                default,
+            )
+            return default
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            logger.warning(
+                "Invalid %r value %r in config, falling back to default %s",
+                key,
+                raw,
+                default,
+            )
+            return default
+        if not math.isfinite(value):
+            logger.warning(
+                "Non-finite %r value %r in config, falling back to default %s",
                 key,
                 raw,
                 default,
@@ -259,7 +284,7 @@ class TelegramPlatformAdapter(Platform):
 
     def _next_restart_delay(self) -> float:
         self._consecutive_restart_attempts += 1
-        exponent = min(self._consecutive_restart_attempts - 1, 4)
+        exponent = min(self._consecutive_restart_attempts - 1, 20)
         return min(
             self._polling_restart_delay * (2**exponent),
             self._polling_max_restart_delay,
@@ -337,8 +362,14 @@ class TelegramPlatformAdapter(Platform):
         if deferred_ack_cb is not None and app_stopped_cleanly:
             update_queue = getattr(self.application, "update_queue", None)
             if update_queue is None or update_queue.empty():
-                with suppress(Exception):
+                try:
                     await deferred_ack_cb()
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to acknowledge drained Telegram updates during rebuild; "
+                        "updates may be redelivered on next poll: %s",
+                        exc,
+                    )
 
         shutdown = getattr(self.application, "shutdown", None)
         if shutdown is not None:
@@ -418,13 +449,18 @@ class TelegramPlatformAdapter(Platform):
                 logger.info("Telegram Platform Adapter is running.")
                 started_at = self._loop.time()
                 while updater.running and not self._terminating:  # noqa: ASYNC110
+                    now = self._loop.time()
                     if (
                         self._consecutive_restart_attempts > 0
-                        and self._consecutive_polling_failures == 0
-                        and self._loop.time() - started_at
-                        >= self._polling_failure_window
+                        and now - started_at >= self._polling_failure_window
+                        and (
+                            self._last_polling_failure_at <= 0.0
+                            or now - self._last_polling_failure_at
+                            > self._polling_failure_window
+                        )
                     ):
                         self._consecutive_restart_attempts = 0
+                        self._consecutive_polling_failures = 0
                     if self._polling_recovery_requested.is_set():
                         await self._recreate_application()
                         break

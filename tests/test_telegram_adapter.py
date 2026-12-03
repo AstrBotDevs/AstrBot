@@ -1640,6 +1640,7 @@ async def test_pool_timeout_streak_resets_outside_failure_window():
                     await request.do_request(
                         "https://example.invalid/getUpdates", "POST"
                     )
+            assert request._consecutive_pool_timeouts == 2
             assert not recovery.is_set()
 
             clock.value += 15.0
@@ -1655,24 +1656,65 @@ async def test_telegram_polling_recovery_config_and_exponential_backoff():
     adapter = TelegramPlatformAdapter(
         make_platform_config(
             "telegram",
-            telegram_polling_restart_delay=5.0,
+            telegram_polling_restart_delay=1.0,
             telegram_polling_recovery_threshold=7,
-            telegram_polling_failure_window=120.0,
+            telegram_polling_failure_window=float("inf"),
         ),
         {},
         asyncio.Queue(),
     )
 
     assert adapter._polling_recovery_threshold == 7
-    assert adapter._polling_failure_window == 120.0
-    assert [adapter._next_restart_delay() for _ in range(5)] == [
-        5.0,
-        10.0,
-        20.0,
-        40.0,
+    assert adapter._polling_failure_window == 60.0
+    assert [adapter._next_restart_delay() for _ in range(7)] == [
+        1.0,
+        2.0,
+        4.0,
+        8.0,
+        16.0,
+        32.0,
         60.0,
     ]
-    assert adapter._next_restart_delay() == 60.0
+
+
+@pytest.mark.asyncio
+async def test_telegram_run_applies_exponential_backoff_on_restarts():
+    TelegramPlatformAdapter = _load_telegram_adapter()
+    adapter = TelegramPlatformAdapter(
+        make_platform_config(
+            "telegram",
+            telegram_polling_restart_delay=1.0,
+            telegram_command_register=False,
+            telegram_command_auto_refresh=False,
+        ),
+        {},
+        asyncio.Queue(),
+    )
+    sleep_delays: list[float] = []
+    attempts = 0
+
+    async def fake_start() -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 3:
+            raise NetworkError("proxy jitter")
+        adapter._terminating = True
+
+    async def fake_sleep(delay: float) -> None:
+        sleep_delays.append(delay)
+
+    with (
+        patch.object(adapter, "_start_application", AsyncMock(side_effect=fake_start)),
+        patch.object(adapter, "_shutdown_application", AsyncMock()),
+        patch.object(adapter, "_build_application"),
+        patch(
+            "astrbot.core.platform.sources.telegram.tg_adapter.asyncio.sleep",
+            side_effect=fake_sleep,
+        ),
+    ):
+        await adapter.run()
+
+    assert sleep_delays == [1.0, 2.0, 4.0]
 
 
 @pytest.mark.asyncio
