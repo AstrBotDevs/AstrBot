@@ -116,7 +116,6 @@
     "website": "Сайт",
     "setupGuide": "Руководство по подключению",
         "selector": {
-          "ssycloud": "SSYCloud",
           "title": "Новый провайдер моделей",
           "sponsors": "Спонсоры",
           "sponsorInfoTitle": "Спонсоры AstrBot",

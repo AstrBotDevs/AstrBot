@@ -116,7 +116,6 @@
     "website": "公式サイト",
     "setupGuide": "接続ガイド",
     "selector": {
-      "ssycloud": "SSYCloud",
       "title": "モデルプロバイダーを追加",
       "sponsors": "スポンサー",
       "sponsorInfoTitle": "AstrBot のスポンサー",
