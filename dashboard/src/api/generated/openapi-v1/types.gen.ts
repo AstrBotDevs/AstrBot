@@ -332,6 +332,21 @@ export type ImMessageRequest = {
     message: (string | Array<MessagePart>);
 };
 
+export type InstalledPlugin = {
+    name: (string) | null;
+    root_dir_name: (string) | null;
+    activated: boolean;
+    /**
+     * Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
+     */
+    failed: boolean;
+    /**
+     * The load error for a failed plugin.
+     */
+    error?: string;
+    [key: string]: unknown | string | boolean;
+};
+
 export type JsonSchema = {
     [key: string]: unknown;
 };
@@ -1947,7 +1962,11 @@ export type ListPluginsData = {
     };
 };
 
-export type ListPluginsResponse = (SuccessEnvelope);
+export type ListPluginsResponse = ({
+    status: "ok";
+    message?: (string) | null;
+    data: Array<InstalledPlugin>;
+});
 
 export type ListPluginsError = unknown;
 

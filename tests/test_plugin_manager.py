@@ -2083,6 +2083,87 @@ async def test_update_plugin_dependency_install_flow(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("new_error", [None, "new import failed", "no entry point"])
+async def test_update_failed_plugin_in_place(
+    plugin_manager_pm, local_updater, tmp_path, monkeypatch, resource_preferences, new_error
+):
+    _clear_star_runtime_state()
+    installed = local_updater.rename(local_updater.with_name("broken_plugin"))
+    old_main = "raise RuntimeError('old import failed')\n"
+    (installed / "main.py").write_text(old_main, encoding="utf-8")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    config_path = config_dir / f"{installed.name}_config.json"
+    config_path.write_text('{"custom": true}', encoding="utf-8")
+    plugin_data_path = installed.parent.parent / "plugin_data" / installed.name / "state.db"
+    plugin_data_path.parent.mkdir(parents=True)
+    plugin_data_path.write_bytes(b"saved plugin data")
+    archive_url = "https://example.com/plugin.zip"
+    candidate = tmp_path / "new_plugin"
+    _write_local_test_plugin(candidate, TEST_PLUGIN_REPO, version="2.0.0")
+    if new_error == "new import failed":
+        (candidate / "main.py").write_text(
+            f"raise RuntimeError({new_error!r})\n", encoding="utf-8"
+        )
+    else:
+        (candidate / "main.py").write_text(
+            "from astrbot.api.star import Star\nclass Main(Star):\n    pass\n",
+            encoding="utf-8",
+        )
+
+    async def download_file(url, output_path):
+        assert url == archive_url
+        with zipfile.ZipFile(output_path, "w") as archive:
+            archive.write(candidate / "metadata.yaml", "release/metadata.yaml")
+            if new_error != "no entry point":
+                archive.write(candidate / "main.py", "release/main.py")
+
+    async def import_plugin(*, path, **kwargs):
+        module = ModuleType(path)
+        sys.modules[path] = module
+        main_path = installed / "main.py"
+        exec(compile(main_path.read_bytes(), str(main_path), "exec"), module.__dict__)
+        return module
+
+    monkeypatch.setattr(plugin_manager_pm.context, "stars", star_manager_module.star_registry)
+    monkeypatch.setattr(plugin_manager_pm, "plugin_config_path", str(config_dir))
+    monkeypatch.setattr(plugin_manager_pm, "reserved_plugin_path", str(tmp_path / "reserved"))
+    monkeypatch.setattr(plugin_manager_pm, "_import_plugin_with_dependency_recovery", import_plugin)
+    monkeypatch.setattr(plugin_manager_pm._updater, "_download_file", download_file)
+    monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
+
+    try:
+        success, error = await plugin_manager_pm.load(specified_dir_name=installed.name)
+        assert not success
+        assert "old import failed" in error
+        assert not plugin_manager_pm.context.get_all_stars()
+        operation = plugin_manager_pm.update_plugin(
+            TEST_PLUGIN_NAME, download_url=archive_url, failed_dir_name=installed.name
+        )
+
+        if new_error:
+            with pytest.raises(Exception, match="new import failed|更新插件 .* 失败"):
+                await operation
+            assert (installed / "main.py").read_text(encoding="utf-8") == old_main
+            assert plugin_manager_pm.failed_plugin_dict[installed.name]["error"] == "old import failed"
+            assert not plugin_manager_pm.context.get_all_stars()
+        else:
+            await operation
+            recovered = plugin_manager_pm.context.get_all_stars()
+            assert [(plugin.name, plugin.root_dir_name, plugin.version) for plugin in recovered] == [
+                (TEST_PLUGIN_NAME, installed.name, "2.0.0")
+            ]
+            assert not plugin_manager_pm.failed_plugin_dict
+
+        assert list(installed.parent.iterdir()) == [installed]
+        assert config_path.read_text(encoding="utf-8") == '{"custom": true}'
+        assert plugin_data_path.read_bytes() == b"saved plugin data"
+    finally:
+        _clear_star_runtime_state()
+        _clear_module_cache()
+
+
+@pytest.mark.asyncio
 async def test_install_plugin_skips_dependency_install_when_no_requirements_missing(
     plugin_manager_pm: PluginManager, monkeypatch
 ):
