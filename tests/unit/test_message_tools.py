@@ -637,11 +637,10 @@ async def test_send_message_local_runtime_skips_sandbox_file_probe(
 
 @pytest.mark.asyncio
 async def test_member_cannot_send_to_other_session_when_sandbox_admin_off():
+    tool = SendMessageToUserTool()
     ctx = _make_context(role="member", require_admin=False)
-    result = await SendMessageToUserTool().call(
-        ctx,
-        messages=[{"type": "plain", "text": "hello"}],
-        session="feishu:GroupMessage:oc_other",
-    )
+    msg = [{"type": "plain", "text": "hello"}]
+    result = await tool.call(ctx, messages=msg, session="feishu:GroupMessage:oc_other")
     assert result.startswith("error: Permission denied.")
     ctx.context.context.send_message.assert_not_awaited()
+    assert "Message sent" in await tool.call(ctx, messages=msg, session="oc_xxx")
