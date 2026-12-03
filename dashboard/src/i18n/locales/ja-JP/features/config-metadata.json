@@ -21,10 +21,6 @@
             "task_timeout": {
               "description": "Task Timeout (seconds)",
               "hint": "Includes queue time. Default: 600 seconds."
-            },
-            "remove_main_duplicate_tools": {
-              "description": "Remove Subagent Duplicate Tools from Main Agent",
-              "hint": "When enabled, tools explicitly assigned to enabled native subagents are removed from the main agent toolset while remaining delegable to those subagents."
             }
           }
         }
@@ -575,10 +571,6 @@
             "fallback_max_tokens": {
               "description": "コンテキストウィンドウのフォールバック値",
               "hint": "max_context_tokens が 0 で、モデルが組み込みメタデータに存在しない場合、この値をコンテキストウィンドウサイズとして使用します。デフォルトは 128000 です。"
-            },
-            "image_retention_turns": {
-              "description": "履歴画像の保持ターン数",
-              "hint": "直近 N ターンのみ元の画像を保持し、それより古いターンの履歴画像はコンテキストトークンを節約するため短いテキストプレースホルダーに置き換えます。-1 で無効（すべての画像を保持）、0 または 1 で現在のターンのみ保持します。"
             }
           }
         }
@@ -1347,7 +1339,6 @@
           },
           "split_mode": {
             "description": "分割モード",
-            "hint": "メッセージの分割に使用します。デフォルトでは句点や疑問符などの句読点に基づいて分割します。`[。？！]` を入力すると、すべての句点、疑問符、感嘆符が削除されます。re.findall(r'<regex>', text)",
             "labels": [
               "正規表現",
               "分割語句一覧"
@@ -1355,7 +1346,7 @@
           },
           "regex": {
             "description": "分割用正規表現",
-            "hint": "正規表現の規則に基づいて分割位置を検出します。区切り文字に一致するパターンを推奨します。"
+            "hint": "メッセージの各部分にマッチします。例えば、`[^。]+。?`で句点ごとに分割します。"
           },
           "split_words": {
             "description": "分割語句一覧",
@@ -1363,7 +1354,7 @@
           },
           "content_cleanup_rule": {
             "description": "コンテンツフィルター用正規表現",
-            "hint": "分割後のコンテンツから指定した内容を削除します。`[。?!]` を入力すると、すべての句点、疑問符、感嘆符が削除されます。"
+            "hint": "分割後の各部分からマッチしたテキストを削除します。例えば、`。$`で末尾の句点を削除します。"
           }
         }
       }

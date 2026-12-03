@@ -1,14 +1,17 @@
 from copy import deepcopy
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from astrbot.core.config import AstrBotConfig
 from astrbot.core.config.default import DEFAULT_CONFIG
+from astrbot.core.message.components import Plain
 from astrbot.core.message.message_event_result import (
     MessageEventResult,
     ResultContentType,
 )
+from astrbot.core.pipeline.context import PipelineContext
 from astrbot.core.pipeline.respond.stage import RespondStage
 from astrbot.core.pipeline.result_decorate.stage import ResultDecorateStage
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
@@ -91,11 +94,74 @@ async def test_webchat_follow_up_captured_is_emitted_by_default():
         webchat_queue_mgr.remove_back_queue("follow-up-request")
 
 
-@pytest.mark.asyncio
-async def test_nonstream_reasoning_is_delivered_once_before_the_reply():
-    event = _event("reasoning-request")
-    config = deepcopy(DEFAULT_CONFIG)
+@pytest.fixture
+def segmented_reply_context(tmp_path: Path) -> PipelineContext:
+    """Enable the default segmentation rules with no send delay.
+
+    Args:
+        tmp_path: Directory for the isolated configuration file.
+
+    Returns:
+        Pipeline context with the default segmentation and an offline TTS lookup.
+    """
+    config = AstrBotConfig(str(tmp_path / "config.json"), deepcopy(DEFAULT_CONFIG))
     config["platform_settings"]["segmented_reply"].update(enable=True, interval="0,0")
+    plugin_manager = Mock()
+    plugin_manager.context.get_using_tts_provider_async = AsyncMock(return_value=None)
+    plugin_manager.context.get_config.return_value = config
+    return PipelineContext(config, plugin_manager, "test")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        pytest.param("爱你。假的。", ["爱你", "假的"], id="group-chat"),
+        pytest.param("你完了（我也是。）", ["你完了（我也是。）"], id="paired-tail"),
+        pytest.param(
+            "她说“等一下。再确认。”。我在这里。",
+            ["她说“等一下。再确认。”", "我在这里"],
+            id="curly-quotes",
+        ),
+        pytest.param(
+            "记得看[第一项。第二项]。「CI炸了。」。",
+            ["记得看[第一项。第二项]", "「CI炸了。」"],
+            id="brackets-and-corner-quotes",
+        ),
+        pytest.param("收到。你呢？我到了！", ["收到", "你呢？我到了！"], id="tone"),
+        pytest.param(
+            "AstrBot插件快乐版本v4.30.0。\nAll good.  \n", ["AstrBot插件快乐版本v4.30.0", "All good"], id="whitespace"
+        ),
+        pytest.param(
+            "看[这里。下一条。", ["看[这里", "下一条"], id="unmatched-bracket"
+        ),
+    ],
+)
+async def test_default_reply_segmentation(
+    segmented_reply_context: PipelineContext, reply: str, expected: list[str]
+):
+    event = _event("segmented-reply")
+    event.set_result(
+        MessageEventResult()
+        .message(reply)
+        .set_result_content_type(ResultContentType.LLM_RESULT)
+    )
+    decorate = ResultDecorateStage()
+    await decorate.initialize(segmented_reply_context)
+
+    async for _ in decorate.process(event):
+        pass
+
+    result = event.get_result()
+    assert result is not None
+    assert result.chain == [Plain(text) for text in expected]
+
+
+@pytest.mark.asyncio
+async def test_nonstream_reasoning_is_delivered_once_before_the_reply(
+    segmented_reply_context: PipelineContext,
+):
+    event = _event("reasoning-request")
     event.set_extra("enable_reasoning", True)
     event.set_extra("_llm_reasoning_content", "Thinking")
     event.set_result(
@@ -103,19 +169,10 @@ async def test_nonstream_reasoning_is_delivered_once_before_the_reply():
         .message("First。Second。")
         .set_result_content_type(ResultContentType.LLM_RESULT)
     )
-    context = SimpleNamespace(
-        astrbot_config=config,
-        plugin_manager=SimpleNamespace(
-            context=SimpleNamespace(
-                get_using_tts_provider_async=AsyncMock(return_value=None),
-                get_config=lambda **_: config,
-            )
-        ),
-    )
     decorate = ResultDecorateStage()
     respond = RespondStage()
-    await decorate.initialize(context)
-    await respond.initialize(context)
+    await decorate.initialize(segmented_reply_context)
+    await respond.initialize(segmented_reply_context)
     queue = webchat_queue_mgr.get_or_create_back_queue("reasoning-request")
     try:
         async for _ in decorate.process(event):
@@ -127,8 +184,8 @@ async def test_nonstream_reasoning_is_delivered_once_before_the_reply():
             frames.append((frame["chain_type"], frame["data"]))
         assert frames == [
             ("reasoning", "Thinking"),
-            (None, "First。"),
-            (None, "Second。"),
+            (None, "First"),
+            (None, "Second"),
         ]
     finally:
         webchat_queue_mgr.remove_back_queue("reasoning-request")

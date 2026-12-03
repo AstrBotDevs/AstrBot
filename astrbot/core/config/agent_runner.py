@@ -21,7 +21,6 @@ AGENT_RUNNER_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
         "compression": {
             "max_turns": -1,
             "trim_turns": 1,
-            "image_retention_turns": -1,
             "overflow_strategy": "llm_compress",
             "instruction": "",
             "keep_recent_ratio": 0.15,
@@ -115,13 +114,6 @@ def resolve_context_compression_config(
     """
     max_turns = compression_config.get("max_turns", -1)
     trim_turns = compression_config.get("trim_turns", 1)
-    image_retention_turns = compression_config.get("image_retention_turns", -1)
-    if (
-        isinstance(image_retention_turns, bool)
-        or not isinstance(image_retention_turns, int)
-        or image_retention_turns < -1
-    ):
-        image_retention_turns = -1
     dequeue_turns = min(
         max(1, trim_turns), max_turns - 1 if max_turns > 0 else trim_turns
     )
@@ -136,7 +128,6 @@ def resolve_context_compression_config(
         "llm_compress_provider_id": compression_config.get("provider_id", ""),
         "max_context_length": max_turns,
         "dequeue_context_length": max(1, dequeue_turns),
-        "image_retention_turns": image_retention_turns,
         "fallback_max_context_tokens": compression_config.get(
             "fallback_max_tokens", 128000
         ),
@@ -197,25 +188,6 @@ def normalize_agent_runner(agent_runner: object) -> dict[str, Any]:
         raise ValueError(f"Unsupported Agent Runner type: {runner_type}")
     config = agent_runner.get("config", {})
     default = AGENT_RUNNER_CONFIG_DEFAULTS[runner_type]
-    if runner_type == "local" and isinstance(config, dict):
-        raw_compression = config.get("compression")
-        if (
-            isinstance(raw_compression, dict)
-            and "image_retention_turns" in raw_compression
-            and raw_compression["image_retention_turns"] is not None
-        ):
-            raw_retention = raw_compression["image_retention_turns"]
-            if isinstance(raw_retention, bool) or isinstance(raw_retention, float):
-                raise ValueError("compression.image_retention_turns must be an integer")
-            if isinstance(raw_retention, str):
-                try:
-                    int(raw_retention.strip())
-                except ValueError as exc:
-                    raise ValueError(
-                        "compression.image_retention_turns must be an integer"
-                    ) from exc
-            elif not isinstance(raw_retention, int):
-                raise ValueError("compression.image_retention_turns must be an integer")
     normalized = _normalize_value(config, default)
     if runner_type == "local":
         ratio = normalized["compression"]["keep_recent_ratio"]
@@ -226,6 +198,4 @@ def normalize_agent_runner(agent_runner: object) -> dict[str, Any]:
             normalized["misc"]["max_steps"] = 1
         if normalized["compression"]["trim_turns"] < 1:
             normalized["compression"]["trim_turns"] = 1
-        if normalized["compression"]["image_retention_turns"] < -1:
-            normalized["compression"]["image_retention_turns"] = -1
     return {"runner_type": runner_type, "config": normalized}

@@ -2612,7 +2612,13 @@ async def test_plugins(
     assert response.status_code == 200
     data = await response.get_json()
     assert data["status"] == "ok"
-    assert data["data"] == market_plugins
+    assert data["data"] == {
+        "test/market-plugin": {
+            **market_plugins["test/market-plugin"],
+            "astrbot_version_supported": True,
+            "astrbot_support_message": None,
+        }
+    }
     get_online_plugins.assert_awaited_once_with(
         custom_registry=None, force_refresh=False
     )
@@ -2636,6 +2642,11 @@ async def test_plugins(
     # 设置 Mock
     monkeypatch.setattr(
         core_lifecycle_td.plugin_manager._updater, "install", mock_install
+    )
+    monkeypatch.setattr(
+        core_lifecycle_td.plugin_manager,
+        "inspect_plugin_repository",
+        AsyncMock(return_value={}),
     )
     monkeypatch.setattr(
         core_lifecycle_td.plugin_manager._updater, "update", mock_update

@@ -97,7 +97,6 @@ async def create_native_runner(
         llm_compress_provider=compression_provider,
         truncate_turns=config.dequeue_context_length,
         enforce_max_turns=config.max_context_length,
-        image_retention_turns=config.image_retention_turns,
         tool_schema_mode=config.tool_schema_mode,
         fallback_providers=fallback_providers
         if fallback_providers is not None

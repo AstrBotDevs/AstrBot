@@ -41,8 +41,8 @@ The default AstrBot configuration is as follows:
             "interval": "1.5,3.5",
             "log_base": 2.6,
             "words_count_threshold": 150,
-            "regex": ".*?[。？！~…]+|.+$",
-            "content_cleanup_rule": "",
+            "regex": "(?>“[^”]*”|\\[[^\\]]*\\]|「[^」]*」|（[^）]*）|[^。])*?。|[\\s\\S]+\\Z",
+            "content_cleanup_rule": "[。.]+(?=\\s*\\Z)",
         },
         "no_permission_reply": True,
         "empty_mention_waiting": True,
@@ -165,6 +165,8 @@ General settings for message platform adapters.
 
 Whether to enable **Isolate Conversation**. Defaults to `false`. On supported platforms, each group member has a separate conversation context when enabled. Unsupported platforms retain their existing context. Access to `/new` and `/reset` is controlled by [command permissions](../use/command.md), which follow conversation isolation by default.
 
+The setting also rewrites the session identifier of group messages, but **only on supported platforms** (unsupported ones are left unchanged): `session_id` becomes a platform-specific composite ID (on QQ, `sender ID_group ID`; on DingTalk, the `sender ID` alone), and `unified_msg_origin` changes along with it. Plugins that store or query data per group should use `event.get_group_id()` to get the raw group ID; see [Handling Message Events](./star/guides/listen-message-event).
+
 #### `platform_settings.rate_limit`
 
 Strategy when message rate exceeds limits. `time` is the window, `count` is the number of messages, and `strategy` is the limit strategy. `stall` means wait, `discard` means drop.
@@ -225,8 +227,8 @@ Segmented reply settings.
 - `interval`: Interval time for segmentation. For `random`, fill in two comma-separated numbers representing min and max intervals (seconds). For `log`, fill in one number representing the log base. Default is `"1.5,3.5"`.
 - `log_base`: Log base, only applicable when `interval_method` is `log`. Default is `2.6`.
 - `words_count_threshold`: Character limit for segmented replies. Only messages shorter than this value will be segmented; longer messages will be sent directly (unsegmented). Default is `150`.
-- `regex`: Used to split a message. By default, it splits based on punctuation like periods and question marks. `re.findall(r'<regex>', text)`. Default is `".*?[。？！~…]+|.+$"`.
-- `content_cleanup_rule`: Removes specified content from segments. Supports regex. For example, `[。？！]` will remove all periods, question marks, and exclamation points. `re.sub(r'<regex>', '', text)`.
+- `regex`: Regular expression for splitting replies. The default splits on Chinese full stops outside paired quotation marks and brackets and preserves punctuation inside the pairs.
+- `content_cleanup_rule`: Regular expression for cleaning up each segment. The default removes trailing Chinese and ASCII full stops to match common Chinese group chat style. For example, `我到了。你慢慢来。` becomes two messages, `我到了` and `你慢慢来`.
 
 #### `platform_settings.no_permission_reply`
 

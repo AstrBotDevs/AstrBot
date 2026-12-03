@@ -21,10 +21,6 @@
             "task_timeout": {
               "description": "Task Timeout (seconds)",
               "hint": "Includes queue time. Default: 600 seconds."
-            },
-            "remove_main_duplicate_tools": {
-              "description": "Remove Subagent Duplicate Tools from Main Agent",
-              "hint": "When enabled, tools explicitly assigned to enabled native subagents are removed from the main agent toolset while remaining delegable to those subagents."
             }
           }
         }
@@ -481,10 +477,6 @@
         "fallback_max_tokens": {
           "description": "Fallback context window size",
           "hint": "When max_context_tokens is 0 and the model is not in built-in metadata, use this value as the context window size. Default: 128000."
-        },
-        "image_retention_turns": {
-          "description": "Historical Image Retention Turns",
-          "hint": "Retain raw images only in the most recent N turns; older historical images are replaced with a compact text placeholder to save context tokens. -1 disables aging (keep all images); 0 or 1 keeps only the current turn's images."
         }
       } } }
     },
@@ -1242,7 +1234,6 @@
           },
           "split_mode": {
             "description": "Split Mode",
-            "hint": "Used to segment a message. By default, it will be separated by punctuation marks like period, question mark, etc. For example, filling `[。？！]` will remove all periods, question marks, and exclamation marks. re.findall(r'<regex>', text)",
             "labels": [
               "Regex",
               "Words List"
@@ -1250,7 +1241,7 @@
           },
           "regex": {
             "description": "Segmentation Regular Expression",
-            "hint": "Used to identify split points with a regular expression. Prefer patterns that match separators."
+            "hint": "Matches the segments of a message. For example, `[^。]+。?` splits at Chinese full stops."
           },
           "split_words": {
             "description": "Split Word List",
@@ -1258,7 +1249,7 @@
           },
           "content_cleanup_rule": {
             "description": "Content Filtering Regular Expression",
-            "hint": "Remove specified content from segmented content. For example, `[。?!]` will remove all periods, question marks, and exclamation marks."
+            "hint": "Removes matching text from each segment. For example, `。$` removes a trailing Chinese full stop."
           }
         }
       }
