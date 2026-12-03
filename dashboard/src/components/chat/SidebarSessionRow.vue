@@ -9,8 +9,10 @@
     @keydown.space.prevent="emit('select')"
     @contextmenu.prevent="emit('menu', $event)"
   >
-    <span class="session-title">{{ title }}</span>
-    <span v-if="note" class="session-note">{{ note }}</span>
+    <span class="session-text">
+      <span class="session-title">{{ title }}</span>
+      <span v-if="note" class="session-note">{{ note }}</span>
+    </span>
     <div class="session-actions" @click.stop>
       <v-btn
         icon
@@ -97,13 +99,31 @@ const { tm } = useModuleI18n("features/chat");
   background: rgba(var(--v-theme-primary), 0.22);
 }
 
-.session-item.running {
-  padding-right: 27px;
+/* On hover the actions cover the row end and the text fades out under them,
+   instead of the row shrinking the title. A mask rather than an overlay, because
+   the sidebar can be translucent (macOS desktop). */
+.session-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  -webkit-mask: linear-gradient(to left, transparent 46px, #000 70px) left / calc(100% + 70px) 100% no-repeat;
+  mask: linear-gradient(to left, transparent 46px, #000 70px) left / calc(100% + 70px) 100% no-repeat;
+  transition:
+    -webkit-mask-position 0.14s ease,
+    mask-position 0.14s ease;
 }
 
-.session-item:hover,
-.session-item:focus-within {
-  padding-right: 56px;
+/* Room for the spinner, inside the masked box so every row fades at the same place. */
+.session-item.running .session-text {
+  padding-right: 17px;
+}
+
+.session-item:hover .session-text,
+.session-item:focus-within .session-text {
+  -webkit-mask-position: right;
+  mask-position: right;
 }
 
 .session-title {
@@ -149,6 +169,9 @@ const { tm } = useModuleI18n("features/chat");
   top: 50%;
   transform: translateY(-50%);
   visibility: hidden;
+  transition:
+    opacity 0.14s ease,
+    visibility 0.14s ease;
 }
 
 .session-item:hover .session-actions,
@@ -170,5 +193,13 @@ const { tm } = useModuleI18n("features/chat");
 
 .session-action-btn:hover {
   color: rgb(var(--v-theme-on-surface));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-text,
+  .session-actions,
+  .session-progress {
+    transition: none;
+  }
 }
 </style>
