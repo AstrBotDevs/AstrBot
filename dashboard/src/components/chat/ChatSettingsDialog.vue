@@ -175,7 +175,8 @@
                 </div>
                 <div class="text-break">{{ subagentConfigName }}</div>
               </div>
-              <div v-if="subagentRuntime !== 'astrbot'" class="settings-item">
+              <template v-if="!subagentConfigId" />
+              <div v-else-if="subagentRuntime !== 'astrbot'" class="settings-item">
                 <div class="settings-item-subtitle">
                   {{ tm("settings.subagentsUnavailable") }}
                 </div>
@@ -228,9 +229,12 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { configProfileApi } from "@/api/v1";
+import { configProfileApi, configRouteApi } from "@/api/v1";
 import AgentConfigSelector from "@/components/shared/AgentConfigSelector.vue";
-import { getStoredSelectedChatConfigId } from "@/utils/chatConfigBinding";
+import {
+  getStoredSelectedChatConfigId,
+  resolveRoutedConfigId,
+} from "@/utils/chatConfigBinding";
 import {
   useI18n,
   useLanguageSwitcher,
@@ -250,6 +254,8 @@ const props = defineProps<{
   // The config page's test chat: its page already shows the subagent
   // settings, and saving there would overwrite changes made here.
   hideSubagents?: boolean;
+  // Origin of the open conversation; empty for a chat not created yet.
+  sessionUmo?: string;
 }>();
 
 const emit = defineEmits<{
@@ -300,27 +306,48 @@ const transportOptions = computed(() => [
 const { tm: tmMeta } = useModuleI18n("features/config-metadata");
 const { tm: tmConfig } = useModuleI18n("features/config");
 const subagentKey = "ai_group.subagents.agent.config.subagents";
-const subagentConfigId = ref("default");
+// Empty until the conversation's configuration has loaded: the controls stay
+// hidden so nothing can be saved to another configuration.
+const subagentConfigId = ref("");
 const subagentConfigName = ref("");
 const subagentRuntime = ref("astrbot");
 const subagents = ref({ enabled: false, config_ids: [] as string[] });
 const subagentError = ref("");
+let subagentLoad = 0;
+let subagentSaves: Promise<void> = Promise.resolve();
+let subagentSavesPending = 0;
+
+function readSubagents(config: any) {
+  const settings = config.agent?.config?.subagents || {};
+  return { enabled: !!settings.enabled, config_ids: settings.config_ids || [] };
+}
 
 watch(
-  () => props.modelValue && activeSection.value === "subagents",
-  async (shown) => {
-    if (!shown) return;
+  () =>
+    props.modelValue && activeSection.value === "subagents"
+      ? props.sessionUmo || ""
+      : null,
+  async (umo) => {
+    if (umo === null) return;
+    const load = ++subagentLoad;
+    subagentConfigId.value = "";
+    subagentConfigName.value = "";
     subagentError.value = "";
-    // ConfigSelector stores the configuration resolved for the current conversation.
-    const configId = getStoredSelectedChatConfigId();
     try {
+      // An open conversation uses the configuration it is routed to. A chat
+      // not created yet gets the stored selection when it is created.
+      const configId = umo
+        ? resolveRoutedConfigId(
+            (await configRouteApi.list()).data.data?.routing || {},
+            umo,
+          )
+        : getStoredSelectedChatConfigId();
       const [profile, profiles] = await Promise.all([
         configProfileApi.get(configId),
         configProfileApi.list(),
       ]);
+      if (load !== subagentLoad) return;
       const config = (profile.data.data as any).config || {};
-      const settings = config.agent?.config?.subagents || {};
-      subagentConfigId.value = configId;
       subagentConfigName.value =
         configId === "default"
           ? tmConfig("configSelection.defaultConfig")
@@ -329,36 +356,56 @@ watch(
                 ?.name || configId,
             );
       subagentRuntime.value = config.agent?.runtime || "astrbot";
-      subagents.value = {
-        enabled: !!settings.enabled,
-        config_ids: settings.config_ids || [],
-      };
+      subagents.value = readSubagents(config);
+      subagentConfigId.value = configId;
     } catch (err: any) {
+      if (load !== subagentLoad) return;
       subagentError.value = err.response?.data?.message || String(err);
     }
   },
 );
 
-async function saveSubagents(change: Partial<typeof subagents.value>) {
-  const previous = subagents.value;
-  subagents.value = { ...previous, ...change };
+function saveSubagents(change: Partial<typeof subagents.value>) {
+  const configId = subagentConfigId.value;
+  if (!configId) return;
+  subagents.value = { ...subagents.value, ...change };
   subagentError.value = "";
-  try {
-    // Read the latest content so the rest of the configuration is saved unchanged.
-    const profile = await configProfileApi.get(subagentConfigId.value);
-    const config = (profile.data.data as any).config || {};
-    config.agent ??= {};
-    config.agent.config ??= {};
-    config.agent.config.subagents = {
-      ...config.agent.config.subagents,
-      ...subagents.value,
-    };
-    const res = await configProfileApi.update(subagentConfigId.value, config);
-    if (res.data.status !== "ok") throw new Error(res.data.message || "");
-  } catch (err: any) {
-    subagents.value = previous;
-    subagentError.value = err.response?.data?.message || err.message || String(err);
-  }
+  subagentSavesPending += 1;
+  // One save at a time, each for the configuration shown when it was made.
+  subagentSaves = subagentSaves.then(async () => {
+    let failed = false;
+    try {
+      // Read the latest content so the rest of the configuration is saved unchanged.
+      const profile = await configProfileApi.get(configId);
+      const config = (profile.data.data as any).config || {};
+      config.agent ??= {};
+      config.agent.config ??= {};
+      config.agent.config.subagents = {
+        ...config.agent.config.subagents,
+        ...change,
+      };
+      const res = await configProfileApi.update(configId, config);
+      if (res.data.status !== "ok") throw new Error(res.data.message || "");
+    } catch (err: any) {
+      failed = true;
+      if (subagentConfigId.value === configId) {
+        subagentError.value =
+          err.response?.data?.message || err.message || String(err);
+      }
+    }
+    subagentSavesPending -= 1;
+    // After a failure, show what is actually saved once nothing is queued.
+    if (failed && !subagentSavesPending && subagentConfigId.value === configId) {
+      try {
+        const profile = await configProfileApi.get(configId);
+        if (!subagentSavesPending && subagentConfigId.value === configId) {
+          subagents.value = readSubagents((profile.data.data as any).config || {});
+        }
+      } catch {
+        // The error above is already shown.
+      }
+    }
+  });
 }
 </script>
 
