@@ -1718,8 +1718,11 @@ async def test_telegram_run_applies_exponential_backoff_on_restarts():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("delete_commands", [False, True])
 @pytest.mark.parametrize("stop_succeeds", [True, False])
-async def test_shutdown_application_defers_ack_until_drain(stop_succeeds):
+async def test_shutdown_application_defers_ack_until_drain(
+    delete_commands, stop_succeeds
+):
     TelegramPlatformAdapter = _load_telegram_adapter()
     adapter = TelegramPlatformAdapter(
         make_platform_config("telegram"),
@@ -1758,11 +1761,53 @@ async def test_shutdown_application_defers_ack_until_drain(stop_succeeds):
         stop=AsyncMock(side_effect=app_stop),
         shutdown=AsyncMock(),
     )
+    adapter.client = SimpleNamespace(delete_my_commands=AsyncMock())
 
-    await adapter._shutdown_application(delete_commands=False)
+    await adapter._shutdown_application(delete_commands=delete_commands)
 
     if stop_succeeds:
         assert events == ["updater_stop", "app_stop", "ack"]
     else:
         assert events == ["updater_stop", "app_stop"]
         assert not update_queue.empty()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_application_skips_ack_when_updater_stop_fails():
+    TelegramPlatformAdapter = _load_telegram_adapter()
+    adapter = TelegramPlatformAdapter(
+        make_platform_config("telegram"),
+        {},
+        asyncio.Queue(),
+    )
+    cleanup_cb = AsyncMock()
+    updater = SimpleNamespace(
+        stop=AsyncMock(side_effect=RuntimeError("poller still active")),
+        _Updater__polling_cleanup_cb=cleanup_cb,
+    )
+    adapter.application = SimpleNamespace(
+        updater=updater,
+        update_queue=asyncio.Queue(),
+        stop=AsyncMock(),
+        shutdown=AsyncMock(),
+    )
+
+    await adapter._shutdown_application(delete_commands=False)
+
+    cleanup_cb.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_pool_timeout_recovery_applies_longer_cooldown():
+    TelegramPlatformAdapter = _load_telegram_adapter()
+    adapter = TelegramPlatformAdapter(
+        make_platform_config("telegram", telegram_polling_restart_delay=5.0),
+        {},
+        asyncio.Queue(),
+    )
+
+    assert adapter._polling_request is not None
+    assert adapter._polling_request._client_kwargs["timeout"].pool == 10.0
+    assert adapter._next_restart_delay(pool_timeout=True) == 15.0
+    assert adapter._next_restart_delay(pool_timeout=True) == 15.0
+    assert adapter._next_restart_delay(pool_timeout=True) == 20.0

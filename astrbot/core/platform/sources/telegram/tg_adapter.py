@@ -74,12 +74,13 @@ class _TelegramPollingRequest(HTTPXRequest):
             recovery_threshold: Consecutive pool timeouts needed to request recovery.
             failure_window: Time window (seconds) within which timeouts count together.
         """
-        super().__init__(connection_pool_size=1)
+        super().__init__(connection_pool_size=1, pool_timeout=10.0)
         self._recovery_requested = recovery_requested
         self._recovery_threshold = recovery_threshold
         self._failure_window = failure_window
         self._consecutive_pool_timeouts = 0
         self._last_pool_timeout_at = 0.0
+        self._triggered_recovery = False
 
     def _reset_pool_timeouts(self) -> None:
         self._consecutive_pool_timeouts = 0
@@ -122,6 +123,7 @@ class _TelegramPollingRequest(HTTPXRequest):
                         self._consecutive_pool_timeouts,
                         self._failure_window,
                     )
+                    self._triggered_recovery = True
                     self._recovery_requested.set()
             else:
                 self._reset_pool_timeouts()
@@ -216,6 +218,7 @@ class TelegramPlatformAdapter(Platform):
         self._polling_failure_window = self._parse_positive_float_config(
             "telegram_polling_failure_window", 60.0
         )
+        self._polling_request: _TelegramPollingRequest | None = None
         self._application_started = False
         self._forum_topic_names: dict[tuple[str, int | None], str] = {}
         self._build_application()
@@ -282,27 +285,35 @@ class TelegramPlatformAdapter(Platform):
             return default
         return max(1.0, value)
 
-    def _next_restart_delay(self) -> float:
+    def _next_restart_delay(self, *, pool_timeout: bool = False) -> float:
         self._consecutive_restart_attempts += 1
         exponent = min(self._consecutive_restart_attempts - 1, 20)
-        return min(
+        delay = min(
             self._polling_restart_delay * (2**exponent),
             self._polling_max_restart_delay,
         )
+        if pool_timeout:
+            delay = max(
+                delay,
+                min(
+                    self._polling_restart_delay * 3.0,
+                    self._polling_max_restart_delay,
+                ),
+            )
+        return delay
 
     def _build_application(self) -> None:
+        self._polling_request = _TelegramPollingRequest(
+            self._polling_recovery_requested,
+            self._polling_recovery_threshold,
+            self._polling_failure_window,
+        )
         self.application = (
             ApplicationBuilder()
             .token(self.config["telegram_token"])
             .base_url(self.base_url)
             .base_file_url(self.file_base_url)
-            .get_updates_request(
-                _TelegramPollingRequest(
-                    self._polling_recovery_requested,
-                    self._polling_recovery_threshold,
-                    self._polling_failure_window,
-                )
-            )
+            .get_updates_request(self._polling_request)
             .build()
         )
         message_handler = TelegramMessageHandler(
@@ -332,21 +343,25 @@ class TelegramPlatformAdapter(Platform):
 
         updater = self.application.updater
         deferred_ack_cb = None
+        updater_stopped = updater is None
         if updater is not None:
-            if not delete_commands:
-                # Defer PTB's get_updates(offset=_last_update_id) cleanup until
-                # after application.stop() finishes draining update_queue, so
-                # fetched updates are never marked acknowledged if draining fails.
-                cleanup_cb = getattr(updater, "_Updater__polling_cleanup_cb", None)
-                if inspect.iscoroutinefunction(cleanup_cb):
-                    deferred_ack_cb = cleanup_cb
+            # Defer PTB's get_updates(offset=_last_update_id) cleanup until
+            # after updater.stop() and application.stop() finish draining
+            # update_queue, so fetched updates are never marked acknowledged if
+            # stopping the poller or draining the queue fails.
+            cleanup_cb = getattr(updater, "_Updater__polling_cleanup_cb", None)
+            if inspect.iscoroutinefunction(cleanup_cb):
+                deferred_ack_cb = cleanup_cb
 
-                    async def _deferred_cleanup() -> None:
-                        return None
+                async def _deferred_cleanup() -> None:
+                    return None
 
-                    updater._Updater__polling_cleanup_cb = _deferred_cleanup
-            with suppress(Exception):
+                updater._Updater__polling_cleanup_cb = _deferred_cleanup
+            try:
                 await updater.stop()
+                updater_stopped = True
+            except Exception as exc:
+                logger.debug("Updater stop did not complete cleanly: %s", exc)
 
         if delete_commands and self.enable_command_register:
             with suppress(Exception):
@@ -359,7 +374,7 @@ class TelegramPlatformAdapter(Platform):
         except Exception as exc:
             logger.debug("Application stop did not complete cleanly: %s", exc)
 
-        if deferred_ack_cb is not None and app_stopped_cleanly:
+        if deferred_ack_cb is not None and updater_stopped and app_stopped_cleanly:
             update_queue = getattr(self.application, "update_queue", None)
             if update_queue is None or update_queue.empty():
                 try:
@@ -376,11 +391,15 @@ class TelegramPlatformAdapter(Platform):
             with suppress(Exception):
                 await shutdown()
 
-    async def _recreate_application(self) -> None:
+    async def _recreate_application(self) -> bool:
         if self._terminating:
             self._polling_recovery_requested.clear()
-            return
+            return False
 
+        pool_timeout_recovery = bool(
+            self._polling_request is not None
+            and self._polling_request._triggered_recovery
+        )
         logger.warning(
             "Telegram polling hit repeated network errors; rebuilding the "
             "Telegram application and HTTP client.",
@@ -390,6 +409,7 @@ class TelegramPlatformAdapter(Platform):
         self._consecutive_polling_failures = 0
         self._last_polling_failure_at = 0.0
         self._polling_recovery_requested.clear()
+        return pool_timeout_recovery
 
     def _start_command_scheduler(self) -> None:
         if not self.enable_command_refresh or not self.enable_command_register:
@@ -461,8 +481,9 @@ class TelegramPlatformAdapter(Platform):
                     ):
                         self._consecutive_restart_attempts = 0
                         self._consecutive_polling_failures = 0
+                    pool_timeout_recovery = False
                     if self._polling_recovery_requested.is_set():
-                        await self._recreate_application()
+                        pool_timeout_recovery = await self._recreate_application()
                         break
                     await asyncio.sleep(1)
                 else:
@@ -476,7 +497,7 @@ class TelegramPlatformAdapter(Platform):
                     continue
 
                 if not self._terminating:
-                    delay = self._next_restart_delay()
+                    delay = self._next_restart_delay(pool_timeout=pool_timeout_recovery)
                     await asyncio.sleep(delay)
                     logger.info("Telegram polling restarted with a fresh client.")
                     continue

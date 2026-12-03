@@ -950,6 +950,14 @@
         "description": "ポーリング再起動待機時間",
         "hint": "ポーリングが予期せず終了し、自動再起動を試行するまでの待機時間（秒）です。デフォルトは 5s です。"
       },
+      "telegram_polling_recovery_threshold": {
+        "description": "ポーリング復旧しきい値",
+        "hint": "障害ウィンドウ内で連続してネットワークまたはプールタイムアウトが発生した際に HTTP クライアントを再構築する回数です。デフォルトは 5 です。"
+      },
+      "telegram_polling_failure_window": {
+        "description": "ポーリング障害ウィンドウ",
+        "hint": "連続するポーリング障害のカウントおよび再起動バックオフのリセットを行う時間枠（秒）です。デフォルトは 60s です。"
+      },
       "telegram_token": {
         "description": "Bot Token",
         "hint": "中国本土のネットワーク環境を使用している場合は、`その他の設定` でプロキシを設定するか、api_base を変更してください。"

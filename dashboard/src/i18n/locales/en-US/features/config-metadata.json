@@ -845,6 +845,14 @@
         "description": "Polling Restart Delay",
         "hint": "Waiting time in seconds when the polling loop needs to restart after unexpected exits. Defaults to 5s."
       },
+      "telegram_polling_recovery_threshold": {
+        "description": "Polling Recovery Threshold",
+        "hint": "Consecutive network or connection-pool timeout errors within the failure window before rebuilding the HTTP client. Defaults to 5."
+      },
+      "telegram_polling_failure_window": {
+        "description": "Polling Failure Window",
+        "hint": "Time window in seconds for counting consecutive polling failures and resetting restart backoff. Defaults to 60s."
+      },
       "telegram_token": {
         "description": "Bot Token",
         "hint": "If you are in mainland China, set a proxy or change api_base in Other Settings."
