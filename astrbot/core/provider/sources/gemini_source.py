@@ -394,8 +394,8 @@ class ProviderGoogleGenAI(Provider):
                 else:
                     continue
                 break
-        if is_gemini_3 or is_gemini_4:
-            generation_config.pop("reasoning_effort", None)
+        # Remove the AstrBot setting after preparing the SDK thinking config.
+        generation_config.pop("reasoning_effort", None)
 
         # The adapter owns transport settings and expects a parsed SDK response.
         if "should_return_http_response" in sdk_fields:

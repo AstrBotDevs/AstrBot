@@ -2012,6 +2012,18 @@ async def test_v1_provider_schema_keeps_reasoning_in_model_metadata(
     provider = next(item for item in data["providers"] if item["id"] == "gpt-mini")
     assert "reasoning" not in provider
     assert data["model_metadata"]["gpt-4o-mini"] == model_metadata
+    reasoning_effort = data["config_schema"]["provider"]["items"]["custom_extra_body"][
+        "template_schema"
+    ]["reasoning_effort"]
+    assert reasoning_effort["options"] == [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+    ]
 
 
 @pytest.mark.asyncio

@@ -49,6 +49,7 @@
                     v-if="template.render_type === 'reasoning_effort'"
                     :model-value="getTemplateValue(templateKey)"
                     :aria-label="getTemplateTitle(template, templateKey)"
+                    :options="template.options"
                     @update:model-value="updateTemplateValue(templateKey, $event)"
                   />
                   <v-select

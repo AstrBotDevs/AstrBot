@@ -11,4 +11,4 @@ Available fields depend on the provider. Refer to your provider's documentation 
 
 For `Model context window size`, select `Use default` or select `Custom` and enter the maximum number of context tokens. When model metadata is available, the default option shows the context limit, for example `Use default (1M)`.
 
-The old **Model configuration → Custom request body parameters → Modify** entry moved to **Model configuration → Advanced Settings**. For native Gemini 3 and Gemini 4 models, set **Reasoning Effort** in each model's configuration. The provider-level **Thinking Level** setting has been removed. Leave **Reasoning Effort** blank or select **Auto** to use the model's default.
+The old **Model configuration → Custom request body parameters → Modify** entry moved to **Model configuration → Advanced Settings**. For native Gemini 3 and Gemini 4 models, set **Reasoning Effort** in each model's configuration. Select **Use default** to let the model choose the reasoning effort.

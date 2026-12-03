@@ -25,26 +25,27 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useI18n } from '@/i18n/composables'
+import { useI18n, useModuleI18n } from '@/i18n/composables'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
-  ariaLabel: { type: String, required: true }
+  ariaLabel: { type: String, required: true },
+  options: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['update:modelValue'])
 const { t } = useI18n()
-const presets = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+const { getRaw } = useModuleI18n('features/provider')
 // A distinct sentinel keeps every string available as a custom value.
 const customOption = -1
 const customMode = ref(false)
 let lastEmittedValue
-const selection = computed(() => customMode.value || (props.modelValue && !presets.includes(props.modelValue))
+const selection = computed(() => customMode.value || (props.modelValue && !props.options.includes(props.modelValue))
   ? customOption
   : props.modelValue || '')
 const items = computed(() => [
   { title: t('core.common.objectEditor.omitWhenEmpty'), value: '' },
   { title: t('core.common.objectEditor.custom'), value: customOption },
-  ...presets.map(value => ({ title: t(`features.provider.models.reasoningEffort.${value}`), value }))
+  ...props.options.map(value => ({ title: getRaw(`models.reasoningEffort.${value}`) || value, value }))
 ])
 
 watch(() => props.modelValue, value => {
