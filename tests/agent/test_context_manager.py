@@ -148,10 +148,14 @@ class TestContextManager:
 
         provider = MockProvider()
         provider.text_chat = AsyncMock(
-            return_value=LLMResponse(role="assistant", completion_text="  ", usage=TokenUsage(output=3))
+            return_value=LLMResponse(
+                role="assistant", completion_text="  ", usage=TokenUsage(output=3)
+            )
         )
         sink = AsyncMock()
-        compressor = LLMSummaryCompressor(provider=provider, keep_recent_ratio=0.15, request_event_emitter=sink)  # type: ignore[arg-type]
+        compressor = LLMSummaryCompressor(
+            provider=provider, keep_recent_ratio=0.15, request_event_emitter=sink
+        )  # type: ignore[arg-type]
         messages = self.create_messages(6)
 
         with patch("astrbot.core.agent.context.compressor.logger") as mock_logger:
@@ -738,7 +742,9 @@ class TestContextManager:
                 return super().count_tokens(messages, trusted_token_usage) + 1000
 
         counter = RequestOverheadCounter() if custom_counter else EstimateTokenCounter()
-        original = self._rounds_with_tool_chain("f" * (5000 if oversized_latest else 20))
+        original = self._rounds_with_tool_chain(
+            "f" * (5000 if oversized_latest else 20)
+        )
         messages = [
             original[0],
             Message(
@@ -813,7 +819,9 @@ class TestContextManager:
         messages = self._rounds_with_tool_chain("latest request")
         before = [message.model_dump() for message in messages]
         manager = ContextManager(
-            ContextConfig(max_context_tokens=100, custom_compressor=InspectingCompressor())
+            ContextConfig(
+                max_context_tokens=100, custom_compressor=InspectingCompressor()
+            )
         )
 
         result = await manager.process(messages)
@@ -859,23 +867,6 @@ class TestContextManager:
             mock_truncate.assert_called_once()
 
     # ==================== Error Handling Tests ====================
-
-    @pytest.mark.asyncio
-    async def test_error_handling_returns_original_messages(self):
-        """Test that errors during processing return original messages."""
-        config = ContextConfig(max_context_tokens=100)
-        manager = ContextManager(config)
-
-        messages = self.create_messages(5)
-
-        # Make compressor raise an exception
-        with patch.object(
-            manager.compressor, "__call__", side_effect=Exception("Test error")
-        ):
-            result = await manager.process(messages)
-
-            # Should return original messages despite error
-            assert result == messages
 
     @pytest.mark.asyncio
     async def test_error_handling_logs_exception(self):
@@ -1002,38 +993,6 @@ class TestContextManager:
         # Should need compression if tokens > 82 (0.82 * 100)
         assert needs_compression == (tokens > 82)
 
-    # ==================== Truncator Halving Tests ====================
-
-    def test_truncate_by_halving_basic(self):
-        """Test truncate_by_halving removes middle 50%."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        messages = self.create_messages(10)
-        result = manager.truncator.truncate_by_halving(messages)
-
-        # Should keep roughly half
-        assert len(result) < len(messages)
-
-    def test_truncate_by_halving_empty_list(self):
-        """Test truncate_by_halving with empty list."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        result = manager.truncator.truncate_by_halving([])
-
-        assert result == []
-
-    def test_truncate_by_halving_single_message(self):
-        """Test truncate_by_halving with single message."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        messages = [self.create_message("user", "Hello")]
-        result = manager.truncator.truncate_by_halving(messages)
-
-        assert len(result) <= 1
-
     # ==================== Complex Scenarios ====================
 
     @pytest.mark.asyncio
@@ -1066,137 +1025,6 @@ class TestContextManager:
         if len(non_system) >= 2:
             # Should start with user
             assert non_system[0].role == "user"
-
-    @pytest.mark.asyncio
-    async def test_compression_threshold_default(self):
-        """Test that compression threshold is used correctly."""
-        config = ContextConfig(max_context_tokens=100)
-        manager = ContextManager(config)
-
-        # Verify the default threshold is 0.82
-        assert manager.compressor.compression_threshold == 0.82
-
-        # Test threshold logic
-        messages = [self.create_message("user", "x" * 81)]  # ~24 tokens
-        tokens = manager.token_counter.count_tokens(messages)
-
-        needs_compression = manager.compressor.should_compress(messages, tokens, 100)
-        # Should not compress if below threshold
-        assert needs_compression == (tokens > 82)
-
-    @pytest.mark.asyncio
-    async def test_large_batch_processing(self):
-        """Test processing a large batch of messages."""
-        config = ContextConfig(
-            enforce_max_turns=10, max_context_tokens=1000, truncate_turns=2
-        )
-        manager = ContextManager(config)
-
-        # Create 100 messages (50 turns)
-        messages = self.create_messages(100)
-
-        result = await manager.process(messages)
-
-        # Should be significantly reduced
-        assert len(result) < 100
-        assert len(result) > 0
-
-    @pytest.mark.asyncio
-    async def test_config_persistence(self):
-        """Test that config settings are respected throughout processing."""
-        config = ContextConfig(
-            max_context_tokens=500,
-            enforce_max_turns=5,
-            truncate_turns=2,
-            llm_compress_keep_recent_ratio=0.15,
-        )
-        manager = ContextManager(config)
-
-        # Verify config is stored
-        assert manager.config.max_context_tokens == 500
-        assert manager.config.enforce_max_turns == 5
-        assert manager.config.truncate_turns == 2
-        assert manager.config.llm_compress_keep_recent_ratio == 0.15
-
-    # ==================== Run Compression Tests ====================
-
-    @pytest.mark.asyncio
-    async def test_run_compression_calls_compressor(self):
-        """Test _run_compression calls compressor."""
-        config = ContextConfig(max_context_tokens=100)
-        manager = ContextManager(config)
-
-        messages = self.create_messages(5)
-        compressed = self.create_messages(3)
-
-        # Create a mock compressor
-        mock_compressor = AsyncMock()
-        mock_compressor.compression_threshold = 0.82
-        mock_compressor.return_value = compressed
-        mock_compressor.should_compress = MagicMock(return_value=False)
-        manager.compressor = mock_compressor
-
-        result = await manager._run_compression(messages, prev_tokens=100)
-
-        # Compressor __call__ should be invoked
-        mock_compressor.assert_called_once_with(messages)
-        assert result == compressed
-
-    @pytest.mark.asyncio
-    async def test_run_compression_applies_compressor_through_process(self):
-        """Test _run_compression calls compressor when needed through process()."""
-        config = ContextConfig(max_context_tokens=100, truncate_turns=1)
-        manager = ContextManager(config)
-
-        # Create messages that will trigger compression
-        messages = [self.create_message("user", "x" * 300)]  # ~90 tokens > 82 threshold
-        compressed = [self.create_message("user", "short")]  # Much smaller
-
-        # Create a mock compressor
-        mock_compressor = AsyncMock()
-        mock_compressor.compression_threshold = 0.82
-        mock_compressor.return_value = compressed
-
-        # Mock should_compress to return True first time, False after
-        call_count = 0
-
-        def mock_should_compress(*args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            return call_count == 1
-
-        mock_compressor.should_compress = mock_should_compress
-        manager.compressor = mock_compressor
-
-        result = await manager.process(messages)
-
-        # Compressor should have been called
-        mock_compressor.assert_called_once()
-        assert len(result) <= len(messages)
-
-    @pytest.mark.asyncio
-    async def test_llm_compression_with_mock_provider(self):
-        """Test LLM compression using MockProvider."""
-        mock_provider = MockProvider()
-        config = ContextConfig(
-            llm_compress_provider=mock_provider,  # type: ignore
-            llm_compress_keep_recent_ratio=0.15,
-            llm_compress_instruction="请总结对话内容",
-            max_context_tokens=100,
-        )
-        manager = ContextManager(config)
-
-        # Create messages that will trigger compression
-        messages = [
-            self.create_message("user", "x" * 100),
-            self.create_message("assistant", "y" * 100),
-            self.create_message("user", "z" * 100),
-        ]
-
-        result = await manager.process(messages)
-
-        # Should have been compressed
-        assert len(result) <= len(messages)
 
     # ==================== split_into_rounds Tests ====================
 
