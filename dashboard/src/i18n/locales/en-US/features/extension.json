@@ -69,6 +69,7 @@
     "system": "System",
     "loading": "Loading...",
     "installed": "Installed",
+    "loadFailed": "Failed to load",
     "preset": "Preset",
     "unknown": "Unknown",
     "unsupported": "Incompatible version"
