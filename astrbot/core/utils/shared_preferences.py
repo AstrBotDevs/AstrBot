@@ -27,6 +27,7 @@ class _StringWrite:
 
 
 def _copy_cached(value: Any) -> Any:
+    # Return the immutable string, not its private receipt. Mutable values need a copy.
     return value.value if isinstance(value, _StringWrite) else deepcopy(value)
 
 
@@ -112,7 +113,7 @@ class SharedPreferences:
                 for target_id, target_value in value.items():
                     self._cache[(scope, target_id, key)] = deepcopy(target_value)
 
-    def _enqueue_pending_writes(self) -> None:
+    def _schedule_write(self) -> None:
         """Move submitted writes onto the owning loop's FIFO in order."""
         queue = self._write_queue
         if queue is None or self._loop is not asyncio.get_running_loop():
@@ -127,32 +128,31 @@ class SharedPreferences:
             self._writer_task = self._loop.create_task(
                 self._drain_write_queue(), name="shared_preferences_writer"
             )
+            self._writer_task.add_done_callback(self._defer_unstarted_writes)
 
-    def _schedule_write(self, operation: _WriteOperation) -> None:
-        """Schedule a preference write on the owning event loop.
+    def _defer_unstarted_writes(self, writer: asyncio.Task[None] | None = None) -> None:
+        """Keep unstarted mutations for the next flush or loop binding.
 
         Args:
-            operation: Preference mutation to persist.
+            writer: Finished writer, or None when taking over a stopped loop.
         """
-        loop = self._loop
+        if writer is not None:
+            if writer is not self._writer_task or not writer.cancelled():
+                return
+            self._writer_task = None
         queue = self._write_queue
-        with self._cache_lock:
-            # The loop may submit another write before a thread's callback runs.
-            self._pending_writes.append(operation)
-        if loop is None or queue is None or not loop.is_running() or self._initializing:
+        if queue is None:
             return
-
-        try:
-            running_loop = asyncio.get_running_loop()
-        except RuntimeError:
-            running_loop = None
-        if running_loop is loop:
-            self._enqueue_pending_writes()
-        else:
-            try:
-                loop.call_soon_threadsafe(self._enqueue_pending_writes)
-            except RuntimeError:
-                pass  # The next initialization replays the pending write.
+        with self._cache_lock:
+            deferred = []
+            while not queue.empty():
+                operation = queue.get_nowait()
+                completion = operation[-1]
+                if writer is not None and completion is not None:
+                    completion.cancel()
+                deferred.append((*operation[:-1], None))
+                queue.task_done()
+            self._pending_writes[:0] = deferred
 
     def _submit_write(self, operation: _WriteOperation) -> None:
         """Update the cache and schedule persistence in the same order.
@@ -162,7 +162,22 @@ class SharedPreferences:
         """
         with self._cache_lock:
             self._apply_cache_operation(operation)
-            self._schedule_write(operation)
+            self._pending_writes.append(operation)
+        loop = self._loop
+        if loop is None or not loop.is_running() or self._initializing:
+            return
+
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if running_loop is loop:
+            self._schedule_write()
+        else:
+            try:
+                loop.call_soon_threadsafe(self._schedule_write)
+            except RuntimeError:
+                pass  # The next initialization replays the pending write.
 
     async def _drain_write_queue(self) -> None:
         """Persist queued preference mutations in FIFO order."""
@@ -209,6 +224,10 @@ class SharedPreferences:
                             )
                 else:
                     raise ValueError(f"Unknown preference write operation: {action}")
+            except asyncio.CancelledError:
+                if completion is not None:
+                    completion.cancel()
+                raise
             except Exception as exc:
                 if action == "replace_scope_key":
                     # Failed replacements must fall back to the committed rows.
@@ -254,18 +273,7 @@ class SharedPreferences:
                             "SharedPreferences is already bound to another running "
                             "event loop."
                         )
-                    old_queue = self._write_queue
-                    if old_queue is not None:
-                        with self._cache_lock:
-                            queued = []
-                            while True:
-                                try:
-                                    operation = old_queue.get_nowait()
-                                    queued.append((*operation[:-1], None))
-                                    old_queue.task_done()
-                                except asyncio.QueueEmpty:
-                                    break
-                            self._pending_writes[:0] = queued
+                    self._defer_unstarted_writes()
 
                 self._loop = loop
                 self._write_queue = asyncio.Queue()
@@ -305,10 +313,11 @@ class SharedPreferences:
             await self.initialize()
             return
         await asyncio.sleep(0)
-        self._enqueue_pending_writes()
+        self._schedule_write()
+        writer = self._writer_task
         await self._write_queue.join()
-        if self._writer_task is not None:
-            await self._writer_task
+        if writer is not None:
+            await asyncio.shield(writer)
 
     async def close(self) -> None:
         """Flush pending writes and stop the temporary-cache scheduler."""

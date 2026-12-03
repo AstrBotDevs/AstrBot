@@ -95,8 +95,11 @@ async def test_ensured_string_preserves_commit_order_and_retries_failures(
         assert await reopened.get_async(*key) == "room-c"
         await reopened.ensure_string(*key, "room-c")
         await reopened.remove_async(*key)
+        assert await database.get_preference(*key) is None
+        assert await reopened.get_async(*key) is None
+        writes_before_ensure = len(writes)
         await reopened.ensure_string(*key, "room-c")
-        assert writes[-2:] == ["room-c", "room-c"]
+        assert writes[writes_before_ensure:] == ["room-c"]
         assert (await database.get_preference(*key)).value == {"val": "room-c"}
     finally:
         await reopened.close()
@@ -181,14 +184,14 @@ async def test_concurrent_sync_writes_keep_submission_order(
     monkeypatch,
 ):
     store, database = preferences
-    original_schedule_write = store._schedule_write
+    original_apply = store._apply_cache_operation
 
     def delay_first_write(operation):
+        original_apply(operation)
         if operation[4] == "first":
             time.sleep(0.05)
-        original_schedule_write(operation)
 
-    monkeypatch.setattr(store, "_schedule_write", delay_first_write)
+    monkeypatch.setattr(store, "_apply_cache_operation", delay_first_write)
 
     first = asyncio.create_task(
         asyncio.to_thread(
