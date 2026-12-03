@@ -46,6 +46,9 @@ repo: https://github.com/your-name/repo      # 插件仓库地址
 # support_platforms:                         # （可选）支持的平台适配器列表
 #   - aiocqhttp
 #   - qq_official
+# views:                                    # （可选）插件视图列表
+#   - name: dashboard                       # 对应 views/dashboard/index.html
+#     title: 插件控制台                      # WebUI 侧栏入口名称
 # social_link: https://github.com/your-web   # （可选）你的个人网站、GitHub 主页等
 # tags:                                      # （可选）标签列表，用于插件市场搜索
   # - example
@@ -54,6 +57,8 @@ repo: https://github.com/your-name/repo      # 插件仓库地址
 [目前支持的平台适配器](plugin-new.md#声明支持平台-optional)
 
 [推荐的插件市场分类](plugin-new.md#推荐的插件市场分类)
+
+[独立插件页面的视图声明和标题](./guides/plugin-views/plugin-page.md#注册页面)
 
 ::: warning 大小限制
 发布到插件市场的插件压缩包（zip）大小**不得超过 16MB**。

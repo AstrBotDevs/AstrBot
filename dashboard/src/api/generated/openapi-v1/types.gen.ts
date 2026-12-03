@@ -332,6 +332,21 @@ export type ImMessageRequest = {
     message: (string | Array<MessagePart>);
 };
 
+export type InstalledPlugin = {
+    name: (string) | null;
+    root_dir_name: (string) | null;
+    activated: boolean;
+    /**
+     * Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
+     */
+    failed: boolean;
+    /**
+     * The load error for a failed plugin.
+     */
+    error?: string;
+    [key: string]: unknown | string | boolean;
+};
+
 export type JsonSchema = {
     [key: string]: unknown;
 };
@@ -556,6 +571,10 @@ export type PluginRepositoryInstallRequest = {
      */
     download_url?: string;
     proxy?: string;
+    /**
+     * Accepted for compatibility. Installation always checks AstrBot version requirements.
+     * @deprecated
+     */
     ignore_version_check?: boolean;
     install_method?: string;
     registry_url?: (string) | null;
@@ -589,6 +608,10 @@ export type PluginUrlInstallRequest = {
      */
     download_url?: string;
     proxy?: string;
+    /**
+     * Accepted for compatibility. Installation always checks AstrBot version requirements.
+     * @deprecated
+     */
     ignore_version_check?: boolean;
     install_method?: string;
     registry_url?: (string) | null;
@@ -1939,7 +1962,11 @@ export type ListPluginsData = {
     };
 };
 
-export type ListPluginsResponse = (SuccessEnvelope);
+export type ListPluginsResponse = ({
+    status: "ok";
+    message?: (string) | null;
+    data: Array<InstalledPlugin>;
+});
 
 export type ListPluginsError = unknown;
 

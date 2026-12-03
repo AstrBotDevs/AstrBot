@@ -409,10 +409,10 @@ class AstrBotDashboard:
         except jwt.InvalidTokenError:
             return None, "Token 无效"
 
-        if PluginPageAuth.is_asset_token(payload) and not PluginPageAuth.is_scope_valid(
-            payload,
-            path,
-        ):
+        if PluginPageAuth.is_asset_token(payload):
+            if not PluginPageAuth.is_scope_valid(payload, path):
+                return None, "Token 无效"
+        elif "token_type" in payload:
             return None, "Token 无效"
 
         username = payload.get("username")
@@ -488,8 +488,9 @@ class AstrBotDashboard:
     @staticmethod
     def _extract_dashboard_jwt(current_request: Request) -> str | None:
         auth_header = current_request.headers.get("Authorization", "").strip()
-        if auth_header.startswith("Bearer "):
-            token = auth_header.removeprefix("Bearer ").strip()
+        scheme, _, credentials = auth_header.partition(" ")
+        if scheme.lower() == "bearer":
+            token = credentials.strip()
             if token:
                 return token
 

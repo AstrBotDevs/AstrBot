@@ -58,7 +58,7 @@ In the detail page's **Info** section, **Contributors** shows the people credite
 
 Click **Install**, confirm the installation source, and wait for the operation to finish. Return to **Installed**, find the plugin, and check that it is open and has no loading errors.
 
-If it appears under **Failed to Load Plugins**, read the error, follow the [troubleshooting advice](#troubleshooting), and click **Reload** after fixing the problem.
+If the plugin card is marked **Failed to load**, read the error on the card and follow the [troubleshooting advice](#troubleshooting).
 
 ### 4. Configure the plugin
 
@@ -93,6 +93,8 @@ For authors, **Submit My Extension** at the bottom of the market opens the [Astr
 ## Install from a repository or file
 
 You can manually install a plugin that is not listed in the market, or a specific package supplied by its author. Click the **Install (+)** button in the lower-right corner of the installed plugins or market page.
+
+The WebUI blocks installation when the plugin's declared AstrBot version range excludes your current version. The marketplace disables the install button. For repository links and ZIP uploads, the WebUI shows the required version after reading the plugin metadata.
 
 ### Install from a URL
 
@@ -163,13 +165,13 @@ For URL installations, check the repository address. For file installations, che
 
 ### A plugin fails to load
 
-Read the error under **Failed to Load Plugins**, or open **Data & Logs → Logs** for details.
+The **Failed to Load Plugins** panel at the top of **Installed** lists the affected plugins and their errors. You can also read the error on a card marked **Failed to load** or open **Data & Logs → Logs** for details.
 
 - **Missing Python dependency**: install the dependency as documented by the plugin. The logs page also provides a Pip package installation option. Install into the Python environment actually running AstrBot; with Docker, installing only on the host is insufficient.
 - **Missing external program or service**: configure the required program, account, or service according to the plugin documentation.
 - **Code errors or incompatible versions**: check the plugin and AstrBot versions, review known issues, and contact the author if necessary.
 
-After fixing the problem, click **Reload**. You do not need to restart the entire AstrBot process just to reload a failed plugin.
+Open the plugin card’s **…** menu and choose **Update to** the available version or **Reinstall**. If you resolved the issue locally, click **Reload** to try again.
 
 ### Installation succeeds, but the bot does not respond
 

@@ -69,9 +69,10 @@
     "system": "系统",
     "loading": "加载中...",
     "installed": "已安装",
+    "loadFailed": "加载失败",
     "preset": "预置",
     "unknown": "未知",
-    "unsupported": "不支持"
+    "unsupported": "版本不兼容"
   },
   "tooltips": {
     "enable": "点击启用",
@@ -252,12 +253,6 @@
       "confirm": "继续",
       "cancel": "取消"
     },
-    "versionSupport": {
-      "title": "版本兼容性警告",
-      "message": "该插件声明的 AstrBot 版本范围与当前版本不匹配。你可以无视警告继续安装，但可能无法正常运行。",
-      "confirm": "无视警告，继续安装",
-      "cancel": "取消安装"
-    },
     "forceUpdate": {
       "title": "未检测到新版本",
       "message": "当前插件未检测到新版本，是否强制重新安装？这将从远程仓库拉取最新代码。",
@@ -317,6 +312,7 @@
     "pluginDisabled": "该插件当前已关闭，请先打开后再访问视图",
     "pluginViewNotFound": "未找到该插件可视化视图",
     "pluginViewLoadFailed": "加载插件可视化视图失败",
+    "incompatibleAstrbotVersion": "当前 AstrBot 版本与此插件不兼容，无法安装。",
     "missingMarketPluginId": "缺少合法的插件标识，无法从该插件市场源安装",
     "sourceBindSuccess": "插件源已更新",
     "validatingPlugin": "正在校验插件...",
