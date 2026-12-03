@@ -265,6 +265,8 @@ You can enable/disable and rename each command.
 
 ## Updating the Admin Panel
 
+To upgrade the AstrBot backend, follow the steps for your installation method in [Update AstrBot](../deploy/update.md).
+
 When AstrBot starts, it automatically checks if the admin panel needs updating. If it does, the first log entry (in yellow) will prompt you.
 
 In the browser WebUI, open `⋮ → Update AstrBot` in the upper-right corner, expand `Advanced settings`, and click `Download and Update` under `Update Dashboard to Latest Version Only`. The page refreshes automatically after a successful update. In the desktop app, the update entry opens the desktop application updater.
