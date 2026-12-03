@@ -66,14 +66,13 @@
   "status": {
     "enabled": "Enabled",
     "disabled": "Disabled",
-    "loaded": "Open",
-    "stopped": "Closed",
     "system": "System",
     "loading": "Loading...",
     "installed": "Installed",
+    "loadFailed": "Failed to load",
     "preset": "Preset",
     "unknown": "Unknown",
-    "unsupported": "Unsupported"
+    "unsupported": "Incompatible version"
   },
   "tooltips": {
     "enable": "Click to Enable",
@@ -137,7 +136,14 @@
       "astrbotVersion": "AstrBot Version Requirement",
       "supportPlatforms": "Supported Platforms",
       "authorWebsite": "Author Website",
-      "repository": "Repository"
+      "pluginHomepage": "Plugin Homepage",
+      "funding": "Funding",
+      "fundingAfdian": "Afdian",
+      "repository": "Repository",
+      "contributors": "Contributors",
+      "issues": "Report issues",
+      "documentation": "Documentation",
+      "community": "Community"
     }
   },
   "market": {
@@ -206,10 +212,6 @@
         "followGlobal": "Follow Global"
       }
     },
-    "loading": {
-      "title": "Loading...",
-      "logs": "Logs"
-    },
     "uninstall": {
       "title": "Delete Plugin",
       "message": "Are you sure you want to delete this plugin?",
@@ -241,19 +243,15 @@
       "title": "Update Extension",
       "sectionTitle": "Update",
       "downloadSource": "The update package will be installed from:",
-      "confirm": "Confirm Update"
+      "confirm": "Confirm Update",
+      "changelogUnavailable": "Could not load the changelog.",
+      "retryChangelog": "Retry"
     },
     "danger_warning": {
       "title": "Dangerous Plugin Warning",
       "message": "This plugin has been flagged as containing security risks, including unsafe code or functionalities that may cause system malfunctions or data loss. Do you wish to proceed with the installation?",
       "confirm": "Continue",
       "cancel": "Cancel"
-    },
-    "versionSupport": {
-      "title": "Version Support Warning",
-      "message": "This plugin declares an AstrBot version range that does not match your current version. You can ignore this warning and continue installation, but it may not work correctly.",
-      "confirm": "Ignore Warning and Install",
-      "cancel": "Cancel Installation"
     },
     "forceUpdate": {
       "title": "No New Version Detected",
@@ -314,6 +312,7 @@
     "pluginDisabled": "This plugin is closed. Open it before accessing its view.",
     "pluginViewNotFound": "Plugin view not found",
     "pluginViewLoadFailed": "Failed to load the plugin view",
+    "incompatibleAstrbotVersion": "This plugin is incompatible with your current AstrBot version.",
     "missingMarketPluginId": "This source record is missing legal plugin identifiers, so it cannot be installed from the market",
     "sourceBindSuccess": "Plugin source updated",
     "validatingPlugin": "Validating plugin...",

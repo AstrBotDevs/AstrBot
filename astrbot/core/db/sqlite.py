@@ -4,7 +4,7 @@ import sqlite3
 import threading
 import typing as T
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from deprecated import deprecated
@@ -139,11 +139,20 @@ class SQLiteDatabase(BaseDatabase):
         super().__init__()
 
         @event.listens_for(self.engine.sync_engine, "connect")
-        def enable_foreign_keys(connection, _record):
-            """Enforce event ownership and ancestry on every pooled connection."""
+        def configure_sqlite_connection(connection, _record):
+            """Apply per-connection SQLite integrity, durability, and memory PRAGMAs."""
             cursor = connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
+            try:
+                cursor.execute("PRAGMA foreign_keys=ON")
+                cursor.execute("PRAGMA busy_timeout=30000")
+                cursor.execute("PRAGMA synchronous=NORMAL")
+                cursor.execute("PRAGMA temp_store=MEMORY")
+                # Negative cache_size sets KiB (~8 MiB); positive values count 4 KiB pages.
+                cursor.execute("PRAGMA cache_size=-8000")
+                # Leave file caching to the OS page cache so memory stays reclaimable.
+                cursor.execute("PRAGMA mmap_size=0")
+            finally:
+                cursor.close()
 
     async def initialize(self) -> None:
         """Serialize schema migration before allowing application traffic."""
@@ -164,16 +173,8 @@ class SQLiteDatabase(BaseDatabase):
                 )
             )
             await conn.execute(text("PRAGMA journal_mode=WAL"))
-            await conn.execute(text("PRAGMA busy_timeout=30000"))
-            await conn.execute(text("PRAGMA synchronous=NORMAL"))
-            await conn.execute(text("PRAGMA cache_size=20000"))
-            await conn.execute(text("PRAGMA temp_store=MEMORY"))
-            await conn.execute(text("PRAGMA mmap_size=134217728"))
             await conn.execute(text("PRAGMA optimize"))
-            # 确保 personas 表有 folder_id、sort_order、skills 列（前向兼容）
-            await self._ensure_persona_folder_columns(conn)
-            await self._ensure_persona_skills_column(conn)
-            await self._ensure_persona_custom_error_message_column(conn)
+            await self._ensure_persona_columns(conn)
             await self._ensure_platform_message_history_event_columns(conn)
             await self._ensure_chatui_project_workspace_columns(conn)
             # The table-level unique constraint already provides an index for UMO
@@ -183,47 +184,25 @@ class SQLiteDatabase(BaseDatabase):
         await migrate_conversations(self.conversation_store)
         self.inited = True
 
-    async def _ensure_persona_folder_columns(self, conn) -> None:
-        """确保 personas 表有 folder_id 和 sort_order 列。
+    async def _ensure_persona_columns(self, conn) -> None:
+        """Ensure legacy personas tables have all expected forward-compatible columns.
 
-        这是为了支持旧版数据库的平滑升级。新版数据库通过 SQLModel
-        的 metadata.create_all 自动创建这些列。
+        Args:
+            conn: Initialization transaction.
         """
         result = await conn.execute(text("PRAGMA table_info(personas)"))
         columns = {row[1] for row in result.fetchall()}
 
-        if "folder_id" not in columns:
-            await conn.execute(
-                text(
-                    "ALTER TABLE personas ADD COLUMN folder_id VARCHAR(36) DEFAULT NULL"
+        for column, ddl in (
+            ("folder_id", "VARCHAR(36) DEFAULT NULL"),
+            ("sort_order", "INTEGER DEFAULT 0"),
+            ("skills", "JSON"),
+            ("custom_error_message", "TEXT"),
+        ):
+            if column not in columns:
+                await conn.execute(
+                    text(f"ALTER TABLE personas ADD COLUMN {column} {ddl}")
                 )
-            )
-        if "sort_order" not in columns:
-            await conn.execute(
-                text("ALTER TABLE personas ADD COLUMN sort_order INTEGER DEFAULT 0")
-            )
-
-    async def _ensure_persona_skills_column(self, conn) -> None:
-        """确保 personas 表有 skills 列。
-
-        这是为了支持旧版数据库的平滑升级。新版数据库通过 SQLModel
-        的 metadata.create_all 自动创建这些列。
-        """
-        result = await conn.execute(text("PRAGMA table_info(personas)"))
-        columns = {row[1] for row in result.fetchall()}
-
-        if "skills" not in columns:
-            await conn.execute(text("ALTER TABLE personas ADD COLUMN skills JSON"))
-
-    async def _ensure_persona_custom_error_message_column(self, conn) -> None:
-        """确保 personas 表有 custom_error_message 列。"""
-        result = await conn.execute(text("PRAGMA table_info(personas)"))
-        columns = {row[1] for row in result.fetchall()}
-
-        if "custom_error_message" not in columns:
-            await conn.execute(
-                text("ALTER TABLE personas ADD COLUMN custom_error_message TEXT")
-            )
 
     async def _ensure_platform_message_history_event_columns(self, conn) -> None:
         """Migrate WebChat associations from legacy markers to event identities.
@@ -231,6 +210,7 @@ class SQLiteDatabase(BaseDatabase):
         Args:
             conn: Initialization transaction.
         """
+        table_columns: dict[str, set[str]] = {}
         for table, old, new in (
             ("platform_message_history", "llm_checkpoint_id", "turn_id"),
             ("webchat_threads", "base_checkpoint_id", "base_event_id"),
@@ -241,6 +221,7 @@ class SQLiteDatabase(BaseDatabase):
                     await conn.execute(text(f"PRAGMA table_info({table})"))
                 ).all()
             }
+            table_columns[table] = columns
             if old in columns and new not in columns:
                 await conn.execute(
                     text(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
@@ -249,19 +230,14 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.execute(
                     text(f"ALTER TABLE {table} ADD COLUMN {new} VARCHAR")
                 )
-        columns = {
-            row[1]
-            for row in (
-                await conn.execute(text("PRAGMA table_info(platform_message_history)"))
-            ).all()
-        }
-        if "is_active" not in columns:
+        pmh_columns = table_columns["platform_message_history"]
+        if "is_active" not in pmh_columns:
             await conn.execute(
                 text(
                     "ALTER TABLE platform_message_history ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"
                 )
             )
-        if "context_event_id" not in columns:
+        if "context_event_id" not in pmh_columns:
             await conn.execute(
                 text(
                     "ALTER TABLE platform_message_history ADD COLUMN context_event_id VARCHAR"
@@ -361,22 +337,72 @@ class SQLiteDatabase(BaseDatabase):
             return count if count is not None else 0
 
     async def get_platform_stats(self, offset_sec: int = 86400) -> list[PlatformStat]:
-        """Get platform statistics within the specified offset in seconds and group by platform_id."""
+        """Get platform statistics within the specified offset in seconds.
+
+        Rows are grouped by ``platform_id`` with ``count`` summed across the
+        lookback window and ``id``, ``timestamp``, and ``platform_type`` taken
+        from the latest row (``timestamp DESC, id DESC``).
+
+        Args:
+            offset_sec: Lookback window in seconds from the current local time.
+
+        Returns:
+            Aggregated ``PlatformStat`` rows grouped by ``platform_id``,
+            ordered by latest timestamp descending.
+        """
         async with self.get_db() as session:
             session: AsyncSession
             now = datetime.now()
             start_time = now - timedelta(seconds=offset_sec)
-            result = await session.execute(
-                text("""
-                SELECT * FROM platform_stats
-                WHERE timestamp >= :start_time
-                GROUP BY platform_id
-                ORDER BY timestamp DESC
-                """),
-                {"start_time": start_time},
+            windowed = (
+                select(
+                    col(PlatformStat.id).label("id"),
+                    col(PlatformStat.timestamp).label("timestamp"),
+                    col(PlatformStat.platform_id).label("platform_id"),
+                    col(PlatformStat.platform_type).label("platform_type"),
+                    func.sum(col(PlatformStat.count))
+                    .over(partition_by=col(PlatformStat.platform_id))
+                    .label("count"),
+                    func.row_number()
+                    .over(
+                        partition_by=col(PlatformStat.platform_id),
+                        order_by=(
+                            desc(col(PlatformStat.timestamp)),
+                            desc(col(PlatformStat.id)),
+                        ),
+                    )
+                    .label("rn"),
+                )
+                .where(col(PlatformStat.timestamp) >= start_time)
+                .subquery()
             )
-            return list(result.scalars().all())
+            stmt = (
+                select(
+                    windowed.c.id,
+                    windowed.c.timestamp,
+                    windowed.c.platform_id,
+                    windowed.c.platform_type,
+                    windowed.c.count,
+                )
+                .where(windowed.c.rn == 1)
+                .order_by(desc(windowed.c.timestamp), desc(windowed.c.id))
+            )
+            result = await session.execute(stmt)
+            return [
+                PlatformStat(
+                    id=int(row.id),
+                    timestamp=row.timestamp,
+                    platform_id=row.platform_id,
+                    platform_type=row.platform_type,
+                    count=int(row.count or 0),
+                )
+                for row in result.all()
+            ]
 
+    @deprecated(
+        version="4.30.0",
+        reason="Managed Chat Providers record request usage automatically.",
+    )
     async def insert_provider_stat(
         self,
         *,
@@ -388,7 +414,7 @@ class SQLiteDatabase(BaseDatabase):
         stats: dict | None = None,
         agent_type: str = "internal",
     ) -> ProviderStat:
-        """Insert a provider stat record for a single agent response."""
+        """Insert a legacy provider statistic for an Agent turn."""
         stats = stats or {}
         token_usage = stats.get("token_usage", {})
 
@@ -553,12 +579,16 @@ class SQLiteDatabase(BaseDatabase):
                 base_query = base_query.where(*conditions)
 
             group_by_session = bool(kwargs.get("group_by_session", False))
+            session_key = col(ConversationV3.umo)
+            if group_by_session and kwargs.get("group_webchat"):
+                session_key = case(
+                    (ConversationV3.platform_id == "webchat", "webchat"),
+                    else_=literal("umo:").concat(session_key),
+                )
 
             # Get total count matching the filters
             count_target = (
-                func.distinct(ConversationV3.umo)
-                if group_by_session
-                else ConversationV3.id
+                func.distinct(session_key) if group_by_session else ConversationV3.id
             )
             count_query = select(func.count(count_target))
             if conditions:
@@ -585,7 +615,7 @@ class SQLiteDatabase(BaseDatabase):
                     "session_tie_breaker"
                 )
                 session_query = select(
-                    ConversationV3.umo,
+                    session_key,
                     session_sort,
                     session_tie_breaker,
                 )
@@ -600,22 +630,22 @@ class SQLiteDatabase(BaseDatabase):
                     else session_tie_breaker.desc
                 )
                 session_rows = await session.execute(
-                    session_query.group_by(ConversationV3.umo)
+                    session_query.group_by(session_key)
                     .order_by(session_order())
                     .order_by(session_tie_order())
                     .offset(offset)
                     .limit(page_size)
                 )
-                session_ids = [row[0] for row in session_rows.all()]
-                if not session_ids:
+                session_keys = [row[0] for row in session_rows.all()]
+                if not session_keys:
                     return [], total
                 session_rank = case(
-                    {session_id: index for index, session_id in enumerate(session_ids)},
-                    value=ConversationV3.umo,
-                    else_=len(session_ids),
+                    {key: index for index, key in enumerate(session_keys)},
+                    value=session_key,
+                    else_=len(session_keys),
                 )
                 result_query = (
-                    base_query.where(col(ConversationV3.umo).in_(session_ids))
+                    base_query.where(session_key.in_(session_keys))
                     .order_by(session_rank)
                     .order_by(order())
                     .order_by(tie_breaker())
@@ -1031,7 +1061,7 @@ class SQLiteDatabase(BaseDatabase):
             session: AsyncSession
             async with session.begin():
                 # created_at stores UTC wall-clock values, so compare in UTC.
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 cutoff_time = now - timedelta(seconds=offset_sec)
                 await session.execute(
                     delete(PlatformMessageHistory).where(
@@ -1346,7 +1376,7 @@ class SQLiteDatabase(BaseDatabase):
         """Get an active API key by hash (not revoked, not expired)."""
         async with self.get_db() as session:
             session: AsyncSession
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             query = select(ApiKey).where(
                 ApiKey.key_hash == key_hash,
                 col(ApiKey.revoked_at).is_(None),
@@ -1363,7 +1393,7 @@ class SQLiteDatabase(BaseDatabase):
                 await session.execute(
                     update(ApiKey)
                     .where(col(ApiKey.key_id) == key_id)
-                    .values(last_used_at=datetime.now(timezone.utc)),
+                    .values(last_used_at=datetime.now(UTC)),
                 )
 
     async def revoke_api_key(self, key_id: str) -> bool:
@@ -1374,7 +1404,7 @@ class SQLiteDatabase(BaseDatabase):
                 query = (
                     update(ApiKey)
                     .where(col(ApiKey.key_id) == key_id)
-                    .values(revoked_at=datetime.now(timezone.utc))
+                    .values(revoked_at=datetime.now(UTC))
                 )
                 result = T.cast(CursorResult, await session.execute(query))
                 return result.rowcount > 0
@@ -2368,7 +2398,7 @@ class SQLiteDatabase(BaseDatabase):
         async with self.get_db() as session:
             session: AsyncSession
             async with session.begin():
-                values: dict[str, T.Any] = {"updated_at": datetime.now(timezone.utc)}
+                values: dict[str, T.Any] = {"updated_at": datetime.now(UTC)}
                 if display_name is not None:
                     values["display_name"] = display_name
 
@@ -2411,7 +2441,7 @@ class SQLiteDatabase(BaseDatabase):
         Returns:
             Persisted UMO alias record.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         statement = sqlite_insert(UmoAlias).values(
             umo=umo,
             creator_sender_id=creator_sender_id,
@@ -2451,7 +2481,7 @@ class SQLiteDatabase(BaseDatabase):
             creator_sender_id: Sender that first caused the UMO to be recorded.
             auto_name: Name discovered from the inbound platform message.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         statement = sqlite_insert(UmoAlias).values(
             umo=umo,
             creator_sender_id=creator_sender_id,
@@ -2513,7 +2543,7 @@ class SQLiteDatabase(BaseDatabase):
         """
         if not sender_id:
             return
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         statement = sqlite_insert(UmoSender).values(
             umo=umo,
             sender_id=sender_id,
@@ -2677,7 +2707,7 @@ class SQLiteDatabase(BaseDatabase):
         async with self.get_db() as session:
             session: AsyncSession
             async with session.begin():
-                values: dict[str, T.Any] = {"updated_at": datetime.now(timezone.utc)}
+                values: dict[str, T.Any] = {"updated_at": datetime.now(UTC)}
                 if title is not None:
                     values["title"] = title
                 if emoji is not None:

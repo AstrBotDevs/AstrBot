@@ -138,6 +138,7 @@ paths:
     post:
       tags: [Auth]
       summary: Complete first-run dashboard account setup
+      description: Successful responses include data.onboarding_required, true only for a new installation without configured models or platforms. Missing or false means no automatic onboarding.
       operationId: setupAuth
       security: []
       requestBody:
@@ -1983,7 +1984,23 @@ paths:
             type: boolean
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          description: Installed plugins, including plugins that failed to load.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  message:
+                    type: string
+                    nullable: true
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/InstalledPlugin"
 
   /api/v1/plugins/by-id:
     get:
@@ -3101,6 +3118,33 @@ paths:
           in: query
           schema:
             type: boolean
+        - name: include_saved
+          in: query
+          description: Include saved permissions and disabled-tool entries for unregistered tool names.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
+
+  /api/v1/tools/saved:
+    delete:
+      tags: [Tools]
+      summary: Delete saved global settings for an unregistered tool
+      operationId: deleteSavedToolSettings
+      x-astrbot-scope: tool
+      parameters:
+        - name: tool_name
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: resource_key
+          in: query
+          schema:
+            type: string
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -3118,7 +3162,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/EnabledPatch"
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+                resource_key:
+                  type: string
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -3413,6 +3463,8 @@ paths:
                   type: boolean
                 active:
                   type: boolean
+                resource_key:
+                  type: string
               additionalProperties: true
       responses:
         "200":
@@ -3469,6 +3521,11 @@ paths:
           in: query
           schema:
             type: string
+        - name: resource_key
+          in: query
+          description: Skill resource key identifying the source when names overlap.
+          schema:
+            type: string
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -3488,6 +3545,11 @@ paths:
         - name: path
           in: query
           required: true
+          schema:
+            type: string
+        - name: resource_key
+          in: query
+          description: Skill resource key identifying the source when names overlap.
           schema:
             type: string
       responses:
@@ -3512,6 +3574,9 @@ paths:
                   type: string
                 content:
                   type: string
+                resource_key:
+                  type: string
+                  description: Skill resource key identifying the source when names overlap.
               additionalProperties: false
       responses:
         "200":
@@ -4455,6 +4520,12 @@ paths:
             type: boolean
             default: false
           description: Paginate by UMO and return all conversation summaries for each selected session.
+        - name: group_webchat
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Combine matching WebChat conversations into one group when group_by_session is enabled.
         - name: include_history
           in: query
           schema:
@@ -6283,6 +6354,8 @@ components:
         permission:
           type: string
           enum: [admin, member]
+        resource_key:
+          type: string
       additionalProperties: false
 
     ProviderSourceConfigRequest:
@@ -6530,6 +6603,26 @@ components:
           type: string
           format: binary
 
+    InstalledPlugin:
+      type: object
+      required: [name, root_dir_name, activated, failed]
+      properties:
+        name:
+          type: string
+          nullable: true
+        root_dir_name:
+          type: string
+          nullable: true
+        activated:
+          type: boolean
+        failed:
+          type: boolean
+          description: Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
+        error:
+          type: string
+          description: The load error for a failed plugin.
+      additionalProperties: true
+
     PluginUpdateRequest:
       type: object
       properties:
@@ -6591,6 +6684,8 @@ components:
           type: string
         ignore_version_check:
           type: boolean
+          deprecated: true
+          description: Accepted for compatibility. Installation always checks AstrBot version requirements.
         install_method:
           type: string
         registry_url:
@@ -6615,6 +6710,8 @@ components:
           type: string
         ignore_version_check:
           type: boolean
+          deprecated: true
+          description: Accepted for compatibility. Installation always checks AstrBot version requirements.
         install_method:
           type: string
         registry_url:
@@ -6734,6 +6831,8 @@ components:
           type: string
         description:
           type: string
+        resource_key:
+          type: string
       additionalProperties: false
 
     NeoCandidateActionRequest:
@@ -6832,6 +6931,21 @@ components:
           type: number
       additionalProperties: false
 
+    SourceSelectionGroup:
+      type: object
+      required: [kind, source, items]
+      properties:
+        kind:
+          enum: [tool, skill]
+        source:
+          enum: [plugin, mcp, local, astrbot]
+        source_id:
+          type: [string, "null"]
+        items:
+          type: [array, "null"]
+          items:
+            type: string
+
     PersonaRequest:
       type: object
       required: [persona_id, system_prompt]
@@ -6847,13 +6961,17 @@ components:
         folder_id:
           type: string
         tools:
-          type: array
+          type: [array, "null"]
           items:
-            type: string
+            oneOf:
+              - type: string
+              - $ref: "#/components/schemas/SourceSelectionGroup"
         skills:
-          type: array
+          type: [array, "null"]
           items:
-            type: string
+            oneOf:
+              - type: string
+              - $ref: "#/components/schemas/SourceSelectionGroup"
         custom_error_message:
           type: string
       additionalProperties: true

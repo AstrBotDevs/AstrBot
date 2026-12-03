@@ -532,7 +532,7 @@ class BackupService:
             raise BackupServiceError("服务器配置错误")
 
         try:
-            jwt.decode(
+            payload = jwt.decode(
                 token,
                 jwt_secret,
                 algorithms=["HS256"],
@@ -546,6 +546,12 @@ class BackupService:
             raise BackupServiceError("Token 已过期，请刷新页面后重试") from exc
         except jwt.InvalidTokenError as exc:
             raise BackupServiceError("Token 无效") from exc
+
+        if "token_type" in payload:
+            raise BackupServiceError("Token 无效")
+        username = payload.get("username")
+        if not isinstance(username, str) or not username.strip():
+            raise BackupServiceError("Token 无效")
 
         filename = self._validate_backup_filename(filename, missing="缺少参数 filename")
         file_path = os.path.join(self.backup_dir, filename)

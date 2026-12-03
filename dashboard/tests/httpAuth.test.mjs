@@ -77,6 +77,13 @@ test('logged-in dashboard requests keep credentials on their own origin', async 
       assert.equal(requests.length, 1)
     }
   )
+  await t.test('public same-origin fetches can omit dashboard credentials', async () => {
+    const before = requests.length
+    await fetch('/market/changelog.md', { credentials: 'omit' })
+    assert.equal(requests.length, before + 1)
+    assert.equal(requests[before].headers.has('Authorization'), false)
+    assert.equal(requests[before].init.credentials, 'omit')
+  })
   await t.test(
     'fetch URL, Request, protocol-relative and different-port destinations do not receive automatic auth',
     async () => {

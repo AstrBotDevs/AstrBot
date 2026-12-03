@@ -185,7 +185,6 @@ async def runtime(monkeypatch):
         return MainAgentBuildResult(runner, prepared.request, provider)
 
     monkeypatch.setattr(native_builder, "build_main_agent", build)
-    monkeypatch.setattr(native_session, "record_agent_stats", AsyncMock())
     monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
     monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", True)
     monkeypatch.setattr(
@@ -251,6 +250,8 @@ async def test_wakeup_output_policy_preserves_explicit_sends_and_history(runtime
     event = runtime.events[0]
     assert event.unified_msg_origin == umo
     assert event.role == "member"
+    assert event.get_self_id() == "astrbot"
+    assert event.get_sender_id() == "user_group"
     assert event.get_extra("provider_request").conversation.cid == "conversation"
     assert event.get_extra("provider_request").prompt == "Continue"
     assert runtime.requests[0][0] == history[0]
