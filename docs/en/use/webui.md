@@ -108,7 +108,7 @@ Right-clicking a conversation or a project in the chat sidebar (or pressing the 
 - Conversation: **Edit Session Name**, **Pin** / **Unpin**, **Delete this conversation**.
 - Project: **Edit Project**, **Pin** / **Unpin**, **Delete project**.
 
-The edit and delete buttons shown on hover stay as they were; pinning is only in the right-click menu.
+On hover, a row shows **Pin** (**Unpin** when pinned) and **Delete** buttons; editing a conversation name or a project is in the right-click menu.
 
 Pinned conversations are listed in a **Pinned** group at the top of the sidebar. A pinned conversation inside a project is listed there too, followed by its project name, and also comes first in its project; pinned projects come first in the project list. A pinned conversation inside a project and a pinned project show a small pin mark at the right of their row. Pins are stored on the server, so they apply in every browser and on every device, and pinning does not change a conversation's last-activity time.
 

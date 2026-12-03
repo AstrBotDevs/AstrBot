@@ -65,10 +65,11 @@
               size="x-small"
               variant="text"
               class="project-action-btn"
-              :title="tm('project.edit')"
-              @click="$emit('editProject', project)"
+              :title="tm(project.pinned ? 'actions.unpin' : 'actions.pin')"
+              @click="$emit('pinProject', project)"
             >
-              <Pencil :size="15" />
+              <PinOff v-if="project.pinned" :size="15" />
+              <Pin v-else :size="15" />
             </v-btn>
             <v-btn
               icon
@@ -124,16 +125,11 @@
                     size="x-small"
                     variant="text"
                     class="project-action-btn"
-                    :title="tm('conversation.editDisplayName')"
-                    @click="
-                      $emit(
-                        'editSessionTitle',
-                        session.session_id,
-                        session.display_name || '',
-                      )
-                    "
+                    :title="tm(session.pinned ? 'actions.unpin' : 'actions.pin')"
+                    @click="$emit('pinSession', session, project.project_id)"
                   >
-                    <Pencil :size="15" />
+                    <PinOff v-if="session.pinned" :size="15" />
+                    <Pin v-else :size="15" />
                   </v-btn>
                   <v-btn
                     icon
@@ -231,9 +227,9 @@ const emit = defineEmits<{
   deleteProject: [projectId: string];
   toggleProject: [projectId: string, expanded: boolean];
   selectSession: [sessionId: string];
-  editSessionTitle: [sessionId: string, title: string];
   deleteSession: [sessionId: string, projectId: string];
   pinProject: [project: Project];
+  pinSession: [session: ProjectSession, projectId: string];
   sessionMenu: [event: MouseEvent, session: ProjectSession, projectId: string];
 }>();
 

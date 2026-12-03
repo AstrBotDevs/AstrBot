@@ -141,8 +141,9 @@
             "
             :running="isSessionRunning(session.session_id)"
             :note="session.project_title || ''"
+            :pinned="session.pinned"
             @select="selectSession(session.session_id)"
-            @edit="editSidebarSessionTitle(session)"
+            @toggle-pin="toggleSessionPin(session)"
             @delete="deleteSidebarSession(session)"
             @menu="openSessionMenu($event, session)"
           />
@@ -162,9 +163,12 @@
           @toggle-project="handleProjectToggle"
           @select-project="selectProject"
           @select-session="selectProjectSession"
-          @edit-session-title="editProjectSessionTitle"
           @delete-session="deleteProjectSession"
           @pin-project="toggleProjectPin"
+          @pin-session="
+            (session, projectId) =>
+              toggleSessionPin({ ...session, project_id: projectId })
+          "
           @session-menu="
             (event, session, projectId) =>
               openSessionMenu(event, { ...session, project_id: projectId })
@@ -200,8 +204,9 @@
               currSessionId === session.session_id
             "
             :running="isSessionRunning(session.session_id)"
+            :pinned="session.pinned"
             @select="selectSession(session.session_id)"
-            @edit="editSidebarSessionTitle(session)"
+            @toggle-pin="toggleSessionPin(session)"
             @delete="deleteSidebarSession(session)"
             @menu="openSessionMenu($event, session)"
           />

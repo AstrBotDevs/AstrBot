@@ -19,10 +19,11 @@
         size="x-small"
         variant="text"
         class="session-action-btn"
-        :title="tm('conversation.editDisplayName')"
-        @click="emit('edit')"
+        :title="tm(pinned ? 'actions.unpin' : 'actions.pin')"
+        @click="emit('togglePin')"
       >
-        <Pencil :size="15" />
+        <PinOff v-if="pinned" :size="15" />
+        <Pin v-else :size="15" />
       </v-btn>
       <v-btn
         icon
@@ -46,11 +47,11 @@
 </template>
 
 <script setup lang="ts">
-import { Pencil, Trash2 } from "@lucide/vue";
+import { Pin, PinOff, Trash2 } from "@lucide/vue";
 import { useModuleI18n } from "@/i18n/composables";
 
 // One conversation in the chat sidebar's pinned group or conversation list.
-// The right-click menu holds the same actions plus pinning.
+// The right-click menu holds the same actions plus renaming.
 withDefaults(
   defineProps<{
     title: string;
@@ -58,13 +59,14 @@ withDefaults(
     running?: boolean;
     // Muted text after the title: the project of a pinned conversation.
     note?: string;
+    pinned?: boolean;
   }>(),
-  { active: false, running: false, note: "" },
+  { active: false, running: false, note: "", pinned: false },
 );
 
 const emit = defineEmits<{
   select: [];
-  edit: [];
+  togglePin: [];
   delete: [];
   menu: [event: MouseEvent];
 }>();
