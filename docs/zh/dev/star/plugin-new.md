@@ -43,8 +43,6 @@ git clone 插件仓库地址
 > [!WARNING]
 > 请务必修改此文件，AstrBot 识别插件元数据依赖于 `metadata.yaml` 文件。
 
-如果插件提供独立 WebUI 页面，可以在 `metadata.yaml` 的 `views` 列表中用 `title` 设置侧栏入口名称。参见[独立插件页面](./guides/plugin-views/plugin-page.md#注册页面)。
-
 ### 设置插件 Logo（可选）
 
 可以在插件目录下添加 `logo.png` 文件作为插件的 Logo。请保持长宽比为 1:1，推荐尺寸为 256x256。
