@@ -1106,6 +1106,7 @@ class TelegramPlatformAdapter(Platform):
             platform_meta=self.meta(),
             session_id=message.session_id,
             client=self.client,
+            get_client=self.get_client,
         )
 
     async def handle_msg(self, message: AstrBotMessage) -> None:

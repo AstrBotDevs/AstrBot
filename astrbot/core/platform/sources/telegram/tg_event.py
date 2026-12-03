@@ -84,9 +84,20 @@ class TelegramPlatformEvent(AstrMessageEvent):
         platform_meta: PlatformMetadata,
         session_id: str,
         client: ExtBot,
+        *,
+        get_client: Callable[[], ExtBot] | None = None,
     ) -> None:
         super().__init__(message_str, message_obj, platform_meta, session_id)
-        self.client = client
+        self._get_client = get_client or (lambda: client)
+
+    @property
+    def client(self) -> ExtBot:
+        """Return the active bot, including after a polling client rebuild."""
+        return self._get_client()
+
+    @client.setter
+    def client(self, client: ExtBot) -> None:
+        self._get_client = lambda: client
 
     @classmethod
     def _split_message(cls, text: str) -> list[str]:
