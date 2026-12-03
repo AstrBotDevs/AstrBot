@@ -130,6 +130,7 @@ const {
   pluginOn,
   pluginOff,
   openExtensionConfig,
+  pluginConfigForm,
   updateConfig,
   updatePluginLogLevel,
   pluginLogLevelSaving,
@@ -459,16 +460,17 @@ const updateDialogPluginLogo = computed(() => {
         <p v-else-if="configLoadError" class="text-error" role="alert">
           {{ configLoadError }}
         </p>
-        <AstrBotConfig
-          v-else-if="extension_config.metadata"
-          :metadata="extension_config.metadata"
-          :iterable="extension_config.config"
-          :metadataKey="curr_namespace"
-          :pluginName="curr_namespace"
-          :pluginI18n="extension_config.i18n"
-          enable-default-reset
-          foldable
-        />
+        <v-form v-else-if="extension_config.metadata" ref="pluginConfigForm" @submit.prevent>
+          <AstrBotConfig
+            :metadata="extension_config.metadata"
+            :iterable="extension_config.config"
+            :metadataKey="curr_namespace"
+            :pluginName="curr_namespace"
+            :pluginI18n="extension_config.i18n"
+            enable-default-reset
+            foldable
+          />
+        </v-form>
         <p v-else>{{ tm("dialogs.config.noConfig") }}</p>
       </v-card-text>
       <v-card-actions>

@@ -88,6 +88,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const configLoading = ref(false);
   const configLoadError = ref("");
   const configSubmitting = ref(false);
+  const pluginConfigForm = ref(null);
   let configLoadGeneration = 0;
   const extension_config = reactive({
     metadata: null,
@@ -1026,6 +1027,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     if (!canSaveConfig.value) return;
     configSubmitting.value = true;
     try {
+      if (pluginConfigForm.value && !(await pluginConfigForm.value.validate()).valid) return;
       const res = await pluginApi.updateConfig(
         curr_namespace.value,
         extension_config.config,
@@ -2290,6 +2292,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     configLoading,
     configLoadError,
     configSubmitting,
+    pluginConfigForm,
     canSaveConfig,
     extension_config,
     pluginMarketData,

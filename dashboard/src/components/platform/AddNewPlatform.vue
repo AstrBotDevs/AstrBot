@@ -21,6 +21,7 @@
         :class="embedded ? 'pa-0' : 'pa-4 ml-2'"
         :style="{ overflowY: embedded ? 'visible' : 'auto' }"
       >
+        <v-form ref="platformConfigForm" @submit.prevent>
         <div class="d-flex align-start" style="width: 100%">
           <div v-if="!embedded">
             <v-icon icon="mdi-numeric-1-circle" class="mr-3"></v-icon>
@@ -686,6 +687,7 @@
             </div>
           </div>
         </div>
+        </v-form>
       </v-card-text>
 
       <v-card-actions v-if="!embedded">
@@ -1256,7 +1258,8 @@ export default {
       this.configDrawerTargetId = targetId;
       this.showConfigDrawer = true;
     },
-    newPlatform() {
+    async newPlatform() {
+      if (this.$refs.platformConfigForm && !(await this.$refs.platformConfigForm.validate()).valid) return;
       this.loading = true;
       if (this.updatingMode) {
         if (this.updatingPlatformConfig.type === "aiocqhttp") {
