@@ -478,14 +478,21 @@ const platformTemplates = computed(
     props.metadata["platform_group"]?.metadata?.platform?.config_template || {},
 );
 
+const platformLogoTokens = computed(
+  () =>
+    props.metadata["platform_group"]?.metadata?.platform?.logo_tokens || {},
+);
+
 const platformIcon = computed(() => {
-  const template = findPlatformTemplate(draft.value);
-  if (template?.logo_token) {
-    return fileApi.tokenUrl(template.logo_token);
+  const platformType =
+    draft.value.type || props.platform.type || props.platform.id;
+  const logoToken =
+    platformLogoTokens.value[platformType] ||
+    platformLogoTokens.value[props.platform.id];
+  if (logoToken) {
+    return fileApi.tokenUrl(logoToken);
   }
-  return getPlatformIcon(
-    draft.value.type || props.platform.type || props.platform.id,
-  );
+  return getPlatformIcon(platformType);
 });
 
 const defaultConfigOptions = computed(() => [
