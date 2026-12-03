@@ -43,8 +43,6 @@ Update the `metadata.yaml` file with your plugin's metadata information.
 > [!WARNING]
 > Please make sure to modify this file, as AstrBot relies on the `metadata.yaml` file to recognize plugin metadata.
 
-If your plugin provides a standalone WebUI page, set its sidebar label with `title` in the `views` list in `metadata.yaml`. See [Standalone plugin page](./guides/plugin-views/plugin-page.md#register-the-page).
-
 ### Set Plugin Logo (Optional)
 
 You can add a `logo.png` file in the plugin directory as the plugin's logo. Please maintain an aspect ratio of 1:1, with a recommended size of 256x256.
