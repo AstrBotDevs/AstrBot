@@ -275,6 +275,7 @@ interface BaseStatsResponse {
   platform_count: number
   platform: Array<{
     name: string
+    platform_type: string
     count: number
     timestamp: number
   }>
@@ -586,7 +587,7 @@ const platformRanking = computed(() =>
     .slice(0, 6)
     .map((platform) => ({
       ...platform,
-      icon: getPlatformIcon(platform.name)
+      icon: getPlatformIcon(platform.platform_type) ?? getPlatformIcon(platform.name)
     }))
 )
 
