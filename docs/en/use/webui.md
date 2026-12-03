@@ -11,6 +11,7 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Welcome / Welcome page | Overview (the `/welcome` URL remains available) |
 | Providers → Add Provider → Agent Runner | Config → Select a profile → AI → `…` beside the AI heading → Change execution mode |
 | Providers → Decision (after Chat Completion) | Providers → Decision (balance-scale icon, between Text to Speech and Embedding) |
+| Providers → Model configuration → Custom request body parameters → Modify | Providers → Model configuration → Advanced Settings (Reasoning Effort appears in the main model dialog) |
 | Data / Dashboard | Data & Logs → Statistics |
 | Conversation Management / Conversations | Data & Logs → Conversations |
 | Logs / Console | Data & Logs → Logs |
@@ -169,7 +170,7 @@ On either plugin list, you can also click `Install Plugin` (+) in the bottom rig
 
 ### Handling Plugin Load Failures
 
-If a plugin fails to load, the admin panel will display the error message and provide a **"Reload"** button in the failed plugins list. This allows you to quickly reload the plugin after fixing the environment (e.g., installing missing dependencies) or modifying the code, without having to restart the entire application.
+The **Failed to Load Plugins** panel at the top of `Installed` lists errors and offers **Reload** and **Delete**. When a new version is available, its row also offers **Update**. The plugin card’s **…** menu also lets you update or reinstall it.
 
 ## Data & Logs {#data}
 
@@ -265,6 +266,8 @@ Filter by plugin, type (command / command group / subcommand), permission, and s
 You can enable/disable and rename each command.
 
 ## Updating the Admin Panel
+
+To upgrade the AstrBot backend, follow the steps for your installation method in [Update AstrBot](../deploy/update.md).
 
 When AstrBot starts, it automatically checks if the admin panel needs updating. If it does, the first log entry (in yellow) will prompt you.
 

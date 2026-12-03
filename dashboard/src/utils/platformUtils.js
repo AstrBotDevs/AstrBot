@@ -1,3 +1,5 @@
+import { reactive } from 'vue';
+import { botApi, fileApi } from '@/api/v1';
 // ?no-inline keeps the asset URL matchable by the dark mode CSS rules.
 import matrixIcon from '@/assets/images/platform_logos/matrix.svg?no-inline';
 import mattermostIcon from '@/assets/images/platform_logos/mattermost.svg?no-inline';
@@ -6,12 +8,79 @@ import mattermostIcon from '@/assets/images/platform_logos/mattermost.svg?no-inl
  * 平台相关工具函数
  */
 
+const PLATFORM_LOGO_CACHE_TTL_MS = 30 * 60 * 1000;
+const dynamicPlatformLogos = reactive({});
+let platformLogosLoadedAt = 0;
+let platformLogosLoading = null;
+
+/**
+ * Register dynamic platform adapter logo tokens so getPlatformIcon() can resolve them reactively.
+ * @param {Record<string, string>|null|undefined} logoTokens - Map of platform adapter type to file token
+ * @param {{ replace?: boolean }} [options]
+ */
+export function setPlatformLogoTokens(logoTokens, { replace = false } = {}) {
+  const nextTokens = logoTokens && typeof logoTokens === 'object' ? logoTokens : {};
+  if (replace) {
+    for (const key of Object.keys(dynamicPlatformLogos)) {
+      if (!nextTokens[key]) {
+        delete dynamicPlatformLogos[key];
+      }
+    }
+  }
+  for (const [name, token] of Object.entries(nextTokens)) {
+    if (name && typeof token === 'string' && token) {
+      dynamicPlatformLogos[name] = fileApi.tokenUrl(token);
+    }
+  }
+  platformLogosLoadedAt = Date.now();
+}
+
+/**
+ * Load registered platform adapter logos from the backend if not loaded recently.
+ * @param {boolean} [force=false]
+ * @returns {Promise<void>}
+ */
+export async function ensurePlatformLogosLoaded(force = false) {
+  if (
+    !force &&
+    platformLogosLoadedAt > 0 &&
+    Date.now() - platformLogosLoadedAt < PLATFORM_LOGO_CACHE_TTL_MS
+  ) {
+    return;
+  }
+  if (platformLogosLoading) {
+    return platformLogosLoading;
+  }
+  platformLogosLoading = botApi
+    .types()
+    .then((response) => {
+      const botTypes = response.data?.data?.bot_types || [];
+      const tokens = {};
+      for (const item of botTypes) {
+        if (item?.type && typeof item.logo_token === 'string' && item.logo_token) {
+          tokens[item.type] = item.logo_token;
+        }
+      }
+      setPlatformLogoTokens(tokens, { replace: true });
+    })
+    .catch((error) => {
+      console.warn('Failed to load platform logos:', error);
+    })
+    .finally(() => {
+      platformLogosLoading = null;
+    });
+  return platformLogosLoading;
+}
+
 /**
  * 获取平台图标
  * @param {string} name - 平台名称或类型
  * @returns {string|undefined} 图标URL
  */
 export function getPlatformIcon(name) {
+  if (name && dynamicPlatformLogos[name]) {
+    return dynamicPlatformLogos[name];
+  }
   if (name === 'webchat') {
     return '/favicon.svg'
   } else if (name === 'aiocqhttp') {

@@ -39,6 +39,10 @@ from .request_retry import retry_provider_request
     "Anthropic Claude API 提供商适配器",
 )
 class ProviderAnthropic(Provider):
+    # !Important! Claude requests must include max_tokens.
+    _DEFAULT_MAX_TOKENS = (
+        65536  # TODO: Latest Claude models all supports 128k max output
+    )
     _PROMPT_CACHE_CONTROL = {"type": "ephemeral"}
 
     @staticmethod
@@ -114,6 +118,10 @@ class ProviderAnthropic(Provider):
         self.chosen_api_key: str = ""
         self.api_keys: list = super().get_keys()
         self.chosen_api_key = self.api_keys[0] if len(self.api_keys) > 0 else ""
+        if not self.chosen_api_key.strip():
+            raise ValueError(
+                "Anthropic API Key is required. Configure and save it first."
+            )
         # SDK 2.x uses Bearer auth; compatible endpoints may require X-Api-Key.
         default_headers = {"X-Api-Key": self.chosen_api_key}
         for name, value in (self.custom_headers or {}).items():
@@ -600,8 +608,7 @@ class ProviderAnthropic(Provider):
             request_payloads["tools"] = list(merged.values())
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
 
-        if "max_tokens" not in request_payloads:
-            request_payloads["max_tokens"] = 65536
+        request_payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
         self._apply_explicit_prompt_cache_breakpoints(request_payloads)
         self._apply_thinking_config(
             request_payloads,
@@ -741,8 +748,7 @@ class ProviderAnthropic(Provider):
         reasoning_content = ""
         reasoning_signature = ""
 
-        if "max_tokens" not in request_payloads:
-            request_payloads["max_tokens"] = 65536
+        request_payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
         self._apply_explicit_prompt_cache_breakpoints(request_payloads)
         self._apply_thinking_config(
             request_payloads,

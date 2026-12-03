@@ -606,28 +606,13 @@ class ProviderOpenAIOfficial(Provider):
             else:
                 extra_body["reasoning_effort"] = effort
 
-        self._apply_provider_specific_request_overrides(payloads, extra_body)
+        self._apply_provider_specific_request_overrides(extra_body)
 
     def _apply_provider_specific_request_overrides(
         self,
-        payloads: dict[str, Any],
         extra_body: dict[str, Any],
     ) -> None:
-        provider = self.provider_config.get("provider")
-        model = str(payloads.get("model", "")).lower()
-
-        # NVIDIA's hosted MiniMax M3 endpoint can return empty choices when
-        # max_tokens is omitted (#9206). Scope the compatibility default to
-        # that model; other NVIDIA models have different token limits.
-        if (
-            provider == "nvidia"
-            and model == "minimaxai/minimax-m3"
-            and "max_tokens" not in payloads
-            and "max_tokens" not in extra_body
-        ):
-            payloads["max_tokens"] = 8192
-
-        if provider != "ollama":
+        if self.provider_config.get("provider") != "ollama":
             return
         if not self._ollama_disable_thinking_enabled():
             return
