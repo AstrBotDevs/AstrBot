@@ -1,11 +1,47 @@
 import { defineConfig } from "vitepress";
 import { head } from "./config/head";
 
+// 首页已移除：dev/preview 服务器里把 / 直接 308 到 /what-is-astrbot
+// （生产环境的 301 在 vercel.json 与 public/_redirects 中）
+const homepageRedirects = {
+  "/": "/what-is-astrbot",
+  "/en": "/en/what-is-astrbot",
+  "/en/": "/en/what-is-astrbot",
+};
+
+function homepageRedirectPlugin() {
+  const middleware = (req, res, next) => {
+    const url = req.url ?? "";
+    const pathname = url.split(/[?#]/)[0];
+    const target = homepageRedirects[pathname];
+    if (target) {
+      res.statusCode = 308;
+      // keep the original query string and hash in the redirect target
+      res.setHeader("Location", target + url.slice(pathname.length));
+      res.end();
+    } else {
+      next();
+    }
+  };
+  return {
+    name: "homepage-redirect",
+    configureServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+  };
+}
+
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
   title: "AstrBot",
   description: "AstrBot",
   head: head,
+  vite: {
+    plugins: [homepageRedirectPlugin()],
+  },
 
   rewrites: {
     'zh/:rest*': ':rest*'
@@ -43,7 +79,7 @@ export default defineConfig({
             base: "/deploy",
             collapsed: false,
             items: [
-              { text: "包管理器部署", link: "/astrbot/package" },
+              { text: "脚本部署", link: "/astrbot/package" },
               { text: "雨云一键云部署", link: "/astrbot/rainyun" },
               { text: "桌面客户端部署", link: "/astrbot/desktop" },
               { text: "启动器一键部署", link: "/astrbot/launcher" },
@@ -51,7 +87,7 @@ export default defineConfig({
               { text: "Kubernetes 部署", link: "/astrbot/kubernetes" },
               { text: "宝塔面板部署", link: "/astrbot/btpanel" },
               { text: "1Panel 部署", link: "/astrbot/1panel" },
-              { text: "手动部署", link: "/astrbot/cli" },
+              { text: "源码部署", link: "/astrbot/cli" },
               {
                 text: "其他部署方式",
                 link: "/astrbot/other-deployments",
@@ -138,6 +174,8 @@ export default defineConfig({
                   { text: "硅基流动", link: "/siliconflow" },
                   { text: "小马算力", link: "/tokenpony" },
                   { text: "302.AI", link: "/302ai" },
+                  { text: "DeepSeek TTS", link: "/deepseek-tts" },
+                  { text: "DeepSeek STT", link: "/deepseek-stt" },
                   { text: "Ollama", link: "/provider-ollama" },
                   { text: "LMStudio", link: "/provider-lmstudio" },
                 ]
@@ -179,7 +217,15 @@ export default defineConfig({
                   { text: "Agent 沙盒环境", link: "/astrbot-agent-sandbox" },
                   { text: "SubAgent 编排", link: "/subagent" },
                   { text: "主动型能力", link: "/proactive-agent" },
-                  { text: "网页搜索", link: "/websearch" },
+                  {
+                    text: "网页搜索",
+                    link: "/websearch",
+                    collapsed: true,
+                    items: [
+                      { text: "SerpApi", link: "/websearch/serpapi" },
+                      { text: "DeepSeek Search API", link: "/websearch/deepseek" },
+                    ],
+                  },
                   { text: "知识库", link: "/knowledge-base" },
                   { text: "上下文压缩", link: "/context-compress" },
                 ],
@@ -204,9 +250,31 @@ export default defineConfig({
                   { text: "接收消息事件", link: "/guides/listen-message-event" },
                   { text: "发送消息", link: "/guides/send-message" },
                   { text: "插件配置", link: "/guides/plugin-config" },
-                  { text: "插件可视化视图", link: "/guides/plugin-pages" },
+                  {
+                    text: "插件可视化视图",
+                    collapsed: true,
+                    items: [
+                      { text: "概览", link: "/guides/plugin-views/" },
+                      { text: "独立插件页面", link: "/guides/plugin-views/plugin-page" },
+                      { text: "消息交互组件", link: "/guides/plugin-views/chat-message" },
+                      { text: "工作台页面", link: "/guides/plugin-views/workbench" },
+                      { text: "共享 Bridge API", link: "/guides/plugin-views/bridge" },
+                      { text: "后端 Web API", link: "/guides/plugin-views/web-api" },
+                    ],
+                  },
                   { text: "插件国际化", link: "/guides/plugin-i18n" },
-                  { text: "调用 AI", link: "/guides/ai" },
+                  {
+                    text: "AI",
+                    link: "/guides/ai",
+                    collapsed: true,
+                    items: [
+                      { text: "模型", link: "/guides/ai/models" },
+                      { text: "Agent", link: "/guides/ai/agent" },
+                      { text: "工具", link: "/guides/ai/tools" },
+                      { text: "会话与对话", link: "/guides/ai/conversations" },
+                      { text: "其他", link: "/guides/ai/other" },
+                    ],
+                  },
                   { text: "存储", link: "/guides/storage" },
                   { text: "文转图", link: "/guides/html-to-pic" },
                   { text: "会话控制器", link: "/guides/session-control" },
@@ -221,6 +289,7 @@ export default defineConfig({
                 collapsed: true,
                 items: [
                   { text: "版本列表", link: "/" },
+                  { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
               },
@@ -258,7 +327,6 @@ export default defineConfig({
             collapsed: false,
             items: [
               { text: "开源之夏 2025", link: "/ospp-2025" },
-              { text: "桐谷霁屿 x AstrBot 插件奖励活动", link: "/tonggujiyu-astrbot-plugin-reward-program" },
             ],
           },
         ],
@@ -278,6 +346,7 @@ export default defineConfig({
           text: '发现文档有问题？在 GitHub 上编辑此页',
         },
         logo: '/favicon.svg',
+        logoLink: '/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],
@@ -313,14 +382,14 @@ export default defineConfig({
             base: "/en/deploy",
             collapsed: false,
             items: [
-              { text: "Package Manager", link: "/astrbot/package" },
+              { text: "Script Deployment", link: "/astrbot/package" },
               { text: "Desktop Client", link: "/astrbot/desktop" },
               { text: "One-click Launcher", link: "/astrbot/launcher" },
               { text: "Docker", link: "/astrbot/docker" },
               { text: "Kubernetes", link: "/astrbot/kubernetes" },
               { text: "BT Panel", link: "/astrbot/btpanel" },
               { text: "1Panel", link: "/astrbot/1panel" },
-              { text: "Manual", link: "/astrbot/cli" },
+              { text: "Source Deployment", link: "/astrbot/cli" },
               {
                 text: "Other Deployments",
                 link: "/astrbot/other-deployments",
@@ -409,6 +478,8 @@ export default defineConfig({
                   { text: "SiliconFlow", link: "/siliconflow" },
                   { text: "TokenPony", link: "/tokenpony" },
                   { text: "302.AI", link: "/302ai" },
+                  { text: "DeepSeek TTS", link: "/deepseek-tts" },
+                  { text: "DeepSeek STT", link: "/deepseek-stt" },
                   { text: "Ollama", link: "/provider-ollama" },
                   { text: "LMStudio", link: "/provider-lmstudio" },
                 ],
@@ -451,7 +522,15 @@ export default defineConfig({
                   { text: "Agent Sandbox", link: "/astrbot-agent-sandbox" },
                   { text: "SubAgent Orchestration", link: "/subagent" },
                   { text: "Proactive Capabilities", link: "/proactive-agent" },
-                  { text: "Web Search", link: "/websearch" },
+                  {
+                    text: "Web Search",
+                    link: "/websearch",
+                    collapsed: true,
+                    items: [
+                      { text: "SerpApi", link: "/websearch/serpapi" },
+                      { text: "DeepSeek Search API", link: "/websearch/deepseek" },
+                    ],
+                  },
                   { text: "Knowledge Base", link: "/knowledge-base" },
                   { text: "Context Compression", link: "/context-compress" },
                 ],
@@ -476,9 +555,31 @@ export default defineConfig({
                   { text: "Listen to Message Events", link: "/guides/listen-message-event" },
                   { text: "Send Messages", link: "/guides/send-message" },
                   { text: "Plugin Configuration", link: "/guides/plugin-config" },
-                  { text: "Plugin Views", link: "/guides/plugin-pages" },
+                  {
+                    text: "Plugin Views",
+                    collapsed: true,
+                    items: [
+                      { text: "Overview", link: "/guides/plugin-views/" },
+                      { text: "Standalone plugin page", link: "/guides/plugin-views/plugin-page" },
+                      { text: "Interactive message component", link: "/guides/plugin-views/chat-message" },
+                      { text: "Workbench page", link: "/guides/plugin-views/workbench" },
+                      { text: "Shared Bridge API", link: "/guides/plugin-views/bridge" },
+                      { text: "Backend Web APIs", link: "/guides/plugin-views/web-api" },
+                    ],
+                  },
                   { text: "Plugin Internationalization", link: "/guides/plugin-i18n" },
-                  { text: "AI", link: "/guides/ai" },
+                  {
+                    text: "AI",
+                    link: "/guides/ai",
+                    collapsed: true,
+                    items: [
+                      { text: "Models", link: "/guides/ai/models" },
+                      { text: "Agents", link: "/guides/ai/agent" },
+                      { text: "Tools", link: "/guides/ai/tools" },
+                      { text: "Sessions and Conversations", link: "/guides/ai/conversations" },
+                      { text: "Other APIs", link: "/guides/ai/other" },
+                    ],
+                  },
                   { text: "Storage", link: "/guides/storage" },
                   { text: "HTML to Image", link: "/guides/html-to-pic" },
                   { text: "Session Control", link: "/guides/session-control" },
@@ -491,6 +592,7 @@ export default defineConfig({
                 collapsed: true,
                 items: [
                   { text: "Versions", link: "/" },
+                  { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
               },
@@ -544,6 +646,7 @@ export default defineConfig({
           text: 'Edit this page on GitHub',
         },
         logo: '/favicon.svg',
+        logoLink: '/en/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],

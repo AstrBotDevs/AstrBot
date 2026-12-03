@@ -3,7 +3,6 @@
 import base64
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -21,6 +20,7 @@ from astrbot.core.agent.message import (
     ThinkPart,
     ToolCall,
     ToolCallMessageSegment,
+    dump_messages,
 )
 
 
@@ -63,6 +63,62 @@ class TestContextSanitizer:
             Message(role="user", content="Hello"),
         ]
         assert sanitizer.sanitize(single_turn) == single_turn
+
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["message", "dict"])
+    def test_generated_user_message_continues_the_active_turn(self, as_dict):
+        reminder = Message(role="user", content="Tool image available.")
+        reminder._turn_continuation = True
+        messages = [
+            Message(role="user", content="First question"),
+            Message(role="assistant", content="<think>old</think>Done."),
+            Message(role="user", content="Next question"),
+            Message(role="assistant", content="<think>current</think>Checking."),
+            reminder,
+        ]
+        if as_dict:
+            messages = dump_messages(messages)
+        projected = ContextSanitizer(sanitize_historical_thoughts=True).sanitize(
+            messages
+        )
+        assert projected[1] != messages[1]
+        assert projected[2:] == messages[2:]
+        assert all(actual is raw for actual, raw in zip(projected[2:], messages[2:]))
+
+    def test_unanswered_tool_call_stays_in_the_active_turn(self):
+        messages = [
+            Message(role="user", content="First question"),
+            Message(role="assistant", content="<think>old</think>Done."),
+            Message(role="user", content="Next question"),
+            AssistantMessageSegment(
+                tool_calls=[
+                    ToolCall(
+                        id="pending",
+                        function=ToolCall.FunctionBody(name="look", arguments="{}"),
+                    )
+                ]
+            ),
+        ]
+        projected = ContextSanitizer(sanitize_historical_thoughts=True).sanitize(
+            messages
+        )
+        assert projected[1].content == "Done."
+        assert projected[-1] is messages[-1]
+
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["message", "dict"])
+    def test_history_without_filtered_content_retains_its_identity(self, as_dict):
+        messages = [
+            Message(role="user", content="First question"),
+            Message(role="assistant", content=[TextPart(text="  verbatim  ")]),
+            Message(role="user", content="Next question"),
+        ]
+        if as_dict:
+            messages = dump_messages(messages)
+        sanitizer = ContextSanitizer(
+            sanitize_historical_thoughts=True,
+            sanitize_historical_tools=True,
+            sanitize_historical_images=True,
+        )
+        assert sanitizer.sanitize(messages) is messages
 
     def test_sanitize_historical_think_part(self):
         """Historical turn's ThinkPart must be stripped, but current turn's ThinkPart must be preserved."""
@@ -154,6 +210,44 @@ class TestContextSanitizer:
             p.function_call and p.function_call.name == "count"
             for p in contents[1].parts
         )
+
+    @pytest.mark.parametrize("as_dict", [False, True], ids=["message", "dict"])
+    @pytest.mark.parametrize(
+        ("content", "visible"),
+        [
+            (
+                [TextPart(text="<think>trace</think>"), TextPart(text="Answer")],
+                "Answer",
+            ),
+            ([TextPart(text="<think>trace</think>")], "[historical thinking omitted]"),
+            ([ThinkPart(think="trace")], "[historical thinking omitted]"),
+            ("<think>trace</think>", "[historical thinking omitted]"),
+        ],
+    )
+    def test_anthropic_gets_nonempty_blocks_after_filtering(
+        self, as_dict, content, visible
+    ):
+        from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
+
+        history = [
+            Message(role="user", content="First"),
+            Message(role="assistant", content=content),
+            Message(role="user", content="Next"),
+        ]
+        raw = dump_messages(history)
+        if as_dict:
+            history = dump_messages(history)
+        projected = ContextSanitizer(sanitize_historical_thoughts=True).sanitize(
+            history
+        )
+        provider = ProviderAnthropic.__new__(ProviderAnthropic)
+        _, messages = provider._prepare_payload(
+            projected if as_dict else dump_messages(projected)
+        )
+        payload = {"messages": messages}
+        provider._sanitize_assistant_messages(payload)
+        assert payload["messages"][1]["content"] == [{"type": "text", "text": visible}]
+        assert (history if as_dict else dump_messages(history)) == raw
 
     def test_sanitize_historical_think_tags_in_plain_text(self):
         """Historical <think> tags in plain string content must be stripped."""
@@ -315,72 +409,12 @@ class TestContextSanitizer:
         assert isinstance(result[1].content[0], TextPart)
 
     @pytest.mark.asyncio
-    async def test_integration_with_context_manager(self):
-        """ContextManager process() should apply sanitizer and reflect token reduction."""
-        config = ContextConfig(
-            sanitize_historical_thoughts=True,
-            sanitize_historical_tools=True,
-            max_historical_tool_result_chars=50,
-            persist_sanitized_history=True,
-        )
-        manager = ContextManager(config)
-
-        huge_thinking = "Thinking deep " * 500  # large think block
-        messages = [
-            Message(role="user", content="Step 1"),
-            Message(
-                role="assistant",
-                content=[
-                    ThinkPart(think=huge_thinking),
-                    TextPart(text="Done step 1"),
-                ],
-            ),
-            Message(role="user", content="Step 2"),
-        ]
-
-        processed = await manager.process(messages)
-        assert len(processed) == 3
-        # In processed result, turn 1 assistant has ThinkPart removed
-        assert len(processed[1].content) == 1
-        assert processed[1].content[0].text == "Done step 1"
-
-    @pytest.mark.asyncio
-    async def test_persist_sanitized_history_flag(self):
-        """When persist_sanitized_history=False, ContextManager.process() should preserve working messages."""
-        config = ContextConfig(
-            sanitize_historical_thoughts=True,
-            persist_sanitized_history=False,
-        )
-        manager = ContextManager(config)
-
-        messages = [
-            Message(role="user", content="Q1"),
-            Message(
-                role="assistant",
-                content=[
-                    ThinkPart(think="Historical thought to keep in persistent storage"),
-                    TextPart(text="A1"),
-                ],
-            ),
-            Message(role="user", content="Q2"),
-        ]
-
-        processed = await manager.process(messages)
-        # Should NOT strip thought from working messages
-        assert len(processed[1].content) == 2
-        assert isinstance(processed[1].content[0], ThinkPart)
-
-        # But sanitizer.sanitize() when projecting for provider DOES strip it
-        provider_view = manager.sanitizer.sanitize(processed)
-        assert len(provider_view[1].content) == 1
-        assert isinstance(provider_view[1].content[0], TextPart)
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("drop_old_round", [False, True])
-    async def test_compression_rechecks_sanitized_budget(self, drop_old_round):
-        """Retain rounds once their provider projection fits the token budget."""
-        manager = ContextManager(ContextConfig(max_context_tokens=100))
-        retained_messages = [
+    async def test_projected_budget_preserves_retained_history(self, drop_old_round):
+        manager = ContextManager(
+            ContextConfig(max_context_tokens=100, sanitize_historical_thoughts=True)
+        )
+        retained = [
             Message(role="user", content="Previous question"),
             Message(
                 role="assistant",
@@ -388,22 +422,19 @@ class TestContextSanitizer:
             ),
             Message(role="user", content="Current question"),
         ]
-        messages = retained_messages
+        messages = retained
         if drop_old_round:
             messages = [
                 Message(role="user", content="X" * 1000),
                 Message(role="assistant", content="Old answer"),
-            ] + retained_messages
-        compressor = AsyncMock(return_value=messages)
-        compressor.should_compress = manager.compressor.should_compress
-        manager.compressor = compressor
-
-        result = await manager._run_compression(messages, prev_tokens=1000)
-
-        assert result == retained_messages
-        assert isinstance(result[1].content[0], ThinkPart)
-        assert result[-1] is retained_messages[-1]
-        compressor.assert_awaited_once_with(messages)
+                *retained,
+            ]
+        stored, request = await manager.prepare_for_request(messages)
+        assert stored == retained
+        assert stored[1] is retained[1]
+        assert isinstance(stored[1].content[0], ThinkPart)
+        assert request[1].content == [TextPart(text="Answer")]
+        assert request[-1] is messages[-1]
 
     def test_sanitize_dict_messages(self):
         """Sanitizer should support lists of plain dicts (such as OpenAI payload format)."""

@@ -1,4 +1,7 @@
+from uuid import uuid4
+
 from astrbot import logger
+from astrbot.core.exceptions import ConversationPersistenceError
 
 from ..message import Message
 from .compressor import LLMSummaryCompressor, TruncateByTurnsCompressor
@@ -26,15 +29,16 @@ class ContextManager:
             config: The context configuration.
         """
         self.config = config
+        self.revision = 0
+        self.sanitizer = ContextSanitizer(
+            sanitize_historical_thoughts=config.sanitize_historical_thoughts,
+            sanitize_historical_images=config.sanitize_historical_images,
+            sanitize_historical_tools=config.sanitize_historical_tools,
+            max_historical_tool_result_chars=config.max_historical_tool_result_chars,
+        )
 
         self.token_counter = config.custom_token_counter or EstimateTokenCounter()
         self.truncator = ContextTruncator()
-        self.sanitizer = ContextSanitizer(
-            sanitize_historical_thoughts=config.sanitize_historical_thoughts,
-            sanitize_historical_tools=config.sanitize_historical_tools,
-            max_historical_tool_result_chars=config.max_historical_tool_result_chars,
-            sanitize_historical_images=config.sanitize_historical_images,
-        )
 
         if config.custom_compressor:
             self.compressor = config.custom_compressor
@@ -44,11 +48,64 @@ class ContextManager:
                 keep_recent_ratio=config.llm_compress_keep_recent_ratio,
                 instruction_text=config.llm_compress_instruction,
                 token_counter=self.token_counter,
+                request_event_emitter=config.request_event_emitter,
             )
         else:
             self.compressor = TruncateByTurnsCompressor(
                 truncate_turns=config.truncate_turns
             )
+
+    async def prepare_for_request(
+        self, messages: list[Message], trusted_token_usage: int = 0
+    ) -> tuple[list[Message], list[Message]]:
+        """Prepare working history and the provider view for the same request.
+
+        Args:
+            messages: Working conversation, including the active turn.
+            trusted_token_usage: Last provider usage for the unprojected input.
+
+        Returns:
+            Working history after compaction and the messages used to budget the request.
+        """
+        projected = self.sanitizer.sanitize(messages)
+        if projected is messages:
+            processed = await self.process(
+                messages, trusted_token_usage=trusted_token_usage
+            )
+            return processed, processed
+
+        projection_id = uuid4().hex
+        for index, (view, raw) in enumerate(zip(projected, messages, strict=True)):
+            if view is not raw:
+                view._request_source = (projection_id, index)
+
+        revision = self.revision
+        processed = await self.process(projected, trusted_token_usage=0)
+        history = messages
+        if processed is not projected or self.revision != revision:
+            history = []
+            for msg in processed:
+                stored = msg
+                source = msg._request_source
+                if source is not None and source[0] == projection_id:
+                    raw = messages[source[1]]
+                    if self.config.custom_compressor is None:
+                        stored = raw
+                    elif (
+                        msg.content
+                        == self.sanitizer._sanitize_historical_message(raw).content
+                    ):
+                        # A compressor may retain a copy and edit fields other than content.
+                        stored = msg.model_copy(update={"content": raw.content})
+                        stored._request_source = None
+                history.append(stored)
+        for msg in processed:
+            if (
+                msg._request_source is not None
+                and msg._request_source[0] == projection_id
+            ):
+                msg._request_source = None
+        return history, processed
 
     async def process(
         self, messages: list[Message], trusted_token_usage: int = 0
@@ -64,10 +121,6 @@ class ContextManager:
         try:
             result = messages
 
-            # 0. 历史上下文纯净化 (Sanitize historical context if configured to persist)
-            if self.config.persist_sanitized_history:
-                result = self.sanitizer.sanitize(result)
-
             # 1. 基于轮次的截断 (Enforce max turns)
             if self.config.enforce_max_turns != -1:
                 result = self.truncator.truncate_by_turns(
@@ -76,23 +129,25 @@ class ContextManager:
                     drop_turns=self.config.truncate_turns,
                 )
 
+            if result is not messages:
+                self.revision += 1
+
             # 2. 基于 token 的压缩
             if self.config.max_context_tokens > 0:
-                eval_messages = (
-                    result
-                    if self.config.persist_sanitized_history
-                    else self.sanitizer.sanitize(result)
-                )
                 total_tokens = self.token_counter.count_tokens(
-                    eval_messages, trusted_token_usage
+                    result, trusted_token_usage
                 )
 
                 if self.compressor.should_compress(
                     result, total_tokens, self.config.max_context_tokens
                 ):
+                    # Custom compressors may mutate the existing list in place.
+                    self.revision += 1
                     result = await self._run_compression(result, total_tokens)
 
             return result
+        except ConversationPersistenceError:
+            raise
         except Exception as e:
             logger.error(f"Error during context processing: {e}", exc_info=True)
             return messages
@@ -120,9 +175,7 @@ class ContextManager:
         messages = await self.compressor(messages)
 
         # double check
-        tokens_after_summary = self.token_counter.count_tokens(
-            self.sanitizer.sanitize(messages)
-        )
+        tokens_after_summary = self.token_counter.count_tokens(messages)
 
         # calculate compress rate
         compress_rate = (tokens_after_summary / self.config.max_context_tokens) * 100
@@ -142,8 +195,7 @@ class ContextManager:
             "Context still exceeds max tokens after compression, dropping the oldest rounds..."
         )
         # Drop whole rounds, oldest first, so that tool calls stay with their
-        # results, and recount after each one. The latest round is the current
-        # request and is always kept.
+        # results. Always keep the latest round, which is the current request.
         first_non_system = next(
             (i for i, msg in enumerate(messages) if msg.role != "system"),
             len(messages),
@@ -155,13 +207,27 @@ class ContextManager:
         ]
         tokens = tokens_after_summary
         dropped_rounds = 0
-        while len(rounds) > 1 and self.compressor.should_compress(
+        # Built-in estimates are additive and compression checks only use tokens.
+        # Custom implementations need updated messages and a full recount.
+        incremental_tokens = type(self.token_counter) is EstimateTokenCounter and type(
+            self.compressor
+        ) in (TruncateByTurnsCompressor, LLMSummaryCompressor)
+        while len(rounds) - dropped_rounds > 1 and self.compressor.should_compress(
             messages, tokens, self.config.max_context_tokens
         ):
-            rounds.pop(0)
+            dropped_round = rounds[dropped_rounds]
             dropped_rounds += 1
-            messages = system_messages + [msg for rnd in rounds for msg in rnd]
-            tokens = self.token_counter.count_tokens(self.sanitizer.sanitize(messages))
+            if incremental_tokens:
+                tokens -= self.token_counter.count_tokens(dropped_round)
+            else:
+                messages = system_messages + [
+                    msg for rnd in rounds[dropped_rounds:] for msg in rnd
+                ]
+                tokens = self.token_counter.count_tokens(messages)
+        if incremental_tokens and dropped_rounds:
+            messages = system_messages + [
+                msg for rnd in rounds[dropped_rounds:] for msg in rnd
+            ]
         logger.info(f"Dropped {dropped_rounds} oldest round(s).")
 
         if self.compressor.should_compress(

@@ -12,27 +12,17 @@ Addresses Issue #10195:
 
 from __future__ import annotations
 
-import copy
 import re
 from typing import Any
 
-from ..message import ImageURLPart, Message, TextPart, ThinkPart
-from .truncator import ContextTruncator
+from ..message import Message, TextPart, ThinkPart
+from .round_utils import starts_user_turn
 
 _THINK_TAG_REGEX = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
 _DATA_URI_REGEX = re.compile(
     r"data:image\/[a-zA-Z0-9\+\-\.]+;base64,[A-Za-z0-9+/=]+",
     flags=re.IGNORECASE,
 )
-
-
-def _get_item_role(item: Any) -> str:
-    """Extract role string from Message object or dict."""
-    if isinstance(item, Message):
-        return item.role
-    if isinstance(item, dict):
-        return str(item.get("role", ""))
-    return getattr(item, "role", "")
 
 
 class ContextSanitizer:
@@ -49,15 +39,14 @@ class ContextSanitizer:
         self.sanitize_historical_tools = sanitize_historical_tools
         self.max_historical_tool_result_chars = max_historical_tool_result_chars
         self.sanitize_historical_images = sanitize_historical_images
-        self._truncator = ContextTruncator()
 
     @staticmethod
     def find_last_user_index(
         messages: list[Message] | list[dict[str, Any]],
     ) -> int | None:
-        """Find the index of the last user message, marking the start of the current turn."""
+        """Find the last user input, excluding tool-generated continuation messages."""
         for i in range(len(messages) - 1, -1, -1):
-            if _get_item_role(messages[i]) == "user":
+            if starts_user_turn(messages[i]):
                 return i
         return None
 
@@ -70,7 +59,7 @@ class ContextSanitizer:
             messages: List of Message objects or dicts in the conversation context.
 
         Returns:
-            A new list of messages with historical noise removed/compacted.
+            A request view which reuses unchanged messages and the active turn.
         """
         if not messages:
             return messages
@@ -87,239 +76,127 @@ class ContextSanitizer:
             # No prior completed turns (e.g. first user turn or system-only)
             return messages
 
-        historical_messages = messages[:last_user_idx]
-        current_turn_messages = messages[last_user_idx:]
-
-        sanitized_history: list[Any] = []
-        for msg in historical_messages:
-            sanitized_history.append(self._sanitize_historical_message(msg))
-
-        # Recombine sanitized history with current turn
-        result = sanitized_history + current_turn_messages
-
-        # Ensure message sequence adheres to protocol when operating on Message objects
-        if all(isinstance(m, Message) for m in result):
-            return self._truncator.fix_messages(result)
+        result = messages
+        for i in range(last_user_idx):
+            projected = self._sanitize_historical_message(messages[i])
+            if projected is not messages[i]:
+                if result is messages:
+                    result = messages.copy()
+                result[i] = projected
         return result
 
     def _sanitize_historical_message(
         self, msg: Message | dict[str, Any]
     ) -> Message | dict[str, Any]:
-        """Sanitize an individual historical message without mutating the original."""
-        res = msg
-        role = _get_item_role(res)
-        if role == "assistant" and self.sanitize_historical_thoughts:
-            res = self._sanitize_assistant_message(res)
-
-        if role == "tool" and self.sanitize_historical_tools:
-            res = self._sanitize_tool_message(res)
-
-        if self.sanitize_historical_images:
-            res = self._sanitize_image_content(res)
-
-        return res
-
-    def _sanitize_assistant_message(
-        self, msg: Message | dict[str, Any]
-    ) -> Message | dict[str, Any]:
-        """Strip unsigned reasoning while preserving provider-signed thinking blocks."""
-        if isinstance(msg, dict):
-            new_msg = copy.deepcopy(msg)
-            content = new_msg.get("content")
-            if isinstance(content, list):
-                filtered_parts = []
-                for part in content:
-                    if isinstance(part, ThinkPart):
-                        part = part.model_dump()
-                    if (
-                        isinstance(part, dict)
-                        and part.get("type") == "think"
-                        and not part.get("encrypted")
-                    ):
-                        continue
-                    if isinstance(part, TextPart):
-                        cleaned_text = _THINK_TAG_REGEX.sub("", part.text).strip()
-                        filtered_parts.append({"type": "text", "text": cleaned_text})
-                    elif isinstance(part, dict) and part.get("type") == "text":
-                        cleaned_text = _THINK_TAG_REGEX.sub(
-                            "", str(part.get("text", ""))
-                        ).strip()
-                        part_copy = copy.copy(part)
-                        part_copy["text"] = cleaned_text
-                        filtered_parts.append(part_copy)
-                    else:
-                        filtered_parts.append(part)
-
-                if filtered_parts:
-                    new_msg["content"] = filtered_parts
-                else:
-                    new_msg["content"] = None if new_msg.get("tool_calls") else ""
-            elif isinstance(content, str):
-                new_msg["content"] = _THINK_TAG_REGEX.sub("", content).strip()
-            new_msg.pop("reasoning_content", None)
-            return new_msg
-
-        new_msg = copy.copy(msg)
-        if isinstance(new_msg.content, list):
-            filtered_parts = []
-            for part in new_msg.content:
-                if isinstance(part, ThinkPart) and not part.encrypted:
-                    continue
-                if (
-                    isinstance(part, dict)
-                    and part.get("type") == "think"
-                    and not part.get("encrypted")
-                ):
-                    continue
-                if isinstance(part, TextPart):
-                    cleaned_text = _THINK_TAG_REGEX.sub("", part.text).strip()
-                    filtered_parts.append(TextPart(text=cleaned_text))
-                elif isinstance(part, dict) and part.get("type") == "text":
-                    cleaned_text = _THINK_TAG_REGEX.sub(
-                        "", str(part.get("text", ""))
-                    ).strip()
-                    filtered_parts.append(TextPart(text=cleaned_text))
-                else:
-                    filtered_parts.append(part)
-
-            if filtered_parts:
-                new_msg.content = filtered_parts
+        """Project a completed-turn message without changing its tool-call metadata."""
+        if isinstance(msg, Message):
+            role, content = msg.role, msg.content
+        else:
+            role, content = msg.get("role"), msg.get("content")
+        strip_thoughts = role == "assistant" and self.sanitize_historical_thoughts
+        result = content
+        if role == "tool" and self.sanitize_historical_tools and content is not None:
+            if isinstance(msg, Message) and isinstance(content, list):
+                text = "".join(
+                    p.text if isinstance(p, TextPart) else str(p) for p in content
+                )
             else:
-                if new_msg.tool_calls:
-                    new_msg.content = None
-                else:
-                    new_msg.content = ""
-        elif isinstance(new_msg.content, str):
-            cleaned_str = _THINK_TAG_REGEX.sub("", new_msg.content).strip()
-            new_msg.content = cleaned_str
-
-        return new_msg
-
-    def _sanitize_tool_message(
-        self, msg: Message | dict[str, Any]
-    ) -> Message | dict[str, Any]:
-        """Compact/truncate excessive output in a historical tool message."""
-        if isinstance(msg, dict):
-            new_msg = copy.copy(msg)
-            content = new_msg.get("content")
-            if content is not None:
-                serialized_content = (
-                    content if isinstance(content, str) else str(content)
-                )
-                if len(serialized_content) > self.max_historical_tool_result_chars:
-                    new_msg["content"] = (
-                        serialized_content[: self.max_historical_tool_result_chars]
-                        + "\n... [historical tool output truncated to save context]"
-                    )
-            return new_msg
-
-        new_msg = copy.copy(msg)
-        if isinstance(new_msg.content, str):
-            if len(new_msg.content) > self.max_historical_tool_result_chars:
-                truncated = (
-                    new_msg.content[: self.max_historical_tool_result_chars]
+                text = str(content)
+            if len(text) > self.max_historical_tool_result_chars:
+                text = (
+                    text[: self.max_historical_tool_result_chars]
                     + "\n... [historical tool output truncated to save context]"
                 )
-                new_msg.content = truncated
-        elif isinstance(new_msg.content, list):
-            serialized_content = "".join(
-                p.text if hasattr(p, "text") else str(p) for p in new_msg.content
+                result = (
+                    [TextPart(text=text)]
+                    if isinstance(msg, Message) and isinstance(content, list)
+                    else text
+                )
+
+        if strip_thoughts or self.sanitize_historical_images:
+            if isinstance(result, str):
+                result = self._sanitize_text(result, strip_thoughts)
+            elif isinstance(result, list):
+                parts = []
+                changed = False
+                for part in result:
+                    projected = self._sanitize_part(
+                        part, strip_thoughts, isinstance(msg, dict)
+                    )
+                    if projected is not part:
+                        changed = True
+                    if projected is not None:
+                        parts.append(projected)
+                if changed:
+                    result = parts
+
+        removed_reasoning_field = (
+            strip_thoughts
+            and isinstance(msg, dict)
+            and bool(msg.get("reasoning_content"))
+        )
+        if (
+            strip_thoughts
+            and (result is not content or removed_reasoning_field)
+            and (not result or (isinstance(result, str) and not result.strip()))
+        ):
+            # Anthropic requires content on an assistant turn unless it has a tool call.
+            tool_calls = (
+                msg.tool_calls if isinstance(msg, Message) else msg.get("tool_calls")
             )
-            if len(serialized_content) > self.max_historical_tool_result_chars:
-                truncated = (
-                    serialized_content[: self.max_historical_tool_result_chars]
-                    + "\n... [historical tool output truncated to save context]"
-                )
-                new_msg.content = [TextPart(text=truncated)]
-        elif new_msg.content is not None:
-            serialized_content = str(new_msg.content)
-            if len(serialized_content) > self.max_historical_tool_result_chars:
-                truncated = (
-                    serialized_content[: self.max_historical_tool_result_chars]
-                    + "\n... [historical tool output truncated to save context]"
-                )
-                new_msg.content = truncated
-        return new_msg
+            result = None if tool_calls else "[historical thinking omitted]"
 
-    def _sanitize_image_content(
-        self, msg: Message | dict[str, Any]
-    ) -> Message | dict[str, Any]:
-        """Strip image parts and heavy base64 data URIs from historical messages."""
         if isinstance(msg, dict):
-            new_msg = copy.deepcopy(msg)
-            content = new_msg.get("content")
-            if isinstance(content, list):
-                sanitized_parts: list[Any] = []
-                for part in content:
-                    if isinstance(part, dict) and part.get("type") in (
-                        "image",
-                        "image_url",
-                    ):
-                        sanitized_parts.append(
-                            {"type": "text", "text": "[historical image omitted]"}
-                        )
-                    elif isinstance(part, ImageURLPart):
-                        sanitized_parts.append(
-                            {"type": "text", "text": "[historical image omitted]"}
-                        )
-                    elif isinstance(part, dict) and part.get("type") == "text":
-                        text = str(part.get("text", ""))
-                        if _DATA_URI_REGEX.search(text):
-                            part_copy = copy.copy(part)
-                            part_copy["text"] = _DATA_URI_REGEX.sub(
-                                "[data:image omitted]", text
-                            )
-                            sanitized_parts.append(part_copy)
-                        else:
-                            sanitized_parts.append(part)
-                    elif isinstance(part, TextPart):
-                        text = part.text
-                        if _DATA_URI_REGEX.search(text):
-                            text = _DATA_URI_REGEX.sub("[data:image omitted]", text)
-                        sanitized_parts.append({"type": "text", "text": text})
-                    else:
-                        sanitized_parts.append(part)
-                new_msg["content"] = sanitized_parts
-            elif isinstance(content, str):
-                if _DATA_URI_REGEX.search(content):
-                    new_msg["content"] = _DATA_URI_REGEX.sub(
-                        "[data:image omitted]", content
-                    )
-            return new_msg
+            if strip_thoughts and "reasoning_content" in msg:
+                projected_msg = msg.copy()
+                del projected_msg["reasoning_content"]
+                if result is not content:
+                    projected_msg["content"] = result
+                return projected_msg
+            return msg if result is content else {**msg, "content": result}
 
-        new_msg = copy.copy(msg)
-        if isinstance(new_msg.content, list):
-            sanitized_parts_msg: list[Any] = []
-            for part in new_msg.content:
-                if isinstance(part, ImageURLPart) or (
-                    isinstance(part, dict)
-                    and part.get("type") in ("image", "image_url")
-                ):
-                    sanitized_parts_msg.append(
-                        TextPart(text="[historical image omitted]")
-                    )
-                elif isinstance(part, TextPart):
-                    if _DATA_URI_REGEX.search(part.text):
-                        sanitized_parts_msg.append(
-                            TextPart(
-                                text=_DATA_URI_REGEX.sub(
-                                    "[data:image omitted]", part.text
-                                )
-                            )
-                        )
-                    else:
-                        sanitized_parts_msg.append(part)
-                elif isinstance(part, dict) and part.get("type") == "text":
-                    text = str(part.get("text", ""))
-                    if _DATA_URI_REGEX.search(text):
-                        text = _DATA_URI_REGEX.sub("[data:image omitted]", text)
-                    sanitized_parts_msg.append(TextPart(text=text))
-                else:
-                    sanitized_parts_msg.append(part)
-            new_msg.content = sanitized_parts_msg
-        elif isinstance(new_msg.content, str):
-            if _DATA_URI_REGEX.search(new_msg.content):
-                new_msg.content = _DATA_URI_REGEX.sub(
-                    "[data:image omitted]", new_msg.content
+        return msg if result is content else msg.model_copy(update={"content": result})
+
+    def _sanitize_text(self, text: str, strip_thoughts: bool) -> str:
+        """Strip historical thought tags and inline image data according to the settings."""
+        if strip_thoughts:
+            cleaned, count = _THINK_TAG_REGEX.subn("", text)
+            if count:
+                text = cleaned.strip()
+        if self.sanitize_historical_images:
+            cleaned, count = _DATA_URI_REGEX.subn("[data:image omitted]", text)
+            if count:
+                text = cleaned
+        return text
+
+    def _sanitize_part(self, part: Any, strip_thoughts: bool, as_dict: bool) -> Any:
+        """Project a single content part into the representation of its message."""
+        kind = (
+            part.get("type") if isinstance(part, dict) else getattr(part, "type", None)
+        )
+        if strip_thoughts and kind == "think":
+            signed = part.get("encrypted") if isinstance(part, dict) else part.encrypted
+            if not signed:
+                return None
+            if as_dict and isinstance(part, ThinkPart):
+                return part.model_dump()
+        if self.sanitize_historical_images and kind in ("image", "image_url"):
+            text = "[historical image omitted]"
+            return {"type": "text", "text": text} if as_dict else TextPart(text=text)
+        if kind == "text":
+            original = (
+                str(part.get("text", "")) if isinstance(part, dict) else part.text
+            )
+            text = self._sanitize_text(original, strip_thoughts)
+            if not text and text != original:
+                return None
+            if as_dict:
+                if isinstance(part, dict):
+                    return part if text == original else {**part, "text": text}
+                return {**part.model_dump(), "text": text}
+            if isinstance(part, TextPart):
+                return (
+                    part if text == original else part.model_copy(update={"text": text})
                 )
-        return new_msg
+            return TextPart(text=text)
+        return part

@@ -15,18 +15,34 @@ def _segment_role(seg: RoundSegment) -> str:
     return str(seg.get("role", "?"))
 
 
+def starts_user_turn(segment: RoundSegment) -> bool:
+    """Return whether a message starts a new user turn."""
+    return _segment_role(segment) == "user" and not (
+        segment._turn_continuation
+        if isinstance(segment, Message)
+        else segment.get("_turn_continuation", False)
+    )
+
+
 def split_into_rounds(
     contexts: Sequence[RoundSegment],
 ) -> list[list[RoundSegment]]:
     """Split a flat contexts list into logical rounds.
 
-    A round begins at a ``user`` segment and includes all subsequent
-    ``assistant`` / ``tool`` segments until the next ``user`` segment.
+    A round begins at a user input and includes subsequent assistant, tool,
+    and generated user-role segments until the next user input. Generated
+    messages marked ``_turn_continuation`` do not start a new round.
+
+    Args:
+        contexts: Flat messages, optionally including a pre-user fragment.
+
+    Returns:
+        Logical rounds, with any pre-user fragment in a separate first group.
     """
     rounds: list[list[RoundSegment]] = []
     current: list[RoundSegment] = []
     for seg in contexts:
-        if _segment_role(seg) == "user" and current:
+        if starts_user_turn(seg) and current:
             rounds.append(current)
             current = []
         current.append(seg)
