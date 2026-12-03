@@ -74,6 +74,7 @@
   },
   "actions": {
     "scrollToBottom": "回到底部",
+    "resizeSidebar": "调整侧边栏宽度",
     "copy": "复制",
     "regenerate": "重新生成",
     "retry": "重试",
@@ -121,6 +122,7 @@
     "llmService": "LLM 服务",
     "speechToText": "语音转文本",
     "editDisplayName": "编辑会话名称",
+    "renameTitleHint": "双击或按 Enter 重命名",
     "displayName": "会话名称",
     "displayNameUpdated": "会话名称已更新",
     "displayNameUpdateFailed": "更新会话名称失败",

@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useChatHeaderStore } from "@/stores/chatHeader";
 import { useHeaderContextStore } from "@/stores/headerContext";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
-import { useCustomizerStore } from "@/stores/customizer";
+import { chatSidebarWidthFor, useCustomizerStore } from "@/stores/customizer";
 import axios from "axios";
 import Logo from "@/components/shared/Logo.vue";
 import { useAuthStore } from "@/stores/auth";
@@ -40,7 +40,7 @@ const mobileDrawer = useMobileDrawerStore();
 const isWindowsDesktop = ref(false);
 const astrbotDesktop = computed(() => window.astrbotDesktop);
 const theme = useTheme();
-const { smAndDown } = useDisplay();
+const { smAndDown, width: viewportWidth } = useDisplay();
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
 const route = useRoute();
@@ -147,16 +147,24 @@ const hasAvailableUpdate = computed(
 const isChatPath = computed(
   () => route.path === "/chat" || route.path.startsWith("/chat/"),
 );
+const isOnboardingPath = computed(() => route.path === "/chat/onboarding");
+const showMobileMenu = computed(() => smAndDown.value && !isOnboardingPath.value);
 const isDarkTheme = computed(
   () => theme.global.current.value.dark || customizer.uiTheme.includes("Dark"),
 );
 const chatHeaderStyle = computed(() => {
   if (!isChatPath.value) return undefined;
-  const sidebarWidth = smAndDown.value
+  const hasDesktopSidebar = !smAndDown.value && !isOnboardingPath.value;
+  const pairedNavigationWidth = hasDesktopSidebar && customizer.chatNavigationInSidebar ? 56 : 0;
+  const sidebarWidth = !hasDesktopSidebar
     ? 0
     : customizer.chatSidebarCollapsed
       ? 56
-      : 245;
+      : chatSidebarWidthFor(
+          customizer.chatSidebarWidth,
+          viewportWidth.value,
+          pairedNavigationWidth,
+        );
   return {
     // The chat toolbar is window chrome, so it must paint the full window. The
     // sidebar width remains available to contextual content through this CSS
@@ -164,7 +172,7 @@ const chatHeaderStyle = computed(() => {
     // window material in the top-left corner.
     left: "0px",
     width: "100%",
-    "--astrbot-chat-sidebar-width": `${sidebarWidth + (!smAndDown.value && customizer.chatNavigationInSidebar ? 56 : 0)}px`,
+    "--astrbot-chat-sidebar-width": `${sidebarWidth + pairedNavigationWidth}px`,
     "--astrbot-workbench-preferred-width": chatHeader.workbenchWidth ? `${chatHeader.workbenchWidth}px` : undefined,
   };
 });
@@ -510,16 +518,16 @@ function getVersion() {
   statsApi
     .version()
     .then((res) => {
-      botCurrVersion.value = "v" + (res.data.data.version || "");
-      dashboardCurrentVersion.value = res.data.data?.dashboard_version || "";
+      const { status, data } = res.data;
+      if (status !== "ok" || !data) return;
+
+      botCurrVersion.value = "v" + (data.version || "");
+      dashboardCurrentVersion.value = data.dashboard_version || "";
       commonStore.setAstrBotVersion(
-        res.data.data.version || "",
-        res.data.data?.dashboard_version || undefined,
+        data.version || "",
+        data.dashboard_version || undefined,
       );
-      const change_pwd_hint = res.data.data?.change_pwd_hint;
-      const md5_pwd_hint = res.data.data?.md5_pwd_hint;
-      const password_upgrade_required =
-        res.data.data?.password_upgrade_required;
+      const { change_pwd_hint, md5_pwd_hint, password_upgrade_required } = data;
       if (change_pwd_hint || md5_pwd_hint || password_upgrade_required) {
         dialog.value = true;
         accountWarning.value = true;
@@ -544,7 +552,15 @@ function getVersion() {
         } else {
           localStorage.removeItem("password_upgrade_required");
         }
-      } else {
+      } else if (
+        change_pwd_hint === false &&
+        md5_pwd_hint === false &&
+        password_upgrade_required === false
+      ) {
+        if (accountWarning.value) {
+          dialog.value = false;
+          accountWarning.value = false;
+        }
         accountWarningMd5.value = false;
         accountWarningUpgrade.value = false;
         localStorage.removeItem("change_pwd_hint");
@@ -977,7 +993,7 @@ onMounted(() => {
       // 保存 chat ID
       const parts = route.fullPath.split("/");
       const sessionId = parts[2];
-      if (sessionId) {
+      if (sessionId && sessionId !== "onboarding") {
         sessionStorage.setItem(LAST_CHAT_ROUTE_KEY, sessionId);
         console.log("Initial save chat ID:", sessionId);
       }
@@ -1020,7 +1036,7 @@ watch(
         const parts = newPath.split("/");
         const sessionId = parts[2];
 
-        if (sessionId) {
+        if (sessionId && sessionId !== "onboarding") {
           sessionStorage.setItem(LAST_CHAT_ROUTE_KEY, sessionId);
         }
       }
@@ -1113,15 +1129,16 @@ onMounted(async () => {
     :class="{
       'chat-mode-header': isChatPath,
       'chat-mode-header--dark': isChatPath && isDarkTheme,
+      'top-header--browser-menu': showMobileMenu && !isDesktopReleaseMode,
+      'top-header--window-controls-inset': smAndDown || isOnboardingPath,
     }"
     :absolute="isChatPath"
     :style="chatHeaderStyle"
   >
     <!-- Mobile: open the navigation drawer (sidebars become temporary overlays). -->
     <v-btn
-      v-if="$vuetify.display.smAndDown"
+      v-if="showMobileMenu"
       class="header-menu-btn"
-      :class="{ 'header-menu-btn--browser': !isDesktopReleaseMode }"
       icon
       rounded="lg"
       variant="text"
@@ -1167,6 +1184,7 @@ onMounted(async () => {
         rounded="sm"
         icon
         :title="tm('workspaceFiles.open')"
+        :aria-pressed="chatHeader.workspaceFilesOpen"
         @click="chatHeader.TOGGLE_WORKSPACE_FILES"
       >
         <v-icon size="20">
@@ -1178,9 +1196,9 @@ onMounted(async () => {
         </v-icon>
       </v-btn>
 
-      <!-- Bot/Chat mode switch - single button, hidden in chat mobile menu -->
+      <!-- Bot/Chat mode switch - single button, hidden in chat mobile menu and onboarding -->
       <v-btn
-        v-if="!customizer.chatNavigationInSidebar && (!isChatPath || !$vuetify.display.smAndDown)"
+        v-if="!isOnboardingPath && !customizer.chatNavigationInSidebar && (!isChatPath || !$vuetify.display.smAndDown)"
         class="mode-switch-btn"
         :class="{ 'mr-4 hidden-xs': !isChatPath }"
         variant="text"
@@ -1228,6 +1246,7 @@ onMounted(async () => {
         <!-- Bot/Chat 模式切换 - 仅在手机端显示 -->
         <template
           v-if="
+            !isOnboardingPath &&
             !customizer.chatNavigationInSidebar && (
               (isChatPath && $vuetify.display.smAndDown) ||
               (!isChatPath && $vuetify.display.xs)
@@ -2633,12 +2652,13 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
   padding-inline-end: 24px !important;
 }
 
-/* On macOS the traffic lights sit over the toolbar's left zone once the sidebar
-   is no longer permanent, so the menu button must clear them. */
-@media (max-width: 959.98px) {
-  html[data-astrbot-desktop-platform='macos'] .top-header .v-toolbar__content {
-    padding-inline-start: 74px !important;
-  }
+.top-header.top-header--browser-menu .v-toolbar__content {
+  padding-inline-start: 8px;
+}
+
+/* On macOS the traffic lights overlay the toolbar when there is no permanent sidebar. */
+html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .v-toolbar__content {
+  padding-inline-start: 74px !important;
 }
 
 .top-header .header-menu-btn {
@@ -2652,8 +2672,8 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
   color: rgba(var(--v-theme-on-surface), 0.9);
 }
 
-.top-header .v-toolbar__content > .header-menu-btn--browser:first-child {
-  margin-inline-start: -12px;
+.top-header--browser-menu .v-toolbar__content > .header-menu-btn:first-child {
+  margin-inline-start: 0;
   margin-inline-end: 12px;
 }
 

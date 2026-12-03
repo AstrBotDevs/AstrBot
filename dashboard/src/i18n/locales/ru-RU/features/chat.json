@@ -74,6 +74,7 @@
   },
   "actions": {
     "scrollToBottom": "Прокрутить вниз",
+    "resizeSidebar": "Изменить ширину боковой панели",
     "copy": "Копировать",
     "regenerate": "Перегенерировать",
     "retry": "Повторить",
@@ -121,6 +122,7 @@
     "llmService": "Сервис LLM",
     "speechToText": "Преобразование речи",
     "editDisplayName": "Изменить имя чата",
+    "renameTitleHint": "Дважды щёлкните или нажмите Enter, чтобы переименовать",
     "displayName": "Имя чата",
     "displayNameUpdated": "Имя чата обновлено",
     "displayNameUpdateFailed": "Не удалось обновить имя чата",

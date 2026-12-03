@@ -116,7 +116,6 @@
     "website": "官网",
     "setupGuide": "接入帮助",
     "selector": {
-      "ssycloud": "SSYCloud 胜算云",
       "title": "新建模型提供商",
       "sponsors": "赞助商",
       "sponsorInfoTitle": "AstrBot 赞助商",

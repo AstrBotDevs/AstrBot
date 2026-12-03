@@ -16,6 +16,7 @@ from astrbot.core.db.po import Conversation
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
+from astrbot.core.utils.io import DownloadFileHTTPError
 
 
 @pytest.mark.asyncio
@@ -252,6 +253,23 @@ def test_gemini_extract_usage_without_cache_keeps_full_prompt_tokens():
     assert usage.output == 20
 
 
+def test_gemini_extract_usage_counts_thinking_tokens_as_output():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+
+    usage_metadata = SimpleNamespace(
+        prompt_token_count=100,
+        cached_content_token_count=0,
+        candidates_token_count=20,
+        thoughts_token_count=300,
+    )
+
+    usage = provider._extract_usage(usage_metadata)
+
+    # candidates_token_count excludes thinking tokens, which Gemini bills as
+    # output, so they must be added or output is under-counted.
+    assert usage.output == 320
+
+
 @pytest.mark.asyncio
 async def test_gemini_get_models_retries_transient_request_error(monkeypatch):
     monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
@@ -328,6 +346,7 @@ def _gemini_stream_provider():
     provider.provider_config = {}
     provider.provider_settings = {}
     provider.model_name = "gemini-3.7-flash"
+    provider.chosen_api_key = "unused"
     provider.safety_settings = []
     provider.client = SimpleNamespace(
         models=SimpleNamespace(generate_content_stream=lambda **kwargs: None)
@@ -398,23 +417,28 @@ async def test_gemini_stream_keeps_narration_emitted_before_tool_call(monkeypatc
 async def test_gemini_stream_keeps_conversation_header_until_consumed(
     monkeypatch,
 ):
-    """The conversation header must be present while the stream is consumed."""
+    """The conversation header must stay attached to the streaming request."""
     provider = _gemini_stream_provider()
-    headers: dict[str, str] = {}
+    shared_headers: dict[str, str] = {}
     provider.client._api_client = SimpleNamespace(
-        _http_options=SimpleNamespace(headers=headers),
+        _http_options=SimpleNamespace(headers=shared_headers),
     )
     observed_headers: list[str | None] = []
 
-    async def fake_stream():
-        observed_headers.append(headers.get("x-astrbot-conversation-id"))
-        yield _gemini_stream_chunk(text="ok")
-
     async def generate_content_stream(**kwargs):
+        observed_headers.append(
+            kwargs["config"].http_options.headers.get("x-astrbot-conversation-id")
+        )
+
+        async def fake_stream():
+            yield _gemini_stream_chunk(text="ok")
+
         return fake_stream()
 
     monkeypatch.setattr(
-        provider.client.models, "generate_content_stream", generate_content_stream
+        provider.client.models,
+        "generate_content_stream",
+        generate_content_stream,
     )
     responses = [
         response
@@ -430,7 +454,7 @@ async def test_gemini_stream_keeps_conversation_header_until_consumed(
 
     assert responses[-1].completion_text == "ok"
     assert observed_headers == ["conversation-1"]
-    assert "x-astrbot-conversation-id" not in headers
+    assert shared_headers == {}
 
 
 @pytest.mark.asyncio
@@ -572,3 +596,27 @@ async def test_gemini_thinking_usage_preserves_context_estimate(streaming):
         for content in sent_contents
         for part in content.parts
     )
+
+
+@pytest.mark.asyncio
+async def test_gemini_prepare_conversation_skips_undownloadable_images(monkeypatch):
+    err = DownloadFileHTTPError("HTTP 400")
+    resolver = AsyncMock(side_effect=[err, None, RuntimeError("boom")])
+    monkeypatch.setattr(gemini_source, "resolve_media_ref_to_base64_data", resolver)
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    img = {"type": "image_url", "image_url": {"url": "https://example.com/a.jpg"}}
+    contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "keep"}, img]},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": [img]},
+            ]
+        }
+    )
+    assert [p.text for p in contents[0].parts or []] == ["keep"]
+    assert [p.text for p in contents[2].parts or []] == [" "]
+    with pytest.raises(RuntimeError, match="boom"):
+        await provider._prepare_conversation(
+            {"messages": [{"role": "user", "content": [img]}]}
+        )

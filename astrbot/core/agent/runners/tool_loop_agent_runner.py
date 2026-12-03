@@ -1,6 +1,6 @@
 import asyncio
 import copy
-import sys
+import json
 import time
 import traceback
 import typing as T
@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import override
 
 from mcp.types import (
     BlobResourceContents,
@@ -83,11 +84,6 @@ from ..response import AgentResponse, AgentStats
 from ..run_context import ContextWrapper, TContext
 from ..tool_executor import BaseFunctionToolExecutor
 from .base import AgentState, BaseAgentRunner
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
 
 
 @dataclass(slots=True)
@@ -1563,11 +1559,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         Returns:
             Inline text with overflow references, and images cached for model review.
         """
-        if not result.content:
+        if not result.content and result.structuredContent is None:
             return "The tool returned no content.", []
         cached_images = []
         inline_result = ""
         result_parts: list[str] = []
+        if not result.content:
+            result_parts.append(
+                json.dumps(result.structuredContent, ensure_ascii=False)
+            )
         for index, content_item in enumerate(result.content):
             if isinstance(content_item, TextContent):
                 result_parts.append(content_item.text)

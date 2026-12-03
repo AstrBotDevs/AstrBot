@@ -379,9 +379,11 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
     dropped = AstrMessageEvent("", message, platform, "room")
     healthy = AstrMessageEvent("", message, platform, "other-room")
     routes = {
-        dropped.unified_msg_origin: {"id": "isolate" if reroute else "missing"},
-        "qq:GroupMessage:alice_room": {"id": "missing"},
-        healthy.unified_msg_origin: {"id": "healthy"},
+        dropped.unified_msg_origin: {"id": "isolate", "name": "Isolation profile"}
+        if reroute
+        else {"id": "missing", "name": "Missing profile"},
+        "qq:GroupMessage:alice_room": {"id": "missing", "name": "Missing profile"},
+        healthy.unified_msg_origin: {"id": "healthy", "name": "Healthy profile"},
     }
     processed = asyncio.Event()
     executed = []
@@ -419,6 +421,9 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
         frame for frame in live if frame["trace"]["trace_id"] == dropped.trace.trace_id
     ]
     assert frames[0]["trace"]["state"] == "running"
+    assert "astrbot.config_name" not in frames[0]["trace"]["attributes"]
+    assert frames[1]["trace"]["state"] == "running"
+    assert frames[1]["trace"]["attributes"]["astrbot.config_name"] == "Missing profile"
     assert frames[-1]["trace"]["state"] == "completed"
     assert await asyncio.to_thread(persisted.flush)
     stored = persisted.get_trace(dropped.trace.trace_id)
@@ -436,6 +441,10 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
         "Message discarded: no pipeline scheduler for the selected profile."
     )
     assert root["attributes"]["astrbot.error"] == root["status"]["message"]
+    assert root["attributes"]["astrbot.config_name"] == "Missing profile"
+    stored_healthy = persisted.get_trace(healthy.trace.trace_id)
+    assert stored_healthy is not None
+    assert stored_healthy["trace"]["attributes"]["astrbot.config_name"] == "Healthy profile"
 
 
 def test_trace_cleanup_matches_exact_adapter(persisted, capture):
