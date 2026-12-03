@@ -65,10 +65,12 @@ class ScopeDependency:
 
 def _extract_raw_api_key(request: Request) -> str | None:
     auth_header = request.headers.get("Authorization", "").strip()
-    if auth_header.startswith("Bearer "):
+    scheme, _, credentials = auth_header.partition(" ")
+    scheme_lower = scheme.lower()
+    if scheme_lower == "bearer" and credentials.strip():
         return None
-    if auth_header.startswith("ApiKey "):
-        return auth_header.removeprefix("ApiKey ").strip()
+    if scheme_lower == "apikey" and credentials.strip():
+        return credentials.strip()
     if key := request.query_params.get("api_key"):
         return key.strip()
     if key := request.query_params.get("key"):
@@ -93,8 +95,9 @@ def _get_dashboard_state_username(request: Request) -> str | None:
 
 def _extract_dashboard_jwt(request: Request) -> str | None:
     auth_header = request.headers.get("Authorization", "").strip()
-    if auth_header.startswith("Bearer "):
-        token = auth_header.removeprefix("Bearer ").strip()
+    scheme, _, credentials = auth_header.partition(" ")
+    if scheme.lower() == "bearer":
+        token = credentials.strip()
         if token:
             return token
 
@@ -122,6 +125,9 @@ async def require_dashboard_user(request: Request) -> str:
         raise ApiError("Token 过期", status_code=401) from exc
     except jwt.InvalidTokenError as exc:
         raise ApiError("Token 无效", status_code=401) from exc
+
+    if "token_type" in payload:
+        raise ApiError("Token 无效", status_code=401)
 
     username = payload.get("username")
     if not isinstance(username, str) or not username.strip():
@@ -182,12 +188,16 @@ async def require_scope(request: Request, scope: str) -> AuthContext:
         raise ApiError("Token expired", status_code=401) from exc
     except jwt.InvalidTokenError as exc:
         auth_header = request.headers.get("Authorization", "").strip()
-        if auth_header.startswith("Bearer "):
+        scheme, _, credentials = auth_header.partition(" ")
+        if scheme.lower() == "bearer" and credentials.strip():
             try:
                 return await _require_api_key_scope(request, token, scope)
             except ApiError as api_key_exc:
                 raise api_key_exc from exc
         raise ApiError("Invalid token", status_code=401) from exc
+
+    if "token_type" in payload:
+        raise ApiError("Invalid token", status_code=401)
 
     username = payload.get("username")
     if not isinstance(username, str) or not username.strip():
@@ -289,9 +299,10 @@ def _auth_service_response(
 
 
 def _has_auth_credentials(request: Request) -> bool:
-    auth_header = request.headers.get("Authorization", "")
+    auth_header = request.headers.get("Authorization", "").strip()
+    scheme, _, credentials = auth_header.partition(" ")
     return bool(
-        auth_header.startswith(("Bearer ", "ApiKey "))
+        (scheme.lower() in {"bearer", "apikey"} and credentials.strip())
         or request.query_params.get("api_key")
         or request.query_params.get("key")
         or request.headers.get("X-API-Key")

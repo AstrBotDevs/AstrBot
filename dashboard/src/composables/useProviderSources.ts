@@ -71,6 +71,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
   const selectedProviderSource = ref<any | null>(null)
   const selectedProviderSourceOriginalId = ref<string | null>(null)
   const editableProviderSource = ref<any | null>(null)
+  const providerSourceForm = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
   const availableModels = ref<any[]>([])
   const modelMetadata = ref<Record<string, any>>({})
   const loadingSources = ref(true)
@@ -570,6 +571,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
 
   async function saveProviderSource() {
     if (!selectedProviderSource.value) return
+    if (providerSourceForm.value && !(await providerSourceForm.value.validate()).valid) return false
 
     savingSource.value = true
     const sourceBeingSaved = selectedProviderSource.value
@@ -677,10 +679,11 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       }
     }
 
-    let max_context_tokens = 0
-    if (metadata?.limit?.context && typeof metadata.limit.context === 'number') {
-      max_context_tokens = metadata.limit.context
-    }
+    const contextLimit = metadata?.limit?.context
+    const maxContextTokens = selectedProviderType.value !== 'chat_completion'
+      && typeof contextLimit === 'number' && contextLimit > 0
+      ? contextLimit
+      : undefined
 
     return {
       id: newId,
@@ -689,7 +692,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       model: modelName,
       modalities,
       custom_extra_body: {},
-      max_context_tokens: max_context_tokens
+      max_context_tokens: maxContextTokens
     }
   }
 
@@ -865,6 +868,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     selectProviderSource,
     addProviderSource,
     deleteProviderSource,
+    providerSourceForm,
     saveProviderSource,
     fetchAvailableModels,
     buildModelProviderConfig,

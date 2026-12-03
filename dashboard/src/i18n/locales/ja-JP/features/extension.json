@@ -69,9 +69,10 @@
     "system": "システム",
     "loading": "読み込み中…",
     "installed": "インストール済み",
+    "loadFailed": "読み込み失敗",
     "preset": "プリセット",
     "unknown": "不明",
-    "unsupported": "非対応"
+    "unsupported": "バージョン非対応"
   },
   "tooltips": {
     "enable": "クリックして有効化",
@@ -252,12 +253,6 @@
       "confirm": "続行",
       "cancel": "キャンセル"
     },
-    "versionSupport": {
-      "title": "バージョン互換性の警告",
-      "message": "このプラグインが指定する AstrBot のバージョン範囲は、現在のバージョンと一致しません。警告を無視してインストールを続行できますが、正常に動作しない可能性があります。",
-      "confirm": "警告を無視してインストール",
-      "cancel": "インストールをキャンセル"
-    },
     "forceUpdate": {
       "title": "新しいバージョンが見つかりません",
       "message": "このプラグインの新しいバージョンは検出されませんでした。強制的に再インストールしますか？リモートリポジトリから最新のコードを取得します。",
@@ -317,6 +312,7 @@
     "pluginDisabled": "このプラグインは無効です。ページにアクセスする前に有効化してください。",
     "pluginViewNotFound": "プラグインビューが見つかりません",
     "pluginViewLoadFailed": "プラグインビューの読み込みに失敗しました",
+    "incompatibleAstrbotVersion": "このプラグインは現在の AstrBot バージョンに対応していないため、インストールできません。",
     "missingMarketPluginId": "有効なプラグイン識別子がないため、このプラグインマーケットのソースからインストールできません",
     "sourceBindSuccess": "プラグインソースを更新しました",
     "validatingPlugin": "プラグインを検証中…",
