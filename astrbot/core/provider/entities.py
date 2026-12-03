@@ -221,15 +221,6 @@ class ProviderRequest:
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
     _plugin_id: str | None = field(default=None, init=False, repr=False)
-    _subagent_deduped_tools: list[Any] = field(
-        default_factory=list, init=False, repr=False
-    )
-    _subagent_dedup_selections: list[list[Any]] = field(
-        default_factory=list, init=False, repr=False
-    )
-    _subagent_config_snapshots: dict[str, Any] = field(
-        default_factory=dict, init=False, repr=False
-    )
 
     def __repr__(self) -> str:
         return (
@@ -582,7 +573,11 @@ class LLMResponse:
                 "id": self.tools_call_ids[idx],
                 "function": {
                     "name": self.tools_call_name[idx],
-                    "arguments": json.dumps(tool_call_arg),
+                    # backslashreplace re-escapes lone surrogates as \uXXXX so
+                    # the request body stays valid UTF-8.
+                    "arguments": json.dumps(tool_call_arg, ensure_ascii=False)
+                    .encode("utf-8", "backslashreplace")
+                    .decode("utf-8"),
                 },
                 "type": "function",
             }
@@ -602,7 +597,11 @@ class LLMResponse:
                     id=self.tools_call_ids[idx],
                     function=ToolCall.FunctionBody(
                         name=self.tools_call_name[idx],
-                        arguments=json.dumps(tool_call_arg),
+                        # backslashreplace re-escapes lone surrogates as \uXXXX
+                        # so the request body stays valid UTF-8.
+                        arguments=json.dumps(tool_call_arg, ensure_ascii=False)
+                        .encode("utf-8", "backslashreplace")
+                        .decode("utf-8"),
                     ),
                     # the extra_content will not serialize if it's None when calling ToolCall.model_dump()
                     extra_content=self.tools_call_extra_content.get(

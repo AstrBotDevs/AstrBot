@@ -16,8 +16,10 @@ from google.genai.errors import APIError
 import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.api.provider import Provider
+from astrbot.core import astrbot_config
 from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
 from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
@@ -802,7 +804,14 @@ class ProviderGoogleGenAI(Provider):
             and part.inline_data.mime_type.startswith("image/")
             for part in result_parts
         ):
-            chain.append(Comp.Plain("这是图片"))
+            chain.append(
+                Comp.Plain(
+                    translate(
+                        "gemini_image_fallback",
+                        locale=get_config_locale(astrbot_config),
+                    )
+                )
+            )
         server_side_parts: list[dict] = []
         for part in result_parts:
             # Skip thinking parts — their text is already captured via

@@ -50,7 +50,6 @@ from astrbot.dashboard.services.plugin_service import (
     PLUGIN_OPERATION_FAILED_MESSAGE,
     PluginService,
     PluginServiceError,
-    PluginServiceWarning,
 )
 
 from .auth import AuthContext, ScopeDependency, require_dashboard_user
@@ -158,12 +157,6 @@ async def _run_service(operation, *, log_label: str | None = None):
     try:
         result = await run_maybe_async(operation)
         return _service_ok(result)
-    except PluginServiceWarning as exc:
-        return {
-            "status": "warning",
-            "message": exc.public_message,
-            "data": exc.data,
-        }
     except PluginServiceError as exc:
         return {"status": "error", "message": exc.public_message, "data": {}}
     except Exception:
@@ -387,14 +380,11 @@ async def _install_plugin_upload(
     log_label: str,
 ):
     async def operation():
-        form, files = await multipart_parts(request)
+        _, files = await multipart_parts(request)
         upload_file = files.get("file")
         if upload_file is None:
             raise PluginServiceError("缺少插件文件")
-        return await service.install_plugin_upload_from_dashboard_form(
-            upload_file=upload_file,
-            ignore_version_check=form.get("ignore_version_check", "false"),
-        )
+        return await service.install_plugin_upload(upload_file=upload_file)
 
     return await _run_service(operation, log_label=log_label)
 
@@ -544,7 +534,6 @@ async def install_plugin_from_repository(
     install_payload = {
         "url": repository,
         "proxy": body.get("proxy"),
-        "ignore_version_check": body.get("ignore_version_check", False),
         "repository_transport": repository_transport,
         **{
             key: body[key]
@@ -579,7 +568,6 @@ async def install_plugin_from_url(
                 "url": url or download_url,
                 "download_url": download_url,
                 "proxy": body.get("proxy"),
-                "ignore_version_check": body.get("ignore_version_check", False),
                 **{
                     key: body[key]
                     for key in (

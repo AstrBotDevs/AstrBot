@@ -20,6 +20,11 @@ CORE_MESSAGES = {
         "invalid_param_type": "参数 {name} 类型错误。完整参数: {params}",
         "command_no_params": "无参数指令",
         "command_group_help": "参数不足。{group} 指令组下有如下指令，请参考：\n{tree}",
+        "file_extract_default_prompt": "总结一下文件里面讲了什么？",
+        "kb_context_header": "以下是相关的知识库内容,请参考这些信息回答用户的问题:\n",
+        "kb_context_item": "【知识 {index}】\n来源: {kb_name} / {doc_name}\n内容: {content}\n相关度: {score:.2f}\n",
+        "dify_image_default_prompt": "请描述这张图片。",
+        "gemini_image_fallback": "这是图片",
     },
     "en-US": {
         "tool_call": "🔨 Calling tool: {name}",
@@ -37,6 +42,11 @@ CORE_MESSAGES = {
         "invalid_param_type": "Invalid type for parameter {name}. Full parameters: {params}",
         "command_no_params": "No parameters",
         "command_group_help": "Missing parameters. Available commands in group {group}:\n{tree}",
+        "file_extract_default_prompt": "Please summarize what this file is about.",
+        "kb_context_header": "Here is the relevant knowledge base content. Please refer to this information when answering the user's question:\n",
+        "kb_context_item": "[Knowledge {index}]\nSource: {kb_name} / {doc_name}\nContent: {content}\nRelevance: {score:.2f}\n",
+        "dify_image_default_prompt": "Please describe this image.",
+        "gemini_image_fallback": "Here is the image.",
     },
 }
 
