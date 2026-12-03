@@ -117,9 +117,7 @@ const {
   updatableExtensions,
   toggleShowReserved,
   toast,
-  failedPluginsDict,
   getExtensions,
-  handleReloadAllFailed,
   checkUpdate,
   uninstallExtension,
   handleUninstallConfirm,
@@ -300,6 +298,7 @@ const updateDialogChangelogUrl = computed(() => {
 const updateChangelogKey = computed(() =>
   JSON.stringify([
     updateConfirmDialog.extensionName,
+    updateConfirmDialog.failedDirName,
     updateDialogTargetVersion.value,
     updateDialogChangelogUrl.value,
   ]),
