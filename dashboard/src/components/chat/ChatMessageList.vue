@@ -508,6 +508,7 @@
               >{{ formatTime(msg.created_at) }}</span
             >
           </div>
+          <slot name="after-message" :message="msg" />
         </div>
       </div>
     </div>
@@ -918,7 +919,6 @@ function openImage(url: string) {
 
 function closeImage() {
   imagePreview.visible = false;
-  imagePreview.url = "";
 }
 
 function formatTime(value: string) {
