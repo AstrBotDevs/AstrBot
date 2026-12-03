@@ -1,5 +1,8 @@
-from collections.abc import AsyncIterator, Awaitable, Callable
+import json
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Any
 
 from tenacity import (
     AsyncRetrying,
@@ -18,17 +21,122 @@ REQUEST_RETRY_WAIT_MIN_S = 0.2
 REQUEST_RETRY_WAIT_MAX_S = 30
 REQUEST_RETRY_STATUS_CODES = {408, 409, 429, 500, 502, 503, 504, 529}
 
+# Deterministic upstream credential, channel, or quota exhaustion phrases
+# returned by LLM relays and gateways (often wrapped in HTTP 500/503/429).
+# Retrying the identical request with exponential backoff cannot recover until
+# upstream credentials or channel pools change, so fail fast to let fallback
+# providers take over immediately.
+_NON_RETRYABLE_EXHAUSTION_MARKERS = (
+    "无可用凭证",
+    "无可用渠道",
+    "no available credential",
+    "no available channel",
+    "no healthy upstream",
+    "insufficient quota",
+)
+_ERROR_PAYLOAD_TEXT_KEYS = (
+    "message",
+    "msg",
+    "detail",
+    "error",
+    "code",
+    "type",
+    "status",
+    "reason",
+)
+_MAX_ERROR_PAYLOAD_DEPTH = 4
+_MAX_ERROR_PAYLOAD_LIST_ITEMS = 10
+
+
+def _iter_payload_texts(payload: Any, *, depth: int = 0) -> Iterator[str]:
+    if depth > _MAX_ERROR_PAYLOAD_DEPTH:
+        return
+    if isinstance(payload, str):
+        if payload.strip():
+            yield payload
+        return
+    if isinstance(payload, dict):
+        for key in _ERROR_PAYLOAD_TEXT_KEYS:
+            value = payload.get(key)
+            if isinstance(value, str):
+                if value.strip():
+                    yield value
+            elif isinstance(value, (dict, list)):
+                yield from _iter_payload_texts(value, depth=depth + 1)
+        return
+    if isinstance(payload, list):
+        for item in payload[:_MAX_ERROR_PAYLOAD_LIST_ITEMS]:
+            yield from _iter_payload_texts(item, depth=depth + 1)
+
+
+def _iter_error_texts(error: BaseException) -> Iterator[str]:
+    """Yield readable error text fragments from provider SDK exceptions."""
+    for attr in ("details", "body", "response_json"):
+        candidate = getattr(error, attr, None)
+        if isinstance(candidate, (dict, list)):
+            yield from _iter_payload_texts(candidate)
+        elif isinstance(candidate, str) and candidate.strip():
+            try:
+                parsed = json.loads(candidate)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, (dict, list, str)):
+                yield from _iter_payload_texts(parsed)
+            yield candidate
+
+    response = getattr(error, "response", None)
+    if response is not None:
+        parsed_response = None
+        try:
+            parsed_response = response.json()
+        except Exception:
+            parsed_response = None
+        if isinstance(parsed_response, (dict, list, str)):
+            yield from _iter_payload_texts(parsed_response)
+        else:
+            try:
+                raw_text = getattr(response, "text", None)
+            except Exception:
+                # Unread streaming httpx responses raise ResponseNotRead;
+                # ignore body inspection rather than masking the upstream error.
+                raw_text = None
+            if isinstance(raw_text, str) and raw_text.strip():
+                try:
+                    parsed = json.loads(raw_text)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, (dict, list, str)):
+                    yield from _iter_payload_texts(parsed)
+                yield raw_text
+
+    message = getattr(error, "message", None)
+    if isinstance(message, str) and message.strip():
+        yield message
+
+    error_str = str(error)
+    if error_str.strip():
+        yield error_str
+
+
+def _is_deterministic_exhaustion_error(error: BaseException) -> bool:
+    """Check whether an upstream error reports deterministic exhaustion."""
+    for text in _iter_error_texts(error):
+        normalized = " ".join(re.sub(r"[_-]+", " ", text.lower()).split())
+        if any(marker in normalized for marker in _NON_RETRYABLE_EXHAUSTION_MARKERS):
+            return True
+    return False
+
 
 def _get_status_code(error: BaseException) -> int | None:
     for attr in ("status_code", "status", "code"):
         value = getattr(error, attr, None)
-        if isinstance(value, int):
+        if isinstance(value, int) and not isinstance(value, bool):
             return value
 
     response = getattr(error, "response", None)
     if response is not None:
         status_code = getattr(response, "status_code", None)
-        if isinstance(status_code, int):
+        if isinstance(status_code, int) and not isinstance(status_code, bool):
             return status_code
 
     return None
@@ -51,6 +159,11 @@ def _is_retryable_provider_request_error(
         return False
 
     if status_code == 429 and not retry_rate_limits:
+        return False
+
+    if (
+        status_code == 429 or 500 <= status_code <= 599
+    ) and _is_deterministic_exhaustion_error(error):
         return False
 
     return status_code in REQUEST_RETRY_STATUS_CODES or 500 <= status_code <= 599

@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import threading
 import time
 import traceback
 import typing as T
@@ -127,6 +128,9 @@ class _ModelInterruptedBySteering(Exception):
 ToolExecutorResultT = T.TypeVar("ToolExecutorResultT")
 AwaitableResultT = T.TypeVar("AwaitableResultT")
 
+_PROVIDER_FAILOVER_COOLDOWN_LOCK = threading.Lock()
+_PROVIDER_FAILOVER_COOLDOWNS: dict[str, float] = {}
+
 
 class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     TOOL_RESULT_MAX_ESTIMATED_TOKENS = 27_500
@@ -134,6 +138,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     EMPTY_OUTPUT_RETRY_ATTEMPTS = 3
     EMPTY_OUTPUT_RETRY_WAIT_MIN_S = 1
     EMPTY_OUTPUT_RETRY_WAIT_MAX_S = 4
+    PROVIDER_FAILOVER_COOLDOWN_S: float = 60.0
+    PROVIDER_FAILOVER_COOLDOWN_MAX_ENTRIES: int = 256
     USER_INTERRUPTION_REQUEST = "Stop output."
     USER_INTERRUPTION_MESSAGE = "Output stopped."
     MAX_STEPS_REACHED_PROMPT = (
@@ -330,6 +336,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             self.request_context_manager_config
         )
 
+        self._primary_provider = provider
         self.provider = provider
         self.fallback_providers: list[Provider] = []
         seen_provider_ids: set[str] = {str(provider.provider_config.get("id", ""))}
@@ -775,6 +782,97 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             async for response in responses:
                 yield response
 
+    @staticmethod
+    def _provider_cooldown_key(provider: Provider) -> str | None:
+        provider_id = provider.provider_config.get("id")
+        if isinstance(provider_id, str):
+            provider_id = provider_id.strip()
+            if provider_id:
+                return provider_id
+        return None
+
+    @classmethod
+    def clear_provider_failover_cooldowns(cls) -> None:
+        """Clear all in-memory provider failover soft cooldown entries."""
+        with _PROVIDER_FAILOVER_COOLDOWN_LOCK:
+            _PROVIDER_FAILOVER_COOLDOWNS.clear()
+
+    @staticmethod
+    def _prune_expired_cooldowns_locked(now: float) -> None:
+        expired = [
+            provider_id
+            for provider_id, expires_at in _PROVIDER_FAILOVER_COOLDOWNS.items()
+            if expires_at <= now
+        ]
+        for provider_id in expired:
+            del _PROVIDER_FAILOVER_COOLDOWNS[provider_id]
+
+    def _order_candidates_with_cooldown(
+        self, configured_candidates: list[Provider]
+    ) -> list[Provider]:
+        """Deprioritize providers in soft cooldown without removing any candidate."""
+        if len(configured_candidates) <= 1 or self.PROVIDER_FAILOVER_COOLDOWN_S <= 0:
+            return list(configured_candidates)
+
+        now = time.monotonic()
+        with _PROVIDER_FAILOVER_COOLDOWN_LOCK:
+            self._prune_expired_cooldowns_locked(now)
+            active_cooldowns = set(_PROVIDER_FAILOVER_COOLDOWNS)
+
+        if not active_cooldowns:
+            return list(configured_candidates)
+
+        healthy: list[Provider] = []
+        cooled_down: list[Provider] = []
+        for candidate in configured_candidates:
+            key = self._provider_cooldown_key(candidate)
+            if key is not None and key in active_cooldowns:
+                cooled_down.append(candidate)
+            else:
+                healthy.append(candidate)
+
+        if not healthy or not cooled_down:
+            return list(configured_candidates)
+        return [*healthy, *cooled_down]
+
+    def _record_failover_outcome(
+        self,
+        succeeded_provider: Provider,
+        failed_providers: list[Provider],
+    ) -> None:
+        """Clear cooldown for the succeeding provider and softly cool down failed ones."""
+        succeeded_key = self._provider_cooldown_key(succeeded_provider)
+        failed_keys: list[str] = []
+        seen_failed: set[str] = set()
+        for failed in failed_providers:
+            key = self._provider_cooldown_key(failed)
+            if key is None or key == succeeded_key or key in seen_failed:
+                continue
+            seen_failed.add(key)
+            failed_keys.append(key)
+
+        if succeeded_key is None and not failed_keys:
+            return
+
+        cooldown_s = self.PROVIDER_FAILOVER_COOLDOWN_S
+        max_entries = max(1, self.PROVIDER_FAILOVER_COOLDOWN_MAX_ENTRIES)
+        now = time.monotonic()
+        with _PROVIDER_FAILOVER_COOLDOWN_LOCK:
+            self._prune_expired_cooldowns_locked(now)
+            if succeeded_key is not None:
+                _PROVIDER_FAILOVER_COOLDOWNS.pop(succeeded_key, None)
+            if cooldown_s > 0 and failed_keys:
+                expires_at = now + cooldown_s
+                for key in failed_keys:
+                    _PROVIDER_FAILOVER_COOLDOWNS.pop(key, None)
+                    _PROVIDER_FAILOVER_COOLDOWNS[key] = expires_at
+                while len(_PROVIDER_FAILOVER_COOLDOWNS) > max_entries:
+                    oldest_key = min(
+                        _PROVIDER_FAILOVER_COOLDOWNS,
+                        key=_PROVIDER_FAILOVER_COOLDOWNS.__getitem__,
+                    )
+                    del _PROVIDER_FAILOVER_COOLDOWNS[oldest_key]
+
     async def _iter_llm_responses_with_fallback(
         self,
     ) -> T.AsyncGenerator[LLMResponse, None]:
@@ -790,10 +888,23 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             )
             return
 
-        candidates = [self.provider, *self.fallback_providers]
+        primary_provider = getattr(self, "_primary_provider", self.provider)
+        configured_candidates: list[Provider] = [self.provider]
+        for candidate in (primary_provider, *self.fallback_providers):
+            if candidate not in configured_candidates:
+                configured_candidates.append(candidate)
+
+        candidates = self._order_candidates_with_cooldown(configured_candidates)
+        if candidates and candidates[0] is not configured_candidates[0]:
+            logger.info(
+                "Chat provider %s is in failover cooldown; trying %s first.",
+                configured_candidates[0].provider_config.get("id", "<unknown>"),
+                candidates[0].provider_config.get("id", "<unknown>"),
+            )
         total_candidates = len(candidates)
         last_exception: Exception | None = None
         last_err_response: LLMResponse | None = None
+        failed_candidates: list[Provider] = []
 
         async def wait_before_retry(delay: float) -> None:
             await self._await_or_stop(asyncio.sleep(delay), interrupt_for_steering=True)
@@ -830,7 +941,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     with attempt:
                         try:
                             async with aclosing(
-                                self._iter_llm_responses(include_model=idx == 0)
+                                self._iter_llm_responses(
+                                    include_model=candidate is primary_provider
+                                )
                             ) as responses:
                                 async for resp in responses:
                                     if resp.is_chunk:
@@ -844,17 +957,26 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                         and (not is_last_candidate)
                                     ):
                                         last_err_response = resp
+                                        failed_candidates.append(candidate)
                                         logger.warning(
                                             "Chat Model %s returns error response, trying fallback to next provider.",
                                             candidate_id,
                                         )
                                         break
 
+                                    if resp.role != "err":
+                                        self._record_failover_outcome(
+                                            candidate, failed_candidates
+                                        )
                                     self._sanitize_malformed_tool_calls(resp)
                                     yield resp
                                     return
 
                             if has_stream_output:
+                                if not self._is_stop_requested():
+                                    self._record_failover_outcome(
+                                        candidate, failed_candidates
+                                    )
                                 return
                         except EmptyModelOutputError:
                             if has_stream_output:
@@ -873,12 +995,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     if self._is_stop_requested():
                         return
             except _ModelInterruptedBySteering:
-                self.provider = candidates[0]
+                self.provider = primary_provider
                 raise
             except ConversationPersistenceError:
                 raise
             except Exception as exc:  # noqa: BLE001
                 last_exception = exc
+                failed_candidates.append(candidate)
                 logger.warning(
                     "Chat Model %s request error: %s",
                     candidate_id,

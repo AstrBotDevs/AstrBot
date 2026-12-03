@@ -158,3 +158,137 @@ async def test_chat_request_uses_active_message_config_retry_limit(monkeypatch):
     finally:
         current_message_config.reset(token)
         await provider.terminate()
+
+
+def _make_status_error(
+    status_code: int,
+    message: str,
+    *,
+    code: str | None = None,
+    error_type: str = "server_error",
+) -> openai.APIStatusError:
+    request = httpx.Request("POST", "https://api.example.com/v1/chat/completions")
+    response = httpx.Response(status_code, request=request)
+    err_obj: dict[str, str] = {"message": message, "type": error_type}
+    if code is not None:
+        err_obj["code"] = code
+    body = {"error": err_obj}
+    if status_code == 429:
+        return openai.RateLimitError(message, response=response, body=body)
+    return openai.InternalServerError(message, response=response, body=body)
+
+
+class _DummySDKServerError(Exception):
+    def __init__(self, code: int, details: dict):
+        super().__init__(f"upstream {code}")
+        self.code = code
+        self.details = details
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error_factory",
+    [
+        lambda: _make_status_error(500, "当前无可用凭证"),
+        lambda: _make_status_error(500, "当前分组 default 下对于模型 demo 无可用渠道"),
+        lambda: _make_status_error(500, "No available credentials for requested model"),
+        lambda: _make_status_error(500, "No available channels for model"),
+        lambda: _make_status_error(503, "no healthy upstream"),
+        lambda: _make_status_error(
+            429,
+            "You exceeded your current quota, please check your plan",
+            code="insufficient_quota",
+            error_type="insufficient_quota",
+        ),
+        lambda: httpx.HTTPStatusError(
+            "Server error '500 Internal Server Error'",
+            request=httpx.Request("POST", "https://api.example.com/v1/chat/completions"),
+            response=httpx.Response(
+                500,
+                request=httpx.Request(
+                    "POST", "https://api.example.com/v1/chat/completions"
+                ),
+                content=b'{"error":{"message":"\\u5f53\\u524d\\u65e0\\u53ef\\u7528\\u51ed\\u8bc1"}}',
+            ),
+        ),
+        lambda: _DummySDKServerError(
+            500,
+            {"error": {"message": "no_available_channel", "status": "INTERNAL"}},
+        ),
+    ],
+)
+async def test_retry_provider_request_fails_fast_on_deterministic_exhaustion(
+    monkeypatch, caplog, error_factory
+):
+    caplog.set_level(logging.WARNING, logger="astrbot")
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
+    calls = 0
+
+    async def request():
+        nonlocal calls
+        calls += 1
+        raise error_factory()
+
+    with pytest.raises(Exception):
+        await retry_provider_request(
+            "Test",
+            request,
+            retry_rate_limits=True,
+            max_attempts=3,
+        )
+
+    assert calls == 1
+    assert "retrying" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error_factory",
+    [
+        lambda: _make_status_error(500, "Internal Server Error"),
+        lambda: _make_status_error(502, "Bad Gateway"),
+        lambda: _make_status_error(503, "Service temporarily unavailable"),
+        lambda: _make_status_error(504, "Gateway Timeout"),
+        lambda: _make_status_error(
+            429,
+            "Rate limit reached, please retry later",
+            code="rate_limit_exceeded",
+            error_type="rate_limit_error",
+        ),
+        lambda: httpx.HTTPStatusError(
+            "Server error '500 Internal Server Error'",
+            request=httpx.Request("POST", "https://api.example.com/v1/chat/completions"),
+            response=httpx.Response(
+                500,
+                request=httpx.Request(
+                    "POST", "https://api.example.com/v1/chat/completions"
+                ),
+                stream=httpx.ByteStream(b"internal error"),
+            ),
+        ),
+    ],
+)
+async def test_retry_provider_request_still_retries_transient_errors(
+    monkeypatch, error_factory
+):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
+    calls = 0
+
+    async def request():
+        nonlocal calls
+        calls += 1
+        raise error_factory()
+
+    with pytest.raises(Exception):
+        await retry_provider_request(
+            "Test",
+            request,
+            retry_rate_limits=True,
+            max_attempts=3,
+        )
+
+    assert calls == 3

@@ -3165,3 +3165,302 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert len(finished) == 1 and finished[0].status == "completed"
     assert finished[0].structured_result is None
     wakeup.assert_not_awaited()
+
+
+class _ToggleableNamedProvider(MockProvider):
+    def __init__(
+        self,
+        provider_id: str,
+        *,
+        fail_mode: str | None = None,
+        reply_text: str = "ok",
+    ):
+        super().__init__()
+        self.provider_config["id"] = provider_id
+        self.should_call_tools = False
+        self.fail_mode = fail_mode
+        self.reply_text = reply_text
+        self.received_models: list[str | None] = []
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.call_count += 1
+        self.received_models.append(kwargs.get("model"))
+        if self.fail_mode == "raise":
+            raise RuntimeError(f"{self.provider_config['id']} unavailable")
+        if self.fail_mode == "err":
+            return LLMResponse(
+                role="err",
+                completion_text=f"{self.provider_config['id']} error response",
+            )
+        return LLMResponse(
+            role="assistant",
+            completion_text=self.reply_text,
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+
+@pytest.mark.asyncio
+async def test_failover_soft_cooldown_prefers_healthy_fallback_then_restores_primary(
+    tool_set, mock_tool_executor, mock_hooks, monkeypatch
+):
+    from astrbot.core.agent.runners import tool_loop_agent_runner as runner_module
+
+    clock = [1000.0]
+    monkeypatch.setattr(runner_module.time, "monotonic", lambda: clock[0])
+    ToolLoopAgentRunner.clear_provider_failover_cooldowns()
+
+    primary = _ToggleableNamedProvider(
+        "cooldown-primary", fail_mode="raise", reply_text="primary-ok"
+    )
+    fallback = _ToggleableNamedProvider(
+        "cooldown-fallback", fail_mode=None, reply_text="fallback-ok"
+    )
+
+    try:
+        # Turn 1: primary fails, fallback succeeds -> primary enters soft cooldown.
+        turn1 = ToolLoopAgentRunner()
+        req1 = ProviderRequest(
+            prompt="turn 1",
+            func_tool=tool_set,
+            contexts=[],
+            model="primary-explicit-model",
+        )
+        await turn1.reset(
+            provider=primary,
+            request=req1,
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=False,
+            fallback_providers=[fallback],
+        )
+        await collect_events(turn1.step_until_done(3))
+        assert turn1.get_final_llm_resp().completion_text == "fallback-ok"
+        assert primary.call_count == 1
+        assert fallback.call_count == 1
+        assert primary.received_models == ["primary-explicit-model"]
+        assert fallback.received_models == [None]
+
+        # Turn 2 (within 60s cooldown): tries healthy fallback first without hitting primary.
+        clock[0] += 15.0
+        primary.fail_mode = None
+        turn2 = ToolLoopAgentRunner()
+        req2 = ProviderRequest(
+            prompt="turn 2",
+            func_tool=tool_set,
+            contexts=[],
+            model="primary-explicit-model",
+        )
+        await turn2.reset(
+            provider=primary,
+            request=req2,
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=False,
+            fallback_providers=[fallback],
+        )
+        await collect_events(turn2.step_until_done(3))
+        assert turn2.get_final_llm_resp().completion_text == "fallback-ok"
+        assert primary.call_count == 1
+        assert fallback.call_count == 2
+        # Primary's explicit model override must never leak onto fallback.
+        assert fallback.received_models == [None, None]
+
+        # Turn 3 (after 60s cooldown expires): primary is automatically probed first again.
+        clock[0] += ToolLoopAgentRunner.PROVIDER_FAILOVER_COOLDOWN_S
+        turn3 = ToolLoopAgentRunner()
+        req3 = ProviderRequest(
+            prompt="turn 3",
+            func_tool=tool_set,
+            contexts=[],
+            model="primary-explicit-model",
+        )
+        await turn3.reset(
+            provider=primary,
+            request=req3,
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=False,
+            fallback_providers=[fallback],
+        )
+        await collect_events(turn3.step_until_done(3))
+        assert turn3.get_final_llm_resp().completion_text == "primary-ok"
+        assert primary.call_count == 2
+        assert fallback.call_count == 2
+        assert primary.received_models == [
+            "primary-explicit-model",
+            "primary-explicit-model",
+        ]
+    finally:
+        ToolLoopAgentRunner.clear_provider_failover_cooldowns()
+
+
+@pytest.mark.asyncio
+async def test_failover_soft_cooldown_retries_primary_as_last_resort_when_fallback_fails(
+    tool_set, mock_tool_executor, mock_hooks, monkeypatch
+):
+    from astrbot.core.agent.runners import tool_loop_agent_runner as runner_module
+
+    clock = [2000.0]
+    monkeypatch.setattr(runner_module.time, "monotonic", lambda: clock[0])
+    ToolLoopAgentRunner.clear_provider_failover_cooldowns()
+
+    primary = _ToggleableNamedProvider(
+        "last-resort-primary", fail_mode="err", reply_text="primary-recovered"
+    )
+    fallback = _ToggleableNamedProvider(
+        "last-resort-fallback", fail_mode=None, reply_text="fallback-ok"
+    )
+
+    try:
+        # Turn 1: primary returns error response, fallback succeeds.
+        turn1 = ToolLoopAgentRunner()
+        await turn1.reset(
+            provider=primary,
+            request=ProviderRequest(prompt="t1", func_tool=tool_set, contexts=[]),
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=False,
+            fallback_providers=[fallback],
+        )
+        await collect_events(turn1.step_until_done(3))
+        assert turn1.get_final_llm_resp().completion_text == "fallback-ok"
+        assert primary.call_count == 1
+        assert fallback.call_count == 1
+
+        # Turn 2 (during cooldown): fallback fails, so cooled-down primary MUST still be tried.
+        clock[0] += 5.0
+        fallback.fail_mode = "raise"
+        primary.fail_mode = None
+        turn2 = ToolLoopAgentRunner()
+        await turn2.reset(
+            provider=primary,
+            request=ProviderRequest(
+                prompt="t2",
+                func_tool=tool_set,
+                contexts=[],
+                model="primary-explicit-model",
+            ),
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=False,
+            fallback_providers=[fallback],
+        )
+        await collect_events(turn2.step_until_done(3))
+        assert turn2.get_final_llm_resp().completion_text == "primary-recovered"
+        assert fallback.call_count == 2
+        assert primary.call_count == 2
+        assert primary.received_models[-1] == "primary-explicit-model"
+
+        # Turn 3 (immediately after): primary recovered (cooldown cleared) and fallback cooled down.
+        clock[0] += 1.0
+        fallback.fail_mode = None
+        turn3 = ToolLoopAgentRunner()
+        await turn3.reset(
+            provider=primary,
+            request=ProviderRequest(prompt="t3", func_tool=tool_set, contexts=[]),
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=False,
+            fallback_providers=[fallback],
+        )
+        await collect_events(turn3.step_until_done(3))
+        assert turn3.get_final_llm_resp().completion_text == "primary-recovered"
+        assert primary.call_count == 3
+        assert fallback.call_count == 2
+    finally:
+        ToolLoopAgentRunner.clear_provider_failover_cooldowns()
+
+
+@pytest.mark.asyncio
+async def test_failover_soft_cooldown_preserves_order_skips_all_fail_and_is_bounded(
+    tool_set, mock_tool_executor, mock_hooks, monkeypatch
+):
+    from astrbot.core.agent.runners import tool_loop_agent_runner as runner_module
+
+    clock = [3000.0]
+    monkeypatch.setattr(runner_module.time, "monotonic", lambda: clock[0])
+    ToolLoopAgentRunner.clear_provider_failover_cooldowns()
+
+    try:
+        # When all candidates fail, neither provider enters cooldown.
+        p_all_fail = _ToggleableNamedProvider("all-fail-p", fail_mode="raise")
+        f_all_fail = _ToggleableNamedProvider("all-fail-f", fail_mode="err")
+        r_fail = ToolLoopAgentRunner()
+        await r_fail.reset(
+            provider=p_all_fail,
+            request=ProviderRequest(prompt="fail", func_tool=tool_set, contexts=[]),
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=False,
+            fallback_providers=[f_all_fail],
+        )
+        await collect_events(r_fail.step_until_done(3))
+        assert r_fail.get_final_llm_resp().role == "err"
+        assert runner_module._PROVIDER_FAILOVER_COOLDOWNS == {}
+
+        # Multi-fallback order [P, F1, F2] stays intact: cooling down P yields [F1, F2, P].
+        p = _ToggleableNamedProvider("order-p", fail_mode="raise", reply_text="p")
+        f1 = _ToggleableNamedProvider("order-f1", fail_mode=None, reply_text="f1")
+        f2 = _ToggleableNamedProvider("order-f2", fail_mode=None, reply_text="f2")
+        configured_fallbacks = [f1, f2]
+
+        r1 = ToolLoopAgentRunner()
+        await r1.reset(
+            provider=p,
+            request=ProviderRequest(prompt="o1", func_tool=tool_set, contexts=[]),
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=False,
+            fallback_providers=configured_fallbacks,
+        )
+        await collect_events(r1.step_until_done(3))
+        assert r1.get_final_llm_resp().completion_text == "f1"
+        assert configured_fallbacks == [f1, f2]
+
+        # Turn 2: F1 fails -> must try F2 next (not P yet), preserving configured order.
+        clock[0] += 5.0
+        f1.fail_mode = "raise"
+        p.fail_mode = None
+        r2 = ToolLoopAgentRunner()
+        await r2.reset(
+            provider=p,
+            request=ProviderRequest(prompt="o2", func_tool=tool_set, contexts=[]),
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=False,
+            fallback_providers=configured_fallbacks,
+        )
+        await collect_events(r2.step_until_done(3))
+        assert r2.get_final_llm_resp().completion_text == "f2"
+        assert p.call_count == 1
+        assert f1.call_count == 2
+        assert f2.call_count == 1
+
+        # Bounded cache size: recording more failed providers than max_entries evicts oldest.
+        monkeypatch.setattr(
+            ToolLoopAgentRunner, "PROVIDER_FAILOVER_COOLDOWN_MAX_ENTRIES", 2
+        )
+        ToolLoopAgentRunner.clear_provider_failover_cooldowns()
+        helper = ToolLoopAgentRunner()
+        ok = _ToggleableNamedProvider("bound-ok")
+        for idx in range(3):
+            clock[0] += 1.0
+            failed = _ToggleableNamedProvider(f"bound-fail-{idx}")
+            helper._record_failover_outcome(ok, [failed])
+        assert len(runner_module._PROVIDER_FAILOVER_COOLDOWNS) == 2
+        assert "bound-fail-0" not in runner_module._PROVIDER_FAILOVER_COOLDOWNS
+        assert set(runner_module._PROVIDER_FAILOVER_COOLDOWNS) == {
+            "bound-fail-1",
+            "bound-fail-2",
+        }
+    finally:
+        ToolLoopAgentRunner.clear_provider_failover_cooldowns()
