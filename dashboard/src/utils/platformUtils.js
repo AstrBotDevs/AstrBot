@@ -9,9 +9,11 @@ import mattermostIcon from '@/assets/images/platform_logos/mattermost.svg?no-inl
  */
 
 const PLATFORM_LOGO_CACHE_TTL_MS = 30 * 60 * 1000;
+export const PLATFORM_LOGO_CHECK_INTERVAL_MS = 60_000;
 const dynamicPlatformLogos = reactive({});
 let platformLogosLoadedAt = 0;
 let platformLogosLoading = null;
+let nextPlatformLogoRetryAt = 0;
 
 /**
  * Register dynamic platform adapter logo tokens so getPlatformIcon() can resolve them reactively.
@@ -70,6 +72,27 @@ export async function ensurePlatformLogosLoaded(force = false) {
       platformLogosLoading = null;
     });
   return platformLogosLoading;
+}
+
+/**
+ * Reload the shared tokens when a registered logo fails to load.
+ * @param {Event} event
+ */
+export function refreshPlatformLogosOnError(event) {
+  const image = event.target;
+  if (
+    !(image instanceof HTMLImageElement) ||
+    !Object.values(dynamicPlatformLogos).includes(image.getAttribute('src'))
+  ) {
+    return;
+  }
+
+  platformLogosLoadedAt = 0;
+  const now = Date.now();
+  if (now >= nextPlatformLogoRetryAt) {
+    nextPlatformLogoRetryAt = now + PLATFORM_LOGO_CHECK_INTERVAL_MS;
+    void ensurePlatformLogosLoaded();
+  }
 }
 
 /**
