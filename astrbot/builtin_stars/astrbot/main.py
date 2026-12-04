@@ -28,22 +28,6 @@ def _iter_message_components(event: AstrMessageEvent):
     return tuple(messages)
 
 
-def _empty_mention_has_content(event: AstrMessageEvent) -> bool:
-    """Whether a waiter turn carries text, including a transcribed reply chain.
-
-    Args:
-        event: The message event received while the waiter window is open.
-
-    Returns:
-        bool: True when either the event text or the formatted reply chain has
-            non-whitespace content.
-    """
-    text = event.message_str or ""
-    if not text.strip():
-        text = ReplyChainParser().format_embedded_replies(event)
-    return bool(text.strip())
-
-
 class Main(star.Star):
     def __init__(self, context: star.Context) -> None:
         self.context = context
@@ -152,7 +136,10 @@ class Main(star.Star):
                 controller: SessionController,
                 event: AstrMessageEvent,
             ) -> None:
-                if not _empty_mention_has_content(event):
+                text = event.message_str or ""
+                if not text.strip():
+                    text = ReplyChainParser().format_embedded_replies(event)
+                if not text.strip():
                     return
                 event.message_obj.message.insert(
                     0,
