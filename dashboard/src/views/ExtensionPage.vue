@@ -48,7 +48,10 @@ const {
   snack_show,
   snack_success,
   configDialog,
+  configLoading,
+  configLoadError,
   configSubmitting,
+  canSaveConfig,
   extension_config,
   pluginMarketData,
   curr_namespace,
@@ -127,6 +130,7 @@ const {
   pluginOn,
   pluginOff,
   openExtensionConfig,
+  pluginConfigForm,
   updateConfig,
   updatePluginLogLevel,
   pluginLogLevelSaving,
@@ -452,26 +456,31 @@ const updateDialogPluginLogo = computed(() => {
           </v-col>
         </v-row>
         <v-divider class="config-divider"></v-divider>
-        <AstrBotConfig
-          v-if="extension_config.metadata"
-          :metadata="extension_config.metadata"
-          :iterable="extension_config.config"
-          :metadataKey="curr_namespace"
-          :pluginName="curr_namespace"
-          :pluginI18n="extension_config.i18n"
-          enable-default-reset
-          foldable
-        />
+        <v-progress-linear v-if="configLoading" indeterminate color="primary" />
+        <p v-else-if="configLoadError" class="text-error" role="alert">
+          {{ configLoadError }}
+        </p>
+        <v-form v-else-if="extension_config.metadata" ref="pluginConfigForm" @submit.prevent>
+          <AstrBotConfig
+            :metadata="extension_config.metadata"
+            :iterable="extension_config.config"
+            :metadataKey="curr_namespace"
+            :pluginName="curr_namespace"
+            :pluginI18n="extension_config.i18n"
+            enable-default-reset
+            foldable
+          />
+        </v-form>
         <p v-else>{{ tm("dialogs.config.noConfig") }}</p>
       </v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
         <v-btn
-          v-if="extension_config.metadata"
+          v-if="configLoading || configLoadError || extension_config.metadata"
           color="blue-darken-1"
           variant="text"
           :loading="configSubmitting"
-          :disabled="configSubmitting"
+          :disabled="!canSaveConfig"
           @click="updateConfig"
           >{{ tm("buttons.saveAndClose") }}</v-btn
         >

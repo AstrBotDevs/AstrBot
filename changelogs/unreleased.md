@@ -1,7 +1,5 @@
 # Unreleased
 
-- QQ Official: `At(qq="all")` now sends an `@everyone` mention instead of being silently discarded.
-
 ### ChatUI sidebar / ChatUI 侧边栏
 
 - 侧边栏的对话和项目有了右键菜单（聚焦的行上按键盘的菜单键也可以打开）：对话可以编辑名称、置顶、删除；项目可以编辑、置顶、删除。悬停时的按钮由编辑和删除改为置顶和删除，编辑移到右键菜单。
