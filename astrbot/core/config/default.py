@@ -2703,13 +2703,14 @@ CONFIG_METADATA_2 = {
                     "gm_safety_settings": {
                         "description": "安全过滤器",
                         "type": "object",
-                        "hint": "设置模型输入的内容安全过滤级别。过滤级别分类为NONE(不屏蔽)、HIGH(高风险时屏蔽)、MEDIUM_AND_ABOVE(中等风险及以上屏蔽)、LOW_AND_ABOVE(低风险及以上时屏蔽)，具体参见Gemini API文档。",
+                        "hint": "设置模型输入的内容安全过滤级别。过滤级别分类为OFF(完全关闭)、BLOCK_NONE(不屏蔽)、BLOCK_ONLY_HIGH(高风险时屏蔽)、BLOCK_MEDIUM_AND_ABOVE(中等风险及以上屏蔽)、BLOCK_LOW_AND_ABOVE(低风险及以上时屏蔽)，具体参见Gemini API文档。",
                         "items": {
                             "harassment": {
                                 "description": "骚扰内容",
                                 "type": "string",
                                 "hint": "负面或有害评论",
                                 "options": [
+                                    "OFF",
                                     "BLOCK_NONE",
                                     "BLOCK_ONLY_HIGH",
                                     "BLOCK_MEDIUM_AND_ABOVE",
@@ -2721,6 +2722,7 @@ CONFIG_METADATA_2 = {
                                 "type": "string",
                                 "hint": "粗鲁、无礼或亵渎性质内容",
                                 "options": [
+                                    "OFF",
                                     "BLOCK_NONE",
                                     "BLOCK_ONLY_HIGH",
                                     "BLOCK_MEDIUM_AND_ABOVE",
@@ -2732,6 +2734,7 @@ CONFIG_METADATA_2 = {
                                 "type": "string",
                                 "hint": "包含性行为或其他淫秽内容的引用",
                                 "options": [
+                                    "OFF",
                                     "BLOCK_NONE",
                                     "BLOCK_ONLY_HIGH",
                                     "BLOCK_MEDIUM_AND_ABOVE",
@@ -2743,6 +2746,19 @@ CONFIG_METADATA_2 = {
                                 "type": "string",
                                 "hint": "宣扬、助长或鼓励有害行为的信息",
                                 "options": [
+                                    "OFF",
+                                    "BLOCK_NONE",
+                                    "BLOCK_ONLY_HIGH",
+                                    "BLOCK_MEDIUM_AND_ABOVE",
+                                    "BLOCK_LOW_AND_ABOVE",
+                                ],
+                            },
+                            "civic_integrity": {
+                                "description": "公民诚信",
+                                "type": "string",
+                                "hint": "可能用于损害公民诚信的选举相关内容",
+                                "options": [
+                                    "OFF",
                                     "BLOCK_NONE",
                                     "BLOCK_ONLY_HIGH",
                                     "BLOCK_MEDIUM_AND_ABOVE",

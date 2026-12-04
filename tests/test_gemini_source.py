@@ -664,3 +664,182 @@ async def test_gemini_prepare_conversation_skips_undownloadable_images(monkeypat
         await provider._prepare_conversation(
             {"messages": [{"role": "user", "content": [img]}]}
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("streaming", "model", "provider_config", "expected_thinking"),
+    [
+        (
+            False,
+            "gemini-3-pro-preview",
+            {
+                "gm_thinking_config": {"level": "HIGH"},
+                "custom_extra_body": {"include_thoughts": True},
+                "gm_safety_settings": {
+                    "harassment": "OFF",
+                    "civic_integrity": "BLOCK_NONE",
+                },
+            },
+            {"thinkingLevel": "HIGH", "includeThoughts": True},
+        ),
+        (
+            True,
+            "gemini-2.5-pro-thinking",
+            {
+                "gm_thinking_config": {"budget": 2048},
+                "custom_extra_body": {"includeThoughts": True},
+                "gm_safety_settings": {
+                    "harassment": "OFF",
+                    "civic_integrity": "OFF",
+                },
+            },
+            {"thinkingBudget": 2048, "includeThoughts": True},
+        ),
+    ],
+)
+async def test_gemini_wire_serializes_camelcase_thinking_config_and_safety_off(
+    streaming, model, provider_config, expected_thinking
+):
+    import json
+
+    captured: list[tuple[httpx.Headers, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request.read()
+        assert int(request.headers["content-length"]) == len(body)
+        captured.append((request.headers, json.loads(body)))
+        payload = {
+            "candidates": [
+                {
+                    "content": {"parts": [{"text": "ok"}], "role": "model"},
+                    "finishReason": "STOP",
+                }
+            ]
+        }
+        if streaming:
+            sse = f"data: {json.dumps(payload)}\n\n".encode()
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=sse,
+            )
+        return httpx.Response(200, json=payload)
+
+    provider = ProviderGoogleGenAI(
+        {
+            "id": "gemini-wire-test",
+            "model": model,
+            "key": ["test-key"],
+            "api_base": "https://relay.example.com",
+            **provider_config,
+        },
+        {},
+    )
+    assert provider._http_client is not None
+    provider._http_client._mounts.clear()
+    provider._http_client._transport = httpx.MockTransport(handler)
+    try:
+        payloads = {
+            "model": model,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        if streaming:
+            chunks = [c async for c in provider._query_stream(payloads, None)]
+            assert chunks[-1].completion_text == "ok"
+        else:
+            resp = await provider._query(payloads, None)
+            assert resp.completion_text == "ok"
+
+        assert len(captured) == 1
+        _, wire = captured[0]
+        thinking_cfg = wire["generationConfig"]["thinkingConfig"]
+        assert thinking_cfg == expected_thinking
+        assert not (
+            {"thinking_level", "thinking_budget", "include_thoughts"}
+            & thinking_cfg.keys()
+        )
+        safety = {s["category"]: s["threshold"] for s in wire["safetySettings"]}
+        assert safety["HARM_CATEGORY_HARASSMENT"] == "OFF"
+        assert "HARM_CATEGORY_CIVIC_INTEGRITY" in safety
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "budget", "expected_budget"),
+    [
+        ("gemini-2.5-pro", 0, None),
+        ("gemini-2.5-pro-thinking", 0, None),
+        ("gemini-2.5-pro", -1, -1),
+        ("gemini-2.5-pro-thinking", 4096, 4096),
+        ("[AN]gemini-2.5-pro-preview-05-06-thinking", 1024, 1024),
+        ("gemini-2.5-flash", 0, 0),
+        ("gemini-2.5-flash-latest", 2048, 2048),
+        ("gemini-2.5-flash-thinking-05-20", 2048, 2048),
+        ("gemini-2.5-flash-image", 2048, None),
+        ("gemini-2.5-flash-preview-tts", 2048, None),
+        ("gemini-2.5-computer-use-preview-10-2025", 2048, None),
+    ],
+)
+async def test_gemini_25_thinking_aliases_and_pro_zero_budget_guard(
+    model, budget, expected_budget
+):
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {"gm_thinking_config": {"budget": budget}}
+    provider.provider_settings = {}
+    provider.model_name = model
+    provider.safety_settings = []
+
+    config = await provider._prepare_query_config({"model": model})
+
+    if expected_budget is None:
+        assert config.thinking_config is None
+    else:
+        assert config.thinking_config is not None
+        assert config.thinking_config.thinking_budget == expected_budget
+
+
+@pytest.mark.asyncio
+async def test_gemini_3_level_rules_and_per_model_extra_body_overrides():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_settings = {}
+    provider.model_name = "gemini-3-pro-preview"
+    provider.provider_config = {
+        "gm_safety_settings": {"harassment": "BLOCK_MEDIUM_AND_ABOVE"},
+        "gm_thinking_config": {"level": "MEDIUM"},
+    }
+    provider._init_safety_settings()
+
+    # gemini-3-pro rejects MEDIUM; gemini-3.1-pro accepts MEDIUM.
+    cfg_3_pro = await provider._prepare_query_config({"model": "gemini-3-pro-preview"})
+    assert cfg_3_pro.thinking_config is None
+    cfg_31_pro = await provider._prepare_query_config(
+        {"model": "gemini-3.1-pro-preview"}
+    )
+    assert cfg_31_pro.thinking_config is not None
+    assert cfg_31_pro.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
+
+    # Per-model custom_extra_body overrides both thinking and safety cleanly.
+    provider.provider_config["custom_extra_body"] = {
+        "thinkingConfig": {"thinkingLevel": "LOW", "includeThoughts": True},
+        "safety_settings": {"civic_integrity": "OFF"},
+    }
+    cfg_override = await provider._prepare_query_config(
+        {"model": "gemini-3-pro-preview"}
+    )
+    assert cfg_override.thinking_config is not None
+    assert cfg_override.thinking_config.thinking_level == types.ThinkingLevel.LOW
+    assert cfg_override.thinking_config.include_thoughts is True
+    assert {s.category: s.threshold for s in cfg_override.safety_settings or []} == {
+        types.HarmCategory.HARM_CATEGORY_HARASSMENT: (
+            types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE
+        ),
+        types.HarmCategory.HARM_CATEGORY_CIVIC_INTEGRITY: types.HarmBlockThreshold.OFF,
+    }
+
+    # Unknown keys in custom_extra_body are still rejected.
+    provider.provider_config["custom_extra_body"] = {"unknown_param": 1}
+    with pytest.raises(ValueError):
+        await provider._prepare_query_config({"model": "gemini-3-pro-preview"})

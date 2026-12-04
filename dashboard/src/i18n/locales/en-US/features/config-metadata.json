@@ -1780,7 +1780,7 @@
       },
       "gm_safety_settings": {
         "description": "Safety filters",
-        "hint": "Set the safety filtering level for model input. Levels: NONE (no blocking), HIGH (block high risk), MEDIUM_AND_ABOVE (block medium risk and above), LOW_AND_ABOVE (block low risk and above). See Gemini API docs.",
+        "hint": "Set the safety filtering level for model input. Levels: OFF (disable filter), BLOCK_NONE (no blocking), BLOCK_ONLY_HIGH (block high risk), BLOCK_MEDIUM_AND_ABOVE (block medium risk and above), BLOCK_LOW_AND_ABOVE (block low risk and above). See Gemini API docs.",
         "harassment": {
           "description": "Harassment",
           "hint": "Negative or harmful comments"
@@ -1796,6 +1796,10 @@
         "dangerous_content": {
           "description": "Dangerous content",
           "hint": "Content that promotes, encourages, or assists harmful behavior"
+        },
+        "civic_integrity": {
+          "description": "Civic integrity",
+          "hint": "Election-related content that may be used to harm civic integrity"
         }
       },
       "gm_thinking_config": {
