@@ -1,4 +1,3 @@
-import asyncio
 import copy
 import traceback
 from collections.abc import Iterable
@@ -13,8 +12,9 @@ from astrbot.core import logger
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.session_waiter import (
+    DefaultSessionFilter,
     SessionController,
-    session_waiter,
+    SessionWaiter,
 )
 
 from .group_chat_context import GroupChatContext
@@ -85,10 +85,7 @@ class Main(star.Star):
             if not (is_empty_mention or is_wake_prefix_only):
                 return
 
-            messages_i18n = MESSAGES.get(
-                await self.context.get_locale(event.unified_msg_origin),
-                MESSAGES["zh-CN"],
-            )
+            messages_i18n = MESSAGES["zh-CN"]
 
             should_reply = p_settings.get("empty_mention_waiting_need_reply", True)
             prepare_group_context = (
@@ -100,7 +97,6 @@ class Main(star.Star):
             group_context_recorded = False
             pending_follow_up: AstrMessageEvent | None = None
 
-            @session_waiter(60)
             async def empty_mention_waiter(
                 controller: SessionController,
                 event: AstrMessageEvent,
@@ -113,6 +109,10 @@ class Main(star.Star):
                     Comp.At(qq=event.get_self_id(), name=event.get_self_id()),
                 )
                 new_event = copy.copy(event)
+                # Let the second pass recognize the mention we just added.
+                new_event.is_wake = False
+                new_event.is_at_or_wake_command = False
+                new_event._extras = dict(event.get_extra())
                 if prepare_group_context:
                     pending_follow_up = new_event
                 else:
@@ -120,10 +120,18 @@ class Main(star.Star):
                 event.stop_event()
                 controller.stop()
 
-            wait_task = asyncio.create_task(empty_mention_waiter(event))
+            waiter = SessionWaiter(
+                DefaultSessionFilter(), event.unified_msg_origin, False
+            )
             try:
+                # A queued follow-up can run at the first yield.
+                completion = waiter.start_wait(empty_mention_waiter, timeout=60)
                 if should_reply:
                     try:
+                        messages_i18n = MESSAGES.get(
+                            await self.context.get_locale(event.unified_msg_origin),
+                            messages_i18n,
+                        )
                         # Record the mention before letting newer messages through.
                         if prepare_group_context and self.group_chat_context:
                             try:
@@ -131,8 +139,6 @@ class Main(star.Star):
                                 group_context_recorded = True
                             except Exception as e:
                                 logger.error(f"group chat context: {e}")
-                        # Register before the asynchronous greeting setup.
-                        await asyncio.sleep(0)
                         curr_cid = await self.context.conversation_manager.get_curr_conversation_id(
                             event.unified_msg_origin,
                         )
@@ -173,15 +179,13 @@ class Main(star.Star):
                         if pending_follow_up is not None:
                             self.context.get_event_queue().put_nowait(pending_follow_up)
                     yield reply
-                await wait_task
+                await completion
             except TimeoutError:
                 pass
             except Exception as e:
                 yield event.plain_result(messages_i18n["error"].format(detail=str(e)))
             finally:
-                if not wait_task.done():
-                    wait_task.cancel()
-                await asyncio.gather(wait_task, return_exceptions=True)
+                waiter.close()
                 event.stop_event()
         except Exception as e:
             logger.error("handle_empty_mention error: " + str(e))
