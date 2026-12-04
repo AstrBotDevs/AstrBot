@@ -43,6 +43,8 @@ views:
     title: Bridge Demo
 ```
 
+`name` matches the directory under `views/`. The WebUI sidebar uses the [translated view title](./bridge.md#view-metadata-and-internationalization) first, then `views[].title`. Without either title, the sidebar shows the directory name, such as `bridge-demo`, including for an auto-discovered page. `display_name` sets the display name of the plugin itself.
+
 `main.py`:
 
 ```python

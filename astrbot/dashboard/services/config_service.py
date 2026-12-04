@@ -952,7 +952,6 @@ class ConfigDisplayService:
             "config_template"
         ]
         platform_i18n_translations = {}
-        logo_registration_tasks = []
 
         for platform in platform_registry:
             if not platform.default_config_tmpl:
@@ -967,13 +966,10 @@ class ConfigDisplayService:
                     metadata,
                     platform_i18n_translations,
                 )
-            if platform.logo_path:
-                logo_registration_tasks.append(
-                    self.register_platform_logo(platform, platform_default_tmpl),
-                )
 
-        if logo_registration_tasks:
-            await asyncio.gather(*logo_registration_tasks, return_exceptions=True)
+        metadata["platform_group"]["metadata"]["platform"][
+            "logo_tokens"
+        ] = await self.get_platform_logo_tokens()
 
         provider_default_tmpl = metadata["provider_group"]["metadata"]["provider"][
             "config_template"
@@ -1009,35 +1005,57 @@ class ConfigDisplayService:
 
         return result
 
-    async def register_platform_logo(self, platform, platform_default_tmpl) -> None:
-        """Attach a reusable logo token to a platform's configuration template.
+    async def get_platform_logo_tokens(self) -> dict[str, str]:
+        """Resolve reusable file tokens for all registered platform adapter logos.
+
+        Returns:
+            Mapping from platform adapter name to reusable file token.
+        """
+        platforms_with_logo = [
+            platform for platform in platform_registry if platform.logo_path
+        ]
+        if not platforms_with_logo:
+            return {}
+
+        results = await asyncio.gather(
+            *(
+                self.resolve_platform_logo_token(platform)
+                for platform in platforms_with_logo
+            ),
+            return_exceptions=True,
+        )
+        logo_tokens: dict[str, str] = {}
+        for platform, token in zip(platforms_with_logo, results, strict=False):
+            if isinstance(token, str) and token:
+                logo_tokens[platform.name] = token
+        return logo_tokens
+
+    async def resolve_platform_logo_token(self, platform) -> str | None:
+        """Resolve or register a reusable file token for a platform adapter logo.
 
         Args:
             platform: Registered adapter metadata including its logo path.
-            platform_default_tmpl: Configuration templates updated with the token.
+
+        Returns:
+            Reusable file token string, or None when unavailable.
         """
         if not platform.logo_path:
-            return
+            return None
 
         try:
             cache_key = f"{platform.name}:{platform.logo_path}"
             if cached_token := self._logo_token_cache.get(cache_key):
                 if not await file_token_service.check_token_expired(cached_token):
-                    self._set_platform_logo_token(
-                        platform_default_tmpl,
-                        platform.name,
-                        cached_token,
-                    )
                     logger.debug(
                         f"Using cached logo token for platform {platform.name}"
                     )
-                    return
+                    return cached_token
                 self._logo_token_cache.pop(cache_key, None)
 
             platform_cls = platform_cls_map.get(platform.name)
             if not platform_cls:
                 logger.warning(f"Platform class not found for {platform.name}")
-                return
+                return None
 
             logo_file_path = (
                 Path(inspect.getfile(platform_cls)).parent / platform.logo_path
@@ -1047,20 +1065,16 @@ class ConfigDisplayService:
                 logger.warning(
                     f"Platform {platform.name} logo file not found: {logo_file_path}",
                 )
-                return
+                return None
 
             logo_token = await file_token_service.register_file(
                 str(logo_file_path),
                 timeout=3600,
                 single_use=False,
             )
-            self._set_platform_logo_token(
-                platform_default_tmpl,
-                platform.name,
-                logo_token,
-            )
             self._logo_token_cache[cache_key] = logo_token
             logger.debug(f"Logo token registered for platform {platform.name}")
+            return logo_token
 
         except (ImportError, AttributeError) as exc:
             logger.warning(
@@ -1074,19 +1088,7 @@ class ConfigDisplayService:
             logger.warning(
                 f"Unexpected error registering logo for platform {platform.name}: {exc}",
             )
-
-    @staticmethod
-    def _set_platform_logo_token(
-        platform_default_tmpl: dict,
-        platform_name: str,
-        logo_token: str,
-    ) -> None:
-        if platform_name not in platform_default_tmpl or not isinstance(
-            platform_default_tmpl[platform_name],
-            dict,
-        ):
-            platform_default_tmpl[platform_name] = {}
-        platform_default_tmpl[platform_name]["logo_token"] = logo_token
+        return None
 
     @staticmethod
     def inject_platform_metadata_with_i18n(
@@ -1391,21 +1393,31 @@ class BotConfigService:
         self.core_lifecycle = core_lifecycle
         self.config = core_lifecycle.astrbot_config
 
-    def list_bot_types(self) -> dict:
+    def list_bot_types(self, *, logo_tokens: dict[str, str] | None = None) -> dict:
+        """List registered platform adapter types and optional logo tokens.
+
+        Args:
+            logo_tokens: Optional mapping from adapter type name to reusable
+                logo file token.
+
+        Returns:
+            Dictionary containing the ``bot_types`` list.
+        """
         bot_types = []
         for platform in platform_registry:
-            bot_types.append(
-                {
-                    "type": platform.name,
-                    "id": platform.id,
-                    "description": platform.description,
-                    "display_name": platform.adapter_display_name or platform.name,
-                    "default_config": copy.deepcopy(platform.default_config_tmpl),
-                    "schema": copy.deepcopy(platform.config_metadata or {}),
-                    "support_streaming_message": platform.support_streaming_message,
-                    "support_proactive_message": platform.support_proactive_message,
-                }
-            )
+            item = {
+                "type": platform.name,
+                "id": platform.id,
+                "description": platform.description,
+                "display_name": platform.adapter_display_name or platform.name,
+                "default_config": copy.deepcopy(platform.default_config_tmpl),
+                "schema": copy.deepcopy(platform.config_metadata or {}),
+                "support_streaming_message": platform.support_streaming_message,
+                "support_proactive_message": platform.support_proactive_message,
+            }
+            if logo_tokens and (logo_token := logo_tokens.get(platform.name)):
+                item["logo_token"] = logo_token
+            bot_types.append(item)
         return {"bot_types": bot_types}
 
     def list_bots(
@@ -1430,6 +1442,7 @@ class BotConfigService:
         return self.core_lifecycle.platform_manager.get_all_stats()
 
     async def create_bot(self, config: dict) -> None:
+        config.pop("logo_token", None)
         bot_id = config.get("id")
         if not bot_id:
             raise ValueError("Bot config must have an 'id' field")
@@ -1443,6 +1456,7 @@ class BotConfigService:
         await self.core_lifecycle.platform_manager.load_platform(config)
 
     async def update_bot(self, bot_id: str, config: dict) -> None:
+        config.pop("logo_token", None)
         if config.get("id") != bot_id:
             raise ValueError("Bot id cannot be changed")
         ensure_platform_webhook_config(config)

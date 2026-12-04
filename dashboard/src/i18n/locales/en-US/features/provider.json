@@ -159,6 +159,17 @@
     }
   },
   "models": {
+    "reasoningEffort": {
+      "none": "Off",
+      "auto": "Auto",
+      "minimal": "Minimal",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high",
+      "max": "Max",
+      "ultra": "Ultra"
+    },
     "title": "Models",
     "available": "Available Models",
     "configured": "Configured Models",

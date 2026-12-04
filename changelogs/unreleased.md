@@ -1,7 +1,5 @@
 # Unreleased
 
-- QQ Official: `At(qq="all")` now sends an `@everyone` mention instead of being silently discarded.
-
 ### Tool approval and permission modes / 工具审批与权限档位
 
 - 新增「需要审批的工具」（`agent.config.misc.tool_approval.tools`）和审批超时：名单内的工具执行前需要发起人批准。ChatUI 在输入框上方显示审批卡片，结果收进这轮回复的运行详情；其他平台发送确认码，支持按钮的平台附带按钮。只有发起人的回复有效，后台唤醒不会被当作答复。
