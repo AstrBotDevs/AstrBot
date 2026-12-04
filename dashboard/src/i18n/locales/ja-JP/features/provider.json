@@ -159,6 +159,17 @@
     }
   },
   "models": {
+    "reasoningEffort": {
+      "none": "オフ",
+      "auto": "自動",
+      "minimal": "最小",
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "xhigh": "非常に高い",
+      "max": "Max",
+      "ultra": "Ultra"
+    },
     "title": "モデル",
     "available": "利用可能なモデル",
     "configured": "設定済みのモデル",

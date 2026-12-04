@@ -88,6 +88,7 @@ export default defineConfig({
               { text: "宝塔面板部署", link: "/astrbot/btpanel" },
               { text: "1Panel 部署", link: "/astrbot/1panel" },
               { text: "源码部署", link: "/astrbot/cli" },
+              { text: "更新项目", link: "/update" },
               {
                 text: "其他部署方式",
                 link: "/astrbot/other-deployments",
@@ -390,6 +391,7 @@ export default defineConfig({
               { text: "BT Panel", link: "/astrbot/btpanel" },
               { text: "1Panel", link: "/astrbot/1panel" },
               { text: "Source Deployment", link: "/astrbot/cli" },
+              { text: "Update AstrBot", link: "/update" },
               {
                 text: "Other Deployments",
                 link: "/astrbot/other-deployments",

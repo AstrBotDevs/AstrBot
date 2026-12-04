@@ -1,7 +1,5 @@
 # Unreleased
 
-- QQ Official: `At(qq="all")` now sends an `@everyone` mention instead of being silently discarded.
-
 ### Model requests / 模型请求
 
 - OpenAI 兼容接口：只有报错明确表示模型不支持工具时，才去掉工具重试，同时去掉 `tool_choice`；警告中附带原始报错。其他和工具有关的错误（如工具参数结构不合法）不再被吞掉。

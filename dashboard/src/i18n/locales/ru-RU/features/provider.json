@@ -159,6 +159,17 @@
         }
     },
     "models": {
+        "reasoningEffort": {
+            "none": "Выкл.",
+            "auto": "Авто",
+            "minimal": "Минимальный",
+            "low": "Низкий",
+            "medium": "Средний",
+            "high": "Высокий",
+            "xhigh": "Очень высокий",
+            "max": "Max",
+            "ultra": "Ultra"
+        },
         "title": "Модели",
         "available": "Доступные модели",
         "configured": "Настроенные модели",

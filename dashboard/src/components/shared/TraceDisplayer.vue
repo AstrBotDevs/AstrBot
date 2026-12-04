@@ -26,7 +26,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { EventSourcePolyfill } from "event-source-polyfill";
 import { logApi, traceApi, pluginApi, sessionApi } from "@/api/v1";
 import { useModuleI18n } from "@/i18n/composables";
-import { getPlatformIcon } from "@/utils/platformUtils";
+import { ensurePlatformLogosLoaded, getPlatformIcon } from "@/utils/platformUtils";
 import defaultPluginIcon from "/favicon.svg";
 import TraceMessagePreview from "./TraceMessagePreview.vue";
 
@@ -474,7 +474,7 @@ function processNewTraces(newTraces) {
         span_id: trace.span_id, name: trace.name || "AstrMessageEvent",
         umo: trace.umo || "", sender_name: trace.sender_name || "",
         message_outline: trace.message_outline || "",
-        platform_id: "", platform_name: "", platform_icon: "",
+        platform_id: "", platform_name: "",
         first_time: trace.time || Date.now() / 1000,
         last_time: trace.time || Date.now() / 1000,
         status: "running", completed: false, records: [],
@@ -486,7 +486,6 @@ function processNewTraces(newTraces) {
       if (!event.model_updated_ns || trace.model_updated_ns.padStart(20, "0") >= event.model_updated_ns.padStart(20, "0")) {
         Object.assign(event, trace);
         event.first_time = trace.time;
-        event.platform_icon = getPlatformIcon(trace.platform_name) || "";
       }
     } else {
       event.umo = event.umo || trace.umo || "";
@@ -496,7 +495,6 @@ function processNewTraces(newTraces) {
       event.platform_id = trace.fields?.platform_id || event.platform_id;
       if (trace.fields?.platform_name) {
         event.platform_name = trace.fields.platform_name;
-        event.platform_icon = getPlatformIcon(event.platform_name) || "";
       }
       event.first_time = Math.min(event.first_time, trace.time || event.first_time);
       event.last_time = Math.max(event.last_time, trace.time || event.last_time);
@@ -889,6 +887,7 @@ function animateTraceListInsertion(insertedIds) {
 }
 
 onMounted(async () => {
+  void ensurePlatformLogosLoaded();
   durationTimer.value = setInterval(() => { clockNow.value = Date.now() / 1000; }, 1000);
   const initialHistory = fetchTraceHistory();
   connectSSE();
@@ -1040,7 +1039,7 @@ onBeforeUnmount(() => {
           </template>
           <template #item.platform="{ item: { event } }">
             <span class="trace-item-platform" :title="event.platform_id || event.platform_name">
-              <img v-if="event.platform_icon && !failedPlatformLogos.has(event.platform_icon)" :src="event.platform_icon" :alt="event.platform_name" @error="failedPlatformLogos.add(event.platform_icon)" />
+              <img v-if="getPlatformIcon(event.platform_name) && !failedPlatformLogos.has(getPlatformIcon(event.platform_name))" :src="getPlatformIcon(event.platform_name)" :alt="event.platform_name" @error="failedPlatformLogos.add(getPlatformIcon(event.platform_name))" />
               <Activity v-else :size="16" aria-hidden="true" />
             </span>
           </template>
@@ -1137,11 +1136,11 @@ onBeforeUnmount(() => {
                 :style="{ '--stack-index': iconIndex }"
               >
                 <img
-                  v-if="record.action === 'event_received' && selectedEvent.platform_icon && !failedPlatformLogos.has(selectedEvent.platform_icon)"
+                  v-if="record.action === 'event_received' && getPlatformIcon(selectedEvent.platform_name) && !failedPlatformLogos.has(getPlatformIcon(selectedEvent.platform_name))"
                   class="timeline-platform-logo"
-                  :src="selectedEvent.platform_icon"
+                  :src="getPlatformIcon(selectedEvent.platform_name)"
                   alt=""
-                  @error="failedPlatformLogos.add(selectedEvent.platform_icon)"
+                  @error="failedPlatformLogos.add(getPlatformIcon(selectedEvent.platform_name))"
                 />
                 <img
                   v-else-if="record.kind === 'plugin_handler'"
