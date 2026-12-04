@@ -29,7 +29,15 @@ def _iter_message_components(event: AstrMessageEvent):
 
 
 def _empty_mention_has_content(event: AstrMessageEvent) -> bool:
-    """Whether a waiter turn carries text, including a transcribed reply chain."""
+    """Whether a waiter turn carries text, including a transcribed reply chain.
+
+    Args:
+        event: The message event received while the waiter window is open.
+
+    Returns:
+        bool: True when either the event text or the formatted reply chain has
+            non-whitespace content.
+    """
     text = event.message_str or ""
     if not text.strip():
         text = ReplyChainParser().format_embedded_replies(event)
