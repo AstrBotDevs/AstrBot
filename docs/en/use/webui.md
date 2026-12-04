@@ -150,7 +150,7 @@ The page title and section navigation stay fixed while only the settings pane on
 
 - `General`: timezone, external callback address, logs, cache, and the user experience improvement program. Below `Cache`, find `User Experience Improvement Program` and turn on `Disable User Experience Improvement Program` to stop uploading usage statistics.
 - `Appearance`: theme colors.
-- `Network`: HTTP proxy, Python package sources, and GitHub proxy. For the address to use when AstrBot runs in Docker, see [Deploy with Docker](/en/deploy/astrbot/docker.md).
+- `Network`: HTTP proxy, Python package sources, and GitHub proxy. For the address to use when AstrBot runs in Docker, see [Deploy with Docker](../deploy/astrbot/docker.md).
 - `Security`: WebUI HTTPS, login rate limits, and TOTP.
 - `Maintenance`: backup, restore, diagnostic export, restart, and Reopen setup.
 - `OpenAPI`: developer access keys.
@@ -285,7 +285,7 @@ Modify the `port` in the `dashboard` configuration in the data/cmd_config.json f
 Modify the `password` in the `dashboard` configuration in the data/cmd_config.json file and delete the entire password key-value pair.
 
 > [!TIP]
-> For more details, see [FAQ - Forgot Dashboard Password](/en/faq.md#forgot-dashboard-password).
+> For more details, see [FAQ - Forgot Dashboard Password](../faq.md#forgot-dashboard-password).
 
 ## ChatUI workbench
 

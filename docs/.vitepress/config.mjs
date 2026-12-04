@@ -1,12 +1,15 @@
 import { defineConfig } from "vitepress";
 import { head } from "./config/head";
 
-// 首页已移除：dev/preview 服务器里把 / 直接 308 到 /what-is-astrbot
-// （生产环境的 301 在 vercel.json 与 public/_redirects 中）
+// Redirect web entry pages in the dev server; production uses 301 rules in vercel.json and public/_redirects.
 const homepageRedirects = {
   "/": "/what-is-astrbot",
+  "/index": "/what-is-astrbot",
+  "/index.html": "/what-is-astrbot",
   "/en": "/en/what-is-astrbot",
   "/en/": "/en/what-is-astrbot",
+  "/en/index": "/en/what-is-astrbot",
+  "/en/index.html": "/en/what-is-astrbot",
 };
 
 function homepageRedirectPlugin() {
