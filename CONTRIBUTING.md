@@ -54,6 +54,10 @@ ruff check .
 
 如果您使用 VSCode，可以安装 `Ruff` 插件。
 
+##### PR 测试与全量触发
+
+- PR CI 通过 `scripts/select_tests.py` 按静态依赖增量选测（涉及核心或共享基建改动时自动回退全量）；如需强制运行完整三端测试，可添加 `run-full-tests` 标签或在 PR 标题中加入 `[full-test]` 后推送或手动重跑 `Tests`。
+
 ##### PR 功能完整性验证（推荐）
 
 如果您希望在本地做一套接近 CI 的完整验证，可使用：
@@ -130,6 +134,10 @@ We use Ruff as our code formatter and static analysis tool. Before submitting yo
 ruff format .
 ruff check .
 ```
+
+##### PR Selective Testing
+
+- PR CI runs impacted tests via `scripts/select_tests.py` (failing open to the full suite on shared/core changes); add the `run-full-tests` label or `[full-test]` in the PR title and push or re-run `Tests` to force a full 3-OS run.
 
 ##### PR completeness checks (recommended)
 
