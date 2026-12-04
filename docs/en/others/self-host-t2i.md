@@ -14,12 +14,37 @@ This interface can ensure normal response for most of the time. However, due to 
 
 You can choose to self-host the text-to-image service to improve response speed.
 
-```bash
-docker run -itd -p 8999:8999 soulter/astrbot-t2i-service:latest
+## AstrBot deployed with Docker Compose
+
+In the `compose.yml` used to deploy AstrBot, add `t2i` under the existing `services` key alongside `astrbot`.
+
+```yaml
+services:
+  # Keep the existing astrbot service here
+  t2i:
+    image: soulter/astrbot-t2i-service:latest
 ```
 
-After deployment, go to AstrBot Dashboard -> Config -> Ext. Under "Text-to-Image," set `Text-to-Image Strategy` to `remote`. The `Text-to-Image Service API Endpoint` field will then appear; set it to the URL of your deployed service.
+Run the following command from the directory containing `compose.yml`.
 
-> If you deployed AstrBot using the Docker tutorial in this documentation, the URL should be `http://<t2i-service-container-name>:8999`.
+```bash
+docker compose up -d t2i
+```
 
-> If you deployed on the same machine as AstrBot, the URL should be `http://localhost:8999`.
+Both services join the same Compose network by default. AstrBot can reach the service by the name `t2i` without publishing port `8999` to the host. If `astrbot` uses a custom network, attach `t2i` to that same network.
+
+Use `http://t2i:8999/text2img` as the endpoint in AstrBot. Inside the AstrBot container, `localhost` refers to that container itself.
+
+## AstrBot running directly on the host
+
+Start the text-to-image container on the same machine and bind its port to the host's loopback address.
+
+```bash
+docker run -d -p 127.0.0.1:8999:8999 soulter/astrbot-t2i-service:latest
+```
+
+Use `http://127.0.0.1:8999/text2img` as the endpoint in AstrBot.
+
+## Set the endpoint in AstrBot
+
+In the AstrBot Dashboard, go to **Config → Extensions → Text-to-Image**. Enable **Text-to-Image Output** and set **Text-to-Image Strategy** to `remote`. Enter the endpoint in **Text-to-Image Service API Endpoint** and save.
