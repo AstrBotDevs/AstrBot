@@ -1438,7 +1438,6 @@ async def test_empty_output_retries_exhausted_then_uses_fallback_provider(
     assert fallback_provider.call_count == 1
 
 
-
 @pytest.mark.asyncio
 async def test_stop_signal_returns_aborted_and_discards_partial_message(
     runner, provider_request, mock_tool_executor, mock_hooks
@@ -1491,7 +1490,11 @@ async def test_stop_signal_returns_aborted_and_discards_partial_message(
         for message in runner.run_context.messages
     )
 
-    cancelled = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+    cancelled = [
+        call.args[0]
+        for call in sink.await_args_list
+        if call.args[0].type == "message.appended"
+    ]
     assert len(cancelled) == 1
     assert cancelled[0].data["status"] == "cancelled"
     assert cancelled[0].data["usage"]["output_tokens"] == 1
@@ -1552,7 +1555,11 @@ async def test_stop_cancels_provider_before_first_response(
     with pytest.raises(StopAsyncIteration):
         await step_iter.__anext__()
 
-    cancelled = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+    cancelled = [
+        call.args[0]
+        for call in sink.await_args_list
+        if call.args[0].type == "message.appended"
+    ]
     assert len(cancelled) == 1
     assert cancelled[0].data["status"] == "cancelled"
     assert cancelled[0].data["message"]["_no_save"] is True
@@ -1698,12 +1705,14 @@ async def test_steering_appends_user_messages_after_all_tool_results(
         streaming=False,
     )
 
-    mock_provider.text_chat = AsyncMock(return_value=LLMResponse(
-        role="assistant",
-        tools_call_name=["test_tool"] * tool_count,
-        tools_call_args=[{"query": "test"}] * tool_count,
-        tools_call_ids=[f"call_{index}" for index in range(tool_count)],
-    ))
+    mock_provider.text_chat = AsyncMock(
+        return_value=LLMResponse(
+            role="assistant",
+            tools_call_name=["test_tool"] * tool_count,
+            tools_call_args=[{"query": "test"}] * tool_count,
+            tools_call_ids=[f"call_{index}" for index in range(tool_count)],
+        )
+    )
     tickets = []
     async for event in runner.step():
         if event.type == "tool.started" and not tickets:
@@ -1720,12 +1729,17 @@ async def test_steering_appends_user_messages_after_all_tool_results(
     assert provider_request.tool_calls_result
     results = provider_request.tool_calls_result[0].tool_calls_result
     assert [result.content for result in results] == ["工具执行结果"] * tool_count
-    tail = runner.run_context.messages[-(tool_count + 2):]
+    tail = runner.run_context.messages[-(tool_count + 2) :]
     assert [message.role for message in tail] == [
-        "assistant", *(["tool"] * tool_count), "user",
+        "assistant",
+        *(["tool"] * tool_count),
+        "user",
     ]
     first, second, reminder = tail[-1].content
-    assert [first, second] == [TextPart(text="follow up 1"), TextPart(text="\nfollow up 2")]
+    assert [first, second] == [
+        TextPart(text="follow up 1"),
+        TextPart(text="\nfollow up 2"),
+    ]
     assert reminder._no_save
     assert "<system_reminder>" in reminder.text
     assert "user-visible text" in reminder.text
@@ -2303,7 +2317,8 @@ async def test_follow_up_after_stop_not_added_to_context(
     )
     assert ticket_before.resolved.is_set()
     assert ticket_before.consumed == any(
-        message.role == "user" and message.content == [TextPart(text="valid before stop")]
+        message.role == "user"
+        and message.content == [TextPart(text="valid before stop")]
         for message in runner.run_context.messages
     )
 
@@ -2488,13 +2503,18 @@ async def test_event_journal_records_requests_tools_and_final_context(
     await db.initialize()
     try:
         conv = await db.create_conversation("umo", "p")
-        writer = ConversationEventWriter(db.conversation_store, await db.conversation_store.read(conv.conversation_id))
+        writer = ConversationEventWriter(
+            db.conversation_store,
+            await db.conversation_store.read(conv.conversation_id),
+        )
         provider = VaryingUsageProvider()
         sink = AsyncMock(wraps=writer.consume)
         await runner.reset(
-            provider=provider, request=provider_request,
+            provider=provider,
+            request=provider_request,
             run_context=ContextWrapper(context=None),
-            tool_executor=mock_tool_executor, agent_hooks=mock_hooks,
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
             streaming=streaming,
             conversation_event_sink=sink,
         )
@@ -2515,9 +2535,15 @@ async def test_event_journal_records_requests_tools_and_final_context(
         assert "request.started" not in types and "request.finished" not in types
         assert "tool.started" not in types and "tool.finished" not in types
         runtime_types = [event.type for event in runtime_events]
-        assert runtime_types.count("tool.started") == runtime_types.count("tool.finished") == 1
+        assert (
+            runtime_types.count("tool.started")
+            == runtime_types.count("tool.finished")
+            == 1
+        )
         assert types[-1] == "turn.finished"
-        assistant_events = [e for e in events if e.type == "message.appended" and "status" in e.payload]
+        assistant_events = [
+            e for e in events if e.type == "message.appended" and "status" in e.payload
+        ]
         assert [e.event_id for e in assistant_events] == [
             e.request_id for e in runtime_events if e.type == "request.started"
         ]
@@ -2527,11 +2553,21 @@ async def test_event_journal_records_requests_tools_and_final_context(
         assert sum(item["cached_input_tokens"] for item in usage) == 30
         finished_tool = next(e for e in runtime_events if e.type == "tool.finished")
         assert finished_tool.status == "completed"
-        tool_message = next(e.payload["message"] for e in events if e.type == "message.appended" and e.payload["message"]["role"] == "tool")
+        tool_message = next(
+            e.payload["message"]
+            for e in events
+            if e.type == "message.appended" and e.payload["message"]["role"] == "tool"
+        )
         assert tool_message["tool_call_id"] == "call_varying_usage"
         assert "工具执行结果" in str(tool_message["content"])
         history = (await db.conversation_store.read(conv.conversation_id)).messages
-        assert [m["role"] for m in history] == ["user", "assistant", "tool", "user", "assistant"]
+        assert [m["role"] for m in history] == [
+            "user",
+            "assistant",
+            "tool",
+            "user",
+            "assistant",
+        ]
         assert ticket is not None and ticket.consumed
         assert history[-2]["content"] == [{"type": "text", "text": "steering input"}]
         assert history[-1]["content"] == [{"type": "text", "text": "final"}]
@@ -2552,9 +2588,14 @@ async def test_journal_failure_does_not_retry_a_model_or_fallback(
 
     primary, fallback = MockProvider(), MockProvider()
     await runner.reset(
-        provider=primary, fallback_providers=[fallback], request=provider_request,
-        run_context=ContextWrapper(context=None), tool_executor=mock_tool_executor,
-        agent_hooks=mock_hooks, streaming=False, conversation_event_sink=persist,
+        provider=primary,
+        fallback_providers=[fallback],
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        conversation_event_sink=persist,
     )
     with pytest.raises(ConversationPersistenceError):
         await collect_events(runner.step())
@@ -2584,9 +2625,13 @@ async def test_tool_call_message_is_acknowledged_before_creating_executor(
         return True
 
     await runner.reset(
-        provider=provider, request=provider_request,
-        run_context=ContextWrapper(context=None), tool_executor=executor,
-        agent_hooks=mock_hooks, streaming=False, conversation_event_sink=persist,
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        conversation_event_sink=persist,
     )
     with pytest.raises(ConversationPersistenceError):
         await collect_events(runner.step_until_done(3))
@@ -2844,7 +2889,11 @@ async def test_lifecycle_cancellation_during_async_work(
     assert runner.run_context.run_end_reason == "cancelled"
     assert runner.done()
 
-    recorded = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+    recorded = [
+        call.args[0]
+        for call in sink.await_args_list
+        if call.args[0].type == "message.appended"
+    ]
     assert len(recorded) == 1 and recorded[0].data["status"] == "cancelled"
 
 
@@ -2868,7 +2917,9 @@ async def test_lifecycle_budget_exit_and_final_request_failure(
     event.get_platform_name.return_value = "test"
     if provider_error:
         mock_provider.text_chat = AsyncMock(
-            return_value=LLMResponse(role="err", completion_text="summary failed", usage=TokenUsage(output=3))
+            return_value=LLMResponse(
+                role="err", completion_text="summary failed", usage=TokenUsage(output=3)
+            )
         )
     await runner.reset(
         provider=mock_provider,
@@ -2892,7 +2943,11 @@ async def test_lifecycle_budget_exit_and_final_request_failure(
     )
 
     if provider_error:
-        failed = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+        failed = [
+            call.args[0]
+            for call in sink.await_args_list
+            if call.args[0].type == "message.appended"
+        ]
         assert len(failed) == 1
         assert failed[0].data["status"] == "failed"
         assert failed[0].data["usage"]["output_tokens"] == 3
@@ -3064,12 +3119,19 @@ async def test_steering_restarts_model_generation_in_the_same_step(
     assert original == TextPart(text="change direction")
     assert "user-visible text" in reminder.text
     assert [message.role for message in runner.run_context.messages] == [
-        "user", "user", "assistant",
+        "user",
+        "user",
+        "assistant",
     ]
     finished = [event for event in events if event.type == "request.finished"]
-    expected = ["completed", "cancelled", "completed"] if requery else [
-        "cancelled", "completed",
-    ]
+    expected = (
+        ["completed", "cancelled", "completed"]
+        if requery
+        else [
+            "cancelled",
+            "completed",
+        ]
+    )
     assert [event.status for event in finished] == expected
     assert all(event.error is None for event in finished)
     abandoned = [
@@ -3121,7 +3183,9 @@ async def test_running_tool_returns_its_real_result_before_steering(
             calls.append(tool.name)
             started.set()
             await release.wait()
-            yield CallToolResult(content=[TextContent(type="text", text="finished once")])
+            yield CallToolResult(
+                content=[TextContent(type="text", text="finished once")]
+            )
 
     provider = VaryingUsageProvider()
     original_chat = provider.text_chat
@@ -3132,9 +3196,13 @@ async def test_running_tool_returns_its_real_result_before_steering(
 
     provider.text_chat = capture_request
     await runner.reset(
-        provider=provider, request=provider_request,
-        run_context=ContextWrapper(context=context), tool_executor=SlowExecutor,
-        agent_hooks=mock_hooks, streaming=False, enforce_max_turns=1,
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=context),
+        tool_executor=SlowExecutor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        enforce_max_turns=1,
     )
     turn = asyncio.create_task(collect_events(runner.step_until_done(3)))
     try:
@@ -3155,7 +3223,10 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert ticket.consumed and ticket.resolved.is_set()
     assert len(requests) == 2
     assert [message.role for message in requests[1]] == [
-        "user", "assistant", "tool", "user",
+        "user",
+        "assistant",
+        "tool",
+        "user",
     ]
     assert requests[1][-2].content == "finished once"
     original, reminder = requests[1][-1].content
@@ -3452,15 +3523,36 @@ async def test_failover_soft_cooldown_preserves_order_skips_all_fail_and_is_boun
         ToolLoopAgentRunner.clear_provider_failover_cooldowns()
         helper = ToolLoopAgentRunner()
         ok = _ToggleableNamedProvider("bound-ok")
+        kept_failed = []
         for idx in range(3):
             clock[0] += 1.0
             failed = _ToggleableNamedProvider(f"bound-fail-{idx}")
+            kept_failed.append(failed)
             helper._record_failover_outcome(ok, [failed])
         assert len(runner_module._PROVIDER_FAILOVER_COOLDOWNS) == 2
-        assert "bound-fail-0" not in runner_module._PROVIDER_FAILOVER_COOLDOWNS
-        assert set(runner_module._PROVIDER_FAILOVER_COOLDOWNS) == {
-            "bound-fail-1",
-            "bound-fail-2",
+        cooled_ids = {
+            provider_id for provider_id, _ in runner_module._PROVIDER_FAILOVER_COOLDOWNS
         }
+        assert "bound-fail-0" not in cooled_ids
+        assert cooled_ids == {"bound-fail-1", "bound-fail-2"}
+
+        # Fresh provider instances with the same ID must not inherit a stale instance's cooldown.
+        fresh_primary = _ToggleableNamedProvider("bound-fail-2", reply_text="fresh-ok")
+        assert helper._order_candidates_with_cooldown([fresh_primary, ok]) == [
+            fresh_primary,
+            ok,
+        ]
+
+        # Older concurrent failure must not re-cool a provider after a newer success cleared it.
+        ToolLoopAgentRunner.clear_provider_failover_cooldowns()
+        recovered = _ToggleableNamedProvider("concurrent-p")
+        fallback_p = _ToggleableNamedProvider("concurrent-f")
+        stale_failure_seq = ToolLoopAgentRunner._next_failover_seq()
+        helper._record_failover_outcome(recovered, [])
+        helper._record_failover_outcome(fallback_p, [(recovered, stale_failure_seq)])
+        assert helper._order_candidates_with_cooldown([recovered, fallback_p]) == [
+            recovered,
+            fallback_p,
+        ]
     finally:
         ToolLoopAgentRunner.clear_provider_failover_cooldowns()

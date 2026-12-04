@@ -46,6 +46,7 @@ _ERROR_PAYLOAD_TEXT_KEYS = (
 )
 _MAX_ERROR_PAYLOAD_DEPTH = 4
 _MAX_ERROR_PAYLOAD_LIST_ITEMS = 10
+_MAX_ERROR_BODY_BYTES = 65_536
 
 
 def _iter_payload_texts(payload: Any, *, depth: int = 0) -> Iterator[str]:
@@ -69,57 +70,94 @@ def _iter_payload_texts(payload: Any, *, depth: int = 0) -> Iterator[str]:
             yield from _iter_payload_texts(item, depth=depth + 1)
 
 
+def _iter_bounded_text(raw_text: str) -> Iterator[str]:
+    stripped = raw_text.strip()
+    if not stripped:
+        return
+    bounded = stripped[:_MAX_ERROR_BODY_BYTES]
+    if len(stripped) <= _MAX_ERROR_BODY_BYTES:
+        try:
+            parsed = json.loads(bounded)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (dict, list, str)):
+            yield from _iter_payload_texts(parsed)
+    yield bounded
+
+
 def _iter_error_texts(error: BaseException) -> Iterator[str]:
-    """Yield readable error text fragments from provider SDK exceptions."""
+    """Yield readable error text fragments from provider SDK exceptions.
+
+    Args:
+        error: Exception raised by an upstream provider SDK or HTTP client.
+
+    Yields:
+        Bounded error text fragments extracted from structured payloads,
+        HTTP response bodies, and exception messages.
+    """
     for attr in ("details", "body", "response_json"):
         candidate = getattr(error, attr, None)
         if isinstance(candidate, (dict, list)):
             yield from _iter_payload_texts(candidate)
         elif isinstance(candidate, str) and candidate.strip():
-            try:
-                parsed = json.loads(candidate)
-            except ValueError:
-                parsed = None
-            if isinstance(parsed, (dict, list, str)):
-                yield from _iter_payload_texts(parsed)
-            yield candidate
+            yield from _iter_bounded_text(candidate)
 
     response = getattr(error, "response", None)
     if response is not None:
-        parsed_response = None
+        raw_bytes: bytes | bytearray | memoryview | None = None
         try:
-            parsed_response = response.json()
+            content = getattr(response, "content", None)
+            if isinstance(content, (bytes, bytearray, memoryview)):
+                raw_bytes = content
         except Exception:
-            parsed_response = None
-        if isinstance(parsed_response, (dict, list, str)):
-            yield from _iter_payload_texts(parsed_response)
+            # Unread streaming httpx responses raise ResponseNotRead;
+            # ignore body inspection rather than masking the upstream error.
+            raw_bytes = None
+
+        if raw_bytes is not None:
+            if raw_bytes:
+                bounded_text = bytes(raw_bytes[:_MAX_ERROR_BODY_BYTES]).decode(
+                    "utf-8", errors="replace"
+                )
+                if len(raw_bytes) <= _MAX_ERROR_BODY_BYTES:
+                    yield from _iter_bounded_text(bounded_text)
+                elif bounded_text.strip():
+                    yield bounded_text
         else:
             try:
                 raw_text = getattr(response, "text", None)
             except Exception:
-                # Unread streaming httpx responses raise ResponseNotRead;
-                # ignore body inspection rather than masking the upstream error.
                 raw_text = None
             if isinstance(raw_text, str) and raw_text.strip():
+                yield from _iter_bounded_text(raw_text)
+            else:
+                parsed_response = None
                 try:
-                    parsed = json.loads(raw_text)
-                except ValueError:
-                    parsed = None
-                if isinstance(parsed, (dict, list, str)):
-                    yield from _iter_payload_texts(parsed)
-                yield raw_text
+                    parsed_response = response.json()
+                except Exception:
+                    parsed_response = None
+                if isinstance(parsed_response, (dict, list, str)):
+                    yield from _iter_payload_texts(parsed_response)
 
     message = getattr(error, "message", None)
     if isinstance(message, str) and message.strip():
-        yield message
+        yield message[:_MAX_ERROR_BODY_BYTES]
 
     error_str = str(error)
     if error_str.strip():
-        yield error_str
+        yield error_str[:_MAX_ERROR_BODY_BYTES]
 
 
 def _is_deterministic_exhaustion_error(error: BaseException) -> bool:
-    """Check whether an upstream error reports deterministic exhaustion."""
+    """Check whether an upstream error reports deterministic exhaustion.
+
+    Args:
+        error: Exception raised by an upstream provider request.
+
+    Returns:
+        True when the error matches a deterministic credential, channel, or
+        quota exhaustion marker that should fail fast instead of retrying.
+    """
     for text in _iter_error_texts(error):
         normalized = " ".join(re.sub(r"[_-]+", " ", text.lower()).split())
         if any(marker in normalized for marker in _NON_RETRYABLE_EXHAUSTION_MARKERS):

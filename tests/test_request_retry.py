@@ -202,7 +202,9 @@ class _DummySDKServerError(Exception):
         ),
         lambda: httpx.HTTPStatusError(
             "Server error '500 Internal Server Error'",
-            request=httpx.Request("POST", "https://api.example.com/v1/chat/completions"),
+            request=httpx.Request(
+                "POST", "https://api.example.com/v1/chat/completions"
+            ),
             response=httpx.Response(
                 500,
                 request=httpx.Request(
@@ -259,7 +261,9 @@ async def test_retry_provider_request_fails_fast_on_deterministic_exhaustion(
         ),
         lambda: httpx.HTTPStatusError(
             "Server error '500 Internal Server Error'",
-            request=httpx.Request("POST", "https://api.example.com/v1/chat/completions"),
+            request=httpx.Request(
+                "POST", "https://api.example.com/v1/chat/completions"
+            ),
             response=httpx.Response(
                 500,
                 request=httpx.Request(
