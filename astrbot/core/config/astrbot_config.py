@@ -24,6 +24,18 @@ DASHBOARD_INITIAL_PASSWORD_ENV = "ASTRBOT_DASHBOARD_INITIAL_PASSWORD"
 DASHBOARD_RESET_PASSWORD_ENV = "ASTRBOT_RESET_DASHBOARD_PASSWORD"
 logger = logging.getLogger("astrbot")
 
+_DEFAULT_VALUE_TYPES = {
+    "int": int,
+    "float": (int, float),
+    "bool": bool,
+    "string": str,
+    "text": str,
+    "list": list,
+    "file": list,
+    "template_list": list,
+    "dict": dict,
+}
+
 
 class RateLimitStrategy(enum.Enum):
     STALL = "stall"
@@ -176,6 +188,15 @@ class AstrBotConfig(dict):
                     )
                 if "default" in v:
                     default = v["default"]
+                    expected_type = _DEFAULT_VALUE_TYPES.get(v["type"])
+                    if expected_type is not None and (
+                        not isinstance(default, expected_type)
+                        or (v["type"] in {"int", "float"} and isinstance(default, bool))
+                    ):
+                        raise TypeError(
+                            f"Default value for config field '{k}' does not match "
+                            f"schema type '{v['type']}'",
+                        )
                 else:
                     default = DEFAULT_VALUE_MAP[v["type"]]
 
