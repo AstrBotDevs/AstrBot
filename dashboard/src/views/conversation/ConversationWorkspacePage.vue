@@ -36,7 +36,10 @@ import {
   askForConfirmation as askForConfirmationDialog,
   useConfirmDialog,
 } from "@/utils/confirmDialog";
-import { getPlatformIcon } from "@/utils/platformUtils";
+import {
+  ensurePlatformLogosLoaded,
+  getPlatformIcon,
+} from "@/utils/platformUtils";
 
 type UmoInfo = {
   umo?: string;
@@ -241,6 +244,7 @@ watch([selectedBotIds, selectedTypes, sortValue, groupBySession], () => {
 });
 
 onMounted(async () => {
+  void ensurePlatformLogosLoaded();
   await Promise.all([fetchFilterOptions(), fetchConversations()]);
 });
 

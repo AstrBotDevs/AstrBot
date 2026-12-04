@@ -345,10 +345,14 @@ class StatService:
                         .where(PlatformStat.timestamp >= window_start)
                         .order_by(col(PlatformStat.timestamp)),
                     )
-                    # Convert to (epoch_seconds, count, platform_id) tuples once.
                     rows = [
-                        (int(r.timestamp.timestamp()), r.count, r.platform_id)
-                        for r in platform_result.scalars().all()
+                        (
+                            int(row.timestamp.timestamp()),
+                            row.count,
+                            row.platform_id,
+                            row.platform_type,
+                        )
+                        for row in platform_result.scalars().all()
                     ]
                     total_messages = (
                         await session.execute(
@@ -367,8 +371,11 @@ class StatService:
                     message_time_based_stats.append([bucket_end, cnt])
 
                 per_platform: dict[str, int] = defaultdict(int)
-                for _, count, platform_id in rows:
+                platform_type_by_id: dict[str, str] = {}
+                for _, count, platform_id, platform_type in rows:
                     per_platform[platform_id] += count
+                    # Rows are sorted by timestamp, so the last type is the most recent.
+                    platform_type_by_id[platform_id] = platform_type
                 result.update(
                     {
                         "message_count": total_messages,
@@ -376,6 +383,7 @@ class StatService:
                         "platform": [
                             {
                                 "name": platform_id,
+                                "platform_type": platform_type_by_id[platform_id],
                                 "count": count,
                                 "timestamp": int(window_start.timestamp()),
                             }
