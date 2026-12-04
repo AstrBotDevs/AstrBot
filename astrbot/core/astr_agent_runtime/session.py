@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from astrbot.core import logger
 from astrbot.core.agent.events import RuntimeExecutionError, TurnPrepared
-from astrbot.core.agent.input import format_input_content
+from astrbot.core.agent.input import FileInput, ImageInput, format_input_content
 from astrbot.core.agent.message import ContentPart, Message, TextPart
 from astrbot.core.agent.runtime import (
     AgentInput,
@@ -20,6 +20,7 @@ from astrbot.core.agent.runtime import (
     TurnStatus,
 )
 from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
+from astrbot.core.message.components import Image, Reply
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.utils.active_event_registry import active_event_registry
@@ -47,6 +48,7 @@ class NativeAgentSession(AgentSession):
         self.runtime = runtime
         self._runner: AgentRunner | None = None
         self._steering: list[tuple[FollowUpTicket, InputReceipt]] = []
+        self._deferred_steering: list[InputReceipt] = []
 
     def _build_config(self, turn: AgentTurn) -> MainAgentBuildConfig:
         """Resolve the native settings for the upcoming turn.
@@ -256,6 +258,9 @@ class NativeAgentSession(AgentSession):
                 )
             )
         finally:
+            for receipt in self._deferred_steering:
+                receipt.resolve(False)
+            self._deferred_steering.clear()
             runner._resolve_unconsumed_follow_ups()
             for ticket, receipt in self._steering:
                 if not receipt.done():
@@ -308,10 +313,43 @@ class NativeAgentSession(AgentSession):
             input: Additional authorized input.
 
         Returns:
-            Receipt settled after durable consumption, or None if rejected.
+            Receipt settled after durable consumption, or False on settlement
+            when ordinary preparation is required; None if rejected.
         """
         if self._runner is None:
             return None
+        request = None
+        if self.is_main:
+            from .main_session import MainAgentInput
+
+            request = input.request if isinstance(input, MainAgentInput) else None
+            if request is None:
+                request = input.event.get_extra("provider_request")
+        # Explicit requests also carry prompt/context metadata that text-only
+        # steering cannot preserve. Portable attachments replace source media,
+        # while a portable text override retains it.
+        if request is not None:
+            needs_preparation = True
+        elif input.content is not None and (
+            not self.is_main
+            or any(isinstance(part, (ImageInput, FileInput)) for part in input.content)
+        ):
+            needs_preparation = any(
+                isinstance(part, ImageInput) for part in input.content
+            )
+        else:
+            # Replies may resolve images from embedded containers or remotely;
+            # leave their complete interpretation to ordinary preparation.
+            needs_preparation = any(
+                isinstance(component, (Image, Reply))
+                for component in input.event.get_messages()
+            )
+        if needs_preparation or self._deferred_steering or self.pending_turn_count:
+            # Keep Core's capture-time FIFO until normal preparation can run.
+            # Later text must not merge ahead of an earlier deferred image.
+            receipt = InputReceipt()
+            self._deferred_steering.append(receipt)
+            return receipt
         if input.content is not None:
             text = format_input_content(input.content)
             temp_text = None

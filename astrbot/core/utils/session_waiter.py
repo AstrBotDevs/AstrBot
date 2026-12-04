@@ -93,7 +93,14 @@ class SessionController:
 
 
 class SessionFilter:
-    """如何界定一个会话"""
+    """Define which events belong to a waiting session.
+
+    Attributes:
+        wake_as_command: Whether matching input inherits command wakeup before
+            handler selection. Ordinary waiter callbacks keep this disabled.
+    """
+
+    wake_as_command: bool = False
 
     @abc.abstractmethod
     def filter(self, event: AstrMessageEvent) -> str:
@@ -147,39 +154,78 @@ class SessionWaiter:
 
     def _cleanup(self, error: Exception | None = None) -> None:
         """清理会话"""
-        USER_SESSIONS.pop(self.session_id, None)
-        try:
-            FILTERS.remove(self.session_filter)
-        except ValueError:
-            pass
+        if USER_SESSIONS.get(self.session_id) is self:
+            USER_SESSIONS.pop(self.session_id)
+        # A replacement may reuse this filter while the old wait unwinds.
+        if not any(
+            waiter.session_filter is self.session_filter
+            for waiter in USER_SESSIONS.values()
+        ):
+            FILTERS[:] = [item for item in FILTERS if item is not self.session_filter]
         self.session_controller.stop(error)
 
     @classmethod
-    async def trigger(cls, session_id: str, event: AstrMessageEvent) -> None:
-        """外部输入触发会话处理"""
+    async def trigger(
+        cls,
+        session_id: str,
+        event: AstrMessageEvent,
+        *,
+        dispatched: set["SessionWaiter"] | None = None,
+    ) -> bool:
+        """Dispatch input and report whether the waiter consumed it.
+
+        Args:
+            session_id: Registered session identifier selected by its filter.
+            event: Original incoming event, including its media resources.
+            dispatched: Optional per-event set of exact waiters whose callbacks
+                ran. Populate it only after locked liveness checks, and skip
+                callbacks already in the set even when they returned False.
+
+        Returns:
+            False if no live handler ran or the handler explicitly returned False
+            to continue normal processing. Other returns, including None, preserve
+            the established consumption behavior.
+        """
         session = USER_SESSIONS.get(session_id)
         if not session or session.session_controller.future.done():
-            return
+            return False
 
         async with session._lock:
-            if not session.session_controller.future.done():
-                if session.record_history_chains:
-                    session.session_controller.history_chains.append(
-                        [copy.deepcopy(comp) for comp in event.get_messages()],
-                    )
-                try:
-                    # TODO: 这里使用 create_task，跟踪 task，防止超时后这里 handler 仍然在执行
-                    assert session.handler is not None
+            if (
+                USER_SESSIONS.get(session_id) is not session
+                or session.session_controller.future.done()
+                or (dispatched is not None and session in dispatched)
+            ):
+                return False
+            if session.record_history_chains:
+                session.session_controller.history_chains.append(
+                    [copy.deepcopy(comp) for comp in event.get_messages()],
+                )
+            try:
+                # TODO: Track the handler task so a timeout can cancel it.
+                assert session.handler is not None
+                if dispatched is not None:
+                    dispatched.add(session)
+                return (
                     await session.handler(session.session_controller, event)
-                except Exception as e:
-                    session.session_controller.stop(e)
+                    is not False
+                )
+            except Exception as e:
+                session.session_controller.stop(e)
+                return True
 
 
 def session_waiter(timeout: int = 30, record_history_chains: bool = False):
-    """装饰器：自动将函数注册为 SessionWaiter 处理函数，并等待外部输入触发执行。
+    """Register a callback and wait for matching session input.
 
-    :param timeout: 超时时间（秒）
-    :param record_history_chain: 是否自动记录历史消息链。可以通过 controller.get_history_chains() 获取。深拷贝。
+    Args:
+        timeout: Maximum wait duration in seconds.
+        record_history_chains: Whether to retain detached incoming message chains.
+
+    Returns:
+        A decorator whose callback consumes input by default, including when it
+        returns None. Returning False explicitly lets the original event continue
+        through the normal pipeline.
     """
 
     def decorator(

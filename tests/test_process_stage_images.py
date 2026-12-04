@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from PIL import Image as PILImage
 
-from astrbot.core.agent.events import ExecutionMetrics, TextDelta
+from astrbot.core.agent.input import FileInput, ImageInput, PlainInput
 from astrbot.core.agent.message import (
     ImageURLPart,
     Message,
@@ -24,7 +24,8 @@ from astrbot.core.agent.message import (
     load_messages,
 )
 from astrbot.core.agent.output import PlainOutput
-from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.agent.runtime import AgentInput, AgentPermissions, TurnStatus
+from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime import main_agent as main
 from astrbot.core.astr_agent_runtime import session as native_session
@@ -36,15 +37,16 @@ from astrbot.core.astr_agent_runtime.main_agent import providers as providers_bu
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
 from astrbot.core.astr_agent_runtime.tools.subagent import SUBAGENT_TOOL_NAMES
 from astrbot.core.config.default import DEFAULT_CONFIG
-from astrbot.core.message.components import Image, Plain, Record, Reply
+from astrbot.core.message.components import Image, Node, Plain, Record, Reply
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.pipeline import context_utils
 from astrbot.core.pipeline.preprocess_stage import stage as preprocess
+from astrbot.core.pipeline.process_stage import follow_up
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
     internal,
 )
 from astrbot.core.pipeline.process_stage.stage import ProcessStage
-from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
@@ -506,12 +508,6 @@ async def test_subagent_config_does_not_remove_main_tools(harness):
         (True, False, "tool_b", "Router shared"),
         (False, False, "tool_b", "Router disabled"),
     ]:
-        config = {
-            "main_enable": enabled,
-            "remove_main_duplicate_tools": dedupe,
-            "router_system_prompt": router,
-            "agents": [{"name": "worker", "tools": [assigned]}],
-        }
         harness.config["agent"]["config"]["subagents"] = {
             "enabled": enabled,
             "config_ids": [],
@@ -1289,9 +1285,13 @@ async def test_quoted_voice_transcription_stays_in_the_reply(harness, tmp_path):
         wav.writeframes(b"\x00\x00" * 160)
     harness.config["provider_stt_settings"]["enable"] = True
     harness.context.get_using_stt_provider_async = AsyncMock(
-        return_value=SimpleNamespace(get_text=AsyncMock(return_value="Tomorrow at ten."))
+        return_value=SimpleNamespace(
+            get_text=AsyncMock(return_value="Tomorrow at ten.")
+        )
     )
-    reply = Reply(id="quoted", sender_nickname="Alice", chain=[Record(file=str(audio_path))])
+    reply = Reply(
+        id="quoted", sender_nickname="Alice", chain=[Record(file=str(audio_path))]
+    )
     event = make_event([reply, Plain("Can you explain?")], text="Can you explain?")
 
     await process_event(harness, event, preprocess_first=True)
@@ -1910,3 +1910,953 @@ async def test_only_actually_captioned_images_receive_caption_status(
         assert len(labels) == 1
         assert ("description included as text" in labels[0]) == captioned
         assert ("not included in this request" in labels[0]) != captioned
+
+
+@pytest.mark.asyncio
+async def test_active_native_turn_queues_images_without_text_capture(
+    harness, tmp_path, monkeypatch
+):
+    """Keep image events alive until their ordered multimodal builds finish.
+
+    Args:
+        harness: Real preprocess, request builder and native runtime services.
+        tmp_path: Directory containing synthetic local image sources.
+        monkeypatch: Restore real capture and pause the offline execution boundary.
+    """
+    started = asyncio.Event()
+    release = asyncio.Event()
+    attempts = asyncio.Queue()
+    builds = []
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        builds.append(turn.input.event)
+        if len(builds) == 1:
+            started.set()
+            await release.wait()
+        for path in turn.input.event._temporary_local_files:
+            assert Path(path).exists()
+        return await original_run(runner, turn, max_steps)
+
+    def capture(event, turn=None):
+        result = follow_up.try_capture_follow_up(event, turn)
+        attempts.put_nowait(event)
+        return result
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    monkeypatch.setattr(internal, "try_capture_follow_up", capture)
+    first = make_event(text="start")
+    source_a_dir, source_b_dir = tmp_path / "a", tmp_path / "b"
+    source_a_dir.mkdir()
+    source_b_dir.mkdir()
+    source_a = source_image(source_a_dir, "PNG")
+    source_b = source_image(source_b_dir, "PNG")
+    image_a, image_b = Image(file=str(source_a)), Image(file=str(source_b))
+    pure = make_event([image_a], text="")
+    mixed = make_event([Plain("explain"), image_b], text="explain")
+    pure.track_temporary_local_file(str(source_a))
+    mixed.track_temporary_local_file(str(source_b))
+    temporary = tmp_path / "working.tmp"
+    temporary.write_bytes(b"event-owned working data")
+    pure.track_temporary_local_file(str(temporary))
+
+    async def inbound(event):
+        with event_context(event):
+            await process_event(harness, event, preprocess_first=True)
+
+    tasks = [asyncio.create_task(inbound(first))]
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        assert await attempts.get() is first
+        tasks.append(asyncio.create_task(inbound(pure)))
+        assert await asyncio.wait_for(attempts.get(), 2) is pure
+        tasks.append(asyncio.create_task(inbound(mixed)))
+        assert await asyncio.wait_for(attempts.get(), 2) is mixed
+        runtime = harness.ctx.agent_runtimes["astrbot"]
+        active = runtime.active_turn(first.unified_msg_origin)
+        assert active is not None
+        assert active.session._runner._pending_follow_ups == []
+        assert active.session._steering == []
+        assert builds == [first]
+        assert source_a.exists() and source_b.exists() and temporary.exists()
+        assert all(not task.done() for task in tasks)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*tasks), 5)
+        assert builds == [first, pure, mixed]
+        assert len(harness.captured) == 3
+        for event, runner, component in zip(
+            (pure, mixed), harness.captured[1:], (image_a, image_b)
+        ):
+            assert event.get_messages()[-1] is component
+            assert len(runner.req.image_urls) == 1
+            assert event.get_extra("_follow_up_captured") is None
+            assert not event.is_stopped()
+        assert "explain" in harness.captured[2].req.prompt
+        # The builder retains attachment sources for history, while unrelated
+        # working files remain event-owned and are cleaned after execution.
+        assert source_a.exists() and source_b.exists()
+        assert not temporary.exists()
+        assert not pure._temporary_local_files and not mixed._temporary_local_files
+        assert not follow_up._FOLLOW_UP_ORDER_STATE
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_active_native_turn_still_merges_text_followup(harness, monkeypatch):
+    """Ordinary text keeps native safe-boundary steering and durable capture.
+
+    Args:
+        harness: Offline native runtime and model request recorder.
+        monkeypatch: Restore capture and pause execution before consuming steering.
+    """
+    started = asyncio.Event()
+    release = asyncio.Event()
+    offered = asyncio.Event()
+    original_run = native_session.execute_native_loop
+    merged = []
+
+    def capture(event, turn=None):
+        result = follow_up.try_capture_follow_up(event, turn)
+        if event.message_str == "additional detail":
+            offered.set()
+        return result
+
+    async def run(runner, turn, max_steps):
+        started.set()
+        await release.wait()
+        await runner._append_pending_follow_ups()
+        merged.extend(runner.run_context.messages)
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(internal, "try_capture_follow_up", capture)
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    first = asyncio.create_task(process_event(harness, make_event(text="start")))
+    second = None
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        event = make_event(text="additional detail")
+        second = asyncio.create_task(process_event(harness, event))
+        await asyncio.wait_for(offered.wait(), 2)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(first, second), 5)
+        assert len(harness.captured) == 1
+        assert any(
+            message.role == "user"
+            and any(
+                isinstance(part, TextPart) and part.text == "additional detail"
+                for part in message.content
+            )
+            for message in merged
+            if isinstance(message.content, list)
+        )
+        assert event.get_extra("_follow_up_captured") is not None
+        assert not follow_up._FOLLOW_UP_ORDER_STATE
+    finally:
+        release.set()
+        await asyncio.gather(
+            first, *([second] if second else []), return_exceptions=True
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "portable_path",
+        "portable_url",
+        "quoted",
+        "nested_quote",
+        "idless_node",
+        "text_retains_image",
+        "event_request",
+        "native_request",
+    ],
+)
+async def test_native_effective_images_survive_deferred_preparation(
+    harness, tmp_path, monkeypatch, entry
+):
+    """Keep effective image bytes through steering refusal and ordinary preparation.
+
+    Args:
+        harness: Offline native builder and provider payload recorder.
+        tmp_path: Directory containing a generated image.
+        monkeypatch: Pause only the execution boundary, after real preparation.
+        entry: Supported image-bearing input representation.
+    """
+    from astrbot.core.astr_agent_runtime.main_session import MainAgentInput
+
+    source = source_image(tmp_path, "PNG")
+    image = Image(file=str(source))
+    event = make_event(text="describe")
+    content = None
+    request = None
+    if entry.startswith("portable_"):
+        content = [
+            PlainInput(text="describe"),
+            ImageInput(path=str(source))
+            if entry == "portable_path"
+            else ImageInput(
+                url="data:image/png;base64,"
+                + base64.b64encode(source.read_bytes()).decode()
+            ),
+        ]
+    elif entry in {"quoted", "nested_quote", "idless_node"}:
+        quoted = Reply(
+            id="" if entry == "idless_node" else "inner",
+            chain=[Node(content=[image])] if entry == "idless_node" else [image],
+        )
+        event.message_obj.message = [
+            Plain("describe"),
+            Reply(id="outer", chain=[quoted]) if entry == "nested_quote" else quoted,
+        ]
+    elif entry == "text_retains_image":
+        event.message_obj.message = [image]
+        content = [PlainInput(text="describe")]
+    else:
+        request = ProviderRequest(
+            prompt="describe",
+            extra_user_content_parts=[
+                {"type": "image_url", "image_url": {"url": str(source)}}
+                if entry == "event_request"
+                else ImageURLPart(image_url=ImageURLPart.ImageURL(url=str(source)))
+            ],
+        )
+        if entry == "event_request":
+            event.set_extra("provider_request", request)
+    incoming = (
+        MainAgentInput(event, AgentPermissions(), request=request)
+        if entry == "native_request"
+        else AgentInput(event, AgentPermissions(), content=content)
+    )
+    started, release = asyncio.Event(), asyncio.Event()
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        if turn.input.event.message_str == "start":
+            started.set()
+            await release.wait()
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    runtime = harness.ctx.agent_runtimes["astrbot"]
+    session = await runtime.open_session(event.unified_msg_origin, input=incoming)
+    first = await session.run_turn(
+        AgentInput(make_event(text="start"), AgentPermissions())
+    )
+    resumed = None
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        receipt = first.steer(incoming)
+        assert receipt is not None
+        assert session._runner._pending_follow_ups == []
+        assert not receipt.done()
+        release.set()
+        assert (await first.result()).status == TurnStatus.COMPLETED
+        assert not await receipt
+        # Hold the ordinary UMO guard: preparation must wait for its owner.
+        async with native_session.session_lock_manager.acquire_lock(session.umo):
+            resumed = await session.run_turn(incoming)
+            blocked = asyncio.Event()
+            asyncio.get_running_loop().call_soon(blocked.set)
+            await blocked.wait()
+            assert len(harness.captured) == 1
+        assert (await resumed.result()).status == TurnStatus.COMPLETED
+        assert len(harness.captured) == 2
+        payload = harness.provider.text_chat.await_args.kwargs["contexts"][-1][
+            "content"
+        ]
+        images = [
+            part["image_url"]["url"] for part in payload if part["type"] == "image_url"
+        ]
+        assert len(images) == 1
+        assert images[0].startswith("data:image/png;base64,")
+        assert base64.b64decode(images[0].split(",", 1)[1]) == source.read_bytes()
+        assert source.exists()
+    finally:
+        release.set()
+        await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("override", ["plain", "file", "file_overrides_image"])
+async def test_native_effective_text_still_merges(
+    harness, tmp_path, monkeypatch, override
+):
+    """Do not let discarded source images disable safe portable text steering.
+
+    Args:
+        harness: Offline native session and request builder.
+        tmp_path: Directory for synthetic attachment references.
+        monkeypatch: Pause execution before consuming pending text.
+        override: Supported effective text-only content variant.
+    """
+    source = source_image(tmp_path, "PNG")
+    file = tmp_path / "notes.txt"
+    file.write_text("synthetic notes", encoding="utf-8")
+    event = make_event(
+        [Image(file=str(source))] if override == "file_overrides_image" else None
+    )
+    content = (
+        [PlainInput(text="additional detail")]
+        if override == "plain"
+        else [FileInput(path=str(file), text="notes")]
+    )
+    incoming = AgentInput(event, AgentPermissions(), content=content)
+    started, release = asyncio.Event(), asyncio.Event()
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        started.set()
+        await release.wait()
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    runtime = harness.ctx.agent_runtimes["astrbot"]
+    session = await runtime.open_session(event.unified_msg_origin, input=incoming)
+    first = await session.run_turn(
+        AgentInput(make_event(text="start"), AgentPermissions())
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        receipt = first.steer(incoming)
+        assert receipt is not None
+        release.set()
+        assert (await first.result()).status == TurnStatus.COMPLETED
+        assert await receipt
+        assert len(harness.captured) == 1
+        payload = harness.provider.text_chat.await_args.kwargs["contexts"]
+        texts = [
+            part["text"]
+            for message in payload
+            if isinstance(message["content"], list)
+            for part in message["content"]
+            if part["type"] == "text"
+        ]
+        assert any(
+            "additional detail" in text if override == "plain" else str(file) in text
+            for text in texts
+        )
+    finally:
+        release.set()
+        await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quoted", [False, True])
+async def test_native_deferred_image_precedes_later_text(
+    harness, tmp_path, monkeypatch, quoted
+):
+    """Preserve arrival order even while the earlier image's admission hook waits.
+
+    Args:
+        harness: Real native preparation and pipeline services.
+        tmp_path: Directory for the synthetic image.
+        monkeypatch: Restore capture and coordinate deterministic execution gates.
+        quoted: Whether the first deferred image is inside a nested reply.
+    """
+    source = source_image(tmp_path, "PNG")
+    image = Image(file=str(source))
+    image_event = make_event(
+        [Reply(id="outer", chain=[Reply(id="inner", chain=[image])])]
+        if quoted
+        else [image],
+        text="describe image",
+    )
+    later = make_event(text="later text")
+    started, release = asyncio.Event(), asyncio.Event()
+    image_admitted, allow_image = asyncio.Event(), asyncio.Event()
+    attempts = asyncio.Queue()
+    executions = []
+    original_run = native_session.execute_native_loop
+
+    def capture(event, turn=None):
+        result = follow_up.try_capture_follow_up(event, turn)
+        attempts.put_nowait(event)
+        return result
+
+    async def hook(event, kind, *args, context_observer=None):
+        if event is image_event and kind == EventType.OnWaitingLLMRequestEvent:
+            image_admitted.set()
+            await allow_image.wait()
+        return False
+
+    async def run(runner, turn, max_steps):
+        executions.append(turn.input.event.message_str)
+        if len(executions) == 1:
+            started.set()
+            await release.wait()
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(internal, "try_capture_follow_up", capture)
+    monkeypatch.setattr(context_utils, "call_event_hook", hook)
+    monkeypatch.setattr(builder_build, "call_event_hook", hook)
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    tasks = [asyncio.create_task(process_event(harness, make_event(text="start")))]
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        await attempts.get()
+        tasks.append(asyncio.create_task(process_event(harness, image_event)))
+        assert await asyncio.wait_for(attempts.get(), 2) is image_event
+        tasks.append(asyncio.create_task(process_event(harness, later)))
+        assert await asyncio.wait_for(attempts.get(), 2) is later
+        runtime = harness.ctx.agent_runtimes["astrbot"]
+        active = runtime.active_turn(later.unified_msg_origin)
+        assert active.session._runner._pending_follow_ups == []
+        release.set()
+        await asyncio.wait_for(image_admitted.wait(), 2)
+        assert executions == ["start"]
+        assert not tasks[2].done()
+        allow_image.set()
+        await asyncio.wait_for(asyncio.gather(*tasks), 5)
+        assert executions == ["start", "describe image", "later text"]
+        calls = harness.provider.text_chat.await_args_list
+        image_content = calls[1].kwargs["contexts"][-1]["content"]
+        images = [part for part in image_content if part["type"] == "image_url"]
+        assert len(images) == 1
+        assert (
+            base64.b64decode(images[0]["image_url"]["url"].split(",", 1)[1])
+            == source.read_bytes()
+        )
+        assert image_event.get_extra("_follow_up_captured") is None
+        assert later.get_extra("_follow_up_captured") is None
+        assert not follow_up._FOLLOW_UP_ORDER_STATE
+    finally:
+        release.set()
+        allow_image.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome", ["completed", "failed", "history_failed", "cancelled"]
+)
+async def test_native_deferred_receipts_settle_and_next_turn_can_merge(
+    harness, tmp_path, monkeypatch, outcome
+):
+    """Release deferred inputs on every exit without carrying a stale barrier.
+
+    Args:
+        harness: Offline native session and history services.
+        tmp_path: Directory for a generated image.
+        monkeypatch: Gate execution and inject controlled failure paths.
+        outcome: Active turn settlement path to exercise.
+    """
+    started, release = asyncio.Queue(), asyncio.Event()
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        started.put_nowait(turn)
+        await release.wait()
+        if turn.input.event.message_str == "start" and outcome == "failed":
+            raise RuntimeError("synthetic execution failure")
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    first_input = AgentInput(make_event(text="start"), AgentPermissions())
+    runtime = harness.ctx.agent_runtimes["astrbot"]
+    session = await runtime.open_session(
+        first_input.event.unified_msg_origin, input=first_input
+    )
+    first = await session.run_turn(first_input)
+    try:
+        assert await asyncio.wait_for(started.get(), 2) is first
+        image_input = AgentInput(
+            make_event([Image(file=str(source_image(tmp_path, "PNG")))]),
+            AgentPermissions(),
+        )
+        image_receipt = first.steer(image_input)
+        text_receipt = first.steer(
+            AgentInput(make_event(text="later"), AgentPermissions())
+        )
+        assert image_receipt is not None and text_receipt is not None
+        assert session._runner._pending_follow_ups == []
+        assert not image_receipt.done() and not text_receipt.done()
+        if outcome == "history_failed":
+            harness.context.conversation_manager.update_conversation.side_effect = (
+                RuntimeError("synthetic history failure")
+            )
+        if outcome == "cancelled":
+            await first.cancel()
+        else:
+            release.set()
+        result = await first.result()
+        assert (
+            result.status
+            == {
+                "completed": TurnStatus.COMPLETED,
+                "failed": TurnStatus.FAILED,
+                "history_failed": TurnStatus.FAILED,
+                "cancelled": TurnStatus.CANCELLED,
+            }[outcome]
+        )
+        assert not await image_receipt
+        assert not await text_receipt
+        harness.context.conversation_manager.update_conversation.side_effect = None
+        release.clear()
+        next_turn = await session.run_turn(
+            AgentInput(make_event(text="next"), AgentPermissions())
+        )
+        assert await asyncio.wait_for(started.get(), 2) is next_turn
+        merged = next_turn.steer(
+            AgentInput(make_event(text="safe text"), AgentPermissions())
+        )
+        assert merged is not None
+        release.set()
+        assert (await next_turn.result()).status == TurnStatus.COMPLETED
+        assert await merged
+    finally:
+        release.set()
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_native_reply_cycle_defers_without_walking_graph(
+    harness, tmp_path, monkeypatch
+):
+    """Defer a cyclic in-memory reply without traversing its embedded graph.
+
+    Args:
+        harness: Offline native session services.
+        tmp_path: Directory containing a synthetic image.
+        monkeypatch: Gate the active native executor.
+    """
+    started, release = asyncio.Event(), asyncio.Event()
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        started.set()
+        await release.wait()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    original = AgentInput(make_event(text="start"), AgentPermissions())
+    runtime = harness.ctx.agent_runtimes["astrbot"]
+    session = await runtime.open_session(
+        original.event.unified_msg_origin, input=original
+    )
+    first = await session.run_turn(original)
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        reply = Reply(id="", chain=[])
+        reply.chain.extend([Image(file=str(source_image(tmp_path, "PNG"))), reply])
+        receipt = first.steer(AgentInput(make_event([reply]), AgentPermissions()))
+        assert receipt is not None
+        assert session._runner._pending_follow_ups == []
+        release.set()
+        await first.result()
+        assert not await receipt
+    finally:
+        release.set()
+        await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch", ["umo", "permissions", "delivery", "plugins"])
+async def test_native_rejected_owner_cannot_defer_authorized_text(
+    harness, tmp_path, monkeypatch, mismatch
+):
+    """Run existing ownership checks before an image can establish deferred order.
+
+    Args:
+        harness: Offline native session and request recorder.
+        tmp_path: Directory containing a synthetic image.
+        monkeypatch: Gate execution before safe-boundary text consumption.
+        mismatch: Existing steering authorization gate to violate.
+    """
+    from astrbot.core.agent.runtime import AgentRole
+
+    started, release = asyncio.Event(), asyncio.Event()
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        started.set()
+        await release.wait()
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    original = AgentInput(make_event(text="start"), AgentPermissions())
+    runtime = harness.ctx.agent_runtimes["astrbot"]
+    session = await runtime.open_session(
+        original.event.unified_msg_origin, input=original
+    )
+    first = await session.run_turn(original)
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        event = make_event(
+            [Image(file=str(source_image(tmp_path, "PNG")))],
+            session="other" if mismatch == "umo" else "images",
+        )
+        rejected = AgentInput(event, AgentPermissions())
+        if mismatch == "permissions":
+            rejected.permissions = AgentPermissions(AgentRole.ADMIN)
+        elif mismatch == "delivery":
+            rejected.send_to_user = False
+        elif mismatch == "plugins":
+            event.plugins_name = ["other"]
+        assert first.steer(rejected) is None
+        receipt = first.steer(
+            AgentInput(make_event(text="safe text"), AgentPermissions())
+        )
+        assert receipt is not None
+        release.set()
+        assert (await first.result()).status == TurnStatus.COMPLETED
+        assert await receipt
+    finally:
+        release.set()
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_native_queued_image_precedes_later_steered_text(
+    harness, tmp_path, monkeypatch
+):
+    """Keep text behind an image already accepted by ordinary session scheduling.
+
+    Args:
+        harness: Offline native preparation and provider recorder.
+        tmp_path: Directory containing a synthetic image.
+        monkeypatch: Gate the current execution before text consumption.
+    """
+    source = source_image(tmp_path, "PNG")
+    started, release = asyncio.Event(), asyncio.Event()
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        if turn.input.event.message_str == "start":
+            started.set()
+            await release.wait()
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    first_input = AgentInput(make_event(text="start"), AgentPermissions())
+    runtime = harness.ctx.agent_runtimes["astrbot"]
+    session = await runtime.open_session(
+        first_input.event.unified_msg_origin, input=first_input
+    )
+    first = await session.run_turn(first_input)
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        queued = await first.follow_up(
+            AgentInput(
+                make_event([Image(file=str(source))], text="image"),
+                AgentPermissions(),
+            )
+        )
+        later = AgentInput(make_event(text="later"), AgentPermissions())
+        receipt = first.steer(later)
+        assert receipt is not None
+        assert session._runner._pending_follow_ups == []
+        release.set()
+        assert (await first.result()).status == TurnStatus.COMPLETED
+        assert not await receipt
+        resumed = await session.run_turn(later)
+        assert (await queued.result()).status == TurnStatus.COMPLETED
+        assert (await resumed.result()).status == TurnStatus.COMPLETED
+        assert [runner.req.prompt for runner in harness.captured] == [
+            "start",
+            "image",
+            "later",
+        ]
+        payload = harness.provider.text_chat.await_args_list[1].kwargs["contexts"][-1][
+            "content"
+        ]
+        images = [part for part in payload if part["type"] == "image_url"]
+        assert len(images) == 1
+        assert (
+            base64.b64decode(images[0]["image_url"]["url"].split(",", 1)[1])
+            == source.read_bytes()
+        )
+    finally:
+        release.set()
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_native_pending_text_captures_still_merge(harness, monkeypatch):
+    """Keep multiple text tickets mergeable without a deferred full-event slot.
+
+    Args:
+        harness: Native session services and offline provider recorder.
+        monkeypatch: Gate execution before pending text tickets are consumed.
+    """
+    started, release = asyncio.Event(), asyncio.Event()
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        started.set()
+        await release.wait()
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    original = AgentInput(make_event(text="start"), AgentPermissions())
+    runtime = harness.ctx.agent_runtimes["astrbot"]
+    session = await runtime.open_session(
+        original.event.unified_msg_origin, input=original
+    )
+    first = await session.run_turn(original)
+    captures = []
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        for text in ("first text", "second text"):
+            captured = follow_up.try_capture_follow_up(make_event(text=text), first)
+            assert captured is not None
+            captures.append(captured)
+        release.set()
+        assert (await first.result()).status == TurnStatus.COMPLETED
+        for captured in captures:
+            assert await follow_up.prepare_follow_up_capture(captured) == (True, False)
+        assert len(harness.captured) == 1
+        payload = harness.provider.text_chat.await_args.kwargs["contexts"]
+        texts = [
+            part["text"]
+            for message in payload
+            if isinstance(message["content"], list)
+            for part in message["content"]
+            if part["type"] == "text"
+        ]
+        assert any("first text" in text for text in texts)
+        assert any("second text" in text for text in texts)
+    finally:
+        release.set()
+        await session.close()
+        for captured in captures:
+            await follow_up.finalize_follow_up_capture(
+                captured, activated=False, consumed_marked=captured.receipt.done()
+            )
+        assert not follow_up._FOLLOW_UP_ORDER_STATE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_image", [False, True])
+async def test_native_post_settlement_capture_keeps_fifo(
+    harness, tmp_path, monkeypatch, cancel_image
+):
+    """Keep Core's order while no native turn owns the earlier captured image.
+
+    Args:
+        harness: Real native pipeline and offline provider recorder.
+        tmp_path: Directory containing a synthetic image.
+        monkeypatch: Gate execution and the earlier image's typing operation.
+        cancel_image: Whether cancellation releases the earlier queue slot.
+    """
+    source = source_image(tmp_path, "PNG")
+    image_event = make_event([Image(file=str(source))], text="earlier image")
+    later = make_event(text="later text")
+    started, release = asyncio.Event(), asyncio.Event()
+    image_typing, allow_image = asyncio.Event(), asyncio.Event()
+    attempts = asyncio.Queue()
+    executions = []
+    original_run = native_session.execute_native_loop
+
+    def capture(event, turn=None):
+        result = follow_up.try_capture_follow_up(event, turn)
+        attempts.put_nowait((event, result))
+        return result
+
+    async def run(runner, turn, max_steps):
+        executions.append(turn.input.event.message_str)
+        if turn.input.event.message_str == "start":
+            started.set()
+            await release.wait()
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    async def typing():
+        image_typing.set()
+        await allow_image.wait()
+
+    image_event.send_typing = typing
+    monkeypatch.setattr(internal, "try_capture_follow_up", capture)
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    tasks = [asyncio.create_task(process_event(harness, make_event(text="start")))]
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        await attempts.get()
+        tasks.append(asyncio.create_task(process_event(harness, image_event)))
+        event, captured = await asyncio.wait_for(attempts.get(), 2)
+        assert event is image_event and captured is not None
+        release.set()
+        await asyncio.wait_for(image_typing.wait(), 2)
+        await asyncio.wait_for(tasks[0], 2)
+        runtime = harness.ctx.agent_runtimes["astrbot"]
+        assert runtime.active_turn(later.unified_msg_origin) is None
+        assert follow_up._FOLLOW_UP_ORDER_STATE
+        tasks.append(asyncio.create_task(process_event(harness, later)))
+        event, later_capture = await asyncio.wait_for(attempts.get(), 2)
+        assert event is later
+        if later_capture is None:
+            await asyncio.wait_for(tasks[2], 2)
+        else:
+            assert not tasks[2].done()
+        if cancel_image:
+            tasks[1].cancel()
+            await asyncio.gather(tasks[1], return_exceptions=True)
+        else:
+            allow_image.set()
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 5)
+        assert later_capture is not None
+        assert executions == (
+            ["start", "later text"]
+            if cancel_image
+            else ["start", "earlier image", "later text"]
+        )
+        assert not follow_up._FOLLOW_UP_ORDER_STATE
+        if not cancel_image:
+            payload = harness.provider.text_chat.await_args_list[1].kwargs["contexts"][
+                -1
+            ]["content"]
+            images = [part for part in payload if part["type"] == "image_url"]
+            assert len(images) == 1
+            assert (
+                base64.b64decode(images[0]["image_url"]["url"].split(",", 1)[1])
+                == source.read_bytes()
+            )
+    finally:
+        release.set()
+        allow_image.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("native_request", [False, True])
+async def test_native_explicit_text_request_keeps_effective_prompt(
+    harness, tmp_path, monkeypatch, native_request
+):
+    """Preserve an explicit request instead of steering its discarded source text.
+
+    Args:
+        harness: Native session services and offline payload recorder.
+        tmp_path: Directory containing the overridden source image.
+        monkeypatch: Gate the initial execution before steering consumption.
+        native_request: Whether the request is supplied directly or by event extra.
+    """
+    from astrbot.core.astr_agent_runtime.main_session import MainAgentInput
+
+    event = make_event(
+        [Image(file=str(source_image(tmp_path, "PNG")))], text="discarded source text"
+    )
+    request = ProviderRequest(prompt="effective request text")
+    if native_request:
+        incoming = MainAgentInput(event, AgentPermissions(), request=request)
+    else:
+        event.set_extra("provider_request", request)
+        incoming = AgentInput(event, AgentPermissions())
+    started, release = asyncio.Event(), asyncio.Event()
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        if turn.input.event.message_str == "start":
+            started.set()
+            await release.wait()
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    runtime = harness.ctx.agent_runtimes["astrbot"]
+    session = await runtime.open_session(event.unified_msg_origin, input=incoming)
+    first = await session.run_turn(
+        AgentInput(make_event(text="start"), AgentPermissions())
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        receipt = first.steer(incoming)
+        assert receipt is not None
+        release.set()
+        assert (await first.result()).status == TurnStatus.COMPLETED
+        consumed = await receipt
+        if not consumed:
+            resumed = await session.run_turn(incoming)
+            assert (await resumed.result()).status == TurnStatus.COMPLETED
+        payload = harness.provider.text_chat.await_args.kwargs["contexts"]
+        texts = [
+            part["text"]
+            for message in payload
+            if isinstance(message["content"], list)
+            for part in message["content"]
+            if part["type"] == "text"
+        ]
+        assert any("effective request text" in text for text in texts)
+        assert not any("discarded source text" in text for text in texts)
+        assert not any(
+            part["type"] == "image_url"
+            for message in payload
+            if isinstance(message["content"], list)
+            for part in message["content"]
+        )
+    finally:
+        release.set()
+        await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "chain", [None, [], [Plain("[Image]")], [Plain("quoted text")]]
+)
+async def test_native_unresolved_reply_preserves_resolved_image(
+    harness, tmp_path, monkeypatch, chain
+):
+    """Resolve potential quoted images only through ordinary async preparation.
+
+    Args:
+        harness: Native session, request builder and offline provider recorder.
+        tmp_path: Directory for a synthetic resolved image.
+        monkeypatch: Replace only the external reply-image lookup and execution gate.
+        chain: Missing or incomplete embedded reply components.
+    """
+    source = source_image(tmp_path, "PNG")
+    event = make_event(
+        [Reply(id="synthetic-reference", chain=chain), Plain("describe")],
+        text="describe",
+    )
+    incoming = AgentInput(event, AgentPermissions())
+    monkeypatch.setattr(
+        request_build,
+        "extract_quoted_message_images",
+        AsyncMock(return_value=[str(source)]),
+    )
+    started, release = asyncio.Event(), asyncio.Event()
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        if turn.input.event.message_str == "start":
+            started.set()
+            await release.wait()
+        await runner._append_pending_follow_ups()
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    runtime = harness.ctx.agent_runtimes["astrbot"]
+    session = await runtime.open_session(event.unified_msg_origin, input=incoming)
+    first = await session.run_turn(
+        AgentInput(make_event(text="start"), AgentPermissions())
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        receipt = first.steer(incoming)
+        assert receipt is not None
+        release.set()
+        assert (await first.result()).status == TurnStatus.COMPLETED
+        assert not await receipt
+        resumed = await session.run_turn(incoming)
+        assert (await resumed.result()).status == TurnStatus.COMPLETED
+        payload = harness.provider.text_chat.await_args.kwargs["contexts"][-1][
+            "content"
+        ]
+        images = [part for part in payload if part["type"] == "image_url"]
+        assert len(images) == 1
+        assert (
+            base64.b64decode(images[0]["image_url"]["url"].split(",", 1)[1])
+            == source.read_bytes()
+        )
+    finally:
+        release.set()
+        await session.close()
