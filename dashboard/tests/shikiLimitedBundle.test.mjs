@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { disposeHighlighter, getSharedHighlighter } from "stream-diffs/pierre";
 
 import {
   LIMITED_SHIKI_SUPPORTED_LANGUAGES,
@@ -83,5 +84,24 @@ test("a Markdown preview retains embedded code highlighting", async () => {
     const html = highlighter.codeToHtml(code, { lang: "markdown", theme });
     assert.match(html, /<span[^>]+>const<\/span>/);
     assert.match(html, /<span[^>]+> "hello"<\/span>/);
+  }
+});
+
+test("stream-diffs highlights code with the bundled light and dark themes", async () => {
+  const themes = [
+    "github-light", "github-dark",
+    "vitesse-light", "vitesse-dark",
+    "pierre-light", "pierre-dark",
+  ];
+  try {
+    const highlighter = await getSharedHighlighter({ themes, langs: ["python", "wolfram"] });
+    assert.equal(highlighter.name, "shiki-js");
+    for (const theme of themes) {
+      const { tokens } = highlighter.codeToTokens("def hello(): pass", { lang: "python", theme });
+      assert.ok(new Set(tokens.flat().map((token) => token.color)).size > 1, theme);
+    }
+    assert.ok(highlighter.hasLoadedLanguages(["wolfram"]));
+  } finally {
+    await disposeHighlighter();
   }
 });

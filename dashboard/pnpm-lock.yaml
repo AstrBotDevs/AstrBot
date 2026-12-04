@@ -8,6 +8,11 @@ overrides:
   immutable: 4.3.8
   lodash-es: 4.17.23
 
+patchedDependencies:
+  '@pierre/diffs@1.6.4':
+    hash: cff5c23e462130d6dd4c5bbc9212c373cdf9c82c95a97354ae7c5606a1a3a5a8
+    path: patches/@pierre__diffs@1.6.4.patch
+
 importers:
 
   .:
@@ -3556,7 +3561,7 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.1
 
-  '@pierre/diffs@1.6.4(@shikijs/themes@3.23.0)':
+  '@pierre/diffs@1.6.4(patch_hash=cff5c23e462130d6dd4c5bbc9212c373cdf9c82c95a97354ae7c5606a1a3a5a8)(@shikijs/themes@3.23.0)':
     dependencies:
       '@pierre/highlights': 0.4.0
       '@pierre/theme': 2.0.0
@@ -5977,7 +5982,7 @@ snapshots:
 
   stream-diffs@0.0.2(@shikijs/themes@3.23.0)(vue@3.3.4):
     dependencies:
-      '@pierre/diffs': 1.6.4(@shikijs/themes@3.23.0)
+      '@pierre/diffs': 1.6.4(patch_hash=cff5c23e462130d6dd4c5bbc9212c373cdf9c82c95a97354ae7c5606a1a3a5a8)(@shikijs/themes@3.23.0)
     optionalDependencies:
       vue: 3.3.4
     transitivePeerDependencies:
