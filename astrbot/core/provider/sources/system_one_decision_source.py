@@ -30,6 +30,9 @@ from .request_retry import retry_provider_request
 _DEFAULT_TOTAL_TIMEOUT = 5.0
 _DEFAULT_MAX_CONCURRENCY = 4
 _RESPONSE_SUMMARY_CHARS = 500
+# Softmax probabilities computed in float32 or rounded in JSON can drift slightly
+# from 1.0 (e.g. ~1e-7..1e-4); align tolerance with openai_decision_source.
+_PROBABILITY_SUM_TOLERANCE = 1e-3
 
 
 def _summarize_response(value: Any) -> str:
@@ -267,7 +270,12 @@ class SystemOneDecisionProvider(DecisionProvider):
                     and isinstance(legend, Mapping)
                     and dict(legend) == expected_legend
                     and set(probabilities) == set(expected_legend)
-                    and math.isclose(sum(probabilities.values()), 1.0)
+                    and math.isclose(
+                        sum(probabilities.values()),
+                        1.0,
+                        rel_tol=_PROBABILITY_SUM_TOLERANCE,
+                        abs_tol=_PROBABILITY_SUM_TOLERANCE,
+                    )
                 ):
                     summary = _summarize_response(raw_answer)
                     logger.warning(
@@ -310,7 +318,12 @@ class SystemOneDecisionProvider(DecisionProvider):
                     and valid_numbers
                     and set(probabilities) == set(question.criteria)
                     and choice in question.criteria
-                    and math.isclose(sum(probabilities.values()), 1.0)
+                    and math.isclose(
+                        sum(probabilities.values()),
+                        1.0,
+                        rel_tol=_PROBABILITY_SUM_TOLERANCE,
+                        abs_tol=_PROBABILITY_SUM_TOLERANCE,
+                    )
                     and math.isclose(probabilities[choice], max(probabilities.values()))
                 ):
                     summary = _summarize_response(raw_answer)
