@@ -144,6 +144,16 @@ class WakingCheckStage(Stage):
                     event.message_str = message_str[len(wake_prefix) :].strip()
                 if wake_prefix:
                     event.set_extra("_consumed_wake_prefix", wake_prefix)
+                    if effective_config.get("platform_settings", {}).get(
+                        "send_wake_prefix_to_llm", False
+                    ):
+                        prefix_end = len(wake_prefix)
+                        remaining = message_str[prefix_end:]
+                        if not preserve_whitespace:
+                            prefix_end += len(remaining) - len(remaining.lstrip())
+                        event.set_extra(
+                            "_wake_prefix_for_llm", message_str[:prefix_end]
+                        )
                 break
         if not is_wake:
             # 检查是否有at消息 / at全体成员消息 / 引用了bot的消息
