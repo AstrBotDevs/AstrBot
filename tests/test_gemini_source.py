@@ -582,87 +582,62 @@ async def test_gemini_prepare_conversation_inlines_office_file_and_skips_unsuppo
 
 
 @pytest.mark.asyncio
-async def test_gemini_prepare_conversation_uploads_large_office_file_via_files_api(
-    tmp_path,
-    monkeypatch,
+@pytest.mark.parametrize(
+    ("filename", "size", "mime_type"),
+    [
+        # The spreadsheet fits inline alone, but not after the 12-byte MP4.
+        (
+            "budget.xlsx",
+            24,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        # The MOV exceeds the document limit but fits within the video limit.
+        ("large.mov", 128, "video/mov"),
+    ],
+)
+async def test_gemini_prepare_conversation_inlines_mp4_and_uploads_next_file(
+    tmp_path, monkeypatch, filename, size, mime_type
 ):
-    xlsx_path = tmp_path / "budget.xlsx"
-    xlsx_path.write_bytes(b"0" * 64)
     monkeypatch.setattr(gemini_source, "GEMINI_INLINE_FILE_MAX_BYTES", 32)
-    sleep_calls: list[float] = []
+    monkeypatch.setattr(gemini_source, "GEMINI_FILE_MAX_BYTES", 64)
+    monkeypatch.setattr(gemini_source, "GEMINI_VIDEO_MAX_BYTES", 256)
+    monkeypatch.setattr(gemini_source.asyncio, "sleep", AsyncMock())
 
-    async def fake_sleep(seconds: float) -> None:
-        sleep_calls.append(seconds)
+    clip = tmp_path / "clip.mp4"
+    clip_bytes = b"\x00\x00\x00\x18ftypmp42"
+    clip.write_bytes(clip_bytes)
+    attachment = tmp_path / filename
+    attachment.write_bytes(b"0" * size)
 
-    monkeypatch.setattr(gemini_source.asyncio, "sleep", fake_sleep)
-
-    upload_calls: list[tuple] = []
-    get_calls: list[str] = []
-
-    async def fake_upload(*, file, config):
-        upload_calls.append((file, config))
-        return SimpleNamespace(
-            name="files/abc123",
-            uri="https://generativelanguage.googleapis.com/v1beta/files/abc123",
-            mime_type=config.mime_type,
-            state=types.FileState.PROCESSING,
+    name = "files/test-upload"
+    uri = f"https://generativelanguage.googleapis.com/v1beta/{name}"
+    client = Mock(spec=AsyncClient)
+    client.files.upload = AsyncMock(
+        return_value=types.File(name=name, state=types.FileState.PROCESSING)
+    )
+    client.files.get = AsyncMock(
+        return_value=types.File(
+            uri=uri, mime_type=mime_type, state=types.FileState.ACTIVE
         )
-
-    async def fake_get(*, name):
-        get_calls.append(name)
-        return SimpleNamespace(
-            name=name,
-            uri="https://generativelanguage.googleapis.com/v1beta/files/abc123",
-            mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            state=types.FileState.ACTIVE,
-        )
-
+    )
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     provider.timeout = 30
-    request_client = SimpleNamespace(
-        files=SimpleNamespace(upload=fake_upload, get=fake_get),
-    )
-
+    parts = [
+        {"type": "file_url", "file_url": {"url": str(path), "name": path.name}}
+        for path in (clip, attachment)
+    ]
     contents = await provider._prepare_conversation(
-        {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": "Analyze sheet"},
-                        {
-                            "type": "file_url",
-                            "file_url": {
-                                "url": str(xlsx_path),
-                                "name": "budget.xlsx",
-                            },
-                        },
-                    ],
-                }
-            ]
-        },
-        client=request_client,
+        {"messages": [{"role": "user", "content": parts}]}, client=client
     )
 
-    assert len(upload_calls) == 1
-    assert upload_calls[0][0] == xlsx_path
-    assert (
-        upload_calls[0][1].mime_type
-        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    client.files.upload.assert_awaited_once_with(
+        file=attachment,
+        config=types.UploadFileConfig(mime_type=mime_type, display_name=filename),
     )
-    assert get_calls == ["files/abc123"]
-    assert sleep_calls == [1]
-    assert contents[0].parts is not None
-    file_part = contents[0].parts[1]
-    assert file_part.file_data is not None
-    assert (
-        file_part.file_data.file_uri
-        == "https://generativelanguage.googleapis.com/v1beta/files/abc123"
-    )
-    assert (
-        file_part.file_data.mime_type
-        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
+    client.files.get.assert_awaited_once_with(name=name)
+    inline, uploaded = contents[0].parts
+    assert inline.inline_data == types.Blob(data=clip_bytes, mime_type="video/mp4")
+    assert uploaded.file_data == types.FileData(file_uri=uri, mime_type=mime_type)
 
 
 @pytest.mark.asyncio
@@ -868,86 +843,6 @@ async def test_gemini_media_resolution_extra_body_override():
     }
     cleared = await provider._prepare_query_config({"model": "gemini-4-hydrogen"})
     assert "media_resolution" not in cleared.model_dump(exclude_none=True)
-
-
-@pytest.mark.asyncio
-async def test_gemini_prepare_conversation_handles_video_inline_and_files_api(
-    tmp_path,
-    monkeypatch,
-):
-    mp4_path = tmp_path / "clip.mp4"
-    mp4_bytes = b"\x00\x00\x00\x18ftypmp42"
-    mp4_path.write_bytes(mp4_bytes)
-    mov_path = tmp_path / "large.mov"
-    mov_path.write_bytes(b"0" * 128)
-
-    monkeypatch.setattr(gemini_source, "GEMINI_INLINE_FILE_MAX_BYTES", 32)
-    monkeypatch.setattr(gemini_source, "GEMINI_FILE_MAX_BYTES", 64)
-    monkeypatch.setattr(gemini_source, "GEMINI_VIDEO_MAX_BYTES", 256)
-
-    async def fake_sleep(_seconds: float) -> None:
-        return None
-
-    monkeypatch.setattr(gemini_source.asyncio, "sleep", fake_sleep)
-
-    async def fake_upload(*, file, config):
-        assert file == mov_path
-        assert config.mime_type == "video/mov"
-        return SimpleNamespace(
-            name="files/vid-1",
-            uri="https://generativelanguage.googleapis.com/v1beta/files/vid-1",
-            mime_type=config.mime_type,
-            state=types.FileState.PROCESSING,
-        )
-
-    async def fake_get(*, name):
-        assert name == "files/vid-1"
-        return SimpleNamespace(
-            name=name,
-            uri="https://generativelanguage.googleapis.com/v1beta/files/vid-1",
-            mime_type="video/mov",
-            state=types.FileState.ACTIVE,
-        )
-
-    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
-    provider.timeout = 30
-    request_client = SimpleNamespace(
-        files=SimpleNamespace(upload=fake_upload, get=fake_get),
-    )
-
-    contents = await provider._prepare_conversation(
-        {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": "Describe these videos"},
-                        {
-                            "type": "file_url",
-                            "file_url": {"url": str(mp4_path), "name": "clip.mp4"},
-                        },
-                        {
-                            "type": "file_url",
-                            "file_url": {"url": str(mov_path), "name": "large.mov"},
-                        },
-                    ],
-                }
-            ]
-        },
-        client=request_client,
-    )
-
-    assert contents[0].parts is not None
-    assert len(contents[0].parts) == 3
-    assert contents[0].parts[1].inline_data is not None
-    assert contents[0].parts[1].inline_data.mime_type == "video/mp4"
-    assert contents[0].parts[1].inline_data.data == mp4_bytes
-    assert contents[0].parts[2].file_data is not None
-    assert (
-        contents[0].parts[2].file_data.file_uri
-        == "https://generativelanguage.googleapis.com/v1beta/files/vid-1"
-    )
-    assert contents[0].parts[2].file_data.mime_type == "video/mov"
 
 
 @pytest.mark.asyncio
