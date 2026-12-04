@@ -4335,6 +4335,33 @@ CONFIG_METADATA_3 = {
                             "agent.runtime": "astrbot",
                         },
                     },
+                    "agent.config.compression.sanitize_historical_thoughts": {
+                        "description": "省略历史推理",
+                        "hint": "向模型发送已完成的对话轮次时，移除未签名的推理内容。",
+                        "type": "bool",
+                        "condition": {"agent.runtime": "astrbot"},
+                    },
+                    "agent.config.compression.sanitize_historical_images": {
+                        "description": "省略历史图片",
+                        "hint": "向模型发送已完成的对话轮次时，用文本占位符替换图片。",
+                        "type": "bool",
+                        "condition": {"agent.runtime": "astrbot"},
+                    },
+                    "agent.config.compression.sanitize_historical_tools": {
+                        "description": "截短历史工具结果",
+                        "hint": "向模型发送已完成的对话轮次时，截短过长的工具输出。",
+                        "type": "bool",
+                        "condition": {"agent.runtime": "astrbot"},
+                    },
+                    "agent.config.compression.max_historical_tool_result_chars": {
+                        "description": "历史工具结果字符上限",
+                        "hint": "截断提示前保留的开头字符数。",
+                        "type": "int",
+                        "condition": {
+                            "agent.runtime": "astrbot",
+                            "agent.config.compression.sanitize_historical_tools": True,
+                        },
+                    },
                     "agent.config.compression.fallback_max_tokens": {
                         "description": "上下文窗口兜底值",
                         "type": "int",

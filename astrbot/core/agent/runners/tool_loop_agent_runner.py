@@ -86,6 +86,17 @@ from ..tool_executor import BaseFunctionToolExecutor
 from .base import AgentState, BaseAgentRunner
 
 
+def _extract_content_mime_type(item: T.Any, default: str = "image/png") -> str:
+    """Safely extract MIME type from MCP Content or Resource, supporting both snake_case and camelCase."""
+    return (
+        getattr(item, "mime_type", None)
+        or getattr(item, "mimeType", None)
+        or (item.get("mime_type") if isinstance(item, dict) else None)
+        or (item.get("mimeType") if isinstance(item, dict) else None)
+        or default
+    )
+
+
 @dataclass(slots=True)
 class _HandleFunctionToolsResult:
     kind: T.Literal["tool_call_result_blocks", "image_parts"]
@@ -289,6 +300,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         max_context_tokens: int | None = None,
         conversation_event_sink: Callable[[AgentResponse], Awaitable[bool]]
         | None = None,
+        sanitize_historical_thoughts: bool = False,
+        sanitize_historical_images: bool = False,
+        sanitize_historical_tools: bool = False,
+        max_historical_tool_result_chars: int = 500,
         **kwargs: T.Any,
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
@@ -325,6 +340,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             custom_token_counter=self.custom_token_counter,
             custom_compressor=self.custom_compressor,
             request_event_emitter=conversation_event_sink,
+            sanitize_historical_thoughts=sanitize_historical_thoughts,
+            sanitize_historical_images=sanitize_historical_images,
+            sanitize_historical_tools=sanitize_historical_tools,
+            max_historical_tool_result_chars=max_historical_tool_result_chars,
         )
         self.request_context_manager = ContextManager(
             self.request_context_manager_config
@@ -751,7 +770,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             await settle()
 
     async def _iter_llm_responses(
-        self, *, include_model: bool = True
+        self, contexts: list[Message], *, include_model: bool = True
     ) -> T.AsyncGenerator[LLMResponse, None]:
         """Yields chunks *and* a final LLMResponse."""
         payload = {
@@ -769,7 +788,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             payload["model"] = self.req.model
         async with aclosing(
             self._recorded_responses(
-                payload, contexts=self.run_context.messages, streaming=self.streaming
+                payload, contexts=contexts, streaming=self.streaming
             )
         ) as responses:
             async for response in responses:
@@ -777,9 +796,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
     async def _iter_llm_responses_with_fallback(
         self,
+        contexts: list[Message] | None = None,
     ) -> T.AsyncGenerator[LLMResponse, None]:
         """Wrap _iter_llm_responses with provider fallback handling."""
-        if not self.run_context.messages:
+        if contexts is None:
+            contexts = self.run_context.messages
+        if not contexts:
             logger.warning(
                 "Skipping LLM request because no messages remain after agent/request "
                 "hooks and context processing."
@@ -830,7 +852,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     with attempt:
                         try:
                             async with aclosing(
-                                self._iter_llm_responses(include_model=idx == 0)
+                                self._iter_llm_responses(
+                                    contexts, include_model=idx == 0
+                                )
                             ) as responses:
                                 async for resp in responses:
                                     if resp.is_chunk:
@@ -1256,15 +1280,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self._simple_print_message_role("[BefCompact]", self.run_context.messages)
         previous_messages = self.run_context.messages
         context_revision = self.request_context_manager.revision
-        processed_messages = await self._await_or_stop(
-            self.request_context_manager.process(
+        prepared = await self._await_or_stop(
+            self.request_context_manager.prepare_for_request(
                 self.run_context.messages,
                 trusted_token_usage=token_usage,
             )
         )
-        if processed_messages is None:
+        if prepared is None:
             await self._finalize_aborted_step()
             return
+        processed_messages, request_messages = prepared
         self.run_context.messages = processed_messages
         if self._conversation_event_sink is not None and (
             processed_messages is not previous_messages
@@ -1273,7 +1298,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             yield self._context_response(reason="compaction", origin="system")
         self._simple_print_message_role("[AftCompact]", self.run_context.messages)
 
-        async with aclosing(self._iter_llm_responses_with_fallback()) as responses:
+        async with aclosing(
+            self._iter_llm_responses_with_fallback(request_messages)
+        ) as responses:
             async for llm_response in responses:
                 if llm_response.is_chunk:
                     if self.stats.time_to_first_token == 0:
@@ -1378,7 +1405,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         # 如果有工具调用，还需处理工具调用
         if llm_resp.tools_call_name:
             if self.tool_schema_mode == "skills_like":
-                requery_resp, _ = await self._resolve_tool_exec(llm_resp)
+                requery_resp, _ = await self._resolve_tool_exec(
+                    llm_resp, request_messages
+                )
                 if self._is_stop_requested():
                     await self._finalize_aborted_step()
                     return
@@ -1578,7 +1607,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     tool_call_id=tool_call_id,
                     tool_name=tool_name,
                     index=index,
-                    mime_type=content_item.mimeType or "image/png",
+                    mime_type=_extract_content_mime_type(content_item),
                 )
                 result_parts.append(
                     f"Image returned and cached at path='{cached_img.file_path}'. "
@@ -1591,18 +1620,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 resource = content_item.resource
                 if isinstance(resource, TextResourceContents):
                     result_parts.append(resource.text)
-                elif (
-                    isinstance(resource, BlobResourceContents)
-                    and resource.mimeType
-                    and resource.mimeType.startswith("image/")
-                ):
+                elif isinstance(resource, BlobResourceContents) and (
+                    mime_type := _extract_content_mime_type(resource, default="")
+                ).startswith("image/"):
                     # Cache the image instead of sending directly
                     cached_img = tool_image_cache.save_image(
                         base64_data=resource.blob,
                         tool_call_id=tool_call_id,
                         tool_name=tool_name,
                         index=index,
-                        mime_type=resource.mimeType,
+                        mime_type=mime_type,
                     )
                     result_parts.append(
                         f"Image returned and cached at path='{cached_img.file_path}'. "
@@ -1905,11 +1932,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     def _build_tool_requery_context(
         self,
         tool_names: list[str],
+        messages: list[Message],
         extra_instruction: str | None = None,
     ) -> list[dict[str, T.Any]]:
         """Build contexts for re-querying LLM with param-only tool schemas."""
         contexts: list[dict[str, T.Any]] = []
-        for msg in self.run_context.messages:
+        for msg in messages:
             if hasattr(msg, "model_dump"):
                 contexts.append(msg.model_dump())  # type: ignore[call-arg]
             elif isinstance(msg, dict):
@@ -1939,6 +1967,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     async def _resolve_tool_exec(
         self,
         llm_resp: LLMResponse,
+        messages: list[Message],
     ) -> tuple[LLMResponse, ToolSet | None]:
         """Used in 'skills_like' tool schema mode to re-query LLM with param-only tool schemas."""
         tool_names = llm_resp.tools_call_name
@@ -1959,7 +1988,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 self._tool_schema_param_set, tool_names
             )
             if param_subset.tools and tool_names:
-                contexts = self._build_tool_requery_context(tool_names)
+                contexts = self._build_tool_requery_context(tool_names, messages)
                 requery_resp = None
                 async for recorded in self._recorded_responses(
                     {
@@ -1991,6 +2020,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                     repair_contexts = self._build_tool_requery_context(
                         tool_names,
+                        messages,
                         extra_instruction=self.SKILLS_LIKE_REQUERY_REPAIR_INSTRUCTION,
                     )
                     repair_resp = None

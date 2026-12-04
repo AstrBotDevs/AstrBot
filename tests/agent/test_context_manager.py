@@ -1122,3 +1122,72 @@ class TestContextManager:
         assert rounds[0][0] is messages[0]
         assert rounds[1][0] is messages[1]
         assert rounds[2][0] is messages[3]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edit_content", [False, True])
+async def test_projected_custom_compressor_edits_working_history(edit_content):
+    """Retain compressor edits while restoring content changed only for the request."""
+    raw = [
+        Message(role="user", content="First"),
+        Message(role="assistant", content="<think>private</think>Answer"),
+        Message(role="user", content="Next"),
+    ]
+
+    async def edit(messages):
+        assistant = messages[1]
+        assert assistant.content == "Answer"
+        assistant._no_save = True
+        if edit_content:
+            assistant.content = "Replacement"
+        messages.pop(0)
+        return messages
+
+    compressor = AsyncMock(side_effect=edit)
+    compressor.should_compress = MagicMock(
+        side_effect=lambda messages, *_: len(messages) == 3
+    )
+    manager = ContextManager(
+        ContextConfig(
+            sanitize_historical_thoughts=True,
+            max_context_tokens=100,
+            custom_compressor=compressor,
+        )
+    )
+    history, request = await manager.prepare_for_request(raw)
+    assert [m.role for m in history] == ["assistant", "user"]
+    assert history[0]._no_save
+    assert request[0].content == ("Replacement" if edit_content else "Answer")
+    assert history[0].content == (
+        "Replacement" if edit_content else "<think>private</think>Answer"
+    )
+
+
+@pytest.mark.asyncio
+async def test_copied_messages_keep_their_own_original_thoughts():
+    raw = [
+        Message(role="user", content="One"),
+        Message(role="assistant", content="<think>first</think>Same"),
+        Message(role="user", content="Two"),
+        Message(role="assistant", content="<think>second</think>Same"),
+        Message(role="user", content="Three"),
+    ]
+
+    async def keep_second(messages):
+        assert messages[1].content == messages[3].content == "Same"
+        return [msg.model_copy(deep=True) for msg in messages[2:]]
+
+    compressor = AsyncMock(side_effect=keep_second)
+    compressor.should_compress = MagicMock(
+        side_effect=lambda messages, *_: len(messages) == 5
+    )
+    manager = ContextManager(
+        ContextConfig(
+            sanitize_historical_thoughts=True,
+            max_context_tokens=100,
+            custom_compressor=compressor,
+        )
+    )
+    history, request = await manager.prepare_for_request(raw)
+    assert history == raw[2:]
+    assert request == [raw[2], Message(role="assistant", content="Same"), raw[4]]

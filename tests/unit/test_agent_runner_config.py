@@ -107,6 +107,59 @@ def test_each_runner_configuration_round_trips(tmp_path, runner_type: str):
     assert reloaded["agent"] == expected
 
 
+@pytest.mark.parametrize(
+    "enabled_field",
+    [
+        None,
+        "sanitize_historical_thoughts",
+        "sanitize_historical_images",
+        "sanitize_historical_tools",
+    ],
+)
+@pytest.mark.asyncio
+async def test_history_settings_reach_native_runner_after_dashboard_save(
+    tmp_path, enabled_field
+):
+    from astrbot.core.astr_agent_runtime.execution import create_native_runner
+    from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
+    from astrbot.core.provider.entities import ProviderRequest
+    from astrbot.dashboard.services.config_service import save_config
+
+    path = str(tmp_path / "profile.json")
+    profile = AstrBotConfig(config_path=path)
+    posted = copy.deepcopy(dict(profile))
+    # A profile saved before the history settings were introduced has none of the keys.
+    compression = {}
+    if enabled_field:
+        compression[enabled_field] = True
+    if enabled_field == "sanitize_historical_tools":
+        compression["max_historical_tool_result_chars"] = 37
+    posted["agent"]["config"]["compression"] = compression
+    save_config(posted, profile, is_core=True)
+    reloaded = AstrBotConfig(config_path=path)
+    runner = await create_native_runner(
+        SimpleNamespace(),
+        SimpleNamespace(provider_config={"max_context_tokens": 8192}),
+        ProviderRequest(),
+        MainAgentBuildConfig.from_config(reloaded),
+        SimpleNamespace(),
+    )
+
+    settings = runner.request_context_manager_config
+    assert settings.sanitize_historical_thoughts is (
+        enabled_field == "sanitize_historical_thoughts"
+    )
+    assert settings.sanitize_historical_images is (
+        enabled_field == "sanitize_historical_images"
+    )
+    assert settings.sanitize_historical_tools is (
+        enabled_field == "sanitize_historical_tools"
+    )
+    assert settings.max_historical_tool_result_chars == (
+        37 if enabled_field == "sanitize_historical_tools" else 500
+    )
+
+
 def test_local_legacy_fields_are_fully_migrated():
     config = {
         "config_version": 2,
@@ -156,6 +209,7 @@ def test_local_legacy_fields_are_fully_migrated():
                 "safety_mode_strategy": "system_prompt",
             },
             "compression": {
+                **get_agent_runner_config_default("local")["compression"],
                 "max_turns": 20,
                 "trim_turns": 3,
                 "overflow_strategy": "truncate_by_turns",
@@ -236,6 +290,7 @@ def test_local_migration_replaces_default_root_inserted_before_version_bump():
                 "safety_mode_strategy": "system_prompt",
             },
             "compression": {
+                **get_agent_runner_config_default("local")["compression"],
                 "max_turns": 24,
                 "trim_turns": 4,
                 "overflow_strategy": "llm_compress",

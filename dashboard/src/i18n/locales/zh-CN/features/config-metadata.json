@@ -489,6 +489,22 @@
               "description": "压缩模型",
               "hint": "用于上下文压缩的模型。默认选择当前的对话模型。"
             },
+            "sanitize_historical_thoughts": {
+              "description": "省略历史推理",
+              "hint": "向模型发送已完成的对话轮次时，移除未签名的推理内容。"
+            },
+            "sanitize_historical_images": {
+              "description": "省略历史图片",
+              "hint": "向模型发送已完成的对话轮次时，用文本占位符替换图片。"
+            },
+            "sanitize_historical_tools": {
+              "description": "截短历史工具结果",
+              "hint": "向模型发送已完成的对话轮次时，截短过长的工具输出。"
+            },
+            "max_historical_tool_result_chars": {
+              "description": "历史工具结果字符上限",
+              "hint": "截断提示前保留的开头字符数。"
+            },
             "fallback_max_tokens": {
               "description": "上下文窗口兜底值",
               "hint": "当 max_context_tokens 为 0 且模型不在内置元数据中时，使用此值作为上下文窗口大小。默认 128000。"

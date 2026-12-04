@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import ImageURLPart, Message, TextPart
+from astrbot.core.agent.message import ImageURLPart, Message, TextPart, ThinkPart
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -24,6 +24,72 @@ from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest, TokenUsage
 from astrbot.core.provider.provider import Provider
+
+
+@pytest.mark.parametrize("modalities", [None, []])
+@pytest.mark.asyncio
+async def test_history_sanitization_with_unconfigured_modalities(
+    tmp_path, modalities, runner, mock_provider, mock_hooks, mock_tool_executor
+):
+    """Send the filtered history and current image while retaining the original history on disk."""
+    from astrbot.core.agent.conversation_events import ConversationEventWriter
+    from astrbot.core.agent.message import dump_messages
+    from astrbot.core.db.sqlite import SQLiteDatabase
+
+    initial = dump_messages([
+        Message(role="user", content="Previous question"),
+        Message(role="assistant", content=[
+            ThinkPart(think="Historical thought"), TextPart(text="Answer"),
+        ]),
+    ])
+    db = SQLiteDatabase(str(tmp_path / "filtered_history.db"))
+    await db.initialize()
+    try:
+        conv = await db.create_conversation("umo", "p")
+        writer = ConversationEventWriter(
+            db.conversation_store, await db.conversation_store.read(conv.conversation_id)
+        )
+        await writer.save_history(initial)
+        mock_provider.provider_config["modalities"] = modalities
+        mock_provider.should_call_tools = False
+        send = mock_provider.text_chat
+        sent = []
+
+        async def capture(**kwargs):
+            sent.append(list(kwargs["contexts"]))
+            return await send(**kwargs)
+
+        mock_provider.text_chat = capture
+        await runner.reset(
+            provider=mock_provider,
+            request=ProviderRequest(
+                prompt="Current question",
+                contexts=writer.get_messages(),
+                extra_user_content_parts=[
+                    ImageURLPart(image_url={"url": (
+                        "data:image/png;base64,"
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8"
+                        "/x8AAwMCAO+kv1cAAAAASUVORK5CYII="
+                    )})
+                ],
+            ),
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            sanitize_historical_thoughts=True,
+            conversation_event_sink=writer.consume,
+        )
+        await writer.start_turn({"kind": "agent"})
+        await collect_events(runner.step_until_done(3))
+        (request_messages,) = sent
+        assert request_messages[-2].content == [TextPart(text="Answer")]
+        assert isinstance(request_messages[-1].content[-1], ImageURLPart)
+        await writer.save_history(dump_messages(runner.run_context.messages))
+        await writer.finish_turn("completed")
+        saved = (await db.conversation_store.read(conv.conversation_id)).messages
+        assert saved[:2] == initial
+    finally:
+        await db.engine.dispose()
 
 
 async def next_event(iterator, kind):
@@ -1042,6 +1108,47 @@ async def test_tool_result_includes_all_calltoolresult_content(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mime_type", [None, "application/pdf"])
+async def test_tool_result_preserves_unsupported_blob_notice(
+    mime_type, runner, mock_provider, provider_request, mock_hooks
+):
+    """Keep a paired tool response for blobs with unsupported or missing MIME types."""
+    from mcp.types import BlobResourceContents, CallToolResult, EmbeddedResource
+
+    async def execute(**kwargs):
+        yield CallToolResult(
+            content=[
+                EmbeddedResource(
+                    type="resource",
+                    resource=BlobResourceContents(
+                        uri="file:///document.pdf", mimeType=mime_type, blob="dGVzdA=="
+                    ),
+                )
+            ]
+        )
+
+    mock_provider.max_calls_before_normal_response = 1
+    await runner.reset(
+        provider=mock_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=SimpleNamespace(execute=execute),
+        agent_hooks=mock_hooks,
+    )
+
+    async for _ in runner.step_until_done(3):
+        pass
+
+    tool_messages = [m for m in runner.run_context.messages if m.role == "tool"]
+    assert len(tool_messages) == 1
+    assert tool_messages[0].tool_call_id == "call_123"
+    assert (
+        tool_messages[0].content
+        == "The tool has returned a data type that is not supported."
+    )
+
+
+@pytest.mark.asyncio
 async def test_runner_replaces_runtime_image_context_before_provider_call(
     runner, provider_request, mock_hooks
 ):
@@ -1818,7 +1925,10 @@ async def test_skills_like_requery_passes_extra_user_content_parts(streaming):
     req = ProviderRequest(
         prompt="看看这张图",
         func_tool=tool_set,
-        contexts=[],
+        contexts=[
+            {"role": "user", "content": "Earlier"},
+            {"role": "assistant", "content": "<think>old</think>Answer"},
+        ],
         extra_user_content_parts=[caption_part],
     )
 
@@ -1835,6 +1945,7 @@ async def test_skills_like_requery_passes_extra_user_content_parts(streaming):
         agent_hooks=MockHooks(),
         tool_schema_mode="skills_like",
         streaming=streaming,
+        sanitize_historical_thoughts=True,
     )
 
     async for _ in runner.step():
@@ -1844,6 +1955,8 @@ async def test_skills_like_requery_passes_extra_user_content_parts(streaming):
     assert "extra_user_content_parts" in captured_kwargs, (
         "re-query 应该传递 extra_user_content_parts"
     )
+    assert captured_kwargs["contexts"][1]["content"] == "Answer"
+    assert runner.run_context.messages[1].content == "<think>old</think>Answer"
     parts = captured_kwargs["extra_user_content_parts"]
     assert len(parts) == 1
     assert parts[0].text == "<image_caption>一张猫的照片</image_caption>"
@@ -1986,7 +2099,9 @@ def test_skills_like_requery_preserves_existing_context_prefix():
     runner.run_context = ContextWrapper(context=None, messages=messages)
     original_contexts = [message.model_dump() for message in messages]
 
-    contexts = runner._build_tool_requery_context(["test_tool"])
+    contexts = runner._build_tool_requery_context(
+        ["test_tool"], runner.run_context.messages
+    )
 
     assert contexts[:-1] == original_contexts
     assert contexts[-1]["role"] == "user"
@@ -3165,3 +3280,84 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert len(finished) == 1 and finished[0].status == "completed"
     assert finished[0].structured_result is None
     wakeup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("compact", [False, True])
+async def test_request_projection_preserves_stored_thoughts(
+    tmp_path, runner, mock_provider, mock_tool_executor, mock_hooks, compact
+):
+    from astrbot.core.agent.conversation_events import ConversationEventWriter
+    from astrbot.core.agent.message import ThinkPart, dump_messages
+    from astrbot.core.db.sqlite import SQLiteDatabase
+
+    history = [
+        Message(role="user", content="First"),
+        Message(role="assistant", content="First answer"),
+        Message(role="user", content="Second"),
+        Message(
+            role="assistant",
+            content=[ThinkPart(think="Historic reasoning"), TextPart(text="Answer")],
+        ),
+    ]
+    before = dump_messages(history)
+    counter = MagicMock()
+    counter.count_tokens.side_effect = lambda messages, trusted_token_usage=0: (
+        trusted_token_usage or len(messages)
+    )
+    compressor = AsyncMock(side_effect=lambda messages: messages[2:])
+    compressor.should_compress = MagicMock(
+        side_effect=lambda messages, count, limit: count > limit
+    )
+    provider_call = AsyncMock(
+        return_value=LLMResponse(role="assistant", completion_text="OK")
+    )
+    mock_provider.text_chat = provider_call
+
+    db = SQLiteDatabase(str(tmp_path / "context.db"))
+    await db.initialize()
+    try:
+        conv = await db.create_conversation("umo", "p")
+        writer = ConversationEventWriter(
+            db.conversation_store,
+            await db.conversation_store.read(conv.conversation_id),
+        )
+        await writer.save_history(before)
+        await runner.reset(
+            provider=mock_provider,
+            request=ProviderRequest(
+                prompt="Continue",
+                contexts=writer.get_messages(),
+                conversation=SimpleNamespace(
+                    cid=conv.conversation_id, token_usage=1000
+                ),
+            ),
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            custom_token_counter=counter,
+            custom_compressor=compressor,
+            max_context_tokens=4 if compact else 5,
+            sanitize_historical_thoughts=True,
+            conversation_event_sink=writer.consume,
+        )
+        await writer.start_turn({"kind": "agent"})
+        await collect_events(runner.step_until_done(1))
+        await writer.save_history(dump_messages(runner.run_context.messages))
+        await writer.finish_turn("completed")
+        saved = (await db.conversation_store.read(conv.conversation_id)).messages
+    finally:
+        await db.engine.dispose()
+
+    measured = counter.count_tokens.call_args_list[0].args[0]
+    assert measured[3].content == [TextPart(text="Answer")]
+    assert compressor.should_compress.call_args_list[0].args[0] is measured
+    expected = measured[2:] if compact else measured
+    if compact:
+        compressor.assert_awaited_once_with(measured)
+    else:
+        compressor.assert_not_awaited()
+    assert provider_call.await_args.kwargs["contexts"] == expected
+    retained = before[2:] if compact else before
+    assert saved[: len(retained)] == retained
+    assert [msg["role"] for msg in saved[len(retained) :]] == ["user", "assistant"]

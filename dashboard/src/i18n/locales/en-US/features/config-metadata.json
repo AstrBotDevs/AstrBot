@@ -474,6 +474,22 @@
           "description": "Compression Model",
           "hint": "The model used for context compression. Defaults to the current chat model."
         },
+        "sanitize_historical_thoughts": {
+          "description": "Omit historical reasoning",
+          "hint": "Remove unsigned reasoning from completed turns sent to the model."
+        },
+        "sanitize_historical_images": {
+          "description": "Omit historical images",
+          "hint": "Replace images in completed turns with a text placeholder for the model."
+        },
+        "sanitize_historical_tools": {
+          "description": "Shorten historical tool results",
+          "hint": "Truncate long tool outputs from completed turns in model requests."
+        },
+        "max_historical_tool_result_chars": {
+          "description": "Historical tool result character limit",
+          "hint": "Number of leading characters to keep before the truncation notice."
+        },
         "fallback_max_tokens": {
           "description": "Fallback context window size",
           "hint": "When max_context_tokens is 0 and the model is not in built-in metadata, use this value as the context window size. Default: 128000."

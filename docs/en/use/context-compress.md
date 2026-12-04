@@ -21,6 +21,12 @@ Label changes: **Handling for History Limits or Context Window Pressure** → **
 
 These settings belong to the selected profile. Check each profile separately if your bots use different ones.
 
+## Filter the history sent to the model
+
+Under **Context Management Strategy**, you can enable **Omit historical reasoning**, **Omit historical images**, and **Shorten historical tool results** independently. All three are off by default. When you shorten tool results, the character limit controls how much of each result to keep before the truncation notice. It defaults to 500 characters.
+
+Filtering applies to completed turns. AstrBot keeps the current turn’s tool results and images, and retains signed reasoning that the provider needs to validate a tool call. Token estimation and compression use the filtered content. Messages retained in conversation history keep their original content. Turn limits and summarization still apply.
+
 ## Two Strategies {#compression-strategies}
 
 | Strategy | What happens to older material | Suitable for |

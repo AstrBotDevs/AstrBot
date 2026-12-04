@@ -568,6 +568,22 @@
               "description": "圧縮モデル",
               "hint": "コンテキスト圧縮に使用するモデル。デフォルトでは現在のチャットモデルを使用します。"
             },
+            "sanitize_historical_thoughts": {
+              "description": "過去の推論を省略",
+              "hint": "完了したターンをモデルに送る際に、署名のない推論を取り除きます。"
+            },
+            "sanitize_historical_images": {
+              "description": "過去の画像を省略",
+              "hint": "完了したターンをモデルに送る際に、画像をプレースホルダーに置き換えます。"
+            },
+            "sanitize_historical_tools": {
+              "description": "過去のツール出力を短縮",
+              "hint": "完了したターンをモデルに送る際に、長いツール出力を切り詰めます。"
+            },
+            "max_historical_tool_result_chars": {
+              "description": "過去のツール出力の文字数上限",
+              "hint": "省略を示すテキストの前に残す先頭からの文字数です。"
+            },
             "fallback_max_tokens": {
               "description": "コンテキストウィンドウのフォールバック値",
               "hint": "max_context_tokens が 0 で、モデルが組み込みメタデータに存在しない場合、この値をコンテキストウィンドウサイズとして使用します。デフォルトは 128000 です。"
