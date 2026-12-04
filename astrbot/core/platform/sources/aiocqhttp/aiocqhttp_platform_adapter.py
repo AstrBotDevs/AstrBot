@@ -129,6 +129,52 @@ class AiocqhttpAdapter(Platform):
         logger.debug(f"[aiocqhttp] RawMessage {event}")
 
         if event["post_type"] == "message":
+            if (
+                event.get("message_type") == "private"
+                and isinstance(event.get("message"), list)
+                and len(event["message"]) == 1
+                and event["message"][0].get("type") == "file"
+            ):
+                file_data = event["message"][0].get("data") or {}
+                file_name = (
+                    file_data.get("file_name", "")
+                    or file_data.get("name", "")
+                    or file_data.get("file", "")
+                )
+                raw_size = (
+                    file_data.get("file_size")
+                    if file_data.get("file_size") is not None
+                    else file_data.get("size")
+                )
+                try:
+                    file_size = int(raw_size) if raw_size is not None else None
+                except (TypeError, ValueError):
+                    file_size = None
+                sender_uid = str(
+                    (event.get("sender") or {}).get("user_id")
+                    or event.get("user_id")
+                    or ""
+                )
+                echo_id = str(
+                    file_data.get("file_id")
+                    or file_data.get("id")
+                    or event.get("message_id")
+                    or ""
+                )
+                if AiocqhttpMessageEvent.consume_sent_private_file(
+                    self.bot,
+                    str(event.get("self_id") or ""),
+                    sender_uid,
+                    file_name,
+                    file_size,
+                    echo_id=echo_id,
+                ):
+                    logger.info(
+                        "[aiocqhttp] 忽略私聊文件回显事件: user_id=%s, file=%s",
+                        sender_uid,
+                        file_name,
+                    )
+                    return None
             abm = await self._convert_handle_message_event(event)
             if abm.sender.user_id == "2854196310":
                 # 屏蔽 QQ 管家的消息
