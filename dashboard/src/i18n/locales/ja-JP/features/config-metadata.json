@@ -1688,7 +1688,7 @@
       },
       "custom_extra_body": {
         "description": "カスタムリクエストボディパラメーター",
-        "hint": "プロバイダーがサポートする追加パラメーターをリクエストに含めます。",
+        "hint": "プロバイダーがサポートする追加パラメーターをリクエストに含めます。指定したキーはトップレベル（SDK の extra_body 内容）としてそのまま送信されるため、extra_body で二重に囲まないでください。なお、Gemini_OpenAI_API などの OpenAI 互換 API は Gemini ネイティブのセーフティ設定に非対応です。",
         "template_schema": {
           "reasoning_effort": {
             "description": "推論強度",
