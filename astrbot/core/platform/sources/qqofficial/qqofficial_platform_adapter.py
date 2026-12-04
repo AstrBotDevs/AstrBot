@@ -241,7 +241,15 @@ class ManagedBotWebSocket(BotWebSocket):
         if self._client.is_shutting_down or self._reconnect_queued:
             return
         self._reconnect_queued = True
-        await super().on_error(exception)
+        try:
+            logger.error(
+                "[QQOfficial] Websocket error; scheduling recovery.",
+                exc_info=(type(exception), exception, exception.__traceback__),
+            )
+            await super().on_error(exception)
+        except BaseException:
+            self._reconnect_queued = False
+            raise
 
     async def on_closed(self, close_status_code, close_msg):
         if self._client.is_shutting_down:
@@ -250,10 +258,15 @@ class ManagedBotWebSocket(BotWebSocket):
         if self._reconnect_queued:
             return
         self._reconnect_queued = True
-        logger.warning(
-            "[QQOfficial] Websocket closed; recovery queued (%s).", close_status_code
-        )
-        await super().on_closed(close_status_code, close_msg)
+        try:
+            logger.warning(
+                "[QQOfficial] Websocket closed; scheduling recovery (%s).",
+                close_status_code,
+            )
+            await super().on_closed(close_status_code, close_msg)
+        except BaseException:
+            self._reconnect_queued = False
+            raise
 
     async def close(self) -> None:
         self._can_reconnect = False
