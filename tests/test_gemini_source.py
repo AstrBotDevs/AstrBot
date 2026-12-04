@@ -704,20 +704,27 @@ async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts():
         assert (response.name, response.id) == (name, "call_0")
 
 
+GEMINI_CORRUPT_FILE_ERROR = (
+    "Unable to process input: the file or media data is empty, corrupted, or malformed."
+)
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize(
-    ("error_message", "expect_fallback"),
+    ("error_stage", "error_message", "expect_fallback"),
     [
-        ("Unsupported MIME type", True),
-        ("Invalid generation_config.response_mime_type", False),
+        ("generate", "Unsupported MIME type", True),
+        ("open", "Unsupported MIME type", True),
+        ("generate", "Unable to process input: file data and URI are both empty.", True),
+        ("generate", GEMINI_CORRUPT_FILE_ERROR, True),
+        ("first_chunk", GEMINI_CORRUPT_FILE_ERROR, True),
+        ("generate", "Invalid generation_config.response_mime_type", False),
+        ("first_chunk", "Invalid generation_config.response_mime_type", False),
+        ("after_chunk", "Unsupported MIME type", False),
     ],
 )
 async def test_gemini_only_falls_back_on_file_input_errors(
-    tmp_path,
-    streaming,
-    error_message,
-    expect_fallback,
+    tmp_path, error_stage, error_message, expect_fallback
 ):
     docx_path = tmp_path / "report.docx"
     docx_path.write_bytes(b"PK\x03\x04fake-docx")
@@ -743,12 +750,14 @@ async def test_gemini_only_falls_back_on_file_input_errors(
 
     async def fake_generate_content_stream(*, model, contents, config):
         seen_contents.append(contents)
-        # The SDK method is a coroutine that opens the stream, so a rejected
-        # request fails here rather than on the first chunk.
-        if len(seen_contents) == 1:
+        if error_stage == "open" and len(seen_contents) == 1:
             raise APIError(400, {"error": {"message": error_message}})
 
         async def _gen():
+            if len(seen_contents) == 1:
+                if error_stage == "after_chunk":
+                    yield _gemini_stream_chunk(text="partial")
+                raise APIError(400, {"error": {"message": error_message}})
             yield _gemini_stream_chunk(text="ok via tool hint")
 
         return _gen()
@@ -784,7 +793,7 @@ async def test_gemini_only_falls_back_on_file_input_errors(
         nullcontext() if expect_fallback else pytest.raises(APIError, match=error_message)
     )
     with expected:
-        if streaming:
+        if error_stage != "generate":
             responses = [
                 resp async for resp in provider._query_stream(payloads=payloads, tools=None)
             ]
