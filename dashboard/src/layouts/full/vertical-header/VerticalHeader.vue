@@ -25,6 +25,7 @@ import type { Locale } from "@/i18n/types";
 import AboutPage from "@/views/AboutPage.vue";
 import { authApi, isLegacyFallbackError, statsApi, updatesApi } from "@/api/v1";
 import { getDesktopRuntimeInfo } from "@/utils/desktopRuntime";
+import { getUpdateProgressMessage } from "@/utils/updateProgressMessage";
 
 enableKatex();
 enableMermaid();
@@ -97,6 +98,7 @@ type UpdateProgress = {
   stage: string;
   version: string;
   message: string;
+  error_code?: string;
   overall_percent: number;
   stages: Record<string, DownloadStage>;
 };
@@ -234,30 +236,9 @@ const updateStageItems = computed(() => [
     progress: updateProgress.value.stages.core || createEmptyDownloadStage(),
   },
 ]);
-const updateProgressMessage = computed(() => {
-  if (updateProgress.value.status === "error") {
-    return (
-      updateProgress.value.message ||
-      t("core.header.updateDialog.progress.failed")
-    );
-  }
-  if (updateProgress.value.status === "success") {
-    return (
-      updateProgress.value.message ||
-      t("core.header.updateDialog.progress.completed")
-    );
-  }
-  if (updateProgress.value.stage === "dependencies") {
-    return t("core.header.updateDialog.progress.dependencies");
-  }
-  if (updateProgress.value.stage === "restart") {
-    return t("core.header.updateDialog.progress.restart");
-  }
-  return (
-    updateProgress.value.message ||
-    t("core.header.updateDialog.progress.preparing")
-  );
-});
+const updateProgressMessage = computed(() =>
+  getUpdateProgressMessage(updateProgress.value, t),
+);
 // Form validation
 const formValid = ref(true);
 const passwordRules = computed(() => [
@@ -1075,6 +1056,11 @@ const languages = computed(() =>
   })),
 );
 const currentLocale = computed(() => locale.value);
+const cliUpdateGuideUrl = computed(() =>
+  currentLocale.value === "zh-CN"
+    ? "https://docs.astrbot.app/deploy/update#package"
+    : "https://docs.astrbot.app/en/deploy/update#package",
+);
 const changeLanguage = async (langCode: string) => {
   await switchLanguage(langCode as Locale);
   mainMenuOpen.value = false;
@@ -1540,6 +1526,18 @@ onMounted(async () => {
                     <div class="text-subtitle-1 font-weight-medium">
                       {{ updateProgressMessage }}
                     </div>
+                    <a
+                      v-if="
+                        updateProgress.status === 'error' &&
+                        updateProgress.error_code === 'cli_update_required'
+                      "
+                      :href="cliUpdateGuideUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-primary"
+                    >
+                      {{ t("core.header.updateDialog.progress.cliUpdateGuide") }}
+                    </a>
                     <div class="text-caption text-medium-emphasis">
                       {{ t("core.header.updateDialog.progress.target") }}
                       {{ updateProgress.version || "latest" }}

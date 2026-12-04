@@ -62,4 +62,4 @@ astrbot init
 astrbot run
 ```
 
-> AstrBot installed by script does not support upgrades through the WebUI. Run `uv tool upgrade astrbot --python 3.12` to update it.
+> AstrBot installed by the script is managed by uv. See [Update AstrBot](../update.md#package) for the upgrade steps.
