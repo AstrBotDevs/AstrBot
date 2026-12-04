@@ -427,7 +427,13 @@ async def test_cancelled_callback_releases_guard(callback, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_transport_error_is_logged_with_original_exception(caplog):
+async def test_transport_error_is_logged_with_original_exception(caplog, monkeypatch):
+    astrbot_logger = logging.getLogger("astrbot")
+    # AstrBot forwards to loguru with propagation disabled; capture directly.
+    monkeypatch.setattr(
+        astrbot_logger, "handlers", [*astrbot_logger.handlers, caplog.handler]
+    )
+    monkeypatch.setattr(astrbot_logger, "propagate", False)
     connection = SimpleNamespace(parser={}, add=Mock())
     socket = ManagedBotWebSocket(
         {}, connection, SimpleNamespace(is_shutting_down=False)
