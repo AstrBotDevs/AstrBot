@@ -17,7 +17,10 @@
 
     <main
       class="config-workspace__main config-form"
-      :class="{ 'config-workspace__main--readonly': readonly }"
+      :class="{
+        'config-workspace__main--readonly': readonly,
+        'config-workspace__main--wide': tab === 'plugin_group' && pluginTab === 'priority'
+      }"
     >
       <template v-for="section in visibleSections" :key="section.key">
         <AiConfigPanel
@@ -31,25 +34,60 @@
           v-else-if="section.key === 'plugin_group' && tab === section.key"
           class="config-plugin-section"
         >
-          <header class="config-standard-section__heading">
+          <header class="config-standard-section__heading config-plugin-section__heading">
             <h2 class="config-standard-section__title">
               {{ sharedTm('pluginSetSelector.title') }}
             </h2>
             <p class="config-plugin-section__subtitle">
-              {{ sharedTm('pluginSetSelector.subtitle') }}
+              {{
+                pluginTab === 'priority'
+                  ? sharedTm('pluginPriorityEditor.subtitle')
+                  : sharedTm('pluginSetSelector.subtitle')
+              }}
             </p>
           </header>
 
-          <PluginSetSelector
-            v-model="config_data.plugin_set"
+          <v-tabs
+            v-model="pluginTab"
+            density="compact"
+            color="primary"
+            class="config-plugin-tabs"
+          >
+            <v-tab value="availability">
+              {{ sharedTm('pluginPriorityEditor.tabAvailability') }}
+            </v-tab>
+            <v-tab value="priority">
+              <span>{{ sharedTm('pluginPriorityEditor.tabPriority') }}</span>
+              <span
+                v-if="pluginPriorityOverrideCount > 0"
+                class="config-plugin-tabs__badge"
+              >
+                {{ pluginPriorityOverrideCount }}
+              </span>
+            </v-tab>
+          </v-tabs>
+
+          <template v-if="pluginTab === 'availability'">
+            <PluginSetSelector
+              v-model="config_data.plugin_set"
+              :search-keyword="searchKeyword"
+              inline
+            />
+            <div v-if="config_data.disabled_plugins?.length" class="mt-8">
+              <h3 class="text-subtitle-1 mb-2">{{ tm('overrides.fields.disabledPlugins') }}</h3>
+              <p class="text-body-2 text-medium-emphasis mb-4">{{ tm('overrides.disabledPluginsHint') }}</p>
+              <PluginSetSelector v-model="config_data.disabled_plugins" selection-only />
+            </div>
+          </template>
+
+          <PluginPriorityEditor
+            v-else
+            v-model="config_data.plugin_handler_priorities"
+            :plugin-set="config_data.plugin_set"
+            :disabled-plugins="config_data.disabled_plugins"
             :search-keyword="searchKeyword"
-            inline
+            :readonly="readonly"
           />
-          <div v-if="config_data.disabled_plugins?.length" class="mt-8">
-            <h3 class="text-subtitle-1 mb-2">{{ tm('overrides.fields.disabledPlugins') }}</h3>
-            <p class="text-body-2 text-medium-emphasis mb-4">{{ tm('overrides.disabledPluginsHint') }}</p>
-            <PluginSetSelector v-model="config_data.disabled_plugins" selection-only />
-          </div>
         </section>
 
         <section
@@ -101,6 +139,7 @@
 <script>
 import AiConfigPanel from '@/components/config/AiConfigPanel.vue';
 import AstrBotConfigV4 from '@/components/shared/AstrBotConfigV4.vue';
+import PluginPriorityEditor from '@/components/shared/PluginPriorityEditor.vue';
 import PluginSetSelector from '@/components/shared/PluginSetSelector.vue';
 import { useModuleI18n } from '@/i18n/composables';
 
@@ -118,6 +157,7 @@ export default {
   components: {
     AiConfigPanel,
     AstrBotConfigV4,
+    PluginPriorityEditor,
     PluginSetSelector
   },
   props: {
@@ -157,10 +197,18 @@ export default {
   },
   data() {
     return {
-      tab: null
+      tab: null,
+      pluginTab: 'availability'
     };
   },
   computed: {
+    pluginPriorityOverrideCount() {
+      const overrides = this.config_data?.plugin_handler_priorities;
+      if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+        return 0;
+      }
+      return Object.keys(overrides).length;
+    },
     normalizedSearchKeyword() {
       return String(this.searchKeyword || '').trim().toLowerCase();
     },
@@ -288,6 +336,10 @@ export default {
   min-width: 0;
 }
 
+.config-workspace__main--wide {
+  max-width: 1080px;
+}
+
 .config-workspace__main--readonly {
   pointer-events: none;
   opacity: 0.6;
@@ -311,6 +363,25 @@ export default {
   color: rgba(var(--v-theme-on-surface), 0.6);
   font-size: 0.8rem;
   line-height: 1.45;
+}
+
+.config-plugin-section__heading {
+  margin-bottom: 14px;
+}
+
+.config-plugin-tabs {
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--config-border);
+}
+
+.config-plugin-tabs__badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: rgba(var(--v-theme-primary), 0.14);
+  color: rgb(var(--v-theme-primary));
 }
 
 .config-standard-section__groups,

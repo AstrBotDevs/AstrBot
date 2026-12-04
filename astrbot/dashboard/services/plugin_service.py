@@ -33,7 +33,7 @@ from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.permission import PermissionTypeFilter
 from astrbot.core.star.filter.regex import RegexFilter
-from astrbot.core.star.star import StarMetadata
+from astrbot.core.star.star import StarMetadata, star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.star.star_manager import (
     PluginManager,
@@ -94,12 +94,15 @@ class PluginService:
         self.plugin_manager = plugin_manager
         self.translated_event_type = {
             EventType.AdapterMessageEvent: "平台消息下发时",
+            EventType.OnWaitingLLMRequestEvent: "等待 LLM 请求时",
             EventType.OnLLMRequestEvent: "LLM 请求时",
             EventType.OnLLMResponseEvent: "LLM 响应后",
             EventType.OnAgentBeginEvent: "Agent 开始运行时",
             EventType.OnAgentDoneEvent: "Agent 运行完成后",
             EventType.OnDecoratingResultEvent: "回复消息前",
             EventType.OnCallingFuncToolEvent: "函数工具",
+            EventType.OnUsingLLMToolEvent: "使用 LLM 工具时",
+            EventType.OnLLMToolRespondEvent: "LLM 工具响应后",
             EventType.OnAfterMessageSentEvent: "发送消息后",
             EventType.OnPluginErrorEvent: "插件报错时",
         }
@@ -807,6 +810,81 @@ class PluginService:
             }
             for page in pages
         ]
+
+    def list_orchestratable_handlers(self) -> dict[str, Any]:
+        """List registered plugin handlers eligible for priority orchestration.
+
+        Returns:
+            Dictionary containing ``event_types`` metadata in canonical stage
+            order and ``handlers`` ordered by their default registration
+            priority.
+        """
+        event_types_meta = [
+            {
+                "key": event_type.name,
+                "label": label,
+            }
+            for event_type, label in self.translated_event_type.items()
+        ]
+        allowed_event_types = set(self.translated_event_type.keys())
+        handlers_out: list[dict[str, Any]] = []
+
+        for handler in star_handlers_registry:
+            if handler.event_type not in allowed_event_types:
+                continue
+            if handler.extras_configs.get("sub_command"):
+                continue
+            plugin = star_map.get(handler.handler_module_path)
+            if not plugin or not plugin.name:
+                continue
+
+            raw_priority = handler.extras_configs.get("priority", 0)
+            default_priority = (
+                raw_priority
+                if isinstance(raw_priority, int) and not isinstance(raw_priority, bool)
+                else 0
+            )
+
+            trigger = ""
+            if handler.event_type == EventType.AdapterMessageEvent:
+                for event_filter in handler.event_filters:
+                    if isinstance(event_filter, CommandFilter):
+                        trigger = self._get_command_filter_display_name(event_filter)
+                        break
+                    if isinstance(event_filter, CommandGroupFilter):
+                        names = event_filter.get_complete_command_names()
+                        if names:
+                            trigger = names[0].strip()
+                        break
+                    if isinstance(event_filter, RegexFilter):
+                        trigger = event_filter.regex_str
+                        break
+
+            handlers_out.append(
+                {
+                    "handler_full_name": handler.handler_full_name,
+                    "handler_name": handler.handler_name,
+                    "plugin_name": plugin.name,
+                    "plugin_display_name": plugin.display_name or plugin.name,
+                    "module_path": handler.handler_module_path,
+                    "event_type": handler.event_type.name,
+                    "event_type_label": self.translated_event_type.get(
+                        handler.event_type,
+                        handler.event_type.name,
+                    ),
+                    "description": handler.desc or "",
+                    "default_priority": default_priority,
+                    "reserved": bool(plugin.reserved),
+                    "activated": bool(plugin.activated),
+                    "enabled": bool(handler.enabled),
+                    "trigger": trigger,
+                }
+            )
+
+        return {
+            "event_types": event_types_meta,
+            "handlers": handlers_out,
+        }
 
     async def get_plugin_handler_components(
         self,
