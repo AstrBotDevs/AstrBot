@@ -131,7 +131,7 @@ class AstrBotMessage:
 其中，`raw_message` 是消息平台适配器的**原始消息对象**。
 
 > [!NOTE]
-> 上面的 `session_id` 是**消息对象**上的值。事件对象 `event.session_id` 与 `event.unified_msg_origin` 会在开启隔离对话（`platform_settings.unique_session`）时被改写，以群为单位存储数据请使用 `event.get_group_id()`。详见[处理消息事件](./guides/listen-message-event)。
+> 上面的 `session_id` 是**消息对象**上的值。事件对象 `event.session_id` 与 `event.unified_msg_origin` 会在开启隔离对话（`platform_settings.unique_session`）时被改写，以群为单位存储数据请使用 `event.get_group_id()`。详见[处理消息事件](./guides/listen-message-event.md)。
 
 ### 消息链
 

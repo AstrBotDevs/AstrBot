@@ -13,7 +13,7 @@ AstrBot 内置 AI 支持让 Agent 通过执行代码、读写文件等方式访�
 
 如果选择“本机环境”，AstrBot 会尝试在本机环境中启用隔离能力。隔离能力的可用性取决于操作系统、内核、账户权限和系统安全策略等因素。请参见下文的 [本机环境](#local-environment) 章节。
 
-如果选择“第三方沙箱环境”，还需要选择对应的“沙箱环境驱动器”，并填写连接地址、访问令牌等配置。相见下文的 [第三方沙箱环境](#third-party-sandbox-environment) 章节。
+如果选择“第三方沙箱环境”，还需要选择对应的“沙箱环境驱动器”，并填写连接地址、访问令牌等配置。详见下文的 [第三方沙箱环境](#third-party-sandbox-environment) 章节。
 
 ## 本机环境 {#local-environment}
 
@@ -33,7 +33,7 @@ AstrBot 内置 AI 支持让 Agent 通过执行代码、读写文件等方式访�
 当勾选 “允许联网” 时，AstrBot 会让 Agent 在执行 Shell/Python 时可以访问网络；否则，Agent 执行 Shell/Python 时会被限制网络访问。
 
 > [!TIP]
-> 这里的 “允许联网” 不是指 [网页搜索](/use/websearch) 的搜索功能，而是指 Agent 在执行 Shell/Python 时是否可以通过类似 `curl`, `wget` 等工具访问网络。
+> 这里的 “允许联网” 不是指 [网页搜索](./websearch.md) 的搜索功能，而是指 Agent 在执行 Shell/Python 时是否可以通过类似 `curl`, `wget` 等工具访问网络。
 
 对于 “文件访问范围”，分为 “关闭”、“工作区” 和 “整个环境” 三种：
 

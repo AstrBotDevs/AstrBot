@@ -8,7 +8,7 @@ outline: deep
 
 例如，你希望机器人查询天气、订阅消息、生成图片，或在聊天中操作某个服务，就可以先在插件市场中寻找相应的插件。**使用插件通常不需要编程；只有开发或修改插件时才需要写代码。**
 
-本页从安装和使用开始介绍。如果你已经准备自己开发插件，可以直接阅读[插件开发指南](/dev/star/plugin-new.html)。
+本页从安装和使用开始介绍。如果你已经准备自己开发插件，可以直接阅读[插件开发指南](../dev/star/plugin-new.md)。
 
 ## 插件是什么，有什么用？
 
@@ -88,7 +88,7 @@ AstrBot 负责接收消息、连接模型、管理对话等基础工作；插件
 插件会在 AstrBot 所在的 Python 环境中运行，请安装你信任的插件。插件市场中的收录不代表对插件稳定性和安全性的保证。Agent 的本地隔离设置用于限制 Agent 执行，不会自动隔离任意插件代码。
 :::
 
-如果你是作者，市场底部的 **提交我的插件** 会打开 [AstrBot Cloud 插件发布页面](https://cloud.astrbot.app/publish)。具体流程见[发布插件到插件市场](/dev/star/plugin-publish.html)。
+如果你是作者，市场底部的 **提交我的插件** 会打开 [AstrBot Cloud 插件发布页面](https://cloud.astrbot.app/publish)。具体流程见[发布插件到插件市场](../dev/star/plugin-publish.md)。
 
 ## 从仓库或文件安装
 
@@ -149,9 +149,9 @@ AstrBot 负责接收消息、连接模型、管理对话等基础工作；插件
 
 | 方式 | 主要用途 | 进一步了解 |
 | --- | --- | --- |
-| 插件 | 用 Python 接入 AstrBot 的消息和 AI 流程，可提供指令、工具、事件处理、页面等。 | 本页及[插件开发指南](/dev/star/plugin-new.html) |
-| MCP | 通过 MCP 协议接入独立的工具服务，让模型调用其提供的工具。 | [MCP](/use/mcp.html) |
-| Skills | 提供任务说明、流程、参考材料和脚本，让 Agent 按特定方法完成任务。 | [技能 Skills](/use/skills.html) |
+| 插件 | 用 Python 接入 AstrBot 的消息和 AI 流程，可提供指令、工具、事件处理、页面等。 | 本页及[插件开发指南](../dev/star/plugin-new.md) |
+| MCP | 通过 MCP 协议接入独立的工具服务，让模型调用其提供的工具。 | [MCP](./mcp.md) |
+| Skills | 提供任务说明、流程、参考材料和脚本，让 Agent 按特定方法完成任务。 | [技能 Skills](./skills.md) |
 
 它们可以配合使用。例如，一个插件可以提供工具并附带指导 Agent 使用工具的 Skill。插件内置的 Skills 会显示在 **插件 → 技能** 中，可以启用或禁用，但文件由插件管理，不能在本地 Skills 页面直接编辑或删除。
 
@@ -193,11 +193,11 @@ AstrBot 负责接收消息、连接模型、管理对话等基础工作；插件
 
 如果现有插件无法满足需求，你可以用 Python 开发自己的插件。建议具备基础的 Python 和 Git / GitHub 使用经验，再按以下顺序学习：
 
-1. **创建项目**：按照[插件开发指南](/dev/star/plugin-new.html)，从 [helloworld 模板](https://github.com/Soulter/helloworld)创建仓库。建议以 `astrbot_plugin_` 开头命名。
+1. **创建项目**：按照[插件开发指南](../dev/star/plugin-new.md)，从 [helloworld 模板](https://github.com/Soulter/helloworld)创建仓库。建议以 `astrbot_plugin_` 开头命名。
 2. **接入开发环境**：将仓库放到 AstrBot 的 `data/plugins/<插件目录>/` 中，填写 `metadata.yaml`，让 AstrBot 识别插件名称、版本和作者等信息。
-3. **实现一个最小功能**：先完成一个接收消息并回复的指令。参考[消息事件监听](/dev/star/guides/listen-message-event.html)和[发送消息](/dev/star/guides/send-message.html)，在自己的机器人中测试。
-4. **逐步增加能力**：根据需要添加[AI 工具与模型交互](/dev/star/guides/ai.html)、[插件配置](/dev/star/guides/plugin-config.html)、[数据存储](/dev/star/guides/storage.html)或[插件页面](/dev/star/guides/plugin-views/plugin-page.html)。修改代码后可以通过 WebUI 重载插件。
+3. **实现一个最小功能**：先完成一个接收消息并回复的指令。参考[消息事件监听](../dev/star/guides/listen-message-event.md)和[发送消息](../dev/star/guides/send-message.md)，在自己的机器人中测试。
+4. **逐步增加能力**：根据需要添加[AI 工具与模型交互](../dev/star/guides/ai.md)、[插件配置](../dev/star/guides/plugin-config.md)、[数据存储](../dev/star/guides/storage.md)或[插件页面](../dev/star/guides/plugin-views/plugin-page.md)。修改代码后可以通过 WebUI 重载插件。
 5. **整理使用说明**：在 README 中说明功能、安装方法、指令或工具、配置项、依赖、支持的平台及版本要求，声明所需的 Python 依赖并补全插件元数据。
-6. **发布到市场**：将代码推送到 GitHub，按[插件发布文档](/dev/star/plugin-publish.html)通过 [AstrBot Cloud](https://cloud.astrbot.app/publish)提交插件。发布需要注册 AstrBot Cloud 账号。
+6. **发布到市场**：将代码推送到 GitHub，按[插件发布文档](../dev/star/plugin-publish.md)通过 [AstrBot Cloud](https://cloud.astrbot.app/publish)提交插件。发布需要注册 AstrBot Cloud 账号。
 
 开发指南包含完整的环境准备和 API 用法。第一次开发时，先让一个简单指令正常工作，再逐步加入配置、工具或外部服务，会更容易定位问题。

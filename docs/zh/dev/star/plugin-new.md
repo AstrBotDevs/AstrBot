@@ -53,7 +53,7 @@ git clone 插件仓库地址
 
 可以修改(或添加) `metadata.yaml` 文件中的 `display_name` 字段，作为插件在插件市场等场景中的展示名，以方便用户阅读。
 
-插件展示名和描述支持按 WebUI 语言显示，详见[插件国际化](./guides/plugin-i18n)。
+插件展示名和描述支持按 WebUI 语言显示，详见[插件国际化](./guides/plugin-i18n.md)。
 
 ### 插件短描述（可选）
 
