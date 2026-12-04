@@ -5,8 +5,8 @@
     role="button"
     tabindex="0"
     @click="emit('select')"
-    @keydown.enter="emit('select')"
-    @keydown.space.prevent="emit('select')"
+    @keydown.enter.self="emit('select')"
+    @keydown.space.self.prevent="emit('select')"
     @contextmenu.prevent="emit('menu', $event)"
   >
     <span class="session-text">
