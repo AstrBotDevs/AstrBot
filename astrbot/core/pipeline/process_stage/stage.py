@@ -48,9 +48,9 @@ class ProcessStage(Stage):
             session_id = session_filter.filter(event)
             session = USER_SESSIONS.get(session_id)
             if session and not session.session_controller.future.done():
-                await SessionWaiter.trigger(session_id, event)
-                event.stop_event()
-                return
+                if await SessionWaiter.trigger(session_id, event):
+                    event.stop_event()
+                    return
 
         activated_handlers: list[StarHandlerMetadata] = event.get_extra(
             "activated_handlers",

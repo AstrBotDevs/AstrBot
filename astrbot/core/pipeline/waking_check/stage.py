@@ -179,6 +179,23 @@ class WakingCheckStage(Stage):
                 event.is_at_or_wake_command = True
                 wake_prefix = ""
 
+        # A greeting continuation must wake commands before handler selection.
+        # Matching is read-only; callbacks still run after access checks.
+        if not event.is_at_or_wake_command and event.get_ui_interaction() is None:
+            for session_filter in tuple(FILTERS):
+                if not session_filter.wake_as_command:
+                    continue
+                session = USER_SESSIONS.get(session_filter.filter(event))
+                if (
+                    session
+                    and session.session_filter is session_filter
+                    and not session.session_controller.future.done()
+                ):
+                    is_wake = True
+                    event.is_wake = True
+                    event.is_at_or_wake_command = True
+                    break
+
         # 检查插件的 handler filter
         activated_handlers = []
         handlers_parsed_params = {}  # 注册了指令的 handler

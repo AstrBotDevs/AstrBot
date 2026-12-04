@@ -1,4 +1,3 @@
-import copy
 import traceback
 from collections.abc import Iterable
 from sys import maxsize
@@ -13,6 +12,7 @@ from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.session_waiter import (
     SessionController,
+    SessionFilter,
     session_waiter,
 )
 
@@ -63,14 +63,12 @@ class Main(star.Star):
             cfg = self.context.get_config(umo=event.unified_msg_origin)
             p_settings = cfg["platform_settings"]
             wake_prefix = cfg.get("wake_prefix", [])
-            if len(messages) != 1:
+            if len(messages) != 1 or not p_settings.get("empty_mention_waiting", True):
                 return
 
-            is_empty_mention = (
-                isinstance(messages[0], Comp.At)
-                and str(messages[0].qq) == str(event.get_self_id())
-                and p_settings.get("empty_mention_waiting", True)
-            )
+            is_empty_mention = isinstance(messages[0], Comp.At) and str(
+                messages[0].qq
+            ) == str(event.get_self_id())
             is_wake_prefix_only = (
                 isinstance(messages[0], Comp.Plain)
                 and messages[0].text.strip() in wake_prefix
@@ -130,24 +128,38 @@ class Main(star.Star):
                     logger.error(f"LLM response failed: {e!s}")
                     yield event.plain_result(messages_i18n["empty_mention"])
 
+            class EmptyMentionSessionFilter(SessionFilter):
+                wake_as_command = True
+
+                def filter(self, event: AstrMessageEvent) -> str:
+                    """Keep the empty wake scoped to its sender.
+
+                    Args:
+                        event: Message being matched against this wait.
+
+                    Returns:
+                        Sender-specific key without changing conversation identity.
+                    """
+                    return f"{event.unified_msg_origin}:{event.get_sender_id()}"
+
             @session_waiter(60)
             async def empty_mention_waiter(
                 controller: SessionController,
                 event: AstrMessageEvent,
-            ) -> None:
-                if not event.message_str or not event.message_str.strip():
+            ) -> bool | None:
+                if not event.message_str.strip() and not any(
+                    isinstance(component, Image) for component in event.get_messages()
+                ):
                     return
-                event.message_obj.message.insert(
-                    0,
-                    Comp.At(qq=event.get_self_id(), name=event.get_self_id()),
-                )
-                new_event = copy.copy(event)
-                self.context.get_event_queue().put_nowait(new_event)
-                event.stop_event()
+                # Continue the original event so its result and media stay owned
+                # by one pipeline execution rather than a shallow-copied event.
+                event.is_wake = True
+                event.is_at_or_wake_command = True
                 controller.stop()
+                return False
 
             try:
-                await empty_mention_waiter(event)
+                await empty_mention_waiter(event, EmptyMentionSessionFilter())
             except TimeoutError:
                 pass
             except Exception as e:

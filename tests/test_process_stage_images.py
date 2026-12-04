@@ -40,11 +40,12 @@ from astrbot.core.message.components import Image, Plain, Record, Reply
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.pipeline import context_utils
 from astrbot.core.pipeline.preprocess_stage import stage as preprocess
+from astrbot.core.pipeline.process_stage import follow_up
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
     internal,
 )
 from astrbot.core.pipeline.process_stage.stage import ProcessStage
-from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
@@ -1910,3 +1911,151 @@ async def test_only_actually_captioned_images_receive_caption_status(
         assert len(labels) == 1
         assert ("description included as text" in labels[0]) == captioned
         assert ("not included in this request" in labels[0]) != captioned
+
+
+@pytest.mark.asyncio
+async def test_active_native_turn_queues_images_without_text_capture(
+    harness, tmp_path, monkeypatch
+):
+    """Keep image events alive until their ordered multimodal builds finish.
+
+    Args:
+        harness: Real preprocess, request builder and native runtime services.
+        tmp_path: Directory containing synthetic local image sources.
+        monkeypatch: Restore real capture and pause the offline execution boundary.
+    """
+    started = asyncio.Event()
+    release = asyncio.Event()
+    attempts = asyncio.Queue()
+    builds = []
+    original_run = native_session.execute_native_loop
+
+    async def run(runner, turn, max_steps):
+        builds.append(turn.input.event)
+        if len(builds) == 1:
+            started.set()
+            await release.wait()
+        for path in turn.input.event._temporary_local_files:
+            assert Path(path).exists()
+        return await original_run(runner, turn, max_steps)
+
+    def capture(event, turn=None):
+        result = follow_up.try_capture_follow_up(event, turn)
+        attempts.put_nowait(event)
+        return result
+
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    monkeypatch.setattr(internal, "try_capture_follow_up", capture)
+    first = make_event(text="start")
+    source_a_dir, source_b_dir = tmp_path / "a", tmp_path / "b"
+    source_a_dir.mkdir()
+    source_b_dir.mkdir()
+    source_a = source_image(source_a_dir, "PNG")
+    source_b = source_image(source_b_dir, "PNG")
+    image_a, image_b = Image(file=str(source_a)), Image(file=str(source_b))
+    pure = make_event([image_a], text="")
+    mixed = make_event([Plain("explain"), image_b], text="explain")
+    pure.track_temporary_local_file(str(source_a))
+    mixed.track_temporary_local_file(str(source_b))
+    temporary = tmp_path / "working.tmp"
+    temporary.write_bytes(b"event-owned working data")
+    pure.track_temporary_local_file(str(temporary))
+
+    async def inbound(event):
+        with event_context(event):
+            await process_event(harness, event, preprocess_first=True)
+
+    tasks = [asyncio.create_task(inbound(first))]
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        assert await attempts.get() is first
+        tasks.append(asyncio.create_task(inbound(pure)))
+        assert await asyncio.wait_for(attempts.get(), 2) is pure
+        tasks.append(asyncio.create_task(inbound(mixed)))
+        assert await asyncio.wait_for(attempts.get(), 2) is mixed
+        runtime = harness.ctx.agent_runtimes["astrbot"]
+        active = runtime.active_turn(first.unified_msg_origin)
+        assert active is not None
+        assert active.session._runner._pending_follow_ups == []
+        assert active.session._steering == []
+        assert builds == [first]
+        assert source_a.exists() and source_b.exists() and temporary.exists()
+        assert all(not task.done() for task in tasks)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*tasks), 5)
+        assert builds == [first, pure, mixed]
+        assert len(harness.captured) == 3
+        for event, runner, component in zip(
+            (pure, mixed), harness.captured[1:], (image_a, image_b)
+        ):
+            assert event.get_messages()[-1] is component
+            assert len(runner.req.image_urls) == 1
+            assert event.get_extra("_follow_up_captured") is None
+            assert not event.is_stopped()
+        assert "explain" in harness.captured[2].req.prompt
+        # The builder retains attachment sources for history, while unrelated
+        # working files remain event-owned and are cleaned after execution.
+        assert source_a.exists() and source_b.exists()
+        assert not temporary.exists()
+        assert not pure._temporary_local_files and not mixed._temporary_local_files
+        assert not follow_up._FOLLOW_UP_ORDER_STATE
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_active_native_turn_still_merges_text_followup(harness, monkeypatch):
+    """Ordinary text keeps native safe-boundary steering and durable capture.
+
+    Args:
+        harness: Offline native runtime and model request recorder.
+        monkeypatch: Restore capture and pause execution before consuming steering.
+    """
+    started = asyncio.Event()
+    release = asyncio.Event()
+    offered = asyncio.Event()
+    original_run = native_session.execute_native_loop
+    merged = []
+
+    def capture(event, turn=None):
+        result = follow_up.try_capture_follow_up(event, turn)
+        if event.message_str == "additional detail":
+            offered.set()
+        return result
+
+    async def run(runner, turn, max_steps):
+        started.set()
+        await release.wait()
+        await runner._append_pending_follow_ups()
+        merged.extend(runner.run_context.messages)
+        return await original_run(runner, turn, max_steps)
+
+    monkeypatch.setattr(internal, "try_capture_follow_up", capture)
+    monkeypatch.setattr(native_session, "execute_native_loop", run)
+    first = asyncio.create_task(process_event(harness, make_event(text="start")))
+    second = None
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        event = make_event(text="additional detail")
+        second = asyncio.create_task(process_event(harness, event))
+        await asyncio.wait_for(offered.wait(), 2)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(first, second), 5)
+        assert len(harness.captured) == 1
+        assert any(
+            message.role == "user"
+            and any(
+                isinstance(part, TextPart) and part.text == "additional detail"
+                for part in message.content
+            )
+            for message in merged
+            if isinstance(message.content, list)
+        )
+        assert event.get_extra("_follow_up_captured") is not None
+        assert not follow_up._FOLLOW_UP_ORDER_STATE
+    finally:
+        release.set()
+        await asyncio.gather(
+            first, *([second] if second else []), return_exceptions=True
+        )

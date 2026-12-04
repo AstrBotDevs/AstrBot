@@ -20,6 +20,7 @@ from astrbot.core.agent.runtime import (
     TurnStatus,
 )
 from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
+from astrbot.core.message.components import Image
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.utils.active_event_registry import active_event_registry
@@ -311,6 +312,12 @@ class NativeAgentSession(AgentSession):
             Receipt settled after durable consumption, or None if rejected.
         """
         if self._runner is None:
+            return None
+        # Native steering carries text only; retain images for a separate turn
+        # under the ordinary session execution lock.
+        if any(
+            isinstance(component, Image) for component in input.event.get_messages()
+        ):
             return None
         if input.content is not None:
             text = format_input_content(input.content)
