@@ -11,6 +11,7 @@ from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.core import logger
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
+from astrbot.core.utils.quoted_message.chain_parser import ReplyChainParser
 from astrbot.core.utils.session_waiter import (
     SessionController,
     session_waiter,
@@ -25,6 +26,14 @@ def _iter_message_components(event: AstrMessageEvent):
     if not isinstance(messages, Iterable) or isinstance(messages, (str, bytes)):
         return ()
     return tuple(messages)
+
+
+def _empty_mention_has_content(event: AstrMessageEvent) -> bool:
+    """Whether a waiter turn carries text, including a transcribed reply chain."""
+    text = event.message_str or ""
+    if not text.strip():
+        text = ReplyChainParser().format_embedded_replies(event)
+    return bool(text.strip())
 
 
 class Main(star.Star):
@@ -135,7 +144,7 @@ class Main(star.Star):
                 controller: SessionController,
                 event: AstrMessageEvent,
             ) -> None:
-                if not event.message_str or not event.message_str.strip():
+                if not _empty_mention_has_content(event):
                     return
                 event.message_obj.message.insert(
                     0,
