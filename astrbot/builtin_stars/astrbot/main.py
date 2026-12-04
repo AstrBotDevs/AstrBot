@@ -11,6 +11,7 @@ from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.core import logger
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
+from astrbot.core.utils.quoted_message.chain_parser import ReplyChainParser
 from astrbot.core.utils.session_waiter import (
     SessionController,
     session_waiter,
@@ -135,13 +136,30 @@ class Main(star.Star):
                 controller: SessionController,
                 event: AstrMessageEvent,
             ) -> None:
-                if not event.message_str or not event.message_str.strip():
+                text = event.message_str or ""
+                transcribed_text = ""
+                if not text.strip():
+                    transcribed_text = ReplyChainParser().format_embedded_replies(event)
+                    text = transcribed_text
+                if not text.strip():
                     return
                 event.message_obj.message.insert(
                     0,
                     Comp.At(qq=event.get_self_id(), name=event.get_self_id()),
                 )
                 new_event = copy.copy(event)
+                if transcribed_text.strip():
+                    # The re-enqueued turn still has to satisfy the provider
+                    # wake prefix; carry it in message_str so the agent strips
+                    # it as it would for a typed message.
+                    wake_prefix = self.context.get_config(umo=event.unified_msg_origin)[
+                        "provider_settings"
+                    ].get("wake_prefix", "")
+                    new_event.message_str = (
+                        f"{wake_prefix}{transcribed_text}"
+                        if wake_prefix
+                        else transcribed_text
+                    )
                 self.context.get_event_queue().put_nowait(new_event)
                 event.stop_event()
                 controller.stop()
