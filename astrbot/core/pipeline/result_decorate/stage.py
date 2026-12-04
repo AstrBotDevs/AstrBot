@@ -3,6 +3,7 @@ import re
 import time
 import traceback
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 
 from astrbot.core import file_token_service, html_renderer, logger
 from astrbot.core.i18n import get_config_locale, translate
@@ -150,11 +151,14 @@ class ResultDecorateStage(Stage):
                     text += comp.text
 
             if isinstance(self.content_safe_check_stage, ContentSafetyCheckStage):
-                async for _ in self.content_safe_check_stage.process(
-                    event,
-                    check_text=text,
-                ):
-                    yield
+                async with aclosing(
+                    self.content_safe_check_stage.process(
+                        event,
+                        check_text=text,
+                    )
+                ) as checks:
+                    async for _ in checks:
+                        yield
 
         # 发送消息前事件钩子
         handlers = star_handlers_registry.get_handlers_by_event_type(

@@ -216,7 +216,10 @@ async def test_scheduler_uses_event_scope(event, frames, monkeypatch, failure_at
     """
     scheduler = object.__new__(scheduler_module.PipelineScheduler)
     scheduler.ctx = MagicMock()
-    scheduler.ctx.plugin_manager.context.astrbot_config_mgr._create_message_config.return_value = ({}, frozenset())
+    scheduler.ctx.plugin_manager.context.astrbot_config_mgr._create_message_config.return_value = (
+        {},
+        frozenset(),
+    )
 
     async def process(current):
         assert current is event
@@ -241,3 +244,100 @@ async def test_scheduler_uses_event_scope(event, frames, monkeypatch, failure_at
     assert event.send.await_count == int(failure_at != "stages")
     assert frames[-1]["trace"]["state"] == "completed"
     assert frames[-1]["span"]["status"]["code"] == (2 if failure_at else 1)
+
+
+@pytest.mark.asyncio
+async def test_respond_stage_closes_async_stream_on_send_streaming_failure(event):
+    """Close both traced_stream and result.async_stream when streaming delivery aborts."""
+    from astrbot.core.message.message_event_result import (
+        MessageChain,
+        MessageEventResult,
+        ResultContentType,
+    )
+    from astrbot.core.pipeline.respond.stage import RespondStage
+
+    stream_closed = False
+
+    async def failing_stream():
+        nonlocal stream_closed
+        try:
+            yield MessageChain().message("chunk-1")
+            yield MessageChain().message("chunk-2")
+        finally:
+            stream_closed = True
+
+    stage = RespondStage()
+    stage.config = {}
+    event.set_result(
+        MessageEventResult()
+        .set_result_content_type(ResultContentType.STREAMING_RESULT)
+        .set_async_stream(failing_stream())
+    )
+
+    async def abort_mid_stream(generator, _realtime_segmenting):
+        async for _ in generator:
+            raise RuntimeError("ws disconnected mid-stream")
+
+    event.send_streaming = AsyncMock(side_effect=abort_mid_stream)
+
+    with pytest.raises(RuntimeError, match="ws disconnected mid-stream"):
+        await stage.process(event)
+
+    assert stream_closed is True
+
+
+@pytest.mark.asyncio
+async def test_pipeline_closes_suspended_plugin_handler_on_downstream_failure(
+    event, monkeypatch
+):
+    """Unwind ProcessStage -> StarRequestSubStage -> call_handler on downstream error."""
+    from types import SimpleNamespace
+
+    from astrbot.core.message.message_event_result import MessageEventResult
+    from astrbot.core.pipeline.process_stage.method import star_request
+    from astrbot.core.pipeline.process_stage.stage import ProcessStage
+    from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
+
+    handler_closed = False
+
+    async def plugin_handler(_event):
+        nonlocal handler_closed
+        try:
+            yield MessageEventResult().message("partial")
+            yield MessageEventResult().message("never-reached")
+        finally:
+            handler_closed = True
+
+    md = SimpleNamespace(
+        name="demo_plugin", display_name="Demo Plugin", plugin_id="demo_plugin"
+    )
+    monkeypatch.setitem(star_request.star_map, "demo.module", md)
+
+    meta = StarHandlerMetadata(
+        event_type=EventType.AdapterMessageEvent,
+        handler_full_name="demo.module:plugin_handler",
+        handler_name="plugin_handler",
+        handler_module_path="demo.module",
+        handler=plugin_handler,
+        event_filters=[],
+        extras_configs={},
+    )
+    event.set_extra("activated_handlers", [meta])
+
+    process_stage = ProcessStage()
+    process_stage.ctx = SimpleNamespace(
+        astrbot_config={"provider_settings": {"enable": False}}
+    )
+    process_stage.star_request_sub_stage = star_request.StarRequestSubStage()
+    process_stage.star_request_sub_stage.ctx = process_stage.ctx
+
+    async def failing_respond(_event):
+        raise RuntimeError("downstream delivery failed")
+
+    scheduler = object.__new__(scheduler_module.PipelineScheduler)
+    scheduler.stages = [process_stage, SimpleNamespace(process=failing_respond)]
+
+    with pytest.raises(RuntimeError, match="downstream delivery failed"):
+        await scheduler._process_stages(event)
+
+    assert handler_closed is True

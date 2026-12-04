@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from copy import deepcopy
 from functools import partial
 
@@ -210,18 +211,19 @@ class InternalAgentSubStage(Stage):
                         )
                     )
             else:
-                async for chain in chains:
-                    if chain is None:
-                        continue
-                    event.set_result(
-                        MessageEventResult(
-                            chain=chain.chain,
-                            type=chain.type,
-                            result_content_type=ResultContentType.LLM_RESULT,
+                async with aclosing(chains):
+                    async for chain in chains:
+                        if chain is None:
+                            continue
+                        event.set_result(
+                            MessageEventResult(
+                                chain=chain.chain,
+                                type=chain.type,
+                                result_content_type=ResultContentType.LLM_RESULT,
+                            )
                         )
-                    )
-                    yield
-                    event.clear_result()
+                        yield
+                        event.clear_result()
                 result = await turn.result()
             if result.status == TurnStatus.CANCELLED and not event.get_extra(
                 "agent_user_aborted"

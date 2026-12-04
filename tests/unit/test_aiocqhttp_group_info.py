@@ -131,3 +131,72 @@ async def test_aiocqhttp_get_group_honors_explicit_group_id(
             self_id="bot-1",
         ),
     ]
+
+
+@pytest.mark.asyncio
+async def test_aiocqhttp_result_store_guard_ignores_done_and_cancelled_futures():
+    import asyncio
+
+    import aiocqhttp
+    from aiocqhttp.api_impl import ResultStore
+
+    from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_platform_adapter import (
+        AiocqhttpAdapter,
+        _patch_aiocqhttp_result_store,
+    )
+
+    original_add = ResultStore.add
+    seq_cancelled = 990001
+    seq_done = 990002
+    try:
+        # Adapter initialization installs the guard automatically.
+        AiocqhttpAdapter(
+            platform_config={
+                "id": "qq-test",
+                "ws_reverse_host": "127.0.0.1",
+                "ws_reverse_port": 6199,
+            },
+            platform_settings={},
+            event_queue=asyncio.Queue(),
+        )
+        guarded_add = ResultStore.add
+        assert getattr(guarded_add, "_astrbot_guarded", False) is True
+        # Idempotent on repeated calls.
+        _patch_aiocqhttp_result_store()
+        assert ResultStore.add == guarded_add
+        assert aiocqhttp.ResultStore is ResultStore
+
+        loop = asyncio.get_running_loop()
+
+        cancelled_future = loop.create_future()
+        cancelled_future.cancel()
+        ResultStore._futures[seq_cancelled] = cancelled_future
+
+        # Must not raise InvalidStateError or remove the entry owned by fetch().
+        aiocqhttp.ResultStore.add(
+            {"echo": {"seq": seq_cancelled}, "status": "ok", "data": {}}
+        )
+        assert seq_cancelled in ResultStore._futures
+        assert cancelled_future.cancelled()
+
+        pending_future = loop.create_future()
+        ResultStore._futures[seq_done] = pending_future
+        first_payload = {"echo": {"seq": seq_done}, "status": "ok", "data": {"id": 1}}
+        duplicate_payload = {
+            "echo": {"seq": seq_done},
+            "status": "ok",
+            "data": {"id": 2},
+        }
+        ResultStore.add(first_payload)
+        assert pending_future.result() == first_payload
+
+        # Duplicate echo after completion must not raise InvalidStateError.
+        ResultStore.add(duplicate_payload)
+        assert pending_future.result() == first_payload
+
+        # Non-dict JSON payloads on /ws/api must be ignored safely.
+        ResultStore.add(["unexpected"])
+    finally:
+        ResultStore._futures.pop(seq_cancelled, None)
+        ResultStore._futures.pop(seq_done, None)
+        ResultStore.add = original_add
