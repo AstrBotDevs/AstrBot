@@ -85,13 +85,25 @@ export const useExtensionPage = (initialTab = "installed") => {
   const snack_show = ref(false);
   const snack_success = ref("success");
   const configDialog = ref(false);
+  const configLoading = ref(false);
+  const configLoadError = ref("");
   const configSubmitting = ref(false);
+  const pluginConfigForm = ref(null);
+  let configLoadGeneration = 0;
   const extension_config = reactive({
-    metadata: {},
+    metadata: null,
     config: {},
     i18n: {},
     log_level: null,
   });
+  const canSaveConfig = computed(
+    () =>
+      configDialog.value &&
+      !configLoading.value &&
+      !configLoadError.value &&
+      !!extension_config.metadata &&
+      !configSubmitting.value,
+  );
   const pluginLogLevelSaving = ref(false);
   const pluginMarketData = ref([]);
   const updateCheckGeneration = ref(0);
@@ -939,26 +951,38 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const openExtensionConfig = async (extension_name) => {
     if (configSubmitting.value) return;
+    // A plugin can be reopened or reloaded for a locale change before its last read finishes.
+    const generation = ++configLoadGeneration;
+    configLoading.value = true;
+    configLoadError.value = "";
     curr_namespace.value = extension_name;
     currentConfigPlugin.value = extension_name;
-    configDialog.value = true;
-    // Drop the previous plugin's schema immediately: the dialog keeps rendering the old
-    // metadata while the request is in flight, which would let the user toggle groups of
-    // one plugin under another plugin's namespace.
-    extension_config.metadata = {};
+    extension_config.metadata = null;
     extension_config.config = {};
+    extension_config.i18n = {};
     extension_config.log_level = null;
+    configDialog.value = true;
     try {
       const res = await pluginApi.config(extension_name);
-      // Discard the response if the user has already switched to another
-      // plugin's config dialog while the request was in flight.
-      if (curr_namespace.value !== extension_name) return;
+      if (generation !== configLoadGeneration || !configDialog.value) return;
+      if (res.data.status !== "ok") {
+        configLoadError.value =
+          res.data.message || tm("messages.operationFailed");
+        return;
+      }
       extension_config.metadata = res.data.data.metadata;
       extension_config.config = res.data.data.config;
       extension_config.i18n = res.data.data.i18n || {};
       extension_config.log_level = res.data.data.log_level ?? null;
     } catch (err) {
-      toast(err, "error");
+      if (generation === configLoadGeneration && configDialog.value) {
+        configLoadError.value = resolveErrorMessage(
+          err,
+          tm("messages.operationFailed"),
+        );
+      }
+    } finally {
+      if (generation === configLoadGeneration) configLoading.value = false;
     }
   };
 
@@ -1000,9 +1024,10 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const updateConfig = async () => {
-    if (!configDialog.value || configSubmitting.value) return;
+    if (!canSaveConfig.value) return;
     configSubmitting.value = true;
     try {
+      if (pluginConfigForm.value && !(await pluginConfigForm.value.validate()).valid) return;
       const res = await pluginApi.updateConfig(
         curr_namespace.value,
         extension_config.config,
@@ -1015,7 +1040,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       toast(res.data.message, "success");
       configDialog.value = false;
       currentConfigPlugin.value = "";
-      extension_config.metadata = {};
+      extension_config.metadata = null;
       extension_config.config = {};
       extension_config.i18n = {};
       extension_config.log_level = null;
@@ -2264,7 +2289,11 @@ export const useExtensionPage = (initialTab = "installed") => {
     snack_show,
     snack_success,
     configDialog,
+    configLoading,
+    configLoadError,
     configSubmitting,
+    pluginConfigForm,
+    canSaveConfig,
     extension_config,
     pluginMarketData,
     curr_namespace,

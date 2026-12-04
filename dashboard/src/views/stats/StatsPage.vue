@@ -256,7 +256,7 @@ import { useTheme } from 'vuetify'
 import { statsApi } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { copyToClipboard } from '@/utils/clipboard'
-import { getPlatformIcon } from '@/utils/platformUtils'
+import { ensurePlatformLogosLoaded, getPlatformIcon } from '@/utils/platformUtils'
 
 type TokenRange = 1 | 3 | 7
 type ChartSeries = Array<{
@@ -275,6 +275,7 @@ interface BaseStatsResponse {
   platform_count: number
   platform: Array<{
     name: string
+    platform_type: string
     count: number
     timestamp: number
   }>
@@ -586,7 +587,7 @@ const platformRanking = computed(() =>
     .slice(0, 6)
     .map((platform) => ({
       ...platform,
-      icon: getPlatformIcon(platform.name)
+      icon: getPlatformIcon(platform.platform_type) ?? getPlatformIcon(platform.name)
     }))
 )
 
@@ -714,6 +715,7 @@ watch(selectedRange, async () => {
 })
 
 onMounted(async () => {
+  void ensurePlatformLogosLoaded()
   await refreshStats()
   // The initial request may settle after this component has unmounted.
   if (isUnmounted) return

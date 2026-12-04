@@ -1,7 +1,5 @@
 # Unreleased
 
-- QQ Official: `At(qq="all")` now sends an `@everyone` mention instead of being silently discarded.
-
 ### ChatUI top bar and right panels / ChatUI 顶栏与右侧面板
 
 - ChatUI 左下角「设置 → 通用」新增「检查更新」和账户（修改账户、退出登录）两行，有更新时「设置」按钮显示圆点；桌面端去掉右上角「选项」菜单，手机端保留。旧入口 → 新入口：桌面端右上角 `⋮ 选项` → 左下角 `设置 → 通用`。

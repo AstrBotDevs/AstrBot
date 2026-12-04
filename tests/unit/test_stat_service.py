@@ -167,26 +167,33 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
     """Seeded rows must aggregate into windowed platform sums and a global total."""
     now = datetime.now()
     seed = [
-        ("aiocqhttp", 3, now - timedelta(hours=1)),
-        ("aiocqhttp", 5, now - timedelta(hours=1, minutes=30)),
-        ("qqofficial", 2, now - timedelta(hours=2)),
-        ("webchat", 7, now - timedelta(minutes=10)),
+        ("minecraft-bot", "minecraft", 3, now - timedelta(hours=1)),
+        ("minecraft-bot", "minecraft", 5, now - timedelta(hours=1, minutes=30)),
+        ("qqofficial", "qq_official", 2, now - timedelta(hours=2)),
+        ("webchat", "webchat", 7, now - timedelta(minutes=10)),
         # Outside the 24h window: counted in the total but not in window stats.
-        ("aiocqhttp", 4, now - timedelta(hours=26)),
+        ("minecraft-bot", "minecraft", 4, now - timedelta(hours=26)),
     ]
-    for platform_id, count, ts in seed:
-        await temp_db.insert_platform_stats(platform_id, platform_id, count, ts)
+    for platform_id, platform_type, count, ts in seed:
+        await temp_db.insert_platform_stats(platform_id, platform_type, count, ts)
 
     result = await _make_service(temp_db).get_stat(86400)
 
     # Global total counts every row, including the one outside the window.
     assert result["message_count"] == 21
 
-    # Windowed per-platform sums, serialized with the legacy response keys.
-    platform = {entry["name"]: entry["count"] for entry in result["platform"]}
-    assert platform == {"aiocqhttp": 8, "qqofficial": 2, "webchat": 7}
+    # Windowed per-instance sums include the adapter type for icon lookup.
+    platform = {
+        entry["name"]: (entry["platform_type"], entry["count"])
+        for entry in result["platform"]
+    }
+    assert platform == {
+        "minecraft-bot": ("minecraft", 8),
+        "qqofficial": ("qq_official", 2),
+        "webchat": ("webchat", 7),
+    }
     for entry in result["platform"]:
-        assert set(entry) == {"name", "count", "timestamp"}
+        assert set(entry) == {"name", "platform_type", "count", "timestamp"}
 
     # Hourly buckets cover [now - offset, now) in ascending order.
     series = result["message_time_series"]

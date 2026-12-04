@@ -13,12 +13,12 @@ from pydantic.dataclasses import dataclass
 import astrbot.core.message.components as Comp
 from astrbot.api import logger
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import _remote_basename
 from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-    check_admin_permission,
     get_local_permission_policy,
     is_local_runtime,
     workspace_root,
@@ -209,19 +209,49 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
     async def call(
         self, context: ContextWrapper[AstrAgentContext], **kwargs
     ) -> ToolExecResult:
-        # Security: only AstrBot admins can send messages to other sessions.
-        # Non-admin users are always restricted to their own session.
-        # See https://github.com/AstrBotDevs/AstrBot/issues/7822
-        current_session = context.context.event.unified_msg_origin
-        session = kwargs.get("session") or current_session
-        if session != current_session:
-            if permission_error := check_admin_permission(
-                context, "Send message to another session"
-            ):
-                return permission_error
         messages = kwargs.get("messages")
         if not isinstance(messages, list) or not messages:
             return "error: messages parameter is empty or invalid."
+
+        current_session = context.context.event.unified_msg_origin
+        session = kwargs.get("session") or current_session
+        try:
+            target_session = (
+                MessageSession.from_str(session)
+                if isinstance(session, str)
+                else session
+            )
+        except Exception:
+            # In proactive contexts (e.g. cron), the LLM may pass a bare session_id
+            # without platform/type prefix; expand it only when ':' is absent.
+            # See https://github.com/AstrBotDevs/AstrBot/issues/7907
+            if isinstance(session, str) and current_session and ":" not in session:
+                try:
+                    cur = MessageSession.from_str(current_session)
+                    target_session = MessageSession(
+                        platform_name=cur.platform_id,
+                        message_type=cur.message_type,
+                        session_id=session,
+                    )
+                except Exception:
+                    return f"error: invalid session: {session}"
+            else:
+                return f"error: invalid session: {session}"
+
+        # Security: only AstrBot admins can send messages to other sessions.
+        # Non-admin users are always restricted to their own session.
+        # See https://github.com/AstrBotDevs/AstrBot/issues/7822
+        if (
+            str(target_session) != current_session
+            and not get_agent_permissions(context).is_admin
+        ):
+            return (
+                "error: Permission denied. Send message to another session is only allowed for admin users. "
+                "Tell user to add their user ID under `AstrBot WebUI -> Config -> "
+                "Access Control -> Administrators -> Administrator IDs` in the "
+                "profile used by this bot if they need this feature. "
+                f"User's ID is: {context.context.event.get_sender_id()}. User's ID can be found by using /sid command."
+            )
 
         components: list[Comp.BaseMessageComponent] = []
         for idx, msg in enumerate(messages):
@@ -305,34 +335,6 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                 return f"error: {exc}"
             except Exception as exc:
                 return f"error: failed to build messages[{idx}] component: {exc}"
-
-        try:
-            target_session = (
-                MessageSession.from_str(session)
-                if isinstance(session, str)
-                else session
-            )
-        except Exception:
-            # LLM 在 cron 等主动场景下可能只传 session_id（如 oc_xxx），
-            # 而不是完整的三段式 platform_id:message_type:session_id。
-            # 此时用 current_session 的前两段补全。
-            # 注意：这里的session是传入的session参数，实际上是用户输入的session_id
-            # current_session才是完整的三段式session字符串。
-            # 仅当传入字符串不含 ':'（明显是裸 session_id）时才用 current_session 补全，
-            # 避免 LLM 传了带 ':' 但格式错误的目标 session 被错误修复。
-            # issue: https://github.com/AstrBotDevs/AstrBot/issues/7907
-            if isinstance(session, str) and current_session and ":" not in session:
-                try:
-                    cur = MessageSession.from_str(current_session)
-                    target_session = MessageSession(
-                        platform_name=cur.platform_id,
-                        message_type=cur.message_type,
-                        session_id=session,
-                    )
-                except Exception:
-                    return f"error: invalid session: {session}"
-            else:
-                return f"error: invalid session: {session}"
 
         message_chain = MessageChain(chain=components)
         try:
