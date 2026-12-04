@@ -1124,14 +1124,13 @@ class PluginService:
 
         remote_data = None
         ssl_context = ssl.create_default_context(cafile=certifi.where())
-        connector = aiohttp.TCPConnector(ssl=ssl_context)
 
         for url in source.urls:
             try:
                 async with (
                     aiohttp.ClientSession(
                         trust_env=True,
-                        connector=connector,
+                        connector=aiohttp.TCPConnector(ssl=ssl_context),
                     ) as session,
                     session.get(url) as response,
                 ):
