@@ -108,7 +108,7 @@ def _conversation_content_match(keyword: str):
                 (branch.type='message.appended' AND
                  coalesce(json_extract(payload, '$.include_in_context'), 1))
         ), searchable AS (
-            SELECT json_remove(body, '$._no_save', '$.content') AS metadata,
+            SELECT json_remove(body, '$._no_save', '$._is_begin_dialog', '$.content') AS metadata,
                 CASE json_type(body, '$.content') WHEN 'array' THEN (
                     SELECT json_group_array(CASE part.type WHEN 'object'
                         THEN json(json_remove(part.value, '$._no_save'))
@@ -119,6 +119,7 @@ def _conversation_content_match(keyword: str):
                         ELSE 1 END
                 ) ELSE json_extract(body, '$.content') END AS content
             FROM raw_messages WHERE NOT coalesce(json_extract(body, '$._no_save'), 0)
+                AND NOT coalesce(json_extract(body, '$._is_begin_dialog'), 0)
         )
         SELECT 1 FROM searchable WHERE metadata LIKE :pattern OR content LIKE :pattern
             OR metadata LIKE :escaped OR content LIKE :escaped

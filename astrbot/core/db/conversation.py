@@ -108,7 +108,7 @@ def persistent_messages(messages: list[dict], *, detach: bool = True) -> list[di
     for message in messages:
         if message.get("role") not in ("system", "user", "assistant", "tool"):
             raise ValueError("Unsupported message role")
-        if message.get("_no_save"):
+        if message.get("_no_save") or message.get("_is_begin_dialog"):
             continue
         content = message.get("content")
         if isinstance(content, list) and any(
@@ -124,8 +124,12 @@ def persistent_messages(messages: list[dict], *, detach: bool = True) -> list[di
                     if not isinstance(part, dict) or not part.get("_no_save")
                 ],
             }
-        if "_no_save" in message:
-            message = {k: v for k, v in message.items() if k != "_no_save"}
+        if "_no_save" in message or "_is_begin_dialog" in message:
+            message = {
+                k: v
+                for k, v in message.items()
+                if k not in ("_no_save", "_is_begin_dialog")
+            }
         result.append(deepcopy(message) if detach else message)
     return result
 

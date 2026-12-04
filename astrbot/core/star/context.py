@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from deprecated import deprecated
 
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import ContentPart, Message
+from astrbot.core.agent.message import ContentPart, Message, dump_messages
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import ToolSet
@@ -302,7 +302,7 @@ class Context:
         context_ = []
         for msg in contexts or []:
             if isinstance(msg, Message):
-                context_.append(msg.model_dump())
+                context_.append(dump_messages([msg], include_temporary=True)[0])
             else:
                 context_.append(msg)
 
