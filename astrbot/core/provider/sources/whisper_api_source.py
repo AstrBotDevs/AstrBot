@@ -27,7 +27,9 @@ class ProviderOpenAIWhisperAPI(STTProvider):
         api_base = (provider_config.get("api_base") or "").strip() or None
 
         timeout = provider_config.get("timeout", 60)
-        if isinstance(timeout, str):
+        if timeout is None:
+            timeout = 60
+        elif isinstance(timeout, str):
             timeout = timeout.strip()
             timeout = float(timeout) if timeout else 60
 

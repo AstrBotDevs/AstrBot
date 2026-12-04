@@ -131,3 +131,36 @@ def test_provider_wires_proxy_base_fallback_and_timeout(
     assert captured["timeout"] == expected_timeout
     assert captured["http_client"] is proxy_client
     assert proxy_calls == [("OpenAI", "http://127.0.0.1:7893", True)]
+
+
+def test_explicit_null_timeout_falls_back_to_60_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit null must not disable the SDK's request timeout."""
+    import astrbot.core.provider.sources.whisper_api_source as whisper_module
+
+    captured: dict = {}
+
+    class _FakeOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(whisper_module, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(
+        whisper_module,
+        "create_proxy_client",
+        lambda *args, **kwargs: object(),
+    )
+
+    ProviderOpenAIWhisperAPI(
+        provider_config={
+            "id": "test-whisper-api",
+            "type": "openai_whisper_api",
+            "model": "gpt-transcribe",
+            "api_key": "test-key",
+            "timeout": None,
+        },
+        provider_settings={},
+    )
+
+    assert captured["timeout"] == 60
