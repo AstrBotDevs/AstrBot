@@ -262,7 +262,19 @@ class MattermostClient:
                     text_parts.append(f"@{mention_name}")
             elif isinstance(segment, Reply):
                 if segment.id:
-                    root_id = str(segment.id)
+                    # Mattermost only accepts an existing thread root as root_id,
+                    # so resolve replies inside a thread to their root and post
+                    # unthreaded when the replied post cannot be resolved.
+                    try:
+                        replied_post = await self.get_json(f"posts/{segment.id}")
+                        root_id = str(replied_post.get("root_id") or segment.id)
+                    except Exception as exc:
+                        root_id = None
+                        logger.warning(
+                            "Mattermost could not resolve thread root for post %s: %s",
+                            segment.id,
+                            exc,
+                        )
             elif isinstance(segment, Image):
                 path = await segment.convert_to_file_path()
                 file_path = Path(path)
