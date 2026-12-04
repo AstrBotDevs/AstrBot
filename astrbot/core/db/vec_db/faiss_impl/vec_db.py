@@ -123,66 +123,129 @@ class FaissVecDB(BaseVecDB):
                 },
             )
 
+        expected_dim = self.embedding_storage.dimension
+        use_preallocated = (
+            isinstance(expected_dim, int)
+            and expected_dim > 0
+            and isinstance(self.embedding_provider, EmbeddingProvider)
+            and getattr(type(self.embedding_provider), "get_embeddings_batch", None)
+            is EmbeddingProvider.get_embeddings_batch
+            and "get_embeddings_batch" not in self.embedding_provider.__dict__
+        )
+
         start = time.time()
         logger.debug(f"Generating embeddings for {len(contents)} contents...")
-        vectors = await self.embedding_provider.get_embeddings_batch(
-            embedding_contents,
-            batch_size=batch_size,
-            tasks_limit=tasks_limit,
-            max_retries=max_retries,
-            progress_callback=progress_callback,
-        )
+        actual_vectors = 0
+        written_vectors = 0
+        validation_error: tuple[str, object] | None = None
+        if use_preallocated:
+            vectors_array = np.empty((content_count, expected_dim), dtype=np.float32)
+
+            def _consume_batch(
+                start_idx: int, batch_len: int, batch_embeddings: list[list[float]]
+            ) -> None:
+                nonlocal actual_vectors, written_vectors, validation_error
+                actual_vectors += len(batch_embeddings)
+                if validation_error is not None or len(batch_embeddings) != batch_len:
+                    return
+                try:
+                    batch_array = np.asarray(batch_embeddings, dtype=np.float32)
+                except (TypeError, ValueError) as exc:
+                    validation_error = ("format", exc)
+                    return
+                if batch_array.ndim != 2:
+                    validation_error = ("ndim", int(batch_array.ndim))
+                    return
+                if batch_array.shape[1] != expected_dim:
+                    validation_error = ("dim", int(batch_array.shape[1]))
+                    return
+                vectors_array[start_idx : start_idx + batch_len] = batch_array
+                written_vectors += batch_len
+
+            await self.embedding_provider.get_embeddings_batch(
+                embedding_contents,
+                batch_size=batch_size,
+                tasks_limit=tasks_limit,
+                max_retries=max_retries,
+                progress_callback=progress_callback,
+                on_batch=_consume_batch,
+            )
+        else:
+            vectors = await self.embedding_provider.get_embeddings_batch(
+                embedding_contents,
+                batch_size=batch_size,
+                tasks_limit=tasks_limit,
+                max_retries=max_retries,
+                progress_callback=progress_callback,
+            )
+            actual_vectors = len(vectors)
+            vectors_array = np.empty((0, 0), dtype=np.float32)
+            if actual_vectors == content_count:
+                try:
+                    vectors_array = np.asarray(vectors, dtype=np.float32)
+                except (TypeError, ValueError) as exc:
+                    validation_error = ("format", exc)
+                else:
+                    if vectors_array.ndim != 2:
+                        validation_error = ("ndim", int(vectors_array.ndim))
+                    elif vectors_array.shape[1] != expected_dim:
+                        validation_error = ("dim", int(vectors_array.shape[1]))
+                    else:
+                        written_vectors = content_count
+            del vectors
+
         end = time.time()
         logger.debug(
             f"Generated embeddings for {len(contents)} contents in {end - start:.2f} seconds.",
         )
-        if len(vectors) != content_count:
+        # Validate vector count/format/dimension before any local write so validation
+        # failures never leave a half-written document store.
+        if actual_vectors != content_count or (
+            validation_error is None and written_vectors != content_count
+        ):
             raise KnowledgeBaseUploadError(
                 stage="embedding",
                 user_message=(
                     "向量化失败：嵌入模型返回的向量数量与文本分块数量不一致"
-                    f"（期望 {content_count}，实际 {len(vectors)}）。"
+                    f"（期望 {content_count}，实际 {actual_vectors}）。"
                     "这通常说明当前 Embedding 接口未完整返回批量结果，"
                     "或该服务不兼容当前批量请求格式。"
                 ),
                 details={
                     "expected_contents": content_count,
-                    "actual_vectors": len(vectors),
+                    "actual_vectors": actual_vectors,
                 },
             )
-
-        # Validate vector format/dimension before any local write so validation
-        # failures never leave a half-written document store.
-        try:
-            vectors_array = np.asarray(vectors, dtype=np.float32)
-        except (TypeError, ValueError) as exc:
-            raise KnowledgeBaseUploadError(
-                stage="embedding",
-                user_message=(
-                    "向量化失败：嵌入模型返回的向量格式不正确，"
-                    "无法转换为统一的浮点向量矩阵。"
-                ),
-                details={"vector_count": len(vectors)},
-            ) from exc
-        if vectors_array.ndim != 2:
-            raise KnowledgeBaseUploadError(
-                stage="embedding",
-                user_message=(
-                    "向量化失败：嵌入模型返回的向量格式不正确，无法构造成二维向量矩阵。"
-                ),
-                details={"actual_ndim": int(vectors_array.ndim)},
-            )
-        if vectors_array.shape[1] != self.embedding_storage.dimension:
+        if validation_error is not None:
+            kind, detail = validation_error
+            if kind == "format":
+                assert isinstance(detail, BaseException)
+                raise KnowledgeBaseUploadError(
+                    stage="embedding",
+                    user_message=(
+                        "向量化失败：嵌入模型返回的向量格式不正确，"
+                        "无法转换为统一的浮点向量矩阵。"
+                    ),
+                    details={"vector_count": actual_vectors},
+                ) from detail
+            if kind == "ndim":
+                raise KnowledgeBaseUploadError(
+                    stage="embedding",
+                    user_message=(
+                        "向量化失败：嵌入模型返回的向量格式不正确，无法构造成二维向量矩阵。"
+                    ),
+                    details={"actual_ndim": detail},
+                )
             raise KnowledgeBaseUploadError(
                 stage="embedding",
                 user_message=(
                     "向量化失败：返回向量维度与当前知识库索引维度不一致"
-                    f"（期望 {self.embedding_storage.dimension}，"
-                    f"实际 {vectors_array.shape[1]}）。"
+                    f"（期望 {expected_dim}，"
+                    f"实际 {detail}）。"
                 ),
                 details={
-                    "expected_dimension": self.embedding_storage.dimension,
-                    "actual_dimension": int(vectors_array.shape[1]),
+                    "expected_dimension": expected_dim,
+                    "actual_dimension": detail,
                 },
             )
 
