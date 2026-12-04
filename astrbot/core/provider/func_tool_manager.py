@@ -253,37 +253,58 @@ class _PermissionGuardedTool(FunctionTool):
         if error is not None:
             return error
 
-        # @filter.llm_tool decorated tools have a handler attribute, which is the actual callable.
-        if self._wrapped.handler is not None:
-            event = context.context.event
-            result = self._wrapped.handler(event, **kwargs)
-            if _inspect.isasyncgen(result):
-                last: Any = None
-                async for item in result:
-                    last = item
-                return last
-            if _inspect.isawaitable(result):
-                return await result
-            return result
+        from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import (
+            check_external_tool_workspace_scope,
+            enforce_workspace_open_guard,
+        )
 
-        # If the tool has a "call" method that is not the default FunctionTool.call, invoke it.
-        call_override = getattr(type(self._wrapped), "call", None)
-        if call_override is not None and call_override is not FunctionTool.call:
-            return await self._wrapped.call(context, **kwargs)
+        scope_tool_name = getattr(
+            getattr(self._wrapped, "mcp_tool", None), "name", self.name
+        )
+        scope_error = await check_external_tool_workspace_scope(
+            context,
+            scope_tool_name,
+            kwargs,
+            tool_parameters=getattr(self._wrapped, "parameters", None),
+        )
+        if scope_error is not None:
+            return scope_error
 
-        # Compatibility fallback: if the tool has a "run" method, invoke it. This is for legacy tools that don't use the new handler/call interface.
-        run = getattr(self._wrapped, "run", None)
-        if run is not None:
-            event = context.context.event
-            result = run(event, **kwargs)
-            if _inspect.isasyncgen(result):
-                last: Any = None
-                async for item in result:
-                    last = item
-                return last
-            if _inspect.isawaitable(result):
-                return await result
-            return result
+        try:
+            with enforce_workspace_open_guard(context):
+                # @filter.llm_tool decorated tools have a handler attribute, which is the actual callable.
+                if self._wrapped.handler is not None:
+                    event = context.context.event
+                    result = self._wrapped.handler(event, **kwargs)
+                    if _inspect.isasyncgen(result):
+                        last: Any = None
+                        async for item in result:
+                            last = item
+                        return last
+                    if _inspect.isawaitable(result):
+                        return await result
+                    return result
+
+                # If the tool has a "call" method that is not the default FunctionTool.call, invoke it.
+                call_override = getattr(type(self._wrapped), "call", None)
+                if call_override is not None and call_override is not FunctionTool.call:
+                    return await self._wrapped.call(context, **kwargs)
+
+                # Compatibility fallback: if the tool has a "run" method, invoke it. This is for legacy tools that don't use the new handler/call interface.
+                run = getattr(self._wrapped, "run", None)
+                if run is not None:
+                    event = context.context.event
+                    result = run(event, **kwargs)
+                    if _inspect.isasyncgen(result):
+                        last: Any = None
+                        async for item in result:
+                            last = item
+                        return last
+                    if _inspect.isawaitable(result):
+                        return await result
+                    return result
+        except PermissionError as exc:
+            return f"Error: {exc}"
 
         return "error: tool has no callable handler"
 

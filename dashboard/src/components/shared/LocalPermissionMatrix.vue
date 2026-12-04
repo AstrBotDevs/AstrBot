@@ -160,6 +160,10 @@
     <v-alert v-if="memberHasElevatedAccess" type="warning" variant="tonal" density="compact">
       {{ tm('memberWarning') }}
     </v-alert>
+
+    <v-alert v-if="hasRestrictedRoleScope" type="info" variant="tonal" density="compact">
+      {{ tm('externalToolsHint') }}
+    </v-alert>
   </div>
 </template>
 
@@ -289,6 +293,9 @@ const memberHasElevatedAccess = computed(() => {
   const member = policy('member')
   return member.allow_network || member.filesystem_scope === 'host'
 })
+const hasRestrictedRoleScope = computed(() =>
+  roles.some(role => policy(role).filesystem_scope !== 'host')
+)
 </script>
 
 <style scoped>

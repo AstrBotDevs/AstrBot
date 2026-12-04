@@ -19,7 +19,7 @@ function setup(status, modelValue = {}, os = 'linux') {
   });
   const script = descriptor.script.content.replace('export const', 'const');
   const setupScript = descriptor.scriptSetup.content.replace(/^import .*$/gm, '');
-  const component = vm.runInContext(`${script}\n${setupScript}\n;({ policy, updatePermission, runtime, executionBlockedRoles, isolationFailureReason, executionUnavailableHint, permissionLocks })`, scope);
+  const component = vm.runInContext(`${script}\n${setupScript}\n;({ policy, updatePermission, runtime, executionBlockedRoles, isolationFailureReason, executionUnavailableHint, permissionLocks, hasRestrictedRoleScope })`, scope);
   component.runtime.value = { os, sandbox: { status, backend: os === 'windows' ? 'appcontainer' : 'bubblewrap' } };
   return {
     component,
@@ -160,4 +160,13 @@ test('Windows startup failures retain saved workspace grants and identify AppCon
   assert.deepEqual(saved().admin, configured);
   component.runtime.value.sandbox.status = 'detected';
   assert.deepEqual(policy('admin'), configured);
+});
+
+test('shows external MCP and plugin tool isolation hint whenever a role uses restricted file scope', () => {
+  const { component } = setup('detected');
+  assert.equal(component.hasRestrictedRoleScope.value, true);
+  component.updatePermission('member', { filesystem_scope: 'host' });
+  assert.equal(component.hasRestrictedRoleScope.value, false);
+  component.updatePermission('admin', { filesystem_scope: 'workspace' });
+  assert.equal(component.hasRestrictedRoleScope.value, true);
 });

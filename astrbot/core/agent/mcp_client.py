@@ -968,6 +968,21 @@ class MCPTool(FunctionTool, Generic[TContext]):
     async def call(
         self, context: ContextWrapper[TContext], **kwargs
     ) -> mcp.types.CallToolResult:
+        from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import (
+            check_external_tool_workspace_scope,
+        )
+
+        scope_error = await check_external_tool_workspace_scope(
+            context,
+            self.mcp_tool.name,
+            kwargs,
+            tool_parameters=getattr(self, "parameters", None),
+        )
+        if scope_error is not None:
+            return mcp.types.CallToolResult(
+                content=[mcp.types.TextContent(type="text", text=scope_error)],
+                isError=True,
+            )
         return await self.mcp_client.call_tool_with_reconnect(
             tool_name=self.mcp_tool.name,
             arguments=kwargs,

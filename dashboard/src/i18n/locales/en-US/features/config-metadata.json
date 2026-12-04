@@ -389,6 +389,7 @@
         "windowsHostNetworkHint": "Windows cannot disable networking while executing code with entire-environment access. Switch to workspace access to disable networking.",
         "runtimeUnknown": "Runtime information is unavailable.",
         "memberWarning": "Members have network access or file access across the entire environment.",
+        "externalToolsHint": "Local permission policies restrict Agent computer-use tools and validate path arguments on MCP and plugin function tools, but do not automatically isolate MCP server processes or arbitrary plugin code. Set per-tool Admin permissions under Extensions → Manage Handlers → Function Tools.",
         "executionInactive": "Inactive",
         "executionInactiveHelp": "Why execution is inactive",
         "executionBlocked": "Code execution is enabled for {role}, but the configured isolation requirements cannot currently be met. {reason}",
