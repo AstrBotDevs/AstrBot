@@ -95,14 +95,16 @@ def test_provider_wires_proxy_base_fallback_and_timeout(
 
     captured: dict = {}
     proxy_client = object()
-    proxy_calls: list[tuple[str, str | None]] = []
+    proxy_calls: list[tuple[str, str | None, bool]] = []
 
     class _FakeOpenAI:
         def __init__(self, **kwargs):
             captured.update(kwargs)
 
-    def _fake_create_proxy_client(label, proxy=None, **kwargs):
-        proxy_calls.append((label, proxy))
+    def _fake_create_proxy_client(
+        label, proxy=None, *, follow_redirects=False, **kwargs
+    ):
+        proxy_calls.append((label, proxy, follow_redirects))
         return proxy_client
 
     monkeypatch.setattr(whisper_module, "AsyncOpenAI", _FakeOpenAI)
@@ -128,4 +130,4 @@ def test_provider_wires_proxy_base_fallback_and_timeout(
     assert captured["base_url"] == expected_base
     assert captured["timeout"] == expected_timeout
     assert captured["http_client"] is proxy_client
-    assert proxy_calls == [("OpenAI", "http://127.0.0.1:7893")]
+    assert proxy_calls == [("OpenAI", "http://127.0.0.1:7893", True)]

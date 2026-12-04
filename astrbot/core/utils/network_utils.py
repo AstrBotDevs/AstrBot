@@ -94,6 +94,7 @@ def create_proxy_client(
     headers: dict[str, str] | None = None,
     verify: ssl.SSLContext | str | bool | None = None,
     httpx_module: Any = httpx,
+    follow_redirects: bool = False,
 ) -> httpx.AsyncClient:
     """Create an httpx AsyncClient with proxy configuration if provided.
 
@@ -113,6 +114,8 @@ def create_proxy_client(
         httpx_module: Optional httpx module to construct AsyncClient from. This is
             useful when a provider SDK performs isinstance checks against its own
             httpx import.
+        follow_redirects: Whether the client follows 3xx responses. Defaults to
+            False to keep existing callers unchanged.
 
     Returns:
         An httpx.AsyncClient created with the hybrid SSL context (system store + certifi); the proxy is applied only if one is provided.
@@ -121,6 +124,13 @@ def create_proxy_client(
     if proxy:
         logger.info(f"[{provider_label}] Using proxy: {proxy}")
         return httpx_module.AsyncClient(
-            proxy=proxy, verify=resolved_verify, headers=headers
+            proxy=proxy,
+            verify=resolved_verify,
+            headers=headers,
+            follow_redirects=follow_redirects,
         )
-    return httpx_module.AsyncClient(verify=resolved_verify, headers=headers)
+    return httpx_module.AsyncClient(
+        verify=resolved_verify,
+        headers=headers,
+        follow_redirects=follow_redirects,
+    )

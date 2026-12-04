@@ -54,6 +54,7 @@ class ProviderOpenAIWhisperAPI(STTProvider):
             "OpenAI",
             provider_config.get("proxy"),
             httpx_module=httpx_module,
+            follow_redirects=True,
         )
 
     async def get_text(self, audio_url: str) -> str:
