@@ -8,6 +8,7 @@ import { useRouterLoadingStore } from "@/stores/routerLoading";
 import { useCommonStore } from "@/stores/common";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
 import { statsApi } from "@/api/v1";
+import { ensurePlatformLogosLoaded } from "@/utils/platformUtils";
 import { useDisplay } from "vuetify";
 import { useI18n } from "@/i18n/composables";
 
@@ -101,6 +102,7 @@ const onFirstNoticeDialogUpdate = (visible: boolean) => {
 };
 
 onMounted(() => {
+  void ensurePlatformLogosLoaded();
   setTimeout(async () => {
     try {
       const response = await statsApi.version();
