@@ -2387,6 +2387,18 @@ export type ListPluginMarketResponse = (SuccessEnvelope);
 
 export type ListPluginMarketError = unknown;
 
+export type GetMarketPluginReadmeData = {
+    query: {
+        custom_registry?: string;
+        plugin_id: string;
+        proxy?: string;
+    };
+};
+
+export type GetMarketPluginReadmeResponse = (SuccessEnvelope);
+
+export type GetMarketPluginReadmeError = unknown;
+
 export type ListPluginMarketCategoriesResponse = (SuccessEnvelope);
 
 export type ListPluginMarketCategoriesError = unknown;
