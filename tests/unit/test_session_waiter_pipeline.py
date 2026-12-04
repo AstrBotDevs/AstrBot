@@ -463,10 +463,11 @@ async def test_empty_waiter_selects_commands_before_dispatch(
             enable_id_white_list=True, id_whitelist=["another-group"]
         )
     elif scenario in {"legacy", "replacement"}:
+        greeting_session_id = waiter.session_id
 
         class ReplacementFilter(SessionFilter):
             def filter(self, current):
-                return f"{current.unified_msg_origin}:{current.get_sender_id()}"
+                return greeting_session_id
 
         session_filter = (
             DefaultSessionFilter() if scenario == "legacy" else ReplacementFilter()
@@ -622,3 +623,256 @@ async def test_shared_filter_survives_old_cleanup_until_last_registration(monkey
     assert waiters.USER_SESSIONS["fixture"] is replacement
     replacement._cleanup()
     assert not waiters.FILTERS and not waiters.USER_SESSIONS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [False, None])
+async def test_waiter_alias_filters_dispatch_each_exact_waiter_once(
+    empty_waiter_pipeline, answer
+):
+    """Apply each callback and its history side effects only once per dispatch.
+
+    Args:
+        empty_waiter_pipeline: Real stages with isolated waiter state.
+        answer: False passes the event onward; None consumes it immediately.
+    """
+    pipeline, event, admitted = empty_waiter_pipeline
+    harness = await pipeline()
+    incoming = event("/question")
+    calls = []
+
+    class AliasFilter(SessionFilter):
+        def __init__(self, session_id):
+            self.session_id = session_id
+
+        def filter(self, current):
+            return self.session_id
+
+    first_filter = AliasFilter("first")
+    second_filter = AliasFilter("second")
+    first = SessionWaiter(first_filter, "first", True)
+    second = SessionWaiter(second_filter, "second", True)
+
+    async def first_handler(controller, current):
+        calls.append(("first", current))
+        return answer
+
+    async def second_handler(controller, current):
+        calls.append(("second", current))
+        return False
+
+    first.handler = first_handler
+    second.handler = second_handler
+    waiters.USER_SESSIONS.update(first=first, second=second)
+    waiters.FILTERS.extend(
+        [first_filter, AliasFilter("first"), first_filter, second_filter]
+    )
+    await harness.inbound(incoming)
+
+    expected = [("first", incoming)]
+    if answer is False:
+        expected.append(("second", incoming))
+    assert calls == expected
+    assert len(first.session_controller.history_chains) == 1
+    assert len(second.session_controller.history_chains) == int(answer is False)
+    assert admitted == ([incoming] if answer is False else [])
+    assert incoming.is_stopped() is (answer is None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("group", "sender", "other_group", "other_sender"),
+    [("g", "a:b", "g:a", "b"), ("群", "🦊:发", "群:🦊", "发")],
+)
+async def test_empty_waiter_keys_keep_separator_pairs_isolated(
+    empty_waiter_pipeline, group, sender, other_group, other_sender
+):
+    """Keep distinct identifier pairs isolated despite separator ambiguity.
+
+    Args:
+        empty_waiter_pipeline: Real builtin greeting and pipeline stages.
+        group: Conversation that owns the greeting.
+        sender: Participant that owns the greeting.
+        other_group: Another conversation whose naive key would collide.
+        other_sender: Another participant whose naive key would collide.
+    """
+    pipeline, event, admitted = empty_waiter_pipeline
+    harness = await pipeline()
+    greeting = event("botwake", sender=sender)
+    greeting.session_id = group
+    greeting.message_obj.group_id = group
+    task = await harness.arm(greeting)
+    assert len(waiters.USER_SESSIONS) == 1
+
+    other = event("question", sender=other_sender)
+    other.session_id = other_group
+    other.message_obj.group_id = other_group
+    await harness.inbound(other)
+    assert admitted == []
+    assert other.is_stopped()
+    assert not other.is_at_or_wake_command
+    assert not task.done()
+
+    same = event("question", sender=sender)
+    same.session_id = group
+    same.message_obj.group_id = group
+    await harness.inbound(same)
+    assert admitted == [same]
+    await asyncio.wait_for(task, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit", ["none", "prefix", "at", "private"])
+@pytest.mark.parametrize("text", ["synthetic-command", "ordinary follow-up"])
+@pytest.mark.parametrize("state", ["completed", "expired", "replaced", "reused-filter"])
+@pytest.mark.parametrize("gap", ["after_wake", "greeting_lock", "other_lock"])
+async def test_greeting_authority_is_revalidated_before_dispatch(
+    empty_waiter_pipeline, monkeypatch, explicit, text, state, gap
+):
+    """Reject tentative greeting authority without disturbing ordinary wakeups.
+
+    Args:
+        empty_waiter_pipeline: Real stages and isolated builtin greeting state.
+        monkeypatch: Isolate plugin discovery and observe filter selection.
+        explicit: Ordinary wake source, or none for greeting-only authority.
+        text: Registered command or ordinary agent input.
+        state: How the selected greeting becomes unavailable.
+        gap: Invalidate before dispatch or while a callback owns a trigger lock.
+    """
+    pipeline, event, admitted = empty_waiter_pipeline
+    harness = await pipeline(private_prefix=explicit != "private")
+    greeting_task = await harness.arm(event("botwake", private=explicit == "private"))
+    greeting = next(iter(waiters.USER_SESSIONS.values()))
+    calls = []
+
+    async def command(current):
+        calls.append(current)
+        current.stop_event()
+
+    metadata = StarHandlerMetadata(
+        event_type=EventType.AdapterMessageEvent,
+        handler_full_name="fixture.command",
+        handler_name="command",
+        handler_module_path="fixture",
+        handler=command,
+        event_filters=[],
+    )
+    metadata.event_filters.append(
+        CommandFilter("synthetic-command", handler_md=metadata)
+    )
+    monkeypatch.setitem(star_map, "fixture", StarMetadata(name="fixture"))
+    registry = StarHandlerRegistry()
+    registry.append(metadata)
+    monkeypatch.setattr(waking, "star_handlers_registry", registry)
+    harness.config["plugin_set"] = ["fixture"]
+    star = StarRequestSubStage()
+    await star.initialize(harness.context)
+    harness.process.star_request_sub_stage = star
+    incoming = event(
+        ("/" if explicit == "prefix" else "") + text,
+        [At(qq="bot"), Plain(text)] if explicit == "at" else None,
+        private=explicit == "private",
+    )
+    await harness.wake.process(incoming)
+    assert incoming.is_at_or_wake_command
+    assert incoming.get_extra("activated_handlers") == (
+        [metadata] if text == "synthetic-command" else []
+    )
+    whitelist = WhitelistCheckStage()
+    await whitelist.initialize(harness.context)
+    scheduler = object.__new__(PipelineScheduler)
+    scheduler.stages = [whitelist, harness.process]
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    selected = asyncio.Event()
+    busy_task = None
+    dispatch_task = None
+
+    try:
+        if gap != "after_wake":
+            busy_event = event("earlier input")
+            blocker = greeting
+            if gap == "other_lock":
+
+                class OtherFilter(SessionFilter):
+                    def filter(self, current):
+                        return "other-waiter"
+
+                other_filter = OtherFilter()
+                blocker = SessionWaiter(other_filter, "other-waiter", False)
+                waiters.USER_SESSIONS[blocker.session_id] = blocker
+                waiters.FILTERS.insert(0, other_filter)
+            original_handler = blocker.handler
+
+            async def blocking_handler(controller, current):
+                if current is busy_event:
+                    entered.set()
+                    await release.wait()
+                    return False
+                if original_handler is not None:
+                    return await original_handler(controller, current)
+                return False
+
+            blocker.handler = blocking_handler
+            original_filter = blocker.session_filter.filter
+
+            def observe_selection(current):
+                if current is incoming:
+                    selected.set()
+                return original_filter(current)
+
+            monkeypatch.setattr(blocker.session_filter, "filter", observe_selection)
+            busy_task = asyncio.create_task(
+                SessionWaiter.trigger(blocker.session_id, busy_event)
+            )
+            await asyncio.wait_for(entered.wait(), 1)
+            dispatch_task = asyncio.create_task(scheduler._process_stages(incoming))
+            await asyncio.wait_for(selected.wait(), 1)
+            assert not dispatch_task.done()
+
+        if state == "completed":
+            greeting.session_controller.stop()
+        elif state == "expired":
+            await greeting.session_controller._holding(asyncio.Event(), 0)
+        else:
+            replacement_filter = greeting.session_filter
+            if state == "replaced":
+
+                class ReplacementFilter(SessionFilter):
+                    def filter(self, current):
+                        return greeting.session_id
+
+                replacement_filter = ReplacementFilter()
+                waiters.FILTERS.append(replacement_filter)
+            replacement = SessionWaiter(replacement_filter, greeting.session_id, False)
+
+            async def pass_through(controller, current):
+                return False
+
+            replacement.handler = pass_through
+            waiters.USER_SESSIONS[greeting.session_id] = replacement
+
+        release.set()
+        if dispatch_task is None:
+            await scheduler._process_stages(incoming)
+        else:
+            await asyncio.wait_for(dispatch_task, 1)
+        if explicit != "none":
+            assert incoming.is_at_or_wake_command
+            assert calls == ([incoming] if text == "synthetic-command" else [])
+            assert admitted == ([incoming] if text == "ordinary follow-up" else [])
+        else:
+            assert calls == []
+            assert admitted == []
+            assert not incoming.is_at_or_wake_command
+            assert not incoming.is_wake
+            assert incoming.get_extra("activated_handlers") == []
+            assert incoming.get_extra("handlers_parsed_params") == {}
+            assert incoming.is_stopped()
+    finally:
+        release.set()
+        for pending in (dispatch_task, busy_task):
+            if pending is not None:
+                await asyncio.wait_for(pending, 1)
+        greeting.session_controller.stop()
+        await asyncio.wait_for(greeting_task, 1)

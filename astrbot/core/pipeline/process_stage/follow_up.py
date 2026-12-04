@@ -152,7 +152,7 @@ async def _monitor_follow_up_ticket(
 def try_capture_follow_up(
     event: AstrMessageEvent, turn: AgentTurn | None = None
 ) -> FollowUpCapture | None:
-    """Offer input to the exact active turn without inspecting a native runner.
+    """Steer an exact active turn or preserve outstanding Core admission order.
 
     Args:
         event: Incoming message whose caller identity and role remain explicit.
@@ -161,14 +161,25 @@ def try_capture_follow_up(
     Returns:
         A capture to await, or None when this input must open a separate turn.
     """
-    if turn is None or event.get_extra("agent_stop_requested"):
+    if event.get_extra("agent_stop_requested"):
         return None
-    receipt = turn.steer(
-        AgentInput(
-            event=event,
-            permissions=AgentPermissions.from_event(event),
+    state = _FOLLOW_UP_ORDER_STATE.get(event.unified_msg_origin)
+    statuses = state["statuses"] if state is not None else {}
+    assert isinstance(statuses, dict)
+    if statuses and (turn is None or "active" in statuses.values()):
+        # A full event can still be preparing after its original runner settles.
+        # Queue independently without steering or inheriting that turn's authority.
+        receipt = InputReceipt()
+        receipt.resolve(False)
+    else:
+        if turn is None:
+            return None
+        receipt = turn.steer(
+            AgentInput(
+                event=event,
+                permissions=AgentPermissions.from_event(event),
+            )
         )
-    )
     if receipt is None:
         return None
     seq = _allocate_follow_up_order(event.unified_msg_origin)
@@ -180,7 +191,7 @@ def try_capture_follow_up(
         receipt=receipt,
         order_seq=seq,
         monitor_task=monitor,
-        target_run_id=turn.id,
+        target_run_id=turn.id if turn is not None else None,
     )
 
 

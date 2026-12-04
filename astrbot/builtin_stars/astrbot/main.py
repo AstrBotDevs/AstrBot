@@ -138,9 +138,10 @@ class Main(star.Star):
                         event: Message being matched against this wait.
 
                     Returns:
-                        Sender-specific key without changing conversation identity.
+                        Sender-specific key with a length-prefixed conversation identity.
                     """
-                    return f"{event.unified_msg_origin}:{event.get_sender_id()}"
+                    origin = event.unified_msg_origin
+                    return f"{len(origin)}:{origin}{event.get_sender_id()}"
 
             @session_waiter(60)
             async def empty_mention_waiter(

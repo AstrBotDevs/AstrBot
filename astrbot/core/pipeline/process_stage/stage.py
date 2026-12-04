@@ -40,6 +40,7 @@ class ProcessStage(Stage):
     ) -> AsyncGenerator[None, None]:
         """处理事件"""
         # Dispatch after access/safety checks and preprocessing, before plugins.
+        dispatched: set[SessionWaiter] = set()
         for session_filter in (
             ()
             if isinstance(event.get_ui_interaction(), UIInteraction)
@@ -48,9 +49,22 @@ class ProcessStage(Stage):
             session_id = session_filter.filter(event)
             session = USER_SESSIONS.get(session_id)
             if session and not session.session_controller.future.done():
-                if await SessionWaiter.trigger(session_id, event):
+                if await SessionWaiter.trigger(
+                    session_id, event, dispatched=dispatched
+                ):
                     event.stop_event()
                     return
+
+        # Greeting wakeup is tentative until that exact callback runs under its
+        # lock. A successful callback may stop its own waiter and pass the event.
+        greeting_session = event.get_extra("_session_waiter_wake")
+        if greeting_session is not None and greeting_session not in dispatched:
+            event.is_wake = False
+            event.is_at_or_wake_command = False
+            event.set_extra("activated_handlers", [])
+            event.set_extra("handlers_parsed_params", {})
+            event.stop_event()
+            return
 
         activated_handlers: list[StarHandlerMetadata] = event.get_extra(
             "activated_handlers",

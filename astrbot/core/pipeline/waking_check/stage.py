@@ -194,6 +194,7 @@ class WakingCheckStage(Stage):
                     is_wake = True
                     event.is_wake = True
                     event.is_at_or_wake_command = True
+                    event.set_extra("_session_waiter_wake", session)
                     break
 
         # 检查插件的 handler filter

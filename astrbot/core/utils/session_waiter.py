@@ -165,12 +165,21 @@ class SessionWaiter:
         self.session_controller.stop(error)
 
     @classmethod
-    async def trigger(cls, session_id: str, event: AstrMessageEvent) -> bool:
+    async def trigger(
+        cls,
+        session_id: str,
+        event: AstrMessageEvent,
+        *,
+        dispatched: set["SessionWaiter"] | None = None,
+    ) -> bool:
         """Dispatch input and report whether the waiter consumed it.
 
         Args:
             session_id: Registered session identifier selected by its filter.
             event: Original incoming event, including its media resources.
+            dispatched: Optional per-event set of exact waiters whose callbacks
+                ran. Populate it only after locked liveness checks, and skip
+                callbacks already in the set even when they returned False.
 
         Returns:
             False if no live handler ran or the handler explicitly returned False
@@ -185,6 +194,7 @@ class SessionWaiter:
             if (
                 USER_SESSIONS.get(session_id) is not session
                 or session.session_controller.future.done()
+                or (dispatched is not None and session in dispatched)
             ):
                 return False
             if session.record_history_chains:
@@ -194,6 +204,8 @@ class SessionWaiter:
             try:
                 # TODO: Track the handler task so a timeout can cancel it.
                 assert session.handler is not None
+                if dispatched is not None:
+                    dispatched.add(session)
                 return (
                     await session.handler(session.session_controller, event)
                     is not False
