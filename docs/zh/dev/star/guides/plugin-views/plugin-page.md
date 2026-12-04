@@ -43,6 +43,8 @@ views:
     title: Bridge Demo
 ```
 
+`name` 对应 `views/` 下的目录名。WebUI 侧栏会优先使用[本地化视图标题](./bridge.md#视图元数据与国际化)，其次使用 `views[].title`。两者都没有时，即使页面仍可自动发现，侧栏也会显示目录名，例如 `bridge-demo`。插件的 `display_name` 是插件本身的展示名。
+
 `main.py`：
 
 ```python

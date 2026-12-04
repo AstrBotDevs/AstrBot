@@ -1,11 +1,50 @@
 import { defineConfig } from "vitepress";
 import { head } from "./config/head";
 
+// Redirect web entry pages in the dev server; production uses 301 rules in vercel.json and public/_redirects.
+const homepageRedirects = {
+  "/": "/what-is-astrbot",
+  "/index": "/what-is-astrbot",
+  "/index.html": "/what-is-astrbot",
+  "/en": "/en/what-is-astrbot",
+  "/en/": "/en/what-is-astrbot",
+  "/en/index": "/en/what-is-astrbot",
+  "/en/index.html": "/en/what-is-astrbot",
+};
+
+function homepageRedirectPlugin() {
+  const middleware = (req, res, next) => {
+    const url = req.url ?? "";
+    const pathname = url.split(/[?#]/)[0];
+    const target = homepageRedirects[pathname];
+    if (target) {
+      res.statusCode = 308;
+      // keep the original query string and hash in the redirect target
+      res.setHeader("Location", target + url.slice(pathname.length));
+      res.end();
+    } else {
+      next();
+    }
+  };
+  return {
+    name: "homepage-redirect",
+    configureServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+  };
+}
+
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
   title: "AstrBot",
   description: "AstrBot",
   head: head,
+  vite: {
+    plugins: [homepageRedirectPlugin()],
+  },
 
   rewrites: {
     'zh/:rest*': ':rest*'
@@ -52,6 +91,7 @@ export default defineConfig({
               { text: "宝塔面板部署", link: "/astrbot/btpanel" },
               { text: "1Panel 部署", link: "/astrbot/1panel" },
               { text: "源码部署", link: "/astrbot/cli" },
+              { text: "更新项目", link: "/update" },
               {
                 text: "其他部署方式",
                 link: "/astrbot/other-deployments",
@@ -253,6 +293,7 @@ export default defineConfig({
                 collapsed: true,
                 items: [
                   { text: "版本列表", link: "/" },
+                  { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
               },
@@ -309,6 +350,7 @@ export default defineConfig({
           text: '发现文档有问题？在 GitHub 上编辑此页',
         },
         logo: '/favicon.svg',
+        logoLink: '/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],
@@ -352,6 +394,7 @@ export default defineConfig({
               { text: "BT Panel", link: "/astrbot/btpanel" },
               { text: "1Panel", link: "/astrbot/1panel" },
               { text: "Source Deployment", link: "/astrbot/cli" },
+              { text: "Update AstrBot", link: "/update" },
               {
                 text: "Other Deployments",
                 link: "/astrbot/other-deployments",
@@ -554,6 +597,7 @@ export default defineConfig({
                 collapsed: true,
                 items: [
                   { text: "Versions", link: "/" },
+                  { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
               },
@@ -607,6 +651,7 @@ export default defineConfig({
           text: 'Edit this page on GitHub',
         },
         logo: '/favicon.svg',
+        logoLink: '/en/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],

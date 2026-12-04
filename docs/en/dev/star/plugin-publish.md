@@ -14,21 +14,51 @@ Here is a complete plugin metadata example (`metadata.yaml`) that the system wil
 name: astrbot_plugin_example                 # Plugin identifier, English, unique
 display_name: Plugin Display Name            # Plugin display name
 # short_desc: A one-line summary of your plugin # (Optional) Short description for compact UI
-desc: Detailed description of your plugin's features, usage, etc.  # Detailed plugin description
+desc: |                                     # Detailed plugin description
+  Detailed description of your plugin's features, usage, etc.
   Supports multi-line text with Markdown formatting.
 version: 1.0.0                               # Plugin version (follow semantic versioning)
-author: Author Name                          # Author name
+author: your-name                           # Required, non-empty string. Keep it stable because author and name form the plugin ID.
 repo: https://github.com/your-name/repo      # Plugin repository URL
+# The detail page shows contributors in order and falls back to author if there are no valid entries.
+# contributors:                             # (Optional) May include the plugin author and other contributors
+#   - name: Alice                            # Required for each entry
+#     contact:                               # Public email and HTTPS homepage are both optional
+#       email: plugins@example.org
+#       homepage: https://alice.example.org
+#   - name: Bob
+# links:                                    # (Optional) HTTPS project links
+#   homepage: https://example.org/plugin
+#   issues: https://github.com/your-name/repo/issues
+#   documentation: https://example.org/docs
+#   community: https://example.org/community
+#   funding:                                # (Optional) One funding URL per platform
+#     github: https://github.com/sponsors/your-name
+#     afdian: https://afdian.com/a/your-name
+#     open_collective: https://opencollective.com/your-project
+#     buy_me_a_coffee: https://buymeacoffee.com/your-name
+#     patreon: https://www.patreon.com/your-name
+#     ko_fi: https://ko-fi.com/your-name
+#     custom:                               # List of additional funding URLs
+#       - https://example.org/support
+# category: utility                          # (Optional) Marketplace category ID
 # astrbot_version: ">=4.17.0"                # (Optional) AstrBot version range
 # support_platforms:                         # (Optional) Supported platform adapter list
 #   - aiocqhttp
 #   - qq_official
+# views:                                    # (Optional) Plugin view declarations
+#   - name: dashboard                       # Matches views/dashboard/index.html
+#     title: Plugin Dashboard               # WebUI sidebar label
 # social_link: https://github.com/your-web   # (Optional) Your personal website, GitHub profile, etc.
-# tags:                                      # (Optional) Tag list for marketplace categorization and search
+# tags:                                      # (Optional) Tag list for marketplace search
   # - example
 ```
 
 [Supported platform adapters](plugin-new.md#declare-supported-platforms-optional)
+
+[Recommended marketplace categories](plugin-new.md#recommended-marketplace-categories)
+
+[View declarations and titles for standalone plugin pages](./guides/plugin-views/plugin-page.md#register-the-page)
 
 ::: warning Size Limit
 The plugin zip package submitted to the marketplace **must not exceed 16MB**.
