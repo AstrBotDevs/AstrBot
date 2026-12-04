@@ -73,3 +73,53 @@ async def test_get_text_converts_opus_files_to_wav_before_transcription(
         file_arg[1].close()
     finally:
         await provider.terminate()
+
+
+@pytest.mark.parametrize(
+    ("api_base", "timeout", "expected_base", "expected_timeout"),
+    [
+        ("", "45", None, 45.0),
+        ("https://api.openai.com/v1", None, "https://api.openai.com/v1", 60),
+        ("", None, None, 60),
+    ],
+)
+def test_provider_wires_proxy_base_fallback_and_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+    api_base: str,
+    timeout: str | None,
+    expected_base: str | None,
+    expected_timeout: float | int,
+) -> None:
+    """The SDK gets the proxy client, a usable base URL and a bounded timeout."""
+    import astrbot.core.provider.sources.whisper_api_source as whisper_module
+
+    captured: dict = {}
+    proxy_client = object()
+
+    class _FakeOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(whisper_module, "AsyncOpenAI", _FakeOpenAI)
+    monkeypatch.setattr(
+        whisper_module,
+        "create_proxy_client",
+        lambda *args, **kwargs: proxy_client,
+    )
+
+    config = {
+        "id": "test-whisper-api",
+        "type": "openai_whisper_api",
+        "model": "gpt-transcribe",
+        "api_key": "test-key",
+        "api_base": api_base,
+        "proxy": "http://127.0.0.1:7893",
+    }
+    if timeout is not None:
+        config["timeout"] = timeout
+
+    ProviderOpenAIWhisperAPI(provider_config=config, provider_settings={})
+
+    assert captured["base_url"] == expected_base
+    assert captured["timeout"] == expected_timeout
+    assert captured["http_client"] is proxy_client
