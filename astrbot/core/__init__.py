@@ -31,7 +31,8 @@ DEMO_MODE = os.getenv("DEMO_MODE", "False").strip().lower() in ("true", "1", "t"
 
 astrbot_config = AstrBotConfig()
 t2i_base_url = astrbot_config.get("t2i_endpoint", "https://t2i.soulter.top/text2img")
-html_renderer = HtmlRenderer(t2i_base_url)
+t2i_strategy = astrbot_config.get("t2i_strategy") or "remote"
+html_renderer = HtmlRenderer(t2i_base_url, t2i_strategy=t2i_strategy)
 """**Deprecated**. For plugin developers, please use `self.context.html_renderer` instead."""
 logger = LogManager.GetLogger(log_name="astrbot")
 LogManager.configure_logger(logger, astrbot_config)
