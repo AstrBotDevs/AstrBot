@@ -11,6 +11,7 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Welcome / Welcome page | Overview (the `/welcome` URL remains available) |
 | Providers → Add Provider → Agent Runner | Config → Select a profile → AI → `…` beside the AI heading → Change execution mode |
 | Providers → Decision (after Chat Completion) | Providers → Decision (balance-scale icon, between Text to Speech and Embedding) |
+| Providers → Model configuration → Custom request body parameters → Modify | Providers → Model configuration → Advanced Settings (Reasoning Effort appears in the main model dialog) |
 | Data / Dashboard | Data & Logs → Statistics |
 | Conversation Management / Conversations | Data & Logs → Conversations |
 | Logs / Console | Data & Logs → Logs |
@@ -264,6 +265,8 @@ Filter by plugin, type (command / command group / subcommand), permission, and s
 You can enable/disable and rename each command.
 
 ## Updating the Admin Panel
+
+To upgrade the AstrBot backend, follow the steps for your installation method in [Update AstrBot](../deploy/update.md).
 
 When AstrBot starts, it automatically checks if the admin panel needs updating. If it does, the first log entry (in yellow) will prompt you.
 
