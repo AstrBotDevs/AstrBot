@@ -49,3 +49,23 @@ def test_create_proxy_client_allows_verify_override(
 
     assert len(captured_calls) == 1
     assert captured_calls[0]["verify"] is custom_verify
+
+
+def test_proxy_log_redacts_userinfo(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(network_utils.httpx, "AsyncClient", _FakeAsyncClient)
+    caplog.set_level("INFO")
+
+    network_utils.create_proxy_client(
+        "OpenAI", proxy="http://alice:s3cret@proxy.example:7890"
+    )
+
+    message = caplog.text
+    assert "alice" not in message
+    assert "s3cret" not in message
+    assert "***@proxy.example:7890" in message

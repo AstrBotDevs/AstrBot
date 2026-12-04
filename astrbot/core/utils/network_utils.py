@@ -2,6 +2,7 @@
 
 import ssl
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -88,6 +89,23 @@ def log_connection_failure(
         )
 
 
+def _redact_proxy_url(proxy: str) -> str:
+    """Strip userinfo from a proxy URL before it reaches logs."""
+    try:
+        parts = urlsplit(proxy)
+    except ValueError:
+        return "***"
+    if parts.username is None and parts.password is None:
+        return proxy
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    port = f":{parts.port}" if parts.port is not None else ""
+    return urlunsplit(
+        (parts.scheme, f"***@{host}{port}", parts.path, parts.query, parts.fragment)
+    )
+
+
 def create_proxy_client(
     provider_label: str,
     proxy: str | None = None,
@@ -122,7 +140,9 @@ def create_proxy_client(
     """
     resolved_verify = _SYSTEM_SSL_CTX if verify is None else verify
     if proxy:
-        logger.info(f"[{provider_label}] Using proxy: {proxy}")
+        logger.info(
+            f"[{provider_label}] Using proxy: {_redact_proxy_url(proxy)}"
+        )
         return httpx_module.AsyncClient(
             proxy=proxy,
             verify=resolved_verify,
