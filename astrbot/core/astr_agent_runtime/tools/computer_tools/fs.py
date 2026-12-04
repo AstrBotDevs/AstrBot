@@ -31,6 +31,7 @@ Local path resolution rule:
 - In sandbox runtime, relative paths are passed through unchanged.
 """
 
+import inspect
 import os
 import stat
 import uuid
@@ -49,6 +50,11 @@ from astrbot.core.astr_agent_runtime.computer.file_read_utils import (
 )
 from astrbot.core.astr_agent_runtime.computer.local_file_security import (
     open_file_in_allowed_roots,
+)
+from astrbot.core.astr_agent_runtime.computer.search_limit_utils import (
+    _MAX_SEARCH_OUTPUT_BYTES,
+    SearchGroupAccumulator,
+    format_search_limit_notice,
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
@@ -772,15 +778,31 @@ class GrepTool(FunctionTool):
         result_limit: int,
         has_context: bool,
     ) -> str:
-        if result_limit < 1:
-            raise ValueError("`result_limit` must be greater than or equal to 1.")
+        acc = SearchGroupAccumulator(
+            result_limit=result_limit,
+            has_context=has_context,
+            max_output_bytes=_MAX_SEARCH_OUTPUT_BYTES,
+        )
+        acc.add_text(output)
+        content, truncated, truncated_by_bytes = acc.finish()
+        return format_search_limit_notice(
+            content,
+            result_limit=result_limit,
+            truncated=truncated,
+            truncated_by_bytes=truncated_by_bytes,
+            max_output_bytes=_MAX_SEARCH_OUTPUT_BYTES,
+        )
 
-        groups = self._split_output_groups(output, has_context=has_context)
-        if len(groups) <= result_limit:
-            return output if output.strip() else "No matches found."
-
-        limited_output = "".join(groups[:result_limit]).rstrip()
-        return f"{limited_output}\n\n[Truncated to first {result_limit} result groups.]"
+    @staticmethod
+    def _supports_result_limit(search_fn: Any) -> bool:
+        try:
+            params = inspect.signature(search_fn).parameters.values()
+        except (TypeError, ValueError):
+            return False
+        return any(
+            param.name == "result_limit" or param.kind is inspect.Parameter.VAR_KEYWORD
+            for param in params
+        )
 
     def _normalize_search_paths(
         self,
@@ -866,6 +888,9 @@ class GrepTool(FunctionTool):
             await workspace_root_for_context(context) if local_env else None
         )
         try:
+            if result_limit < 1:
+                raise ValueError("`result_limit` must be greater than or equal to 1.")
+
             search_paths = (
                 self._normalize_search_paths(
                     path,
@@ -887,13 +912,28 @@ class GrepTool(FunctionTool):
                 context.context.context,
                 context.context.event.unified_msg_origin,
             )
-            contents: list[str] = []
+            acc = SearchGroupAccumulator(
+                result_limit=result_limit,
+                has_context=has_context,
+                max_output_bytes=_MAX_SEARCH_OUTPUT_BYTES,
+            )
+            supports_result_limit = self._supports_result_limit(sb.fs.search_files)
+            sandboxed = (
+                restricted
+                and computer_util.get_process_sandbox_status()["status"] == "detected"
+            )
             for search_path in search_paths:
-                sandboxed = (
-                    restricted
-                    and computer_util.get_process_sandbox_status()["status"]
-                    == "detected"
-                )
+                remaining = result_limit - len(acc.groups)
+                at_capacity = remaining <= 0
+                search_kwargs: dict[str, Any] = {
+                    "pattern": normalized_pattern,
+                    "path": search_path,
+                    "glob": glob,
+                    "after_context": after_context,
+                    "before_context": before_context,
+                }
+                if supports_result_limit:
+                    search_kwargs["result_limit"] = 1 if at_capacity else remaining
                 if sandboxed:
                     path_object = Path(search_path)
                     matching_roots = [
@@ -912,23 +952,12 @@ class GrepTool(FunctionTool):
                     sandbox_root = str(
                         max(matching_roots, key=lambda root: len(root.parts))
                     )
-                    result = await cast(Any, sb.fs).search_files(
-                        pattern=normalized_pattern,
-                        path=search_path,
-                        glob=glob,
-                        after_context=after_context,
-                        before_context=before_context,
-                        sandboxed=True,
-                        sandbox_root=sandbox_root,
-                    )
+                    search_kwargs["sandboxed"] = True
+                    search_kwargs["sandbox_root"] = sandbox_root
+                    result = await cast(Any, sb.fs).search_files(**search_kwargs)
                 else:
-                    result = await sb.fs.search_files(
-                        pattern=normalized_pattern,
-                        path=search_path,
-                        glob=glob,
-                        after_context=after_context,
-                        before_context=before_context,
-                    )
+                    result = await sb.fs.search_files(**search_kwargs)
+
                 if not result.get("success", False):
                     error_detail = str(result.get("error", "") or "").strip()
                     logger.error("GrepTool search failed: %s", error_detail)
@@ -936,14 +965,39 @@ class GrepTool(FunctionTool):
                         "Error searching files: "
                         f"{error_detail or 'unknown filesystem search error'}"
                     )
-                content = str(result.get("content", "") or "")
-                if content:
-                    contents.append(content)
 
-            return self._apply_result_limit(
-                "".join(contents),
+                content = str(result.get("content", "") or "")
+                backend_truncated = bool(result.get("truncated", False))
+                backend_truncated_by_bytes = bool(
+                    result.get("truncated_by_bytes", False)
+                )
+                if at_capacity:
+                    if content.strip() or backend_truncated:
+                        acc.truncated = True
+                        acc.truncated_by_bytes = (
+                            acc.truncated_by_bytes or backend_truncated_by_bytes
+                        )
+                        break
+                    continue
+
+                if content:
+                    acc.add_text(content, end_file_group=has_context)
+                if backend_truncated:
+                    acc.truncated = True
+                    acc.truncated_by_bytes = (
+                        acc.truncated_by_bytes or backend_truncated_by_bytes
+                    )
+                    break
+                if acc.truncated:
+                    break
+
+            limited_content, truncated, truncated_by_bytes = acc.finish()
+            return format_search_limit_notice(
+                limited_content,
                 result_limit=result_limit,
-                has_context=has_context,
+                truncated=truncated,
+                truncated_by_bytes=truncated_by_bytes,
+                max_output_bytes=_MAX_SEARCH_OUTPUT_BYTES,
             )
         except PermissionError as exc:
             return f"Error: {exc}"

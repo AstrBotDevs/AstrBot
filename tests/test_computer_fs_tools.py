@@ -590,12 +590,21 @@ async def test_isolation_failure_does_not_expand_workspace_file_access(
 ):
     """Keep both roles inside their saved file scope after execution is disabled."""
     _setup_local_fs_tools(monkeypatch, tmp_path)
-    monkeypatch.setattr(computer_util, "get_process_sandbox_status", lambda: {"status": status})
+    monkeypatch.setattr(
+        computer_util, "get_process_sandbox_status", lambda: {"status": status}
+    )
     outside = tmp_path / "outside.txt"
     outside.write_text("original secret", encoding="utf-8")
-    context = _make_context(role=role, local_permissions={role: {
-        "filesystem_scope": "workspace", "allow_execution": True, "allow_network": True,
-    }})
+    context = _make_context(
+        role=role,
+        local_permissions={
+            role: {
+                "filesystem_scope": "workspace",
+                "allow_execution": True,
+                "allow_network": True,
+            }
+        },
+    )
 
     result = await tool_type().call(context, path=str(outside), **arguments)
 
@@ -629,6 +638,7 @@ async def test_restricted_file_access_preserves_files_when_native_open_fails(
     workspace = _setup_local_fs_tools(monkeypatch, tmp_path)
     existing_file = workspace / "existing.txt"
     existing_file.write_text("original secret\n", encoding="utf-8")
+
     def unavailable_open(*args, **kwargs):
         raise PermissionError("Native workspace open denied")
 
@@ -637,7 +647,9 @@ async def test_restricted_file_access_preserves_files_when_native_open_fails(
     result = await tool_type().call(
         _make_context(
             role=role,
-            local_permissions={role: {"filesystem_scope": "workspace", "allow_execution": False}},
+            local_permissions={
+                role: {"filesystem_scope": "workspace", "allow_execution": False}
+            },
         ),
         **arguments,
     )
@@ -780,14 +792,18 @@ async def test_restricted_local_edit_reuses_first_opened_file(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["target.txt", None])
-@pytest.mark.parametrize("status", ["detected", "missing", "unavailable", "unsupported"])
+@pytest.mark.parametrize(
+    "status", ["detected", "missing", "unavailable", "unsupported"]
+)
 async def test_restricted_local_grep_uses_isolation_only_when_available(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
     path,
     status,
 ):
-    monkeypatch.setattr(computer_util, "get_process_sandbox_status", lambda: {"status": status})
+    monkeypatch.setattr(
+        computer_util, "get_process_sandbox_status", lambda: {"status": status}
+    )
     workspace = _setup_local_fs_tools(monkeypatch, tmp_path)
     (workspace / "target.txt").write_text("needle\n", encoding="utf-8")
     missing_root = tmp_path / "missing-temp"
@@ -1202,3 +1218,228 @@ async def test_file_edit_still_decodes_escapes_when_the_text_does_not_match(
 
     assert "Replaced 1 occurrence" in result
     assert (workspace / "notes.txt").read_text(encoding="utf-8") == "alpha\ngamma\n"
+
+
+@pytest.mark.asyncio
+async def test_grep_tool_forwards_result_limit_and_stops_across_roots(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+):
+    workspace = _setup_local_fs_tools(monkeypatch, tmp_path)
+    root_one = workspace / "root_one"
+    root_two = workspace / "root_two"
+    root_one.mkdir()
+    root_two.mkdir()
+    calls: list[dict] = []
+
+    class _PagedFS:
+        async def search_files(
+            self,
+            pattern: str,
+            path: str | None = None,
+            glob: str | None = None,
+            after_context: int | None = None,
+            before_context: int | None = None,
+            result_limit: int | None = None,
+            **_extra,
+        ):
+            calls.append({"path": path, "result_limit": result_limit})
+            if path == str(root_one):
+                return {
+                    "success": True,
+                    "content": "r1:1:first\nr1:2:second\n",
+                    "truncated": True,
+                    "truncated_by_bytes": False,
+                }
+            raise AssertionError("Second root must not be queried after truncation.")
+
+    async def _fake_get_booter(_ctx, _umo):
+        return SimpleNamespace(fs=_PagedFS())
+
+    monkeypatch.setattr(fs_tools, "get_booter", _fake_get_booter)
+    monkeypatch.setattr(
+        fs_tools, "_read_allowed_roots", lambda *args: (root_one, root_two)
+    )
+
+    result = await fs_tools.GrepTool().call(
+        _make_context(role="member"),
+        pattern="match",
+        result_limit=2,
+    )
+
+    assert calls == [{"path": str(root_one), "result_limit": 2}]
+    assert "r1:1:first" in result
+    assert "r1:2:second" in result
+    assert "[Truncated to first 2 result groups.]" in result
+
+
+@pytest.mark.asyncio
+async def test_grep_tool_tracks_remaining_budget_and_probes_next_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+):
+    workspace = _setup_local_fs_tools(monkeypatch, tmp_path)
+    root_one = workspace / "r1"
+    root_two = workspace / "r2"
+    root_three = workspace / "r3"
+    for r in (root_one, root_two, root_three):
+        r.mkdir()
+    calls: list[dict] = []
+
+    class _MultiRootFS:
+        async def search_files(
+            self,
+            pattern: str,
+            path: str | None = None,
+            glob: str | None = None,
+            after_context: int | None = None,
+            before_context: int | None = None,
+            result_limit: int | None = None,
+            **_extra,
+        ):
+            calls.append({"path": path, "result_limit": result_limit})
+            if path == str(root_one):
+                return {
+                    "success": True,
+                    "content": "r1:1:alpha\n",
+                    "truncated": False,
+                }
+            if path == str(root_two):
+                return {
+                    "success": True,
+                    "content": "r2:1:beta\n",
+                    "truncated": True,
+                }
+            raise AssertionError("Third root must not run once truncated.")
+
+    async def _fake_get_booter(_ctx, _umo):
+        return SimpleNamespace(fs=_MultiRootFS())
+
+    monkeypatch.setattr(fs_tools, "get_booter", _fake_get_booter)
+    monkeypatch.setattr(
+        fs_tools,
+        "_read_allowed_roots",
+        lambda *args: (root_one, root_two, root_three),
+    )
+
+    result = await fs_tools.GrepTool().call(
+        _make_context(role="member"),
+        pattern="alpha|beta",
+        result_limit=2,
+    )
+
+    assert calls == [
+        {"path": str(root_one), "result_limit": 2},
+        {"path": str(root_two), "result_limit": 1},
+    ]
+    assert "r1:1:alpha" in result
+    assert "r2:1:beta" in result
+    assert "[Truncated to first 2 result groups.]" in result
+
+
+@pytest.mark.asyncio
+async def test_grep_tool_supports_legacy_fs_without_result_limit_param_and_exact_fit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+):
+    workspace = _setup_local_fs_tools(monkeypatch, tmp_path)
+    root_one = workspace / "a"
+    root_two = workspace / "b"
+    root_one.mkdir()
+    root_two.mkdir()
+    calls: list[str | None] = []
+
+    class _LegacyFS:
+        async def search_files(
+            self,
+            pattern: str,
+            path: str | None = None,
+            glob: str | None = None,
+            after_context: int | None = None,
+            before_context: int | None = None,
+        ):
+            calls.append(path)
+            if path == str(root_one):
+                return {"success": True, "content": "a:1:one\na:2:two\n"}
+            return {"success": True, "content": ""}
+
+    async def _fake_get_booter(_ctx, _umo):
+        return SimpleNamespace(fs=_LegacyFS())
+
+    monkeypatch.setattr(fs_tools, "get_booter", _fake_get_booter)
+    monkeypatch.setattr(
+        fs_tools, "_read_allowed_roots", lambda *args: (root_one, root_two)
+    )
+
+    result = await fs_tools.GrepTool().call(
+        _make_context(role="member"),
+        pattern="one",
+        result_limit=2,
+    )
+
+    assert calls == [str(root_one), str(root_two)]
+    assert result == "a:1:one\na:2:two\n"
+
+
+@pytest.mark.asyncio
+async def test_grep_tool_rejects_invalid_result_limit_before_searching(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+):
+    _setup_local_fs_tools(monkeypatch, tmp_path)
+
+    async def _unexpected_booter(_ctx, _umo):
+        raise AssertionError("Booter should not be resolved for invalid result_limit.")
+
+    monkeypatch.setattr(fs_tools, "get_booter", _unexpected_booter)
+
+    result = await fs_tools.GrepTool().call(
+        _make_context(),
+        pattern="needle",
+        result_limit=0,
+    )
+
+    assert (
+        result
+        == "Error searching files: `result_limit` must be greater than or equal to 1."
+    )
+
+
+@pytest.mark.asyncio
+async def test_grep_tool_synthetic_source_maps_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+):
+    workspace = _setup_local_fs_tools(monkeypatch, tmp_path)
+    pkg = workspace / "node_modules" / "synthetic"
+    pkg.mkdir(parents=True)
+    for idx in range(3):
+        (pkg / f"bundle_{idx}.mjs.map").write_text(
+            '{"version":3,"mappings":"' + "AAAA;" * 20_000 + '"}',
+            encoding="utf-8",
+        )
+    for idx in range(20):
+        (pkg / f"file_{idx:03}.js").write_text(
+            "\n".join(f"const x_{line} = 'val_{idx}_{line}';" for line in range(20)),
+            encoding="utf-8",
+        )
+
+    result = await fs_tools.GrepTool().call(
+        _make_context(
+            local_permissions={
+                "admin": {
+                    "allow_execution": True,
+                    "allow_network": True,
+                    "filesystem_scope": "host",
+                }
+            }
+        ),
+        pattern=".",
+        path=str(workspace),
+        result_limit=10,
+    )
+
+    assert "[Truncated to first 10 result groups.]" in result
+    body = result.split("\n\n[Truncated", 1)[0]
+    assert len(body.splitlines()) == 10
+    assert len(result.encode("utf-8")) < 12_000
