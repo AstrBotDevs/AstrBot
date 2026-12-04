@@ -860,6 +860,9 @@ class ProviderOpenAIOfficial(Provider):
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
         self._apply_provider_specific_request_overrides(extra_body)
+        for override_key in ("response_format", "max_tokens", "temperature"):
+            if override_key in payloads:
+                extra_body.pop(override_key, None)
 
         self._sanitize_assistant_messages(payloads)
 
@@ -923,6 +926,9 @@ class ProviderOpenAIOfficial(Provider):
         for key in to_del:
             del payloads[key]
         self._apply_provider_specific_request_overrides(extra_body)
+        for override_key in ("response_format", "max_tokens", "temperature"):
+            if override_key in payloads:
+                extra_body.pop(override_key, None)
 
         self._sanitize_assistant_messages(payloads)
 
@@ -1327,6 +1333,9 @@ class ProviderOpenAIOfficial(Provider):
         tool_calls_result: ToolCallsResult | list[ToolCallsResult] | None = None,
         model: str | None = None,
         extra_user_content_parts: list[ContentPart] | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         **kwargs,
     ) -> tuple:
         """准备聊天所需的有效载荷和上下文"""
@@ -1363,7 +1372,13 @@ class ProviderOpenAIOfficial(Provider):
 
         model = model or self.get_model()
 
-        payloads = {"messages": context_query, "model": model}
+        payloads: dict[str, Any] = {"messages": context_query, "model": model}
+        if response_format is not None:
+            payloads["response_format"] = response_format
+        if max_tokens is not None:
+            payloads["max_tokens"] = max_tokens
+        if temperature is not None:
+            payloads["temperature"] = temperature
 
         self._finally_convert_payload(payloads)
 
@@ -1567,6 +1582,9 @@ class ProviderOpenAIOfficial(Provider):
         extra_user_content_parts=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
@@ -1579,13 +1597,18 @@ class ProviderOpenAIOfficial(Provider):
             tool_calls_result,
             model=model,
             extra_user_content_parts=extra_user_content_parts,
+            response_format=response_format,
+            max_tokens=max_tokens,
+            temperature=temperature,
             **kwargs,
         )
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
         llm_response = None
-        max_retries = 10
+        max_retries = (
+            max(1, int(request_max_retries)) if request_max_retries is not None else 10
+        )
         available_api_keys = self.api_keys.copy()
         chosen_key = random.choice(available_api_keys)
         image_fallback_used = False
@@ -1607,6 +1630,11 @@ class ProviderOpenAIOfficial(Provider):
                 break
             except Exception as e:
                 last_exception = e
+                if retry_cnt >= max_retries - 1:
+                    if is_connection_error(e):
+                        proxy = getattr(self, "provider_config", {}).get("proxy", "")
+                        log_connection_failure("OpenAI", e, proxy)
+                    break
                 (
                     success,
                     chosen_key,
@@ -1649,6 +1677,9 @@ class ProviderOpenAIOfficial(Provider):
         model=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式对话，与服务商交互并逐步返回结果"""
@@ -1661,18 +1692,23 @@ class ProviderOpenAIOfficial(Provider):
             system_prompt,
             tool_calls_result,
             model=model,
+            response_format=response_format,
+            max_tokens=max_tokens,
+            temperature=temperature,
             **kwargs,
         )
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
-        max_retries = 10
+        max_retries = (
+            max(1, int(request_max_retries)) if request_max_retries is not None else 10
+        )
         available_api_keys = self.api_keys.copy()
         chosen_key = random.choice(available_api_keys)
         image_fallback_used = False
 
         last_exception = None
-        retry_cnt = 0
+        completed = False
         for retry_cnt in range(max_retries):
             try:
                 self.client.api_key = chosen_key
@@ -1689,9 +1725,15 @@ class ProviderOpenAIOfficial(Provider):
                 ) as responses:
                     async for response in responses:
                         yield response
+                completed = True
                 break
             except Exception as e:
                 last_exception = e
+                if retry_cnt >= max_retries - 1:
+                    if is_connection_error(e):
+                        proxy = getattr(self, "provider_config", {}).get("proxy", "")
+                        log_connection_failure("OpenAI", e, proxy)
+                    break
                 (
                     success,
                     chosen_key,
@@ -1714,7 +1756,7 @@ class ProviderOpenAIOfficial(Provider):
                 if success:
                     break
 
-        if retry_cnt == max_retries - 1:
+        if not completed:
             logger.error(f"API 调用失败，重试 {max_retries} 次仍然失败。")
             if last_exception is None:
                 raise Exception("未知错误")

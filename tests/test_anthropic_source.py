@@ -518,7 +518,7 @@ async def test_malformed_custom_tools_reach_api_validation(
     assert captured[0] == captured[1]
 
     # !Important! Claude requests must include max_tokens.
-    assert captured[0]["max_tokens"] == 64*1024
+    assert captured[0]["max_tokens"] == 64 * 1024
 
     assert captured[0]["tools"][0]["name"] == "get_time"
     assert captured[0]["tools"][1:] == custom_tools
@@ -559,3 +559,210 @@ async def test_query_concatenates_multiple_text_blocks():
     response = await provider._query({"model": "claude-test", "messages": []}, None)
 
     assert response.completion_text == "Let me search. The answer is 42."
+
+
+@pytest.mark.asyncio
+async def test_anthropic_structured_output_uses_forced_emit_json_without_response_format():
+    from anthropic.types import ToolUseBlock
+
+    provider = ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-structured",
+            "type": "anthropic_chat_completion",
+            "model": "claude-sonnet-4-5",
+            "key": ["test-key"],
+            "thinking": {"type": "adaptive", "effort": "high"},
+            "custom_extra_body": {
+                "response_format": {"type": "json_object"},
+                "temperature": 0.9,
+                "thinking": {"type": "enabled", "budget_tokens": 1024},
+            },
+        },
+        provider_settings={},
+    )
+    captured: dict[str, object] = {}
+
+    class FakeMessages:
+        async def create(self, **kwargs):
+            captured.update(kwargs)
+            return Message(
+                id="msg_struct",
+                content=[
+                    TextBlock(text="Here is the structured output:", type="text"),
+                    ToolUseBlock(
+                        id="toolu_1",
+                        name="emit_json",
+                        input={"ok": True, "score": 3},
+                        type="tool_use",
+                    ),
+                ],
+                model="claude-sonnet-4-5",
+                role="assistant",
+                stop_reason="tool_use",
+                stop_sequence=None,
+                type="message",
+                usage=Usage(input_tokens=10, output_tokens=5),
+            )
+
+    original_client = provider.client
+    provider.client = SimpleNamespace(messages=FakeMessages())
+    schema = {
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}, "score": {"type": "integer"}},
+        "required": ["ok", "score"],
+    }
+    try:
+        response = await provider.text_chat(
+            prompt="judge",
+            response_format={
+                "type": "json_schema",
+                "json_schema": {"name": "judge", "schema": schema},
+            },
+            max_tokens=200,
+            temperature=0.0,
+            request_max_retries=1,
+        )
+    finally:
+        provider.client = original_client
+        await provider.terminate()
+
+    assert "response_format" not in captured
+    assert "response_format" not in captured["extra_body"]
+    assert captured["max_tokens"] == 200
+    assert captured["temperature"] == 0.0
+    assert "temperature" not in captured["extra_body"]
+    assert "thinking" not in captured
+    assert "thinking" not in captured["extra_body"]
+    assert captured["tool_choice"] == {"type": "tool", "name": "emit_json"}
+    assert captured["tools"] == [
+        {
+            "name": "emit_json",
+            "description": "Return the final structured JSON response matching the schema.",
+            "input_schema": schema,
+        }
+    ]
+    assert json.loads(response.completion_text) == {"ok": True, "score": 3}
+    assert response.tools_call_name == []
+
+
+@pytest.mark.asyncio
+async def test_anthropic_structured_output_with_existing_tools_uses_output_config_format():
+    provider = ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-tools-structured",
+            "type": "anthropic_chat_completion",
+            "model": "claude-sonnet-4-5",
+            "key": ["test-key"],
+            "custom_extra_body": {"output_config": {"effort": "low"}},
+        },
+        provider_settings={},
+    )
+    captured: dict[str, object] = {}
+
+    class FakeMessages:
+        async def create(self, **kwargs):
+            captured.update(kwargs)
+            return Message(
+                id="msg_outcfg",
+                content=[TextBlock(text='{"status": "done"}', type="text")],
+                model="claude-sonnet-4-5",
+                role="assistant",
+                stop_reason="end_turn",
+                stop_sequence=None,
+                type="message",
+                usage=Usage(input_tokens=10, output_tokens=5),
+            )
+
+    original_client = provider.client
+    provider.client = SimpleNamespace(messages=FakeMessages())
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="lookup",
+                description="Lookup item",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    schema = {
+        "type": "object",
+        "properties": {"status": {"type": "string"}},
+        "required": ["status"],
+    }
+    try:
+        response = await provider.text_chat(
+            prompt="run",
+            func_tool=tools,
+            response_format={
+                "type": "json_schema",
+                "json_schema": {"name": "status_out", "schema": schema},
+            },
+            request_max_retries=1,
+        )
+    finally:
+        provider.client = original_client
+        await provider.terminate()
+
+    assert "response_format" not in captured
+    assert "output_config" not in captured["extra_body"]
+    assert [t["name"] for t in captured["tools"]] == ["lookup"]
+    assert captured["output_config"] == {
+        "effort": "low",
+        "format": {"type": "json_schema", "schema": schema},
+    }
+    assert response.completion_text == '{"status": "done"}'
+
+
+@pytest.mark.asyncio
+async def test_anthropic_stream_structured_output_unwraps_emit_json(monkeypatch):
+    body = _tool_use_stream(['{"ok":', " true}"]).replace(b'"get_time"', b'"emit_json"')
+    captured_bodies: list[dict] = []
+
+    def handle(request):
+        captured_bodies.append(json.loads(request.content))
+        return sdk_httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=body
+        )
+
+    monkeypatch.setattr(
+        ProviderAnthropic,
+        "_create_http_client",
+        lambda self, provider_config: sdk_httpx.AsyncClient(
+            transport=sdk_httpx.MockTransport(handle)
+        ),
+    )
+    provider = ProviderAnthropic(
+        {
+            "id": "anthropic-stream-structured",
+            "type": "anthropic_chat_completion",
+            "key": ["sk-test"],
+            "model": "claude-sonnet-4-5",
+            "api_base": "https://api.anthropic.test",
+            "custom_extra_body": {"response_format": {"type": "json_object"}},
+        },
+        {},
+    )
+    try:
+        responses = [
+            r
+            async for r in provider.text_chat_stream(
+                prompt="emit json",
+                response_format={"type": "json_object"},
+                max_tokens=128,
+                temperature=0.0,
+                request_max_retries=1,
+            )
+        ]
+    finally:
+        await provider.terminate()
+
+    assert len(captured_bodies) == 1
+    wire = captured_bodies[0]
+    assert "response_format" not in wire
+    assert wire["max_tokens"] == 128
+    assert wire["temperature"] == 0.0
+    assert wire["tool_choice"] == {"type": "tool", "name": "emit_json"}
+    final = responses[-1]
+    assert not final.is_chunk
+    assert json.loads(final.completion_text) == {"ok": True}
+    assert final.tools_call_name == []

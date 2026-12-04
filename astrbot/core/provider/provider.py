@@ -116,6 +116,9 @@ class Provider(AbstractProvider):
         extra_user_content_parts: list[ContentPart] | None = None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         **kwargs,
     ) -> LLMResponse:
         """获得 LLM 的文本对话结果。会使用当前的模型进行对话。
@@ -131,6 +134,9 @@ class Provider(AbstractProvider):
             tool_calls_result: 回传给 LLM 的工具调用结果。参考: https://platform.openai.com/docs/guides/function-calling
             extra_user_content_parts: 额外的内容块列表，用于在用户消息后添加额外的文本块（如系统提醒、指令等）
             request_max_retries: 可重试请求错误的最大尝试次数，包含首次请求。
+            response_format: 可选的结构化输出格式（OpenAI 兼容格式，如 `{"type": "json_object"}` 或 `{"type": "json_schema", "json_schema": ...}`）。
+            max_tokens: 可选的单次请求最大输出 token 数。
+            temperature: 可选的单次请求采样温度。
             kwargs: 其他参数
 
         Notes:
@@ -154,6 +160,9 @@ class Provider(AbstractProvider):
         model: str | None = None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
         """获得 LLM 的流式文本对话结果。会使用当前的模型进行对话。在生成的最后会返回一次完整的结果。
@@ -168,6 +177,9 @@ class Provider(AbstractProvider):
             contexts: 上下文，和 prompt 二选一使用
             tool_calls_result: 回传给 LLM 的工具调用结果。参考: https://platform.openai.com/docs/guides/function-calling
             request_max_retries: 可重试请求错误的最大尝试次数，包含首次请求。
+            response_format: 可选的结构化输出格式（OpenAI 兼容格式，如 `{"type": "json_object"}` 或 `{"type": "json_schema", "json_schema": ...}`）。
+            max_tokens: 可选的单次请求最大输出 token 数。
+            temperature: 可选的单次请求采样温度。
             kwargs: 其他参数
 
         Notes:

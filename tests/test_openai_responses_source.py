@@ -455,3 +455,55 @@ async def test_prepare_payload_sanitizes_legacy_tool_call_history():
     assert [item["output"] for item in function_outputs] == ["first", "second"]
     # Caller-owned context list must remain untouched.
     assert contexts[3]["tool_calls"][2]["id"] == "search"
+
+
+@pytest.mark.asyncio
+async def test_prepare_payload_translates_response_format_max_tokens_and_temperature():
+    provider = _make_provider(
+        {"custom_extra_body": {"text": {"verbosity": "low"}, "max_tokens": 2048}}
+    )
+    schema = {
+        "type": "object",
+        "properties": {"answer": {"type": "string"}},
+        "required": ["answer"],
+        "additionalProperties": False,
+    }
+    payloads, _ = await provider._prepare_chat_payload(
+        prompt="classify",
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "classification",
+                "description": "Structured result",
+                "strict": True,
+                "schema": schema,
+            },
+        },
+        max_tokens=256,
+        temperature=0.1,
+    )
+
+    assert payloads["text"] == {
+        "format": {
+            "type": "json_schema",
+            "name": "classification",
+            "description": "Structured result",
+            "strict": True,
+            "schema": schema,
+        }
+    }
+    assert payloads["max_output_tokens"] == 256
+    assert payloads["temperature"] == 0.1
+
+    extra_body = {"text": {"verbosity": "low"}, "max_output_tokens": 999}
+    provider._merge_request_overrides(payloads, extra_body)
+    assert payloads["text"]["verbosity"] == "low"
+    assert payloads["text"]["format"]["name"] == "classification"
+    assert "text" not in extra_body
+    assert "max_output_tokens" not in extra_body
+
+    json_obj_payloads, _ = await provider._prepare_chat_payload(
+        prompt="json mode",
+        response_format={"type": "json_object"},
+    )
+    assert json_obj_payloads["text"] == {"format": {"type": "json_object"}}
