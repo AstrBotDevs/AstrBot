@@ -13,14 +13,23 @@ function setupBridge(target = "chat_message") {
   const styles = new Map();
   const attributes = new Map();
   let receive;
+  let clickHandler;
   let resize;
   let bodyHeight = 410;
   let uuid = 0;
+  let baseTarget = "";
   const parent = { postMessage: (message) => sent.push(message) };
   const body = { getBoundingClientRect: () => ({ height: bodyHeight }) };
   const document = {
     readyState: "complete",
     body,
+    addEventListener: (name, handler) => {
+      if (name === "click") clickHandler = handler;
+    },
+    querySelector: (selector) =>
+      selector === "base[target]" && baseTarget
+        ? { getAttribute: (attr) => (attr === "target" ? baseTarget : null) }
+        : null,
     documentElement: {
       setAttribute: (key, value) => attributes.set(key, value),
       style: { setProperty: (key, value) => styles.set(key, value) },
@@ -46,6 +55,7 @@ function setupBridge(target = "chat_message") {
   vm.runInNewContext(source, {
     window,
     document,
+    URL,
     structuredClone,
     console,
     crypto: { randomUUID: () => `click-${++uuid}` },
@@ -85,6 +95,38 @@ function setupBridge(target = "chat_message") {
     resize(height) {
       bodyHeight = height;
       resize();
+    },
+    setBaseTarget(value) {
+      baseTarget = value;
+    },
+    clickLink(attrs, eventOverrides = {}) {
+      let prevented = false;
+      const anchor = {
+        nodeType: 1,
+        tagName: "A",
+        getAttribute: (name) => (name in attrs ? attrs[name] : null),
+        hasAttribute: (name) => name in attrs && attrs[name] !== null,
+        closest: (selector) => (selector === "a[href]" && attrs.href ? anchor : null),
+      };
+      const event = {
+        isTrusted: true,
+        button: 0,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        target: anchor,
+        composedPath: () => [anchor],
+        get defaultPrevented() {
+          return prevented;
+        },
+        preventDefault() {
+          prevented = true;
+        },
+        ...eventOverrides,
+      };
+      clickHandler(event);
+      return { prevented };
     },
   };
 }
@@ -318,5 +360,125 @@ test("with-launcher views use actions only when opened with a message snapshot",
     assert.equal(request.sessionId, "session-one");
     resident.deliver({ kind: "response", requestId: request.requestId, ok: true, data: {sessionId: "session-one"} });
     assert.equal((await result).sessionId, "session-one");
+  }
+});
+
+test("openExternal works across all plugin view targets and delegates trusted external anchor clicks", async () => {
+  for (const target of [
+    "plugin_page",
+    "chat_message",
+    "chat_workbench",
+    "chat_workbench_with_launcher",
+  ]) {
+    const env = setupBridge(target);
+    env.deliver({ kind: "context", context: env.context });
+    await env.bridge.ready();
+
+    await assert.rejects(env.bridge.openExternal(""), {
+      code: "INVALID_EXTERNAL_URL",
+    });
+    await assert.rejects(env.bridge.openExternal(null), {
+      code: "INVALID_EXTERNAL_URL",
+    });
+
+    const pending = env.bridge.openExternal("https://docs.astrbot.app/");
+    const request = env.sent.at(-1);
+    assert.equal(request.action, "external:open");
+    assert.equal(request.url, "https://docs.astrbot.app/");
+    env.deliver({
+      kind: "response",
+      requestId: request.requestId,
+      ok: true,
+      data: { url: "https://docs.astrbot.app/" },
+    });
+    assert.deepEqual(await pending, { url: "https://docs.astrbot.app/" });
+
+    const countBefore = env.sent.length;
+    const wiki = env.clickLink({
+      href: "https://en.wikipedia.org/wiki/Tokyo",
+      target: "_blank",
+    });
+    assert.equal(wiki.prevented, true);
+    assert.equal(env.sent.length, countBefore + 1);
+    assert.equal(env.sent.at(-1).action, "external:open");
+    assert.equal(env.sent.at(-1).url, "https://en.wikipedia.org/wiki/Tokyo");
+    env.deliver({
+      kind: "response",
+      requestId: env.sent.at(-1).requestId,
+      ok: true,
+      data: { url: "https://en.wikipedia.org/wiki/Tokyo" },
+    });
+
+    // Cross-origin standalone plugin server (different port) is also allowed.
+    const standalone = env.clickLink({
+      href: "http://127.0.0.1:18765/",
+      target: "_blank",
+    });
+    assert.equal(standalone.prevented, true);
+    assert.equal(env.sent.at(-1).url, "http://127.0.0.1:18765/");
+    env.deliver({
+      kind: "response",
+      requestId: env.sent.at(-1).requestId,
+      ok: true,
+      data: { url: "http://127.0.0.1:18765/" },
+    });
+
+    // Ctrl+Click on an external link without target="_blank" opens externally.
+    const ctrlOpen = env.clickLink(
+      { href: "https://www.openstreetmap.org/copyright" },
+      { ctrlKey: true },
+    );
+    assert.equal(ctrlOpen.prevented, true);
+    assert.equal(
+      env.sent.at(-1).url,
+      "https://www.openstreetmap.org/copyright",
+    );
+    env.deliver({
+      kind: "response",
+      requestId: env.sent.at(-1).requestId,
+      ok: true,
+      data: { url: "https://www.openstreetmap.org/copyright" },
+    });
+
+    // <base target="_blank"> inheritance works unless overridden by target="_self".
+    env.setBaseTarget("_blank");
+    const baseOpen = env.clickLink({ href: "https://example.org/guide" });
+    assert.equal(baseOpen.prevented, true);
+    assert.equal(env.sent.at(-1).url, "https://example.org/guide");
+    env.deliver({
+      kind: "response",
+      requestId: env.sent.at(-1).requestId,
+      ok: true,
+      data: { url: "https://example.org/guide" },
+    });
+    const sentAfterAllowed = env.sent.length;
+    assert.equal(
+      env.clickLink({ href: "https://example.org/self", target: "_self" })
+        .prevented,
+      false,
+    );
+    env.setBaseTarget("");
+
+    // Unsafe, same-origin, relative, untrusted, download, or defaultPrevented clicks are never intercepted.
+    for (const [attrs, overrides] of [
+      [{ href: "https://dashboard.test/api/v1/plugins/p/views/v/_t/t/", target: "_blank" }, {}],
+      [{ href: "./evil.html", target: "_blank" }, {}],
+      [{ href: "/api/v1/auth/login", target: "_blank" }, {}],
+      [{ href: "javascript:alert(1)", target: "_blank" }, {}],
+      [{ href: "data:text/html,<script>alert(1)</script>", target: "_blank" }, {}],
+      [{ href: "https://user:pass@example.com/", target: "_blank" }, {}],
+      [{ href: "https://example.com/file.zip", target: "_blank", download: "" }, {}],
+      [{ href: "https://example.com/in-frame" }, {}],
+      [{ href: "https://example.com/spoofed", target: "_blank" }, { isTrusted: false }],
+      [{ href: "https://example.com/handled", target: "_blank" }, { defaultPrevented: true }],
+    ]) {
+      const result = env.clickLink(attrs, overrides);
+      assert.equal(
+        result.prevented,
+        false,
+        `expected click not to be intercepted for ${JSON.stringify(attrs)}`,
+      );
+    }
+    assert.equal(env.sent.length, sentAfterAllowed);
   }
 });
