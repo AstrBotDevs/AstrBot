@@ -968,7 +968,7 @@ async def test_gemini_parallel_tool_responses_own_their_images(
 
     history = gemini._ensure_message_to_dicts(runner.run_context.messages)
     contents = await gemini._prepare_conversation(
-        {"model": "gemini-3-flash-preview", "messages": history}
+        {"model": "gemini-3-flash-preview", "messages": history}, client=MagicMock()
     )
     parts = contents[-1].parts
     responses = [p.function_response for p in parts if p.function_response]

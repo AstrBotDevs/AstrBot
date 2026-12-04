@@ -12,6 +12,7 @@ from typing import Literal, cast
 import httpx
 from google import genai
 from google.genai import types
+from google.genai.client import AsyncClient
 from google.genai.errors import APIError
 
 import astrbot.core.message.components as Comp
@@ -97,6 +98,13 @@ GEMINI_INLINE_FILE_MAX_BYTES = 15 * 1024 * 1024
 GEMINI_FILE_MAX_BYTES = 50 * 1024 * 1024
 # Gemini Files API accepts up to 2 GB per video file on the free tier.
 GEMINI_VIDEO_MAX_BYTES = 2 * 1024 * 1024 * 1024
+
+# Match input part errors without treating response MIME settings as file errors.
+_GEMINI_FILE_INPUT_ERROR_RE = re.compile(
+    r"\b(?:inline_?data|file_?data|file_?uri)\b"
+    r"|^unsupported mime type\b|\b(?:unsupported|invalid) (?:input )?file (?:type|format)\b",
+    re.IGNORECASE,
+)
 
 _SERVER_SIDE_PART_ATTRS = (
     "tool_call",
@@ -508,6 +516,7 @@ class ProviderGoogleGenAI(Provider):
         self,
         payloads: dict,
         *,
+        client: AsyncClient,
         include_files: bool = True,
     ) -> list[types.Content]:
         """准备 Gemini SDK 的 Content 列表"""
@@ -608,7 +617,7 @@ class ProviderGoogleGenAI(Provider):
                 return types.Part.from_bytes(data=data, mime_type=mime_type)
 
             try:
-                uploaded = await self.client.files.upload(
+                uploaded = await client.files.upload(
                     file=path,
                     config=types.UploadFileConfig(
                         mime_type=mime_type,
@@ -634,7 +643,7 @@ class ProviderGoogleGenAI(Provider):
                         f"Timed out waiting for Gemini file processing: {uploaded.name}"
                     )
                 await asyncio.sleep(1)
-                uploaded = await self.client.files.get(name=uploaded.name)
+                uploaded = await client.files.get(name=uploaded.name)
             if uploaded.state == types.FileState.FAILED:
                 raise RuntimeError(f"Gemini file processing failed: {uploaded.name}")
             if not uploaded.uri:
@@ -1058,7 +1067,7 @@ class ProviderGoogleGenAI(Provider):
             modalities.append("IMAGE")
 
         include_files = True
-        conversation = await self._prepare_conversation(payloads)
+        conversation = await self._prepare_conversation(payloads, client=client)
         has_file_parts = any(
             (
                 part.inline_data is not None
@@ -1143,7 +1152,12 @@ class ProviderGoogleGenAI(Provider):
                         f"{model} does not support multimodal output; falling back to TEXT modality.",
                     )
                     modalities = ["TEXT"]
-                elif include_files and has_file_parts and e.code == 400:
+                elif (
+                    include_files
+                    and has_file_parts
+                    and e.code == 400
+                    and _GEMINI_FILE_INPUT_ERROR_RE.search(e.message)
+                ):
                     logger.warning(
                         "%s rejected native file attachment with HTTP 400 (%s); "
                         "falling back to text attachment hints.",
@@ -1153,6 +1167,7 @@ class ProviderGoogleGenAI(Provider):
                     include_files = False
                     conversation = await self._prepare_conversation(
                         payloads,
+                        client=client,
                         include_files=False,
                     )
                 else:
@@ -1193,7 +1208,7 @@ class ProviderGoogleGenAI(Provider):
         )
         model = payloads.get("model", self.get_model())
         include_files = True
-        conversation = await self._prepare_conversation(payloads)
+        conversation = await self._prepare_conversation(payloads, client=client)
         has_file_parts = any(
             (
                 part.inline_data is not None
@@ -1256,7 +1271,12 @@ class ProviderGoogleGenAI(Provider):
                             f"{model} does not support function calling; removing tools automatically."
                         )
                         tools = None
-                    elif include_files and has_file_parts and e.code == 400:
+                    elif (
+                        include_files
+                        and has_file_parts
+                        and e.code == 400
+                        and _GEMINI_FILE_INPUT_ERROR_RE.search(e.message)
+                    ):
                         logger.warning(
                             "%s rejected native file attachment with HTTP 400 (%s); "
                             "falling back to text attachment hints.",
@@ -1266,6 +1286,7 @@ class ProviderGoogleGenAI(Provider):
                         include_files = False
                         conversation = await self._prepare_conversation(
                             payloads,
+                            client=client,
                             include_files=False,
                         )
                     else:

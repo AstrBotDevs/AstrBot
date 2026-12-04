@@ -287,6 +287,7 @@ class LLMSummaryCompressor:
         sanitized_summary_contexts, sanitize_stats = sanitize_contexts_by_modalities(
             summary_contexts,
             self.provider.provider_config.get("modalities", None),
+            supports_file=self.provider.supports_file_input,
         )
         log_context_sanitize_stats(sanitize_stats)
 

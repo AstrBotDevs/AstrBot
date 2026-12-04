@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -127,7 +128,8 @@ async def test_gemini_prepare_conversation_keeps_normal_user_first_history():
                 {"role": "assistant", "content": "assistant turn"},
                 {"role": "user", "content": "current user turn"},
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
 
     assert [type(content) for content in contents] == [
@@ -149,7 +151,8 @@ async def test_gemini_prepare_conversation_preserves_user_model_history():
                 {"role": "user", "content": "user turn"},
                 {"role": "assistant", "content": "assistant turn"},
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
 
     assert [type(content) for content in contents] == [
@@ -184,7 +187,8 @@ async def test_gemini_prepare_conversation_resolves_local_history_image(tmp_path
                     ],
                 }
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
 
     assert contents[0].parts is not None
@@ -224,7 +228,8 @@ async def test_gemini_prepare_conversation_resolves_url_history_audio(monkeypatc
                 {"role": "assistant", "content": "Received."},
                 {"role": "user", "content": "Reply in text."},
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
 
     assert contents[0].parts is not None
@@ -561,7 +566,8 @@ async def test_gemini_prepare_conversation_inlines_office_file_and_skips_unsuppo
                     ],
                 }
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
 
     assert contents[0].parts is not None
@@ -613,7 +619,7 @@ async def test_gemini_prepare_conversation_uploads_large_office_file_via_files_a
 
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     provider.timeout = 30
-    provider.client = SimpleNamespace(
+    request_client = SimpleNamespace(
         files=SimpleNamespace(upload=fake_upload, get=fake_get),
     )
 
@@ -634,7 +640,8 @@ async def test_gemini_prepare_conversation_uploads_large_office_file_via_files_a
                     ],
                 }
             ]
-        }
+        },
+        client=request_client,
     )
 
     assert len(upload_calls) == 1
@@ -685,7 +692,9 @@ async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts():
             ]
         )
 
-    contents = await provider._prepare_conversation({"messages": messages})
+    contents = await provider._prepare_conversation(
+        {"messages": messages}, client=Mock(spec=AsyncClient)
+    )
     for i, name in ((1, "first"), (3, "second")):
         server, call = contents[i].parts
         assert server.text == "server output"
@@ -697,10 +706,18 @@ async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
-async def test_gemini_falls_back_to_text_attachment_on_http_400(
+@pytest.mark.parametrize(
+    ("error_message", "expect_fallback"),
+    [
+        ("Unsupported MIME type", True),
+        ("Invalid generation_config.response_mime_type", False),
+    ],
+)
+async def test_gemini_only_falls_back_on_file_input_errors(
     tmp_path,
-    monkeypatch,
     streaming,
+    error_message,
+    expect_fallback,
 ):
     docx_path = tmp_path / "report.docx"
     docx_path.write_bytes(b"PK\x03\x04fake-docx")
@@ -710,7 +727,7 @@ async def test_gemini_falls_back_to_text_attachment_on_http_400(
     async def fake_generate_content(*, model, contents, config):
         seen_contents.append(contents)
         if len(seen_contents) == 1:
-            raise APIError(400, {"error": {"message": "Unsupported MIME type"}})
+            raise APIError(400, {"error": {"message": error_message}})
         return SimpleNamespace(
             candidates=[
                 SimpleNamespace(
@@ -729,7 +746,7 @@ async def test_gemini_falls_back_to_text_attachment_on_http_400(
         # The SDK method is a coroutine that opens the stream, so a rejected
         # request fails here rather than on the first chunk.
         if len(seen_contents) == 1:
-            raise APIError(400, {"error": {"message": "Unsupported MIME type"}})
+            raise APIError(400, {"error": {"message": error_message}})
 
         async def _gen():
             yield _gemini_stream_chunk(text="ok via tool hint")
@@ -763,13 +780,21 @@ async def test_gemini_falls_back_to_text_attachment_on_http_400(
         ],
     }
 
-    if streaming:
-        responses = [
-            resp async for resp in provider._query_stream(payloads=payloads, tools=None)
-        ]
-        final = responses[-1]
-    else:
-        final = await provider._query(payloads=payloads, tools=None)
+    expected = (
+        nullcontext() if expect_fallback else pytest.raises(APIError, match=error_message)
+    )
+    with expected:
+        if streaming:
+            responses = [
+                resp async for resp in provider._query_stream(payloads=payloads, tools=None)
+            ]
+            final = responses[-1]
+        else:
+            final = await provider._query(payloads=payloads, tools=None)
+
+    if not expect_fallback:
+        assert len(seen_contents) == 1
+        return
 
     assert final.completion_text == "ok via tool hint"
     assert len(seen_contents) == 2
@@ -877,7 +902,7 @@ async def test_gemini_prepare_conversation_handles_video_inline_and_files_api(
 
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     provider.timeout = 30
-    provider.client = SimpleNamespace(
+    request_client = SimpleNamespace(
         files=SimpleNamespace(upload=fake_upload, get=fake_get),
     )
 
@@ -899,7 +924,8 @@ async def test_gemini_prepare_conversation_handles_video_inline_and_files_api(
                     ],
                 }
             ]
-        }
+        },
+        client=request_client,
     )
 
     assert contents[0].parts is not None
@@ -1009,11 +1035,13 @@ async def test_gemini_prepare_conversation_skips_undownloadable_images(monkeypat
                 {"role": "assistant", "content": "ok"},
                 {"role": "user", "content": [img]},
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
     assert [p.text for p in contents[0].parts or []] == ["keep"]
     assert [p.text for p in contents[2].parts or []] == [" "]
     with pytest.raises(RuntimeError, match="boom"):
         await provider._prepare_conversation(
-            {"messages": [{"role": "user", "content": [img]}]}
+            {"messages": [{"role": "user", "content": [img]}]},
+            client=Mock(spec=AsyncClient),
         )
