@@ -63,17 +63,28 @@ jobs:
             extra_args+=(--changed-files-nul "$RUNNER_TEMP/changed_files.z")
           fi
 
-          python3 scripts/select_tests.py \
+          select_out="$RUNNER_TEMP/select_output.txt"
+          : > "$select_out"
+          if python3 scripts/select_tests.py \
             --ignore tests/test_sync_github_project.py \
             --ignore tests/test_project_events.py \
             --always-include tests/test_smoke.py \
-            --github-output "$GITHUB_OUTPUT" \
+            --github-output "$select_out" \
             --github-step-summary "$GITHUB_STEP_SUMMARY" \
-            "${extra_args[@]}"
+            "${extra_args[@]}" && grep -q '^run_tests=' "$select_out"; then
+            cat "$select_out" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::scripts/select_tests.py failed or produced empty output; falling back to full test suite."
+            {
+              echo "run_tests=true"
+              echo "test_mode=full"
+              echo "test_targets=./tests"
+            } >> "$GITHUB_OUTPUT"
+          fi
 
   smoke-test:
     needs: changes
-    if: needs.changes.outputs.run_tests == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_tests != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -90,6 +101,7 @@ jobs:
     needs:
       - changes
       - smoke-test
+    if: ${{ !cancelled() && needs.smoke-test.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
