@@ -36,6 +36,8 @@
             <v-select v-model="auth" :label="field('fields.authentication')" :items="authOptions" variant="outlined" />
             <v-text-field v-if="auth === 'bearer'" v-model="token" :label="field('fields.bearerToken')"
               type="password" autocomplete="off" variant="outlined" :rules="[required('tokenRequired')]" />
+            <slot v-if="auth === 'oauth' && (oauthConfig?.grant_type || 'authorization_code') === 'authorization_code'"
+              name="oauth" :authorize="() => submit('authorize')" />
           </template>
           <button type="button" class="mcp-advanced-toggle"
             :aria-expanded="showAdvanced" aria-controls="mcp-advanced-settings" @click="showAdvanced = !showAdvanced">
@@ -98,7 +100,7 @@ const props = defineProps({
   loading: Boolean,
   testMessage: { type: Object, default: null }
 });
-const emit = defineEmits(['update:modelValue', 'save', 'test']);
+const emit = defineEmits(['update:modelValue', 'save', 'test', 'authorize']);
 const { tm } = useModuleI18n('features/tooluse');
 const field = (key, params) => tm(`dialogs.addServer.${key}`, params);
 const transports = [
@@ -107,7 +109,8 @@ const transports = [
 ];
 const authOptions = computed(() => [
   { title: field('fields.authNone'), value: 'none' },
-  { title: field('fields.bearerToken'), value: 'bearer' }
+  { title: field('fields.bearerToken'), value: 'bearer' },
+  { title: 'OAuth 2.0', value: 'oauth' }
 ]);
 
 const form = ref();
@@ -128,6 +131,7 @@ const showImport = ref(false);
 const importText = ref('');
 const importError = ref('');
 let extraConfig = {};
+const oauthConfig = ref(null);
 let configuredHttpTransport;
 
 const required = key => value => !!value?.trim() || field(`fields.${key}`);
@@ -151,8 +155,10 @@ function loadConfig(config) {
   const { transport: protocol, type, command: executable, args: argumentsList, env: environment,
     cwd: directory, url: endpoint, headers: requestHeaders, timeout: requestTimeout,
     sse_read_timeout: eventTimeout, name: _name, active: _active, connected: _connected,
-    tools: _tools, errlogs: _errlogs, oldName: _oldName, ...extra } = config;
+    tools: _tools, errlogs: _errlogs, oldName: _oldName, oauth2, oauth, oauth2_enabled: _oauthEnabled,
+    oauth2_authorized: _oauthAuthorized, oauth2_grant_type: _oauthGrantType, ...extra } = config;
   extraConfig = extra;
+  oauthConfig.value = oauth2 ?? oauth ?? null;
   transport.value = !endpoint && executable ? 'stdio' : 'http';
   const configuredProtocol = protocol || type;
   configuredHttpTransport = ['streamable_http', 'sse'].includes(configuredProtocol) ? configuredProtocol : undefined;
@@ -163,7 +169,7 @@ function loadConfig(config) {
   url.value = endpoint || '';
   const bearer = Object.entries(requestHeaders || {}).find(([key, value]) =>
     key.toLowerCase() === 'authorization' && /^Bearer\s+/i.test(value));
-  auth.value = bearer ? 'bearer' : 'none';
+  auth.value = oauthConfig.value ? 'oauth' : (bearer ? 'bearer' : 'none');
   token.value = bearer ? bearer[1].replace(/^Bearer\s+/i, '') : '';
   headers.value = keyValueText(Object.fromEntries(Object.entries(requestHeaders || {}).filter(([key]) => key !== bearer?.[0])));
   timeout.value = requestTimeout == null ? '' : String(requestTimeout);
@@ -229,6 +235,13 @@ async function submit(action) {
         if (key.toLowerCase() === 'authorization') delete config.headers[key];
       }
       config.headers.Authorization = `Bearer ${token.value.trim()}`;
+    }
+    if (auth.value === 'oauth') {
+      config.transport ??= 'streamable_http';
+      config.oauth2 = oauthConfig.value ?? {
+        grant_type: 'authorization_code',
+        client_name: 'AstrBot MCP Client'
+      };
     }
     if (readTimeout.value !== '') config.sse_read_timeout = Number(readTimeout.value);
   }

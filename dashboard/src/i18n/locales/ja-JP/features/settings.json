@@ -52,6 +52,10 @@
       "network": {
         "title": "プロキシと依存パッケージの取得元"
       },
+      "mcp": {
+        "title": "MCP",
+        "subtitle": "MCP OAuth クライアントと認証コールバックを設定します。"
+      },
       "webuiSecurity": {
         "title": "WebUI セキュリティ"
       },
