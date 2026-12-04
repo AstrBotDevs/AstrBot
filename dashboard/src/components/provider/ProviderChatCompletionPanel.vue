@@ -67,7 +67,7 @@
 
           <v-divider></v-divider>
 
-          <div class="provider-config-body">
+          <v-form ref="providerSourceForm" class="provider-config-body" @submit.prevent>
             <section class="provider-section config-form">
               <div class="provider-section-head">
                 <div class="provider-section-title">{{ tm('providers.settings') }}</div>
@@ -129,7 +129,7 @@
                 @add-model-provider="openModelAddDialog"
               />
             </section>
-          </div>
+          </v-form>
         </div>
 
         <div v-else class="provider-empty-state">
@@ -170,19 +170,21 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="showProviderEditDialog" width="800">
+    <v-dialog v-model="showProviderEditDialog" width="700">
       <v-card>
         <v-card-title class="text-h3 pa-4 pb-0 pl-6">
           {{ providerEditDialogTitle }}
         </v-card-title>
         <v-card-text class="py-4 config-form">
-          <AstrBotConfig
-            v-if="providerEditData"
-            :iterable="providerEditData"
-            :metadata="providerModelConfigSchema"
-            metadataKey="provider"
-            :is-editing="true"
-          />
+          <v-form ref="providerEditForm" @submit.prevent="saveEditedProvider">
+            <AstrBotConfig
+              v-if="providerEditData"
+              :iterable="providerEditData"
+              :metadata="providerModelConfigSchema"
+              metadataKey="provider"
+              :is-editing="true"
+            />
+          </v-form>
         </v-card-text>
         <v-card-actions class="pa-4">
           <v-spacer></v-spacer>
@@ -266,10 +268,12 @@ const {
   supportsAudioInput,
   supportsToolCall,
   supportsReasoning,
+  getModelMetadata,
   formatContextLimit,
   selectProviderSource,
   addProviderSource,
   deleteProviderSource,
+  providerSourceForm,
   saveProviderSource,
   fetchAvailableModels,
   buildModelProviderConfig,
@@ -298,6 +302,7 @@ const providerSourceFieldLinks = computed(() => (
 const showManualModelDialog = ref(false)
 
 const {
+  providerEditForm,
   showProviderEditDialog,
   providerEditData,
   savingProviders,
@@ -309,6 +314,7 @@ const {
 } = useProviderModelConfigDialog({
   selectedProviderSource,
   configSchema,
+  getModelMetadata,
   buildModelProviderConfig,
   modelAlreadyConfigured,
   loadConfig,
