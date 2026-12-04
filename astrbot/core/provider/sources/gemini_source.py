@@ -5,7 +5,7 @@ import logging
 import random
 import re
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
+from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
 from typing import Literal, cast
 
@@ -1067,9 +1067,8 @@ class ProviderGoogleGenAI(Provider):
         if self.provider_config.get("gm_resp_image_modal", False):
             modalities.append("IMAGE")
 
-        include_files = True
         conversation = await self._prepare_conversation(payloads, client=client)
-        has_file_parts = any(
+        can_retry_without_files = any(
             (
                 part.inline_data is not None
                 and part.inline_data.mime_type in GEMINI_FILE_MIME_VALUES
@@ -1154,8 +1153,7 @@ class ProviderGoogleGenAI(Provider):
                     )
                     modalities = ["TEXT"]
                 elif (
-                    include_files
-                    and has_file_parts
+                    can_retry_without_files
                     and e.code == 400
                     and _GEMINI_FILE_INPUT_ERROR_RE.search(e.message)
                 ):
@@ -1165,7 +1163,7 @@ class ProviderGoogleGenAI(Provider):
                         model,
                         e.message,
                     )
-                    include_files = False
+                    can_retry_without_files = False
                     conversation = await self._prepare_conversation(
                         payloads,
                         client=client,
@@ -1208,9 +1206,8 @@ class ProviderGoogleGenAI(Provider):
             None,
         )
         model = payloads.get("model", self.get_model())
-        include_files = True
         conversation = await self._prepare_conversation(payloads, client=client)
-        has_file_parts = any(
+        can_retry_without_files = any(
             (
                 part.inline_data is not None
                 and part.inline_data.mime_type in GEMINI_FILE_MIME_VALUES
@@ -1233,187 +1230,183 @@ class ProviderGoogleGenAI(Provider):
         # Buffer server-side tool parts until a custom tool call is emitted.
         pending_server_side_parts: list[dict] = []
 
-        while True:
-            result = None
-            received_chunk = False
-            try:
-                config = await self._prepare_query_config(
-                    payloads,
-                    tools,
-                    payloads.get("tool_choice", "auto"),
-                    system_instruction,
-                    conversation_id=conversation_id,
-                )
-                async with chat_request(
-                    self,
-                    "Gemini",
-                    model,
-                    lambda: client.models.generate_content_stream(
-                        model=model,
-                        contents=cast(types.ContentListUnion, conversation),
-                        config=config,
-                    ),
-                    conversation_id=conversation_id,
-                    max_attempts=request_max_retries,
-                    streaming=True,
-                ) as (result, request):
-                    async for chunk in result:
-                        received_chunk = True
-                        if chunk.usage_metadata is not None:
-                            request.usage = self._extract_usage(chunk.usage_metadata)
-                            context_token_usage = request.usage.total - (
-                                chunk.usage_metadata.thoughts_token_count or 0
-                            )
-                        # Some endpoints send their final usage in a metadata-only frame.
-                        if finished:
-                            continue
-                        llm_response = LLMResponse("assistant", is_chunk=True)
-
-                        if not chunk.candidates:
-                            logger.warning(
-                                f"Gemini stream chunk has empty candidates: {chunk}"
-                            )
-                            continue
-                        if not chunk.candidates[0].content:
-                            logger.warning(
-                                f"Gemini stream chunk has empty content: {chunk}"
-                            )
-                            continue
-
-                        chunk_parts = chunk.candidates[0].content.parts or []
-
-                        if chunk_parts and any(
-                            part.function_call for part in chunk_parts
-                        ):
-                            llm_response = LLMResponse("assistant", is_chunk=False)
-                            llm_response.raw_completion = chunk
-                            llm_response.result_chain = self._process_content_parts(
-                                chunk.candidates[0],
-                                llm_response,
-                                validate_output=False,
-                            )
-                            # Prepend earlier server-side parts so replay keeps response order.
-                            if (
-                                pending_server_side_parts
-                                and llm_response.tools_call_ids
-                            ):
-                                google_extra = (
-                                    llm_response.tools_call_extra_content.setdefault(
-                                        llm_response.tools_call_ids[0], {}
-                                    ).setdefault("google", {})
-                                )
-                                google_extra["server_parts"] = [
-                                    *pending_server_side_parts,
-                                    *(google_extra.get("server_parts") or []),
-                                ]
-                            # This response replaces the whole turn in conversation
-                            # history, so keep the narration and reasoning that were
-                            # already streamed before the tool call. Dropping them made
-                            # the user-visible text missing from history.
-                            if accumulated_text or accumulated_reasoning:
-                                parts = list(llm_response.result_chain.chain or [])
-                                if accumulated_text:
-                                    parts.insert(0, Comp.Plain(accumulated_text))
-                                    llm_response.result_chain = MessageChain(
-                                        chain=parts
-                                    )
-                                if accumulated_reasoning:
-                                    # _process_content_parts already stored the reasoning
-                                    # that came with the tool-call chunk itself, so append
-                                    # to it instead of overwriting that part.
-                                    llm_response.reasoning_content = (
-                                        accumulated_reasoning
-                                        + (llm_response.reasoning_content or "")
-                                    )
-                            llm_response.id = chunk.response_id
-                            request.mark_first_token()
-                            tool_response = llm_response
-                            finished = True
-                            continue
-
-                        pending_server_side_parts.extend(
-                            part.model_dump(exclude_none=True, mode="json")
-                            for part in chunk_parts
-                            if any(
-                                getattr(part, attr, None)
-                                for attr in _SERVER_SIDE_PART_ATTRS
-                            )
-                        )
-                        _f = False
-
-                        # 提取 reasoning content
-                        reasoning = self._extract_reasoning_content(chunk.candidates[0])
-                        if reasoning:
-                            _f = True
-                            accumulated_reasoning += reasoning
-                            llm_response.reasoning_content = reasoning
-                        if chunk.text:
-                            _f = True
-                            accumulated_text += chunk.text
-                            llm_response.result_chain = MessageChain(
-                                chain=[Comp.Plain(chunk.text)]
-                            )
-                        if _f:
-                            request.mark_first_token()
-                            yield llm_response
-
-                        if chunk.candidates[0].finish_reason:
-                            # Process the final chunk for potential tool calls or other content
-                            if chunk.candidates[0].content.parts:
-                                final_response = LLMResponse(
-                                    "assistant", is_chunk=False
-                                )
-                                final_response.raw_completion = chunk
-                                final_response.result_chain = (
-                                    self._process_content_parts(
-                                        chunk.candidates[0],
-                                        final_response,
-                                        validate_output=False,
-                                    )
-                                )
-                                final_response.id = chunk.response_id
-                            finished = True
-                break
-            except APIError as e:
-                # Gemini can reject the attachment when the first chunk is read.
-                # Once a chunk arrives, replaying the request could duplicate output.
-                if received_chunk:
-                    raise
-                if e.message is None:
-                    e.message = ""
-                if (
-                    result is None
-                    and "Developer instruction is not enabled" in e.message
-                ):
-                    logger.warning(
-                        f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
-                    )
-                    system_instruction = None
-                elif result is None and "Function calling is not enabled" in e.message:
-                    logger.warning(
-                        f"{model} does not support function calling; removing tools automatically."
-                    )
-                    tools = None
-                elif (
-                    include_files
-                    and has_file_parts
-                    and e.code == 400
-                    and _GEMINI_FILE_INPUT_ERROR_RE.search(e.message)
-                ):
-                    logger.warning(
-                        "%s rejected native file attachment with HTTP 400 (%s); "
-                        "falling back to text attachment hints.",
-                        model,
-                        e.message,
-                    )
-                    include_files = False
-                    conversation = await self._prepare_conversation(
+        async with AsyncExitStack() as request_stack:
+            while True:
+                result = None
+                try:
+                    config = await self._prepare_query_config(
                         payloads,
-                        client=client,
-                        include_files=False,
+                        tools,
+                        payloads.get("tool_choice", "auto"),
+                        system_instruction,
+                        conversation_id=conversation_id,
                     )
-                else:
-                    raise
+                    request_context = chat_request(
+                        self,
+                        "Gemini",
+                        model,
+                        lambda: client.models.generate_content_stream(
+                            model=model,
+                            contents=cast(types.ContentListUnion, conversation),
+                            config=config,
+                        ),
+                        conversation_id=conversation_id,
+                        max_attempts=request_max_retries,
+                        streaming=True,
+                    )
+                    async with AsyncExitStack() as attempt:
+                        result, request = await attempt.enter_async_context(
+                            request_context
+                        )
+                        chunks = aiter(result)
+                        first_chunk = await anext(chunks, None)
+                        # Only a successfully opened stream stays alive during processing.
+                        request_stack.push_async_exit(attempt.pop_all())
+                    break
+                except APIError as e:
+                    if e.message is None:
+                        e.message = ""
+                    if (
+                        result is None
+                        and "Developer instruction is not enabled" in e.message
+                    ):
+                        logger.warning(
+                            f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
+                        )
+                        system_instruction = None
+                    elif (
+                        result is None
+                        and "Function calling is not enabled" in e.message
+                    ):
+                        logger.warning(
+                            f"{model} does not support function calling; removing tools automatically."
+                        )
+                        tools = None
+                    elif (
+                        can_retry_without_files
+                        and e.code == 400
+                        and _GEMINI_FILE_INPUT_ERROR_RE.search(e.message)
+                    ):
+                        logger.warning(
+                            "%s rejected native file attachment with HTTP 400 (%s); "
+                            "falling back to text attachment hints.",
+                            model,
+                            e.message,
+                        )
+                        can_retry_without_files = False
+                        conversation = await self._prepare_conversation(
+                            payloads,
+                            client=client,
+                            include_files=False,
+                        )
+                    else:
+                        raise
+                    continue
+
+            while True:
+                chunk = (
+                    first_chunk
+                    if first_chunk is not None
+                    else await anext(chunks, None)
+                )
+                if chunk is None:
+                    break
+                first_chunk = None
+                if chunk.usage_metadata is not None:
+                    request.usage = self._extract_usage(chunk.usage_metadata)
+                    context_token_usage = request.usage.total - (
+                        chunk.usage_metadata.thoughts_token_count or 0
+                    )
+                # Some endpoints send their final usage in a metadata-only frame.
+                if finished:
+                    continue
+                llm_response = LLMResponse("assistant", is_chunk=True)
+
+                if not chunk.candidates:
+                    logger.warning(f"Gemini stream chunk has empty candidates: {chunk}")
+                    continue
+                if not chunk.candidates[0].content:
+                    logger.warning(f"Gemini stream chunk has empty content: {chunk}")
+                    continue
+
+                chunk_parts = chunk.candidates[0].content.parts or []
+
+                if chunk_parts and any(part.function_call for part in chunk_parts):
+                    llm_response = LLMResponse("assistant", is_chunk=False)
+                    llm_response.raw_completion = chunk
+                    llm_response.result_chain = self._process_content_parts(
+                        chunk.candidates[0],
+                        llm_response,
+                        validate_output=False,
+                    )
+                    # Prepend earlier server-side parts so replay keeps response order.
+                    if pending_server_side_parts and llm_response.tools_call_ids:
+                        google_extra = llm_response.tools_call_extra_content.setdefault(
+                            llm_response.tools_call_ids[0], {}
+                        ).setdefault("google", {})
+                        google_extra["server_parts"] = [
+                            *pending_server_side_parts,
+                            *(google_extra.get("server_parts") or []),
+                        ]
+                    # This response replaces the whole turn in conversation
+                    # history, so keep the narration and reasoning that were
+                    # already streamed before the tool call. Dropping them made
+                    # the user-visible text missing from history.
+                    if accumulated_text or accumulated_reasoning:
+                        parts = list(llm_response.result_chain.chain or [])
+                        if accumulated_text:
+                            parts.insert(0, Comp.Plain(accumulated_text))
+                            llm_response.result_chain = MessageChain(chain=parts)
+                        if accumulated_reasoning:
+                            # _process_content_parts already stored the reasoning
+                            # that came with the tool-call chunk itself, so append
+                            # to it instead of overwriting that part.
+                            llm_response.reasoning_content = accumulated_reasoning + (
+                                llm_response.reasoning_content or ""
+                            )
+                    llm_response.id = chunk.response_id
+                    request.mark_first_token()
+                    tool_response = llm_response
+                    finished = True
+                    continue
+
+                pending_server_side_parts.extend(
+                    part.model_dump(exclude_none=True, mode="json")
+                    for part in chunk_parts
+                    if any(
+                        getattr(part, attr, None) for attr in _SERVER_SIDE_PART_ATTRS
+                    )
+                )
+                _f = False
+
+                # 提取 reasoning content
+                reasoning = self._extract_reasoning_content(chunk.candidates[0])
+                if reasoning:
+                    _f = True
+                    accumulated_reasoning += reasoning
+                    llm_response.reasoning_content = reasoning
+                if chunk.text:
+                    _f = True
+                    accumulated_text += chunk.text
+                    llm_response.result_chain = MessageChain(
+                        chain=[Comp.Plain(chunk.text)]
+                    )
+                if _f:
+                    request.mark_first_token()
+                    yield llm_response
+
+                if chunk.candidates[0].finish_reason:
+                    # Process the final chunk for potential tool calls or other content
+                    if chunk.candidates[0].content.parts:
+                        final_response = LLMResponse("assistant", is_chunk=False)
+                        final_response.raw_completion = chunk
+                        final_response.result_chain = self._process_content_parts(
+                            chunk.candidates[0],
+                            final_response,
+                            validate_output=False,
+                        )
+                        final_response.id = chunk.response_id
+                    finished = True
 
         if tool_response is not None:
             tool_response.usage = request.usage
