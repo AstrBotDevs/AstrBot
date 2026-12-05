@@ -58,6 +58,8 @@ const storageWarning = ref(false);
 let metadataLoaded = false;
 let historyRequest = 0;
 let detailRequest = 0;
+let detailRetryTimer = null;
+let detailRetryAttempts = 0;
 let queryTimer = null;
 let liveRefreshTimer = null;
 let liveRefreshTimerDelay = 0;
@@ -98,7 +100,8 @@ const eventIndex = new Map();
 // SSE traces stay listed until the asynchronous history write exposes them.
 const liveTraceIds = new Set();
 // Traces evicted from page one that may still emit span updates.
-const retiredTraceIds = new Set();
+const retiredTraceIds = new Map();
+const retiredTraceTtlMs = 30 * 60 * 1000;
 const umoNames = ref({});
 const plugins = ref({});
 const failedPluginLogos = reactive(new Set());
@@ -614,9 +617,20 @@ function processNewTraces(newTraces, display = true) {
   }
 }
 
+function pruneRetiredTraces() {
+  const cutoff = Date.now() - retiredTraceTtlMs;
+  for (const [traceId, retiredAt] of retiredTraceIds) {
+    if (retiredAt > cutoff) break;
+    retiredTraceIds.delete(traceId);
+  }
+}
+
 function retireTrace(event) {
   // Keep retired IDs of running traces so late SSE updates are not mistaken for new ones.
-  if (!event.completed) retiredTraceIds.add(event.span_id);
+  if (event.completed) return;
+  retiredTraceIds.delete(event.span_id);
+  retiredTraceIds.set(event.span_id, Date.now());
+  pruneRetiredTraces();
 }
 
 async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNew = false, live = false) {
@@ -656,7 +670,7 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     if (response.data?.status !== "ok") throw new Error("Trace history request failed");
     const data = response.data.data;
     const traces = data.traces || [];
-    const isDefaultFirstPage = historyPage.value === 1
+    const isDefaultFirstPage = (data.page || historyPage.value) === 1
       && !hasActiveServerFilters.value;
     const serverTraceIds = new Set(traces.map((trace) => trace.trace_id));
     for (const traceId of serverTraceIds) {
@@ -747,10 +761,9 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
         if (pendingLiveRefresh) {
           pendingLiveRefresh = false;
           scheduleLiveRefresh(0);
-        } else if (live && liveRefreshFollowUps < 2) {
-          // Two deferred looks cover the usual async commit delay; a commit
-          // signal would be needed if writes can lag longer.
-          scheduleLiveRefresh(800 * 2 ** liveRefreshFollowUps);
+        } else if (live && liveRefreshFollowUps < 5) {
+          // Keep reconciling with backoff in case the async write is delayed.
+          scheduleLiveRefresh(Math.min(800 * 2 ** liveRefreshFollowUps, 10000));
           liveRefreshFollowUps += 1;
         }
       }
@@ -760,6 +773,10 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
 
 async function loadTraceDetail(traceId) {
   const request = ++detailRequest;
+  if (detailRetryTimer) {
+    clearTimeout(detailRetryTimer);
+    detailRetryTimer = null;
+  }
   detailBusy.value = true;
   detailError.value = "";
   try {
@@ -767,8 +784,20 @@ async function loadTraceDetail(traceId) {
     if (request !== detailRequest || selectedSpanId.value !== traceId) return;
     if (response.data?.status !== "ok") throw new Error("Trace detail request failed");
     processNewTraces([response.data.data]);
+    detailRetryAttempts = 0;
   } catch (error) {
-    if (request === detailRequest && selectedSpanId.value === traceId) detailError.value = tm("history.detailFailed");
+    if (request === detailRequest && selectedSpanId.value === traceId) {
+      // The trace may still be in the asynchronous write queue; retry briefly.
+      if (detailRetryAttempts < 4) {
+        detailRetryAttempts += 1;
+        detailRetryTimer = setTimeout(() => {
+          detailRetryTimer = null;
+          if (selectedSpanId.value === traceId) loadTraceDetail(traceId);
+        }, 500 * 2 ** (detailRetryAttempts - 1));
+      } else {
+        detailError.value = tm("history.detailFailed");
+      }
+    }
     console.error("Failed to fetch trace details:", error);
   } finally {
     if (request === detailRequest) detailBusy.value = false;
@@ -807,6 +836,7 @@ function connectSSE() {
   const source = new EventSourcePolyfill(logApi.liveUrl(), {
     headers: { Authorization: token ? `Bearer ${token}` : "" },
     heartbeatTimeout: 300000,
+    lastEventId: lastEventId.value || undefined,
     withCredentials: true,
   });
   eventSource.value = source;
@@ -818,7 +848,10 @@ function connectSSE() {
     connectionFailed.value = false;
     retryAttempts.value = 0;
     hasOpenedStream = true;
-    if (shouldReconcile) fetchTraceHistory();
+    if (shouldReconcile) {
+      liveRefreshFollowUps = 0;
+      fetchTraceHistory(true, false, false, true);
+    }
   };
   source.onmessage = (event) => {
     if (event.lastEventId) lastEventId.value = event.lastEventId;
@@ -826,6 +859,7 @@ function connectSSE() {
       const payload = JSON.parse(event.data);
       if (payload?.type === "trace") {
         const traceId = payload.trace?.trace_id || payload.span?.trace_id || payload.span_id;
+        pruneRetiredTraces();
         const wasKnown = eventIndex.has(traceId);
         const wasRetired = !wasKnown && retiredTraceIds.has(traceId);
         // Page one absorbs new traces locally; later pages refetch because their boundaries shift.
@@ -912,6 +946,14 @@ function connectSSE() {
 
 function selectEvent(spanId) {
   const previousSpanId = selectedSpanId.value;
+  if (detailRetryTimer) {
+    clearTimeout(detailRetryTimer);
+    detailRetryTimer = null;
+  }
+  if (spanId) {
+    detailRetryAttempts = 0;
+    detailError.value = "";
+  }
   if (spanId && !previousSpanId && detailOverlay.value) {
     const activeElement = document.activeElement;
     const selectedRow = document.querySelector(`[data-trace-id="${spanId}"]`);
@@ -954,7 +996,7 @@ function trapFocus(event, container, isOverlay) {
   if (event.shiftKey && (document.activeElement === first || document.activeElement === container)) {
     event.preventDefault();
     last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
+  } else if (!event.shiftKey && (document.activeElement === container || document.activeElement === last)) {
     event.preventDefault();
     first.focus();
   }
@@ -1214,6 +1256,7 @@ onBeforeUnmount(() => {
   detailRequest++;
   if (queryTimer) clearTimeout(queryTimer);
   if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
+  if (detailRetryTimer) clearTimeout(detailRetryTimer);
   if (durationTimer.value) clearInterval(durationTimer.value);
   eventSource.value?.close();
   if (retryTimer.value) clearTimeout(retryTimer.value);
