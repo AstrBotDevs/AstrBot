@@ -13,6 +13,7 @@ from astrbot.builtin_stars.astrbot.i18n import MESSAGES
 from astrbot.builtin_stars.astrbot.main import Main
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
+from astrbot.core.event_queue import EventQueue
 from astrbot.core.message.components import At, Image, Plain
 from astrbot.core.pipeline.process_stage import stage as processing
 from astrbot.core.pipeline.respond.stage import RespondStage
@@ -176,7 +177,7 @@ def empty_mention(monkeypatch):
         empty_mention_waiting=True, empty_mention_waiting_need_reply=True
     )
     config["provider_ltm_settings"]["group_icl_enable"] = False
-    queue = asyncio.Queue()
+    queue = EventQueue(4)
     main = Main.__new__(Main)
     main.context = SimpleNamespace(
         get_config=lambda **_: config,
@@ -191,7 +192,7 @@ def empty_mention(monkeypatch):
     return main, config, queue
 
 
-def make_group_event(*components, text="", platform="test"):
+def make_group_event(*components, text="", platform="test", platform_id="test"):
     message = AstrBotMessage()
     message.type = MessageType.GROUP_MESSAGE
     message.self_id = "bot"
@@ -200,7 +201,7 @@ def make_group_event(*components, text="", platform="test"):
     return AstrMessageEvent(
         text,
         message,
-        PlatformMetadata(id="test", name=platform, description="Test"),
+        PlatformMetadata(id=platform_id, name=platform, description="Test"),
         "group",
     )
 
@@ -287,6 +288,62 @@ async def test_empty_mention_captures_follow_up_during_greeting(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("deferred", [False, True])
+@pytest.mark.parametrize("reason", ["queue_full", "bus_closed"])
+async def test_empty_mention_replay_rejection(
+    empty_mention, deferred, reason, tmp_path
+):
+    main, config, queue = empty_mention
+    config["provider_ltm_settings"]["group_icl_enable"] = deferred
+    mention = make_group_event(At(qq="bot"))
+    follow_up = make_group_event(Plain("next"), text="next")
+    attachment = tmp_path / "attachment"
+    attachment.touch()
+    follow_up.track_temporary_local_file(str(attachment))
+    if reason == "queue_full":
+        for _ in range(queue.maxsize):
+            queue.put_nowait(mention)
+    else:
+        queue.close()
+
+    async def deliver(origin):
+        await SessionWaiter.trigger(origin, follow_up)
+        return "conversation"
+
+    if deferred:
+        main.context.conversation_manager.get_curr_conversation_id.side_effect = deliver
+    async with aclosing(main.handle_empty_mention(mention)) as handler:
+        assert isinstance(await anext(handler), ProviderRequest)
+        if not deferred:
+            await deliver(mention.unified_msg_origin)
+        assert await anext(handler, None) is None
+    assert follow_up.is_stopped()
+    assert not attachment.exists()
+    assert queue.qsize() == (queue.maxsize if reason == "queue_full" else 0)
+    assert not waiting.USER_SESSIONS and not waiting.FILTERS
+
+
+@pytest.mark.asyncio
+async def test_parked_empty_mentions_are_bounded_and_cancelled(empty_mention, caplog):
+    main, config, _ = empty_mention
+    queue = EventQueue(2)
+    main.context.get_event_queue = lambda: queue
+    config["platform_settings"]["empty_mention_waiting_need_reply"] = False
+    origins = []
+    for platform_id in ("one", "two", "three"):
+        mention = make_group_event(At(qq="bot"), platform_id=platform_id)
+        origins.append(mention.unified_msg_origin)
+        async with aclosing(main.handle_empty_mention(mention)) as handler:
+            assert await anext(handler, None) is None
+    assert set(waiting.USER_SESSIONS) == set(origins[:2])
+    assert "follow_up_waiter_limit" in caplog.text
+    queue.stop_platform("one")
+    assert set(waiting.USER_SESSIONS) == {origins[1]}
+    queue.close()
+    assert not waiting.USER_SESSIONS and not waiting.FILTERS
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("group_context_enabled", [False, True])
 @pytest.mark.parametrize("should_reply", [False, True])
 async def test_empty_mention_burst_sends_one_follow_up(
@@ -348,6 +405,8 @@ async def test_empty_mention_burst_sends_one_follow_up(
         queue,
         {"test": scheduler},
         SimpleNamespace(get_conf_info=lambda _: {"id": "test", "name": "test"}),
+        max_in_flight=1,
+        max_in_flight_per_platform=1,
     )
     # Execute the actual stage recursion with the isolated test configuration.
     monkeypatch.setattr(scheduler, "execute", scheduler._process_stages)

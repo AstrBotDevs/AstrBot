@@ -202,7 +202,7 @@ async def _handle_interaction_create(client: Any, interaction: Interaction) -> N
 
     await client.api.on_interaction_result(interaction.id, 0)
     client.platform.remember_session_scene(abm.session_id, interaction.scene)
-    client.platform.commit_event(client.platform.create_event(abm))
+    await client.platform.submit_event(client.platform.create_event(abm))
 
 
 class ManagedBotWebSocket(BotWebSocket):

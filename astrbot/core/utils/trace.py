@@ -5,6 +5,7 @@ import secrets
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from time import perf_counter
 from typing import Any
 
 from opentelemetry import context as otel_context
@@ -440,6 +441,7 @@ def trace_execution(trace: TraceSpan) -> Iterator[None]:
     if trace._execution_active or trace._finished:
         yield
         return
+    started_at = perf_counter()
     with trace.context():
         trace._execution_active = True
         status = "success"
@@ -452,7 +454,12 @@ def trace_execution(trace: TraceSpan) -> Iterator[None]:
             raise
         finally:
             try:
-                trace.record("pipeline_end", status=status, error=error)
+                trace.record(
+                    "pipeline_end",
+                    status=status,
+                    error=error,
+                    pipeline_duration_ms=round((perf_counter() - started_at) * 1000, 2),
+                )
             finally:
                 trace._finished = True
                 trace._execution_active = False

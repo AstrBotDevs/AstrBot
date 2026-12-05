@@ -344,7 +344,7 @@ class WebChatAdapter(Platform):
         return message_event
 
     async def handle_msg(self, message: AstrBotMessage) -> None:
-        self.commit_event(self.create_event(message))
+        await self.submit_event(self.create_event(message))
 
     async def terminate(self) -> None:
         self._shutdown_event.set()

@@ -1,5 +1,6 @@
 import copy
 import traceback
+from asyncio import QueueFull
 from collections.abc import Iterable
 from sys import maxsize
 
@@ -9,6 +10,7 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Image, Json, Plain
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.core import logger
+from astrbot.core.event_queue import EventQueue, EventQueueUnavailable
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.session_waiter import (
@@ -96,6 +98,15 @@ class Main(star.Star):
             )
             group_context_recorded = False
             pending_follow_up: AstrMessageEvent | None = None
+            queue = self.context.get_event_queue()
+
+            def enqueue_follow_up(replay: AstrMessageEvent) -> None:
+                try:
+                    queue.put_nowait(replay)
+                except QueueFull:
+                    replay.discard_before_pipeline("queue_full")
+                except EventQueueUnavailable as exc:
+                    replay.discard_before_pipeline(str(exc), status="cancelled")
 
             async def empty_mention_waiter(
                 controller: SessionController,
@@ -116,13 +127,14 @@ class Main(star.Star):
                 if prepare_group_context:
                     pending_follow_up = new_event
                 else:
-                    self.context.get_event_queue().put_nowait(new_event)
+                    enqueue_follow_up(new_event)
                 event.stop_event()
                 controller.stop()
 
             waiter = SessionWaiter(
                 DefaultSessionFilter(), event.unified_msg_origin, False
             )
+            parked = False
             try:
                 # A queued follow-up can run at the first yield.
                 completion = waiter.start_wait(empty_mention_waiter, timeout=60)
@@ -177,15 +189,30 @@ class Main(star.Star):
                     finally:
                         prepare_group_context = False
                         if pending_follow_up is not None:
-                            self.context.get_event_queue().put_nowait(pending_follow_up)
+                            enqueue_follow_up(pending_follow_up)
                     yield reply
-                await completion
+                if isinstance(queue, EventQueue) and not completion.done():
+                    # The next message must run through the pipeline to trigger us,
+                    # even when this platform (or the entire bus) has only one slot.
+                    try:
+                        queue.park_follow_up(
+                            event.get_platform_id(), completion, waiter.close
+                        )
+                        parked = True
+                    except EventQueueUnavailable as exc:
+                        logger.warning(
+                            "Cannot wait for empty-mention follow-up: %s", exc
+                        )
+                        event.trace.record("follow_up_rejected", reason=str(exc))
+                else:
+                    await completion
             except TimeoutError:
                 pass
             except Exception as e:
                 yield event.plain_result(messages_i18n["error"].format(detail=str(e)))
             finally:
-                waiter.close()
+                if not parked:
+                    waiter.close()
                 event.stop_event()
         except Exception as e:
             logger.error("handle_empty_mention error: " + str(e))

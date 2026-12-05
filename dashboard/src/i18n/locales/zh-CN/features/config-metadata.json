@@ -1086,6 +1086,10 @@
           },
           "strategy": {
             "description": "速率限制策略"
+          },
+          "stall_pending_limit": {
+            "description": "会话等待容量",
+            "hint": "每个会话中可等待限流窗口或会话锁的消息上限。最小值为 1。"
           }
         }
       }
@@ -1403,6 +1407,24 @@
       "disable_metrics": {
         "description": "禁用用户体验改进计划",
         "hint": "开启后，AstrBot 将不再上传用户体验改进计划所需的匿名使用数据。"
+      },
+      "message_ingress": {
+        "queue_capacity": {
+          "description": "消息队列容量",
+          "hint": "最多允许排队的消息数。最小值为 1，重启 AstrBot 后生效。"
+        },
+        "max_in_flight": {
+          "description": "消息处理并发上限",
+          "hint": "所有平台同时处理的消息总数上限。最小值为 1，重启 AstrBot 后生效。"
+        },
+        "max_in_flight_per_platform": {
+          "description": "单个平台实例的消息处理并发上限",
+          "hint": "每个平台实例同时处理的消息数上限。最小值为 1，重启 AstrBot 后生效。"
+        },
+        "queue_ttl": {
+          "description": "普通消息排队超时（秒）",
+          "hint": "普通消息等待处理达到此时长后会被丢弃。最小值为 1，重启 AstrBot 后生效。"
+        }
       },
       "dashboard": {
         "trust_proxy_headers": {

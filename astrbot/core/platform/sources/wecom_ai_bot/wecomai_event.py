@@ -56,6 +56,22 @@ class WecomAIBotMessageEvent(AstrMessageEvent):
         self.long_connection_sender = long_connection_sender
         self.long_connection_update_sender = long_connection_update_sender
 
+    def discard_before_pipeline(
+        self, reason: str, *, status: str = "discarded", error: str | None = None
+    ) -> None:
+        """Terminate a streaming webhook response for rejected ingress."""
+        super().discard_before_pipeline(reason, status=status, error=error)
+        raw = self.message_obj.raw_message
+        if not isinstance(raw, dict):
+            return
+        queue = self.queue_mgr.back_queues.get(raw.get("stream_id", self.session_id))
+        if queue is None:
+            return
+        if queue.full():
+            queue.get_nowait()
+            queue.task_done()
+        queue.put_nowait({"type": "end", "data": "", "streaming": False})
+
     async def _mark_stream_complete(self, stream_id: str) -> None:
         back_queue = self.queue_mgr.get_or_create_back_queue(stream_id)
         await back_queue.put(
