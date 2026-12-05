@@ -414,6 +414,29 @@ function handleUpdateClick() {
   updateStatusDialog.value = true;
 }
 
+// ChatUI has no options menu here; its settings dialog asks for these dialogs.
+watch(
+  () =>
+    appHasNewVersion.value
+      ? "core.header.version.hasNewVersion"
+      : hasAvailableUpdate.value
+        ? "core.header.version.dashboardHasNewVersion"
+        : "",
+  (notice) => {
+    chatHeader.updateNotice = notice;
+  },
+  { immediate: true },
+);
+watch(
+  () => chatHeader.headerDialog,
+  (requested) => {
+    if (!requested) return;
+    chatHeader.headerDialog = "";
+    if (requested === "update") handleUpdateClick();
+    else dialog.value = true;
+  },
+);
+
 // 检测是否为预发布版本
 const isPreRelease = (version: string) => {
   const preReleaseKeywords = ["alpha", "beta", "rc", "pre", "preview", "dev"];
@@ -1177,7 +1200,14 @@ onMounted(async () => {
       </v-btn>
 
       <!-- 功能菜单 -->
-      <StyledMenu v-model="mainMenuOpen" offset="12" location="bottom end">
+      <!-- Desktop ChatUI offers these items in its settings dialog instead;
+           phones keep the menu because it also holds the mode switch. -->
+      <StyledMenu
+        v-if="!isChatPath || $vuetify.display.smAndDown"
+        v-model="mainMenuOpen"
+        offset="12"
+        location="bottom end"
+      >
         <template v-slot:activator="{ props: activatorProps }">
           <v-btn
             v-bind="activatorProps"
@@ -2759,25 +2789,12 @@ html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .
 #chat-workbench-header:has(.workbench-launcher) {
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  /* No left padding: the header actions' own gap spaces the button like the
+     project files button before it. */
+  padding: 0 8px 0 0;
   height: var(--astrbot-toolbar-height);
-}
-#chat-workbench-header:has(.workbench-header) {
-  width: calc(var(--astrbot-workbench-width) - var(--workbench-caption-width, 0px));
-  border-left: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-}
-.top-header:has(#chat-workbench-header .workbench-header) {
-  --astrbot-active-workbench-width: var(--astrbot-workbench-width);
 }
 .top-header:has(#chat-workbench-header:not(:empty)) .header-actions {
   margin-right: -18px;
-}
-.top-header:has(.header-caption-btns) {
-  --workbench-caption-width: 132px;
-}
-@media (min-width: 960px) and (max-width: 1400px) {
-  .top-header:has(#chat-workbench-header .workbench-header) .chat-toolbar-context-title {
-    display: none;
-  }
 }
 </style>
