@@ -16,6 +16,9 @@ from astrbot.core.astr_agent_runtime.history import save_agent_history
 from astrbot.core.db.po import Conversation
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
+from astrbot.core.provider.sources.gemini_embedding_source import (
+    GeminiEmbeddingProvider,
+)
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
 from astrbot.core.utils.io import DownloadFileHTTPError
 
@@ -664,3 +667,33 @@ async def test_gemini_prepare_conversation_skips_undownloadable_images(monkeypat
         await provider._prepare_conversation(
             {"messages": [{"role": "user", "content": [img]}]}
         )
+
+
+@pytest.mark.asyncio
+async def test_gemini_embeddings_batch_uses_separate_content_per_text():
+    texts = ["first", "second", "third"]
+    vectors = [[0.1], [0.2], [0.3]]
+    embed_content = AsyncMock(
+        return_value=SimpleNamespace(
+            embeddings=[SimpleNamespace(values=vector) for vector in vectors]
+        )
+    )
+    provider = GeminiEmbeddingProvider.__new__(GeminiEmbeddingProvider)
+    provider.model = "gemini-embedding-001"
+    provider.provider_config = {"embedding_dimensions": 768}
+    provider.client = SimpleNamespace(
+        models=SimpleNamespace(embed_content=embed_content)
+    )
+
+    assert await provider.get_embeddings(texts) == vectors
+
+    kwargs = embed_content.await_args.kwargs
+    assert kwargs["model"] == "gemini-embedding-001"
+    assert kwargs["config"].output_dimensionality == 768
+    contents = kwargs["contents"]
+    assert len(contents) == len(texts)
+    # Some Gemini models merge a list of plain strings into one multi-part content.
+    for content, text in zip(contents, texts, strict=True):
+        assert isinstance(content, types.Content)
+        assert content.parts is not None
+        assert content.parts[0].text == text
