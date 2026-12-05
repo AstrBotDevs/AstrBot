@@ -1897,7 +1897,7 @@ CONFIG_METADATA_2 = {
                         "enable": False,
                         "api_key": "",
                         "api_base": "https://api.fish.audio/v1",
-                        "model": "s2-pro",
+                        "model": "s3-pro",
                         "fishaudio-tts-character": "可莉",
                         "fishaudio-tts-reference-id": "",
                         "fishaudio-tts-format": "wav",
