@@ -36,7 +36,8 @@ uv run ruff check .
 - Version bumps: keep `[project].version` in `pyproject.toml` and `__version__` in `astrbot/__init__.py` in sync. `VERSION` in `astrbot/core/config/default.py` derives from `astrbot.__version__`.
 - Backend API, request/response schema, or OpenAPI changes: regenerate the client with `cd dashboard && pnpm generate:api`.
 - WebUI navigation, page structure, or label changes: update `docs/zh` and `docs/en` in the same PR. Details and the review checklist are in CONTRIBUTING.md → “Keep WebUI and documentation in sync”.
-- Prefer the smallest correct change. Do not add abstractions, configuration switches, dependencies, or compatibility layers without a concrete need.
+- Do not extract a helper for a single call site: inline it unless it is reused in 3+ places or the function becomes unreadable. Do not add configuration switches or compatibility layers speculatively.
+- Public functions and methods use Google-style docstrings (`Args:`, `Returns:`, `Raises:`); do not restate the obvious.
 
 ## Testing policy
 
@@ -54,6 +55,7 @@ Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / 
 
 - Title: conventional commit format (`fix:`, `feat:`, `docs:`, `chore:`, …).
 - Description: English.
+- Use the repository's `PULL_REQUEST_TEMPLATE.md` and keep its sections; do not delete or reword the template fields.
 - Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or local notes.
 
 ## Release
