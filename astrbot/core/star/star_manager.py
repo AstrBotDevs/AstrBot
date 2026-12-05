@@ -472,7 +472,7 @@ class PluginManager:
                 recovery_state.install_plan is not None
                 and recovery_state.install_plan.missing_names
             ):
-                logger.warning(
+                logger.error(
                     "Plugin %s loaded, but some dependencies declared in %s are "
                     "missing or mismatched (%s) and were not automatically installed "
                     "because importing did not raise ModuleNotFoundError.",

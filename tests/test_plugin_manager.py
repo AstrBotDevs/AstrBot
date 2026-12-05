@@ -1998,13 +1998,13 @@ async def test_import_plugin_surfaces_unexpected_recovery_errors(
 
 
 @pytest.mark.asyncio
-async def test_import_plugin_warns_when_missing_requirements_are_skipped_on_import(
+async def test_import_plugin_logs_error_when_missing_requirements_are_skipped_on_import(
     plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
 ):
     requirements_path = local_updater / "requirements.txt"
     requirements_path.write_text("melon-lua>=5.3.0\n", encoding="utf-8")
     events = []
-    warnings = []
+    errors = []
     sentinel_module = object()
 
     monkeypatch.setattr(
@@ -2030,8 +2030,8 @@ async def test_import_plugin_warns_when_missing_requirements_are_skipped_on_impo
     )
     monkeypatch.setattr(
         star_manager_module.logger,
-        "warning",
-        lambda msg, *args, **kwargs: warnings.append(msg % args if args else msg),
+        "error",
+        lambda msg, *args, **kwargs: errors.append(msg % args if args else msg),
     )
 
     def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
@@ -2053,9 +2053,9 @@ async def test_import_plugin_warns_when_missing_requirements_are_skipped_on_impo
         ("prefer", str(requirements_path)),
         ("import", "data.plugins.helloworld.main", ("main",)),
     ]
-    assert len(warnings) == 1
-    assert TEST_PLUGIN_DIR in warnings[0]
-    assert "melon-lua" in warnings[0]
+    assert len(errors) == 1
+    assert TEST_PLUGIN_DIR in errors[0]
+    assert "melon-lua" in errors[0]
 
 
 @pytest.mark.asyncio
