@@ -192,6 +192,7 @@ async def test_aiocqhttp_result_store_guard_ignores_done_and_cancelled_futures()
 
         # Duplicate echo after completion must not raise InvalidStateError.
         ResultStore.add(duplicate_payload)
+        assert seq_done in ResultStore._futures
         assert pending_future.result() == first_payload
 
         # Non-dict JSON payloads on /ws/api must be ignored safely.

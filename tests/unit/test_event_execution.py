@@ -341,3 +341,128 @@ async def test_pipeline_closes_suspended_plugin_handler_on_downstream_failure(
         await scheduler._process_stages(event)
 
     assert handler_closed is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_mode", ["pre_respond", "respond_mid_stream"])
+async def test_internal_agent_sub_stage_cancels_turn_and_closes_stream_on_downstream_failure(
+    event, monkeypatch, failure_mode
+):
+    """Cancel active runtime turn and close chains when downstream aborts streaming."""
+    import inspect
+    from types import SimpleNamespace
+
+    from astrbot.core.message.message_event_result import MessageChain
+    from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
+        internal as internal_module,
+    )
+    from astrbot.core.pipeline.respond.stage import RespondStage
+
+    stream_closed = False
+    cancel_calls = 0
+
+    class _FakeTurn:
+        def __init__(self) -> None:
+            self.done = False
+
+        def request_stop(self) -> None:
+            return None
+
+        async def cancel(self) -> None:
+            nonlocal cancel_calls
+            cancel_calls += 1
+            self.done = True
+
+        async def result(self):
+            raise AssertionError("turn.result() should not be awaited after abort")
+
+    turn = _FakeTurn()
+    created_streams = []
+
+    async def fake_present_turn(*_args, **_kwargs):
+        nonlocal stream_closed
+        try:
+            yield MessageChain().message("chunk-1")
+            yield MessageChain().message("chunk-2")
+        finally:
+            stream_closed = True
+
+    def present_turn_wrapper(*args, **kwargs):
+        gen = fake_present_turn(*args, **kwargs)
+        created_streams.append(gen)
+        return gen
+
+    session = SimpleNamespace(
+        runtime_name="astrbot",
+        run_turn=AsyncMock(return_value=turn),
+    )
+    runtime = SimpleNamespace(
+        active_turn=lambda _umo: None,
+        open_session=AsyncMock(return_value=session),
+    )
+
+    stage = internal_module.InternalAgentSubStage()
+    stage.ctx = SimpleNamespace(
+        astrbot_config={
+            "agent": {"runtime": "astrbot", "config": {}},
+            "provider_settings": {
+                "streaming_response": True,
+                "unsupported_streaming_strategy": "turn_off",
+            },
+        },
+        agent_runtimes={"astrbot": runtime},
+        plugin_manager=SimpleNamespace(context=MagicMock()),
+    )
+    stage.streaming_response = True
+    stage.unsupported_streaming_strategy = "turn_off"
+    stage.show_tool_use = False
+    stage.show_tool_call_result = False
+    stage.buffer_intermediate_messages = False
+    stage.show_reasoning = False
+
+    monkeypatch.setattr(
+        internal_module,
+        "prepare_agent_input",
+        AsyncMock(return_value=SimpleNamespace(streaming=True)),
+    )
+    monkeypatch.setattr(internal_module, "present_turn", present_turn_wrapper)
+
+    event.platform_meta.support_streaming_message = True
+
+    class _InternalStageAdapter:
+        async def process(self, ev):
+            async with internal_module.aclosing(stage.process(ev, "")) as gen:
+                async for _ in gen:
+                    yield
+
+    if failure_mode == "pre_respond":
+
+        async def failing_pre_respond(_ev):
+            raise RuntimeError("pre-respond stage failed")
+
+        downstream = SimpleNamespace(process=failing_pre_respond)
+        expected_error = "pre-respond stage failed"
+    else:
+        respond_stage = RespondStage()
+        respond_stage.config = {}
+
+        async def abort_mid_stream(generator, _realtime_segmenting):
+            async for _ in generator:
+                raise RuntimeError("stream delivery aborted")
+
+        event.send_streaming = AsyncMock(side_effect=abort_mid_stream)
+        downstream = respond_stage
+        expected_error = "stream delivery aborted"
+
+    scheduler = object.__new__(scheduler_module.PipelineScheduler)
+    scheduler.stages = [_InternalStageAdapter(), downstream]
+
+    with pytest.raises(RuntimeError, match=expected_error):
+        await scheduler._process_stages(event)
+
+    assert cancel_calls == 1
+    assert turn.done is True
+    assert len(created_streams) == 1
+    assert inspect.getasyncgenstate(created_streams[0]) == inspect.AGEN_CLOSED
+    if failure_mode == "respond_mid_stream":
+        assert stream_closed is True

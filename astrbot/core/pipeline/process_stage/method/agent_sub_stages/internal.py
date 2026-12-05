@@ -76,6 +76,7 @@ class InternalAgentSubStage(Stage):
         capture = None
         consumed = activated = typing = False
         turn = None
+        turn_cancelled = False
         is_wakeup = isinstance(event, AgentWakeupEvent)
         emit_output = not (is_wakeup and event.source in ("cron", "background_task"))
         target = event.agent_session if isinstance(event, AgentWakeupEvent) else None
@@ -171,7 +172,15 @@ class InternalAgentSubStage(Stage):
                 self.unsupported_streaming_strategy == "turn_off"
                 and not event.platform_meta.support_streaming_message
             )
-            chains = present_turn(
+            live = event.get_extra("action_type") == "live"
+            tts_provider = (
+                await self.ctx.plugin_manager.context.get_using_tts_provider_async(
+                    event.unified_msg_origin
+                )
+                if live and emit_output
+                else None
+            )
+            present_chains = present_turn(
                 turn,
                 streaming=streaming,
                 emit_output=emit_output,
@@ -182,49 +191,52 @@ class InternalAgentSubStage(Stage):
                 buffer_intermediate_messages=self.buffer_intermediate_messages,
                 context=self.ctx.plugin_manager.context,
             )
-            live = event.get_extra("action_type") == "live"
-            if live and emit_output:
-                provider = (
-                    await self.ctx.plugin_manager.context.get_using_tts_provider_async(
-                        event.unified_msg_origin
-                    )
-                )
-                chains = stream_speech(chains, provider, event=event)
-            if emit_output and (live or streaming and not stream_to_general):
-                event.set_result(
-                    MessageEventResult()
-                    .set_result_content_type(ResultContentType.STREAMING_RESULT)
-                    .set_async_stream(chains)
-                )
-                yield
-                result = await turn.result()
-                if not live:
-                    chain = (
-                        MessageChain().message(result.text)
-                        if result.text
-                        else chain_from_content(result.content)
-                    )
-                    event.set_result(
-                        MessageEventResult(
-                            chain=chain.chain,
-                            result_content_type=ResultContentType.STREAMING_FINISH,
-                        )
-                    )
-            else:
+            chains = (
+                stream_speech(present_chains, tts_provider, event=event)
+                if live and emit_output
+                else present_chains
+            )
+            streaming_output = emit_output and (
+                live or streaming and not stream_to_general
+            )
+            try:
                 async with aclosing(chains):
-                    async for chain in chains:
-                        if chain is None:
-                            continue
+                    if streaming_output:
                         event.set_result(
-                            MessageEventResult(
-                                chain=chain.chain,
-                                type=chain.type,
-                                result_content_type=ResultContentType.LLM_RESULT,
-                            )
+                            MessageEventResult()
+                            .set_result_content_type(ResultContentType.STREAMING_RESULT)
+                            .set_async_stream(chains)
                         )
                         yield
-                        event.clear_result()
-                result = await turn.result()
+                    else:
+                        async for chain in chains:
+                            if chain is None:
+                                continue
+                            event.set_result(
+                                MessageEventResult(
+                                    chain=chain.chain,
+                                    type=chain.type,
+                                    result_content_type=ResultContentType.LLM_RESULT,
+                                )
+                            )
+                            yield
+                            event.clear_result()
+            finally:
+                if chains is not present_chains:
+                    await present_chains.aclose()
+            result = await turn.result()
+            if streaming_output and not live:
+                chain = (
+                    MessageChain().message(result.text)
+                    if result.text
+                    else chain_from_content(result.content)
+                )
+                event.set_result(
+                    MessageEventResult(
+                        chain=chain.chain,
+                        result_content_type=ResultContentType.STREAMING_FINISH,
+                    )
+                )
             if result.status == TurnStatus.CANCELLED and not event.get_extra(
                 "agent_user_aborted"
             ):
@@ -238,8 +250,9 @@ class InternalAgentSubStage(Stage):
                     raise RuntimeError(
                         f"Wakeup agent failed: {result.error.message if result.error else 'unknown error'}"
                     )
-        except asyncio.CancelledError:
-            if turn is not None:
+        except (asyncio.CancelledError, GeneratorExit):
+            if turn is not None and not turn_cancelled and not turn.done:
+                turn_cancelled = True
                 await turn.cancel()
             raise
         except Exception as exc:
@@ -273,7 +286,8 @@ class InternalAgentSubStage(Stage):
                 active_event_registry.unregister_agent_stop_callback(
                     event, turn.request_stop
                 )
-                if not turn.done:
+                if not turn_cancelled and not turn.done:
+                    turn_cancelled = True
                     await turn.cancel()
             if typing:
                 try:
