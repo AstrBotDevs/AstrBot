@@ -546,7 +546,7 @@ function normalizeTracePayload(payload) {
   return { meta, records };
 }
 
-function processNewTraces(newTraces) {
+function processNewTraces(newTraces, display = true) {
   if (!Array.isArray(newTraces)) return;
   for (const packet of newTraces) {
     const normalized = packet?.trace ? normalizeTracePayload(packet) : null;
@@ -565,7 +565,7 @@ function processNewTraces(newTraces) {
         status: "running", completed: false, records: [],
       });
       eventIndex.set(trace.span_id, event);
-      events.value.unshift(event);
+      if (display) events.value.unshift(event);
     }
     if (normalized) {
       if (!event.model_updated_ns || trace.model_updated_ns.padStart(20, "0") >= event.model_updated_ns.padStart(20, "0")) {
@@ -609,16 +609,14 @@ function processNewTraces(newTraces) {
     removed.forEach((event) => {
       eventIndex.delete(event.span_id);
       liveTraceIds.delete(event.span_id);
-      retireTrace(event.span_id);
+      retireTrace(event);
     });
   }
 }
 
-function retireTrace(traceId) {
-  retiredTraceIds.add(traceId);
-  if (retiredTraceIds.size > maxItems) {
-    retiredTraceIds.delete(retiredTraceIds.values().next().value);
-  }
+function retireTrace(event) {
+  // Keep retired IDs of running traces so late SSE updates are not mistaken for new ones.
+  if (!event.completed) retiredTraceIds.add(event.span_id);
 }
 
 async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNew = false, live = false) {
@@ -693,18 +691,20 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
       for (const event of events.value.splice(pageSize.value)) {
         eventIndex.delete(event.span_id);
         liveTraceIds.delete(event.span_id);
-        retireTrace(event.span_id);
+        retireTrace(event);
       }
     }
     for (const traceId of liveTraceIds) {
       if (!eventIndex.has(traceId)) liveTraceIds.delete(traceId);
     }
+    // Unconfirmed live traces stay indexed while another page hides them so a
+    // return to the unfiltered first page can restore them.
     const indexedIds = new Set([...keep, ...liveTraceIds]);
     if (selectedSpanId.value) indexedIds.add(selectedSpanId.value);
     for (const [id, event] of eventIndex) {
       if (indexedIds.has(id)) continue;
       eventIndex.delete(id);
-      if (!event.completed) retireTrace(id);
+      retireTrace(event);
     }
     if (animateNew && isDefaultFirstPage) {
       const animatedTraceIds = [];
@@ -732,19 +732,16 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
       historyBusy.value = false;
       loading.value = false;
       if (historyError.value) {
-        // Keep live refreshes throttled while the history endpoint is down.
+        // Keep retrying a failed history load with capped backoff.
         historyRetryDelay = Math.min(Math.max(historyRetryDelay * 2, 1000), maxRetryDelay);
         liveRefreshFollowUps = 0;
         if (liveRefreshTimer) {
           clearTimeout(liveRefreshTimer);
           liveRefreshTimer = null;
           liveRefreshTimerDelay = 0;
-          pendingLiveRefresh = true;
         }
-        if (pendingLiveRefresh) {
-          pendingLiveRefresh = false;
-          scheduleLiveRefresh(historyRetryDelay);
-        }
+        pendingLiveRefresh = false;
+        scheduleLiveRefresh(historyRetryDelay);
       } else {
         historyRetryDelay = 0;
         if (pendingLiveRefresh) {
@@ -780,6 +777,8 @@ async function loadTraceDetail(traceId) {
 
 watch([searchText, selectedFilters], () => {
   historyPage.value = 1;
+  // Drop any in-flight response for the previous query immediately.
+  historyRequest += 1;
   if (queryTimer) clearTimeout(queryTimer);
   queryTimer = setTimeout(() => fetchTraceHistory(), 250);
 }, { deep: true });
@@ -835,6 +834,9 @@ function connectSSE() {
         if (wasRetired) {
           if (payload.trace?.state && payload.trace.state !== "running") {
             retiredTraceIds.delete(traceId);
+            // A finished/error trace can now enter filtered results or total counts.
+            liveRefreshFollowUps = 0;
+            scheduleLiveRefresh();
           }
         } else if (wasKnown || canInsertLive) {
           processNewTraces([payload]);
@@ -850,16 +852,39 @@ function connectSSE() {
             animateTraceListInsertion([traceId]);
             const overflow = events.value.splice(pageSize.value);
             for (const event of overflow) {
+              if (liveTraceIds.has(event.span_id)) {
+                liveTraceIds.delete(event.span_id);
+                totalRecords.value = Math.max(0, totalRecords.value - 1);
+              }
               eventIndex.delete(event.span_id);
-              liveTraceIds.delete(event.span_id);
-              retireTrace(event.span_id);
+              retireTrace(event);
             }
             if (overflow.some((event) => event.span_id === selectedSpanId.value)) {
               selectedSpanId.value = null;
             }
           }
+        } else {
+          // Track unconfirmed traces even while another page or filter hides them,
+          // but only the newest page's worth can return on the first page.
+          processNewTraces([payload], false);
+          if (eventIndex.has(traceId)) liveTraceIds.add(traceId);
+          if (liveTraceIds.size > pageSize.value) {
+            const excess = [...liveTraceIds]
+              .map((id) => [id, eventIndex.get(id)])
+              .sort((a, b) => (a[1]?.first_time ?? 0) - (b[1]?.first_time ?? 0))
+              .slice(0, liveTraceIds.size - pageSize.value);
+            for (const [id, event] of excess) {
+              liveTraceIds.delete(id);
+              eventIndex.delete(id);
+              if (event) retireTrace(event);
+            }
+          }
         }
         if (!wasKnown && !wasRetired && !canInsertLive) {
+          liveRefreshFollowUps = 0;
+          scheduleLiveRefresh();
+        }
+        if (!canInsertLive && payload.trace?.state && payload.trace.state !== "running" && liveTraceIds.has(traceId)) {
           liveRefreshFollowUps = 0;
           scheduleLiveRefresh();
         }
