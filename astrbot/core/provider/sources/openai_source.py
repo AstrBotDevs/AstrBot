@@ -45,7 +45,10 @@ from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
-from .request_retry import retry_provider_request
+from .request_retry import (
+    _is_deterministic_exhaustion_error,
+    retry_provider_request,
+)
 
 
 @register_provider_adapter(
@@ -1452,6 +1455,8 @@ class ProviderOpenAIOfficial(Provider):
         image_fallback_used: bool = False,
     ) -> tuple:
         """处理API错误并尝试恢复"""
+        if _is_deterministic_exhaustion_error(e):
+            raise e
         if "429" in str(e):
             logger.warning(
                 f"API 调用过于频繁，尝试使用其他 Key 重试。当前 Key: {chosen_key[:12]}",
