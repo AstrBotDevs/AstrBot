@@ -488,8 +488,10 @@ class LinePlatformAdapter(Platform):
             safe_stem = safe_stem.strip("._")
             if safe_stem:
                 name_prefix = safe_stem[:64]
-        file_path = temp_dir / f"{name_prefix}_{message_id}_{uuid.uuid4().hex[:6]}"
-        file_path = file_path.with_suffix(suffix)
+        # Append rather than with_suffix(): a dotted stem would swallow the unique part.
+        file_path = (
+            temp_dir / f"{name_prefix}_{message_id}_{uuid.uuid4().hex[:6]}{suffix}"
+        )
         file_path.write_bytes(content)
         return str(file_path.resolve())
 
