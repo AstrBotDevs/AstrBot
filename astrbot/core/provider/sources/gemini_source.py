@@ -86,6 +86,25 @@ def _normalize_gemini_model_name(model: str) -> str:
     return match.group(0) if match else name
 
 
+def _media_type_for_image_ref(url: str) -> str:
+    """Determine the media resolver family for a multimodal image slot ref.
+
+    Routes ``data:video/*`` URIs through video resolution so inline video
+    payloads bypass image-only MIME validation while other references keep
+    strict image validation.
+
+    Args:
+        url: Media reference string from a user message or ``image_url`` part.
+
+    Returns:
+        ``"video"`` when ``url`` is a ``data:video/*`` URI (case-insensitive),
+        otherwise ``"image"``.
+    """
+    if isinstance(url, str) and url.lstrip().lower().startswith("data:video/"):
+        return "video"
+    return "image"
+
+
 class SuppressNonTextPartsWarning(logging.Filter):
     """过滤 Gemini SDK 中的非文本部分警告"""
 
@@ -204,16 +223,13 @@ class ProviderGoogleGenAI(Provider):
             if len(keys) > 0:
                 self.set_key(random.choice(keys))
                 logger.warning(
-                    "Retrying with a different API key due to detected key issue: %s. Current key: %s...",
+                    "Retrying with a different API key due to detected key issue: %s (%d remaining).",
                     e.message,
-                    self.chosen_api_key[:12],
+                    len(keys),
                 )
                 await asyncio.sleep(1)
                 return True
-            logger.error(
-                "No valid API keys remaining. Current key: %s...",
-                self.chosen_api_key[:12],
-            )
+            logger.error("No valid API keys remaining.")
             raise Exception("Gemini API rate limit reached or API key issue detected.")
 
         # 连接错误处理
@@ -432,29 +448,32 @@ class ProviderGoogleGenAI(Provider):
 
         async def resolve_image_url(image_url_dict: dict) -> tuple[bytes, str] | None:
             url = image_url_dict["url"]
+            media_type = _media_type_for_image_ref(url)
             try:
                 image_data = await resolve_media_ref_to_base64_data(
                     url,
-                    media_type="image",
+                    media_type=media_type,
                     strict=True,
                 )
             except Exception as exc:
                 if not is_recoverable_image_error(exc):
                     raise
                 # Strict resolution exposes the cause. A declared-recoverable
-                # image error drops only this image, not the whole request.
+                # media error drops only this item, not the whole request.
                 logger.warning(
-                    "Conversation payload image is unavailable (%s): %s",
+                    "Conversation payload %s is unavailable (%s): %s",
+                    media_type,
                     type(exc).__name__,
                     describe_media_ref(url),
                 )
                 return None
             if image_data is None:
                 # Strict resolution raises instead of returning None today, so
-                # a future contract change must still skip the image rather
+                # a future contract change must still skip the media rather
                 # than fail when the data is dereferenced below.
                 logger.warning(
-                    "Conversation payload image is unavailable (no data): %s",
+                    "Conversation payload %s is unavailable (no data): %s",
+                    media_type,
                     describe_media_ref(url),
                 )
                 return None
@@ -1372,12 +1391,26 @@ class ProviderGoogleGenAI(Provider):
         """组装上下文。"""
 
         async def resolve_image_part(image_url: str) -> dict | None:
-            image_data = await resolve_media_ref_to_base64_data(
-                image_url,
-                media_type="image",
-            )
+            media_type = _media_type_for_image_ref(image_url)
+            try:
+                image_data = await resolve_media_ref_to_base64_data(
+                    image_url,
+                    media_type=media_type,
+                )
+            except Exception as exc:
+                if not is_recoverable_image_error(exc):
+                    raise
+                logger.warning(
+                    "Media preprocessing failed (%s); ignoring it: %s",
+                    type(exc).__name__,
+                    describe_media_ref(image_url),
+                )
+                return None
             if not image_data:
-                logger.warning("Image preprocessing returned no data; ignoring it.")
+                logger.warning(
+                    "Media preprocessing returned no data; ignoring it: %s",
+                    describe_media_ref(image_url),
+                )
                 return None
             return {
                 "type": "image_url",
@@ -1469,7 +1502,7 @@ class ProviderGoogleGenAI(Provider):
         """将图片转换为 base64"""
         image_data = await resolve_media_ref_to_base64_data(
             image_url,
-            media_type="image",
+            media_type=_media_type_for_image_ref(image_url),
             strict=True,
         )
         if image_data is None:

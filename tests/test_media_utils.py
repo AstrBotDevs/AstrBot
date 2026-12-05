@@ -527,8 +527,16 @@ async def test_ensure_wav_passes_pcm_normalization_options_to_ffmpeg(
     assert result == str(converted_path)
     assert calls == [
         (
-            "ffmpeg", "-y", "-i", str(source_path),
-            "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(source_path),
+            "-acodec",
+            "pcm_s16le",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
             str(converted_path),
         )
     ]
@@ -655,7 +663,9 @@ async def test_media_resolver_rejects_directory_ref(tmp_path, media_type):
         await media_utils.MediaResolver(str(tmp_path), media_type=media_type).to_path()
 
     with pytest.raises(ValueError, match="not a regular file"):
-        await media_utils.MediaResolver(tmp_path.as_uri(), media_type=media_type).to_path()
+        await media_utils.MediaResolver(
+            tmp_path.as_uri(), media_type=media_type
+        ).to_path()
 
 
 @pytest.mark.asyncio
@@ -703,7 +713,9 @@ async def test_image_base64_data_degrades_for_unresolved_ref_when_not_strict():
     ref = "/api/v1/files/tokens/ddbb1afd-84d9-4b1d-9b0e-5c7e6fe75684"
 
     assert await media_utils.resolve_image_ref_to_base64_data(ref) is None
-    assert await media_utils.MediaResolver(ref, media_type="image").to_data_url() is None
+    assert (
+        await media_utils.MediaResolver(ref, media_type="image").to_data_url() is None
+    )
 
     with pytest.raises(FileNotFoundError):
         await media_utils.resolve_image_ref_to_base64_data(ref, strict=True)
@@ -717,7 +729,9 @@ async def test_image_base64_data_degrades_for_non_regular_ref_when_not_strict(
     ref = str(tmp_path) if kind == "directory" else ""
 
     assert await media_utils.resolve_image_ref_to_base64_data(ref) is None
-    assert await media_utils.MediaResolver(ref, media_type="image").to_data_url() is None
+    assert (
+        await media_utils.MediaResolver(ref, media_type="image").to_data_url() is None
+    )
 
     with pytest.raises(ValueError):
         await media_utils.resolve_image_ref_to_base64_data(ref, strict=True)
@@ -764,7 +778,9 @@ async def test_media_resolver_prefers_existing_file_over_base64(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_media_resolver_still_materializes_bare_base64_image(tmp_path, monkeypatch):
+async def test_media_resolver_still_materializes_bare_base64_image(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(media_utils, "get_astrbot_temp_path", lambda: str(tmp_path))
     payload = base64.b64encode(b"abcd").decode()
 
@@ -798,12 +814,25 @@ def test_describe_media_ref_marks_unresolved_ref():
 
 def test_describe_media_ref_does_not_include_payload_or_query():
     data_ref = "data:image/png;base64," + "A" * 128
+    upper_data_ref = "DATA:VIDEO/MP4;BASE64," + "A" * 128
     url_ref = "https://example.com/path/image.png?token=secret"
+    cred_url_ref = "https://user:secret@example.com:8443/path/image.png?token=secret"
     described_url_ref = media_utils.describe_media_ref(url_ref)
+    described_cred_url_ref = media_utils.describe_media_ref(cred_url_ref)
 
     assert "A" * 64 not in media_utils.describe_media_ref(data_ref)
+    assert (
+        media_utils.describe_media_ref(upper_data_ref)
+        == "data URI mime='video/mp4' payload_len=128"
+    )
     assert "token=secret" not in described_url_ref
     assert described_url_ref == "https URL host='example.com' file='image.png' len=47"
+    assert "user" not in described_cred_url_ref
+    assert "secret" not in described_cred_url_ref
+    assert (
+        described_cred_url_ref
+        == f"https URL host='example.com:8443' file='image.png' len={len(cred_url_ref)}"
+    )
 
 
 @pytest.mark.asyncio
