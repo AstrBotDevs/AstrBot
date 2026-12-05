@@ -1,0 +1,325 @@
+{
+  "title": "لنتحدث!",
+  "subtitle": "تحدّث مع مساعد الذكاء الاصطناعي",
+  "settings": {
+    "general": "عام",
+    "chat": "المحادثة",
+    "appearance": "المظهر",
+    "light": "فاتح",
+    "dark": "داكن",
+    "system": "النظام",
+    "streaming": "البث المتدفق للمخرجات",
+    "streamingHint": "عرض الردود أثناء توليدها. ينطبق على ChatUI فقط.",
+    "reasoning": "إظهار الاستدلال",
+    "reasoningHint": "عرض الاستدلال الذي يعيده النموذج. ينطبق على ChatUI فقط."
+  },
+  "input": {
+    "placeholder": "اسأل أي شيء...",
+    "projectPlaceholder": "ما الذي نعمل عليه بعد ذلك؟",
+    "send": "إرسال",
+    "clear": "مسح",
+    "upload": "رفع ملف",
+    "voice": "إدخال صوتي",
+    "recordingPrompt": "جارٍ التسجيل، تحدّث الآن...",
+    "chatPrompt": "لنتحدث!",
+    "dropToUpload": "أفلت الملفات للرفع",
+    "stopGenerating": "إيقاف التوليد"
+  },
+  "message": {
+    "user": "المستخدم",
+    "assistant": "المساعد",
+    "system": "النظام",
+    "error": "رسالة خطأ",
+    "loading": "جارٍ التفكير...",
+    "loadingVariants": [
+      "(｡•̀ᴗ-)✧ جارٍ التفكير...",
+      "(・_・ヾ جارٍ التأمل...",
+      "(๑•̀ㅂ•́)و أجمع أفكاري...",
+      "(｡･ω･｡) أبحث عن الإلهام...",
+      "( •̀ ω •́ )✧ أفكّر في الأمر...",
+      "(つ•̀ω•́)つ أبحث عن الكلمات المناسبة...",
+      "(・・。)ゞ أربط بين النقاط...",
+      "(ง •_•)ง أعمل على حلّه...",
+      "( ˘ω˘ ) أستكشف الاحتمالات...",
+      "(ﾉ◕ヮ◕)ﾉ أُعدّ الإجابة..."
+    ]
+  },
+  "voice": {
+    "transcribing": "جارٍ الإملاء…",
+    "transcribe": "إملاء النص",
+    "sendAudio": "تسجيل صوتي وإرساله",
+    "cancel": "إلغاء التسجيل",
+    "finishTranscription": "إنهاء التسجيل وتحويله إلى نص",
+    "sttModel": "نموذج تحويل الكلام إلى نص",
+    "configure": "تهيئة",
+    "noSttProvider": "هيّئ نموذجًا متاحًا لتحويل الكلام إلى نص أولًا",
+    "transcriptionFailed": "تعذّر تحويل الكلام إلى نص. يرجى المحاولة مرة أخرى.",
+    "start": "بدء التسجيل",
+    "stop": "إيقاف التسجيل",
+    "recording": "تسجيل جديد",
+    "processing": "جارٍ المعالجة...",
+    "error": "تعذّر التسجيل",
+    "listening": "جارٍ الاستماع...",
+    "speaking": "جارٍ التحدث",
+    "startRecording": "بدء الإدخال الصوتي",
+    "liveMode": "الوضع المباشر"
+  },
+  "welcome": {
+    "title": "ما الذي يشغل بالك اليوم؟",
+    "subtitle": "مساعد المحادثة الذكي",
+    "quickActions": "إجراءات سريعة",
+    "examples": "أمثلة على الأسئلة"
+  },
+  "actions": {
+    "scrollToBottom": "التمرير إلى الأسفل",
+    "resizeSidebar": "تغيير حجم الشريط الجانبي",
+    "copy": "نسخ",
+    "regenerate": "إعادة التوليد",
+    "retry": "إعادة المحاولة",
+    "retryWithModel": "استخدام نموذج آخر",
+    "noAvailableModels": "لا توجد نماذج متاحة",
+    "like": "إعجاب",
+    "dislike": "عدم إعجاب",
+    "share": "مشاركة",
+    "newChat": "محادثة جديدة",
+    "deleteChat": "حذف هذه المحادثة",
+    "editTitle": "تعديل العنوان",
+    "fullscreen": "وضع ملء الشاشة",
+    "exitFullscreen": "الخروج من ملء الشاشة",
+    "reply": "رد",
+    "providerConfig": "إعدادات النموذج",
+    "toolsUsed": "الأداة المستخدمة",
+    "toolCallUsed": "استُخدمت أداة {name}",
+    "pythonCodeAnalysis": "تم استخدام تحليل شيفرة Python"
+  },
+  "ipython": {
+    "output": "المخرجات"
+  },
+  "toolStatus": {
+    "interrupted": "تمت المقاطعة، والنتيجة غير معروفة",
+    "interruptedDetail": "توقّف التنفيذ (بسبب إيقاف أو انتهاء المهلة أو فشل) قبل وصول نتيجة. ربما أثّر الإجراء بالفعل، فتحقّق منه قبل إعادة المحاولة.",
+    "done": "تم",
+    "running": "قيد التشغيل"
+  },
+  "thread": {
+    "title": "سلسلة الرسائل",
+    "askInThread": "السؤال في سلسلة الرسائل",
+    "count": "عدد السلاسل: {count}",
+    "createFailed": "تعذّر إنشاء سلسلة الرسائل",
+    "delete": "حذف سلسلة الرسائل",
+    "confirmDelete": "هل تريد حذف سلسلة الرسائل هذه؟ لا يمكن التراجع عن هذا الإجراء.",
+    "placeholder": "اسأل عن هذا المقتطف..."
+  },
+  "conversation": {
+    "loading": "جارٍ تحميل المحادثات",
+    "loadFailed": "تعذّر تحميل المحادثات",
+    "title": "المحادثات",
+    "newConversation": "محادثة جديدة",
+    "noHistory": "لا يوجد سجلّ محادثات",
+    "systemStatus": "حالة النظام",
+    "llmService": "خدمة LLM",
+    "speechToText": "تحويل الكلام إلى نص",
+    "editDisplayName": "تعديل اسم الجلسة",
+    "renameTitleHint": "انقر مرتين أو اضغط Enter لإعادة التسمية",
+    "displayName": "اسم الجلسة",
+    "displayNameUpdated": "تم تحديث اسم الجلسة",
+    "displayNameUpdateFailed": "تعذّر تحديث اسم الجلسة",
+    "confirmDelete": "هل تريد حذف «{name}»؟ لا يمكن التراجع عن هذا الإجراء."
+  },
+  "modes": {
+    "darkMode": "التبديل إلى الوضع الداكن",
+    "lightMode": "التبديل إلى الوضع الفاتح"
+  },
+  "shortcuts": {
+    "help": "الحصول على المساعدة",
+    "voiceRecord": "تسجيل صوت",
+    "pasteImage": "لصق صورة",
+    "sendKey": {
+      "title": "اختصار الإرسال",
+      "enterToSend": "الإرسال بالضغط على Enter",
+      "shiftEnterToSend": "الإرسال بالضغط على Shift+Enter"
+    }
+  },
+  "streaming": {
+    "enabled": "تم تفعيل البث المتدفق",
+    "disabled": "تم تعطيل البث المتدفق",
+    "on": "بث",
+    "off": "عادي"
+  },
+  "transport": {
+    "title": "وضع النقل",
+    "sse": "SSE",
+    "websocket": "WebSocket"
+  },
+  "config": {
+    "title": "الإعدادات"
+  },
+  "reasoning": {
+    "worked": "عمل لمدة {duration}",
+    "working": "يعمل منذ {duration}",
+    "workCompleted": "تفاصيل التشغيل",
+    "durationHours": "{hours} س {minutes} د {seconds} ث",
+    "durationMinutes": "{minutes} د {seconds} ث",
+    "durationSeconds": "{seconds} ث",
+    "enabled": "تم تفعيل الاستدلال",
+    "disabled": "تم تعطيل الاستدلال",
+    "thinking": "عملية التفكير",
+    "summarySeparator": "، ",
+    "thinkSummary": "التفكير: {count}",
+    "toolSummary": "الأدوات المستخدمة: {count}",
+    "think": "التفكير",
+    "toolUsed": "جارٍ استخدام أداة"
+  },
+  "history": {
+    "edit": "تعديل الرسالة",
+    "context_pruned": "تم مسح السياق السابق. المتابعة من هذه النقطة غير متاحة.",
+    "context_unavailable": "السياق السابق غير متاح عند هذه النقطة.",
+    "inactive_message": "تنتمي هذه الرسالة إلى إصدار محادثة تم استبداله.",
+    "run_active": "أوقف التوليد الحالي أولًا.",
+    "unsupported_message": "هذا الإجراء غير مدعوم لهذه الرسالة.",
+    "loadFailed": "تعذّر تحميل الرسائل",
+    "loadEarlierFailed": "تعذّر تحميل الرسائل السابقة",
+    "loading": "جارٍ تحميل الرسائل السابقة"
+  },
+  "reply": {
+    "replyTo": "رد على",
+    "notFound": "لم يُعثر على الرسالة"
+  },
+  "project": {
+    "title": "المشاريع",
+    "create": "إنشاء مشروع",
+    "edit": "تعديل المشروع",
+    "name": "اسم المشروع",
+    "emoji": "الأيقونة (إيموجي)",
+    "description": "الوصف (اختياري)",
+    "moreSettings": "إعدادات إضافية",
+    "workspace": {
+      "type": "مساحة العمل",
+      "session": "مساحة عمل لكل جلسة",
+      "project": "مساحة عمل مشتركة للمشروع",
+      "custom": "مسار مخصص",
+      "path": "مسار مساحة العمل",
+      "selectPath": "اختيار مجلد"
+    },
+    "loadingSessions": "جارٍ تحميل المحادثات...",
+    "noSessions": "لا توجد محادثات في هذا المشروع",
+    "noProjects": "لا توجد مشاريع",
+    "confirmDelete": "هل تريد حذف المشروع «{title}»؟ لن تُحذف المحادثات الموجودة في هذا المشروع."
+  },
+  "workspaceFiles": {
+    "title": "ملفات مساحة العمل",
+    "open": "فتح ملفات مساحة العمل",
+    "close": "إغلاق ملفات مساحة العمل",
+    "refresh": "تحديث شجرة الملفات",
+    "filter": "تصفية الملفات...",
+    "clearFilter": "مسح تصفية الملفات",
+    "selectSession": "اختر محادثة لاستعراض ملفات مساحة عملها",
+    "empty": "مساحة العمل هذه فارغة",
+    "noMatches": "لا توجد ملفات مطابقة",
+    "loadFailed": "تعذّر تحميل ملفات مساحة العمل",
+    "previewFailed": "تعذّر قراءة هذا الملف",
+    "tooLarge": "حجم هذا الملف كبير جدًا للمعاينة",
+    "download": "تنزيل الملف",
+    "downloadFailed": "تعذّر تنزيل هذا الملف",
+    "dialogPreview": "فتح معاينة أكبر",
+    "closePreview": "إغلاق معاينة الملف",
+    "closeDialogPreview": "إغلاق المعاينة الأكبر"
+  },
+  "time": {
+    "today": "اليوم",
+    "yesterday": "أمس"
+  },
+  "stats": {
+    "tokens": "الرموز",
+    "inputTokens": "الإدخال (غير المخزّن مؤقتًا)",
+    "outputTokens": "رموز الإخراج",
+    "cachedTokens": "الإدخال (المخزّن مؤقتًا)",
+    "duration": "المدة",
+    "ttft": "الوقت حتى أول رمز"
+  },
+  "tokenUsage": {
+    "tooltip": "الرموز: {used} / {limit} ({percent}%)"
+  },
+  "refs": {
+    "title": "المراجع",
+    "sources": "المصادر"
+  },
+  "connection": {
+    "title": "تنبيه حالة الاتصال",
+    "message": "رصد النظام أن اتصال المحادثة يحتاج إلى إعادة إنشاء.",
+    "reasons": "قد يكون السبب:",
+    "reasonWindowResize": "تغيير حجم نافذة المحادثة (سلوك طبيعي)",
+    "reasonMultipleTabs": "فتح صفحات المحادثة في علامات تبويب أخرى",
+    "reasonNetworkIssue": "انقطاع مؤقت في الشبكة",
+    "notice": "ملاحظة: لضمان تسليم الرسائل بشكل صحيح، يسمح النظام باتصال محادثة نشط واحد في كل مرة. إذا كنت تستخدم المحادثة في عدة علامات تبويب، فأبقِ صفحة واحدة مفتوحة فقط.",
+    "understand": "فهمت",
+    "status": {
+      "reconnecting": "جارٍ إعادة الاتصال...",
+      "reconnected": "أُعيد إنشاء اتصال المحادثة",
+      "failed": "تعذّر الاتصال، يرجى تحديث الصفحة"
+    }
+  },
+  "commandSuggestion": {
+    "navigate": "التنقل",
+    "select": "اختيار",
+    "close": "إغلاق"
+  },
+  "errors": {
+    "sendMessageFailed": "تعذّر إرسال الرسالة، يرجى المحاولة مرة أخرى",
+    "createSessionFailed": "تعذّر إنشاء الجلسة، يرجى تحديث الصفحة"
+  },
+  "batch": {
+    "selected": "المحدد: {count}",
+    "confirmDelete": "هل تريد حذف المحادثات المحددة؟ العدد: {count}. لا يمكن التراجع عن هذا الإجراء.",
+    "selectAll": "تحديد الكل",
+    "deselectAll": "إلغاء تحديد الكل",
+    "delete": "حذف",
+    "exit": "خروج",
+    "partialFailure": "تعذّر حذف بعض المحادثات: {failed} من {total}",
+    "requestFailed": "تعذّر حذف المحادثات. يرجى المحاولة مرة أخرى."
+  },
+  "pluginView": {
+    "loading": "جارٍ تحميل العرض…",
+    "unavailable": "هذا العرض غير متاح. يتم عرض النتيجة النصية بدلًا منه."
+  },
+  "workbench": {
+    "newTab": "بيئة عمل جديدة",
+    "chooseView": "اختيار عرض إضافة",
+    "empty": "لم تُسجَّل أي عروض لبيئة العمل. فعّل إضافة توفّر عرضًا.",
+    "loadError": "تعذّر تحميل عروض بيئة العمل.",
+    "retry": "إعادة المحاولة",
+
+    "title": "بيئة العمل",
+    "openView": "فتح في بيئة العمل",
+    "hide": "إخفاء بيئة العمل",
+    "expand": "توسيع بيئة العمل",
+    "restore": "استعادة حجم اللوحة",
+    "resize": "تغيير حجم بيئة العمل",
+    "closeTab": "إغلاق {title}",
+    "resize": "تغيير حجم بيئة العمل"
+  },
+  "executionError": {
+    "noModel": {
+      "title": "لا يوجد نموذج محادثة متاح",
+      "description": "هيّئ نموذجًا وفعّله لبدء المحادثة."
+    },
+    "modelConfiguration": {
+      "title": "هذا النموذج غير متاح",
+      "description": "تحقّق من إعدادات النموذج أو اختر نموذج محادثة آخر متاحًا."
+    },
+    "connection": {
+      "title": "مشكلة في الاتصال",
+      "description": "تحقّق من اتصال الشبكة وحاول مرة أخرى بعد قليل."
+    },
+    "ffmpegNotFound": {
+      "title": "FFmpeg غير متاح",
+      "description": "ثبّت FFmpeg في بيئة تشغيل AstrBot وتأكد من وجوده في PATH، ثم حاول مرة أخرى."
+    },
+    "generic": {
+      "title": "تعذّر إكمال هذا الرد",
+      "description": "حاول مرة أخرى لاحقًا، أو افتح التفاصيل لمعرفة المزيد."
+    },
+    "configureModels": "تهيئة النماذج",
+    "details": "عرض التفاصيل"
+  }
+}

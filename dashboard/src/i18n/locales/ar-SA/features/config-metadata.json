@@ -1,0 +1,2221 @@
+{
+  "ai_group": {
+    "name": "الذكاء الاصطناعي",
+    "subagents": {
+      "description": "الوكلاء الفرعيون",
+      "agent": {
+        "config": {
+          "subagents": {
+            "enabled": {
+              "description": "تفعيل الوكلاء الفرعيين",
+              "hint": "السماح لـ AstrBot بإنشاء وكلاء فرعيين عامّين أو متخصصين عند الحاجة لإنجاز المهام."
+            },
+            "config_ids": {
+              "hint": "اضبط وكلاءً فرعيين متخصصين بشخصياتهم ومجموعات أدواتهم وإعداداتهم الأخرى. وحتى دون ضبط أي منهم، ينشئ AstrBot وكلاء فرعيين عامّين تلقائيًا عند الحاجة لإنجاز المهام.",
+              "description": "إعدادات الوكلاء الفرعيين المتخصصين"
+            },
+            "max_concurrent_agents": {
+              "description": "عدد الوكلاء المتزامنين لكل محادثة",
+              "hint": "تنتظر المهام الأخرى في الطابور. الافتراضي: 3."
+            },
+            "task_timeout": {
+              "description": "مهلة المهمة (بالثواني)",
+              "hint": "تشمل وقت الانتظار في الطابور. الافتراضي: 600 ثانية."
+            }
+          }
+        }
+      }
+    },
+    "agent": {
+      "description": "إعدادات الوكيل",
+      "hint": "اختر بيئة تشغيل للوكيل. عند تبديل بيئة التشغيل تُعاد إعداداتها إلى القيم الافتراضية الجديدة.",
+      "provider_settings": {
+        "enable": {
+          "description": "تفعيل",
+          "hint": "المفتاح الرئيسي لمحادثات الذكاء الاصطناعي"
+        }
+      },
+      "agent": {
+        "runtime": {
+          "description": "بيئة تشغيل الوكيل",
+          "labels": [
+            "الوكيل المدمج",
+            "Dify",
+            "Coze",
+            "تطبيق Alibaba Cloud Bailian",
+            "DeerFlow"
+          ]
+        }
+      }
+    },
+    "dify_runner": {
+      "description": "إعدادات Dify",
+      "agent": {
+        "config": {
+          "dify_api_type": {
+            "description": "نوع التطبيق"
+          },
+          "dify_api_key": {
+            "description": "مفتاح API"
+          },
+          "dify_api_base": {
+            "description": "عنوان URL الأساسي لـ API"
+          },
+          "dify_workflow_output_key": {
+            "description": "متغير مخرجات سير العمل"
+          },
+          "dify_query_input_key": {
+            "description": "متغير إدخال الموجّه"
+          },
+          "variables": {
+            "description": "المتغيرات"
+          },
+          "timeout": {
+            "description": "المهلة (بالثواني)"
+          },
+          "proxy": {
+            "description": "عنوان URL للبروكسي"
+          }
+        }
+      }
+    },
+    "coze_runner": {
+      "description": "إعدادات Coze",
+      "agent": {
+        "config": {
+          "coze_api_key": {
+            "description": "مفتاح API"
+          },
+          "bot_id": {
+            "description": "معرّف الروبوت"
+          },
+          "coze_api_base": {
+            "description": "عنوان URL الأساسي لـ API"
+          },
+          "auto_save_history": {
+            "description": "السماح لـ Coze بإدارة سجل المحادثة"
+          },
+          "timeout": {
+            "description": "المهلة (بالثواني)"
+          },
+          "proxy": {
+            "description": "عنوان URL للبروكسي"
+          }
+        }
+      }
+    },
+    "dashscope_runner": {
+      "description": "إعدادات تطبيق Alibaba Cloud Bailian",
+      "agent": {
+        "config": {
+          "dashscope_app_type": {
+            "description": "نوع التطبيق"
+          },
+          "dashscope_api_key": {
+            "description": "مفتاح API"
+          },
+          "dashscope_app_id": {
+            "description": "معرّف التطبيق"
+          },
+          "rag_options": {
+            "pipeline_ids": {
+              "description": "معرّفات مسارات قاعدة المعرفة"
+            },
+            "file_ids": {
+              "description": "معرّفات الملفات"
+            },
+            "output_reference": {
+              "description": "تضمين المراجع"
+            }
+          },
+          "variables": {
+            "description": "المتغيرات"
+          },
+          "timeout": {
+            "description": "المهلة (بالثواني)"
+          },
+          "proxy": {
+            "description": "عنوان URL للبروكسي"
+          }
+        }
+      }
+    },
+    "deerflow_runner": {
+      "description": "إعدادات DeerFlow",
+      "agent": {
+        "config": {
+          "deerflow_api_base": {
+            "description": "عنوان URL الأساسي لـ API"
+          },
+          "deerflow_api_key": {
+            "description": "مفتاح API"
+          },
+          "deerflow_auth_header": {
+            "description": "ترويسة التفويض"
+          },
+          "deerflow_assistant_id": {
+            "description": "معرّف المساعد"
+          },
+          "deerflow_model_name": {
+            "description": "تجاوز اسم النموذج"
+          },
+          "deerflow_thinking_enabled": {
+            "description": "تفعيل وضع التفكير"
+          },
+          "deerflow_plan_mode": {
+            "description": "تفعيل وضع التخطيط"
+          },
+          "deerflow_subagent_enabled": {
+            "description": "تفعيل الوكلاء الفرعيين"
+          },
+          "deerflow_max_concurrent_subagents": {
+            "description": "الحد الأقصى للوكلاء الفرعيين المتزامنين"
+          },
+          "deerflow_recursion_limit": {
+            "description": "حد التكرار"
+          },
+          "timeout": {
+            "description": "المهلة (بالثواني)"
+          },
+          "proxy": {
+            "description": "عنوان URL للبروكسي"
+          }
+        }
+      }
+    },
+    "ai": {
+      "description": "النموذج",
+      "hint": "اضبط نماذج المحادثة للوكيل المدمج، ونماذج وصف الصور وتحويل الكلام المشتركة.",
+      "agent": {
+        "config": {
+          "model": {
+            "provider_id": {
+              "description": "نموذج المحادثة",
+              "hint": "يُستخدم النموذج الأول عند تركه فارغًا"
+            },
+            "fallback_provider_ids": {
+              "description": "نماذج المحادثة الاحتياطية",
+              "hint": "تُجرَّب نماذج المحادثة هذه بالترتيب عند فشل طلب النموذج الأساسي."
+            },
+            "request_max_retries": {
+              "description": "إعادة المحاولة عند الخطأ",
+              "hint": "الحد الأقصى لمحاولات طلب النموذج الواحد عند حدوث أخطاء قابلة لإعادة المحاولة."
+            }
+          }
+        }
+      },
+      "provider_settings": {
+        "default_image_caption_provider_id": {
+          "description": "نموذج وصف الصور",
+          "hint": "عندما لا يدعم نموذج المحادثة إدخال الصور، يُستخدم نموذج وصف الصور لوصفها. اتركه فارغًا للتعطيل."
+        },
+        "image_caption_prompt": {
+          "description": "موجّه وصف الصور",
+          "hint": "الموجّه الذي يستخدمه نموذج وصف الصور."
+        }
+      },
+      "provider_stt_settings": {
+        "enable": {
+          "description": "التعرّف على الكلام",
+          "hint": "استخدم نموذج تحويل الكلام إلى نص لتفريغ الرسائل الصوتية للمستخدمين إلى نص يفهمه النموذج."
+        },
+        "provider_id": {
+          "description": "نموذج تحويل الكلام إلى نص الافتراضي",
+          "hint": "يمكنك أيضًا استخدام الأمر /provider لاختيار نموذج لكل محادثة على حدة."
+        }
+      },
+      "provider_tts_settings": {
+        "enable": {
+          "description": "الردود الصوتية",
+          "hint": "استخدم نموذج تحويل النص إلى كلام لتحويل الردود النصية إلى ردود صوتية."
+        },
+        "provider_id": {
+          "description": "نموذج تحويل النص إلى كلام الافتراضي",
+          "hint": "يمكنك أيضًا استخدام الأمر /provider لاختيار نموذج لكل محادثة على حدة."
+        },
+        "trigger_probability": {
+          "description": "احتمال تفعيل الرد الصوتي",
+          "hint": "تفعيل الردود الصوتية بناءً على احتمال عشوائي."
+        }
+      }
+    },
+    "persona": {
+      "description": "الشخصية",
+      "hint": "حدّد الشخصية الافتراضية لمحادثات الذكاء الاصطناعي. يمكن إدارة الشخصيات من تبويب الشخصية.",
+      "agent": {
+        "config": {
+          "persona": {
+            "persona_id": {
+              "description": "الشخصية الافتراضية"
+            },
+            "safety_mode": {
+              "description": "وضع السلامة",
+              "hint": "توجيه النموذج نحو محتوى آمن وبعيدًا عن المواضيع الضارة أو الحساسة."
+            },
+            "safety_mode_strategy": {
+              "description": "استراتيجية وضع السلامة",
+              "hint": "اختر طريقة تطبيق وضع السلامة."
+            }
+          }
+        }
+      }
+    },
+    "knowledgebase": {
+      "description": "قاعدة المعرفة",
+      "hint": "«الدماغ الخارجي» لـ AstrBot.",
+      "kb_names": {
+        "description": "قائمة قواعد المعرفة",
+        "hint": "يدعم تحديد أكثر من عنصر"
+      },
+      "kb_fusion_top_k": {
+        "description": "عدد نتائج البحث المدمجة",
+        "hint": "عدد النتائج المُعادة بعد دمج نتائج البحث من عدة قواعد معرفة"
+      },
+      "kb_final_top_k": {
+        "description": "عدد النتائج النهائية",
+        "hint": "عدد النتائج المسترجعة من قاعدة المعرفة. قد تقدّم القيم الأعلى معلومات أكثر صلة، لكنها قد تُدخل ضوضاء أيضًا. اضبطها وفق الحاجة الفعلية."
+      },
+      "kb_agentic_mode": {
+        "description": "الاسترجاع الوكيلي من قاعدة المعرفة",
+        "hint": "عند التفعيل، يصبح استرجاع قاعدة المعرفة أداةً لنموذج اللغة، فيقرر النموذج بنفسه متى يستعلم منها. يتطلب دعم النموذج لاستدعاء الدوال."
+      }
+    },
+    "websearch": {
+      "description": "البحث على الويب",
+      "hint": "يتيح لـ AstrBot الوصول إلى الإنترنت ومواكبة أحدث المعلومات.",
+      "provider_settings": {
+        "web_search": {
+          "description": "تفعيل البحث على الويب"
+        },
+        "websearch_provider": {
+          "description": "مزوّد البحث على الويب",
+          "labels": [
+            "SerpApi",
+            "DeepSeek Search API",
+            "Tavily",
+            "Baidu AI Search",
+            "Bocha",
+            "Brave",
+            "Firecrawl",
+            "Exa",
+            "AnySearch"
+          ],
+          "subtitles": [
+            "بحث Google للويب والأخبار والصور والأبحاث العلمية والمالية",
+            "واجهة DeepSeek Search API الرسمية",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ]
+        },
+        "websearch_tavily_key": {
+          "description": "مفتاح Tavily API",
+          "hint": "يمكن إضافة عدة مفاتيح للتناوب بينها."
+        },
+        "websearch_bocha_key": {
+          "description": "مفتاح BoCha API",
+          "hint": "يمكن إضافة عدة مفاتيح للتناوب بينها."
+        },
+        "websearch_brave_key": {
+          "description": "مفتاح Brave Search API",
+          "hint": "يمكن إضافة عدة مفاتيح للتناوب بينها."
+        },
+        "websearch_firecrawl_key": {
+          "description": "مفتاح Firecrawl API",
+          "hint": "يمكن إضافة عدة مفاتيح للتناوب بينها."
+        },
+        "websearch_baidu_app_builder_key": {
+          "description": "مفتاح API لمنشئ التطبيقات في Baidu Qianfan Smart Cloud",
+          "hint": "المرجع: [https://console.bce.baidu.com/iam/#/iam/apikey/list](https://console.bce.baidu.com/iam/#/iam/apikey/list)"
+        },
+        "web_search_link": {
+          "description": "عرض مصادر الاستشهاد"
+        },
+        "websearch_exa_key": {
+          "description": "مفتاح Exa API",
+          "hint": "يمكن إضافة عدة مفاتيح للتناوب بينها. احصل على مفتاح من https://dashboard.exa.ai"
+        },
+        "websearch_anysearch_key": {
+          "description": "مفتاح AnySearch API",
+          "hint": "يمكن إضافة عدة مفاتيح للتناوب بينها. اتركه فارغًا لاستخدام الوضع المجهول بحصة مجانية يومية."
+        },
+        "websearch_serpapi_key": {
+          "description": "مفتاح SerpApi API",
+          "hint": "يدعم البحث في Google للويب والأخبار والصور والأبحاث العلمية والمالية. يمكن إضافة عدة مفاتيح للتناوب بينها. للحصول على مفتاح: [https://serpapi.com/manage-api-key](https://serpapi.com/manage-api-key)"
+        },
+        "websearch_deepseek_key": {
+          "description": "مفتاح DeepSeek API",
+          "hint": "أدخل مفتاح DeepSeek API الخاص بك. يمكن استخدام المفتاح نفسه لنموذج المحادثة (ويجب إدخاله منفصلًا). يدعم عدة مفاتيح للتناوب بينها. للحصول على مفتاح: [https://platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys)"
+        }
+      }
+    },
+    "file_extract": {
+      "description": "استخراج الملفات",
+      "provider_settings": {
+        "file_extract": {
+          "enable": {
+            "description": "تفعيل استخراج الملفات"
+          },
+          "provider": {
+            "description": "مزوّد استخراج الملفات"
+          },
+          "moonshotai_api_key": {
+            "description": "مفتاح Moonshot AI API"
+          }
+        }
+      }
+    },
+    "agent_computer_use": {
+      "description": "استخدام الوكيل للحاسوب",
+      "hint": "يتيح لـ AstrBot الوصول إلى حاسوبك أو إلى بيئة معزولة واستخدامهما لإنجاز مهام أكثر تعقيدًا. للاطلاع: [بيئة Agent المعزولة](https://docs.astrbot.app/en/use/astrbot-agent-sandbox.html).",
+      "provider_settings": {
+        "computer_use_runtime": {
+          "description": "بيئة تشغيل استخدام الحاسوب",
+          "hint": "البيئة التي يُسمح للوكيل بالوصول إليها.",
+          "labels": [
+            "بلا بيئة",
+            "الجهاز المحلي",
+            "بيئة معزولة من طرف ثالث"
+          ]
+        },
+        "computer_use_local_permissions": {
+          "description": "سياسات الصلاحيات المحلية"
+        },
+        "computer_use_require_admin": {
+          "description": "اشتراط صلاحية المسؤول للبيئة المعزولة",
+          "hint": "عند التفعيل، يُشترط امتلاك صلاحية مسؤول AstrBot لاستخدام إمكانات البيئة المعزولة عن بُعد. أضف المسؤولين من: الإعدادات ← التحكم في الوصول ← المسؤولون ← معرّفات المسؤولين. أرسل /sid إلى الروبوت للحصول على المعرّف."
+        },
+        "sandbox": {
+          "booter": {
+            "description": "محرّك البيئة المعزولة"
+          },
+          "shipyard_neo_endpoint": {
+            "description": "نقطة نهاية Shipyard Neo API",
+            "hint": "عنوان Bay API، والافتراضي http://127.0.0.1:8114."
+          },
+          "shipyard_neo_access_token": {
+            "description": "رمز وصول Shipyard Neo",
+            "hint": "مفتاح Bay API (sk-bay-...). اتركه فارغًا للاكتشاف التلقائي من credentials.json."
+          },
+          "shipyard_neo_profile": {
+            "description": "ملف تعريف Shipyard Neo",
+            "hint": "ملف تعريف البيئة المعزولة لـ Shipyard Neo، مثل python-default. اتركه فارغًا للاختيار التلقائي لأكثر الملفات قدرةً."
+          },
+          "shipyard_neo_ttl": {
+            "description": "مدة صلاحية البيئة المعزولة في Shipyard Neo",
+            "hint": "مدة بقاء البيئة المعزولة بالثواني."
+          },
+          "cua_image": {
+            "description": "صورة CUA",
+            "hint": "صورة البيئة المعزولة لـ CUA أو نوع نظام التشغيل. الافتراضي linux. تعتمد القيم المدعومة على حزمة CUA SDK المثبّتة."
+          },
+          "cua_os_type": {
+            "description": "نوع نظام تشغيل CUA",
+            "hint": "نوع نظام التشغيل للبيئة المعزولة لـ CUA. الافتراضي linux."
+          },
+          "cua_idle_timeout": {
+            "description": "مهلة الخمول لـ CUA",
+            "hint": "مهلة الخمول لجلسات البيئة المعزولة لـ CUA بالثواني. عند القيمة الأكبر من 0، يُغلق AstrBot بيئة CUA الخاملة تلقائيًا بعد مدة الخمول هذه؛ والقيمة 0 تعطّل ذلك."
+          },
+          "cua_telemetry_enabled": {
+            "description": "القياس عن بُعد لـ CUA",
+            "hint": "السماح لحزمة CUA SDK بإرسال بيانات القياس عن بُعد. معطّل افتراضيًا."
+          },
+          "cua_local": {
+            "description": "البيئة المعزولة المحلية لـ CUA",
+            "hint": "تفضيل بيئة CUA المحلية. مفعّل افتراضيًا لتجنّب الحاجة إلى CUA_API_KEY للبيئات السحابية. عطّله لاستخدام بيئات CUA السحابية."
+          },
+          "cua_api_key": {
+            "description": "مفتاح CUA API",
+            "hint": "مفتاح API للبيئة المعزولة السحابية لـ CUA. مطلوب فقط عند تعطيل البيئة المعزولة المحلية. يمكنك أيضًا تمريره عبر متغير البيئة CUA_API_KEY."
+          },
+          "shipyard_endpoint": {
+            "description": "نقطة نهاية Shipyard API",
+            "hint": "عنوان الوصول إلى API لخدمة Shipyard."
+          },
+          "shipyard_access_token": {
+            "description": "رمز وصول Shipyard",
+            "hint": "رمز الوصول إلى خدمة Shipyard."
+          },
+          "shipyard_ttl": {
+            "description": "مدة صلاحية جلسة Shipyard",
+            "hint": "مدة بقاء الجلسة بالثواني."
+          },
+          "shipyard_max_sessions": {
+            "description": "الحد الأقصى لجلسات Shipyard",
+            "hint": "أقصى عدد من جلسات Shipyard يمكن لنسخة واحدة معالجتها."
+          }
+        }
+      },
+      "local_permissions": {
+        "role": "الدور",
+        "execution": "السماح بتنفيذ الأكواد",
+        "network": "السماح للتنفيذ بالوصول إلى الشبكة",
+        "filesystem": "نطاق الوصول إلى الملفات",
+        "scopes": {
+          "workspace": "مساحة العمل",
+          "host": "البيئة كاملة"
+        },
+        "scopeHints": {
+          "none": "لا يُسمح بالوصول إلى أي ملفات",
+          "workspace": "مساحة عمل مقيّدة، والمجلدات المؤقتة، وملفات المهارات.",
+          "workspaceUnsupported": "الوصول إلى الملفات ضمن مساحة العمل المقيّدة غير متاح على هذه المنصة.",
+          "host": "جميع الملفات في البيئة التي يعمل فيها AstrBot."
+        },
+        "scopeDetails": {
+          "account": "1. يقتصر الوصول على الملفات المسموح بها للحساب الذي يشغّل AstrBot.",
+          "docker": "2. عند النشر عبر Docker، لا يمكن الوصول إلا إلى الملفات داخل الحاوية والملفات المربوطة، لا إلى جميع ملفات مضيف Docker."
+        },
+        "roles": {
+          "member": "العضو",
+          "admin": "المسؤول"
+        },
+        "modes": {
+          "none": "معطّل"
+        },
+        "networkAlwaysOn": "مفعّل دائمًا",
+        "windowsHostNetworkHint": "لا يمكن على Windows تعطيل الشبكة أثناء تنفيذ الأكواد بوصول إلى البيئة كاملة. بدّل إلى الوصول إلى مساحة العمل لتعطيل الشبكة.",
+        "runtimeUnknown": "معلومات بيئة التشغيل غير متاحة.",
+        "memberWarning": "يملك الأعضاء وصولًا إلى الشبكة، أو وصولًا إلى الملفات عبر البيئة كاملة.",
+        "executionInactive": "غير نشط",
+        "executionInactiveHelp": "سبب توقف التنفيذ",
+        "executionBlocked": "تنفيذ الأكواد مفعّل لـ {role}، لكن متطلبات العزل المضبوطة لا يمكن تلبيتها حاليًا. {reason}",
+        "runtime": {
+          "os": "نظام التشغيل",
+          "arch": "المعمارية",
+          "sandbox": "العزل المحلي",
+          "windowsUnavailable": "{backend} · غير جاهز",
+          "windowsSetupHint": "احفظ الإعدادات وأعد تشغيل AstrBot. إذا طُلبت موافقة المسؤول، فامنحها لتهيئة البيئة المعزولة.",
+          "errorDetails": "عرض تفاصيل التشخيص",
+          "unavailableHint": "تعذّر تشغيل البيئة المعزولة، ما يؤثر في تنفيذ Shell/Python المقيّد والبحث في ملفات مساحة العمل. استخدم الخطأ أدناه للتحقق من سياسات أمان النظام (مثل AppArmor في Linux وقيود مساحات أسماء المستخدمين) أو من قيود الحاويات، ثم أعد تشغيل AstrBot للتحقق مجددًا.",
+          "dialog": {
+            "intro": "يوفّر AstrBot عزلًا أمنيًا لتنفيذ الوكيل باستخدام Seatbelt على macOS أو bubblewrap (bwrap) على Linux، ويقيّد نطاق الوصول إلى الملفات وأذونات الشبكة لمستخدمي وكيل AstrBot المختلفين لتحسين الأمان.",
+            "startupError": "عرض خطأ بدء التشغيل",
+            "documentation": "عرض وثائق الإعداد التفصيلية"
+          },
+          "close": "إغلاق",
+          "setupHint": {
+            "missing": "ثبّت {dependency} لتفعيل جميع ميزات العزل المحلي.",
+            "unavailable": "اضبط {backend} لتفعيل جميع ميزات العزل المحلي.",
+            "unsupported": "تعرّف على دعم العزل المحلي."
+          },
+          "isolationFailure": {
+            "missing": "{dependency} مفقود.",
+            "unavailable": "أخفق فحص بدء تشغيل {backend}.",
+            "unsupported": "عزل العمليات المحلي غير مدعوم على هذه المنصة."
+          },
+          "executionUnavailable": {
+            "missing": "{dependency} مفقود؛ لا يمكن تفعيل تنفيذ الأكواد عند ضبط نطاق الوصول إلى الملفات على مساحة العمل.",
+            "unavailable": "تعذّر بدء {backend}؛ لا يمكن تفعيل تنفيذ الأكواد عند ضبط نطاق الوصول إلى الملفات على مساحة العمل.",
+            "unsupported": "العزل المحلي غير مدعوم على هذه المنصة؛ لا يمكن تفعيل تنفيذ الأكواد عند ضبط نطاق الوصول إلى الملفات على مساحة العمل."
+          },
+          "status": {
+            "detected": "{backend}",
+            "missing": "{dependency} مفقود",
+            "unavailable": "{backend} · مثبّت لكن تعذّر تشغيله",
+            "unsupported": "غير مدعوم"
+          }
+        }
+      }
+    },
+    "proactive_capability": {
+      "description": "الوكيل الاستباقي",
+      "hint": "سيستيقظ AstrBot لتشغيل مهامك وتسليمك النتائج. للاطلاع: [الوكيل الاستباقي](https://docs.astrbot.app/en/use/proactive-agent.html)",
+      "provider_settings": {
+        "proactive_capability": {
+          "add_cron_tools": {
+            "description": "تفعيل",
+            "hint": "عند التفعيل، تُمرَّر الأدوات ذات الصلة إلى الوكيل لتفعيل قدراته الاستباقية. يمكنك أن تخبر AstrBot بما يفعله في وقت لاحق، فيُشغَّل وفق الجدول لتنفيذ المهمة، ويعيد إليك النتيجة."
+          }
+        }
+      }
+    },
+    "truncate_and_compress": {
+      "hint": "[إدارة السياق](https://docs.astrbot.app/en/use/context-compress.html)",
+      "description": "استراتيجية إدارة السياق",
+      "agent": {
+        "config": {
+          "compression": {
+            "max_turns": {
+              "description": "الحد الأقصى للأدوار قبل الضغط",
+              "hint": "لا يُقتطع سجل المحادثة المحفوظ ولا يُضغط بواسطة نموذج اللغة وفق الاستراتيجية أدناه إلا بعد تجاوزه هذا العدد من الأدوار. كما تُقيَّد سياقات وقت الطلب بهذه القيمة قبل إرسالها. القيمة -1 تعني عدم وجود حد يعتمد على الأدوار."
+            },
+            "trim_turns": {
+              "description": "عدد الأدوار المحذوفة عند تجاوز الحد",
+              "hint": "عند تجاوز السجل لـ «الحد الأقصى للأدوار قبل الضغط» وعدم توفر الضغط بنموذج اللغة، تُحذف دفعةً واحدة عدد الأدوار الأقدم بهذه القيمة. ويُستخدم هذا الرقم أيضًا عند اقتطاع السياق وقت الطلب."
+            },
+            "overflow_strategy": {
+              "description": "استراتيجية الضغط",
+              "labels": [
+                "الاقتطاع حسب الأدوار",
+                "الضغط بنموذج اللغة"
+              ],
+              "hint": "الاستراتيجية المتبعة للتعامل مع حدود سياق النموذج."
+            },
+            "instruction": {
+              "description": "تعليمات ضغط السياق",
+              "hint": "إذا تُرك فارغًا فسيُستخدم الموجّه الافتراضي."
+            },
+            "keep_recent_ratio": {
+              "description": "نسبة رموز السياق الحديثة المراد الاحتفاظ بها",
+              "hint": "الاحتفاظ بالسياق الحديث كما هو بحسب نسبة رموز السياق الحالي، من 0 إلى 0.3. القيمة 0.15 تعني الاحتفاظ بنسبة 15%، والقيم الأكبر من 0 تحتفظ بآخر جولة على الأقل."
+            },
+            "provider_id": {
+              "description": "نموذج الضغط",
+              "hint": "النموذج المستخدم لضغط السياق. الافتراضي هو نموذج المحادثة الحالي."
+            },
+            "fallback_max_tokens": {
+              "description": "حجم نافذة السياق الاحتياطي",
+              "hint": "عندما تكون max_context_tokens مساوية لـ 0 ولم يكن النموذج موجودًا في البيانات الوصفية المدمجة، تُستخدم هذه القيمة حجمًا لنافذة السياق. الافتراضي: 128000."
+            }
+          }
+        }
+      }
+    },
+    "others": {
+      "description": "إعدادات أخرى",
+      "agent": {
+        "config": {
+          "misc": {
+            "max_steps": {
+              "description": "الحد الأقصى لجولات استدعاء الأدوات"
+            },
+            "tool_schema_mode": {
+              "description": "وضع مخطط الأدوات",
+              "hint": "يشبه المهارات يرسل الاسم والوصف أولًا ثم يستعلم عن المعاملات لاحقًا؛ أما الكامل فيرسل المخطط كاملًا في خطوة واحدة.",
+              "labels": [
+                "يشبه المهارات (مرحلتان)",
+                "المخطط الكامل"
+              ]
+            },
+            "tool_call_timeout": {
+              "description": "مهلة استدعاء الأداة (بالثواني)"
+            },
+            "sanitize_context_by_modalities": {
+              "description": "تنقية السجل حسب أنماط الإدخال",
+              "hint": "عند التفعيل، تُنقّى السياقات قبل كل طلب لنموذج اللغة بإزالة كتل الصور وبنى استدعاء الأدوات التي لا يدعمها نمط الإدخال لدى المزوّد الحالي (وهذا يغيّر ما يراه النموذج)."
+            }
+          }
+        }
+      },
+      "provider_settings": {
+        "display_reasoning_text": {
+          "description": "عرض محتوى الاستدلال",
+          "hint": "تضمين معلومات سلسلة التفكير للنموذج في الرد النهائي."
+        },
+        "identifier": {
+          "description": "تعريف المستخدم",
+          "hint": "إضافة معرّف المستخدم في بداية موجّه المستخدم."
+        },
+        "group_name_display": {
+          "description": "عرض اسم المجموعة",
+          "hint": "إضافة اسم المجموعة في بداية موجّهات المستخدمين في المحادثات الجماعية على منصات المراسلة المدعومة."
+        },
+        "datetime_system_prompt": {
+          "description": "الوعي بالوقت الفعلي",
+          "hint": "تضمين الوقت الحالي في موجّه المستخدم."
+        },
+        "show_tool_use_status": {
+          "description": "عرض معلومات استدعاء الأدوات",
+          "hint": "عند استدعاء أداة، يُرسل أيضًا رسالة تتضمن اسم الأداة."
+        },
+        "show_tool_call_result": {
+          "description": "عرض نتائج استدعاء الأدوات",
+          "hint": "يسري فقط عند تفعيل «عرض معلومات استدعاء الأدوات»، ويعرض 70 حرفًا كحدّ أقصى."
+        },
+        "buffer_intermediate_messages": {
+          "description": "دمج الرسائل الوسيطة للوكيل",
+          "hint": "عند التفعيل، تُخزَّن النصوص الوسيطة الناتجة عن استدعاءات الأدوات متعددة الخطوات في الوضع غير المتدفق، وتُرسل ردًا واحدًا مدمجًا بعد انتهاء الوكيل."
+        },
+        "max_quoted_fallback_images": {
+          "description": "الحد الأقصى لجلب الصور المُعاد توجيهها",
+          "hint": "الحد الأقصى لعدد الصور المُدرجة من تحليل الرسائل المُعاد توجيهها، وتُقتطع الصور الزائدة."
+        },
+        "quoted_message_parser": {
+          "max_component_chain_depth": {
+            "description": "عمق تحليل النص المنسّق في الرسائل المُعاد توجيهها",
+            "hint": "أقصى عمق تكراري عند تحليل سلاسل مكوّنات النص المنسّق داخل الرسائل المُعاد توجيهها."
+          },
+          "max_forward_node_depth": {
+            "description": "عمق تحليل التداخل في الرسائل المُعاد توجيهها",
+            "hint": "أقصى عمق تكراري عند تحليل العُقد المتداخلة في الرسائل المُعاد توجيهها."
+          },
+          "max_forward_fetch": {
+            "description": "الحد الأقصى للجلب التكراري للرسائل المُعاد توجيهها",
+            "hint": "الحد الأقصى لعدد عمليات الجلب التكرارية من نوع get_forward_msg."
+          },
+          "warn_on_action_failure": {
+            "description": "التحذير عند فشل تحليل الرسائل المُعاد توجيهها",
+            "hint": "عند التفعيل، تُسجَّل التحذيرات عندما تفشل جميع محاولات get_msg و get_forward_msg."
+          }
+        },
+        "streaming_response": {
+          "description": "الإخراج المتدفق",
+          "hint": "عرض الردود بتأثير الكتابة الآلية على منصات المحادثة المدعومة."
+        },
+        "unsupported_streaming_strategy": {
+          "description": "المنصات التي لا تدعم البث المتدفق",
+          "hint": "اختر طريقة التعامل مع المنصات التي لا تدعم الردود المتدفقة. يرسل الرد المجزّأ الفوري المحتوى فورًا عند رصد النظام لنقاط تقسيم مثل علامات الترقيم أثناء الاستقبال المتدفق",
+          "labels": [
+            "الرد المجزّأ الفوري",
+            "تعطيل الرد المتدفق"
+          ]
+        },
+        "wake_prefix": {
+          "description": "بادئة تنبيه إضافية",
+          "hint": "إذا كانت بادئة التنبيه هي / وبادئة التنبيه الإضافية للمحادثة هي chat، فيلزم /chat لتفعيل طلبات نموذج اللغة"
+        },
+        "prompt_prefix": {
+          "description": "موجّه المستخدم",
+          "hint": "يمكنك استخدام {{prompt}} كعنصر نائب لإدخال المستخدم. وإذا لم يُحدَّد عنصر نائب، فسيُضاف قبل إدخال المستخدم."
+        },
+        "image_compress_options": {
+          "description": "إعدادات صور إدخال النموذج",
+          "hint": "تُجهَّز الصور دائمًا بصيغة JPEG أو PNG بحجم أقل من 512 KiB. ويُحتفظ بالمرفقات الأصلية.",
+          "max_size": {
+            "description": "أقصى طول لحافة صورة الإدخال",
+            "hint": "أطول حافة تُرسل إلى النموذج بالبكسل. وقد تُصغَّر الصور أكثر لتبقى دون 512 KiB، ولا تتغير مسارات المرفقات الأصلية."
+          }
+        },
+        "reachability_check": {
+          "description": "فحص إمكانية الوصول إلى المزوّد",
+          "hint": "عند تشغيل الأمر /provider، يُختبر اتصال المزوّد بالتوازي. يرسل هذا الفحص طلبات ping فعلية إلى النماذج وقد يستهلك رموزًا إضافية."
+        }
+      },
+      "provider_tts_settings": {
+        "dual_output": {
+          "description": "إخراج الصوت والنص معًا عند تفعيل تحويل النص إلى كلام"
+        }
+      }
+    }
+  },
+  "platform_group": {
+    "name": "المنصات والرسائل",
+    "platform": {
+      "description": "مهايئات منصات الرسائل",
+      "app_id": {
+        "description": "معرّف التطبيق",
+        "hint": "معرّف التطبيق من وحدة تحكم المطوّر في منصة الرسائل."
+      },
+      "app_secret": {
+        "description": "سر التطبيق",
+        "hint": "سر التطبيق من وحدة تحكم المطوّر في منصة الرسائل. احرص على حفظه بأمان."
+      },
+      "domain": {
+        "description": "عنوان URL لواجهة API للمنصة المفتوحة",
+        "hint": "العنوان الأساسي لواجهة API للمنصة المفتوحة. عادةً لا حاجة إلى تغيير القيمة الافتراضية."
+      },
+      "corpid": {
+        "description": "معرّف المؤسسة",
+        "hint": "معرّف المؤسسة (CorpID) من وحدة إدارة WeCom."
+      },
+      "token": {
+        "description": "رمز رد الاتصال",
+        "hint": "الرمز المستخدم للتحقق من الطلبات في إعدادات رد الاتصال لدى منصة الرسائل."
+      },
+      "encoding_aes_key": {
+        "description": "مفتاح تشفير الرسائل",
+        "hint": "مفتاح EncodingAESKey من إعدادات رد الاتصال، ويُستخدم لتشفير الرسائل وفك تشفيرها."
+      },
+      "api_base_url": {
+        "description": "عنوان URL الأساسي لواجهة API",
+        "hint": "العنوان الأساسي لواجهة API لمنصة الرسائل. عادةً لا حاجة إلى تغيير القيمة الافتراضية."
+      },
+      "client_id": {
+        "description": "معرّف العميل",
+        "hint": "معرّف العميل من وحدة تحكم المطوّر في منصة الرسائل."
+      },
+      "client_secret": {
+        "description": "سر العميل",
+        "hint": "سر العميل من وحدة تحكم المطوّر في منصة الرسائل. احرص على حفظه بأمان."
+      },
+      "start_message": {
+        "description": "رد أمر البدء",
+        "hint": "الرسالة التي تُرسل عندما يرسل المستخدم الأمر /start إلى بوت Telegram."
+      },
+      "telegram_api_base_url": {
+        "description": "عنوان URL لواجهة API",
+        "hint": "العنوان الأساسي لواجهة Telegram Bot API. عادةً لا حاجة إلى تغيير القيمة الافتراضية الرسمية."
+      },
+      "telegram_file_base_url": {
+        "description": "عنوان URL لواجهة الملفات",
+        "hint": "العنوان الأساسي المستخدم لتنزيل الملفات من Telegram Bot API. عادةً لا حاجة إلى تغيير القيمة الافتراضية الرسمية."
+      },
+      "bot_token": {
+        "description": "رمز بوت Slack",
+        "hint": "رمز Bot User OAuth Token لتطبيق Slack، ويبدأ عادةً بـ xoxb-."
+      },
+      "app_token": {
+        "description": "رمز تطبيق Slack",
+        "hint": "رمز على مستوى التطبيق (App-Level Token) يستخدمه Slack Socket Mode، ويبدأ عادةً بـ xapp-."
+      },
+      "signing_secret": {
+        "description": "سر التوقيع (Signing Secret) في Slack",
+        "hint": "Signing Secret لتطبيق Slack، ويُستخدم للتحقق من طلبات Webhook."
+      },
+      "channel_access_token": {
+        "description": "رمز وصول قناة LINE",
+        "hint": "رمز الوصول (Channel Access Token) لقناة LINE Messaging API."
+      },
+      "channel_secret": {
+        "description": "سر قناة LINE",
+        "hint": "سر القناة (Channel Secret) لقناة LINE Messaging API."
+      },
+      "active_send_mode": {
+        "description": "استخدام واجهة الإرسال الاستباقي"
+      },
+      "appid": {
+        "description": "معرّف التطبيق",
+        "hint": "مطلوب. معرّف التطبيق لمنصة الرسائل الحالية. راجع وثائق تكامل المنصة لمعرفة كيفية الحصول عليه."
+      },
+      "callback_server_host": {
+        "description": "مضيف خادم رد الاتصال",
+        "hint": "عنوان مضيف خادم رد الاتصال. اتركه فارغًا لتعطيل خادم رد الاتصال."
+      },
+      "card_template_id": {
+        "description": "معرّف قالب البطاقة",
+        "hint": "اختياري. معرّف قالب البطاقات التفاعلية في DingTalk. عند التفعيل، تستخدم الردود المتدفقة بطاقات تفاعلية."
+      },
+      "discord_activity_name": {
+        "description": "اسم نشاط Discord",
+        "hint": "اسم نشاط Discord اختياري. اتركه فارغًا للتعطيل."
+      },
+      "discord_allow_bot_messages": {
+        "description": "السماح برسائل البوتات",
+        "hint": "عند التفعيل، يستقبل AstrBot الرسائل من بوتات Discord الأخرى. مفيد لسيناريوهات التواصل بين البوتات، مثل إعادة توجيه الرسائل. معطّل افتراضيًا."
+      },
+      "discord_command_register": {
+        "description": "تسجيل أوامر Discord المائلة",
+        "hint": "عند التفعيل، يسجّل AstrBot أوامر الإضافات تلقائيًا كأوامر مائلة (slash commands) في Discord."
+      },
+      "discord_proxy": {
+        "description": "عنوان URL لبروكسي Discord",
+        "hint": "عنوان URL للبروكسي (اختياري): http://ip:port"
+      },
+      "discord_token": {
+        "description": "رمز بوت Discord",
+        "hint": "أدخل رمز بوت Discord هنا."
+      },
+      "enable": {
+        "description": "تفعيل",
+        "hint": "تحديد ما إذا كان هذا المهايئ مفعّلًا. المهايئات المعطّلة لا تستقبل الرسائل."
+      },
+      "enable_group_c2c": {
+        "description": "تفعيل المحادثة الخاصة من قائمة الرسائل",
+        "hint": "عند التفعيل، يمكن للروبوت استقبال المحادثات الخاصة من قائمة رسائل QQ. قد تحتاج إلى إضافة البوت كصديق عن طريق مسح رمز QR في منصة بوتات QQ. راجع الوثائق."
+      },
+      "enable_guild_direct_message": {
+        "description": "تفعيل الرسائل المباشرة في الخوادم (Guild)",
+        "hint": "عند التفعيل، يمكن للروبوت استقبال الرسائل المباشرة في الخوادم (Guild)."
+      },
+      "id": {
+        "description": "اسم البوت",
+        "hint": "اسم البوت"
+      },
+      "is_sandbox": {
+        "description": "وضع البيئة المعزولة (Sandbox)"
+      },
+      "kf_name": {
+        "description": "اسم حساب خدمة العملاء في WeChat",
+        "hint": "اختياري. اسم حساب خدمة العملاء (الاسم وليس المعرّف). احصل عليه من https://kf.weixin.qq.com/kf/frame#/accounts"
+      },
+      "lark_connection_mode": {
+        "description": "نمط الاشتراك",
+        "labels": [
+          "وضع الاتصال الطويل",
+          "وضع خادم Webhook"
+        ]
+      },
+      "lark_encrypt_key": {
+        "description": "مفتاح التشفير",
+        "hint": "مفتاح التشفير لفك تشفير بيانات رد الاتصال من Lark."
+      },
+      "lark_verification_token": {
+        "description": "رمز التحقق",
+        "hint": "رمز للتحقق من طلبات رد الاتصال في Lark."
+      },
+      "misskey_allow_insecure_downloads": {
+        "description": "السماح بالتنزيلات غير الآمنة (تعطيل التحقق من SSL)",
+        "hint": "إذا واجهت الخوادم البعيدة مشكلات في الشهادات، يتم تعطيل التحقق من SSL كخيار احتياطي. استخدمه فقط عند الضرورة بسبب المخاطر الأمنية."
+      },
+      "misskey_default_visibility": {
+        "description": "الرؤية الافتراضية للمنشورات",
+        "hint": "الرؤية الافتراضية لمنشورات البوت. public: عام، home: الخط الزمني الرئيسي، followers: للمتابعين فقط."
+      },
+      "misskey_download_chunk_size": {
+        "description": "حجم الجزء في التنزيل المتدفق (بايت)",
+        "hint": "عدد البايتات المقروءة في كل جزء أثناء التنزيل المتدفق وحساب MD5. الأجزاء الصغيرة تزيد الحمل، والكبيرة تستهلك ذاكرة أكبر."
+      },
+      "misskey_download_timeout": {
+        "description": "مهلة تنزيل الملفات البعيدة (بالثواني)",
+        "hint": "مهلة تنزيل الملفات البعيدة بالثواني، وتُستخدم عند الرجوع إلى الرفع المحلي."
+      },
+      "misskey_enable_chat": {
+        "description": "تفعيل الرد على رسائل المحادثة",
+        "hint": "عند التفعيل، يستمع الروبوت إلى الرسائل الخاصة ويرد عليها."
+      },
+      "misskey_enable_file_upload": {
+        "description": "تفعيل رفع الملفات إلى Misskey",
+        "hint": "عند التفعيل، يرفع المهايئ الملفات الموجودة في مكوّنات الرسالة إلى Misskey. تحاول ملفات الروابط الرفع من جهة الخادم أولًا، وإذا فشل الرفع غير المتزامن يتم الرجوع إلى التنزيل المحلي ثم الرفع."
+      },
+      "misskey_instance_url": {
+        "description": "عنوان مثيل Misskey",
+        "hint": "مثال: https://misskey.example. مثيل Misskey الذي يوجد فيه حساب البوت."
+      },
+      "misskey_local_only": {
+        "description": "محلي فقط (بدون الاتحاد)",
+        "hint": "عند التفعيل، لا تظهر منشورات البوت إلا على هذا المثيل، ولا يتم نشرها عبر الاتحاد."
+      },
+      "misskey_max_download_bytes": {
+        "description": "أقصى حجم للتنزيل (بايت)",
+        "hint": "لتحديد حجم التنزيل ومنع نفاد الذاكرة (OOM)، اضبط الحد الأقصى بالبايتات. القيمة الفارغة أو null تعني بلا حد."
+      },
+      "misskey_token": {
+        "description": "رمز الوصول إلى Misskey",
+        "hint": "رمز وصول API الذي يتم إنشاؤه في إعدادات خدمة الاتصال."
+      },
+      "misskey_upload_concurrency": {
+        "description": "حد التزامن في الرفع",
+        "hint": "أقصى عدد من مهام الرفع المتزامنة (عدد صحيح، والقيمة الافتراضية 3)."
+      },
+      "misskey_upload_folder": {
+        "description": "معرّف مجلد الوجهة في Drive",
+        "hint": "اختياري: معرّف المجلد الوجهة في Drive الخاص بـ Misskey. اتركه فارغًا لاستخدام المجلد الجذر."
+      },
+      "port": {
+        "description": "منفذ خادم رد الاتصال",
+        "hint": "منفذ خادم رد الاتصال. اتركه فارغًا لتعطيل خادم رد الاتصال."
+      },
+      "satori_api_base_url": {
+        "description": "نقطة نهاية Satori API",
+        "hint": "العنوان الأساسي لواجهة Satori API."
+      },
+      "satori_auto_reconnect": {
+        "description": "تفعيل إعادة الاتصال التلقائي",
+        "hint": "إعادة الاتصال بـ WebSocket تلقائيًا عند انقطاعه."
+      },
+      "satori_endpoint": {
+        "description": "نقطة نهاية WebSocket لـ Satori",
+        "hint": "نقطة نهاية WebSocket لأحداث Satori."
+      },
+      "satori_heartbeat_interval": {
+        "description": "فاصل Heartbeat في Satori",
+        "hint": "الفاصل الزمني بالثواني بين رسائل heartbeat."
+      },
+      "satori_reconnect_delay": {
+        "description": "تأخير إعادة الاتصال في Satori",
+        "hint": "المدة قبل محاولة إعادة الاتصال (بالثواني)."
+      },
+      "satori_token": {
+        "description": "رمز Satori",
+        "hint": "رمز مصادقة واجهة Satori API."
+      },
+      "secret": {
+        "description": "السر",
+        "hint": "مطلوب."
+      },
+      "slack_connection_mode": {
+        "description": "نمط اتصال Slack",
+        "hint": "نمط الاتصال بـ Slack. `webhook` يستخدم خادم Webhook، و`socket` يستخدم Socket Mode الخاص بـ Slack."
+      },
+      "slack_webhook_host": {
+        "description": "مضيف Webhook لـ Slack",
+        "hint": "صالح فقط عندما يكون نمط اتصال Slack هو `webhook`."
+      },
+      "slack_webhook_path": {
+        "description": "مسار Webhook لـ Slack",
+        "hint": "صالح فقط عندما يكون نمط اتصال Slack هو `webhook`."
+      },
+      "slack_webhook_port": {
+        "description": "منفذ Webhook لـ Slack",
+        "hint": "صالح فقط عندما يكون نمط اتصال Slack هو `webhook`."
+      },
+      "telegram_command_auto_refresh": {
+        "description": "التحديث التلقائي للأوامر",
+        "hint": "عند التفعيل، يحدّث AstrBot أوامر Telegram تلقائيًا أثناء التشغيل. (تفعيل هذا الخيار وحده لا أثر له)"
+      },
+      "telegram_command_register": {
+        "description": "تسجيل الأوامر",
+        "hint": "عند التفعيل، يسجّل AstrBot أوامر Telegram تلقائيًا."
+      },
+      "telegram_command_register_interval": {
+        "description": "فترة التحديث التلقائي للأوامر",
+        "hint": "فترة التحديث التلقائي لأوامر Telegram بالثواني."
+      },
+      "telegram_polling_restart_delay": {
+        "description": "تأخير إعادة تشغيل الاستطلاع",
+        "hint": "مدة الانتظار بالثواني عندما تحتاج حلقة الاستطلاع إلى إعادة التشغيل بعد خروج غير متوقع. القيمة الافتراضية 5 ثوانٍ."
+      },
+      "telegram_token": {
+        "description": "رمز البوت",
+        "hint": "إذا كنت في البر الرئيسي للصين، فاضبط بروكسيًا أو غيّر api_base في الإعدادات الأخرى."
+      },
+      "mattermost_url": {
+        "description": "عنوان URL لـ Mattermost",
+        "hint": "عنوان خدمة Mattermost، مثل https://chat.example.com."
+      },
+      "mattermost_bot_token": {
+        "description": "رمز بوت Mattermost",
+        "hint": "رمز الوصول الذي يُنشأ بعد إنشاء حساب بوت في Mattermost."
+      },
+      "mattermost_reconnect_delay": {
+        "description": "تأخير إعادة الاتصال بـ Mattermost",
+        "hint": "المدة بالثواني قبل إعادة الاتصال بعد انقطاع WebSocket. القيمة الافتراضية 5 ثوانٍ."
+      },
+      "type": {
+        "description": "نوع المهايئ"
+      },
+      "unified_webhook_mode": {
+        "description": "وضع Webhook الموحّد",
+        "hint": "عند التفعيل، يُستخدم نقطة Webhook الموحّدة في AstrBot دون فتح منفذ منفصل. عنوان الاستدعاء هو /api/v1/webhooks/platforms/{webhook_uuid}."
+      },
+      "webhook_uuid": {
+        "description": "معرّف Webhook الفريد (UUID)",
+        "hint": "معرّف فريد لوضع Webhook الموحّد، ويُنشأ عند إنشاء المنصة."
+      },
+      "wecom_ai_bot_name": {
+        "description": "اسم بوت WeCom AI",
+        "hint": "يجب أن يكون صحيحًا، وإلا فلن تعمل بعض الأوامر."
+      },
+      "wecom_ai_bot_connection_mode": {
+        "description": "نمط اتصال بوت WeCom AI",
+        "hint": "يتطلب وضع Webhook الرمز Token وEncodingAESKey، ويتطلب وضع long_connection القيمتين BotID وSecret."
+      },
+      "wecomaibot_friend_message_welcome_text": {
+        "description": "رسالة الترحيب في الرسائل الخاصة لبوت WeCom AI",
+        "hint": "عندما يدخل المستخدم جلسة رسائل خاصة في ذلك اليوم، يتم الرد عليه برسالة ترحيب. اتركه فارغًا للتعطيل."
+      },
+      "wecomaibot_init_respond_text": {
+        "description": "نص الرد الأولي لبوت WeCom AI",
+        "hint": "أول رد عند استقبال البوت لرسالة. اتركه فارغًا للتعطيل."
+      },
+      "wecomaibot_token": {
+        "description": "رمز بوت WeCom AI",
+        "hint": "يُستخدم للمصادقة في وضع رد الاتصال عبر Webhook."
+      },
+      "wecomaibot_encoding_aes_key": {
+        "description": "مفتاح EncodingAESKey لبوت WeCom AI",
+        "hint": "يُستخدم لتشفير الرسائل وفك تشفيرها في وضع رد الاتصال عبر Webhook."
+      },
+      "wecomaibot_ws_bot_id": {
+        "description": "معرّف BotID للاتصال الطويل",
+        "hint": "معرّف BotID لاعتماد بوت WeCom AI في وضع الاتصال الطويل."
+      },
+      "wecomaibot_ws_secret": {
+        "description": "سر الاتصال الطويل",
+        "hint": "سر اعتماد بوت WeCom AI في وضع الاتصال الطويل."
+      },
+      "wecomaibot_ws_url": {
+        "description": "عنوان WebSocket للاتصال الطويل",
+        "hint": "عادةً لا تحتاج القيمة الافتراضية wss://openws.work.weixin.qq.com إلى تغيير."
+      },
+      "wecomaibot_heartbeat_interval": {
+        "description": "فترة Heartbeat للاتصال الطويل",
+        "hint": "فترة Heartbeat بالثواني في وضع الاتصال الطويل. يُوصى بالقيمة 30 ثانيةً."
+      },
+      "wpp_active_message_poll": {
+        "description": "تفعيل استطلاع الرسائل الاستباقي",
+        "hint": "فعّله فقط إذا كانت رسائل WeChat لا تتزامن مع AstrBot في الوقت المناسب. معطّل افتراضيًا."
+      },
+      "wpp_active_message_poll_interval": {
+        "description": "فترة استطلاع الرسائل الاستباقي",
+        "hint": "الفترة بالثواني، والقيمة الافتراضية 3، ويجب ألا تتجاوز 60 ثانيةً وإلا قد تُعتبر الرسائل قديمة."
+      },
+      "ws_reverse_host": {
+        "description": "مضيف WebSocket العكسي",
+        "hint": "يعمل AstrBot كخادم."
+      },
+      "ws_reverse_port": {
+        "description": "منفذ WebSocket العكسي"
+      },
+      "ws_reverse_token": {
+        "description": "رمز WebSocket العكسي",
+        "hint": "رمز WebSocket العكسي. إذا لم يُضبط، يتم تعطيل التحقق من الرمز."
+      },
+      "msg_push_webhook_url": {
+        "description": "عنوان URL لـ Webhook دفع الرسائل في WeCom",
+        "hint": "يُستخدم لدفع الرسائل الاستباقي. يُوصى بشدة بضبطه لتحسين تجربة إرسال الرسائل."
+      },
+      "only_use_webhook_url_to_send": {
+        "description": "إرسال الردود عبر Webhook فقط",
+        "hint": "عند التفعيل، تُرسل جميع ردود بوت WeCom AI عبر msg_push_webhook_url. يدعم Webhook دفع الرسائل أنواعًا أكثر من الرسائل (مثل الصور والملفات وغيرها). إذا لم تكن بحاجة إلى تأثير الكتابة، يُوصى بشدة باستخدام هذا الخيار. "
+      },
+      "weixin_oc_base_url": {
+        "description": "عنوان URL الأساسي لواجهة API",
+        "hint": "القيمة الافتراضية: https://ilinkai.weixin.qq.com"
+      },
+      "weixin_oc_bot_type": {
+        "description": "bot_type (معامل تسجيل الدخول بـ QR)",
+        "hint": "القيمة الافتراضية: 3"
+      },
+      "weixin_oc_qr_poll_interval": {
+        "description": "فترة استطلاع حالة QR (بالثواني)",
+        "hint": "فترة الاستطلاع بالثواني لمعرفة حالة رمز QR."
+      },
+      "weixin_oc_long_poll_timeout_ms": {
+        "description": "مهلة الاستطلاع الطويل لـ getUpdates (ms)",
+        "hint": "معامل المهلة لاستطلاع الرسائل."
+      },
+      "weixin_oc_api_timeout_ms": {
+        "description": "مهلة HTTP (ms)",
+        "hint": "مهلة طلبات API العامة."
+      },
+      "weixin_oc_token": {
+        "description": "الرمز بعد تسجيل الدخول (اختياري)",
+        "hint": "يُكتب تلقائيًا بعد تسجيل الدخول بـ QR، ويمكن إدخاله يدويًا في السيناريوهات المتقدمة."
+      },
+      "kook_bot_token": {
+        "description": "رمز البوت",
+        "type": "string",
+        "hint": "مطلوب. رمز البوت الذي تحصل عليه من منصة مطوّري KOOK."
+      },
+      "kook_reconnect_delay": {
+        "description": "تأخير إعادة الاتصال",
+        "type": "int",
+        "hint": "مدة التأخير قبل إعادة الاتصال بالثواني، وتعتمد على استراتيجية تأخير متزايد أُسّيًا (exponential backoff)."
+      },
+      "kook_max_reconnect_delay": {
+        "description": "أقصى تأخير لإعادة الاتصال",
+        "type": "int",
+        "hint": "الحد الأقصى لتأخير إعادة الاتصال بالثواني."
+      },
+      "kook_max_retry_delay": {
+        "description": "أقصى تأخير لإعادة المحاولة",
+        "type": "int",
+        "hint": "الحد الأقصى لتأخير المحاولات بالثواني."
+      },
+      "kook_heartbeat_interval": {
+        "description": "فاصل Heartbeat",
+        "type": "int",
+        "hint": "الفاصل الزمني بالثواني لفحص Heartbeat."
+      },
+      "kook_heartbeat_timeout": {
+        "description": "مهلة Heartbeat",
+        "type": "int",
+        "hint": "مدة مهلة فحص Heartbeat بالثواني."
+      },
+      "kook_max_heartbeat_failures": {
+        "description": "أقصى عدد لإخفاقات Heartbeat",
+        "type": "int",
+        "hint": "أقصى عدد مسموح به من إخفاقات Heartbeat، وإذا تم تجاوزه يُقطع الاتصال."
+      },
+      "kook_max_consecutive_failures": {
+        "description": "أقصى عدد للإخفاقات المتتالية",
+        "type": "int",
+        "hint": "أقصى عدد مسموح به من الإخفاقات المتتالية، وإذا تم تجاوزه تتوقف المحاولات."
+      }
+    },
+    "general": {
+      "description": "عام",
+      "platform_settings": {
+        "locale": {
+          "description": "لغة النظام",
+          "hint": "تحديد لغة النظام للإضافات ورسائل الخطأ والرسائل النظامية الأخرى. لا يغيّر ردود النماذج ولا لغة WebUI.",
+          "labels": [
+            "🇨🇳 简体中文",
+            "🇺🇸 English"
+          ]
+        },
+        "unique_session": {
+          "description": "عزل المحادثة",
+          "hint": "في المنصات المدعومة، يحصل كل عضو في المجموعة عند التفعيل على سياق محادثة منفصل. تُدار صلاحيات الأوامر من المعالِجات ← الأمر."
+        },
+        "friend_message_needs_wake_prefix": {
+          "description": "اشتراط كلمة التنبيه في الرسائل الخاصة",
+          "hint": "يجب أن تتضمن الرسائل الخاصة بادئة التنبيه أيضًا لتفعيل البوت."
+        },
+        "reply_prefix": {
+          "description": "بادئة نص الرد",
+          "hint": "البادئة النصية التي تُضاف إلى الردود."
+        },
+        "reply_with_mention": {
+          "description": "الإشارة إلى المرسل في الرد",
+          "hint": "الإشارة إلى المرسل عند الرد."
+        },
+        "reply_with_quote": {
+          "description": "اقتباس رسالة المرسل في الرد",
+          "hint": "اقتباس الرسالة المقابلة للمرسل عند الرد."
+        },
+        "forward_threshold": {
+          "description": "حد عدد الكلمات لإعادة توجيه الرسائل",
+          "hint": "في المنصات المدعومة، تُرسل الردود الطويلة جدًا كرسائل إعادة توجيه مدمجة."
+        },
+        "empty_mention_waiting": {
+          "description": "تشغيل الانتظار عند الرسائل التي تتضمن إشارة فقط",
+          "hint": "بعد رسالة تشير إلى البوت فقط، يبقى البوت مستيقظًا لمدة دقيقة لانتظار الرسالة التالية من المستخدم."
+        }
+      },
+      "wake_prefix": {
+        "description": "كلمة التنبيه",
+        "hint": "قائمة بادئات الرسائل التي تنبّه البوت. يمكنك أيضًا تنبيهه بالإشارة إليه.\n\nتعتمد الأوامر المدمجة مثل `/help` و`/sid` على كلمة التنبيه أيضًا: في المحادثات الجماعية لا تعمل إلا إذا بدأت الرسالة بكلمة التنبيه، وفي المحادثات الخاصة تعمل بدون بادئة ما لم يكن خيار «اشتراط كلمة التنبيه في الرسائل الخاصة» مفعّلًا."
+      },
+      "disable_builtin_commands": {
+        "description": "تعطيل الأوامر المدمجة",
+        "hint": "تعطيل جميع الأوامر المدمجة في AstrBot، مثل: help، sid، new وغيرها."
+      }
+    },
+    "rate_limit": {
+      "description": "تحديد المعدل",
+      "platform_settings": {
+        "rate_limit": {
+          "time": {
+            "description": "مدة تحديد معدل الرسائل (بالثواني)"
+          },
+          "count": {
+            "description": "حد عدد الرسائل لتحديد المعدل"
+          },
+          "strategy": {
+            "description": "استراتيجية تحديد المعدل"
+          }
+        }
+      }
+    },
+    "content_safety": {
+      "description": "سلامة المحتوى",
+      "content_safety": {
+        "also_use_in_response": {
+          "description": "فحص محتوى ردود النموذج أيضًا"
+        },
+        "baidu_aip": {
+          "enable": {
+            "description": "استخدام إشراف Baidu على سلامة المحتوى",
+            "hint": "تحتاج إلى تثبيت مكتبة baidu-aip يدويًا."
+          },
+          "app_id": {
+            "description": "معرّف التطبيق"
+          },
+          "api_key": {
+            "description": "مفتاح API"
+          },
+          "secret_key": {
+            "description": "المفتاح السري"
+          }
+        },
+        "internal_keywords": {
+          "enable": {
+            "description": "فحص الكلمات المفتاحية"
+          },
+          "extra_keywords": {
+            "description": "كلمات مفتاحية إضافية",
+            "hint": "قائمة سوداء إضافية للكلمات المفتاحية، وتدعم التعابير النمطية."
+          }
+        }
+      }
+    },
+    "others": {
+      "description": "إعدادات أخرى",
+      "platform_settings": {
+        "ignore_bot_self_message": {
+          "description": "تجاهل رسائل البوت نفسه"
+        },
+        "ignore_at_all": {
+          "description": "تجاهل أحداث الإشارة إلى الجميع (@All)"
+        },
+        "no_permission_reply": {
+          "description": "الرد عندما لا تكون للمستخدم صلاحيات كافية"
+        }
+      },
+      "platform_specific": {
+        "lark": {
+          "pre_ack_emoji": {
+            "enable": {
+              "description": "[Lark] تفعيل الرمز التعبيري للإقرار المسبق"
+            },
+            "emojis": {
+              "description": "قائمة الرموز التعبيرية (أسماء تعداد Lark Emoji)",
+              "hint": "مرجع أسماء تعداد الرموز التعبيرية: [https://open.feishu.cn/document/server-docs/im-v1/message-reaction/emojis-introduce](https://open.feishu.cn/document/server-docs/im-v1/message-reaction/emojis-introduce)"
+            }
+          }
+        },
+        "telegram": {
+          "pre_ack_emoji": {
+            "enable": {
+              "description": "[Telegram] تفعيل الرمز التعبيري للإقرار المسبق"
+            },
+            "emojis": {
+              "description": "قائمة الرموز التعبيرية (Unicode)",
+              "hint": "تدعم Telegram مجموعة ثابتة فقط من التفاعلات. المرجع: [https://gist.github.com/Soulter/3f22c8e5f9c7e152e967e8bc28c97fc9](https://gist.github.com/Soulter/3f22c8e5f9c7e152e967e8bc28c97fc9)"
+            }
+          }
+        },
+        "discord": {
+          "pre_ack_emoji": {
+            "enable": {
+              "description": "[Discord] تفعيل الرمز التعبيري للإقرار المسبق"
+            },
+            "emojis": {
+              "description": "قائمة الرموز التعبيرية (Unicode أو اسم رمز تعبيري مخصص)",
+              "hint": "أدخل رموز Unicode التعبيرية، مثل: 👍، 🤔، ⏳"
+            }
+          }
+        }
+      }
+    }
+  },
+  "access_group": {
+    "blacklist": {
+      "description": "القائمة السوداء",
+      "platform_settings": {
+        "id_blacklist": {
+          "description": "معرّفات الجلسات المحظورة",
+          "hint": "إيقاف معالجة هذه الجلسات. للقائمة السوداء الأولوية على القائمة البيضاء، ويشمل ذلك المسؤولين."
+        }
+      }
+    },
+    "name": "التحكم في الوصول",
+    "admins": {
+      "description": "المسؤولون",
+      "admins_id": {
+        "description": "معرّفات المسؤولين",
+        "hint": "أرسل الأمر /sid إلى الروبوت للحصول على المعرّف."
+      }
+    },
+    "whitelist": {
+      "description": "القائمة البيضاء",
+      "platform_settings": {
+        "enable_id_white_list": {
+          "description": "تفعيل القائمة البيضاء",
+          "hint": "عند التفعيل، لا يُرد إلا على الجلسات الموجودة في القائمة البيضاء."
+        },
+        "id_whitelist": {
+          "description": "قائمة معرّفات القائمة البيضاء",
+          "hint": "أرسل الأمر /sid إلى الروبوت للحصول على المعرّف. القائمة الفارغة تعطّل القائمة البيضاء."
+        },
+        "id_whitelist_log": {
+          "description": "تسجيل الرسائل المحظورة",
+          "hint": "تسجيل الرسائل التي لا تجتاز فحص القائمة البيضاء."
+        },
+        "wl_ignore_admin_on_group": {
+          "description": "رسائل المسؤولين في المجموعات تتجاوز القائمة البيضاء للمعرّفات"
+        },
+        "wl_ignore_admin_on_friend": {
+          "description": "رسائل المسؤولين الخاصة تتجاوز القائمة البيضاء للمعرّفات"
+        }
+      }
+    }
+  },
+  "plugin_group": {
+    "name": "الإضافات",
+    "plugin": {
+      "description": "الإضافات",
+      "plugin_set": {
+        "description": "الإضافات المتاحة",
+        "hint": "جميع الإضافات غير المعطّلة مفعّلة افتراضيًا. إذا عُطّلت إضافة في صفحة الإضافات، فلن يكون لاختياراتها هنا أي أثر."
+      }
+    }
+  },
+  "ext_group": {
+    "name": "ملحقات",
+    "segmented_reply": {
+      "description": "الرد المجزّأ",
+      "platform_settings": {
+        "segmented_reply": {
+          "enable": {
+            "description": "تفعيل الرد المجزّأ",
+            "hint": "إرسال الردود على شكل أجزاء متعددة."
+          },
+          "only_llm_result": {
+            "description": "تجزئة نتائج نموذج اللغة فقط"
+          },
+          "interval_method": {
+            "description": "طريقة الفاصل الزمني",
+            "hint": "تستخدم random تأخيرًا عشوائيًا، أما log فتحسب التأخير بحسب طول الرسالة: $y=log_{log\\_base}(x)$، حيث x عدد الكلمات، و y بالثواني."
+          },
+          "interval": {
+            "description": "الفاصل الزمني العشوائي",
+            "hint": "الصيغة: الحد الأدنى,الحد الأقصى (مثلًا 1.5,3.5)"
+          },
+          "log_base": {
+            "description": "أساس اللوغاريتم",
+            "hint": "أساس الفواصل اللوغاريتمية، الافتراضي 2.6. النطاق: من 1.0 إلى 10.0."
+          },
+          "words_count_threshold": {
+            "description": "حد عدد الكلمات للرد المجزّأ",
+            "hint": "حد عدد الكلمات للرد المجزّأ. لا تُجزَّأ إلا الرسائل التي يقل عدد كلماتها عن هذا الحد، وتُرسل الرسائل الأطول منه مباشرة دون تجزئة."
+          },
+          "split_mode": {
+            "description": "وضع التقسيم",
+            "labels": [
+              "تعبير نمطي",
+              "قائمة كلمات"
+            ]
+          },
+          "regex": {
+            "description": "التعبير النمطي للتجزئة",
+            "hint": "يطابق أجزاء الرسالة. مثلًا، يقسّم `[^。]+。?` الرسالة عند علامة الوقف الصينية الكاملة (。)."
+          },
+          "split_words": {
+            "description": "قائمة كلمات التقسيم",
+            "hint": "يتم التقسيم عند رصد أي كلمة من القائمة"
+          },
+          "content_cleanup_rule": {
+            "description": "التعبير النمطي لتصفية المحتوى",
+            "hint": "يحذف النص المطابق من كل جزء. مثلًا، يحذف `。$` علامة الوقف الصينية الكاملة في نهاية الجزء."
+          }
+        }
+      }
+    },
+    "ltm": {
+      "description": "الوعي بسياق المحادثات الجماعية",
+      "provider_ltm_settings": {
+        "group_icl_enable": {
+          "description": "إدراج سجلات المحادثة الجماعية في السياق",
+          "hint": "تسجيل رسائل المجموعة التي لا تُنبّه الروبوت، وتمريرها إلى النموذج عند تفعيل الروبوت."
+        },
+        "group_message_max_cnt": {
+          "description": "الحد الأقصى للرسائل المُدرجة في السياق",
+          "hint": "الحد الأقصى لعدد الرسائل التي تُمرَّر إلى النموذج."
+        },
+        "image_caption": {
+          "description": "فهم الصور تلقائيًا",
+          "hint": "تحويل رسائل الصور التي لا تُنبّه الروبوت إلى أوصاف نصية. استخدمه بحذر في المحادثات الجماعية الغنية بالصور، لأن ذلك قد يترتب عليه تكاليف كبيرة."
+        },
+        "image_caption_provider_id": {
+          "description": "نموذج وصف الصور في المحادثات الجماعية",
+          "hint": "يُستخدم لفهم الصور المُدرجة من سجلات المحادثات الجماعية، ويُضبط بشكل منفصل عن نموذج وصف الصور الافتراضي."
+        },
+        "group_message_history_enable": {
+          "description": "حفظ رسائل المحادثات الجماعية",
+          "hint": "حفظ جميع رسائل المجموعات والسماح للنموذج بالاستعلام عنها باستخدام الأدوات."
+        },
+        "group_message_history_max_cnt": {
+          "description": "الحد الأقصى للرسائل المحفوظة",
+          "hint": "الحد الأقصى لعدد الرسائل المحفوظة. تُحذف الرسائل الأقدم عند تجاوز الحد."
+        },
+        "active_reply": {
+          "enable": {
+            "description": "الرد الاستباقي",
+            "hint": "إرسال الرسائل بشكل استباقي في الأوقات المناسبة."
+          },
+          "method": {
+            "description": "طريقة الرد الاستباقي"
+          },
+          "possibility_reply": {
+            "description": "احتمال الرد",
+            "hint": "قيمة بين 0.0 و1.0"
+          },
+          "whitelist": {
+            "description": "القائمة البيضاء للرد الاستباقي",
+            "hint": "يُعطَّل تصفية القائمة البيضاء عند تركها فارغة. استخدم /sid للحصول على المعرّفات."
+          }
+        }
+      }
+    },
+    "t2i": {
+      "description": "تحويل النص إلى صورة",
+      "t2i": {
+        "description": "إخراج تحويل النص إلى صورة",
+        "hint": "تحويل ردود النموذج إلى صور قبل إرسالها لتجنّب إغراق المحادثة."
+      },
+      "t2i_word_threshold": {
+        "description": "حد عدد الكلمات لتحويل النص إلى صورة"
+      },
+      "t2i_strategy": {
+        "description": "استراتيجية تحويل النص إلى صورة",
+        "hint": "استراتيجية تحويل النص إلى صورة. تستخدم `remote` خدمة عرض عن بُعد تعتمد على HTML، وتستخدم `local` مكتبة PIL للعرض المحلي. عند استخدام local، ضع خط TTF باسم 'font.ttf' في المجلد data/ لتخصيص الخط."
+      },
+      "t2i_endpoint": {
+        "description": "نقطة نهاية API لخدمة تحويل النص إلى صورة",
+        "hint": "تُستخدم خدمة AstrBot API عند تركها فارغة"
+      },
+      "t2i_template": {
+        "description": "قالب تحويل النص إلى صورة المخصص",
+        "hint": "عند التفعيل، يمكنك تخصيص قوالب HTML لعرض تحويل النص إلى صورة."
+      },
+      "t2i_active_template": {
+        "description": "قالب عرض تحويل النص إلى صورة المفعّل حاليًا",
+        "hint": "تُدار هذه القيمة من صفحة إدارة قوالب تحويل النص إلى صورة."
+      }
+    }
+  },
+  "system_group": {
+    "name": "النظام",
+    "system": {
+      "description": "إعدادات النظام",
+      "log_level": {
+        "description": "مستوى سجل وحدة التحكم النصية",
+        "hint": "مستوى السجل لمخرجات وحدة التحكم النصية."
+      },
+      "log_file_enable": {
+        "description": "تفعيل تسجيل السجلات في ملف",
+        "hint": "كتابة السجلات إلى ملف بالإضافة إلى وحدة التحكم النصية."
+      },
+      "log_file_path": {
+        "description": "مسار ملف السجل",
+        "hint": "تُحل المسارات النسبية ضمن مجلد البيانات، مثل logs/astrbot.log، وتُدعم المسارات المطلقة."
+      },
+      "log_file_max_mb": {
+        "description": "أقصى حجم لملف السجل (MB)",
+        "hint": "يتم التدوير عند تجاوز هذا الحجم. القيمة الافتراضية 20 MB."
+      },
+      "temp_dir_max_size": {
+        "description": "حد حجم المجلد المؤقت (MB)",
+        "hint": "يحد الحجم الإجمالي لمجلد data/temp بالميغابايت. يتحقق النظام كل 10 دقائق، وعند التجاوز يحذف أقدم الملفات أولًا لتحرير نحو 30% من الحجم الحالي."
+      },
+      "trace_enable": {
+        "description": "تفعيل تسجيل التتبّع",
+        "hint": "تتبّع كل أمر من المستخدم وكل استدعاء للذكاء الاصطناعي."
+      },
+      "trace_db_path": {
+        "description": "مسار قاعدة بيانات التتبّع",
+        "hint": "تبدأ المسارات النسبية من مجلد البيانات، مثل logs/traces.db. كما تُدعم المسارات المطلقة."
+      },
+      "trace_db_max_mb": {
+        "description": "ميزانية سعة قاعدة بيانات التتبّع (MB)",
+        "hint": "القيمة الافتراضية: 80 MB. القيم الأقل من 32 MB تُعامَل كـ 32 MB. تُحذف البيانات القديمة تلقائيًا عند تجاوز هذا الحجم."
+      },
+      "trace_retention_days": {
+        "description": "عدد أيام الاحتفاظ بالتتبّع",
+        "hint": "القيمة الافتراضية: 7 أيام. تُحذف البيانات القديمة عند الوصول إلى مدة الاحتفاظ أو إلى السعة، أيهما يحدث أولًا."
+      },
+      "pip_install_arg": {
+        "description": "وسائط pip الإضافية للتثبيت",
+        "hint": "عند تثبيت تبعيات الإضافات، تُستخدم أداة pip الخاصة بـ Python. يمكن تمرير وسائط إضافية هنا، مثل `--break-system-package`. تُتحقق شهادات TLS لفهرس PyPI افتراضيًا. أما للمرايا ذات الشهادات الموقّعة ذاتيًا أو بمرجع CA خاص، فمرّر `--cert <CA bundle path>` (مستحسن)، أو أضف `--trusted-host <host>` صراحةً."
+      },
+      "pypi_index_url": {
+        "description": "عنوان مستودع PyPI",
+        "hint": "عنوان مستودع PyPI لتثبيت تبعيات Python. القيمة الافتراضية [https://mirrors.aliyun.com/pypi/simple/](https://mirrors.aliyun.com/pypi/simple/)"
+      },
+      "callback_api_base": {
+        "description": "عنوان واجهة الاستدعاء القابل للوصول من الخارج",
+        "hint": "قد تصل الخدمات الخارجية إلى الخلفية في AstrBot عبر روابط الاستدعاء التي ينشئها AstrBot (مثل روابط تنزيل الملفات). ولأن AstrBot لا يستطيع تحديد عنوان المضيف القابل للوصول من الخارج في بيئة النشر تلقائيًا، فإن هذا الإعداد ضروري لتحديد الطريقة التي تصل بها الخدمات الخارجية إلى عنوان AstrBot. أمثلة: [http://localhost:6185](http://localhost:6185)، [https://example.com](https://example.com)، وغيرها."
+      },
+      "disable_metrics": {
+        "description": "تعطيل برنامج تحسين تجربة المستخدم",
+        "hint": "عند التفعيل، لن يرفع AstrBot بيانات الاستخدام المجهولة المطلوبة لبرنامج تحسين تجربة المستخدم."
+      },
+      "dashboard": {
+        "trust_proxy_headers": {
+          "description": "الوثوق بترويسات البروكسي لعنوان IP العميل",
+          "hint": "عند التعطيل، تُتجاهل ترويسات X-Forwarded-For/X-Real-IP ويُستخدم عنوان الاتصال فقط."
+        },
+        "auth_rate_limit": {
+          "enable": {
+            "description": "تفعيل تحديد معدل تسجيل الدخول",
+            "hint": "عند التعطيل، لن يتم تحديد معدل نقاط المصادقة (تسجيل الدخول، TOTP، وغيرها)."
+          },
+          "average_interval": {
+            "description": "متوسط الفاصل الزمني لتحديد معدل نقطة الوصول (بالثواني)",
+            "hint": "أقل متوسط فاصل زمني بين طلبات المصادقة. مثلًا، القيمة 1.0 تعني طلبًا واحدًا كحد أقصى في الثانية."
+          },
+          "max_burst": {
+            "description": "أقصى حجم لدفعة الطلبات في نقطة الوصول",
+            "hint": "أقصى عدد من الطلبات المتتالية في الدفعة المسموح بها. مثلًا، القيمة 3 تسمح بما يصل إلى 3 طلبات في دفعة قصيرة."
+          }
+        },
+        "ssl": {
+          "enable": {
+            "description": "تفعيل HTTPS لواجهة WebUI",
+            "hint": "عند التفعيل، تعمل واجهة WebUI عبر HTTPS مباشرةً."
+          },
+          "cert_file": {
+            "description": "مسار ملف شهادة SSL",
+            "hint": "مسار ملف الشهادة (PEM). تُدعم المسارات المطلقة والنسبية (نسبةً إلى مجلد العمل الحالي)."
+          },
+          "key_file": {
+            "description": "مسار ملف المفتاح الخاص لـ SSL",
+            "hint": "مسار ملف المفتاح الخاص (PEM). تُدعم المسارات المطلقة والنسبية (نسبةً إلى مجلد العمل الحالي)."
+          },
+          "ca_certs": {
+            "description": "مسار ملف شهادة CA لـ SSL",
+            "hint": "اختياري. مسار ملف شهادة CA."
+          }
+        },
+        "totp": {
+          "enable": {
+            "description": "تفعيل TOTP لواجهة WebUI",
+            "hint": "عند التفعيل، يلزم رمز TOTP أثناء تسجيل الدخول إلى لوحة التحكم."
+          },
+          "manage": "إدارة",
+          "configuration": "TOTP",
+          "statusPending": "الإعداد مطلوب",
+          "statusEnabled": "مفعّل",
+          "setupRequiredHint": "TOTP مفعّل لكنه غير مُعدّ بعد. انقر «إدارة» لإكمال الإعداد.",
+          "setupTitle": "إعداد TOTP",
+          "setupSubtitle": "امسح رمز QR هذا في تطبيق المصادقة لديك، ثم أدخل رمز التحقق.",
+          "setupConfirm": "التحقق والمتابعة",
+          "activeSubtitle": "استخدم رمز QR أو السر هذا لإضافة جهاز مصادقة آخر.",
+          "rotateTitle": "تدوير سر TOTP",
+          "rotateSubtitle": "أنشئ سرًا جديدًا، ثم أدخل رمزًا من تطبيق المصادقة لتأكيد الاستبدال.",
+          "rotate": "تدوير",
+          "rotateRecovery": "تدوير رمز الاسترداد",
+          "rotateConfirm": "تأكيد التدوير",
+          "rotateCancel": "إلغاء",
+          "rotateCode": "رمز التحقق",
+          "rotateCodeHint": "أدخل الرمز من تطبيق المصادقة لتأكيد المفتاح الجديد.",
+          "rotateError": "الرمز غير صحيح، يرجى المحاولة مرة أخرى.",
+          "recoveryTitle": "رموز الاسترداد",
+          "recoverySubtitle": "يُعرض رمز الاسترداد هذا مرة واحدة. احفظه قبل المتابعة.",
+          "recoveryWarning": "في حال فقدانه، لا يمكن استعادة الوصول إلى الحساب بالطرق المعتادة.",
+          "recoveryAcknowledge": "لقد حفظت رموز الاسترداد الخاصة بي",
+          "recoveryClose": "تم",
+          "disableTitle": "تعطيل TOTP",
+          "disableSubtitle": "أدخل رمز التحقق لتعطيل المصادقة الثنائية.",
+          "disableRecoverySubtitle": "أدخل رمز الاسترداد لتعطيل المصادقة الثنائية.",
+          "disableCode": "رمز التحقق",
+          "disableRecoveryCode": "رمز الاسترداد",
+          "disableConfirm": "تعطيل",
+          "disableCancel": "إلغاء",
+          "disableError": "تعذّر التحقق. يرجى المحاولة مرة أخرى.",
+          "disableUseRecovery": "لا يمكنك استخدام TOTP؟",
+          "disableUseCode": "استخدام رمز التحقق",
+          "configSaveTitle": "التحقق بخطوتين",
+          "configSaveSubtitle": "أدخل رمز التحقق لتغيير الإعدادات المحمية.",
+          "configSaveRotationHint": "عند تدوير مفاتيح TOTP، يُقبل رمز التحقق القديم والجديد معًا (مرة واحدة لكل عملية تدوير).",
+          "configSaveCode": "رمز التحقق",
+          "configSaveConfirm": "متابعة",
+          "configSaveCancel": "إلغاء",
+          "configSaveError": "تعذّر التحقق. يرجى المحاولة مرة أخرى."
+        }
+      },
+      "timezone": {
+        "description": "المنطقة الزمنية",
+        "hint": "إعداد المنطقة الزمنية. أدخل اسم منطقة زمنية من IANA، مثل Asia/Shanghai. تُستخدم المنطقة الزمنية الافتراضية للنظام عند تركه فارغًا. لعرض جميع المناطق الزمنية: [https://data.iana.org/time-zones/tzdb-2021a/zone1970.tab](https://data.iana.org/time-zones/tzdb-2021a/zone1970.tab)"
+      },
+      "http_proxy": {
+        "description": "بروكسي HTTP",
+        "hint": "عند التفعيل، يُضبط البروكسي بإضافة متغيرات البيئة. الصيغة: `http://ip:port`"
+      },
+      "no_proxy": {
+        "description": "قائمة عناوين الاتصال المباشر"
+      }
+    }
+  },
+  "provider_group": {
+    "provider": {
+      "api_key": {
+        "description": "مفتاح API"
+      },
+      "dashscope_api_key": {
+        "description": "مفتاح API لـ DashScope"
+      },
+      "gemini_tts_api_key": {
+        "description": "مفتاح API لـ Gemini"
+      },
+      "genie_onnx_model_dir": {
+        "description": "مجلد نموذج ONNX",
+        "hint": "مسار المجلد الذي يحتوي على ملفات نموذج ONNX"
+      },
+      "genie_language": {
+        "description": "اللغة"
+      },
+      "xai_native_search": {
+        "description": "تفعيل البحث الأصلي",
+        "hint": "عند التفعيل، يستخدم البحث على الويب Live Search الأصلي في xAI Chat Completions (ويُحتسب حسب الاستخدام). ينطبق فقط على مزوّدي xAI."
+      },
+      "rerank_api_base": {
+        "description": "عنوان URL الأساسي لنموذج إعادة الترتيب",
+        "hint": "يتم تكوين عنوان الطلب الكامل بدمج عنوان URL الأساسي مع لاحقة المسار (الافتراضية /v1/rerank)."
+      },
+      "rerank_api_suffix": {
+        "description": "لاحقة مسار واجهة API",
+        "hint": "المسار الذي يُضاف إلى base_url، مثل /v1/rerank. اتركه فارغًا لتعطيل الإضافة التلقائية."
+      },
+      "rerank_api_key": {
+        "description": "مفتاح API",
+        "hint": "اتركه فارغًا إذا لم يكن مفتاح API مطلوبًا."
+      },
+      "rerank_model": {
+        "description": "اسم نموذج إعادة الترتيب"
+      },
+      "return_documents": {
+        "description": "إرجاع المستندات المصدرية في نتائج إعادة الترتيب",
+        "hint": "القيمة الافتراضية هي false لتقليل الحمل على الشبكة."
+      },
+      "instruct": {
+        "description": "وصف مخصص لمهمة إعادة الترتيب",
+        "hint": "يسري فقط على نماذج qwen3-rerank. يُوصى بالكتابة بالإنجليزية."
+      },
+      "nvidia_rerank_api_base": {
+        "description": "عنوان URL الأساسي لواجهة API"
+      },
+      "nvidia_rerank_api_key": {
+        "description": "مفتاح API"
+      },
+      "nvidia_rerank_model": {
+        "description": "اسم نموذج إعادة الترتيب",
+        "hint": "راجع وثائق NVIDIA لمعرفة اسم النموذج."
+      },
+      "nvidia_rerank_model_endpoint": {
+        "description": "نقطة نهاية النموذج المخصصة",
+        "hint": "لاحقة عنوان URL مخصصة لنقطة النهاية، والافتراضية هي /reranking."
+      },
+      "nvidia_rerank_truncate": {
+        "description": "استراتيجية اقتطاع النص",
+        "hint": "ما إذا كان سيتم اقتطاع الإدخال ليتناسب مع الحد الأقصى لطول السياق في النموذج عندما يكون النص طويلًا جدًا."
+      },
+      "tei_rerank_truncate": {
+        "description": "اقتطاع النص الطويل",
+        "hint": "ما إذا كان سيتم اقتطاع الإدخال تلقائيًا عند تجاوزه الحد الأقصى لطول السياق في النموذج. يتطلب تفعيله تحديد اتجاه الاقتطاع."
+      },
+      "tei_rerank_truncation_direction": {
+        "description": "اتجاه الاقتطاع",
+        "hint": "اختر الاقتطاع من يسار النص أو من يمينه. يسري فقط عندما يكون خيار «اقتطاع النص الطويل» مفعّلًا (True)."
+      },
+      "tei_rerank_raw_scores": {
+        "description": "إرجاع الدرجات الخام",
+        "hint": "إذا كانت القيمة True، تُرجع درجات logit الخام للنموذج (وقد تكون سالبة) دون تطبيع sigmoid. القيمة الافتراضية False."
+      },
+      "tei_rerank_return_text": {
+        "description": "إرجاع نص المستند في النتائج",
+        "hint": "إذا كانت القيمة True، تتضمن كل نتيجة نص المستند الأصلي. القيمة الافتراضية False لتقليل الحمل على الشبكة."
+      },
+      "launch_model_if_not_running": {
+        "description": "التشغيل التلقائي للنموذج إذا لم يكن قيد التشغيل",
+        "hint": "إذا لم يكن النموذج قيد التشغيل في Xinference، تتم محاولة تشغيله تلقائيًا. يُوصى بتعطيله في بيئة الإنتاج."
+      },
+      "modalities": {
+        "description": "قدرات النموذج",
+        "hint": "الأنماط التي يدعمها النموذج. إذا كان النموذج لا يدعم الصور، فألغِ تحديد «صورة».",
+        "labels": [
+          "نص",
+          "صورة",
+          "صوت",
+          "استخدام الأدوات"
+        ]
+      },
+      "custom_headers": {
+        "description": "ترويسات الطلب المخصصة",
+        "hint": "الأزواج المفتاح/القيمة المضافة هنا يرسلها AstrBot إلى المزوّد كترويسات HTTP مخصصة. يجب أن تكون القيم نصوصًا."
+      },
+      "ollama_disable_thinking": {
+        "description": "تعطيل وضع التفكير",
+        "hint": "إيقاف وضع التفكير في Ollama."
+      },
+      "custom_extra_body": {
+        "description": "معاملات نص الطلب المخصصة",
+        "hint": "أضف معاملات الطلب الإضافية التي يدعمها المزوّد (تُرسل مباشرةً كمفاتيح extra_body من المستوى الأعلى في SDK، ولا تغلّفها داخل كائن extra_body آخر). ملاحظة: نقاط النهاية المتوافقة مع OpenAI (بما فيها Gemini_OpenAI_API) لا تدعم إعدادات safety_settings الأصلية في Gemini؛ استخدم مزوّد Google Gemini الأصلي للتحكم الكامل في التفكير والسلامة.",
+        "template_schema": {
+          "reasoning_effort": {
+            "description": "جهد الاستدلال",
+            "hint": "تختلف مستويات الجهد المدعومة حسب النموذج، وقد لا تؤثر بعض الخيارات.",
+            "name": "جهد الاستدلال"
+          }
+        }
+      },
+      "gpt_weights_path": {
+        "description": "مسار ملف نموذج GPT",
+        "hint": "ملف `.ckpt`. استخدم مسارًا مطلقًا دون علامات اقتباس. اتركه فارغًا لاستخدام نموذج SoVITS المدمج في GPT_SoVITS (يُنصح بتغيير الإعدادات الافتراضية من داخل GPT_SoVITS)."
+      },
+      "sovits_weights_path": {
+        "description": "مسار ملف نموذج SoVITS",
+        "hint": "ملف `.pth`. استخدم مسارًا مطلقًا دون علامات اقتباس. اتركه فارغًا لاستخدام نموذج SoVITS المدمج في GPT_SoVITS (يُنصح بتغيير الإعدادات الافتراضية من داخل GPT_SoVITS)."
+      },
+      "gsv_default_parms": {
+        "description": "المعاملات الافتراضية لـ GPT_SoVITS",
+        "hint": "مسار ملف الصوت المرجعي ونصه مطلوبان، أما باقي المعاملات فاختيارية.",
+        "gsv_ref_audio_path": {
+          "description": "مسار ملف الصوت المرجعي",
+          "hint": "مطلوب! استخدم مسارًا مطلقًا دون علامات اقتباس."
+        },
+        "gsv_prompt_text": {
+          "description": "نص الصوت المرجعي",
+          "hint": "مطلوب! أدخل النص المكتوب لمحتوى الصوت المرجعي."
+        },
+        "gsv_prompt_lang": {
+          "description": "لغة نص الصوت المرجعي",
+          "hint": "لغة نص الصوت المرجعي، والافتراضية هي الصينية."
+        },
+        "gsv_aux_ref_audio_paths": {
+          "description": "مسارات ملفات الصوت المرجعي المساعدة",
+          "hint": "ملفات صوتية مرجعية مساعدة، وهي اختيارية."
+        },
+        "gsv_text_lang": {
+          "description": "لغة النص",
+          "hint": "القيمة الافتراضية هي الصينية."
+        },
+        "gsv_top_k": {
+          "description": "تنوّع الكلام",
+          "hint": ""
+        },
+        "gsv_top_p": {
+          "description": "عتبة أخذ العينات (Nucleus Sampling)",
+          "hint": ""
+        },
+        "gsv_temperature": {
+          "description": "عشوائية الكلام",
+          "hint": ""
+        },
+        "gsv_text_split_method": {
+          "description": "طريقة تقسيم النص",
+          "hint": "الخيارات: `cut0` بدون تقسيم، `cut1` تقسيم كل 4 جمل، `cut2` تقسيم كل 50 حرفًا، `cut3` التقسيم عند النقطة الصينية، `cut4` التقسيم عند النقطة الإنجليزية، `cut5` التقسيم عند علامات الترقيم."
+        },
+        "gsv_batch_size": {
+          "description": "حجم الدفعة",
+          "hint": ""
+        },
+        "gsv_batch_threshold": {
+          "description": "عتبة الدفعة",
+          "hint": ""
+        },
+        "gsv_split_bucket": {
+          "description": "تقسيم النص إلى مجموعات للمعالجة المتوازية",
+          "hint": ""
+        },
+        "gsv_speed_factor": {
+          "description": "سرعة تشغيل الكلام",
+          "hint": "1 هي السرعة الأصلية."
+        },
+        "gsv_fragment_interval": {
+          "description": "الفاصل بين مقاطع الكلام",
+          "hint": ""
+        },
+        "gsv_streaming_mode": {
+          "description": "تفعيل وضع البث المتدفق",
+          "hint": ""
+        },
+        "gsv_seed": {
+          "description": "البذرة العشوائية",
+          "hint": "لنتائج قابلة للتكرار."
+        },
+        "gsv_parallel_infer": {
+          "description": "تشغيل الاستدلال بالتوازي",
+          "hint": ""
+        },
+        "gsv_repetition_penalty": {
+          "description": "عقوبة التكرار",
+          "hint": ""
+        },
+        "gsv_media_type": {
+          "description": "نوع وسائط الإخراج",
+          "hint": "الموصى به: wav"
+        }
+      },
+      "embedding_dimensions": {
+        "description": "أبعاد التضمين",
+        "hint": "أبعاد متجه التضمين. قد تحتاج إلى تعديلها حسب النموذج، راجع وثائق النموذج. يجب أن تكون القيمة صحيحة وإلا فلن تعمل قاعدة بيانات المتجهات."
+      },
+      "embedding_dimensions_mode": {
+        "description": "وضع أبعاد التضمين",
+        "hint": "يتحكم في إرسال المعامل dimensions في طلبات التضمين المتوافقة مع OpenAI. القيمة auto ترسله فقط لنماذج التضمين الرسمية من OpenAI (embedding-3)، واستخدم always عندما تدعمه واجهة API متوافقة، أو never عندما ترفضه."
+      },
+      "embedding_model": {
+        "description": "نموذج التضمين",
+        "hint": "اسم نموذج التضمين."
+      },
+      "embedding_api_key": {
+        "description": "مفتاح API"
+      },
+      "embedding_api_base": {
+        "description": "عنوان URL الأساسي لواجهة API"
+      },
+      "openai_embedding": {
+        "hint": "إذا فشل الاختبار، جرّب إضافة /v1 في نهاية العنوان مع بعض إصدارات OpenAI API."
+      },
+      "gemini_embedding": {
+        "hint": "لا يتطلب Gemini Embedding إضافة /v1beta يدويًا."
+      },
+      "dashscope_embedding": {
+        "hint": "تضمين Aliyun DashScope. عنوان URL الأساسي الافتراضي: https://dashscope.aliyuncs.com/api/v1."
+      },
+      "volcengine_embedding": {
+        "hint": "تضمين Volcengine، والعنوان الافتراضي هو https://ark.cn-beijing.volces.com/api/v3. أما Agent Plan فعنوانه https://ark.cn-beijing.volces.com/api/plan/v3."
+      },
+      "volcengine_cluster": {
+        "description": "مجموعة Volcengine",
+        "hint": "بالنسبة لنماذج استنساخ الصوت، اختر volcano_icl أو volcano_icl_concurr. القيمة الافتراضية هي volcano_tts."
+      },
+      "volcengine_voice_type": {
+        "description": "صوت Volcengine",
+        "hint": "أدخل معرّف الصوت (Voice_type)."
+      },
+      "volcengine_speed_ratio": {
+        "description": "سرعة الكلام",
+        "hint": "سرعة الكلام، والنطاق من 0.2 إلى 3.0، والافتراضي 1.0."
+      },
+      "volcengine_volume_ratio": {
+        "description": "مستوى الصوت",
+        "hint": "مستوى الصوت، والنطاق من 0.0 إلى 2.0، والافتراضي 1.0."
+      },
+      "azure_tts_voice": {
+        "description": "نمط الصوت",
+        "hint": "اسم الصوت في API"
+      },
+      "azure_tts_style": {
+        "description": "الأسلوب",
+        "hint": "أسلوب تحدّث خاص بالصوت، ويمكنه التعبير عن مشاعر مثل السعادة والتعاطف والهدوء."
+      },
+      "azure_tts_role": {
+        "description": "الدور (اختياري)",
+        "hint": "أداء الأدوار في الكلام. يمكن للصوت محاكاة أعمار وأجناس مختلفة دون تغيير اسم الصوت. مثلًا، يمكن لصوت ذكوري رفع طبقة الصوت لمحاكاة صوت أنثوي، لكن اسم الصوت لا يتغير. إذا كان الدور مفقودًا أو غير مدعوم، يتم تجاهل هذه السمة."
+      },
+      "azure_tts_rate": {
+        "description": "سرعة الكلام",
+        "hint": "يتحكم في سرعة التحدث. يمكن تطبيق السرعة على مستوى الكلمة أو الجملة. يجب أن تكون بين 0.5x و 2x من سرعة الصوت الأصلي."
+      },
+      "azure_tts_volume": {
+        "description": "مستوى صوت الكلام",
+        "hint": "يتحكم في مستوى الصوت. يمكن تطبيق التغييرات على مستوى الجملة. استخدم قيمة من 0.0 إلى 100.0 (من الهدوء إلى العلو، مثل 75). القيمة الافتراضية هي 100.0."
+      },
+      "azure_tts_region": {
+        "description": "منطقة API",
+        "hint": "المنطقة التي تعالج فيها Azure TTS البيانات. راجع https://learn.microsoft.com/zh-cn/azure/ai-services/speech-service/regions"
+      },
+      "azure_tts_subscription_key": {
+        "description": "مفتاح الاشتراك في الخدمة",
+        "hint": "مفتاح اشتراك Azure TTS (وليس رمزًا)."
+      },
+      "dashscope_tts_voice": {
+        "description": "الصوت"
+      },
+      "dashscope_tts_websocket_url": {
+        "description": "نقطة نهاية WebSocket",
+        "hint": "اختياري. املأه عند استخدام نموذج Qwen-Audio-TTS. اتركه فارغًا لاستخدام نقطة النهاية الافتراضية لـ DashScope SDK. أدخل عنوان WebSocket كاملًا، مثل wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference، مع استبدال {WorkspaceId} بمعرّف مساحة العمل الفعلي لديك."
+      },
+      "gm_resp_image_modal": {
+        "description": "تفعيل وضع الصور",
+        "hint": "عند التفعيل، يمكن أن تتضمن الردود صورًا. يتطلب دعم النموذج وإلا سيحدث خطأ. راجع موقع Google Gemini للنماذج المدعومة. نصيحة: إذا كنت تحتاج إلى توليد الصور، فعطّل الإعداد `Enable member recognition` للحصول على نتائج أفضل."
+      },
+      "gm_native_search": {
+        "description": "تفعيل البحث الأصلي",
+        "hint": "لا تدعم استخدام هذا مع أدوات الدوال إلا نماذج Gemini 3 وما بعدها. بالنسبة إلى Gemini 3 وما بعدها، البحث الأصلي متاح في الباقة المدفوعة فقط؛ راجع الوثائق الرسمية للتسعير."
+      },
+      "gm_native_coderunner": {
+        "description": "تفعيل مشغّل الأكواد الأصلي",
+        "hint": "لا تدعم استخدام هذا مع أدوات الدوال إلا نماذج Gemini 3 وما بعدها."
+      },
+      "gm_url_context": {
+        "description": "تفعيل سياق URL",
+        "hint": "لا تدعم استخدام هذا مع أدوات الدوال إلا نماذج Gemini 3 وما بعدها."
+      },
+      "gm_safety_settings": {
+        "description": "مرشّحات السلامة",
+        "hint": "حدد مستوى تصفية السلامة لمدخلات النموذج. المستويات: NONE (بدون حظر)، HIGH (حظر المخاطر العالية)، MEDIUM_AND_ABOVE (حظر المخاطر المتوسطة فأعلى)، LOW_AND_ABOVE (حظر المخاطر المنخفضة فأعلى). راجع وثائق Gemini API.",
+        "harassment": {
+          "description": "التحرّش",
+          "hint": "تعليقات سلبية أو ضارة"
+        },
+        "hate_speech": {
+          "description": "خطاب الكراهية",
+          "hint": "محتوى جارح أو غير محترم أو بذيء"
+        },
+        "sexually_explicit": {
+          "description": "محتوى جنسي صريح",
+          "hint": "إشارات إلى أفعال جنسية أو محتوى فاحش آخر"
+        },
+        "dangerous_content": {
+          "description": "محتوى خطير",
+          "hint": "محتوى يروّج لسلوك ضار أو يشجّعه أو يساعد عليه"
+        }
+      },
+      "gm_thinking_config": {
+        "description": "إعدادات التفكير",
+        "budget": {
+          "description": "ميزانية التفكير",
+          "hint": "ميزانية رموز التفكير لنموذج Gemini 2.5. اتركها فارغة لاستخدام الافتراضي للنموذج. راجع https://ai.google.dev/gemini-api/docs/thinking#set-budget"
+        }
+      },
+      "anth_thinking_config": {
+        "description": "إعدادات التفكير",
+        "type": {
+          "description": "نوع التفكير",
+          "hint": "اضبطه على 'adaptive' لـ Opus 4.6+ / Sonnet 4.6+ (موصى به). اتركه فارغًا لاستخدام وضع الميزانية اليدوية. راجع: https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking"
+        },
+        "budget": {
+          "description": "ميزانية التفكير",
+          "hint": "معامل thinking.budget_tokens في Anthropic. يجب أن تكون القيمة 1024 على الأقل. تُستخدم فقط عندما يكون النوع فارغًا. مُهمَل في Opus 4.6 / Sonnet 4.6. راجع: https://platform.claude.com/docs/en/build-with-claude/extended-thinking"
+        },
+        "effort": {
+          "description": "مستوى الجهد",
+          "hint": "يتحكم في عمق التفكير عندما يكون النوع 'adaptive'. القيمة 'high' هي الافتراضية. القيمة 'max' متاحة لـ Opus 4.6 فقط. راجع: https://platform.claude.com/docs/en/build-with-claude/effort"
+        }
+      },
+      "minimax-group-id": {
+        "description": "مجموعة المستخدمين",
+        "hint": "تظهر في إدارة الحساب ← المعلومات الأساسية."
+      },
+      "minimax-langboost": {
+        "description": "اللغة/اللهجة المستهدفة",
+        "hint": "يحسّن التعرّف على لغات أو لهجات محددة، ويرفع أداء الكلام في تلك السيناريوهات."
+      },
+      "minimax-voice-speed": {
+        "description": "سرعة الكلام",
+        "hint": "سرعة الكلام عند التوليف، والنطاق [0.5, 2]، والافتراضي 1.0. كلما زادت القيمة كان الكلام أسرع."
+      },
+      "minimax-voice-vol": {
+        "description": "مستوى الصوت",
+        "hint": "مستوى الصوت عند التوليف، والنطاق (0, 10]، والافتراضي 1.0. كلما زادت القيمة كان الصوت أعلى."
+      },
+      "minimax-voice-pitch": {
+        "description": "طبقة الصوت",
+        "hint": "طبقة الصوت عند التوليف، والنطاق [-12, 12]، والافتراضي 0."
+      },
+      "minimax-is-timber-weight": {
+        "description": "تفعيل خلط الأصوات",
+        "hint": "تفعيل خلط ما يصل إلى أربعة أصوات بأوزان مخصصة. عند التفعيل، يتم تجاهل إعدادات الصوت المفرد."
+      },
+      "minimax-timber-weight": {
+        "description": "الأصوات المخلوطة",
+        "hint": "الأصوات المخلوطة وأوزانها. حتى أربعة أصوات، بأوزان أعداد صحيحة ضمن النطاق [1, 100]. احصل على الإعدادات المسبقة والقوالب من وحدة تصحيح الأخطاء الخاصة بـ TTS في API الرسمي. يجب أن تكون القيمة سلسلة JSON، وتحقق من وحدة التحكم لتأكيد التحليل. راجع الافتراضيات والمعاينة الرسمية للكود لمعرفة البنية."
+      },
+      "minimax-voice-id": {
+        "description": "صوت مفرد",
+        "hint": "معرّف الصوت المفرد، راجع الوثائق الرسمية."
+      },
+      "minimax-voice-emotion": {
+        "description": "المشاعر",
+        "hint": "يتحكم في مشاعر الكلام المُولَّد. عند ضبطه على auto، يختار المشاعر بناءً على النص."
+      },
+      "minimax-voice-latex": {
+        "description": "قراءة معادلات LaTeX",
+        "hint": "يقرأ معادلات LaTeX، لكن تأكد من تنسيق النص المُدخل وفق المتطلبات الرسمية."
+      },
+      "minimax-voice-english-normalization": {
+        "description": "توحيد النص الإنجليزي",
+        "hint": "يحسّن أداء قراءة الأرقام، لكنه يزيد زمن الاستجابة قليلًا."
+      },
+      "rag_options": {
+        "description": "خيارات RAG",
+        "hint": "إعدادات استرجاع قاعدة المعرفة، وهي اختيارية. تُدعم فقط لأنواع تطبيقات الوكيل (بما فيها تطبيقات RAG). بالنسبة لتطبيقات Bailian، يؤدي تفعيل هذا الخيار إلى تعطيل المحادثات متعددة الأدوار.",
+        "pipeline_ids": {
+          "description": "قائمة معرّفات قواعد المعرفة",
+          "hint": "استرجاع جميع المستندات في قواعد المعرفة المحددة. انتقل إلى https://bailian.console.aliyun.com/ ← تطبيقات البيانات ← فهرس المعرفة لإنشاء المعرّفات والحصول عليها."
+        },
+        "file_ids": {
+          "description": "معرّفات المستندات غير المهيكلة",
+          "hint": "استرجاع مستندات غير مهيكلة محددة. انتقل إلى https://bailian.console.aliyun.com/ ← إدارة البيانات لإنشاء المعرّفات والحصول عليها."
+        },
+        "output_reference": {
+          "description": "إخراج مراجع قاعدة المعرفة والمستندات",
+          "hint": "إلحاق مصادر المراجع في نهاية كل إجابة. القيمة الافتراضية هي False."
+        }
+      },
+      "sensevoice_hint": {
+        "description": "نشر SenseVoice",
+        "hint": "قبل التفعيل، ثبّت المكتبات funasr وfunasr_onnx وtorchaudio وtorch وmodelscope و jieba (المعالج CPU افتراضيًا، وحجم التنزيل نحو 1 GB)، وثبّت ffmpeg. وإلا فلن تعمل خدمة تحويل الكلام إلى نص (STT)."
+      },
+      "is_emotion": {
+        "description": "التعرّف على المشاعر",
+        "hint": "تفعيل التعرّف على المشاعر. happy?sad?angry?neutral?fearful?disgusted?surprised?unknown"
+      },
+      "stt_model": {
+        "description": "اسم النموذج",
+        "hint": "اسم النموذج على modelscope. القيمة الافتراضية: iic/SenseVoiceSmall."
+      },
+      "variables": {
+        "description": "متغيرات الإدخال الثابتة لسير العمل",
+        "hint": "اختياري. تُستخدم متغيرات الإدخال الثابتة لسير العمل كمدخلات له. يمكنك أيضًا ضبط المتغيرات ديناميكيًا باستخدام /set أثناء المحادثة. إذا تعارضت الأسماء، تكون الإعدادات الديناميكية هي الأولوية."
+      },
+      "dashscope_app_type": {
+        "description": "نوع التطبيق",
+        "hint": "نوع تطبيق Bailian."
+      },
+      "timeout": {
+        "description": "المهلة",
+        "hint": "المهلة بالثواني."
+      },
+      "openai-tts-voice": {
+        "description": "الصوت",
+        "hint": "صوت OpenAI TTS. الخيارات الافتراضية لـ OpenAI: 'alloy'، 'echo'، 'fable'، 'onyx'، 'nova'، 'shimmer'."
+      },
+      "stepfun-tts-voice": {
+        "description": "معرّف الصوت"
+      },
+      "deepseek-tts-voice": {
+        "description": "الصوت",
+        "hint": "صوت DeepSeek TTS. يُرسل معرّف الصوت المقابل (voice_id) إلى API.",
+        "labels": [
+          "Stella (أنثى، افتراضي)",
+          "Tide (ذكر)"
+        ]
+      },
+      "deepseek-tts-filter-markdown": {
+        "description": "تصفية Markdown",
+        "hint": "إزالة تنسيق Markdown قبل التوليف. مفعّل افتراضيًا."
+      },
+      "elevenlabs-tts-voice-id": {
+        "description": "معرّف الصوت",
+        "hint": "معرّف صوت ElevenLabs. تصفّح معرّفات الأصوات وانسخها من https://elevenlabs.io/app/voice-library. القيمة الافتراضية 'JBFqnCBsd6RMkjVDRZzb' (George)."
+      },
+      "elevenlabs-tts-output-format": {
+        "description": "تنسيق الإخراج",
+        "hint": "تنسيق إخراج الصوت، مثل 'mp3_44100_128' أو 'mp3_22050_32' أو 'wav_44100' أو 'opus_48000_128'. تنسيقات PCM وu-law وa-law الخام غير مدعومة. القيمة الافتراضية 'mp3_44100_128'."
+      },
+      "elevenlabs-tts-stability": {
+        "description": "الثبات",
+        "hint": "ثبات الصوت، والنطاق [0, 1]. كلما ارتفعت القيمة كان الصوت أكثر اتساقًا، وكلما انخفضت كان أكثر تعبيرًا. اتركه فارغًا لاستخدام القيمة الافتراضية للخادم."
+      },
+      "elevenlabs-tts-similarity-boost": {
+        "description": "تعزيز التشابه",
+        "hint": "مدى تطابق الإخراج مع الصوت الأصلي، والنطاق [0, 1]. اتركه فارغًا لاستخدام القيمة الافتراضية للخادم."
+      },
+      "elevenlabs-tts-style": {
+        "description": "تضخيم الأسلوب",
+        "hint": "تضخيم أسلوب الصوت، والنطاق [0, 1]. القيم الأعلى تزيد زمن الاستجابة. اتركه فارغًا لاستخدام القيمة الافتراضية للخادم."
+      },
+      "elevenlabs-tts-use-speaker-boost": {
+        "description": "تعزيز المتحدث",
+        "hint": "يعزز التشابه مع المتحدث الأصلي، وقد يزيد زمن الاستجابة قليلًا."
+      },
+      "mimo-tts-voice": {
+        "description": "الصوت",
+        "hint": "اسم صوت MiMo TTS. القيم المدعومة تشمل 'mimo_default'، 'default_en'، 'default_zh'."
+      },
+      "mimo-tts-format": {
+        "description": "تنسيق الإخراج",
+        "hint": "تنسيق الصوت الذي يولّده MiMo TTS. القيم المدعومة: 'wav'، 'mp3'، 'pcm'."
+      },
+      "mimo-tts-style-prompt": {
+        "description": "موجّه الأسلوب",
+        "hint": "يُضاف قبل النص المستهدف للتوليف على شكل وسم <style>...</style> للتحكم في السرعة أو المشاعر أو الشخصية أو الأسلوب، مثل happy، faster، Sun Wukong، أو whispering. اختياري."
+      },
+      "mimo-tts-dialect": {
+        "description": "اللهجة",
+        "hint": "يُجمع مع موجّه الأسلوب داخل الوسم <style>...</style> الأول، مثل اللهجة الشمالية الشرقية للماندرين، أو لهجة سيتشوان، أو لهجة خنان، أو الكانتونية. اختياري."
+      },
+      "mimo-tts-seed-text": {
+        "description": "النص الأولي",
+        "hint": "يُرسل كرسالة مستخدم اختيارية للمساعدة في توجيه النبرة وأسلوب الكلام. ولا يُضاف إلى النص المستهدف للتوليف."
+      },
+      "fishaudio-tts-character": {
+        "description": "الشخصية",
+        "hint": "شخصية Fishaudio TTS. القيمة الافتراضية هي Klee. مزيد من الأدوار: https://fish.audio/zh-CN/discovery"
+      },
+      "fishaudio-tts-reference-id": {
+        "description": "معرّف المرجع (reference_id)",
+        "hint": "معرّف نموذج Fishaudio TTS المرجعي (اختياري). إذا تم ضبطه، يُستخدم معرّف النموذج مباشرةً بدلًا من البحث باسم الدور. مثال: 626bb6d3f3364c9cbc3aa6a67300a664. مزيد من النماذج: https://fish.audio/zh-CN/discovery؛ افتح صفحة تفاصيل النموذج لنسخ معرّفه."
+      },
+      "fishaudio-tts-format": {
+        "description": "تنسيق الصوت",
+        "hint": "تنسيق الصوت الذي يعيده FishAudio TTS. القيمة الافتراضية wav للتوافق مع الإصدارات السابقة، ويُوصى بـ mp3 للكلام الطويل لتقليل حجم الملف وحمل النقل بشكل ملحوظ."
+      },
+      "fishaudio-tts-mp3-bitrate": {
+        "description": "معدل بت MP3 (kbps)",
+        "hint": "يُطبَّق فقط عندما يكون تنسيق الصوت mp3. يدعم 64 أو 128 أو 192 kbps (الافتراضي: 128)."
+      },
+      "whisper_hint": {
+        "description": "ملاحظات للنشر المحلي لـ Whisper",
+        "hint": "قبل التفعيل، ثبّت مكتبة openai-whisper (مستخدمو NVIDIA ينزّلون نحو 2GB أساسًا لـ torch و cuda، ومستخدمو CPU ينزّلون نحو 1GB)، وثبّت ffmpeg. وإلا فلن تعمل خدمة تحويل الكلام إلى نص (STT)."
+      },
+      "whisper_device": {
+        "description": "جهاز الاستدلال",
+        "hint": "جهاز استدلال Whisper. يمكن لأجهزة Apple Silicon استخدام mps، أما البيئات الأخرى فيجب أن تستخدم cpu. إذا تم اختيار mps ولم يكن متاحًا، سيعود AstrBot إلى cpu."
+      },
+      "id": {
+        "description": "المعرّف"
+      },
+      "type": {
+        "description": "فئة المزوّد"
+      },
+      "provider_type": {
+        "description": "نوع قدرة المزوّد"
+      },
+      "enable": {
+        "description": "تفعيل"
+      },
+      "key": {
+        "description": "مفتاح API"
+      },
+      "api_base": {
+        "description": "عنوان URL الأساسي لواجهة API"
+      },
+      "total_timeout": {
+        "description": "المهلة الإجمالية",
+        "hint": "المهلة الإجمالية بالثواني لطلب قرار واحد، وتشمل الانتظار لفتحة التزامن وإعادة المحاولات والتراجع (backoff). القيمة الافتراضية 5 ثوانٍ."
+      },
+      "max_concurrency": {
+        "description": "أقصى عدد متزامن",
+        "hint": "أقصى عدد من طلبات القرار المتزامنة لهذا المزوّد. القيمة الافتراضية 4."
+      },
+      "proxy": {
+        "description": "عنوان البروكسي",
+        "hint": "عنوان URL للبروكسي HTTP/HTTPS، مثل http://127.0.0.1:7890. يُطبَّق فقط على طلبات API لهذا المزوّد، ولا يؤثر في شبكة Docker الداخلية."
+      },
+      "model": {
+        "description": "معرّف النموذج",
+        "hint": "اسم النموذج، مثل gpt-4o-mini، deepseek-chat."
+      },
+      "max_context_tokens": {
+        "description": "حجم نافذة سياق النموذج",
+        "hint": "أقصى عدد مسموح به من رموز السياق. يجب ألا يتجاوز الحد الأقصى لطول سياق النموذج."
+      },
+      "dify_api_key": {
+        "description": "مفتاح API",
+        "hint": "مفتاح Dify API. هذا الحقل مطلوب."
+      },
+      "dify_api_base": {
+        "description": "عنوان URL الأساسي لواجهة API",
+        "hint": "عنوان URL الأساسي لـ Dify API. الافتراضي: https://api.dify.ai/v1"
+      },
+      "dify_api_type": {
+        "description": "نوع تطبيق Dify",
+        "hint": "نوع Dify API. وفقًا لوثائق Dify، الأنواع المدعومة هي: chat، chatflow، agent، workflow."
+      },
+      "dify_workflow_output_key": {
+        "description": "اسم متغير مخرجات سير عمل Dify",
+        "hint": "اسم متغير مخرجات سير عمل Dify. يُستخدم فقط عندما يكون نوع التطبيق workflow. الافتراضي: astrbot_wf_output."
+      },
+      "dify_query_input_key": {
+        "description": "اسم متغير إدخال الموجّه",
+        "hint": "اسم متغير الإدخال لنص الرسالة. الافتراضي: astrbot_text_query."
+      },
+      "coze_api_key": {
+        "description": "مفتاح Coze API",
+        "hint": "مفتاح Coze API للوصول إلى خدمات Coze."
+      },
+      "bot_id": {
+        "description": "معرّف البوت",
+        "hint": "معرّف بوت Coze، ويُحصل عليه بعد إنشاء البوت على منصة Coze."
+      },
+      "coze_api_base": {
+        "description": "عنوان URL الأساسي لواجهة API",
+        "hint": "العنوان الأساسي لواجهة Coze API. الافتراضي: https://api.coze.cn"
+      },
+      "deerflow_api_base": {
+        "description": "عنوان URL الأساسي لواجهة API",
+        "hint": "عنوان بوابة DeerFlow API. الافتراضي: http://127.0.0.1:2026"
+      },
+      "deerflow_api_key": {
+        "description": "مفتاح DeerFlow API",
+        "hint": "اختياري. أدخله إذا كانت بوابة DeerFlow محمية بمصادقة Bearer."
+      },
+      "deerflow_auth_header": {
+        "description": "ترويسة التفويض",
+        "hint": "اختياري. قيمة ترويسة Authorization مخصصة، وتتقدم على مفتاح DeerFlow API."
+      },
+      "deerflow_assistant_id": {
+        "description": "معرّف المساعد",
+        "hint": "assistant_id في LangGraph، والافتراضي هو lead_agent."
+      },
+      "deerflow_model_name": {
+        "description": "تجاوز اسم النموذج",
+        "hint": "اختياري. يتجاوز النموذج الافتراضي لـ DeerFlow (ويُربط بـ model_name في سياق التشغيل)."
+      },
+      "deerflow_thinking_enabled": {
+        "description": "تفعيل وضع التفكير"
+      },
+      "deerflow_plan_mode": {
+        "description": "تفعيل وضع التخطيط",
+        "hint": "يُربط بـ is_plan_mode في DeerFlow."
+      },
+      "deerflow_subagent_enabled": {
+        "description": "تفعيل الوكيل الفرعي",
+        "hint": "يُربط بـ subagent_enabled في DeerFlow."
+      },
+      "deerflow_max_concurrent_subagents": {
+        "description": "أقصى عدد من الوكلاء الفرعيين المتزامنين",
+        "hint": "يُربط بـ max_concurrent_subagents في DeerFlow. يسري فقط عند تفعيل الوكيل الفرعي. القيمة الافتراضية: 3."
+      },
+      "deerflow_recursion_limit": {
+        "description": "حد الاستدعاء المتكرر",
+        "hint": "يُربط بـ recursion_limit في LangGraph."
+      },
+      "auto_save_history": {
+        "description": "سجل المحادثة تديره Coze",
+        "hint": "عند التفعيل، تدير Coze سجل المحادثات. لن يسري السياق المحفوظ محليًا في AstrBot (للقراءة فقط)، ولن تُطبَّق العمليات على سياق AstrBot. إذا تم تعطيله، فإن AstrBot يدير السياق."
+      }
+    }
+  },
+  "help": {
+    "documentation": "الوثائق الرسمية",
+    "support": "الانضمام إلى مجموعة الدعم",
+    "helpText": "لم تفهم الإعدادات؟ راجع {documentation} أو {support}.",
+    "helpPrefix": "لم تفهم الإعدادات؟ راجع",
+    "helpMiddle": "أو",
+    "helpSuffix": "."
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "title": "إدارة الأوامر",
+  "summary": {
+    "total": "الأوامر المعروضة",
+    "disabled": "معطّلة",
+    "conflicts": "التعارضات"
+  },
+  "conflictAlert": {
+    "title": "تم رصد تعارضات في الأوامر",
+    "description": "عدد الأوامر المتعارضة: {count}. ستشغّل الأوامر المتعارضة عدّة إضافات في الوقت نفسه، ما قد يؤدي إلى سلوك غير متوقع.",
+    "hint": "انقر زر «إعادة التسمية» لإعادة تسمية الأوامر المتعارضة وحلّ التعارضات."
+  },
+  "table": {
+    "headers": {
+      "command": "الأمر",
+      "type": "النوع",
+      "plugin": "الإضافة",
+      "description": "الوصف",
+      "permission": "الصلاحية",
+      "status": "الحالة",
+      "actions": "الإجراءات"
+    }
+  },
+  "type": {
+    "command": "أمر",
+    "group": "مجموعة",
+    "subCommand": "أمر فرعي"
+  },
+  "status": {
+    "enabled": "مفعّل",
+    "disabled": "معطّل",
+    "pluginDisabled": "الإضافة معطّلة",
+    "conflict": "تعارض"
+  },
+  "permission": {
+    "groupAdmin": "للمسؤولين فقط في المحادثات الجماعية",
+    "groupAdminHint": "في المجموعات يقتصر الاستخدام على مسؤولي AstrBot، ويمكن للجميع استخدام هذا الأمر في المحادثات الخاصة.",
+    "followIsolation": "اتباع عزل المحادثات",
+    "followIsolationHint": "يمكن للجميع استخدام هذا الأمر في المحادثات الجماعية المعزولة والمحادثات الخاصة، أما المحادثات الجماعية المشتركة فتتطلب صلاحية مسؤول AstrBot.",
+    "everyone": "الجميع",
+    "admin": "للمسؤولين فقط",
+    "adminHint": "يقتصر استخدام هذا الأمر على مسؤولي AstrBot في المحادثات الخاصة والجماعية، بغض النظر عن عزل المحادثات."
+  },
+  "tooltips": {
+    "enable": "تفعيل الأمر",
+    "disable": "تعطيل الأمر",
+    "rename": "إعادة تسمية الأمر",
+    "viewDetails": "عرض التفاصيل",
+    "pluginInactive": "فعّل الإضافة أولًا"
+  },
+  "dialogs": {
+    "rename": {
+      "title": "إعادة تسمية الأمر",
+      "newName": "اسم الأمر الجديد",
+      "aliases": "إدارة الأسماء المستعارة",
+      "addAlias": "إضافة اسم مستعار",
+      "cancel": "إلغاء",
+      "confirm": "تأكيد"
+    },
+    "details": {
+      "title": "تفاصيل الأمر",
+      "type": "نوع الأمر",
+      "handler": "المعالج",
+      "module": "مسار الوحدة",
+      "originalCommand": "الأمر الأصلي",
+      "effectiveCommand": "الأمر الفعّال",
+      "parentGroup": "المجموعة الأصل",
+      "subCommands": "الأوامر الفرعية",
+      "aliases": "الأسماء المستعارة",
+      "permission": "الصلاحية",
+      "conflictStatus": "حالة التعارض"
+    }
+  },
+  "messages": {
+    "toggleSuccess": "تم تحديث حالة الأمر",
+    "toggleFailed": "تعذّر تحديث حالة الأمر",
+    "renameSuccess": "تمت إعادة تسمية الأمر",
+    "renameFailed": "تعذّر إعادة التسمية",
+    "loadFailed": "تعذّر تحميل الأوامر",
+    "updateSuccess": "تم التحديث بنجاح",
+    "updateFailed": "تعذّر التحديث"
+  },
+  "search": {
+    "placeholder": "بحث في الأوامر..."
+  },
+  "empty": {
+    "noCommands": "لا توجد أوامر",
+    "noCommandsDesc": "لم يُعثر على أوامر"
+  },
+  "filters": {
+    "all": "الكل",
+    "enabled": "مفعّل",
+    "disabled": "معطّل",
+    "conflict": "تعارض",
+    "byPlugin": "تصفية حسب الإضافة",
+    "byType": "تصفية حسب النوع",
+    "byPermission": "تصفية حسب الصلاحية",
+    "byStatus": "تصفية حسب الحالة",
+    "showSystemPlugins": "إظهار أوامر إضافات النظام",
+    "systemPluginConflictHint": "تم رصد تعارضات في إضافات النظام. حُلّ التعارضات لإخفائها."
+  }
+}

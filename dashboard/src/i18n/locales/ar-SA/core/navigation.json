@@ -1,0 +1,69 @@
+{
+  "welcome": "نظرة عامة",
+  "dashboard": "لوحة التحكم",
+  "platforms": "المنصات",
+  "providers": "المزوّدون",
+  "commands": "الأوامر",
+  "persona": "الشخصية",
+  "data": "البيانات والسجلات",
+  "dataTabs": {
+    "statistics": "الإحصاءات",
+    "conversations": "المحادثات",
+    "logs": "السجلات",
+    "trace": "التتبّع"
+  },
+  "subagent": "إدارة الوكلاء الفرعيين",
+  "toolUse": "أدوات MCP",
+  "config": "الإعدادات",
+  "chat": "الدردشة",
+  "backToNavigation": "الرجوع إلى التنقّل",
+  "botMode": "الروبوت",
+  "options": "الخيارات",
+  "cron": "المهام المجدولة",
+  "extension": "الإضافات",
+  "extensionTabs": {
+    "installed": "الإضافات",
+    "market": "سوق الإضافات",
+    "mcp": "خوادم MCP",
+    "skills": "المهارات",
+    "components": "المعالجات"
+  },
+  "conversation": "المحادثات",
+  "sessionManagement": "القواعد المخصصة",
+  "console": "وحدة التحكم",
+  "trace": "التتبّع",
+  "alkaid": "مختبر Alkaid",
+  "knowledgeBase": "قاعدة المعرفة",
+  "about": "حول",
+  "settings": "إعدادات النظام",
+  "pin": "تثبيت في الأعلى",
+  "unpin": "إلغاء التثبيت",
+  "groupByPlugin": "التجميع حسب الإضافة",
+  "ungroupByPlugin": "إلغاء تجميع عروض الإضافات",
+  "expandSidebar": "توسيع الشريط الجانبي",
+  "collapseSidebar": "طي الشريط الجانبي",
+  "changelog": "سجل التغييرات",
+  "documentation": "التوثيق",
+  "faq": "الأسئلة الشائعة",
+  "github": "GitHub",
+  "drag": "سحب",
+  "groups": {
+    "more": "ميزات إضافية",
+    "system": "النظام",
+    "extension": "الإضافات"
+  },
+  "changelogDialog": {
+    "title": "سجل التغييرات",
+    "loading": "جارٍ التحميل...",
+    "error": "تعذّر التحميل",
+    "notFound": "لم يُعثر على سجل التغييرات لهذا الإصدار",
+    "selectVersion": "اختيار الإصدار",
+    "current": "الحالي"
+  },
+  "configTabs": {
+    "normal": "الإعدادات العادية",
+    "system": "إعدادات النظام"
+  },
+  "pluginView": "عروض الإضافات",
+  "pluginViewType": "عرض الإضافة"
+}

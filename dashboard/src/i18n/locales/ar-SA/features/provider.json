@@ -1,0 +1,211 @@
+{
+  "title": "المزوّدون",
+  "subtitle": "يمكن ضبط نماذج المحادثة من «إكمال المحادثة». أما «مشغّل الوكيل (Agent Runner)» فيتضمن تكاملات مع خدمات خارجية، مثل Dify و Coze و Alibaba Bailian (DashScope).",
+  "providers": {
+    "title": "مزوّدو الخدمة",
+    "settings": "الإعدادات",
+    "addProvider": "إضافة مزوّد",
+    "deleteProvider": "حذف المزوّد",
+    "selectHint": "يرجى اختيار مزوّد",
+    "providerType": "نوع المزوّد",
+    "tabs": {
+      "all": "الكل",
+      "chatCompletion": "إكمال المحادثة",
+      "decision": "القرار",
+      "speechToText": "تحويل الكلام إلى نص",
+      "textToSpeech": "تحويل النص إلى كلام",
+      "embedding": "التضمين",
+      "rerank": "إعادة الترتيب"
+    },
+    "empty": {
+      "all": "لا يوجد مزوّدو خدمة متاحون. انقر «إضافة مزوّد» لإضافة مزوّد.",
+      "typed": "لا يوجد مزوّدو خدمة من نوع {type}. انقر «إضافة مزوّد» لإضافة مزوّد."
+    },
+    "description": {
+      "openai": "يدعم جميع المزوّدين الذين يستخدمون نمط OpenAI API.",
+      "kimi_code": "تكامل مخصص مع Kimi CodingPlan / Kimi Code باستخدام مهايئ Anthropic API مخصص.",
+      "vllm_rerank": "يدعم أيضًا Jina AI و Cohere و PPIO ومزوّدين آخرين.",
+      "default": ""
+    },
+    "decisionHints": {
+      "apiBase": "نقطة نهاية System One. تُضاف /systemone إلى عناوين URL الأساسية؛ أضف / في نهاية العنوان لاستخدامه كما هو.",
+      "model": "معرّف نموذج System One، مثل jev-latest أو jev-preview، أو اسم نموذج المزوّد.",
+      "customHeaders": "ترويسات HTTP تضيفها AstrBot إلى طلبات القرار."
+    },
+    "openaiDecisionHints": {
+      "apiBase": "عنوان URL الأساسي لواجهة OpenAI API، والافتراضي https://api.openai.com/v1. تُضاف /decisions ما لم ينتهِ العنوان بـ /decisions.",
+      "model": "تدعم قرارات OpenAI حاليًا النموذج gpt-6-luna."
+    },
+    "deepseekTtsHints": {
+      "apiBase": "عنوان URL الأساسي لواجهة DeepSeek TTS API، والافتراضي https://api.deepseek.com/v1. تُضاف /tools/tts تلقائيًا؛ لا تضف /v1 مرة أخرى."
+    },
+    "deepseekSttHints": {
+      "apiBase": "عنوان URL الأساسي لواجهة DeepSeek STT API، والافتراضي https://api.deepseek.com/v1. تُضاف /tools/asr تلقائيًا؛ لا تضف /v1 مرة أخرى."
+    },
+    "stepfunTtsHints": {
+      "model": "معرّف نموذج StepFun TTS. الافتراضي هو stepaudio-3-tts.",
+      "apiBase": "استخدم https://api.stepfun.com/v1 للواجهة الصينية (الافتراضية)، أو https://api.stepfun.ai/v1 للواجهة الدولية. أما Step Plan فاستخدم https://api.stepfun.com/step_plan/v1 في الصين، أو https://api.stepfun.ai/step_plan/v1 دوليًا. يُلحَق AstrBot بالمسار /audio/speech."
+    }
+  },
+  "availability": {
+    "title": "توفّر المزوّدين",
+    "subtitle": "يُحدَّد بإرسال محادثة اختبار إلى النموذج، وقد يترتب عليه تكاليف API.",
+    "refresh": "تحديث الحالة",
+    "noData": "انقر «تحديث الحالة» للحصول على توفّر مزوّدي الخدمة.",
+    "available": "متاح",
+    "unavailable": "غير متاح",
+    "pending": "قيد الانتظار...",
+    "errorMessage": "رسالة الخطأ",
+    "test": "اختبار"
+  },
+  "logs": {
+    "title": "سجلات الخدمة",
+    "expand": "توسيع",
+    "collapse": "طي"
+  },
+  "dialogs": {
+    "addProvider": {
+      "title": "مزوّد الخدمة",
+      "tabs": {
+        "basic": "أساسي",
+        "decision": "القرار",
+        "speechToText": "تحويل الكلام إلى نص",
+        "textToSpeech": "تحويل النص إلى كلام",
+        "embedding": "التضمين",
+        "rerank": "إعادة الترتيب"
+      },
+      "noTemplates": "لا توجد قوالب لهذا النوع من المزوّدين."
+    },
+    "config": {
+      "addTitle": "إضافة",
+      "editTitle": "تعديل",
+      "provider": "مزوّد الخدمة",
+      "cancel": "إلغاء",
+      "save": "حفظ"
+    },
+    "settings": {
+      "title": "إعدادات مزوّدي الخدمة",
+      "sessionSeparation": {
+        "title": "تفعيل عزل المزوّد لكل جلسة",
+        "description": "يمكن للجلسات المختلفة اختيار مزوّدي توليد النص وتحويل النص إلى كلام وتحويل الكلام إلى نص وغيرها بشكل مستقل."
+      },
+      "close": "إغلاق"
+    }
+  },
+  "messages": {
+    "success": {
+      "update": "تم التحديث بنجاح!",
+      "add": "تم الإضافة بنجاح!",
+      "delete": "تم الحذف بنجاح!",
+      "statusUpdate": "تم تحديث الحالة بنجاح!",
+      "sessionSeparation": "تم تحديث إعدادات عزل الجلسات"
+    },
+    "error": {
+      "sessionSeparation": "تعذّر الحصول على إعدادات عزل الجلسات",
+      "fetchStatus": "تعذّر الحصول على حالة مزوّدي الخدمة",
+      "testError": "تعذّر اختبار {id}: {error}"
+    },
+    "confirm": {
+      "delete": "هل تريد حذف مزوّد الخدمة {id}؟"
+    }
+  },
+  "providerTypes": {
+    "title": "أنواع المزوّدين"
+  },
+  "providerSources": {
+    "website": "الموقع الإلكتروني",
+    "setupGuide": "دليل الإعداد",
+    "selector": {
+      "title": "مزوّد نماذج جديد",
+      "sponsors": "الرعاة",
+      "sponsorInfoTitle": "رعاة AstrBot",
+      "sponsorInfoBody": "AstrBot مشروع مجاني ومفتوح المصدر تدعمه الرعايات. قد نحصل على عائد بسيط عندما تصل إلى موارد النماذج عبر رعاتنا. يسرّنا أن تدعمنا باستخدام هذه الخدمات.",
+      "providers": "المزوّدون",
+      "search": "بحث...",
+      "clearSearch": "مسح البحث",
+      "noResults": "لا يوجد مزوّدون مطابقون"
+    },
+    "title": "مصادر المزوّدين",
+    "add": "إضافة",
+    "delete": "حذف مصدر المزوّد",
+    "empty": "لا توجد مصادر للمزوّدين",
+    "selectHint": "يرجى اختيار مصدر المزوّد",
+    "selectCreated": "اختر مصدر المزوّد الذي تم إنشاؤه",
+    "save": "حفظ الإعدادات",
+    "saveAndFetchModels": "حفظ وجلب النماذج",
+    "fetchModels": "جلب قائمة النماذج",
+    "getApiKey": "الحصول على مفتاح API",
+    "saveSuccess": "تم حفظ مصدر المزوّد بنجاح.",
+    "saveError": "تعذّر حفظ مصدر المزوّد",
+    "deleteConfirm": "هل تريد حذف مصدر المزوّد {id}؟ سيؤدي ذلك أيضًا إلى حذف جميع إعدادات النماذج المرتبطة به.",
+    "deleteSuccess": "تم حذف مصدر المزوّد بنجاح.",
+    "deleteError": "تعذّر حذف مصدر المزوّد",
+    "enabled": "مفعّل",
+    "disabled": "معطّل",
+    "advancedConfig": "إعدادات متقدمة...",
+    "fields": {
+      "name": "الاسم",
+      "apiKey": "مفتاح API",
+      "baseUrl": "عنوان URL الأساسي"
+    },
+    "hints": {
+      "id": "معرّف مصدر المزوّد (وليس معرّف المزوّد)",
+      "key": "مفتاح API للمصادقة",
+      "apiBase": "عنوان نقطة نهاية API مخصص",
+      "proxy": "عنوان البروكسي عبر HTTP/HTTPS، مثل http://127.0.0.1:7890. يؤثر هذا في طلبات API الخاصة بهذا المزوّد فقط، ولا يتداخل مع شبكة Docker الداخلية."
+    },
+    "labels": {
+      "proxy": "البروكسي"
+    }
+  },
+  "models": {
+    "reasoningEffort": {
+      "none": "إيقاف",
+      "auto": "تلقائي",
+      "minimal": "الحد الأدنى",
+      "low": "منخفض",
+      "medium": "متوسط",
+      "high": "مرتفع",
+      "xhigh": "مرتفع جدًا",
+      "max": "الأقصى",
+      "ultra": "فائق"
+    },
+    "title": "النماذج",
+    "available": "النماذج المتاحة",
+    "configured": "النماذج المُعدّة",
+    "empty": "لا توجد نماذج مُعدّة بعد. انقر «جلب قائمة النماذج» أعلاه للإضافة.",
+    "noModelsFound": "لم يُعثر على نماذج متاحة",
+    "fetchError": "تعذّر جلب النماذج",
+    "addSuccess": "تم إضافة النموذج {model} بنجاح.",
+    "deleteConfirm": "هل تريد حذف النموذج {id}؟",
+    "deleteSuccess": "تم حذف النموذج بنجاح.",
+    "deleteError": "تعذّر حذف النموذج",
+    "testSuccess": "اجتاز النموذج {id} الاختبار.",
+    "testSuccessWithLatency": "اجتاز النموذج {id} الاختبار، وبلغ زمن الاستجابة {latency} ms.",
+    "testError": "تعذّر اختبار النموذج",
+    "searchPlaceholder": "بحث في النماذج أو المعرّف...",
+    "manualAddButton": "إضافة نموذج مخصص",
+    "manualDialogTitle": "إضافة نموذج مخصص",
+    "manualDialogModelLabel": "معرّف النموذج (مثل gpt-4.1-mini)",
+    "manualDialogPreviewLabel": "المعرّف المعروض (يُنشأ تلقائيًا)",
+    "manualDialogPreviewHint": "يُنشأ بالصيغة sourceId/modelId",
+    "manualModelRequired": "يرجى إدخال معرّف النموذج",
+    "manualModelExists": "النموذج موجود بالفعل",
+    "configure": "ضبط",
+    "testButton": "اختبار النموذج",
+    "metadata": {
+      "image": "إدخال الصور",
+      "audio": "إدخال الصوت",
+      "toolUse": "استخدام الأدوات",
+      "reasoning": "الاستدلال",
+      "context": "نافذة السياق: {tokens}",
+      "available": "تدعم بيانات النموذج {capability}",
+      "enabled": "{capability}: مفعّل",
+      "supportedDisabled": "تدعم بيانات النموذج {capability}، لكن هذه الميزة غير مفعّلة في أنماط الإدخال لهذا المزوّد."
+    },
+    "tooltips": {
+      "providerId": "معرّف المزوّد",
+      "modelId": "معرّف النموذج"
+    }
+  }
+}

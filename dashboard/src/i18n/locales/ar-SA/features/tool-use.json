@@ -1,0 +1,220 @@
+{
+  "title": "إدارة أدوات الدوال",
+  "subtitle": "إدارة خوادم MCP وعرض أدوات الدوال المتاحة",
+  "tooltip": {
+    "info": "ما هي Function Calling و MCP؟",
+    "marketplace": "تصفّح خوادم MCP وثبّتها من المجتمع",
+    "serverConfig": "يدعم إعداد خادم MCP (stdio) الحقول التالية:\ncommand: اسم الأمر (مثل python أو uv)\nargs: مصفوفة وسائط الأمر (مثل [\"run\", \"server.py\"])\nenv: كائن متغيرات البيئة (مثل {\"api_key\": \"abc\"})\ncwd: مسار مجلد العمل (مثل /path/to/server)\nencoding: ترميز المخرجات (الافتراضي utf-8)\nencoding_error_handler: معالج أخطاء الترميز النصي. الافتراضي strict.\nللحقول الأخرى يُرجى الرجوع إلى توثيق MCP\n⚠️ إذا نشرت AstrBot عبر Docker، فتأكد من تثبيت خوادم MCP في مجلد البيانات المربوط بـ AstrBot"
+  },
+  "tabs": {
+    "local": "الخوادم المحلية",
+    "marketplace": "سوق MCP"
+  },
+  "mcpServers": {
+    "title": "خوادم MCP",
+    "description": "إدارة خوادم MCP",
+    "buttons": {
+      "refresh": "تحديث",
+      "add": "إضافة خادم",
+      "connect": "اتصال",
+      "disconnect": "قطع الاتصال",
+      "useTemplateStdio": "قالب Stdio",
+      "useTemplateStreamableHttp": "قالب Streamable HTTP",
+      "useTemplateSse": "قالب SSE",
+      "sync": "مزامنة خوادم MCP"
+    },
+    "empty": "لا توجد خوادم MCP متاحة. انقر «إضافة خادم» لإضافة خادم.",
+    "searchPlaceholder": "بحث في خوادم MCP...",
+    "noSearchResult": "لم يُعثر على خوادم MCP مطابقة",
+    "select": "تحديد",
+    "selectServer": "تحديد الخادم {name}",
+    "selectAll": "تحديد الكل",
+    "clearSelection": "مسح التحديد",
+    "deleteSelected": "حذف المحدد: {count}",
+    "cancel": "إلغاء",
+    "batchDeleteTitle": "حذف خوادم MCP",
+    "batchDeleteMessage": "هل أنت متأكد من حذف خوادم MCP هذه ({count})؟ لا يمكن التراجع عن هذا الإجراء.",
+    "batchDeleteConfirm": "حذف {count} من الخوادم",
+    "batchDeleteSuccess": "تم حذف خوادم MCP: {count}",
+    "batchDeletePartial": "تم حذف {succeeded}، وتعذّر حذف {failed}",
+    "status": {
+      "installed": "مثبّت",
+      "noTools": "لا توجد أدوات متاحة",
+      "availableTools": "الأدوات المتاحة",
+      "connected": "متصل",
+      "disconnected": "غير متصل",
+      "configSummary": "الإعدادات: {keys}",
+      "noConfig": "لم تُضبط أي إعدادات"
+    }
+  },
+  "functionTools": {
+    "title": "أدوات الدوال",
+    "confirmDeleteSavedSettings": "هل تريد حذف الصلاحية العامة المحفوظة وحالة التعطيل الخاصة بـ {name}؟",
+    "buttons": {
+      "view": "عرض الأدوات"
+    },
+    "search": "بحث في أدوات الدوال",
+    "empty": "لا توجد أدوات دوال متاحة",
+    "description": "وصف الدالة",
+    "parameters": "قائمة المعاملات",
+    "noParameters": "لا تحتوي هذه الأداة على معاملات",
+    "table": {
+      "paramName": "اسم المعامل",
+      "type": "النوع",
+      "description": "الوصف",
+      "required": "مطلوب",
+      "originName": "الاسم الأصلي",
+      "permission": "الصلاحية",
+      "permissionAdmin": "المسؤول",
+      "permissionMember": "جميع المستخدمين",
+      "permissionEveryone": "جميع المستخدمين",
+      "unregistered": "غير مسجّلة",
+      "savedInactive": "محفوظة كمعطّلة",
+      "deleteSavedSettings": "حذف الإعدادات المحفوظة لـ {name}",
+      "actions": "الإجراءات"
+    },
+    "summary": {
+      "total": "المسجّلة",
+      "active": "النشطة",
+      "inactive": "غير النشطة"
+    }
+  },
+  "marketplace": {
+    "title": "سوق خوادم MCP",
+    "search": "بحث في الخوادم",
+    "buttons": {
+      "refresh": "تحديث",
+      "detail": "التفاصيل",
+      "import": "استيراد"
+    },
+    "loading": "جارٍ تحميل سوق خوادم MCP...",
+    "empty": "لا توجد خوادم MCP متاحة",
+    "status": {
+      "availableTools": "الأدوات المتاحة ({count})",
+      "noToolsInfo": "لا تتوفر معلومات عن الأدوات"
+    }
+  },
+  "dialogs": {
+    "addServer": {
+      "title": "إضافة خادم MCP",
+      "editTitle": "تعديل خادم MCP",
+      "fields": {
+        "transport": "وسيلة النقل",
+        "command": "الأمر",
+        "args": "الوسائط",
+        "argument": "الوسيط {index}",
+        "env": "متغيرات البيئة",
+        "cwd": "مجلد العمل",
+        "url": "عنوان URL للخادم",
+        "authentication": "المصادقة",
+        "authNone": "بلا",
+        "bearerToken": "رمز Bearer",
+        "advanced": "إعدادات متقدمة",
+        "headers": "ترويسات HTTP إضافية",
+        "timeout": "مهلة الاتصال (بالثواني)",
+        "readTimeout": "مهلة قراءة SSE (بالثواني)",
+        "commandRequired": "الأمر مطلوب",
+        "urlRequired": "عنوان URL مطلوب",
+        "tokenRequired": "رمز Bearer مطلوب",
+        "name": "اسم الخادم",
+        "nameRequired": "الاسم مطلوب",
+        "enable": "الاتصال بعد الحفظ",
+        "config": "إعدادات الخادم"
+      },
+      "errors": {
+        "keyValue": "أدخل زوج key=value واحدًا في كل سطر.",
+        "url": "أدخل عنوان URL صالحًا من نوع HTTP أو HTTPS.",
+        "timeout": "أدخل مهلة أكبر من الصفر.",
+        "configEmpty": "لا يمكن أن تكون الإعدادات فارغة",
+        "jsonFormat": "خطأ في تنسيق JSON: {error}",
+        "jsonParse": "خطأ في تحليل JSON: {error}"
+      },
+      "buttons": {
+        "addArgument": "إضافة وسيط",
+        "removeArgument": "إزالة وسيط",
+        "importJson": "استيراد JSON",
+        "cancel": "إلغاء",
+        "save": "حفظ",
+        "testConnection": "اختبار الاتصال",
+        "sync": "مزامنة"
+      },
+      "tips": {
+        "nameLockedAfterSave": "لا يمكن تغيير اسم الخادم هنا بعد الحفظ.",
+        "keyValue": "أدخل زوج key=value واحدًا في كل سطر.",
+        "timeoutConfig": "يُرجى ضبط مهلة استدعاء الأدوات بشكل منفصل في صفحة الإعدادات",
+        "connectionRisk": "قد يشكّل الاتصال بخوادم MCP خارجية مخاطر أمنية. اتصل فقط بخوادم MCP تثق بها."
+      }
+    },
+    "serverDetail": {
+      "title": "تفاصيل الخادم",
+      "installConfig": "إعدادات التثبيت",
+      "availableTools": "الأدوات المتاحة",
+      "buttons": {
+        "close": "إغلاق",
+        "importConfig": "استيراد الإعدادات"
+      }
+    },
+    "confirmDelete": "هل أنت متأكد من حذف الخادم {name}؟"
+  },
+  "syncProvider": {
+    "title": "مزامنة خوادم MCP",
+    "subtitle": "مزامنة إعدادات خوادم MCP من مزوّد إلى الجهاز المحلي",
+    "steps": {
+      "selectProvider": "الخطوة 1: اختيار مزوّد",
+      "configureAuth": "الخطوة 2: ضبط المصادقة",
+      "syncServers": "الخطوة 3: مزامنة الخوادم"
+    },
+    "providers": {
+      "modelscope": "ModelScope",
+      "description": "ModelScope مجتمع مفتوح المصدر للنماذج، ويوفّر خوادم MCP لخدمات متنوعة في تعلم الآلة والذكاء الاصطناعي"
+    },
+    "fields": {
+      "provider": "اختر مزوّدًا",
+      "accessToken": "رمز الوصول",
+      "tokenHint": "أدخل رمز الوصول الخاص بك إلى ModelScope",
+      "tokenRequired": "رمز الوصول مطلوب"
+    },
+    "buttons": {
+      "cancel": "إلغاء",
+      "previous": "السابق",
+      "next": "التالي",
+      "getToken": "الحصول على الرمز",
+      "sync": "بدء المزامنة"
+    },
+    "status": {
+      "selectProvider": "اختر مزوّد خوادم MCP للمتابعة",
+      "enterToken": "أدخل رمز الوصول للمتابعة",
+      "readyToSync": "جاهز لمزامنة إعدادات الخوادم"
+    },
+    "messages": {
+      "syncSuccess": "تمت مزامنة خوادم MCP بنجاح!",
+      "syncError": "تعذّرت المزامنة: {error}",
+      "tokenHelp": "كيف أحصل على رمز الوصول إلى ModelScope؟ انقر الزر على اليمين لعرض التعليمات"
+    }
+  },
+  "messages": {
+    "getServersError": "تعذّر الحصول على قائمة خوادم MCP: {error}",
+    "getToolsError": "تعذّر الحصول على قائمة أدوات الدوال: {error}",
+    "saveSuccess": "تم الحفظ بنجاح!",
+    "saveError": "تعذّر الحفظ: {error}",
+    "deleteSuccess": "تم الحذف بنجاح!",
+    "deleteError": "تعذّر الحذف: {error}",
+    "updateSuccess": "تم التحديث بنجاح!",
+    "updateError": "تعذّر التحديث: {error}",
+    "getMarketError": "تعذّر الحصول على قائمة خوادم سوق MCP: {error}",
+    "importError": {
+      "noConfig": "لا تتوفر إعدادات لهذا الخادم",
+      "invalidFormat": "تنسيق إعدادات الخادم غير صحيح",
+      "failed": "تعذّر استيراد الإعدادات: {error}"
+    },
+    "configParseError": "خطأ في تحليل الإعدادات: {error}",
+    "noAvailableConfig": "لا تتوفر إعدادات",
+    "toggleToolSuccess": "تم تغيير حالة الأداة بنجاح!",
+    "toggleToolError": "تعذّر تغيير حالة الأداة: {error}",
+    "updateToolPermissionSuccess": "تم تحديث صلاحية {name}",
+    "updateToolPermissionFailed": "تعذّر تحديث صلاحية الأداة",
+    "deleteSavedToolSettingsSuccess": "تم حذف إعدادات الأداة المحفوظة",
+    "deleteSavedToolSettingsError": "تعذّر حذف إعدادات الأداة المحفوظة",
+    "testError": "تعذّر اختبار الاتصال: {error}"
+  }
+}

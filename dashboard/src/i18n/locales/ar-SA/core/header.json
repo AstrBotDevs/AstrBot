@@ -1,0 +1,140 @@
+{
+  "logoTitle": "لوحة تحكم AstrBot",
+  "version": {
+    "hasNewVersion": "يتوفر إصدار جديد من AstrBot!",
+    "dashboardHasNewVersion": "يتوفر إصدار جديد من واجهة WebUI!"
+  },
+  "buttons": {
+    "update": "تحديث",
+    "account": "الحساب",
+    "logout": "تسجيل الخروج",
+    "theme": {
+      "title": "السمة",
+      "light": "الوضع الفاتح",
+      "dark": "الوضع الداكن",
+      "system": "اتباع إعدادات النظام"
+    }
+  },
+  "updateDialog": {
+    "title": "تحديث AstrBot",
+    "currentVersion": "الإصدار الحالي",
+    "status": {
+      "checking": "جارٍ التحقق من التحديثات...",
+      "switching": "جارٍ التبديل إلى الإصدار...",
+      "updating": "جارٍ التحديث..."
+    },
+    "tabs": {
+      "release": "😊 الإصدار"
+    },
+    "advancedSettings": "الإعدادات المتقدمة",
+    "releases": "الإصدارات",
+    "updateToLatest": "التحديث إلى أحدث إصدار",
+    "showPreReleases": "إظهار الإصدارات التجريبية",
+    "preRelease": "تجريبي",
+    "preReleaseWarning": {
+      "title": "تنبيه بشأن الإصدار التجريبي",
+      "description": "الإصدارات المصنّفة كتجريبية قد تحتوي على مشكلات أو أخطاء غير معروفة، ولا يُنصح باستخدامها في بيئات الإنتاج. إذا واجهتَ أي مشكلة، يرجى زيارة ",
+      "issueLink": "مشكلات GitHub"
+    },
+    "tip": "💡 نصيحة:",
+    "tipContinue": "افتراضيًا، سيتم تنزيل ملفات واجهة WebUI المقابلة للإصدار عند تبديل الإصدارات. يوجد كود WebUI في مجلد dashboard ضمن المشروع، ويمكنك بناءه بنفسك باستخدام npm.",
+    "dockerTip": "عند تبديل الإصدارات، تحاول الترقية تحديث البرنامج الرئيسي للروبوت ولوحة التحكم معًا. إذا كنت تستخدم نشر Docker، يمكنك أيضًا إعادة سحب الصورة أو استخدام",
+    "dockerTipLink": "watchtower",
+    "dockerTipContinue": "للمراقبة وسحب الصور تلقائيًا.",
+    "table": {
+      "tag": "الوسم",
+      "publishDate": "تاريخ النشر",
+      "content": "المحتوى",
+      "sourceUrl": "رابط المصدر",
+      "actions": "الإجراءات",
+      "view": "عرض",
+      "switch": "تبديل"
+    },
+    "releaseNotes": {
+      "title": "ملاحظات الإصدار",
+      "latestLabel": "أحدث إصدار"
+    },
+    "progress": {
+      "target": "الإصدار المستهدف: ",
+      "preparing": "جارٍ تجهيز التحديث...",
+      "dashboard": "تنزيل واجهة WebUI",
+      "core": "تنزيل كود المشروع",
+      "dependencies": "جارٍ تحديث التبعيات...",
+      "restart": "جارٍ تجهيز إعادة التشغيل...",
+      "restarting": "جارٍ إعادة تشغيل AstrBot",
+      "completed": "اكتمل التحديث",
+      "successReady": "تم التحديث بنجاح",
+      "autoReloadIn": "سيتم تحديث الصفحة تلقائيًا خلال {seconds} ث",
+      "reloadNow": "تحديث الآن",
+      "failed": "تعذّر التحديث",
+      "cliUpdateRequired": "تم تشغيل AstrBot عبر واجهة سطر الأوامر (CLI)، لذلك لا يمكن تحديثه من واجهة WebUI. في حال تثبيت uv tool، شغّل الأمر uv tool upgrade astrbot. في حال تثبيت pip، شغّل الأمر python -m pip install --upgrade astrbot في بيئة Python الأصلية. ثم أعد تشغيل AstrBot.",
+      "cliUpdateGuide": "اقرأ دليل ترقية AstrBot"
+    },
+    "redirectConfirm": {
+      "title": "مغادرة AstrBot",
+      "message": "أنت على وشك فتح صفحة إصدارات GitHub. هل تريد المتابعة؟",
+      "latestLabel": "الأحدث",
+      "targetVersion": "الإصدار المستهدف: ",
+      "currentVersion": "الإصدار الحالي: ",
+      "guideTitle": "موصى به بعد فتح الصفحة:",
+      "guideStep1": "حمّل المثبّت الذي يتوافق مع نظام التشغيل والمعالج لديك.",
+      "guideStep2": "ثبّته ثم أعد تشغيل AstrBot.",
+      "guideStep3": "إذا كنت تستخدم Docker، فيُفضَّل مسار تحديث الصورة."
+    },
+    "desktopApp": {
+      "title": "تحديث تطبيق سطح المكتب",
+      "message": "تحقّق من تطبيق AstrBot لسطح المكتب وقم بترقيته.",
+      "currentVersion": "الإصدار الحالي: ",
+      "latestVersion": "أحدث إصدار: ",
+      "checking": "جارٍ التحقق من تحديثات تطبيق سطح المكتب...",
+      "hasNewVersion": "يتوفر إصدار جديد. انقر على تأكيد للترقية.",
+      "isLatest": "أنت تستخدم أحدث إصدار بالفعل",
+      "installing": "جارٍ تنزيل التحديث وتثبيته. سيُعاد تشغيل التطبيق تلقائيًا...",
+      "downloading": "جارٍ تنزيل التحديث…",
+      "verifying": "اكتمل التنزيل. جارٍ التحقق من التحديث…",
+      "applying": "جارٍ تثبيت التحديث. سيُعاد تشغيل التطبيق تلقائيًا…",
+      "checkFailed": "تعذّر التحقق من التحديثات. يرجى المحاولة لاحقًا.",
+      "installFailed": "تعذّر تنفيذ الترقية. يرجى المحاولة لاحقًا."
+    },
+    "dashboardUpdate": {
+      "title": "تحديث واجهة WebUI إلى أحدث إصدار فقط",
+      "currentVersion": "الإصدار الحالي",
+      "hasNewVersion": "يتوفر إصدار جديد!",
+      "isLatest": "أنت تستخدم أحدث إصدار بالفعل.",
+      "fallback": "استخدم هذا الخيار لإعادة تنزيل واجهة WebUI إذا تعذّر مسار التحديث الكامل.",
+      "downloadAndUpdate": "تنزيل وتحديث"
+    }
+  },
+  "accountDialog": {
+    "title": "تعديل الحساب",
+    "securityWarning": "تنبيه أمني: يرجى تغيير كلمة المرور لتأمين حسابك",
+    "securityWarningMd5": "يتضمن إصدار AstrBot الجديد تحسينات أمنية. يرجى تغيير كلمة المرور.",
+    "securityWarningUpgrade": "تم رصد تخزين كلمات المرور بخوارزمية MD5. يرجى تغيير كلمة المرور لإكمال ترقية الأمان.",
+    "form": {
+      "currentPassword": "كلمة المرور الحالية",
+      "newPassword": "كلمة المرور الجديدة",
+      "confirmPassword": "تأكيد كلمة المرور الجديدة",
+      "newUsername": "اسم المستخدم الجديد (اختياري)",
+      "passwordHint": "لا تقل عن 8 أحرف، وتشمل أحرفًا كبيرة وصغيرة وأرقامًا",
+      "confirmPasswordHint": "أعد إدخال كلمة المرور الجديدة للتأكيد",
+      "usernameHint": "اتركه فارغًا للإبقاء على اسم المستخدم الحالي",
+      "defaultCredentials": "اسم المستخدم الافتراضي هو astrbot. تُنشأ كلمة مرور أولية عند التشغيل الأول وتظهر في وحدة التحكم (Console)."
+    },
+    "validation": {
+      "passwordRequired": "يرجى إدخال كلمة المرور",
+      "passwordMinLength": "يجب ألا تقل كلمة المرور عن 8 أحرف",
+      "passwordUppercase": "يجب أن تتضمن كلمة المرور حرفًا لاتينيًا كبيرًا واحدًا على الأقل",
+      "passwordLowercase": "يجب أن تتضمن كلمة المرور حرفًا لاتينيًا صغيرًا واحدًا على الأقل",
+      "passwordDigit": "يجب أن تتضمن كلمة المرور رقمًا واحدًا على الأقل",
+      "passwordMatch": "كلمتا المرور غير متطابقتين",
+      "usernameMinLength": "يجب ألا يقل اسم المستخدم عن 3 أحرف"
+    },
+    "actions": {
+      "save": "حفظ التغييرات",
+      "cancel": "إلغاء"
+    },
+    "messages": {
+      "updateFailed": "تعذّر التحديث، يرجى المحاولة مرة أخرى"
+    }
+  }
+}

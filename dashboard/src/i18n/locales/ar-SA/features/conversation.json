@@ -1,0 +1,176 @@
+{
+  "title": "إدارة المحادثات",
+  "subtitle": "إدارة سجل محادثات المستخدمين وعرضه",
+  "filters": {
+    "title": "شروط التصفية",
+    "platform": "المنصة",
+    "type": "النوع",
+    "search": "كلمات البحث",
+    "reset": "إعادة التعيين"
+  },
+  "history": {
+    "title": "سجل المحادثات",
+    "refresh": "تحديث"
+  },
+  "batch": {
+    "deleteSelected": "حذف المحدد ({count})",
+    "exportSelected": "تصدير المحدد ({count})"
+  },
+  "pagination": {
+    "itemsPerPage": "العناصر في كل صفحة",
+    "showingItems": "عرض العناصر {start}-{end} من {total}"
+  },
+  "table": {
+    "headers": {
+      "title": "عنوان المحادثة",
+      "platform": "المنصة",
+      "type": "النوع",
+      "cid": "معرّف المحادثة",
+      "umo": "مصدر الرسالة الموحّد (UMO)",
+      "sessionId": "معرّف الجلسة",
+      "createdAt": "تاريخ الإنشاء",
+      "updatedAt": "تاريخ التحديث",
+      "actions": "الإجراءات"
+    },
+    "umoDisplay": {
+      "parsed": "محلّل",
+      "raw": "UMO"
+    }
+  },
+  "actions": {
+    "view": "عرض",
+    "edit": "تعديل",
+    "delete": "حذف"
+  },
+  "messageTypes": {
+    "group": "محادثة جماعية",
+    "friend": "محادثة خاصة",
+    "unknown": "غير معروف"
+  },
+  "status": {
+    "noTitle": "محادثة بدون عنوان",
+    "unknown": "غير معروف",
+    "noData": "لا توجد سجلات محادثات",
+    "emptyContent": "محتوى المحادثة فارغ",
+    "audioNotSupported": "متصفحك لا يدعم تشغيل الصوت."
+  },
+  "dialogs": {
+    "view": {
+      "title": "تفاصيل المحادثة",
+      "editMode": "تعديل المحادثة",
+      "previewMode": "وضع المعاينة",
+      "saveChanges": "حفظ التغييرات",
+      "close": "إغلاق",
+      "confirmClose": "لديك تغييرات غير محفوظة. هل تريد الإغلاق بالتأكيد؟"
+    },
+    "edit": {
+      "title": "تعديل معلومات المحادثة",
+      "titleLabel": "عنوان المحادثة",
+      "titlePlaceholder": "أدخل عنوان المحادثة",
+      "cancel": "إلغاء",
+      "save": "حفظ"
+    },
+    "delete": {
+      "title": "تأكيد الحذف",
+      "message": "هل تريد حذف المحادثة {title}؟ لا يمكن التراجع عن هذا الإجراء.",
+      "cancel": "إلغاء",
+      "confirm": "حذف"
+    },
+    "batchDelete": {
+      "title": "تأكيد الحذف الجماعي",
+      "message": "هل تريد حذف المحادثات المحددة؟ العدد: {count}. لا يمكن التراجع عن هذا الإجراء، فتابع بحذر!",
+      "andMore": "وعدد آخر: {count}",
+      "cancel": "إلغاء",
+      "confirm": "الحذف الجماعي",
+      "warning": "تحذير: لا يمكن التراجع عن هذا الإجراء!"
+    }
+  },
+  "messages": {
+    "fetchError": "تعذّر جلب قائمة المحادثات",
+    "saveSuccess": "تم الحفظ بنجاح",
+    "saveError": "تعذّر الحفظ",
+    "deleteSuccess": "تم الحذف بنجاح",
+    "deleteError": "تعذّر الحذف",
+    "historyError": "تعذّر جلب سجل المحادثات",
+    "historySaveSuccess": "تم حفظ سجل المحادثة بنجاح",
+    "historySaveError": "تعذّر حفظ سجل المحادثة",
+    "invalidJson": "تنسيق JSON غير صالح",
+    "noItemSelected": "يرجى اختيار المحادثات المراد حذفها أولًا",
+    "batchDeleteSuccess": "تم حذف المحادثات بنجاح. العدد: {count}",
+    "batchDeleteError": "تعذّر الحذف الجماعي",
+    "batchDeletePartial": "اكتمل الحذف. تم بنجاح: {deleted}، وفشل: {failed}",
+    "exportSuccess": "تم التصدير بنجاح",
+    "exportError": "تعذّر التصدير",
+    "noItemSelectedForExport": "يرجى اختيار المحادثات المراد تصديرها أولًا",
+    "copySuccess": "تم النسخ",
+    "copyError": "تعذّر النسخ"
+  },
+  "workspace": {
+    "legacy": "العودة إلى الواجهة القديمة",
+    "newVersion": "استخدام الإصدار الجديد",
+    "filters": {
+      "title": "المرشّحات",
+      "keyword": "بحث",
+      "keywordPlaceholder": "بحث في العناوين ومحتوى الرسائل",
+      "robots": "معرّف الروبوت",
+      "robotEmpty": "لا توجد محادثات لأي روبوت مُهيّأ",
+      "types": "نوع المحادثة",
+      "umo": "UMO",
+      "umoPlaceholder": "أدخل UMO كاملًا أو جزئيًا",
+      "sort": "الفرز",
+      "reset": "مسح المرشّحات",
+      "close": "إغلاق المرشّحات",
+      "done": "تم",
+      "updatedDesc": "الأحدث تحديثًا",
+      "createdDesc": "الأحدث إنشاءً",
+      "updatedAsc": "الأقدم تحديثًا",
+      "createdAsc": "الأقدم إنشاءً"
+    },
+    "list": {
+      "title": "المحادثات",
+      "total": "الإجمالي: {count}",
+      "sessionTotal": "عدد الجلسات: {count}",
+      "selected": "المحدد: {count}",
+      "groupBySession": "التجميع حسب الجلسة",
+      "conversationCount": "عدد المحادثات: {count}",
+      "selectPage": "تحديد هذه الصفحة",
+      "empty": "لا توجد محادثات بعد",
+      "filteredEmpty": "لا توجد محادثات تطابق هذه المرشّحات",
+      "previous": "السابق",
+      "next": "التالي",
+      "page": "الصفحة {page} من {total}"
+    },
+    "preview": {
+      "title": "معاينة المحادثة",
+      "close": "إغلاق المعاينة",
+      "loading": "جارٍ تحميل المحادثة",
+      "empty": "لا توجد رسائل في هذه المحادثة",
+      "copyUmo": "نسخ UMO",
+      "rawData": "البيانات الخام",
+      "copyRawData": "نسخ البيانات الخام",
+      "messageCount": "عدد الرسائل: {count}",
+      "markdown": "عرض Markdown",
+      "fontSize": "حجم النص",
+      "smallerText": "تصغير النص",
+      "largerText": "تكبير النص",
+      "structuredData": "المحتوى المنظّم",
+      "toolCall": "استدعاء الأداة",
+      "reasoning": "الاستدلال",
+      "image": "صورة الرسالة",
+      "roles": {
+        "user": "المستخدم",
+        "assistant": "المساعد",
+        "system": "النظام",
+        "developer": "المطوّر",
+        "tool": "نتيجة الأداة",
+        "function": "نتيجة الدالة"
+      }
+    },
+    "actions": {
+      "editTitle": "تعديل العنوان",
+      "export": "تصدير",
+      "delete": "حذف",
+      "refresh": "تحديث"
+    }
+  }
+}
