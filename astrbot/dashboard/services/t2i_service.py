@@ -77,13 +77,19 @@ class T2iService:
             raise T2iServiceError("Content is required.", 400)
 
         try:
-            self.manager.update_template(name, content)
+            previous_content = self.manager.update_template(name, content)
             active_template = self.config.get("t2i_active_template", "base")
-            if name == active_template:
-                await self.reload_all_pipeline_schedulers()
-                message = f"模板 '{name}' 已更新并重新加载。"
-            else:
-                message = f"模板 '{name}' 已更新。"
+            try:
+                if name == active_template:
+                    await self.reload_all_pipeline_schedulers()
+                    message = f"模板 '{name}' 已更新并重新加载。"
+                else:
+                    message = f"模板 '{name}' 已更新。"
+            except Exception:
+                self.manager.restore_template(name, previous_content, content)
+                raise
+        except FileNotFoundError as exc:
+            raise T2iServiceError("Template not found.", 404) from exc
         except ValueError as exc:
             raise T2iServiceError(str(exc), 400) from exc
         except Exception as exc:
