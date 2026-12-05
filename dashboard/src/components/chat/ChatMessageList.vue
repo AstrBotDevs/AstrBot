@@ -7,7 +7,7 @@
     <div class="messages-list">
       <div
         v-for="(msg, msgIndex) in messages"
-        :key="msg.id || `${msgIndex}-${msg.created_at || ''}`"
+        :key="rowKey(msg, msgIndex)"
         class="message-row"
         :class="isUserMessage(msg) ? 'from-user' : 'from-bot'"
         :data-message-id="msg.id == null ? undefined : String(msg.id)"
@@ -17,7 +17,10 @@
           class="bot-avatar"
           :size="avatarSize"
         >
-          <span class="bot-avatar-symbol" aria-hidden="true">✦</span>
+          <ChatUILogo
+            class="bot-avatar-logo"
+            :animated="isMessageStreaming(msg, msgIndex)"
+          />
         </v-avatar>
 
         <div class="message-stack">
@@ -577,6 +580,7 @@ import type {
 } from "@/composables/useMessages";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { copyToClipboard } from "@/utils/clipboard";
+import ChatUILogo from "@/components/chat/ChatUILogo.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -680,6 +684,23 @@ function shouldShowMessageBubble(message: ChatRecord) {
     messageContent(message).isLoading ||
     bubbleParts(message).length > 0
   );
+}
+
+// A reply gets its saved id when it ends, and history may then replace it
+// with the saved copy. Keep the row's first key through both, so the row (and
+// its avatar finishing its animation) is not re-created.
+const rowKeyByRecord = new WeakMap<ChatRecord, string>();
+const rowKeyById = new Map<string, string>();
+function rowKey(message: ChatRecord, messageIndex: number) {
+  const id = message.id == null || message.id === "" ? "" : String(message.id);
+  const key =
+    rowKeyByRecord.get(message) ||
+    (id && rowKeyById.get(id)) ||
+    id ||
+    `${messageIndex}-${message.created_at || ""}`;
+  rowKeyByRecord.set(message, key);
+  if (id) rowKeyById.set(id, key);
+  return key;
 }
 
 function isMessageStreaming(message: ChatRecord, messageIndex: number) {
@@ -1154,15 +1175,10 @@ function formatDuration(seconds: number) {
   user-select: none;
 }
 
-.bot-avatar-symbol {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 30px;
-  margin-top: -2px;
-  line-height: 0;
+.bot-avatar-logo {
+  width: 30px;
+  height: 30px;
   pointer-events: none;
-  user-select: none;
 }
 
 .message-bubble {
@@ -1485,8 +1501,9 @@ function formatDuration(seconds: number) {
   max-width: 78%;
 }
 
-.variant-thread .bot-avatar-symbol {
-  font-size: 24px;
+.variant-thread .bot-avatar-logo {
+  width: 24px;
+  height: 24px;
 }
 
 .variant-thread .from-bot .bot-avatar {
