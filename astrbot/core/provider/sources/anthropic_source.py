@@ -29,6 +29,7 @@ from astrbot.core.utils.network_utils import (
 )
 
 from ..headers import build_conversation_headers, build_provider_headers
+from ..modalities import AUDIO_NOT_RECEIVED_HINT
 from ..register import register_provider_adapter
 from .chat_request import chat_request
 from .request_retry import retry_provider_request
@@ -199,7 +200,13 @@ class ProviderAnthropic(Provider):
         """
         system_prompt = ""
         new_messages = []
-        for message in messages:
+        # The Messages API has no audio input block. Audio in the current user
+        # message gets the full hint; older turns keep a short placeholder so
+        # the model is not told again on every request.
+        current_user_index = max(
+            (i for i, m in enumerate(messages) if m["role"] == "user"), default=-1
+        )
+        for index, message in enumerate(messages):
             if message["role"] == "system":
                 system_prompt = message["content"] or "<empty system prompt>"
             elif message["role"] == "assistant":
@@ -319,7 +326,9 @@ class ProviderAnthropic(Provider):
                             converted_content.append(
                                 {
                                     "type": "text",
-                                    "text": "[Audio Attachment]",
+                                    "text": AUDIO_NOT_RECEIVED_HINT
+                                    if index == current_user_index
+                                    else "[Audio Attachment]",
                                 }
                             )
                         else:
@@ -1042,8 +1051,6 @@ class ProviderAnthropic(Provider):
         elif image_urls:
             # 如果没有文本但有图片，添加占位文本
             content.append({"type": "text", "text": "[Image]"})
-        elif audio_urls:
-            content.append({"type": "text", "text": "[Audio]"})
         elif extra_user_content_parts:
             # 如果只有额外内容块，也需要添加占位文本
             content.append({"type": "text", "text": " "})
@@ -1069,8 +1076,9 @@ class ProviderAnthropic(Provider):
                 if image_dict:
                     content.append(image_dict)
         if audio_urls:
+            # The Anthropic Messages API has no audio input block.
             for _audio_path in audio_urls:
-                content.append({"type": "text", "text": "[Audio]"})
+                content.append({"type": "text", "text": AUDIO_NOT_RECEIVED_HINT})
 
         # 如果只有主文本且没有额外内容块和图片，返回简单格式以保持向后兼容
         if (
