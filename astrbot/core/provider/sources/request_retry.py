@@ -29,8 +29,10 @@ REQUEST_RETRY_STATUS_CODES = {408, 409, 429, 500, 502, 503, 504, 529}
 _NON_RETRYABLE_EXHAUSTION_MARKERS = (
     "无可用凭证",
     "无可用渠道",
+    "无可用节点",
     "no available credential",
     "no available channel",
+    "upstream channel unavailable",
     "no healthy upstream",
     "insufficient quota",
 )
