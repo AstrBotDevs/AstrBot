@@ -37,7 +37,7 @@
   "closeDetails": "关闭详情",
   "pagination": {
     "perPage": "每页条数",
-    "range": "第 {0}–{1} 条，共 {2} 条"
+    "range": "第 {start}–{end} 条，共 {total} 条"
   },
   "messagePreview": {
     "expand": "展开全文",

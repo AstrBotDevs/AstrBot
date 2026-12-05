@@ -60,7 +60,10 @@ let historyRequest = 0;
 let detailRequest = 0;
 let queryTimer = null;
 let liveRefreshTimer = null;
+let liveRefreshTimerDelay = 0;
 let pendingLiveRefresh = false;
+let liveRefreshFollowUps = 0;
+let historyRetryDelay = 0;
 const clockNow = ref(Date.now() / 1000);
 const durationTimer = ref(null);
 const connected = ref(false);
@@ -94,6 +97,8 @@ let hasOpenedStream = false;
 const eventIndex = new Map();
 // SSE traces stay listed until the asynchronous history write exposes them.
 const liveTraceIds = new Set();
+// Traces evicted from page one that may still emit span updates.
+const retiredTraceIds = new Set();
 const umoNames = ref({});
 const plugins = ref({});
 const failedPluginLogos = reactive(new Set());
@@ -129,6 +134,13 @@ const pageRangeStart = computed(() =>
 );
 const pageRangeEnd = computed(() =>
   Math.min(historyPage.value * pageSize.value, totalRecords.value),
+);
+const pageRangeText = computed(() =>
+  tm("pagination.range", {
+    start: pageRangeStart.value,
+    end: pageRangeEnd.value,
+    total: totalRecords.value,
+  }),
 );
 
 const actionLabels = {
@@ -597,11 +609,19 @@ function processNewTraces(newTraces) {
     removed.forEach((event) => {
       eventIndex.delete(event.span_id);
       liveTraceIds.delete(event.span_id);
+      retireTrace(event.span_id);
     });
   }
 }
 
-async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNew = false) {
+function retireTrace(traceId) {
+  retiredTraceIds.add(traceId);
+  if (retiredTraceIds.size > maxItems) {
+    retiredTraceIds.delete(retiredTraceIds.values().next().value);
+  }
+}
+
+async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNew = false, live = false) {
   const request = ++historyRequest;
   historyBusy.value = true;
   historyError.value = "";
@@ -641,6 +661,10 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     const isDefaultFirstPage = historyPage.value === 1
       && !hasActiveServerFilters.value;
     const serverTraceIds = new Set(traces.map((trace) => trace.trace_id));
+    for (const traceId of serverTraceIds) {
+      liveTraceIds.delete(traceId);
+      retiredTraceIds.delete(traceId);
+    }
     if (isDefaultFirstPage) {
       // The writer commits asynchronously: keep SSE traces the server does not
       // expose yet, but drop ones that no longer fit page one.
@@ -650,31 +674,38 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
         : -Infinity;
       for (const traceId of liveTraceIds) {
         const event = eventIndex.get(traceId);
-        if (!event || serverTraceIds.has(traceId) || event.first_time < cutoff) {
-          liveTraceIds.delete(traceId);
-        }
+        if (!event || event.first_time < cutoff) liveTraceIds.delete(traceId);
       }
-    } else {
-      liveTraceIds.clear();
     }
-    const keep = new Set([...serverTraceIds, ...liveTraceIds]);
+    const keep = new Set([
+      ...serverTraceIds,
+      ...(isDefaultFirstPage ? liveTraceIds : []),
+    ]);
     const newTraceIds = traces
       .map((trace) => trace.trace_id)
       .filter((traceId) => traceId && !eventIndex.has(traceId));
     processNewTraces(traces.map((trace) => ({ trace })));
-    events.value = events.value.filter((event) => keep.has(event.span_id));
+    events.value = [...keep]
+      .map((traceId) => eventIndex.get(traceId))
+      .filter(Boolean)
+      .sort((a, b) => b.first_time - a.first_time);
     if (isDefaultFirstPage) {
       for (const event of events.value.splice(pageSize.value)) {
         eventIndex.delete(event.span_id);
         liveTraceIds.delete(event.span_id);
+        retireTrace(event.span_id);
       }
     }
     for (const traceId of liveTraceIds) {
       if (!eventIndex.has(traceId)) liveTraceIds.delete(traceId);
     }
-    const indexedIds = new Set(keep);
+    const indexedIds = new Set([...keep, ...liveTraceIds]);
     if (selectedSpanId.value) indexedIds.add(selectedSpanId.value);
-    for (const id of eventIndex.keys()) if (!indexedIds.has(id)) eventIndex.delete(id);
+    for (const [id, event] of eventIndex) {
+      if (indexedIds.has(id)) continue;
+      eventIndex.delete(id);
+      if (!event.completed) retireTrace(id);
+    }
     if (animateNew && isDefaultFirstPage) {
       const animatedTraceIds = [];
       for (const traceId of newTraceIds) {
@@ -689,7 +720,7 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
       }
       animateTraceListInsertion(animatedTraceIds);
     }
-    totalRecords.value = (data.total || 0) + liveTraceIds.size;
+    totalRecords.value = (data.total || 0) + (isDefaultFirstPage ? liveTraceIds.size : 0);
     historyPage.value = data.page || historyPage.value;
     storageWarning.value = Boolean(data.storage?.error || data.storage?.dropped);
     if (reset && selectedSpanId.value) loadTraceDetail(selectedSpanId.value);
@@ -700,9 +731,31 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     if (request === historyRequest) {
       historyBusy.value = false;
       loading.value = false;
-      if (pendingLiveRefresh) {
-        pendingLiveRefresh = false;
-        fetchTraceHistory();
+      if (historyError.value) {
+        // Keep live refreshes throttled while the history endpoint is down.
+        historyRetryDelay = Math.min(Math.max(historyRetryDelay * 2, 1000), maxRetryDelay);
+        liveRefreshFollowUps = 0;
+        if (liveRefreshTimer) {
+          clearTimeout(liveRefreshTimer);
+          liveRefreshTimer = null;
+          liveRefreshTimerDelay = 0;
+          pendingLiveRefresh = true;
+        }
+        if (pendingLiveRefresh) {
+          pendingLiveRefresh = false;
+          scheduleLiveRefresh(historyRetryDelay);
+        }
+      } else {
+        historyRetryDelay = 0;
+        if (pendingLiveRefresh) {
+          pendingLiveRefresh = false;
+          scheduleLiveRefresh(0);
+        } else if (live && liveRefreshFollowUps < 2) {
+          // Two deferred looks cover the usual async commit delay; a commit
+          // signal would be needed if writes can lag longer.
+          scheduleLiveRefresh(800 * 2 ** liveRefreshFollowUps);
+          liveRefreshFollowUps += 1;
+        }
       }
     }
   }
@@ -731,6 +784,24 @@ watch([searchText, selectedFilters], () => {
   queryTimer = setTimeout(() => fetchTraceHistory(), 250);
 }, { deep: true });
 
+function scheduleLiveRefresh(delay = 400) {
+  const wait = Math.max(delay, historyRetryDelay);
+  if (liveRefreshTimer) {
+    if (wait >= liveRefreshTimerDelay) return;
+    clearTimeout(liveRefreshTimer);
+  }
+  liveRefreshTimerDelay = wait;
+  liveRefreshTimer = setTimeout(() => {
+    liveRefreshTimer = null;
+    liveRefreshTimerDelay = 0;
+    if (historyBusy.value) {
+      pendingLiveRefresh = true;
+      return;
+    }
+    fetchTraceHistory(true, false, false, true);
+  }, wait);
+}
+
 function connectSSE() {
   if (eventSource.value) eventSource.value.close();
   const token = localStorage.getItem("token");
@@ -757,10 +828,15 @@ function connectSSE() {
       if (payload?.type === "trace") {
         const traceId = payload.trace?.trace_id || payload.span?.trace_id || payload.span_id;
         const wasKnown = eventIndex.has(traceId);
+        const wasRetired = !wasKnown && retiredTraceIds.has(traceId);
         // Page one absorbs new traces locally; later pages refetch because their boundaries shift.
         const canInsertLive = historyPage.value === 1
           && !hasActiveServerFilters.value;
-        if (wasKnown || canInsertLive) {
+        if (wasRetired) {
+          if (payload.trace?.state && payload.trace.state !== "running") {
+            retiredTraceIds.delete(traceId);
+          }
+        } else if (wasKnown || canInsertLive) {
           processNewTraces([payload]);
           if (!wasKnown && eventIndex.has(traceId)) {
             liveTraceIds.add(traceId);
@@ -776,21 +852,16 @@ function connectSSE() {
             for (const event of overflow) {
               eventIndex.delete(event.span_id);
               liveTraceIds.delete(event.span_id);
+              retireTrace(event.span_id);
             }
             if (overflow.some((event) => event.span_id === selectedSpanId.value)) {
               selectedSpanId.value = null;
             }
           }
         }
-        if (!wasKnown && !canInsertLive && !liveRefreshTimer) {
-          liveRefreshTimer = setTimeout(() => {
-            liveRefreshTimer = null;
-            if (historyBusy.value) {
-              pendingLiveRefresh = true;
-              return;
-            }
-            fetchTraceHistory();
-          }, 400);
+        if (!wasKnown && !wasRetired && !canInsertLive) {
+          liveRefreshFollowUps = 0;
+          scheduleLiveRefresh();
         }
         if (payload.storage_accepted === false) storageWarning.value = true;
       }
@@ -836,10 +907,6 @@ function selectEvent(spanId) {
 
 function clearSearch() {
   searchText.value = "";
-}
-
-function resetFilters() {
-  selectedFilters.value = [];
 }
 
 function getFocusableElements(container) {
@@ -1221,7 +1288,7 @@ onBeforeUnmount(() => {
       >
         <div class="trace-filter-heading">
           <span>{{ tm("filters.title") }}</span>
-          <v-btn v-if="hasActiveFilters" size="small" variant="text" @click="resetFilters">{{ tm("filters.reset") }}</v-btn>
+          <v-btn v-if="hasActiveFilters" size="small" variant="text" @click="selectedFilters = []">{{ tm("filters.reset") }}</v-btn>
           <button type="button" class="icon-button" :aria-label="tm('filters.close')" @click="closeFilters"><X :size="16" aria-hidden="true" /></button>
         </div>
         <div class="trace-filter-options">
@@ -1311,7 +1378,7 @@ onBeforeUnmount(() => {
           :items-length="totalRecords"
           :items-per-page-options="[25, 50, 100]"
           :items-per-page-text="tm('pagination.perPage')"
-          :page-text="tm('pagination.range')"
+          :page-text="pageRangeText"
           :no-data-text="tm('empty')"
           @update:options="({ page, itemsPerPage }) => {
             if (page === historyPage && itemsPerPage === pageSize) return;
@@ -1393,7 +1460,7 @@ onBeforeUnmount(() => {
         </v-data-table-server>
         <div v-if="compactLayout && !loading && totalRecords > 0" class="trace-mobile-pagination">
           <span class="trace-mobile-range">
-            {{ tm("pagination.range", { '0': pageRangeStart, '1': pageRangeEnd, '2': totalRecords }) }}
+            {{ pageRangeText }}
           </span>
           <v-select
             class="trace-page-size"

@@ -37,7 +37,7 @@
   "closeDetails": "詳細を閉じる",
   "pagination": {
     "perPage": "ページあたりの件数",
-    "range": "{2} 件中 {0}–{1} 件"
+    "range": "{total} 件中 {start}–{end} 件"
   },
   "messagePreview": {
     "expand": "全文を表示",

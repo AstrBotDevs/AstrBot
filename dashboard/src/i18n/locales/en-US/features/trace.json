@@ -37,7 +37,7 @@
   "closeDetails": "Close details",
   "pagination": {
     "perPage": "Rows per page",
-    "range": "{0}–{1} of {2}"
+    "range": "{start}–{end} of {total}"
   },
   "messagePreview": {
     "expand": "Show full text",
