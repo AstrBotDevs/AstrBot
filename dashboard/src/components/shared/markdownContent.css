@@ -159,13 +159,13 @@
 }
 
 /*
- * GFM collapses a single newline inside a paragraph into a space. The renderer
- * defaults text nodes to `pre-wrap` (handy for streamed chat replies), so
- * documents opt out to match how GitHub renders the same file. Explicit hard
- * breaks (`<br>` or two trailing spaces) still break lines.
+ * Every surface keeps a single newline as a line break, matching how GitHub
+ * renders issue/PR comments (and how chat has always behaved). The renderer
+ * also defaults text nodes to `pre-wrap`; this keeps that behavior explicit
+ * after the Markdown rendering was unified.
  */
-.astrbot-markdown-shell:not(.chat-markdown) .text-node {
-  white-space: normal;
+.astrbot-markdown .text-node {
+  white-space: pre-wrap;
 }
 
 /*
