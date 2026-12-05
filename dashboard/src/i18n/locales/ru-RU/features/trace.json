@@ -37,7 +37,7 @@
   "closeDetails": "Закрыть подробности",
   "pagination": {
     "perPage": "Строк на странице",
-    "range": "{0}–{1} из {2}"
+    "range": "{start}–{end} из {total}"
   },
   "messagePreview": {
     "expand": "Показать весь текст",
