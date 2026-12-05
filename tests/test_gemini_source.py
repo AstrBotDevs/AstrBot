@@ -620,3 +620,96 @@ async def test_gemini_prepare_conversation_skips_undownloadable_images(monkeypat
         await provider._prepare_conversation(
             {"messages": [{"role": "user", "content": [img]}]}
         )
+
+
+@pytest.mark.asyncio
+async def test_gemini_handle_api_error_masks_api_key_in_logs(monkeypatch):
+    from google.genai.errors import APIError
+
+    warning_calls: list[tuple] = []
+    error_calls: list[tuple] = []
+    monkeypatch.setattr(
+        gemini_source.logger,
+        "warning",
+        lambda msg, *args, **kwargs: warning_calls.append((msg, args)),
+    )
+    monkeypatch.setattr(
+        gemini_source.logger,
+        "error",
+        lambda msg, *args, **kwargs: error_calls.append((msg, args)),
+    )
+    monkeypatch.setattr(gemini_source.asyncio, "sleep", AsyncMock())
+
+    key_a = "AIzaSyFakeSecretPrefixAlpha1234"
+    key_b = "AIzaSyFakeSecretPrefixBeta5678"
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.chosen_api_key = key_a
+    provider.provider_config = {}
+    provider.set_key = lambda new_key: setattr(provider, "chosen_api_key", new_key)
+
+    err = APIError(429, {"error": {"message": "rate limited"}})
+    keys = [key_a, key_b]
+    should_retry = await provider._handle_api_error(err, keys, key_a)
+    assert should_retry is True
+    assert len(warning_calls) == 1
+    warn_rendered = warning_calls[0][0] % warning_calls[0][1]
+    assert "****5678" in warn_rendered
+    assert key_b[:12] not in warn_rendered
+    assert key_a[:12] not in warn_rendered
+
+    with pytest.raises(Exception, match="Gemini API rate limit"):
+        await provider._handle_api_error(err, keys, key_b)
+    assert len(error_calls) == 1
+    err_rendered = error_calls[0][0] % error_calls[0][1]
+    assert "****5678" in err_rendered
+    assert key_b[:12] not in err_rendered
+    assert gemini_source._mask_api_key("") == "****"
+    assert gemini_source._mask_api_key("tiny") == "****"
+
+
+@pytest.mark.asyncio
+async def test_gemini_video_data_uri_bypasses_image_only_validation():
+    import base64
+
+    video_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+    video_data_uri = (
+        f"data:video/mp4;base64,{base64.b64encode(video_bytes).decode('ascii')}"
+    )
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+
+    assembled = await provider.assemble_context(
+        "describe this clip",
+        image_urls=[video_data_uri],
+    )
+    assert assembled["role"] == "user"
+    assert assembled["content"][1]["type"] == "image_url"
+    assert assembled["content"][1]["image_url"]["url"] == video_data_uri
+
+    contents = await provider._prepare_conversation({"messages": [assembled]})
+    assert len(contents) == 1
+    assert contents[0].parts is not None
+    assert len(contents[0].parts) == 2
+    video_part = contents[0].parts[1]
+    assert video_part.inline_data is not None
+    assert video_part.inline_data.mime_type == "video/mp4"
+    assert video_part.inline_data.data == video_bytes
+
+    encoded = await provider.encode_image_bs64(video_data_uri)
+    assert encoded == video_data_uri
+
+    # Non-video invalid data URIs still fail strict image MIME validation and are skipped cleanly.
+    bad_uri = f"data:text/plain;base64,{base64.b64encode(b'hello').decode('ascii')}"
+    bad_contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "keep"},
+                        {"type": "image_url", "image_url": {"url": bad_uri}},
+                    ],
+                }
+            ]
+        }
+    )
+    assert [p.text for p in bad_contents[0].parts or []] == ["keep"]

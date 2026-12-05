@@ -130,7 +130,9 @@ def segmented_reply_context(tmp_path: Path) -> PipelineContext:
         ),
         pytest.param("收到。你呢？我到了！", ["收到", "你呢？我到了！"], id="tone"),
         pytest.param(
-            "AstrBot插件快乐版本v4.30.0。\nAll good.  \n", ["AstrBot插件快乐版本v4.30.0", "All good"], id="whitespace"
+            "AstrBot插件快乐版本v4.30.0。\nAll good.  \n",
+            ["AstrBot插件快乐版本v4.30.0", "All good"],
+            id="whitespace",
         ),
         pytest.param(
             "看[这里。下一条。", ["看[这里", "下一条"], id="unmatched-bracket"
@@ -189,3 +191,72 @@ async def test_nonstream_reasoning_is_delivered_once_before_the_reply(
         ]
     finally:
         webchat_queue_mgr.remove_back_queue("reasoning-request")
+
+
+@pytest.mark.asyncio
+async def test_result_decorate_streaming_pre_send_hook_warns_only_once(
+    segmented_reply_context: PipelineContext,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from types import SimpleNamespace
+
+    from astrbot.core.pipeline.result_decorate import stage as decorate_stage
+
+    handler_a = SimpleNamespace(
+        handler_module_path="mod_a",
+        handler_name="on_decorate_a",
+        handler=AsyncMock(),
+    )
+    handler_b = SimpleNamespace(
+        handler_module_path="mod_b",
+        handler_name="on_decorate_b",
+        handler=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        decorate_stage.star_handlers_registry,
+        "get_handlers_by_event_type",
+        lambda *args, **kwargs: [handler_a, handler_b],
+    )
+    monkeypatch.setitem(
+        decorate_stage.star_map,
+        "mod_a",
+        SimpleNamespace(name="plugin_a", plugin_id="plugin_a"),
+    )
+    monkeypatch.setitem(
+        decorate_stage.star_map,
+        "mod_b",
+        SimpleNamespace(name="plugin_b", plugin_id="plugin_b"),
+    )
+
+    warnings: list[str] = []
+    debugs: list[str] = []
+    monkeypatch.setattr(
+        decorate_stage.logger,
+        "warning",
+        lambda msg, *args, **kwargs: warnings.append(msg % args if args else msg),
+    )
+    monkeypatch.setattr(
+        decorate_stage.logger,
+        "debug",
+        lambda msg, *args, **kwargs: debugs.append(msg % args if args else msg),
+    )
+
+    decorate = ResultDecorateStage()
+    await decorate.initialize(segmented_reply_context)
+
+    for idx in range(3):
+        event = _event(f"stream-warn-{idx}")
+        event.set_result(
+            MessageEventResult()
+            .message("streamed reply")
+            .set_result_content_type(ResultContentType.STREAMING_FINISH)
+        )
+        async for _ in decorate.process(event):
+            pass
+
+    assert handler_a.handler.await_count == 3
+    assert handler_b.handler.await_count == 3
+    stream_warnings = [msg for msg in warnings if "pre-send event hook" in msg]
+    stream_debugs = [msg for msg in debugs if "pre-send event hook" in msg]
+    assert len(stream_warnings) == 1
+    assert len(stream_debugs) == 5
