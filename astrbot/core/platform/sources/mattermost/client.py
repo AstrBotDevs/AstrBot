@@ -270,7 +270,7 @@ class MattermostClient:
                         root_id = str(replied_post.get("root_id") or segment.id)
                     except Exception as exc:
                         root_id = None
-                        logger.warning(
+                        logger.debug(
                             "Mattermost could not resolve thread root for post %s: %s",
                             segment.id,
                             exc,
