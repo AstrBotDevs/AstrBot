@@ -209,21 +209,14 @@ class ProviderGoogleGenAI(Provider):
                 keys.remove(failed_key)
             if len(keys) > 0:
                 self.set_key(random.choice(keys))
-                key_str = str(self.chosen_api_key or "")
-                masked_key = f"****{key_str[-4:]}" if len(key_str) > 4 else "****"
                 logger.warning(
-                    "Retrying with a different API key due to detected key issue: %s. Current key: %s",
+                    "Retrying with a different API key due to detected key issue: %s (%d remaining).",
                     e.message,
-                    masked_key,
+                    len(keys),
                 )
                 await asyncio.sleep(1)
                 return True
-            key_str = str(self.chosen_api_key or "")
-            masked_key = f"****{key_str[-4:]}" if len(key_str) > 4 else "****"
-            logger.error(
-                "No valid API keys remaining. Current key: %s",
-                masked_key,
-            )
+            logger.error("No valid API keys remaining.")
             raise Exception("Gemini API rate limit reached or API key issue detected.")
 
         # 连接错误处理

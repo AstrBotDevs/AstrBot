@@ -653,23 +653,23 @@ async def test_gemini_handle_api_error_masks_api_key_in_logs(monkeypatch):
     assert should_retry is True
     assert len(warning_calls) == 1
     warn_rendered = warning_calls[0][0] % warning_calls[0][1]
-    assert "****5678" in warn_rendered
+    assert "1 remaining" in warn_rendered
     assert key_b[:12] not in warn_rendered
     assert key_a[:12] not in warn_rendered
+    assert key_b[-4:] not in warn_rendered
+    assert key_a[-4:] not in warn_rendered
 
     with pytest.raises(Exception, match="Gemini API rate limit"):
         await provider._handle_api_error(err, keys, key_b)
     assert len(error_calls) == 1
-    err_rendered = error_calls[0][0] % error_calls[0][1]
-    assert "****5678" in err_rendered
+    err_rendered = (
+        error_calls[0][0] % error_calls[0][1]
+        if error_calls[0][1]
+        else error_calls[0][0]
+    )
+    assert "No valid API keys remaining." in err_rendered
     assert key_b[:12] not in err_rendered
-
-    provider.chosen_api_key = "tiny"
-    with pytest.raises(Exception, match="Gemini API rate limit"):
-        await provider._handle_api_error(err, [], "tiny")
-    short_err_rendered = error_calls[1][0] % error_calls[1][1]
-    assert "Current key: ****" in short_err_rendered
-    assert "tiny" not in short_err_rendered
+    assert key_b[-4:] not in err_rendered
 
 
 @pytest.mark.asyncio
