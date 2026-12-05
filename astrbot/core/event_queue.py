@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from asyncio import CancelledError, Event, Queue, QueueFull
+from asyncio import CancelledError, Event, Future, Queue, QueueFull
 from collections.abc import Callable
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -25,6 +25,7 @@ class EventQueue(Queue["AstrMessageEvent"]):
         self._changed = Event()
         self._space_available = Event()
         self._waiting_producers = 0
+        self._follow_ups: dict[Future, tuple[str, Callable[[], None]]] = {}
 
     async def put(self, item: AstrMessageEvent) -> None:
         waiting = False
@@ -94,12 +95,36 @@ class EventQueue(Queue["AstrMessageEvent"]):
         self._queue.rotate(index)
         return item
 
-    def wake_waiters(self) -> None:
-        """Wake blocked producers to recheck platform admission."""
+    def park_follow_up(
+        self, platform_id: str, completion: Future, close: Callable[[], None]
+    ) -> None:
+        """Keep a registered follow-up alive without occupying a pipeline slot."""
+        if self._closed:
+            raise EventQueueUnavailable("bus_closed")
+        if platform_id in self.stopped_platforms:
+            raise EventQueueUnavailable("platform_stopped")
+        if len(self._follow_ups) >= self.maxsize:
+            raise EventQueueUnavailable("follow_up_waiter_limit")
+        self._follow_ups[completion] = platform_id, close
+        completion.add_done_callback(self._finish_follow_up)
+
+    def _finish_follow_up(self, completion: Future) -> None:
+        registration = self._follow_ups.pop(completion, None)
+        if registration is not None:
+            registration[1]()
+
+    def stop_platform(self, platform_id: str) -> None:
+        """Close parked follow-ups and wake producers for the stopped platform."""
+        self.stopped_platforms.add(platform_id)
+        for completion, (owner, _) in tuple(self._follow_ups.items()):
+            if owner == platform_id:
+                self._finish_follow_up(completion)
         self._space_available.set()
 
     def close(self) -> None:
         """Reject new ingress and release producers and dispatcher waiters."""
         self._closed = True
+        for completion in tuple(self._follow_ups):
+            self._finish_follow_up(completion)
         self._space_available.set()
         self.notify_change()

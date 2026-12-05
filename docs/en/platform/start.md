@@ -36,4 +36,6 @@ Each value has a minimum of 1. When the queue fills, synchronous chat callbacks 
 
 Agent wakeups, interactive buttons, WebChat view actions, and Discord slash commands bypass chat expiration and `stall` waiting. Their asynchronous producers wait for queue space, with at most `queue_capacity` waiting producers. Above that limit, the submission fails with a separate overload reason. These are in-memory limits. Stopping a bot or shutting down AstrBot cancels its outstanding work.
 
+An empty mention can wait for a follow-up without occupying a pipeline slot. Up to `queue_capacity` such waits can remain open; additional waits are rejected and logged. Stopping a platform cancels its waits.
+
 With the `stall` rate-limit strategy, **Platform & Messages → Rate Limiting → Session stall capacity** (`platform_settings.rate_limit.stall_pending_limit`) defaults to 4 per platform-scoped session. This includes the message sleeping for the next window and messages waiting for that session's lock. Messages above the limit are discarded. The minimum is 1.

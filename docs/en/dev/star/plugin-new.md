@@ -53,7 +53,7 @@ You can add a `logo.png` file in the plugin directory as the plugin's logo. Plea
 
 You can modify (or add) the `display_name` field in the `metadata.yaml` file to serve as the plugin's display name in scenarios like the plugin marketplace, making it easier for users to read.
 
-Plugin display names and descriptions can follow the WebUI language. See [Plugin Internationalization](./guides/plugin-i18n).
+Plugin display names and descriptions can follow the WebUI language. See [Plugin Internationalization](./guides/plugin-i18n.md).
 
 ### Plugin Short Description (Optional)
 
@@ -174,7 +174,7 @@ You can use AstrBot's hot reload feature to streamline the development process.
 
 After modifying the plugin code, open `Extensions → Plugins` in the AstrBot WebUI, find your plugin, and click the refresh icon (`Reload Extension`) on its card.
 
-If the plugin fails to load due to code errors or other reasons, click its `Reload` button in the `Failed to Load Plugins` list on the same page.
+If the plugin fails to load, find its card marked `Failed to load` under `Installed`. After fixing the issue, click the refresh icon on the card to reload it.
 
 ### Plugin Dependency Management
 

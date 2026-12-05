@@ -174,7 +174,6 @@ class EventBus:
             )
             return
 
-        conf_name = conf_info.get("name") or conf_id
         with event.trace.context():
             self._print_event(event, conf_name)
         platform_id = event.get_platform_id()
@@ -223,9 +222,10 @@ class EventBus:
         Args:
             platform_id: Exact adapter instance being deleted.
         """
-        self.stopped_platforms.add(platform_id)
         if isinstance(self.event_queue, EventQueue):
-            self.event_queue.wake_waiters()
+            self.event_queue.stop_platform(platform_id)
+        else:
+            self.stopped_platforms.add(platform_id)
         retained = []
         while not self.event_queue.empty():
             event = self.event_queue.get_nowait()

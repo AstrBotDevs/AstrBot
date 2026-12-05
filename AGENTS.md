@@ -96,6 +96,9 @@ def calculate_metrics(user_id: int, force_refresh: bool = False) -> dict:
     # Inline implementation here...
 ```
 
+### Testing
+
+- PR CI selects impacted tests via `scripts/select_tests.py` (failing open to the full suite on shared/core changes); add the `run-full-tests` label or `[full-test]` in the PR title and push or re-run `Tests` to force a full 3-OS run.
 
 ## PR instructions
 
