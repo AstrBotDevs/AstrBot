@@ -810,6 +810,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     candidate_id,
                 )
             self.provider = candidate
+            has_stream_output = False
             try:
                 retrying = AsyncRetrying(
                     sleep=wait_before_retry,
@@ -885,6 +886,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     exc,
                     exc_info=True,
                 )
+                if has_stream_output:
+                    yield LLMResponse(
+                        role="err",
+                        completion_text=(
+                            f"Chat Model {candidate_id} failed after streaming "
+                            f"started: {type(exc).__name__}: {exc}"
+                        ),
+                    )
+                    return
                 continue
 
         if last_err_response:
