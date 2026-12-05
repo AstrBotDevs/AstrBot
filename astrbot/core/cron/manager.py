@@ -13,6 +13,8 @@ from apscheduler.triggers.date import DateTrigger
 from astrbot import logger
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.po import CronJob
+from astrbot.core.platform.message_session import MessageSession
+from astrbot.core.platform.message_type import MessageType
 
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
@@ -444,9 +446,14 @@ class CronJobManager:
 
     async def _run_active_agent_job(self, job: CronJob, start_time: datetime) -> None:
         payload = job.payload or {}
-        umo = str(payload.get("session") or "").strip()
-        if not umo:
-            raise ValueError(f"Cron job {job.job_id!r} has no target UMO.")
+        delivery_umo = str(payload.get("session") or "").strip()
+        umo = delivery_umo or str(
+            MessageSession(
+                platform_name="cron",
+                message_type=MessageType.OTHER_MESSAGE,
+                session_id=job.job_id,
+            )
+        )
         note = payload.get("note") or job.description or job.name
 
         extras = {
@@ -461,7 +468,7 @@ class CronJobManager:
                 "run_at": (
                     job.payload.get("run_at") if isinstance(job.payload, dict) else None
                 ),
-                "session": umo,
+                "session": delivery_umo,
             },
             "cron_payload": payload,
         }
