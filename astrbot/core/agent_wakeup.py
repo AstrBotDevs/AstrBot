@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent, WakeupSource
 from astrbot.core.platform.message_session import MessageSession
+from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.star.context import Context
 
 if TYPE_CHECKING:
@@ -43,20 +44,27 @@ async def wake_main_agent(
 
     Raises:
         ValueError: If the source or target session is invalid,
-            or the target platform adapter is unavailable.
+            or a non-cron target platform adapter is unavailable.
     """
     if stop_signal is not None and stop_signal.is_set():
         return
     session = MessageSession.from_str(umo)
     platform = ctx.get_platform_inst(session.platform_id)
     if platform is None:
-        raise ValueError(
-            f"Platform adapter {session.platform_id!r} not found for wakeup UMO {umo!r}."
+        if source != "cron" or session.platform_id != "cron":
+            raise ValueError(
+                f"Platform adapter {session.platform_id!r} not found for wakeup UMO {umo!r}."
+            )
+        # A targetless cron job uses an internal session, not a delivery adapter.
+        platform_meta = PlatformMetadata(
+            name="cron", description="CronJob", id=session.platform_id
         )
+    else:
+        platform_meta = platform.meta()
     event = AgentWakeupEvent(
         context=ctx,
         session=session,
-        platform_meta=platform.meta(),
+        platform_meta=platform_meta,
         prompt=user_prompt,
         source=source,
         source_id=source_id,
