@@ -1266,10 +1266,26 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             await self._finalize_aborted_step()
             return
         self.run_context.messages = processed_messages
-        if self._conversation_event_sink is not None and (
+        compacted = (
             processed_messages is not previous_messages
             or self.request_context_manager.revision != context_revision
+        )
+        if (
+            compacted
+            and processed_messages
+            and processed_messages[-1].role == "assistant"
+            and not processed_messages[-1].tool_calls
         ):
+            # A summary made in the middle of a turn ends with the assistant's
+            # acknowledgement. Models that do not accept a context ending with
+            # an assistant message reject the next request, so hand the turn
+            # back explicitly.
+            message = Message(
+                role="user", content="Continue the task from where you left off."
+            )
+            message._turn_continuation = True
+            processed_messages.append(message)
+        if self._conversation_event_sink is not None and compacted:
             yield self._context_response(reason="compaction", origin="system")
         self._simple_print_message_role("[AftCompact]", self.run_context.messages)
 
