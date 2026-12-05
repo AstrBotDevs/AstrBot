@@ -45,6 +45,10 @@
     "stepfunTtsHints": {
       "model": "阶跃星辰TTS模型ID，默认为stepaudio-3-tts。",
       "apiBase": "中国站默认使用 https://api.stepfun.com/v1 ，海外用户请使用 https://api.stepfun.ai/v1 。Step Plan的中国站地址为https://api.stepfun.com/step_plan/v1 ，海外站地址为 https://api.stepfun.ai/step_plan/v1 。AstrBot会自动补全 /audio/speech。"
+    },
+    "volcengineSeedTtsHints": {
+      "model": "火山引擎 Seed TTS 3.0 模型 ID，默认 doubao-seed-tts-3.0；BytePlus 国际站为 dola-seed-tts-3.0。",
+      "apiBase": "中国站默认地址 https://voice.cn-beijing.volces.com ，BytePlus 国际站可使用 https://voice.ap-southeast-1.bytepluses.com 。AstrBot 会自动拼接 /api/v3/text-to-speech/{voice_id}/streaming。"
     }
   },
   "availability": {
