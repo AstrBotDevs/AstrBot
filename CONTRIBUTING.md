@@ -61,7 +61,7 @@ uv run ruff check .
 
 #### 测试政策
 
-测试是有成本的：CI 会在 Ubuntu / Windows / macOS 三矩阵全量运行 `tests/`，每个新增测试都会加进此后**所有** PR 的运行时间。判断标准不是“写没写测试”，而是“这个测试能不能防住一个说得清的风险”。以下细则与 `AGENTS.md` 的 Testing policy 保持一致。
+测试是有成本的：全量运行时会在 Ubuntu / Windows / macOS 三矩阵跑完整个 `tests/`，而多数 PR 还会额外运行与其改动相关的测试——新增测试会同时进入这两条路径。判断标准不是“写没写测试”，而是“这个测试能不能防住一个说得清的风险”。以下细则与 `AGENTS.md` 的 Testing policy 保持一致。
 
 - **默认复用既有覆盖**：先看现有测试能否证明你的改动；能证明就不必新增。
 - **按风险配置测试，不按配额。** 常规改动有一个很小的默认预算：修 bug 一个回归测试；新功能最多三个行为测试；重构最多一个特征测试。**高风险面不受这个预算限制**：权限与鉴权、并发、存储结构或迁移、协议与解析、金额/时间运算、调用方很多的共享接口。这些地方按“点得出名的失败模式”写够测试，并在 PR 描述里列出这些失败模式——reviewer 看的是清单，不是数量。
@@ -121,12 +121,13 @@ uv run python scripts/prepare_release.py X.Y.Z --commit --push
 
 脚本会同步 `pyproject.toml` 与 `astrbot/__init__.py` 的版本号、生成 `changelogs/vX.Y.Z.md`，并执行必要的 Python 检查。
 
-随后从 `release/X.Y.Z` 向 `master` 提交 PR，标题使用语义化前缀，例如 `chore: bump version to X.Y.Z`。合并后在 `master` 上打 tag，确保 tag 指向实际合并的代码：
+随后从 `release/X.Y.Z` 向 `master` 提交 PR，标题使用语义化前缀，例如 `chore: bump version to X.Y.Z`。合并后打 tag，**先确认 `master` 顶端就是该 PR 的合并提交**——如果期间有其他 PR 合入，请对那个合并提交打 tag，而不是对最新的 `master`：
 
 ```bash
 git checkout master
 git pull --ff-only origin master
-git tag vX.Y.Z
+git log --oneline -1            # 核对顶端是否就是发布 PR 的合并提交
+git tag vX.Y.Z                  # 若 master 已前进：git tag vX.Y.Z <merge-commit>
 git push origin vX.Y.Z
 ```
 
@@ -195,7 +196,7 @@ If you use VSCode, install the `Ruff` extension. The repository ships pre-commit
 
 #### Testing policy
 
-Tests are not free: CI runs the whole `tests/` tree on Ubuntu / Windows / macOS, so every new test is added to the runtime of every future PR. Judge tests by the risk they guard, not by their count. The rules below mirror the Testing policy in `AGENTS.md`.
+Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. Judge tests by the risk they guard, not by their count. The rules below mirror the Testing policy in `AGENTS.md`.
 
 - **Default: reuse existing coverage** — check whether the current suite already proves your change; if it does, no new test is needed.
 - **Size tests to risk, not to a quota**: routine changes have a small default budget — bug fix one regression test, feature up to three behavioural tests, refactor at most one characterization test. High-risk surfaces are **exempt** from that budget: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, and shared interfaces with many callers. There, add as many focused tests as the named failure modes require, and list those failure modes in the PR description — reviewers check the list, not the count.
@@ -255,12 +256,13 @@ uv run python scripts/prepare_release.py X.Y.Z --commit --push
 
 The script updates the version in `pyproject.toml` and `astrbot/__init__.py`, creates `changelogs/vX.Y.Z.md`, and runs the required Python checks.
 
-Open a PR from `release/X.Y.Z` to `master`. The PR title must use the conventional commit format, for example `chore: bump version to X.Y.Z`. After the release PR is merged, create and push the tag from the updated `master` branch so the tag points to the exact code that was merged:
+Open a PR from `release/X.Y.Z` to `master`. The PR title must use the conventional commit format, for example `chore: bump version to X.Y.Z`. After the release PR is merged, **first confirm that `master`'s tip is that PR's merge commit** — if other PRs landed in between, tag the merge commit rather than the latest `master`:
 
 ```bash
 git checkout master
 git pull --ff-only origin master
-git tag vX.Y.Z
+git log --oneline -1            # confirm this is the release PR's merge commit
+git tag vX.Y.Z                  # if master advanced: git tag vX.Y.Z <merge-commit>
 git push origin vX.Y.Z
 ```
 

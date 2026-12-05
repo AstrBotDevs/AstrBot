@@ -8,9 +8,10 @@ file.
 
 ## Testing policy
 
-Tests are not free: CI runs the whole `tests/` tree on Ubuntu / Windows / macOS,
-so every new test is added to the runtime of every future PR. Judge tests by the
-risk they guard, not by their count.
+Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu /
+Windows / macOS, and most pull requests additionally run the tests their diff
+affects. Every new test lands in both paths. Judge tests by the risk they guard,
+not by their count.
 
 - **Default: reuse existing coverage.** Add a test when you can name the risk it
   guards — and when you can, adding it is encouraged.

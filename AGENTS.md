@@ -50,10 +50,10 @@ uv run ruff check .
 
 ## Testing policy
 
-Tests are not free: CI runs the whole `tests/` tree on Ubuntu / Windows / macOS,
-so every new test is added to the runtime of every future PR. The question is not
-"did you write a test" but "does this test guard something that could break
-silently".
+Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu /
+Windows / macOS, and most pull requests additionally run the tests their diff
+affects. Every new test lands in both paths. The question is not "did you write
+a test" but "does this test guard something that could break silently".
 
 - **Default: reuse existing coverage.** Add a test only when you can name the
   risk it guards — and when you can, adding it is encouraged, not merely
