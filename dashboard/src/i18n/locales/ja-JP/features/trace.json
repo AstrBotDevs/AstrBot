@@ -86,6 +86,7 @@
     "timestamp": "タイムスタンプ",
     "message": "メッセージ",
     "sender": "送信者",
+    "spans": "Span 数",
     "spansHint": "メッセージのルートを含む実際の Span 数。イベントは含まず、折りたたんでも変わりません。"
   },
   "chips": {
