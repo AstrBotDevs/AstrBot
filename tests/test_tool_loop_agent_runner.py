@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import ImageURLPart, Message, TextPart
+from astrbot.core.agent.message import FileURLPart, ImageURLPart, Message, TextPart
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -968,7 +968,7 @@ async def test_gemini_parallel_tool_responses_own_their_images(
 
     history = gemini._ensure_message_to_dicts(runner.run_context.messages)
     contents = await gemini._prepare_conversation(
-        {"model": "gemini-3-flash-preview", "messages": history}
+        {"model": "gemini-3-flash-preview", "messages": history}, client=MagicMock()
     )
     parts = contents[-1].parts
     responses = [p.function_response for p in parts if p.function_response]
@@ -1132,6 +1132,82 @@ async def test_runner_clears_tools_for_provider_without_tool_use(
         pass
 
     assert provider.received_func_tools == [None]
+
+
+@pytest.mark.asyncio
+async def test_fallback_provider_receives_file_parts_after_text_provider_fails(
+    runner, mock_hooks, tool_set
+):
+    history_with_file = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Old turn"},
+                {
+                    "type": "file_url",
+                    "file_url": {
+                        "url": "/tmp/old.docx",
+                        "name": "old.docx",
+                        "mime_type": None,
+                    },
+                },
+            ],
+        },
+        {"role": "assistant", "content": "Done."},
+    ]
+    current_file = FileURLPart(
+        file_url=FileURLPart.FileURL(url="/tmp/new.docx", name="new.docx")
+    )
+
+    non_file_provider = MockProvider()
+    non_file_provider.text_chat = AsyncMock(side_effect=RuntimeError("Unavailable"))
+    file_provider = CapturingProvider(modalities=[])
+    file_provider.supports_file_input = True
+    await runner.reset(
+        provider=non_file_provider,
+        fallback_providers=[file_provider],
+        request=ProviderRequest(
+            prompt="Check this",
+            extra_user_content_parts=[
+                TextPart(text="[File Attachment: name new.docx, path /tmp/new.docx]"),
+                current_file,
+            ],
+            func_tool=tool_set,
+            contexts=history_with_file,
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=MockToolExecutor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    async for _ in runner.step_until_done(1):
+        pass
+
+    primary_payload = non_file_provider.text_chat.await_args.kwargs
+    assert current_file not in primary_payload["extra_user_content_parts"]
+    sent_non_file = primary_payload["contexts"]
+    assert sent_non_file[0]["content"] == [
+        {"type": "text", "text": "Old turn"},
+        {"type": "text", "text": "[File]"},
+    ]
+    assert sent_non_file[2]["content"] == [
+        {"type": "text", "text": "Check this"},
+        {
+            "type": "text",
+            "text": "[File Attachment: name new.docx, path /tmp/new.docx]",
+        },
+        {"type": "text", "text": "[File]"},
+    ]
+
+    sent_file = file_provider.received_contexts[0]
+    assert any(
+        isinstance(part, FileURLPart) and part.file_url.name == "old.docx"
+        for part in sent_file[0].content
+    )
+    assert any(
+        isinstance(part, FileURLPart) and part.file_url.name == "new.docx"
+        for part in sent_file[2].content
+    )
 
 
 @pytest.mark.asyncio

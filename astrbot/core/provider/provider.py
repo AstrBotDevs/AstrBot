@@ -75,6 +75,8 @@ class AbstractProvider(abc.ABC):
 class Provider(AbstractProvider):
     """Chat Provider"""
 
+    supports_file_input: bool = False
+
     def __init__(
         self,
         provider_config: dict,

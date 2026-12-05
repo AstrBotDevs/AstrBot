@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -5,6 +6,7 @@ import httpx
 import pytest
 from google.genai import types
 from google.genai.client import AsyncClient
+from google.genai.errors import APIError
 
 import astrbot.core.message.components as Comp
 import astrbot.core.provider.sources.gemini_source as gemini_source
@@ -126,7 +128,8 @@ async def test_gemini_prepare_conversation_keeps_normal_user_first_history():
                 {"role": "assistant", "content": "assistant turn"},
                 {"role": "user", "content": "current user turn"},
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
 
     assert [type(content) for content in contents] == [
@@ -148,7 +151,8 @@ async def test_gemini_prepare_conversation_preserves_user_model_history():
                 {"role": "user", "content": "user turn"},
                 {"role": "assistant", "content": "assistant turn"},
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
 
     assert [type(content) for content in contents] == [
@@ -183,7 +187,8 @@ async def test_gemini_prepare_conversation_resolves_local_history_image(tmp_path
                     ],
                 }
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
 
     assert contents[0].parts is not None
@@ -223,7 +228,8 @@ async def test_gemini_prepare_conversation_resolves_url_history_audio(monkeypatc
                 {"role": "assistant", "content": "Received."},
                 {"role": "user", "content": "Reply in text."},
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
 
     assert contents[0].parts is not None
@@ -526,6 +532,115 @@ async def test_gemini_stream_keeps_reasoning_from_tool_call_chunk(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_gemini_prepare_conversation_inlines_office_file_and_skips_unsupported(
+    tmp_path,
+):
+    docx_path = tmp_path / "hash_without_ext"
+    docx_bytes = b"PK\x03\x04fake-docx-content"
+    docx_path.write_bytes(docx_bytes)
+    zip_path = tmp_path / "archive.zip"
+    zip_path.write_bytes(b"PK\x03\x04archive")
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+
+    contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Summarize this"},
+                        {
+                            "type": "file_url",
+                            "file_url": {
+                                "url": str(docx_path),
+                                "name": "report.docx",
+                            },
+                        },
+                        {
+                            "type": "file_url",
+                            "file_url": {
+                                "url": str(zip_path),
+                                "name": "archive.zip",
+                            },
+                        },
+                    ],
+                }
+            ]
+        },
+        client=Mock(spec=AsyncClient),
+    )
+
+    assert contents[0].parts is not None
+    assert len(contents[0].parts) == 2
+    file_part = contents[0].parts[1]
+    assert file_part.inline_data is not None
+    assert (
+        file_part.inline_data.mime_type
+        == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    assert file_part.inline_data.data == docx_bytes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("filename", "size", "mime_type"),
+    [
+        # The spreadsheet fits inline alone, but not after the 12-byte MP4.
+        (
+            "budget.xlsx",
+            24,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        # The MOV exceeds the document limit but fits within the video limit.
+        ("large.mov", 128, "video/mov"),
+    ],
+)
+async def test_gemini_prepare_conversation_inlines_mp4_and_uploads_next_file(
+    tmp_path, monkeypatch, filename, size, mime_type
+):
+    monkeypatch.setattr(gemini_source, "GEMINI_INLINE_FILE_MAX_BYTES", 32)
+    monkeypatch.setattr(gemini_source, "GEMINI_FILE_MAX_BYTES", 64)
+    monkeypatch.setattr(gemini_source, "GEMINI_VIDEO_MAX_BYTES", 256)
+    monkeypatch.setattr(gemini_source.asyncio, "sleep", AsyncMock())
+
+    clip = tmp_path / "clip.mp4"
+    clip_bytes = b"\x00\x00\x00\x18ftypmp42"
+    clip.write_bytes(clip_bytes)
+    attachment = tmp_path / filename
+    attachment.write_bytes(b"0" * size)
+
+    name = "files/test-upload"
+    uri = f"https://generativelanguage.googleapis.com/v1beta/{name}"
+    client = Mock(spec=AsyncClient)
+    client.files.upload = AsyncMock(
+        return_value=types.File(name=name, state=types.FileState.PROCESSING)
+    )
+    client.files.get = AsyncMock(
+        return_value=types.File(
+            uri=uri, mime_type=mime_type, state=types.FileState.ACTIVE
+        )
+    )
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.timeout = 30
+    parts = [
+        {"type": "file_url", "file_url": {"url": str(path), "name": path.name}}
+        for path in (clip, attachment)
+    ]
+    contents = await provider._prepare_conversation(
+        {"messages": [{"role": "user", "content": parts}]}, client=client
+    )
+
+    client.files.upload.assert_awaited_once_with(
+        file=attachment,
+        config=types.UploadFileConfig(mime_type=mime_type, display_name=filename),
+    )
+    client.files.get.assert_awaited_once_with(name=name)
+    inline, uploaded = contents[0].parts
+    assert inline.inline_data == types.Blob(data=clip_bytes, mime_type="video/mp4")
+    assert uploaded.file_data == types.FileData(file_uri=uri, mime_type=mime_type)
+
+
+@pytest.mark.asyncio
 async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts():
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     messages = [{"role": "user", "content": "start"}]
@@ -552,7 +667,9 @@ async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts():
             ]
         )
 
-    contents = await provider._prepare_conversation({"messages": messages})
+    contents = await provider._prepare_conversation(
+        {"messages": messages}, client=Mock(spec=AsyncClient)
+    )
     for i, name in ((1, "first"), (3, "second")):
         server, call = contents[i].parts
         assert server.text == "server output"
@@ -560,6 +677,172 @@ async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts():
         assert (call.function_call.name, call.function_call.id) == (name, "call_0")
         response = contents[i + 1].parts[0].function_response
         assert (response.name, response.id) == (name, "call_0")
+
+
+GEMINI_CORRUPT_FILE_ERROR = (
+    "Unable to process input: the file or media data is empty, corrupted, or malformed."
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error_stage", "error_message", "expect_fallback"),
+    [
+        ("generate", "Unsupported MIME type", True),
+        ("open", "Unsupported MIME type", True),
+        ("generate", "Unable to process input: file data and URI are both empty.", True),
+        ("generate", GEMINI_CORRUPT_FILE_ERROR, True),
+        ("first_chunk", GEMINI_CORRUPT_FILE_ERROR, True),
+        ("generate", "Invalid generation_config.response_mime_type", False),
+        ("first_chunk", "Invalid generation_config.response_mime_type", False),
+        ("after_chunk", "Unsupported MIME type", False),
+    ],
+)
+async def test_gemini_only_falls_back_on_file_input_errors(
+    tmp_path, error_stage, error_message, expect_fallback
+):
+    docx_path = tmp_path / "report.docx"
+    docx_path.write_bytes(b"PK\x03\x04fake-docx")
+    provider = _gemini_stream_provider()
+    seen_contents: list[list[types.Content]] = []
+
+    async def fake_generate_content(*, model, contents, config):
+        seen_contents.append(contents)
+        if len(seen_contents) == 1:
+            raise APIError(400, {"error": {"message": error_message}})
+        return SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(
+                        parts=[SimpleNamespace(text="ok via tool hint", thought=False, function_call=None, inline_data=None, thought_signature=None)]
+                    ),
+                    finish_reason=types.FinishReason.STOP,
+                )
+            ],
+            response_id="resp-fallback",
+            usage_metadata=None,
+        )
+
+    async def fake_generate_content_stream(*, model, contents, config):
+        seen_contents.append(contents)
+        if error_stage == "open" and len(seen_contents) == 1:
+            raise APIError(400, {"error": {"message": error_message}})
+
+        async def _gen():
+            if len(seen_contents) == 1:
+                if error_stage == "after_chunk":
+                    yield _gemini_stream_chunk(text="partial")
+                raise APIError(400, {"error": {"message": error_message}})
+            yield _gemini_stream_chunk(text="ok via tool hint")
+
+        return _gen()
+
+    provider.client = SimpleNamespace(
+        models=SimpleNamespace(
+            generate_content=fake_generate_content,
+            generate_content_stream=fake_generate_content_stream,
+        )
+    )
+
+    payloads = {
+        "model": "gemini-2.5-flash",
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Summarize"},
+                    {
+                        "type": "text",
+                        "text": f"[File Attachment: name report.docx, path {docx_path}]",
+                    },
+                    {
+                        "type": "file_url",
+                        "file_url": {"url": str(docx_path), "name": "report.docx"},
+                    },
+                ],
+            }
+        ],
+    }
+
+    expected = (
+        nullcontext() if expect_fallback else pytest.raises(APIError, match=error_message)
+    )
+    with expected:
+        if error_stage != "generate":
+            responses = [
+                resp async for resp in provider._query_stream(payloads=payloads, tools=None)
+            ]
+            final = responses[-1]
+        else:
+            final = await provider._query(payloads=payloads, tools=None)
+
+    if not expect_fallback:
+        assert len(seen_contents) == 1
+        return
+
+    assert final.completion_text == "ok via tool hint"
+    assert len(seen_contents) == 2
+    assert any(p.inline_data is not None for p in seen_contents[0][0].parts or [])
+    assert all(p.inline_data is None for p in seen_contents[1][0].parts or [])
+    assert any(
+        "[File Attachment: name report.docx" in (p.text or "")
+        for p in seen_contents[1][0].parts or []
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_config", "expected"),
+    [
+        ({"gm_media_resolution": "LOW"}, types.MediaResolution.MEDIA_RESOLUTION_LOW),
+        (
+            {"gm_media_resolution": "MEDIUM"},
+            types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
+        ),
+        ({"gm_media_resolution": "HIGH"}, types.MediaResolution.MEDIA_RESOLUTION_HIGH),
+        ({"gm_media_resolution": "AUTO"}, None),
+        ({}, None),
+        ({"gm_media_resolution": "INVALID"}, None),
+    ],
+)
+async def test_gemini_media_resolution_config_and_default_omission(
+    provider_config, expected
+):
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = provider_config
+    provider.provider_settings = {}
+    provider.model_name = "gemini-4-hydrogen"
+    provider.safety_settings = []
+
+    config = await provider._prepare_query_config({"model": "gemini-4-hydrogen"})
+    dumped = config.model_dump(exclude_none=True)
+
+    if expected is None:
+        assert "media_resolution" not in dumped
+    else:
+        assert dumped["media_resolution"] == expected
+
+
+@pytest.mark.asyncio
+async def test_gemini_media_resolution_extra_body_override():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {
+        "gm_media_resolution": "LOW",
+        "custom_extra_body": {"mediaResolution": "HIGH"},
+    }
+    provider.provider_settings = {}
+    provider.model_name = "gemini-4-hydrogen"
+    provider.safety_settings = []
+
+    config = await provider._prepare_query_config({"model": "gemini-4-hydrogen"})
+    assert config.media_resolution == types.MediaResolution.MEDIA_RESOLUTION_HIGH
+
+    provider.provider_config = {
+        "gm_media_resolution": "HIGH",
+        "custom_extra_body": {"media_resolution": "AUTO"},
+    }
+    cleared = await provider._prepare_query_config({"model": "gemini-4-hydrogen"})
+    assert "media_resolution" not in cleared.model_dump(exclude_none=True)
 
 
 @pytest.mark.asyncio
@@ -656,11 +939,13 @@ async def test_gemini_prepare_conversation_skips_undownloadable_images(monkeypat
                 {"role": "assistant", "content": "ok"},
                 {"role": "user", "content": [img]},
             ]
-        }
+        },
+        client=Mock(spec=AsyncClient),
     )
     assert [p.text for p in contents[0].parts or []] == ["keep"]
     assert [p.text for p in contents[2].parts or []] == [" "]
     with pytest.raises(RuntimeError, match="boom"):
         await provider._prepare_conversation(
-            {"messages": [{"role": "user", "content": [img]}]}
+            {"messages": [{"role": "user", "content": [img]}]},
+            client=Mock(spec=AsyncClient),
         )

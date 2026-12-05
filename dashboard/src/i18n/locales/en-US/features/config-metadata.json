@@ -1805,6 +1805,10 @@
           "hint": "Thinking token budget for Gemini 2.5. Leave blank to use the model default. See https://ai.google.dev/gemini-api/docs/thinking#set-budget"
         }
       },
+      "gm_media_resolution": {
+        "description": "Media Resolution",
+        "hint": "Controls visual resolution and token budget for multimodal inputs (images, videos, PDFs, and documents). AUTO uses Google's model default. See https://ai.google.dev/gemini-api/docs/media-resolution"
+      },
       "anth_thinking_config": {
         "description": "Thinking Config",
         "type": {

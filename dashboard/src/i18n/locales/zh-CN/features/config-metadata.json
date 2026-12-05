@@ -1826,6 +1826,10 @@
           "hint": "设置Gemini 2.5的推理词元预算。留空时使用模型默认值。参见 https://ai.google.dev/gemini-api/docs/thinking#set-budget"
         }
       },
+      "gm_media_resolution": {
+        "description": "媒体分辨率",
+        "hint": "控制多模态输入（图片、视频、PDF 等文档）的视觉分辨率与词元开销。AUTO 使用模型默认设置。参见 https://ai.google.dev/gemini-api/docs/media-resolution"
+      },
       "anth_thinking_config": {
         "description": "思考配置",
         "type": {
