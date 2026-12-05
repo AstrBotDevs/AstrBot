@@ -37,7 +37,7 @@
   "closeDetails": "詳細を閉じる",
   "pagination": {
     "perPage": "ページあたりの件数",
-    "range": "{2} 件中 {0}–{1} 件"
+    "range": "{total} 件中 {start}–{end} 件"
   },
   "messagePreview": {
     "expand": "全文を表示",
@@ -55,7 +55,8 @@
     "storageWarning": "一部のトレースを保存できませんでした。DB エラーまたは容量を確認してください。",
     "loadMore": "もっと読み込む",
     "limitHint": "最大 {count} 件表示。検索条件を絞ってください。",
-    "truncated": "内容またはノード数が上限を超え、一部が省略されました。"
+    "truncated": "内容またはノード数が上限を超え、一部が省略されました。",
+    "connectionLost": "ライブトレース接続が切断されました。再試行してください。"
   },
   "controls": {
     "start": "開始",
@@ -63,7 +64,8 @@
     "pause": "トレース記録を一時停止",
     "resume": "トレース記録を開始",
     "loadFailed": "トレース設定の取得に失敗しました。ページを更新してください。",
-    "updateFailed": "トレース記録の切り替えに失敗しました。再試行してください。"
+    "updateFailed": "トレース記録の切り替えに失敗しました。再試行してください。",
+    "connectionLost": "接続が切断されました"
   },
   "tokens": {
     "title": "Tokens",
@@ -84,6 +86,7 @@
     "timestamp": "タイムスタンプ",
     "message": "メッセージ",
     "sender": "送信者",
+    "spans": "Span 数",
     "spansHint": "メッセージのルートを含む実際の Span 数。イベントは含まず、折りたたんでも変わりません。"
   },
   "chips": {
