@@ -310,7 +310,9 @@ onBeforeUnmount(() => {
 }
 
 :global(html .v-application.v-theme--PurpleThemeDark) {
-  --astrbot-chrome-bg: rgb(var(--v-theme-background));
+  /* One step darker than the page background (#1a1a1a), so the rounded
+     content card stands out from the chrome as it does in the light theme. */
+  --astrbot-chrome-bg: #121212;
 }
 
 :global(html[data-astrbot-desktop-platform='macos']) {
@@ -320,6 +322,10 @@ onBeforeUnmount(() => {
 
 :global(html[data-astrbot-desktop-platform='macos'] .v-application.v-theme--PurpleThemeDark) {
   --astrbot-vibrancy-tint: rgba(26, 26, 26, 0.92);
+  /* The macOS shell paints its chrome with the tint above; the opaque surfaces
+     that still read the chrome color (temporary drawers) keep the page
+     background so they match the tint. */
+  --astrbot-chrome-bg: rgb(var(--v-theme-background));
 }
 
 /* Extend the sidebar surface behind every corner and the right/bottom gaps. */
