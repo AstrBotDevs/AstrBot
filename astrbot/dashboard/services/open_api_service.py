@@ -588,7 +588,25 @@ class OpenApiService:
         page_raw,
         page_size_raw,
         platform_id: str | None,
+        with_pins: bool = False,
     ) -> dict:
+        """List a user's webchat sessions that are in no project, one page.
+
+        Args:
+            username: Session owner.
+            page_raw: Requested page.
+            page_size_raw: Requested page size, clamped to 1-100.
+            platform_id: Only sessions of this platform, if given.
+            with_pins: For the ChatUI sidebar: pinned sessions come first,
+                pinned sessions inside a project are listed too, and each
+                item carries ``pinned``, ``project_id`` and ``project_title``.
+
+        Returns:
+            The sessions with paging info.
+
+        Raises:
+            OpenApiServiceError: page or page_size is not an integer.
+        """
         try:
             page = int(page_raw)
             page_size = int(page_size_raw)
@@ -611,6 +629,7 @@ class OpenApiService:
             page=page,
             page_size=page_size,
             exclude_project_sessions=True,
+            with_pins=with_pins,
         )
 
         sessions_data = []
@@ -627,6 +646,13 @@ class OpenApiService:
                     "updated_at": to_utc_isoformat(session.updated_at),
                 }
             )
+            if with_pins:
+                # project_id is set only for a pinned session inside a project.
+                sessions_data[-1].update(
+                    pinned=session.pinned,
+                    project_id=item["project_id"],
+                    project_title=item["project_title"],
+                )
 
         return {
             "sessions": sessions_data,

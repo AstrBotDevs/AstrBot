@@ -853,8 +853,19 @@ class BaseDatabase(abc.ABC):
         page: int = 1,
         page_size: int = 20,
         exclude_project_sessions: bool = False,
+        with_pins: bool = False,
     ) -> tuple[list[dict], int]:
         """Get paginated platform sessions and total count for a creator.
+
+        Args:
+            creator: Session owner.
+            platform_id: Only sessions of this platform, if given.
+            page: 1-based page number.
+            page_size: Sessions per page.
+            exclude_project_sessions: Leave out sessions that are in a project.
+            with_pins: Apply ChatUI pins: pinned sessions come first, and with
+                ``exclude_project_sessions`` a pinned session inside a project
+                is still listed.
 
         Returns:
             tuple[list[dict], int]: (sessions_with_project_info, total_count)
@@ -866,8 +877,16 @@ class BaseDatabase(abc.ABC):
         self,
         session_id: str,
         display_name: str | None = None,
+        pinned: bool | None = None,
     ) -> None:
-        """Update a Platform session's updated_at timestamp and optionally display_name."""
+        """Update a Platform session's timestamp and the given fields.
+
+        Args:
+            session_id: Session ID.
+            display_name: New display name, or None to keep the current one.
+            pinned: Whether the conversation is pinned, or None to keep the
+                current state. Pinning alone leaves the timestamp unchanged.
+        """
         ...
 
     @abc.abstractmethod
@@ -997,6 +1016,7 @@ class BaseDatabase(abc.ABC):
         description: str | None = None,
         workspace_type: str | None = None,
         workspace_path: str | None = None,
+        pinned: bool | None = None,
     ) -> None:
         """Update a ChatUI project."""
         ...

@@ -127,6 +127,10 @@ export type ChatProjectRequest = {
      * Dashboard-only custom workspace path. API key callers cannot set this field.
      */
     workspace_path?: string;
+    /**
+     * Whether the ChatUI lists the project before the others.
+     */
+    pinned?: boolean;
 };
 
 /**
@@ -183,6 +187,10 @@ export type ChatSessionBatchDeleteRequest = {
 
 export type ChatSessionPatchRequest = {
     display_name?: string;
+    /**
+     * Whether the ChatUI lists the conversation before the others.
+     */
+    pinned?: boolean;
 };
 
 export type ChatThreadCreateRequest = {

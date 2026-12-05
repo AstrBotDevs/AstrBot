@@ -39,8 +39,9 @@
           role="button"
           tabindex="0"
           @click="handleProjectClick(project)"
-          @keydown.enter="handleProjectClick(project)"
-          @keydown.space.prevent="handleProjectClick(project)"
+          @keydown.enter.self="handleProjectClick(project)"
+          @keydown.space.self.prevent="handleProjectClick(project)"
+          @contextmenu.prevent="openProjectMenu($event, project)"
         >
           <span class="project-emoji">{{ project.emoji || "📁" }}</span>
           <span class="project-title-wrap">
@@ -52,23 +53,30 @@
             />
             <ChevronRight v-else :size="16" class="project-chevron" />
           </span>
+          <Pin
+            v-if="project.pinned"
+            :size="13"
+            class="project-pin-mark"
+            aria-hidden="true"
+          />
           <span class="project-actions" @click.stop>
             <v-btn
               icon
               size="x-small"
               variant="text"
               class="project-action-btn"
-              :title="tm('project.edit')"
-              @click="$emit('editProject', project)"
+              :title="tm(project.pinned ? 'actions.unpin' : 'actions.pin')"
+              @click="$emit('pinProject', project)"
             >
-              <Pencil :size="15" />
+              <PinOff v-if="project.pinned" :size="15" />
+              <Pin v-else :size="15" />
             </v-btn>
             <v-btn
               icon
               size="x-small"
               variant="text"
               class="project-action-btn"
-              :title="tm('actions.deleteChat')"
+              :title="tm('project.delete')"
               @click="handleDeleteProject(project)"
             >
               <Trash2 :size="15" />
@@ -96,28 +104,32 @@
                 role="button"
                 tabindex="0"
                 @click="$emit('selectSession', session.session_id)"
-                @keydown.enter="$emit('selectSession', session.session_id)"
-                @keydown.space.prevent="$emit('selectSession', session.session_id)"
+                @keydown.enter.self="$emit('selectSession', session.session_id)"
+                @keydown.space.self.prevent="$emit('selectSession', session.session_id)"
+                @contextmenu.prevent="
+                  $emit('sessionMenu', $event, session, project.project_id)
+                "
               >
                 <span class="project-session-title">
                   {{ sessionTitle(session) }}
                 </span>
+                <Pin
+                  v-if="session.pinned"
+                  :size="13"
+                  class="project-pin-mark"
+                  aria-hidden="true"
+                />
                 <span class="project-session-actions" @click.stop>
                   <v-btn
                     icon
                     size="x-small"
                     variant="text"
                     class="project-action-btn"
-                    :title="tm('conversation.editDisplayName')"
-                    @click="
-                      $emit(
-                        'editSessionTitle',
-                        session.session_id,
-                        session.display_name || '',
-                      )
-                    "
+                    :title="tm(session.pinned ? 'actions.unpin' : 'actions.pin')"
+                    @click="$emit('pinSession', session, project.project_id)"
                   >
-                    <Pencil :size="15" />
+                    <PinOff v-if="session.pinned" :size="15" />
+                    <Pin v-else :size="15" />
                   </v-btn>
                   <v-btn
                     icon
@@ -146,19 +158,29 @@
         </Transition>
       </div>
     </div>
+
+    <ChatContextMenu
+      v-model="projectMenuOpen"
+      :position="projectMenuPosition"
+      :items="projectMenuItems"
+      @select="handleProjectMenu"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
 import { chatPreferences } from "@/utils/chatPreferences";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   ChevronDown,
   ChevronRight,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   Trash2,
 } from "@lucide/vue";
+import ChatContextMenu from "@/components/chat/ChatContextMenu.vue";
 import { useModuleI18n } from "@/i18n/composables";
 import { askForConfirmation, useConfirmDialog } from "@/utils/confirmDialog";
 
@@ -170,6 +192,8 @@ export interface Project {
   workspace_type?: "session" | "project" | "custom";
   workspace_path?: string | null;
   resolved_workspace_path?: string | null;
+  // Listed before the other projects.
+  pinned?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -177,6 +201,8 @@ export interface Project {
 export interface ProjectSession {
   session_id: string;
   display_name?: string | null;
+  // Listed first in its project and in the sidebar's pinned group.
+  pinned?: boolean;
   updated_at: string;
 }
 
@@ -201,8 +227,10 @@ const emit = defineEmits<{
   deleteProject: [projectId: string];
   toggleProject: [projectId: string, expanded: boolean];
   selectSession: [sessionId: string];
-  editSessionTitle: [sessionId: string, title: string];
   deleteSession: [sessionId: string, projectId: string];
+  pinProject: [project: Project];
+  pinSession: [session: ProjectSession, projectId: string];
+  sessionMenu: [event: MouseEvent, session: ProjectSession, projectId: string];
 }>();
 
 const { tm } = useModuleI18n("features/chat");
@@ -292,6 +320,34 @@ async function handleDeleteProject(project: Project) {
   if (await askForConfirmation(message, confirmDialog)) {
     emit("deleteProject", project.project_id);
   }
+}
+
+// The project whose right-click menu is open.
+const menuProject = ref<Project | null>(null);
+const projectMenuOpen = ref(false);
+const projectMenuPosition = ref<[number, number]>([0, 0]);
+const projectMenuItems = computed(() => [
+  { key: "edit", title: tm("project.edit"), icon: Pencil },
+  {
+    key: "pin",
+    title: tm(menuProject.value?.pinned ? "actions.unpin" : "actions.pin"),
+    icon: menuProject.value?.pinned ? PinOff : Pin,
+  },
+  { key: "delete", title: tm("project.delete"), icon: Trash2, danger: true },
+]);
+
+function openProjectMenu(event: MouseEvent, project: Project) {
+  menuProject.value = project;
+  projectMenuPosition.value = [event.clientX, event.clientY];
+  projectMenuOpen.value = true;
+}
+
+function handleProjectMenu(key: string) {
+  const project = menuProject.value;
+  if (!project) return;
+  if (key === "edit") emit("editProject", project);
+  if (key === "pin") emit("pinProject", project);
+  if (key === "delete") void handleDeleteProject(project);
 }
 
 async function handleDeleteSession(projectId: string, session: ProjectSession) {
@@ -438,7 +494,8 @@ async function handleDeleteSession(projectId: string, session: ProjectSession) {
   flex: 1;
 }
 
-.project-chevron {
+.project-chevron,
+.project-pin-mark {
   flex: 0 0 auto;
   color: var(--chat-muted);
 }
