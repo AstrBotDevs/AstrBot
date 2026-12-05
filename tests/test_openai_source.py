@@ -1,6 +1,7 @@
 import base64
 import builtins
 import copy
+import json
 from contextlib import aclosing
 from io import BytesIO
 from pathlib import Path
@@ -1505,6 +1506,68 @@ async def test_parse_openai_completion_reads_nested_data_choices():
         assert response.usage is not None
         assert response.usage.input_other == 12
         assert response.usage.output == 38
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw_arguments", "expected_args"),
+    [
+        ('{"tz": "UTC"}', {"tz": "UTC"}),
+        (None, {}),
+        ({"tz": "UTC"}, {"tz": "UTC"}),
+    ],
+)
+async def test_parse_openai_completion_accepts_json_string_tool_call(
+    raw_arguments, expected_args
+):
+    """Some OpenAI-compatible APIs return each tool call as a JSON string (#1359)."""
+    provider = _make_provider()
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="get_time",
+                description="Get the current time.",
+                parameters={"type": "object", "properties": {"tz": {"type": "string"}}},
+            )
+        ]
+    )
+    raw_tool_call = json.dumps(
+        {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "get_time", "arguments": raw_arguments},
+        }
+    )
+    # The SDK builds responses without strict validation, so the string is kept.
+    completion = construct_type(
+        type_=ChatCompletion,
+        value={
+            "id": "chatcmpl-string-tool-call",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "generalv3.5",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [raw_tool_call],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+        },
+    )
+    try:
+        response = await provider._parse_openai_completion(completion, tools)
+
+        assert response.role == "tool"
+        assert response.tools_call_name == ["get_time"]
+        assert response.tools_call_args == [expected_args]
+        assert response.tools_call_ids == ["call_1"]
     finally:
         await provider.terminate()
 
