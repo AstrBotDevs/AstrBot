@@ -2014,6 +2014,10 @@
         "description": "Maximum concurrency",
         "hint": "Maximum number of simultaneous decision requests for this provider; default 4."
       },
+      "auth_mode": {
+        "description": "Auth mode",
+        "hint": "Authentication header for Gemini Decisions. auto uses x-goog-api-key for Google endpoints and Authorization: Bearer for custom relays or OpenRouter."
+      },
       "proxy": {
         "description": "Proxy address",
         "hint": "HTTP/HTTPS proxy URL, e.g. http://127.0.0.1:7890. Applies only to this provider's API requests and does not affect Docker internal networking."

@@ -2035,6 +2035,10 @@
         "description": "最大并发数",
         "hint": "该提供商同时进行的决策请求上限；默认 4。"
       },
+      "auth_mode": {
+        "description": "认证方式",
+        "hint": "Gemini Decisions 认证请求头。auto 对 Google 官方接口使用 x-goog-api-key，对自定义中转或 OpenRouter 使用 Authorization: Bearer。"
+      },
       "proxy": {
         "description": "代理地址",
         "hint": "HTTP/HTTPS 代理地址，格式如 http://127.0.0.1:7890。仅对该提供商的 API 请求生效，不影响 Docker 内网通信。"
