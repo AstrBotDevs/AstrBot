@@ -1762,12 +1762,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
                 valid_params = {}  # 参数过滤：只传递函数实际需要的参数
 
-                # 获取实际的 handler 函数
-                if func_tool.handler:
+                # 获取实际的 handler 函数（权限包装工具的 handler 位于 _wrapped 上）
+                real_handler = func_tool.handler or getattr(
+                    getattr(func_tool, "_wrapped", None), "handler", None
+                )
+                if real_handler:
                     logger.debug(
                         f"工具 {func_tool_name} 期望的参数: {func_tool.parameters}",
                     )
-                    if func_tool.parameters and func_tool.parameters.get("properties"):
+                    if func_tool.parameters and func_tool.parameters.get(
+                        "additionalProperties"
+                    ):
+                        # schema 允许额外参数时，保留所有参数
+                        valid_params = func_tool_args
+                    elif func_tool.parameters and func_tool.parameters.get(
+                        "properties"
+                    ):
                         expected_params = set(func_tool.parameters["properties"].keys())
 
                         valid_params = {
