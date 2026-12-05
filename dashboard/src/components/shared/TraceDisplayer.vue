@@ -65,6 +65,8 @@ let liveRefreshTimer = null;
 let liveRefreshTimerDelay = 0;
 let pendingLiveRefresh = false;
 let liveRefreshFollowUps = 0;
+let liveRefreshDeadline = 0;
+const liveRefreshWindowMs = 5 * 60 * 1000;
 let historyRetryDelay = 0;
 const clockNow = ref(Date.now() / 1000);
 const durationTimer = ref(null);
@@ -99,6 +101,8 @@ let hasOpenedStream = false;
 const eventIndex = new Map();
 // SSE traces stay listed until the asynchronous history write exposes them.
 const liveTraceIds = new Set();
+// Snapshots the storage queue rejected; they may still emit and be retried.
+const rejectedTraceIds = new Set();
 // Traces evicted from page one that may still emit span updates.
 const retiredTraceIds = new Map();
 const retiredTraceTtlMs = 30 * 60 * 1000;
@@ -626,8 +630,8 @@ function pruneRetiredTraces() {
 }
 
 function retireTrace(event) {
-  // Keep retired IDs of running traces so late SSE updates are not mistaken for new ones.
-  if (event.completed) return;
+  // Keep evicted IDs so late SSE packets are not mistaken for new traces.
+  rejectedTraceIds.delete(event.span_id);
   retiredTraceIds.delete(event.span_id);
   retiredTraceIds.set(event.span_id, Date.now());
   pruneRetiredTraces();
@@ -675,6 +679,7 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     const serverTraceIds = new Set(traces.map((trace) => trace.trace_id));
     for (const traceId of serverTraceIds) {
       liveTraceIds.delete(traceId);
+      rejectedTraceIds.delete(traceId);
       retiredTraceIds.delete(traceId);
     }
     if (isDefaultFirstPage) {
@@ -761,9 +766,9 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
         if (pendingLiveRefresh) {
           pendingLiveRefresh = false;
           scheduleLiveRefresh(0);
-        } else if (live && liveRefreshFollowUps < 5) {
-          // Keep reconciling with backoff in case the async write is delayed.
-          scheduleLiveRefresh(Math.min(800 * 2 ** liveRefreshFollowUps, 10000));
+        } else if (live && Date.now() < liveRefreshDeadline) {
+          // Keep reconciling at a capped rate while writes may still be queued.
+          scheduleLiveRefresh(Math.min(800 * 2 ** liveRefreshFollowUps, 30000));
           liveRefreshFollowUps += 1;
         }
       }
@@ -771,12 +776,18 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
   }
 }
 
-async function loadTraceDetail(traceId) {
-  const request = ++detailRequest;
-  if (detailRetryTimer) {
-    clearTimeout(detailRetryTimer);
-    detailRetryTimer = null;
+async function loadTraceDetail(traceId, resetRetries = false) {
+  if (resetRetries) {
+    detailRetryAttempts = 0;
+    detailError.value = "";
+    if (detailRetryTimer) {
+      clearTimeout(detailRetryTimer);
+      detailRetryTimer = null;
+    }
+  } else if (detailRetryTimer || detailBusy.value) {
+    return;
   }
+  const request = ++detailRequest;
   detailBusy.value = true;
   detailError.value = "";
   try {
@@ -850,6 +861,7 @@ function connectSSE() {
     hasOpenedStream = true;
     if (shouldReconcile) {
       liveRefreshFollowUps = 0;
+      liveRefreshDeadline = Date.now() + liveRefreshWindowMs;
       fetchTraceHistory(true, false, false, true);
     }
   };
@@ -870,19 +882,24 @@ function connectSSE() {
             retiredTraceIds.delete(traceId);
             // A finished/error trace can now enter filtered results or total counts.
             liveRefreshFollowUps = 0;
+            liveRefreshDeadline = Date.now() + liveRefreshWindowMs;
             scheduleLiveRefresh();
           }
         } else if (wasKnown || canInsertLive) {
-          processNewTraces([payload]);
+          const knownEvent = eventIndex.get(traceId);
+          // Hidden live traces stay out of events until page one can show them.
+          processNewTraces([payload], canInsertLive || Boolean(knownEvent && events.value.includes(knownEvent)));
           if (!wasKnown && eventIndex.has(traceId)) {
-            liveTraceIds.add(traceId);
+            if (payload.storage_accepted !== false) {
+              liveTraceIds.add(traceId);
+              totalRecords.value += 1;
+            }
             enteringTraceIds.add(traceId);
             const timer = setTimeout(() => {
               enteringTraceIds.delete(traceId);
               traceEnterTimers.delete(traceId);
             }, 300);
             traceEnterTimers.set(traceId, timer);
-            totalRecords.value += 1;
             animateTraceListInsertion([traceId]);
             const overflow = events.value.splice(pageSize.value);
             for (const event of overflow) {
@@ -901,7 +918,7 @@ function connectSSE() {
           // Track unconfirmed traces even while another page or filter hides them,
           // but only the newest page's worth can return on the first page.
           processNewTraces([payload], false);
-          if (eventIndex.has(traceId)) liveTraceIds.add(traceId);
+          if (eventIndex.has(traceId) && payload.storage_accepted !== false) liveTraceIds.add(traceId);
           if (liveTraceIds.size > pageSize.value) {
             const excess = [...liveTraceIds]
               .map((id) => [id, eventIndex.get(id)])
@@ -914,15 +931,30 @@ function connectSSE() {
             }
           }
         }
+        const liveEvent = eventIndex.get(traceId);
+        const isDisplayedLive = Boolean(liveEvent && events.value.includes(liveEvent));
+        if (payload.storage_accepted === false) {
+          if (!wasRetired) rejectedTraceIds.add(traceId);
+          if (liveTraceIds.delete(traceId) && isDisplayedLive) {
+            totalRecords.value = Math.max(0, totalRecords.value - 1);
+          }
+          storageWarning.value = true;
+        } else if (rejectedTraceIds.delete(traceId)) {
+          if (wasKnown && liveEvent && !liveTraceIds.has(traceId)) {
+            liveTraceIds.add(traceId);
+            if (isDisplayedLive) totalRecords.value += 1;
+          }
+        }
         if (!wasKnown && !wasRetired && !canInsertLive) {
           liveRefreshFollowUps = 0;
+          liveRefreshDeadline = Date.now() + liveRefreshWindowMs;
           scheduleLiveRefresh();
         }
         if (!canInsertLive && payload.trace?.state && payload.trace.state !== "running" && liveTraceIds.has(traceId)) {
           liveRefreshFollowUps = 0;
+          liveRefreshDeadline = Date.now() + liveRefreshWindowMs;
           scheduleLiveRefresh();
         }
-        if (payload.storage_accepted === false) storageWarning.value = true;
       }
     } catch (error) {
       console.error("Failed to parse trace payload:", error);
@@ -964,7 +996,7 @@ function selectEvent(spanId) {
   const previous = eventIndex.get(previousSpanId);
   if (previous?.model_version === 3 && previousSpanId !== spanId) previous.records = [];
   selectedSpanId.value = spanId;
-  if (spanId && eventIndex.get(spanId)?.model_version === 3) loadTraceDetail(spanId);
+  if (spanId && eventIndex.get(spanId)?.model_version === 3) loadTraceDetail(spanId, true);
   nextTick(() => {
     const row = document.querySelector(`[data-trace-id="${spanId || previousSpanId}"]`);
     row?.scrollIntoView({ block: "nearest" });
