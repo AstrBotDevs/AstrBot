@@ -37,7 +37,7 @@ from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.utils.config_number import coerce_int_config
 from astrbot.core.utils.session_lock import session_lock_manager
-from astrbot.core.utils.session_waiter import FILTERS, SessionFilter, SessionWaiter
+from astrbot.core.utils.session_waiter import SessionFilter, SessionWaiter
 
 # Action ID of the approve and reject buttons; the "allow for this
 # conversation" button (ChatUI only) has its own so the client can switch the
@@ -379,7 +379,6 @@ async def _wait_for_answer(
         Exception: If the prompt could not be delivered.
     """
     session_filter = _ToolApprovalFilter()
-    FILTERS.append(session_filter)
     waiter = SessionWaiter(session_filter, session_id, False)
     allow_conversation = False
 
