@@ -134,6 +134,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     EMPTY_OUTPUT_RETRY_ATTEMPTS = 3
     EMPTY_OUTPUT_RETRY_WAIT_MIN_S = 1
     EMPTY_OUTPUT_RETRY_WAIT_MAX_S = 4
+    # Longest request restated after a mid-turn compaction. It is re-sent after
+    # every such compaction, so it has to stay small next to even a small
+    # context window; a longer request keeps its start and end.
+    RESTATED_REQUEST_MAX_CHARS = 4000
     USER_INTERRUPTION_REQUEST = "Stop output."
     USER_INTERRUPTION_MESSAGE = "Output stopped."
     MAX_STEPS_REACHED_PROMPT = (
@@ -1280,9 +1284,29 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             # acknowledgement. Models that do not accept a context ending with
             # an assistant message reject the next request, so hand the turn
             # back explicitly.
-            message = Message(
-                role="user", content="Continue the task from where you left off."
-            )
+            content: list[ContentPart] = [
+                TextPart(text="Continue the task from where you left off.")
+            ]
+            # The summary keeps the goal but can drop exact requirements such as
+            # output formats, so restate this turn's request. It is sent to the
+            # model but not restored later. A long request (a pasted document,
+            # say) keeps its start and end, where instructions usually are.
+            prompt = self.req.prompt or ""
+            limit = self.RESTATED_REQUEST_MAX_CHARS
+            if len(prompt) > limit:
+                prompt = (
+                    prompt[: limit // 2]
+                    + f"\n[... {len(prompt) - limit} characters omitted ...]\n"
+                    + prompt[-(limit // 2) :]
+                )
+            if prompt.strip():
+                content.append(
+                    TextPart(
+                        text="\n\n[The user's request for this turn, restated after "
+                        "the context was compacted]\n" + prompt
+                    ).mark_as_temp()
+                )
+            message = Message(role="user", content=content)
             message._turn_continuation = True
             processed_messages.append(message)
         if self._conversation_event_sink is not None and compacted:

@@ -3168,10 +3168,23 @@ async def test_running_tool_returns_its_real_result_before_steering(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("long_request", [False, True])
 async def test_mid_turn_compaction_hands_the_turn_back_to_the_model(
-    runner, mock_provider, provider_request, mock_tool_executor, mock_hooks
+    runner,
+    mock_provider,
+    provider_request,
+    mock_tool_executor,
+    mock_hooks,
+    long_request,
 ):
-    """A mid-turn summary ends with the assistant's acknowledgement; a user message follows it."""
+    """A mid-turn summary ends with the assistant's acknowledgement; a user message follows it.
+
+    The message restates the turn's request as temporary text; a long request
+    keeps only its start and end.
+    """
+    limit = ToolLoopAgentRunner.RESTATED_REQUEST_MAX_CHARS
+    if long_request:
+        provider_request.prompt = "A" * limit + "B" * 10 + "C" * limit
     mock_provider.max_calls_before_normal_response = 2
     await runner.reset(
         provider=mock_provider,
@@ -3202,6 +3215,19 @@ async def test_mid_turn_compaction_hands_the_turn_back_to_the_model(
     ack = contents.index("Acknowledged the summary.")
     follow = runner.run_context.messages[ack + 1]
     assert follow.role == "user"
-    assert follow.content == "Continue the task from where you left off."
+    assert follow.content[0].text == "Continue the task from where you left off."
+    restated = follow.content[1]
+    assert "restated" in restated.text
+    # Sent to the model, not restored later.
+    assert restated._no_save
+    if long_request:
+        kept = restated.text.split("\n", 3)[-1]
+        assert kept == (
+            "A" * (limit // 2)
+            + f"\n[... {limit + 10} characters omitted ...]\n"
+            + "C" * (limit // 2)
+        )
+    else:
+        assert restated.text.endswith("\n" + provider_request.prompt)
     assert follow._turn_continuation
     assert mock_provider.call_count == 3
