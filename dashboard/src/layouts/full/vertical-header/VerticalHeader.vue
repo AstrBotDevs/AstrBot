@@ -8,10 +8,7 @@ import axios from "axios";
 import Logo from "@/components/shared/Logo.vue";
 import { useAuthStore } from "@/stores/auth";
 import { useCommonStore } from "@/stores/common";
-import { MarkdownRender, enableKatex, enableMermaid } from "markstream-vue";
-import "markstream-vue/index.css";
-import "katex/dist/katex.min.css";
-import "highlight.js/styles/github.css";
+import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { router } from "@/router";
 import { useRoute } from "vue-router";
@@ -27,8 +24,6 @@ import { authApi, isLegacyFallbackError, statsApi, updatesApi } from "@/api/v1";
 import { getDesktopRuntimeInfo } from "@/utils/desktopRuntime";
 import { getUpdateProgressMessage } from "@/utils/updateProgressMessage";
 
-enableKatex();
-enableMermaid();
 
 const customizer = useCustomizerStore();
 const commonStore = useCommonStore();
@@ -1615,11 +1610,10 @@ onMounted(async () => {
                 </v-btn>
               </div>
               <div class="release-message-preview">
-                <MarkdownRender
+                <MarkdownContent
                   :content="releaseMessage"
                   :is-dark="isDarkTheme"
-                  :typewriter="false"
-                  class="markdown-content"
+                  base-url="https://github.com/AstrBotDevs/AstrBot"
                 />
               </div>
             </div>
@@ -1812,11 +1806,10 @@ onMounted(async () => {
         <v-card-text
           style="font-size: 14px; max-height: 400px; overflow-y: auto"
         >
-          <MarkdownRender
+          <MarkdownContent
             :content="selectedReleaseNotes"
             :is-dark="isDarkTheme"
-            :typewriter="false"
-            class="markdown-content"
+            base-url="https://github.com/AstrBotDevs/AstrBot"
           />
         </v-card-text>
         <v-card-actions>
@@ -2063,24 +2056,6 @@ onMounted(async () => {
 </template>
 
 <style>
-.markdown-content h1 {
-  font-size: 1.3em;
-}
-
-.markdown-content ol {
-  padding-left: 24px;
-  /* Adds indentation to ordered lists */
-  margin-top: 8px;
-  margin-bottom: 8px;
-}
-
-.markdown-content ul {
-  padding-left: 24px;
-  /* Adds indentation to unordered lists */
-  margin-top: 8px;
-  margin-bottom: 8px;
-}
-
 .account-dialog .v-card-text {
   padding-top: 24px;
   padding-bottom: 24px;
