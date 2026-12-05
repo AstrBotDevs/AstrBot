@@ -1778,6 +1778,15 @@
         "description": "Enable URL context",
         "hint": "Only Gemini 3 and later models support using this together with function tools."
       },
+      "gm_vertexai": {
+        "description": "Enable Vertex AI"
+      },
+      "gm_vertex_project": {
+        "description": "Vertex AI project ID"
+      },
+      "gm_vertex_location": {
+        "description": "Vertex AI location"
+      },
       "gm_safety_settings": {
         "description": "Safety filters",
         "hint": "Set the safety filtering level for model input. Levels: NONE (no blocking), HIGH (block high risk), MEDIUM_AND_ABOVE (block medium risk and above), LOW_AND_ABOVE (block low risk and above). See Gemini API docs.",

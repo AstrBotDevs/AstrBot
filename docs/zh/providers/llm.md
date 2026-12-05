@@ -9,3 +9,7 @@
 详细步骤见 [接入模型服务](./start.md)。
 
 > 提供商连接配置保存在 `data/cmd_config.json` 的 `provider_sources` 字段，具体模型配置保存在 `provider` 字段。
+
+## Google Vertex AI
+
+选择 **Google Vertex AI**。使用 express 模式密钥时，项目 ID 留空；使用绑定项目的密钥时，填写项目和区域（需 `google-genai>=2.15.0`）。使用应用默认凭据（包括 `GOOGLE_APPLICATION_CREDENTIALS`）时，API Key 留空。「获取模型」使用此来源的凭据和区域，通过 Google 免费的 `countTokens` 接口检查 AstrBot 目录中的 Vertex Gemini 模型。启用图片输出时检查图片模型。使用「测试模型」验证生成权限；目录中没有的 ID 可通过「自定义模型」添加。
