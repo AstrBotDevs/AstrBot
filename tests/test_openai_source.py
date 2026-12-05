@@ -1331,6 +1331,10 @@ async def test_prepare_chat_payload_keeps_original_context_image_when_materializ
             ],
         )
 
+        # Whether an unresolvable image may ride along depends on the reference:
+        # the provider may still fetch an http(s) URL itself, while a local path
+        # / file:// / base64:// reference is not a URL at all and would be
+        # rejected with HTTP 400.
         assert payloads["messages"][0]["content"] == [
             {"type": "text", "text": "look"},
             {

@@ -432,7 +432,23 @@ class ProviderOpenAIOfficial(Provider):
             },
         }
 
-    async def _transform_content_part(self, part: dict) -> dict:
+    @staticmethod
+    def _is_remote_media_url(ref: str) -> bool:
+        """引用是 http(s) 时，服务端自己取得到，本地解析失败不代表对方失败。"""
+        lowered = ref.strip().lower()
+        return lowered.startswith(("http://", "https://"))
+
+    async def _transform_content_part(self, part: dict) -> dict | None:
+        """把一条内容块转成上游可接受的形态。
+
+        OpenAI 兼容接口的 ``image_url.url`` 只接受 ``http(s)://`` 与
+        ``data:image/...;base64,...``。本地路径、``file://``、``base64://``
+        这类引用一旦解析失败，原样发出去必然被上游 400 拒绝整轮请求，而且这条
+        坏块留在历史里会让后续每一轮都失败。这里返回 ``None`` 表示丢弃该项，
+        由调用方从消息内容里摘掉。
+
+        ``http(s)`` 引用例外：本地取不到不代表服务端取不到，保留原样。
+        """
         if not isinstance(part, dict):
             return part
 
@@ -446,14 +462,12 @@ class ProviderOpenAIOfficial(Provider):
                     url, image_detail=image_detail
                 )
             except Exception as exc:
-                logger.warning(
-                    "图片 %s 预处理失败，将保留原始内容。错误: %s",
-                    url,
-                    exc,
-                )
-                return part
+                logger.warning("图片 %s 预处理失败。错误: %s", url, exc)
+                resolved_part = None
 
-            return resolved_part or part
+            if resolved_part is not None:
+                return resolved_part
+            return part if self._is_remote_media_url(url) else None
 
         if part.get("type") == "audio_url":
             audio_ref = self._extract_audio_part_info(part)
@@ -469,8 +483,21 @@ class ProviderOpenAIOfficial(Provider):
         if not isinstance(content, list):
             return {**message}
 
-        new_content = [await self._transform_content_part(part) for part in content]
-        return {**message, "content": new_content}
+        transformed: list[dict] = []
+        dropped = 0
+        for part in content:
+            new_part = await self._transform_content_part(part)
+            if new_part is None:
+                dropped += 1
+                continue
+            transformed.append(new_part)
+
+        if not transformed and dropped:
+            # 上游不接受空 content：图片全被丢掉时留一句占位，
+            # 保住这一轮其余上下文，也保留「这里原本有张图」的事实。
+            transformed = [{"type": "text", "text": "[图片]"}]
+
+        return {**message, "content": transformed}
 
     async def _materialize_context_image_parts(
         self, context_query: list[dict]
