@@ -24,6 +24,19 @@
           </v-list-item>
         </v-list>
       </v-menu>
+      <v-btn
+        v-if="showResetList"
+        icon
+        size="small"
+        variant="text"
+        color="primary"
+        class="top-bar-reset"
+        :title="resetListText"
+        :aria-label="resetListText"
+        @click="resetList"
+      >
+        <v-icon>mdi-restore</v-icon>
+      </v-btn>
     </div>
 
     <v-alert
@@ -66,6 +79,18 @@
           </div>
         </div>
         <div class="d-flex align-center ga-1">
+          <v-btn
+            v-if="enableDefaultReset && !isReadonly && isEntryModified(entry)"
+            icon
+            size="small"
+            variant="text"
+            color="primary"
+            :title="resetEntryText"
+            :aria-label="resetEntryText"
+            @click.stop="resetEntry(entryIndex)"
+          >
+            <v-icon>mdi-restore</v-icon>
+          </v-btn>
           <v-btn icon size="small" variant="text" color="error" @click.stop="removeEntry(entryIndex)">
             <v-icon>mdi-delete</v-icon>
           </v-btn>
@@ -164,6 +189,13 @@ import { computed, ref, watch } from 'vue'
 import ConfigItemRenderer from './ConfigItemRenderer.vue'
 import { useI18n } from '@/i18n/composables'
 import { useConfigTextResolver } from '@/composables/useConfigTextResolver'
+import {
+  getPluginConfigDefaultValue,
+  getTemplateDefaults,
+  getTemplateEntryDefaults,
+  getTemplateItemDefault,
+  isPluginConfigValueModified
+} from '@/utils/pluginConfigDefaults.mjs'
 
 const props = defineProps({
   modelValue: {
@@ -185,6 +217,17 @@ const props = defineProps({
   configPath: {
     type: String,
     default: ''
+  },
+  // Opt-in: when the parent config renderer enables per-field default resets,
+  // the whole-list restore action is shown in the top bar next to the add button.
+  enableDefaultReset: {
+    type: Boolean,
+    default: false
+  },
+  // The metadata of the enclosing template_list field, used to derive the whole-list default.
+  listItemMeta: {
+    type: Object,
+    default: null
   }
 })
 
@@ -197,18 +240,16 @@ const expandedEntries = ref({})
 const safeText = (val, fallback) => (val && typeof val === 'string' ? val : fallback)
 const addButtonText = computed(() => safeText(t('core.common.templateList.addEntry'), '添加条目'))
 const emptyHintText = computed(() => safeText(t('core.common.templateList.empty'), '暂无条目，请先选择模板并添加。'))
-const defaultValueMap = {
-  int: 0,
-  float: 0.0,
-  bool: false,
-  string: '',
-  text: '',
-  list: [],
-  file: [],
-  object: {},
-  dict: {},
-  template_list: []
-}
+const resetEntryText = computed(() => safeText(t('core.common.templateList.resetEntry'), '还原此条目的模板默认值'))
+const resetListText = computed(() => safeText(t('core.common.templateList.resetList'), '清空全部模板'))
+const isReadonly = computed(() => Boolean(props.listItemMeta?.readonly))
+const showResetList = computed(
+  () =>
+    props.enableDefaultReset &&
+    !isReadonly.value &&
+    Array.isArray(props.modelValue) &&
+    isPluginConfigValueModified(props.modelValue, props.listItemMeta)
+)
 
 const templateOptions = computed(() => {
   return Object.entries(props.templates || {}).map(([value, meta]) => ({
@@ -239,33 +280,15 @@ function templateItemText(templateKey, itemPath, attr, fallback) {
   return resolveConfigText(templateItemPath(templateKey, itemPath), attr, fallback)
 }
 
-function buildDefaults(itemsMeta = {}) {
-  const result = {}
-  for (const [k, meta] of Object.entries(itemsMeta)) {
-    if (!meta || !meta.type) continue
-    const fallback = Object.prototype.hasOwnProperty.call(meta, 'default')
-      ? meta.default
-      : defaultValueMap[meta.type]
-
-    if (meta.type === 'object') {
-      result[k] = buildDefaults(meta.items || {})
-    } else {
-      result[k] = fallback
-    }
-  }
-  return result
-}
-
 function applyDefaults(target, itemsMeta = {}) {
   let changed = false
   for (const [k, meta] of Object.entries(itemsMeta)) {
     if (!meta || !meta.type) continue
-    const hasDefault = Object.prototype.hasOwnProperty.call(meta, 'default')
-    const fallback = hasDefault ? meta.default : defaultValueMap[meta.type]
+    const hasExplicitDefault = Object.prototype.hasOwnProperty.call(meta, 'default')
 
-    if (meta.type === 'object') {
+    if (meta.type === 'object' && !hasExplicitDefault) {
       if (!target[k] || typeof target[k] !== 'object') {
-        target[k] = buildDefaults(meta.items || {})
+        target[k] = getTemplateDefaults(meta.items || {})
         changed = true
       } else {
         if (applyDefaults(target[k], meta.items || {})) {
@@ -273,7 +296,7 @@ function applyDefaults(target, itemsMeta = {}) {
         }
       }
     } else if (!(k in target)) {
-      target[k] = fallback
+      target[k] = getTemplateItemDefault(meta)
       changed = true
     }
   }
@@ -322,10 +345,7 @@ function addEntry(templateKey) {
   if (!templateKey) return
   const template = props.templates?.[templateKey]
   if (!template) return
-  const newEntry = {
-    __template_key: templateKey,
-    ...buildDefaults(template.items || {})
-  }
+  const newEntry = getTemplateEntryDefaults(template, templateKey)
   emit('update:modelValue', [...(props.modelValue || []), newEntry])
   expandedEntries.value[props.modelValue.length] = true
 }
@@ -340,6 +360,59 @@ function removeEntry(index) {
   })
   expandedEntries.value = rebuilt
   emit('update:modelValue', next)
+}
+
+/**
+ * Copies values of readonly items from the current entry onto a rebuilt entry,
+ * so restoring never overwrites data the normal controls keep untouchable.
+ */
+function preserveReadonlyValues(target, source, itemsMeta = {}) {
+  for (const [key, meta] of Object.entries(itemsMeta)) {
+    if (!meta || !meta.type) continue
+    if (meta.readonly) {
+      if (Object.prototype.hasOwnProperty.call(source, key)) {
+        target[key] = JSON.parse(JSON.stringify(source[key]))
+      }
+      continue
+    }
+    if (
+      meta.type === 'object' &&
+      target[key] && typeof target[key] === 'object' &&
+      source[key] && typeof source[key] === 'object'
+    ) {
+      preserveReadonlyValues(target[key], source[key], meta.items || {})
+    }
+  }
+  return target
+}
+
+function entryDefault(entry) {
+  const template = getTemplate(entry)
+  if (!template) return undefined
+  const defaults = getTemplateEntryDefaults(template, entry.__template_key)
+  // Readonly values are restored as-is, so they must not count as modifications
+  // and must survive the reset itself.
+  return preserveReadonlyValues(defaults, entry, template.items || {})
+}
+
+function isEntryModified(entry) {
+  const template = getTemplate(entry)
+  if (!template) return false
+  return isPluginConfigValueModified(entry, { default: entryDefault(entry) })
+}
+
+function resetEntry(index) {
+  if (isReadonly.value) return
+  const entry = props.modelValue?.[index]
+  if (!entry || !isEntryModified(entry)) return
+  const next = [...props.modelValue]
+  next[index] = getPluginConfigDefaultValue({ default: entryDefault(entry) })
+  emit('update:modelValue', next)
+}
+
+function resetList() {
+  if (!showResetList.value) return
+  emit('update:modelValue', getPluginConfigDefaultValue(props.listItemMeta))
 }
 
 function toggleEntry(index) {
@@ -449,6 +522,11 @@ function hasVisibleItemsAfter(entries, currentIndex, entry) {
 
 .top-bar {
   margin-bottom: 8px;
+  gap: 4px;
+}
+
+.top-bar-reset {
+  flex: 0 0 auto;
 }
 
 .config-section {

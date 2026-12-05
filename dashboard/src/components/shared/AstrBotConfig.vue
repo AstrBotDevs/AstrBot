@@ -336,21 +336,16 @@ function toggleSection() {
                 {{ resolveConfigText(getItemPath(key), 'hint', metadata[metadataKey].items[key]?.hint) }}
               </v-list-item-subtitle>
             </div>
-            <ConfigDefaultReset
-              :model-value="iterable[key]"
-              :item-meta="metadata[metadataKey].items[key]"
-              :enabled="enableDefaultReset"
-              @reset="iterable[key] = $event"
-            >
-              <TemplateListEditor
-                v-model="iterable[key]"
-                :templates="metadata[metadataKey].items[key]?.templates || {}"
-                :plugin-name="pluginName"
-                :plugin-i18n="pluginI18n"
-                :config-path="getItemPath(key)"
-                class="config-field"
-              />
-            </ConfigDefaultReset>
+            <TemplateListEditor
+              v-model="iterable[key]"
+              :templates="metadata[metadataKey].items[key]?.templates || {}"
+              :plugin-name="pluginName"
+              :plugin-i18n="pluginI18n"
+              :config-path="getItemPath(key)"
+              :enable-default-reset="enableDefaultReset"
+              :list-item-meta="metadata[metadataKey].items[key]"
+              class="config-field"
+            />
           </div>
         </div>
 
@@ -459,23 +454,25 @@ function toggleSection() {
           {{ resolveConfigText(getItemPath(metadataKey), 'hint', metadata[metadataKey]?.hint) }}
         </template>
         <template #default>
+          <TemplateListEditor
+            v-if="metadata[metadataKey]?.type === 'template_list' && !metadata[metadataKey]?.invisible"
+            v-model="iterable[metadataKey]"
+            :templates="metadata[metadataKey]?.templates || {}"
+            :plugin-name="pluginName"
+            :plugin-i18n="pluginI18n"
+            :config-path="getItemPath(metadataKey)"
+            :enable-default-reset="enableDefaultReset"
+            :list-item-meta="metadata[metadataKey]"
+            class="config-field"
+          />
           <ConfigDefaultReset
+            v-else
             :model-value="iterable[metadataKey]"
             :item-meta="metadata[metadataKey]"
             :enabled="enableDefaultReset"
             @reset="iterable[metadataKey] = $event"
           >
-            <TemplateListEditor
-              v-if="metadata[metadataKey]?.type === 'template_list' && !metadata[metadataKey]?.invisible"
-              v-model="iterable[metadataKey]"
-              :templates="metadata[metadataKey]?.templates || {}"
-              :plugin-name="pluginName"
-              :plugin-i18n="pluginI18n"
-              :config-path="getItemPath(metadataKey)"
-              class="config-field"
-            />
             <ConfigItemRenderer
-              v-else
               v-model="iterable[metadataKey]"
               :item-meta="metadata[metadataKey]"
               :plugin-name="pluginName"
