@@ -6,12 +6,12 @@ Full project rules live in [AGENTS.md](../AGENTS.md). Read it first. The rules b
 
 ## Testing policy
 
-Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. Judge tests by the risk they guard, not by their count.
+Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. The question is not "did you write a test" but "does this test guard something that could break silently".
 
-- **Default: reuse existing coverage.** Add a test when you can name the risk it guards — and when you can, adding it is encouraged.
-- **Size tests to risk, not to a quota.** Routine changes have a small default budget: bug fix — one regression test; feature — up to three behavioral tests; refactor — at most one characterization test. High-risk surfaces are **exempt**: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, shared interfaces with many callers. There, add as many focused tests as the failure modes require and list them in the PR.
-- **Write one when** a later change could silently alter behavior no existing test guards, or when it fixes a bug no existing test caught. It should fail before the change and pass after it.
-- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work; prove those locally with a throwaway test, then delete it and paste the output in the PR.
+- **Default: reuse existing coverage.** Add a test only when you can name the risk it guards — and when you can, adding it is encouraged, not merely tolerated.
+- **Size tests to risk, not to a quota.** Routine changes have a small default budget: bug fix — one regression test; feature — up to three behavioral tests; refactor — at most one characterization test. High-risk surfaces are **exempt** from that budget: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, and shared interfaces with many callers. Add as many focused tests as the named failure modes require there, and list those failure modes in the PR description — reviewers check the list, not the count.
+- **Write one when** a later change by someone else could silently alter behavior that no existing test guards, or when it fixes a bug that no existing test caught. The test should fail before the change and pass after it.
+- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work. Prove those locally instead: write a throwaway test, run it, delete it, paste the output in the PR.
 - **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or a full app boot (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
 - **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behavior change is fine; say so in the PR.
 - **Always run** the existing tests your change touches and paste the results in the PR.

@@ -61,15 +61,12 @@ uv run ruff check .
 
 #### 测试政策
 
-测试是有成本的：全量运行时会在 Ubuntu / Windows / macOS 三矩阵跑完整个 `tests/`，而多数 PR 还会额外运行与其改动相关的测试——新增测试会同时进入这两条路径。判断标准不是“写没写测试”，而是“这个测试能不能防住一个说得清的风险”。以下细则与 `AGENTS.md` 的 Testing policy 保持一致。
+测试是有成本的：新增测试会进入 `master` 的全量运行，也会在本模块被改动时再次运行；未经论证的测试 diff 会在评审中被删除。完整规则与理由见 [AGENTS.md](AGENTS.md#testing-policy)，要点如下：
 
 - **默认复用既有覆盖**：先看现有测试能否证明你的改动；能证明就不必新增。
-- **按风险配置测试，不按配额。** 常规改动有一个很小的默认预算：修 bug 一个回归测试；新功能最多三个行为测试；重构最多一个特征测试。**高风险面不受这个预算限制**：权限与鉴权、并发、存储结构或迁移、协议与解析、金额/时间运算、调用方很多的共享接口。这些地方按“点得出名的失败模式”写够测试，并在 PR 描述里列出这些失败模式——reviewer 看的是清单，不是数量。
-- **该写的时机**：别人后续的改动可能悄悄改变某个没有被现有测试看守的行为，或者你修的 bug 没有任何测试看守。测试应当在改动前失败、改动后通过。
-- **不用写的情形**：文案/标签、样式、符号重命名、纯配置、探索性改动。这些在本地用一次性测试证明，跑完删掉，把输出贴到 PR 里。
-- **不要提交**：穷举式枚举；断言实现细节的 mock 重测试；琐碎代码的测试；需要真实 API key 或启动整个应用的测试（确有必要时放 `tests/integration/` 并加 `@pytest.mark.slow`）。
-- **不要为了让改动通过而削弱已有测试**：改你的代码。因故意的行为变更而更新测试是允许的，在 PR 里说明即可。
-- **始终运行**本次改动涉及的既有测试，并把结果贴到 PR 里。
+- **按风险配置，不按配额**：常规改动有很小的默认预算（修 bug 一个回归测试、新功能最多三个行为测试、重构最多一个特征测试）；权限与鉴权、并发、存储结构或迁移、协议与解析、金额/时间、调用方很多的共享接口属于高风险面，不受预算限制，按点得出名的失败模式写够即可。
+- **不要提交**：穷举枚举；断言实现细节的 mock 重测试；琐碎代码的测试；需要真实 API key 或启动整个应用的测试（确有必要时放 `tests/integration/` 并加 `@pytest.mark.slow`）。
+- **不得为了让改动通过而削弱既有测试**：改你的代码；因故意的行为变更而更新测试可以，在 PR 里说明。并始终运行本次改动涉及的既有测试，贴出结果。
 
 ##### PR 测试与全量触发
 
@@ -196,15 +193,12 @@ If you use VSCode, install the `Ruff` extension. The repository ships pre-commit
 
 #### Testing policy
 
-Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. Judge tests by the risk they guard, not by their count. The rules below mirror the Testing policy in `AGENTS.md`.
+Tests are not free: a new test runs in the full suite on `master` and again whenever its module is touched, and unjustified test diffs get deleted in review. The full rules and their rationale live in [AGENTS.md](AGENTS.md#testing-policy). In short:
 
-- **Default: reuse existing coverage** — check whether the current suite already proves your change; if it does, no new test is needed.
-- **Size tests to risk, not to a quota**: routine changes have a small default budget — bug fix one regression test, feature up to three behavioural tests, refactor at most one characterization test. High-risk surfaces are **exempt** from that budget: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, and shared interfaces with many callers. There, add as many focused tests as the named failure modes require, and list those failure modes in the PR description — reviewers check the list, not the count.
-- **When to write one**: a later change by someone else could silently alter behaviour that no existing test guards, or the bug you fixed had no test covering it. It should fail before the change and pass after it.
-- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work. Prove those locally with a throwaway test, run it, delete it, and paste the output in the PR.
+- **Default: reuse existing coverage** — if the current suite already proves your change, no new test is needed.
+- **Size to risk, not to a quota**: routine changes have a small default budget (one regression test for a bug fix, up to three behavioral tests for a feature, at most one characterization test for a refactor). Permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time, and shared interfaces with many callers are high-risk surfaces, where the budget does not apply and tests should cover the named failure modes.
 - **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests that need real API keys or a running app (if unavoidable: `tests/integration/` with `@pytest.mark.slow`).
-- **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behaviour change is fine; say so in the PR.
-- **Always run** the existing tests your change touches and paste the results in the PR.
+- **Never weaken an existing test** to make a change pass; updating tests for an intentional behavior change is fine, say so in the PR. Always run the affected tests and paste the results.
 
 ##### PR Selective Testing
 
