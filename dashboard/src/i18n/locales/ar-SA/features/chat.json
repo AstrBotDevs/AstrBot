@@ -90,7 +90,7 @@
     "providerConfig": "إعدادات النموذج",
     "toolsUsed": "الأداة المستخدمة",
     "toolCallUsed": "استُخدمت أداة {name}",
-    "pythonCodeAnalysis": "تم استخدام تحليل شيفرة Python"
+    "pythonCodeAnalysis": "تم استخدام تحليل كود Python"
   },
   "ipython": {
     "output": "المخرجات"
@@ -165,8 +165,8 @@
     "disabled": "تم تعطيل الاستدلال",
     "thinking": "عملية التفكير",
     "summarySeparator": "، ",
-    "thinkSummary": "التفكير: {count}",
-    "toolSummary": "الأدوات المستخدمة: {count}",
+    "thinkSummary": "عدد مرات التفكير: {count}",
+    "toolSummary": "عدد الأدوات المستخدمة: {count}",
     "think": "التفكير",
     "toolUsed": "جارٍ استخدام أداة"
   },
@@ -232,7 +232,7 @@
   "stats": {
     "tokens": "الرموز",
     "inputTokens": "الإدخال (غير المخزّن مؤقتًا)",
-    "outputTokens": "رموز الإخراج",
+    "outputTokens": "رموز المخرجات",
     "cachedTokens": "الإدخال (المخزّن مؤقتًا)",
     "duration": "المدة",
     "ttft": "الوقت حتى أول رمز"
@@ -288,7 +288,6 @@
     "empty": "لم تُسجَّل أي عروض لبيئة العمل. فعّل إضافة توفّر عرضًا.",
     "loadError": "تعذّر تحميل عروض بيئة العمل.",
     "retry": "إعادة المحاولة",
-
     "title": "بيئة العمل",
     "openView": "فتح في بيئة العمل",
     "hide": "إخفاء بيئة العمل",

@@ -64,7 +64,7 @@
     "avgDuration": "متوسط زمن الاستجابة",
     "avgTpm": "متوسط TPM للمخرجات",
     "successRate": "نسبة النجاح",
-    "avgCacheHitRate": "متوسط نسبة إصابة ذاكرة التخزين المؤقت"
+    "avgCacheHitRate": "متوسط نسبة إصابة التخزين المؤقت"
   },
   "modelRanking": {
     "title": "ترتيب استخدام النماذج"

@@ -44,7 +44,7 @@
     },
     "stepfunTtsHints": {
       "model": "معرّف نموذج StepFun TTS. الافتراضي هو stepaudio-3-tts.",
-      "apiBase": "استخدم https://api.stepfun.com/v1 للواجهة الصينية (الافتراضية)، أو https://api.stepfun.ai/v1 للواجهة الدولية. أما Step Plan فاستخدم https://api.stepfun.com/step_plan/v1 في الصين، أو https://api.stepfun.ai/step_plan/v1 دوليًا. يُلحَق AstrBot بالمسار /audio/speech."
+      "apiBase": "استخدم https://api.stepfun.com/v1 للواجهة الصينية (الافتراضية)، أو https://api.stepfun.ai/v1 للواجهة الدولية. أما Step Plan فاستخدم https://api.stepfun.com/step_plan/v1 في الصين، أو https://api.stepfun.ai/step_plan/v1 دوليًا. يُضيف AstrBot المسار /audio/speech تلقائيًا."
     }
   },
   "availability": {
@@ -95,7 +95,7 @@
   "messages": {
     "success": {
       "update": "تم التحديث بنجاح!",
-      "add": "تم الإضافة بنجاح!",
+      "add": "تمت الإضافة بنجاح!",
       "delete": "تم الحذف بنجاح!",
       "statusUpdate": "تم تحديث الحالة بنجاح!",
       "sessionSeparation": "تم تحديث إعدادات عزل الجلسات"

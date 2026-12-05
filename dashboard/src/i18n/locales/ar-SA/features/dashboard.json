@@ -22,7 +22,7 @@
     "runningTime": {
       "title": "مدة التشغيل",
       "subtitle": "مدة تشغيل النظام",
-      "format": "{hours}س {minutes}د {seconds}ث"
+      "format": "{hours} س {minutes} د {seconds} ث"
     },
     "memoryUsage": {
       "title": "استخدام الذاكرة",

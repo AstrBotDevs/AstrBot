@@ -27,7 +27,7 @@
     "preview": "معاينة",
     "search": "البحث في المقاطع",
     "searchPlaceholder": "أدخل الكلمات المفتاحية للبحث في المقاطع...",
-    "showing": "عرض",
+    "showing": "المعروض:",
     "deleteConfirm": "هل تريد حذف هذا المقطع؟",
     "deleteSuccess": "تم حذف المقطع بنجاح",
     "deleteFailed": "تعذّر حذف المقطع"

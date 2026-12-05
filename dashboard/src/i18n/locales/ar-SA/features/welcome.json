@@ -100,7 +100,7 @@
     "platform": "ربط منصة مراسلة",
     "localEnvironment": "السماح بالمهام المعقدة",
     "allowLocalEnvironment": "استخدام البيئة المحلية",
-    "localEnvironmentHint": "يتحكم ملف الإعداد الافتراضي في وصول الوكيل إلى الملفات وتنفيذ الكود.",
+    "localEnvironmentHint": "يتحكم ملف الإعدادات الافتراضي في وصول الوكيل إلى الملفات وتنفيذ الكود.",
     "deepSeekTools": "أدوات DeepSeek",
     "deepSeekSearch": "البحث على الويب",
     "deepSeekSearchHint": "باستخدام DeepSeek، ابحث في الويب واقرأ الصفحات.",
@@ -163,7 +163,7 @@
     "summaryDeepSeekToolsSkipped": "تم تخطي أدوات DeepSeek",
     "starterIntro": "مرحبًا، عرّف بنفسك",
     "starterTest": "أرسل ردًا قصيرًا بتنسيق Markdown للاختبار",
-    "continuePlatform": "الخطوة التالية: ربط تطبيق مراسلة",
+    "continuePlatform": "الخطوة التالية: ربط منصة مراسلة",
     "changeModel": "الخطوة السابقة: تغيير النموذج",
     "placeholderChat": "أرسل رسالة لاختبار النموذج، أو اكتب «next» للمتابعة...",
     "placeholderDone": "تابع المحادثة أدناه، أو انقر على البدء..."

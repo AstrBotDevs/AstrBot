@@ -33,8 +33,8 @@
     "deleteSelected": "حذف المحدد: {count}",
     "cancel": "إلغاء",
     "batchDeleteTitle": "حذف خوادم MCP",
-    "batchDeleteMessage": "هل أنت متأكد من حذف خوادم MCP هذه ({count})؟ لا يمكن التراجع عن هذا الإجراء.",
-    "batchDeleteConfirm": "حذف {count} من الخوادم",
+    "batchDeleteMessage": "هل تريد حذف خوادم MCP هذه ({count})؟ لا يمكن التراجع عن هذا الإجراء.",
+    "batchDeleteConfirm": "حذف المحدد: {count}",
     "batchDeleteSuccess": "تم حذف خوادم MCP: {count}",
     "batchDeletePartial": "تم حذف {succeeded}، وتعذّر حذف {failed}",
     "status": {
@@ -154,7 +154,7 @@
         "importConfig": "استيراد الإعدادات"
       }
     },
-    "confirmDelete": "هل أنت متأكد من حذف الخادم {name}؟"
+    "confirmDelete": "هل تريد حذف الخادم {name}؟"
   },
   "syncProvider": {
     "title": "مزامنة خوادم MCP",
