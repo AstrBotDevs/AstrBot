@@ -345,6 +345,8 @@ Use `dict` for editable key-value pairs. Optional `template_schema` provides typ
 
 `templates` defines repeatable structures, and `display_item` selects a summary field. The screenshot shows an added, expanded entry. Saved entries include a `__template_key` identifier.
 
+For editable lists, an entry that differs from its template defaults has a restore button. It resets only that entry, preserves read-only field values, and leaves the other entries unchanged.
+
 ```json
 {
   "rules": {
