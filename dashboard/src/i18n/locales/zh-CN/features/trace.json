@@ -86,6 +86,7 @@
     "timestamp": "时间戳",
     "message": "消息",
     "sender": "发送人",
+    "spans": "Span 数",
     "spansHint": "实际 Span 数（含消息根 Span），不包含事件；折叠不影响计数。"
   },
   "chips": {

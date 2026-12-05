@@ -60,6 +60,7 @@ let historyRequest = 0;
 let detailRequest = 0;
 let queryTimer = null;
 let liveRefreshTimer = null;
+let pendingLiveRefresh = false;
 const clockNow = ref(Date.now() / 1000);
 const durationTimer = ref(null);
 const connected = ref(false);
@@ -86,10 +87,13 @@ const eventSource = ref(null);
 const retryTimer = ref(null);
 const retryAttempts = ref(0);
 const lastEventId = ref(null);
-const maxRetryAttempts = 3;
+const maxRetryAttempts = 10;
 const baseRetryDelay = 1000;
+const maxRetryDelay = 30000;
 let hasOpenedStream = false;
 const eventIndex = new Map();
+// SSE traces stay listed until the asynchronous history write exposes them.
+const liveTraceIds = new Set();
 const umoNames = ref({});
 const plugins = ref({});
 const failedPluginLogos = reactive(new Set());
@@ -224,7 +228,7 @@ const traceHeaders = computed(() => [
   { title: tm("columns.category"), key: "category", width: 180, minWidth: 180, headerProps: { class: "text-no-wrap" } },
   { title: "UMO", key: "umo", minWidth: 180 },
   { title: tm("columns.sender"), key: "sender", width: 110, minWidth: 110 },
-  { title: "Spans", key: "spans", width: 64 },
+  { title: tm("columns.spans"), key: "spans", width: 80 },
 ]);
 
 const selectedStats = computed(() => {
@@ -590,13 +594,15 @@ function processNewTraces(newTraces) {
   events.value.sort((a, b) => b.first_time - a.first_time);
   if (events.value.length > maxItems) {
     const removed = events.value.splice(maxItems);
-    removed.forEach((event) => eventIndex.delete(event.span_id));
+    removed.forEach((event) => {
+      eventIndex.delete(event.span_id);
+      liveTraceIds.delete(event.span_id);
+    });
   }
 }
 
 async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNew = false) {
   const request = ++historyRequest;
-  const knownTraceIds = new Set(eventIndex.keys());
   historyBusy.value = true;
   historyError.value = "";
   if (!metadataLoaded || reloadMetadata) {
@@ -631,21 +637,41 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     if (request !== historyRequest) return;
     if (response.data?.status !== "ok") throw new Error("Trace history request failed");
     const data = response.data.data;
-    const serverTraceIds = new Set((data.traces || []).map((trace) => trace.trace_id));
-    const liveTraceIds = new Set([...eventIndex.keys()].filter((traceId) => {
-      if (knownTraceIds.has(traceId)) return false;
-      if (!hasActiveServerFilters.value) return true;
-      return filteredEvents.value.some((event) => event.span_id === traceId);
-    }));
-    const keep = new Set([...serverTraceIds, ...liveTraceIds]);
-    const newTraceIds = (data.traces || [])
-      .map((trace) => trace.trace_id)
-      .filter((traceId) => traceId && !eventIndex.has(traceId));
+    const traces = data.traces || [];
     const isDefaultFirstPage = historyPage.value === 1
       && !hasActiveServerFilters.value;
-    processNewTraces((data.traces || []).map((trace) => ({ trace })));
+    const serverTraceIds = new Set(traces.map((trace) => trace.trace_id));
+    if (isDefaultFirstPage) {
+      // The writer commits asynchronously: keep SSE traces the server does not
+      // expose yet, but drop ones that no longer fit page one.
+      const oldest = traces.at(-1);
+      const cutoff = traces.length >= pageSize.value && oldest
+        ? Number(oldest.start_time_unix_nano) / 1e9
+        : -Infinity;
+      for (const traceId of liveTraceIds) {
+        const event = eventIndex.get(traceId);
+        if (!event || serverTraceIds.has(traceId) || event.first_time < cutoff) {
+          liveTraceIds.delete(traceId);
+        }
+      }
+    } else {
+      liveTraceIds.clear();
+    }
+    const keep = new Set([...serverTraceIds, ...liveTraceIds]);
+    const newTraceIds = traces
+      .map((trace) => trace.trace_id)
+      .filter((traceId) => traceId && !eventIndex.has(traceId));
+    processNewTraces(traces.map((trace) => ({ trace })));
     events.value = events.value.filter((event) => keep.has(event.span_id));
-    if (isDefaultFirstPage) events.value = events.value.slice(0, pageSize.value);
+    if (isDefaultFirstPage) {
+      for (const event of events.value.splice(pageSize.value)) {
+        eventIndex.delete(event.span_id);
+        liveTraceIds.delete(event.span_id);
+      }
+    }
+    for (const traceId of liveTraceIds) {
+      if (!eventIndex.has(traceId)) liveTraceIds.delete(traceId);
+    }
     const indexedIds = new Set(keep);
     if (selectedSpanId.value) indexedIds.add(selectedSpanId.value);
     for (const id of eventIndex.keys()) if (!indexedIds.has(id)) eventIndex.delete(id);
@@ -663,8 +689,7 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
       }
       animateTraceListInsertion(animatedTraceIds);
     }
-    totalRecords.value = (data.total || 0)
-      + [...liveTraceIds].filter((traceId) => !serverTraceIds.has(traceId)).length;
+    totalRecords.value = (data.total || 0) + liveTraceIds.size;
     historyPage.value = data.page || historyPage.value;
     storageWarning.value = Boolean(data.storage?.error || data.storage?.dropped);
     if (reset && selectedSpanId.value) loadTraceDetail(selectedSpanId.value);
@@ -675,6 +700,10 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     if (request === historyRequest) {
       historyBusy.value = false;
       loading.value = false;
+      if (pendingLiveRefresh) {
+        pendingLiveRefresh = false;
+        fetchTraceHistory();
+      }
     }
   }
 }
@@ -734,6 +763,7 @@ function connectSSE() {
         if (wasKnown || canInsertLive) {
           processNewTraces([payload]);
           if (!wasKnown && eventIndex.has(traceId)) {
+            liveTraceIds.add(traceId);
             enteringTraceIds.add(traceId);
             const timer = setTimeout(() => {
               enteringTraceIds.delete(traceId);
@@ -743,7 +773,10 @@ function connectSSE() {
             totalRecords.value += 1;
             animateTraceListInsertion([traceId]);
             const overflow = events.value.splice(pageSize.value);
-            for (const event of overflow) eventIndex.delete(event.span_id);
+            for (const event of overflow) {
+              eventIndex.delete(event.span_id);
+              liveTraceIds.delete(event.span_id);
+            }
             if (overflow.some((event) => event.span_id === selectedSpanId.value)) {
               selectedSpanId.value = null;
             }
@@ -752,6 +785,10 @@ function connectSSE() {
         if (!wasKnown && !canInsertLive && !liveRefreshTimer) {
           liveRefreshTimer = setTimeout(() => {
             liveRefreshTimer = null;
+            if (historyBusy.value) {
+              pendingLiveRefresh = true;
+              return;
+            }
             fetchTraceHistory();
           }, 400);
         }
@@ -768,7 +805,7 @@ function connectSSE() {
       connectionFailed.value = true;
       return;
     }
-    const delay = Math.min(baseRetryDelay * 2 ** retryAttempts.value, 4000);
+    const delay = Math.min(baseRetryDelay * 2 ** retryAttempts.value, maxRetryDelay);
     if (retryTimer.value) clearTimeout(retryTimer.value);
     retryTimer.value = setTimeout(() => {
       retryAttempts.value += 1;
@@ -1059,17 +1096,21 @@ onMounted(async () => {
   durationTimer.value = setInterval(() => { clockNow.value = Date.now() / 1000; }, 1000);
   if (traceWorkspaceElement.value) {
     traceWorkspaceWidth.value = traceWorkspaceElement.value.getBoundingClientRect().width;
-    traceWorkspaceResizeObserver = new ResizeObserver(([entry]) => {
-      traceWorkspaceWidth.value = entry.contentRect.width;
-    });
-    traceWorkspaceResizeObserver.observe(traceWorkspaceElement.value);
+    if (typeof ResizeObserver !== "undefined") {
+      traceWorkspaceResizeObserver = new ResizeObserver(([entry]) => {
+        traceWorkspaceWidth.value = entry.contentRect.width;
+      });
+      traceWorkspaceResizeObserver.observe(traceWorkspaceElement.value);
+    }
   }
   if (traceExplorerBodyElement.value) {
     traceExplorerBodyWidth.value = traceExplorerBodyElement.value.getBoundingClientRect().width;
-    traceExplorerResizeObserver = new ResizeObserver(([entry]) => {
-      traceExplorerBodyWidth.value = entry.contentRect.width;
-    });
-    traceExplorerResizeObserver.observe(traceExplorerBodyElement.value);
+    if (typeof ResizeObserver !== "undefined") {
+      traceExplorerResizeObserver = new ResizeObserver(([entry]) => {
+        traceExplorerBodyWidth.value = entry.contentRect.width;
+      });
+      traceExplorerResizeObserver.observe(traceExplorerBodyElement.value);
+    }
   }
   const initialHistory = fetchTraceHistory();
   connectSSE();
@@ -1253,7 +1294,7 @@ onBeforeUnmount(() => {
                 </span>
                 <span class="trace-mobile-field" :title="tm('columns.spansHint')">
                   <Workflow :size="13" aria-hidden="true" />
-                  <span>Spans {{ item.spans }}</span>
+                  <span>{{ tm("columns.spans") }} {{ item.spans }}</span>
                 </span>
               </span>
             </button>
@@ -1309,7 +1350,7 @@ onBeforeUnmount(() => {
           height="100%"
           disable-sort
         >
-          <template #header.spans><span :title="tm('columns.spansHint')">Spans</span></template>
+          <template #header.spans><span :title="tm('columns.spansHint')">{{ tm("columns.spans") }}</span></template>
           <template #item.status="{ item: { event } }">
             <span class="trace-status-badge" :class="statusClass(event)">{{ statusLabel(event) }}</span>
           </template>

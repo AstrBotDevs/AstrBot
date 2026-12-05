@@ -86,6 +86,7 @@
     "timestamp": "Timestamp",
     "message": "Message",
     "sender": "Sender",
+    "spans": "Spans",
     "spansHint": "Actual spans including the message root, excluding events. Collapsing does not change the count."
   },
   "chips": {
