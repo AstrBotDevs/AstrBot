@@ -52,6 +52,11 @@ const changelogLoading = ref(false);
 const changelogError = ref("");
 const changelogEmpty = ref(false);
 const changelogContent = ref("");
+// Responses from a previous plugin must never write into the current one, so
+// every fetch carries a sequence number and drops itself when it is stale.
+let detailRequestId = 0;
+let readmeRequestId = 0;
+let changelogRequestId = 0;
 const expandedCommandGroups = ref(new Set());
 const logoLoadFailed = ref(false);
 const detailPageRef = ref(null);
@@ -630,11 +635,13 @@ const scrollToHashTarget = async () => {
 };
 
 const fetchPluginDetail = async () => {
+  const requestId = ++detailRequestId;
   pluginDetail.value = null;
   if (isMarketDetail.value || !props.plugin?.name) return;
 
   try {
     const res = await pluginApi.get(props.plugin.name);
+    if (requestId !== detailRequestId) return;
     if (res.data.status === "ok" && res.data.data) {
       pluginDetail.value = res.data.data;
       await scrollToHashTarget();
@@ -662,6 +669,9 @@ const fetchReadme = async () => {
   const plugin = pluginData.value || {};
   if (!plugin?.name) return;
 
+  const requestId = ++readmeRequestId;
+  const isCurrent = () => requestId === readmeRequestId;
+
   readmeLoading.value = true;
   readmeError.value = "";
   readmeEmpty.value = false;
@@ -677,15 +687,16 @@ const fetchReadme = async () => {
 
     try {
       const content = await fetchRemoteMarkdown(readmeUrl);
+      if (!isCurrent()) return;
       if (!content.trim()) {
         readmeEmpty.value = true;
         return;
       }
       readmeContent.value = content;
     } catch (err) {
-      readmeError.value = err?.message || String(err);
+      if (isCurrent()) readmeError.value = err?.message || String(err);
     } finally {
-      readmeLoading.value = false;
+      if (isCurrent()) readmeLoading.value = false;
     }
     return;
   }
@@ -709,6 +720,7 @@ const fetchReadme = async () => {
 
   try {
     const res = await pluginApi.readme(plugin.name);
+    if (!isCurrent()) return;
 
     if (res.data.status !== "ok") {
       readmeError.value = res.data.message || tm("messages.operationFailed");
@@ -723,15 +735,18 @@ const fetchReadme = async () => {
 
     readmeContent.value = content;
   } catch (err) {
-    readmeError.value = err?.message || String(err);
+    if (isCurrent()) readmeError.value = err?.message || String(err);
   } finally {
-    readmeLoading.value = false;
+    if (isCurrent()) readmeLoading.value = false;
   }
 };
 
 const fetchChangelog = async () => {
   const plugin = pluginData.value || {};
   if (!plugin?.name) return;
+
+  const requestId = ++changelogRequestId;
+  const isCurrent = () => requestId === changelogRequestId;
 
   changelogLoading.value = true;
   changelogError.value = "";
@@ -748,21 +763,23 @@ const fetchChangelog = async () => {
 
     try {
       const content = await fetchRemoteMarkdown(changelogUrl);
+      if (!isCurrent()) return;
       if (!content.trim()) {
         changelogEmpty.value = true;
         return;
       }
       changelogContent.value = content;
     } catch (err) {
-      changelogError.value = err?.message || String(err);
+      if (isCurrent()) changelogError.value = err?.message || String(err);
     } finally {
-      changelogLoading.value = false;
+      if (isCurrent()) changelogLoading.value = false;
     }
     return;
   }
 
   try {
     const res = await pluginApi.changelog(plugin.name);
+    if (!isCurrent()) return;
 
     if (res.data.status !== "ok") {
       changelogError.value = res.data.message || tm("messages.operationFailed");
@@ -777,9 +794,9 @@ const fetchChangelog = async () => {
 
     changelogContent.value = content;
   } catch (err) {
-    changelogError.value = err?.message || String(err);
+    if (isCurrent()) changelogError.value = err?.message || String(err);
   } finally {
-    changelogLoading.value = false;
+    if (isCurrent()) changelogLoading.value = false;
   }
 };
 

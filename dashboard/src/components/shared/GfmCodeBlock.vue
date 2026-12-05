@@ -86,10 +86,10 @@ let copyTimer: ReturnType<typeof setTimeout> | null = null;
 async function highlightCode() {
   const run = ++highlightRun;
   const source = code.value;
-  if (!source) {
-    highlightedHtml.value = "";
-    return;
-  }
+  // Show the plain fallback while the new code is highlighted, so the block
+  // never displays the previous code with the current content.
+  highlightedHtml.value = "";
+  if (!source) return;
 
   try {
     const { ensureShikiLanguages, normalizeShikiLanguage, renderShikiCode } =

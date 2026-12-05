@@ -36,7 +36,7 @@ import {
   MARKDOWN_HEADING_STYLE,
   MARKDOWN_HTML_POLICY,
   MARKDOWN_MAX_LIVE_NODES,
-  createMarkdownParseOptions,
+  createMarkdownTokenTransformer,
   prepareMarkdownSource,
 } from "@/utils/markdown";
 
@@ -59,6 +59,10 @@ const props = withDefaults(
     customHtmlTags?: string[];
     /** Repository URL used to resolve relative links and images. */
     baseUrl?: string | null;
+    /** Whether `baseUrl` is a repository or a fetched document. */
+    baseKind?: "repo" | "document";
+    /** Rejects external targets that do not resolve to HTTPS. */
+    httpsOnly?: boolean;
   }>(),
   {
     streaming: false,
@@ -66,6 +70,8 @@ const props = withDefaults(
     customId: DOCUMENT_CUSTOM_ID,
     customHtmlTags: () => [],
     baseUrl: null,
+    baseKind: "repo",
+    httpsOnly: false,
   },
 );
 
@@ -85,9 +91,19 @@ const resolvedIsDark = computed(
   () => props.isDark ?? theme.global.current.value.dark,
 );
 const preparedContent = computed(() =>
-  prepareMarkdownSource(props.content, props.baseUrl),
+  prepareMarkdownSource(props.content, {
+    baseUrl: props.baseUrl,
+    baseKind: props.baseKind,
+    httpsOnly: props.httpsOnly,
+  }),
 );
-const parseOptions = computed(() => createMarkdownParseOptions(props.baseUrl));
+const parseOptions = computed(() => ({
+  preTransformTokens: createMarkdownTokenTransformer({
+    baseUrl: props.baseUrl,
+    baseKind: props.baseKind,
+    httpsOnly: props.httpsOnly,
+  }),
+}));
 
 provide("isDark", resolvedIsDark);
 

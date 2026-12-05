@@ -37,6 +37,16 @@ export const MARKDOWN_HEADING_STYLE = {
   "--ms-flow-heading-6-mb": "0.15em",
 };
 
+/** Options that vary per surface while the parser itself stays shared. */
+export interface MarkdownRenderOptions {
+  /** Base URL used to resolve relative links and images, when known. */
+  baseUrl?: string | null;
+  /** Whether the base URL points at a repository or at a fetched document. */
+  baseKind?: "repo" | "document";
+  /** Drops external targets that do not resolve to HTTPS. */
+  httpsOnly?: boolean;
+}
+
 /** Minimal token shape shared by MarkdownIt and the streaming parser. */
 export interface MarkdownTokenLike {
   type?: string;
@@ -57,6 +67,13 @@ const ABSOLUTE_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 const GITHUB_REPO_RE =
   /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
 
+/** Matches a raw HTML attribute, quoted or unquoted, so URLs are resolved. */
+const HTML_URL_ATTRIBUTE_RE =
+  /\b(src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+
+/** Matches any HTML entity so it can be decoded before the renderer escapes it. */
+const HTML_ENTITY_RE = /&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g;
+
 /**
  * Checks whether a Markdown block or inline value is only an HTML comment.
  *
@@ -71,18 +88,45 @@ export function isHtmlComment(source?: string | null): boolean {
 }
 
 /**
+ * Extracts the visible text of a heading token.
+ *
+ * Raw Markdown (for example `**Bold**` or `[text](url)`) must not leak into the
+ * anchor slug, so only text and inline-code content is kept.
+ *
+ * Args:
+ *   token: Heading inline token or one of its children.
+ *
+ * Returns:
+ *   The text a reader would see for this token.
+ */
+function markdownInlineText(token?: MarkdownTokenLike | null): string {
+  if (!token) return "";
+  if (token.type === "image") return "";
+  if (Array.isArray(token.children) && token.children.length > 0) {
+    return token.children.map(markdownInlineText).join("");
+  }
+  if (token.type === "text" || token.type === "code_inline") {
+    return String(token.content ?? "");
+  }
+  if (token.type === "html_inline") {
+    return String(token.content ?? "").replace(/<[^>]*>/g, "");
+  }
+  return "";
+}
+
+/**
  * Builds a GitHub-style anchor slug for a Markdown heading.
  *
  * Args:
- *   text: Heading text used to build the slug.
- *   counts: Slugs already handed out, used to append a numeric suffix.
+ *   text: Rendered heading text used to build the slug.
+ *   usedIds: Ids already present in the document, both generated and authored.
  *
  * Returns:
  *   The unique slug, or an empty string when the text has no usable letters.
  */
 export function slugifyMarkdownHeading(
   text: string,
-  counts: Map<string, number>,
+  usedIds: Set<string>,
 ): string {
   const base = String(text ?? "")
     .trim()
@@ -95,9 +139,50 @@ export function slugifyMarkdownHeading(
 
   if (!base) return "";
 
-  const count = counts.get(base) ?? 0;
-  counts.set(base, count + 1);
-  return count === 0 ? base : `${base}-${count}`;
+  let slug = base;
+  let suffix = 1;
+  while (usedIds.has(slug)) {
+    slug = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  usedIds.add(slug);
+  return slug;
+}
+
+/**
+ * Collects ids authored in raw HTML so generated heading ids never collide.
+ *
+ * Args:
+ *   tokens: Top-level Markdown tokens.
+ *
+ * Returns:
+ *   Every `id` value found in raw HTML or token attributes.
+ */
+function collectMarkdownIds(tokens: MarkdownTokenLike[]): Set<string> {
+  const ids = new Set<string>();
+  const collectFromHtml = (html?: string | null) => {
+    const value = String(html ?? "");
+    const attributeRe = /\bid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+    for (const match of value.matchAll(attributeRe)) {
+      const id = match[1] ?? match[2] ?? match[3];
+      if (id) ids.add(id);
+    }
+  };
+  const walk = (list: MarkdownTokenLike[]) => {
+    for (const token of list) {
+      if (token.type === "html_block" || token.type === "html_inline") {
+        collectFromHtml(token.content);
+      }
+      if (Array.isArray(token.attrs)) {
+        for (const [key, value] of token.attrs) {
+          if (key === "id" && value) ids.add(value);
+        }
+      }
+      if (Array.isArray(token.children)) walk(token.children);
+    }
+  };
+  walk(tokens);
+  return ids;
 }
 
 /**
@@ -105,21 +190,25 @@ export function slugifyMarkdownHeading(
  *
  * GitHub repositories need distinct endpoints for files (`blob`) and images
  * (`raw`), which is what keeps README screenshots visible and keeps links from
- * being treated as WebUI routes.
+ * being treated as WebUI routes. Other repository URLs are treated as
+ * directories, while fetched documents are resolved like a browser would so
+ * their sibling links keep working even without a file extension.
  *
  * Args:
- *   baseUrl: Repository URL the document belongs to, when known.
+ *   baseUrl: Repository or document URL the Markdown belongs to, when known.
  *   target: Target exactly as written in the Markdown source.
  *   kind: Whether the target is a link or an image.
+ *   baseKind: Whether the base URL is a repository or a fetched document.
  *
  * Returns:
  *   The resolved absolute target, or the untouched target when it is already
- *   absolute or no repository URL is known.
+ *   absolute or no base URL is known.
  */
 export function resolveMarkdownUrl(
   baseUrl: string | null | undefined,
   target: string,
   kind: MarkdownUrlKind,
+  baseKind: "repo" | "document" = "repo",
 ): string {
   const value = String(target ?? "").trim();
   const base = String(baseUrl ?? "").trim();
@@ -131,15 +220,12 @@ export function resolveMarkdownUrl(
   const github = GITHUB_REPO_RE.exec(base);
   if (github) {
     const [, owner, repo] = github;
-    const raw = kind === "image" ? "raw.githubusercontent.com" : "github.com";
+    const host = kind === "image" ? "raw.githubusercontent.com" : "github.com";
     const kindPath = kind === "image" ? "" : "/blob";
-    return `https://${raw}/${owner}/${repo}${kindPath}/HEAD/${path}`;
+    return `https://${host}/${owner}/${repo}${kindPath}/HEAD/${path}`;
   }
 
-  // A base that points at a document (e.g. a changelog URL) resolves targets
-  // like a browser would; a repository-like base is treated as a directory.
-  const lastSegment = base.replace(/\/+$/, "").split("/").pop() ?? "";
-  if (lastSegment.includes(".")) {
+  if (baseKind === "document") {
     try {
       return new URL(value, base).href;
     } catch {
@@ -151,86 +237,170 @@ export function resolveMarkdownUrl(
 }
 
 /**
+ * Checks whether a resolved target is safe for a document that only allows
+ * HTTPS.
+ *
+ * Args:
+ *   target: Resolved or authored URL.
+ *
+ * Returns:
+ *   True for in-document anchors and HTTPS URLs, false otherwise.
+ */
+function isHttpsTarget(target: string): boolean {
+  const value = String(target ?? "").trim();
+  if (!value) return false;
+  if (value.startsWith("#")) return true;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves one target and applies the surface URL policy.
+ *
+ * Args:
+ *   options: Surface options holding the base URL and HTTPS policy.
+ *   target: Target exactly as written in the Markdown source.
+ *   kind: Whether the target is a link or an image.
+ *
+ * Returns:
+ *   The resolved target, or an empty string when the target is rejected.
+ */
+function resolveMarkdownTarget(
+  options: MarkdownRenderOptions,
+  target: string,
+  kind: MarkdownUrlKind,
+): string {
+  const resolved = resolveMarkdownUrl(
+    options.baseUrl,
+    target,
+    kind,
+    options.baseKind,
+  );
+  if (!options.httpsOnly) return resolved;
+  return isHttpsTarget(resolved) ? resolved : "";
+}
+
+/**
+ * Reads an attribute from a token without assuming it exists.
+ *
+ * Args:
+ *   token: Token holding the attributes.
+ *   name: Attribute name to read.
+ *
+ * Returns:
+ *   The attribute value, or an empty string when it is missing.
+ */
+function getTokenAttribute(token: MarkdownTokenLike, name: string): string {
+  const pair = Array.isArray(token.attrs)
+    ? token.attrs.find(([key]) => key === name)
+    : undefined;
+  return String(pair?.[1] ?? "");
+}
+
+/**
  * Rewrites the URL carried by a single Markdown token in place.
  *
  * Args:
  *   token: Token to rewrite; tokens without a URL are ignored.
- *   baseUrl: Repository URL used to resolve relative targets.
+ *   options: Surface options holding the base URL and HTTPS policy.
  */
 function rewriteMarkdownTokenUrl(
   token: MarkdownTokenLike,
-  baseUrl: string | null | undefined,
+  options: MarkdownRenderOptions,
 ): void {
   const resolveAttr = (name: string, kind: MarkdownUrlKind) => {
     if (!Array.isArray(token.attrs)) return;
-    token.attrs = token.attrs.map(([key, value]) =>
-      key === name && value ? [key, resolveMarkdownUrl(baseUrl, value, kind)] : [key, value],
-    );
+    token.attrs = token.attrs.map(([key, value]) => {
+      if (key !== name || !value) return [key, value];
+      const resolved = resolveMarkdownTarget(options, value, kind);
+      return [key, resolved || value];
+    });
   };
 
   // markdown-it links carry `href` directly; raw token pairs keep it in attrs.
   if (token.type === "link" && typeof token.href === "string") {
-    token.href = resolveMarkdownUrl(baseUrl, token.href, "link");
+    token.href =
+      resolveMarkdownTarget(options, token.href, "link") || token.href;
   }
   if (token.type === "link" || token.type === "link_open") {
     resolveAttr("href", "link");
   }
   if (token.type === "image") {
     if (typeof token.src === "string") {
-      token.src = resolveMarkdownUrl(baseUrl, token.src, "image");
+      token.src =
+        resolveMarkdownTarget(options, token.src, "image") || token.src;
     }
     resolveAttr("src", "image");
   }
 }
 
+/**
+ * Drops anchors and images whose resolved target is not HTTPS.
+ *
+ * The anchor text is kept so the document still reads correctly; only the
+ * clickable wrapper disappears.
+ *
+ * Args:
+ *   children: Inline tokens of one Markdown block.
+ *
+ * Returns:
+ *   The inline tokens without rejected targets.
+ */
+function stripInsecureInlineTargets(
+  children: MarkdownTokenLike[],
+): MarkdownTokenLike[] {
+  const kept: MarkdownTokenLike[] = [];
+  let index = 0;
+
+  while (index < children.length) {
+    const child = children[index];
+    const target =
+      child.type === "image"
+        ? getTokenAttribute(child, "src") || child.src
+        : getTokenAttribute(child, "href") || child.href;
+
+    if (child.type === "link_open" && target && !isHttpsTarget(target)) {
+      // Skip the opening token and its matching close, keep the link text.
+      let depth = 1;
+      index += 1;
+      while (index < children.length && depth > 0) {
+        const inner = children[index];
+        if (inner.type === "link_open") depth += 1;
+        else if (inner.type === "link_close") depth -= 1;
+        if (depth > 0) kept.push(inner);
+        index += 1;
+      }
+      continue;
+    }
+
+    if (child.type === "image" && target && !isHttpsTarget(target)) {
+      index += 1;
+      continue;
+    }
+
+    kept.push(child);
+    index += 1;
+  }
+
+  return kept;
+}
+
 /** Characters that must never be produced when decoding an entity. */
 const MARKUP_CHARACTERS = new Set(["<", ">", "&"]);
 
-/** Named entities that commonly appear in README files. */
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: "&",
-  bull: "•",
-  copy: "©",
-  deg: "°",
-  emsp: "\u2003",
-  ensp: "\u2002",
-  euro: "€",
-  gt: ">",
-  hellip: "…",
-  laquo: "«",
-  larr: "←",
-  ldquo: "“",
-  lsquo: "‘",
-  lt: "<",
-  mdash: "—",
-  middot: "·",
-  nbsp: "\u00a0",
-  ndash: "–",
-  para: "¶",
-  plusmn: "±",
-  quot: '"',
-  raquo: "»",
-  rarr: "→",
-  rdquo: "”",
-  reg: "®",
-  rsquo: "’",
-  sect: "§",
-  shy: "\u00ad",
-  sup2: "²",
-  sup3: "³",
-  thinsp: "\u2009",
-  times: "×",
-  trade: "™",
-  zwj: "\u200d",
-  zwnj: "\u200c",
-};
+/** Lazily created element used to decode the full named-entity set. */
+let entityDecoder: HTMLTextAreaElement | null = null;
 
 /**
  * Decodes HTML entities that the raw HTML renderer would otherwise escape.
  *
  * Raw HTML blocks are re-escaped by the renderer, which turns `&nbsp;` into the
- * visible text `&amp;nbsp;`. Entities are decoded here so they behave like any
- * other HTML text, while markup-producing entities stay encoded.
+ * visible text `&amp;nbsp;`. The browser's own decoder handles the full named
+ * entity set, while markup-producing entities stay encoded so they cannot
+ * introduce new HTML.
  *
  * Args:
  *   html: Raw HTML carried by a token.
@@ -239,55 +409,63 @@ const NAMED_ENTITIES: Record<string, string> = {
  *   The fragment with safe entities decoded.
  */
 function decodeHtmlEntities(html: string): string {
-  return html.replace(
-    /&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g,
-    (match, entity: string) => {
-      let decoded: string | undefined;
-      if (entity.startsWith("#")) {
-        const codePoint =
-          entity[1] === "x" || entity[1] === "X"
-            ? Number.parseInt(entity.slice(2), 16)
-            : Number.parseInt(entity.slice(1), 10);
-        if (!Number.isFinite(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) {
-          return match;
-        }
-        decoded = String.fromCodePoint(codePoint);
-      } else {
-        decoded = NAMED_ENTITIES[entity.toLowerCase()];
-      }
-      if (!decoded || MARKUP_CHARACTERS.has(decoded)) return match;
-      return decoded;
-    },
-  );
+  if (!html.includes("&")) return html;
+  if (!entityDecoder) {
+    if (typeof document === "undefined") return html;
+    entityDecoder = document.createElement("textarea");
+  }
+  const decoder = entityDecoder;
+
+  return html.replace(HTML_ENTITY_RE, (match, entity: string) => {
+    decoder.innerHTML = `&${entity};`;
+    const decoded = decoder.value;
+    if (!decoded || decoded === `&${entity};`) return match;
+    for (const character of decoded) {
+      if (MARKUP_CHARACTERS.has(character)) return match;
+    }
+    return decoded;
+  });
 }
 
 /**
  * Rewrites relative `src`/`href` values inside a raw HTML fragment.
  *
  * README files often embed badges and logos as raw HTML, which never reaches
- * the Markdown link/image tokens.
+ * the Markdown link/image tokens. Quoted and unquoted attribute values are both
+ * resolved; rejected values lose the whole attribute.
  *
  * Args:
  *   html: Raw HTML carried by a token.
- *   baseUrl: Repository URL used to resolve relative targets.
+ *   options: Surface options holding the base URL and HTTPS policy.
  *
  * Returns:
  *   The fragment with resolved URLs.
  */
 function rewriteMarkdownHtmlUrls(
   html: string,
-  baseUrl: string | null | undefined,
+  options: MarkdownRenderOptions,
 ): string {
-  if (!baseUrl) return html;
+  if (!html.includes("<")) return html;
+  if (!options.baseUrl && !options.httpsOnly) return html;
+
   return html.replace(
-    /\b(src|href)\s*=\s*("|')([^"']*)\2/gi,
-    (match, attribute: string, quote: string, value: string) => {
+    HTML_URL_ATTRIBUTE_RE,
+    (
+      match,
+      attribute: string,
+      doubleQuoted?: string,
+      singleQuoted?: string,
+      unquoted?: string,
+    ) => {
+      const value = doubleQuoted ?? singleQuoted ?? unquoted ?? "";
+      if (!value) return match;
       const kind: MarkdownUrlKind =
         attribute.toLowerCase() === "src" ? "image" : "link";
-      const resolved = resolveMarkdownUrl(baseUrl, value, kind);
-      return resolved === value
-        ? match
-        : `${attribute}=${quote}${resolved}${quote}`;
+      const resolved = resolveMarkdownTarget(options, value, kind);
+      if (!resolved) return "";
+      if (resolved === value && doubleQuoted !== undefined) return match;
+      // Resolved URLs can contain quotes, so always emit a quoted attribute.
+      return `${attribute}="${resolved.replace(/"/g, "&quot;")}"`;
     },
   );
 }
@@ -300,14 +478,16 @@ function rewriteMarkdownHtmlUrls(
  * resolves repository-relative links and images.
  *
  * Args:
- *   baseUrl: Repository URL the rendered document belongs to, when known.
+ *   options: Surface options holding the base URL and HTTPS policy.
  *
  * Returns:
  *   A `preTransformTokens` hook for the Markdown parser.
  */
-export function createMarkdownTokenTransformer(baseUrl?: string | null) {
+export function createMarkdownTokenTransformer(
+  options: MarkdownRenderOptions = {},
+) {
   return <T extends MarkdownTokenLike>(tokens: T[]): T[] => {
-    const slugCounts = new Map<string, number>();
+    const usedIds = collectMarkdownIds(tokens);
     const transformed: T[] = [];
 
     for (let index = 0; index < tokens.length; index += 1) {
@@ -318,18 +498,22 @@ export function createMarkdownTokenTransformer(baseUrl?: string | null) {
 
       if (token.type === "heading_open") {
         const slug = slugifyMarkdownHeading(
-          String(tokens[index + 1]?.content ?? ""),
-          slugCounts,
+          markdownInlineText(tokens[index + 1]),
+          usedIds,
         );
         if (slug) token.attrs = [...(token.attrs ?? []), ["id", slug]];
       }
 
       if (token.type === "inline" && Array.isArray(token.children)) {
         token.children = token.children.filter(
-          (child) => !(child.type === "html_inline" && isHtmlComment(child.content)),
+          (child) =>
+            !(child.type === "html_inline" && isHtmlComment(child.content)),
         );
         for (const child of token.children) {
-          rewriteMarkdownTokenUrl(child, baseUrl);
+          rewriteMarkdownTokenUrl(child, options);
+        }
+        if (options.httpsOnly) {
+          token.children = stripInsecureInlineTargets(token.children);
         }
       }
 
@@ -338,19 +522,6 @@ export function createMarkdownTokenTransformer(baseUrl?: string | null) {
 
     return transformed;
   };
-}
-
-/**
- * Builds the parser options shared by every Markdown renderer.
- *
- * Args:
- *   baseUrl: Repository URL the rendered document belongs to, when known.
- *
- * Returns:
- *   Parser options for `MarkdownRender`.
- */
-export function createMarkdownParseOptions(baseUrl?: string | null) {
-  return { preTransformTokens: createMarkdownTokenTransformer(baseUrl) };
 }
 
 /** Matches a fenced code block delimiter with its indentation. */
@@ -368,14 +539,14 @@ const INLINE_CODE_RE = /(`+[^`]*`+)/g;
  *
  * Args:
  *   source: Markdown source as written by the document author.
- *   baseUrl: Repository URL used to resolve relative targets.
+ *   options: Surface options holding the base URL and HTTPS policy.
  *
  * Returns:
  *   Markdown source ready for the renderer.
  */
 export function prepareMarkdownSource(
   source: string,
-  baseUrl?: string | null,
+  options: MarkdownRenderOptions = {},
 ): string {
   let fenceMarker: string | null = null;
 
@@ -384,7 +555,11 @@ export function prepareMarkdownSource(
     .map((line) => {
       const fence = FENCE_RE.exec(line);
       if (fenceMarker) {
-        if (fence && fence[2][0] === fenceMarker[0] && fence[2].length >= fenceMarker.length) {
+        if (
+          fence &&
+          fence[2][0] === fenceMarker[0] &&
+          fence[2].length >= fenceMarker.length
+        ) {
           fenceMarker = null;
         }
         return line;
@@ -399,7 +574,7 @@ export function prepareMarkdownSource(
         .map((part, index) =>
           index % 2 === 1
             ? part
-            : rewriteMarkdownHtmlUrls(decodeHtmlEntities(part), baseUrl),
+            : rewriteMarkdownHtmlUrls(decodeHtmlEntities(part), options),
         )
         .join("");
     })

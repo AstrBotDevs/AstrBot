@@ -28,6 +28,7 @@
             <div class="thought-clip">
               <MarkdownContent
                 :content="entry.think"
+                custom-id="chat-message"
                 class="chat-markdown reasoning-text markdown-content"
                 :aria-hidden="!expandedThoughts[entry.key]"
                 :inert="expandedThoughts[entry.key] ? undefined : ''"
