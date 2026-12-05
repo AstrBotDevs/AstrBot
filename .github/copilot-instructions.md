@@ -1,50 +1,26 @@
 # AstrBot — Copilot instructions
 
-Full project rules live in [AGENTS.md](../AGENTS.md). Read it first. The rules
-below are repeated here so they still apply in environments that load only this
-file.
+Full project rules live in [AGENTS.md](../AGENTS.md). Read it first. The rules below are repeated here so they still apply in environments that load only this file.
 
 **If anything below conflicts with `AGENTS.md`, `AGENTS.md` is authoritative.**
 
 ## Testing policy
 
-Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu /
-Windows / macOS, and most pull requests additionally run the tests their diff
-affects. Every new test lands in both paths. Judge tests by the risk they guard,
-not by their count.
+Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. Judge tests by the risk they guard, not by their count.
 
-- **Default: reuse existing coverage.** Add a test when you can name the risk it
-  guards — and when you can, adding it is encouraged.
-- **Size tests to risk, not to a quota.** Routine changes have a small default
-  budget: bug fix — one regression test; feature — up to three behavioral tests;
-  refactor — at most one characterization test. High-risk surfaces are **exempt**:
-  permissions and authorization, concurrency, storage schema or migrations,
-  protocol and parsing, money/time arithmetic, shared interfaces with many
-  callers. There, add as many focused tests as the failure modes require and list
-  them in the PR.
-- **Write one when** a later change could silently alter behavior no existing
-  test guards, or when it fixes a bug no existing test caught. It should fail
-  before the change and pass after it.
-- **Skip tests for** copy/label changes, styling, renamed symbols, pure config,
-  and exploratory work; prove those locally with a throwaway test, then delete it
-  and paste the output in the PR.
-- **Never commit**: exhaustive enumeration; mock-heavy tests asserting
-  implementation details; tests for trivial code; tests needing real API keys or
-  a full app boot (if truly unavoidable: `tests/integration/` with
-  `@pytest.mark.slow`).
-- **Never weaken an existing test** to make your change pass — fix the change.
-  Updating tests for an intentional behavior change is fine; say so in the PR.
-- **Always run** the existing tests your change touches and paste the results in
-  the PR.
+- **Default: reuse existing coverage.** Add a test when you can name the risk it guards — and when you can, adding it is encouraged.
+- **Size tests to risk, not to a quota.** Routine changes have a small default budget: bug fix — one regression test; feature — up to three behavioral tests; refactor — at most one characterization test. High-risk surfaces are **exempt**: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, shared interfaces with many callers. There, add as many focused tests as the failure modes require and list them in the PR.
+- **Write one when** a later change could silently alter behavior no existing test guards, or when it fixes a bug no existing test caught. It should fail before the change and pass after it.
+- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work; prove those locally with a throwaway test, then delete it and paste the output in the PR.
+- **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or a full app boot (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
+- **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behavior change is fine; say so in the PR.
+- **Always run** the existing tests your change touches and paste the results in the PR.
 
 ## Other non-negotiables
 
-- Lint and format with `uv run ruff format .` and `uv run ruff check .` — never
-  bare `ruff`, so the environment is the project one.
-- The dashboard uses **pnpm**, never npm. `dashboard/pnpm-lock.yaml` is the
-  lockfile; CI pins Node 24.13.0 and pnpm 10.28.2.
-- Do not add report, summary, or scratch markdown files (`*_SUMMARY.md`,
-  `REPORT.md`, local notes) to the repository.
+- Lint and format with `uv run ruff format .` and `uv run ruff check .` — never bare `ruff`, so the environment is the project one.
+- The dashboard uses **pnpm**, never npm. `dashboard/pnpm-lock.yaml` is the lockfile; CI pins Node 24.13.0 and pnpm 10.28.2.
+- Do not add report, summary, or scratch markdown files (`*_SUMMARY.md`, `REPORT.md`, local notes) to the repository.
 
 ## Quick start
 
@@ -54,11 +30,8 @@ cd dashboard && pnpm install && pnpm run build
 ```
 
 - Python 3.12+ (see `.python-version`).
-- Dashboard login: username `astrbot`; the initial password is generated on
-  first start and printed once in the startup log (`Initial password: …`).
-  Set `ASTRBOT_DASHBOARD_INITIAL_PASSWORD` to choose one.
-- Public docs live in `docs/zh` and `docs/en`. READMEs exist per locale
-  (`README.md`, `README_zh.md`, `README_ja.md`, …).
+- Dashboard login: username `astrbot`; the initial password is generated on first start and printed once in the startup log (`Initial password: …`). Set `ASTRBOT_DASHBOARD_INITIAL_PASSWORD` to choose one.
+- Public docs live in `docs/zh` and `docs/en`. READMEs exist per locale (`README.md`, `README_zh.md`, `README_ja.md`, …).
 
 ## Where things are
 

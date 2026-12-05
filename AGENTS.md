@@ -1,8 +1,6 @@
 # AGENTS.md
 
-Agent-facing rules for this repository. Human workflow — branch naming, PR
-review, release steps — lives in [CONTRIBUTING.md](CONTRIBUTING.md); follow it
-as well.
+Agent-facing rules for this repository. Human workflow — branch naming, PR review, release steps — lives in [CONTRIBUTING.md](CONTRIBUTING.md); follow it as well.
 
 **If any other instruction file disagrees with this one, this file wins.**
 
@@ -32,65 +30,32 @@ uv run ruff check .
 
 ## Code style
 
-- Python formatting and linting: Ruff. Pre-commit hooks run `ruff check`,
-  `ruff format`, and `pyupgrade`.
+- Python formatting and linting: Ruff. Pre-commit hooks run `ruff check`, `ruff format`, and `pyupgrade`.
 - Comments, log messages, and commit subjects: **English**.
-- Paths: use `pathlib.Path`; resolve data and temp directories through
-  `astrbot.core.utils.path_utils`.
-- Version bumps: keep `[project].version` in `pyproject.toml` and `__version__`
-  in `astrbot/__init__.py` in sync. `VERSION` in
-  `astrbot/core/config/default.py` derives from `astrbot.__version__`.
-- Backend API, request/response schema, or OpenAPI changes: regenerate the
-  client with `cd dashboard && pnpm generate:api`.
-- WebUI navigation, page structure, or label changes: update `docs/zh` and
-  `docs/en` in the same PR. Details and the review checklist are in
-  CONTRIBUTING.md → “Keep WebUI and documentation in sync”.
-- Prefer the smallest correct change. Do not add abstractions, configuration
-  switches, dependencies, or compatibility layers without a concrete need.
+- Paths: use `pathlib.Path`; resolve data and temp directories through `astrbot.core.utils.path_utils`.
+- Version bumps: keep `[project].version` in `pyproject.toml` and `__version__` in `astrbot/__init__.py` in sync. `VERSION` in `astrbot/core/config/default.py` derives from `astrbot.__version__`.
+- Backend API, request/response schema, or OpenAPI changes: regenerate the client with `cd dashboard && pnpm generate:api`.
+- WebUI navigation, page structure, or label changes: update `docs/zh` and `docs/en` in the same PR. Details and the review checklist are in CONTRIBUTING.md → “Keep WebUI and documentation in sync”.
+- Prefer the smallest correct change. Do not add abstractions, configuration switches, dependencies, or compatibility layers without a concrete need.
 
 ## Testing policy
 
-Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu /
-Windows / macOS, and most pull requests additionally run the tests their diff
-affects. Every new test lands in both paths. The question is not "did you write
-a test" but "does this test guard something that could break silently".
+Tests are not free: full-suite runs execute the whole `tests/` tree on Ubuntu / Windows / macOS, and most pull requests additionally run the tests their diff affects. Every new test lands in both paths. The question is not "did you write a test" but "does this test guard something that could break silently".
 
-- **Default: reuse existing coverage.** Add a test only when you can name the
-  risk it guards — and when you can, adding it is encouraged, not merely
-  tolerated.
-- **Size tests to risk, not to a quota.** Routine changes have a small default
-  budget: bug fix — one regression test; feature — up to three behavioral tests;
-  refactor — at most one characterization test. High-risk surfaces are **exempt**
-  from that budget: permissions and authorization, concurrency, storage schema or
-  migrations, protocol and parsing, money/time arithmetic, and shared interfaces
-  with many callers. Add as many focused tests as the named failure modes require
-  there, and list those failure modes in the PR description — reviewers check the
-  list, not the count.
-- **Write one when** a later change by someone else could silently alter behavior
-  that no existing test guards, or when it fixes a bug that no existing test
-  caught. The test should fail before the change and pass after it.
-- **Skip tests for** copy/label changes, styling, renamed symbols, pure config,
-  and exploratory work. Prove those locally instead: write a throwaway test, run
-  it, delete it, paste the output in the PR.
-- **Never commit**: exhaustive enumeration; mock-heavy tests asserting
-  implementation details; tests for trivial code; tests needing real API keys or
-  a full app boot (if truly unavoidable: `tests/integration/` with
-  `@pytest.mark.slow`).
-- **Never weaken an existing test** to make your change pass — fix the change.
-  Updating tests for an intentional behavior change is fine; say so in the PR.
-- **Always run** the existing tests your change touches and paste the results in
-  the PR.
+- **Default: reuse existing coverage.** Add a test only when you can name the risk it guards — and when you can, adding it is encouraged, not merely tolerated.
+- **Size tests to risk, not to a quota.** Routine changes have a small default budget: bug fix — one regression test; feature — up to three behavioral tests; refactor — at most one characterization test. High-risk surfaces are **exempt** from that budget: permissions and authorization, concurrency, storage schema or migrations, protocol and parsing, money/time arithmetic, and shared interfaces with many callers. Add as many focused tests as the named failure modes require there, and list those failure modes in the PR description — reviewers check the list, not the count.
+- **Write one when** a later change by someone else could silently alter behavior that no existing test guards, or when it fixes a bug that no existing test caught. The test should fail before the change and pass after it.
+- **Skip tests for** copy/label changes, styling, renamed symbols, pure config, and exploratory work. Prove those locally instead: write a throwaway test, run it, delete it, paste the output in the PR.
+- **Never commit**: exhaustive enumeration; mock-heavy tests asserting implementation details; tests for trivial code; tests needing real API keys or a full app boot (if truly unavoidable: `tests/integration/` with `@pytest.mark.slow`).
+- **Never weaken an existing test** to make your change pass — fix the change. Updating tests for an intentional behavior change is fine; say so in the PR.
+- **Always run** the existing tests your change touches and paste the results in the PR.
 
 ## Pull requests
 
 - Title: conventional commit format (`fix:`, `feat:`, `docs:`, `chore:`, …).
 - Description: English.
-- Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or
-  local notes.
+- Do not commit report or scratch files such as `*_SUMMARY.md`, `REPORT.md`, or local notes.
 
 ## Release
 
-Releases use short-lived `release/*` branches that contain only the version
-bump, changelog, and release-blocking fixes. The full procedure — including
-`scripts/prepare_release.py`, tagging, and branch cleanup — is documented in
-CONTRIBUTING.md → Release.
+Releases use short-lived `release/*` branches that contain only the version bump, changelog, and release-blocking fixes. The full procedure — including `scripts/prepare_release.py`, tagging, and branch cleanup — is documented in CONTRIBUTING.md → Release.
