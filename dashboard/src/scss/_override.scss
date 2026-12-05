@@ -194,3 +194,20 @@ pre, code, .markdown pre, .markdown code, .release-notes pre, .release-notes cod
 .v-theme--PurpleThemeDark img[src*="/matrix"] {
   filter: brightness(0) invert(1);
 }
+
+// Arabic: prefer Noto Sans Arabic (loaded only for Arabic glyphs through its
+// unicode-range), then system Arabic fonts. Letter spacing must stay 0 so
+// Arabic letters keep joining.
+:lang(ar),
+:lang(ar) .v-application,
+:lang(ar) .v-btn,
+:lang(ar) .v-field,
+:lang(ar) .v-list-item,
+:lang(ar) .v-card {
+  font-family: 'Noto Sans Arabic', 'Outfit', 'Noto Sans', 'Segoe UI', Tahoma, sans-serif;
+  letter-spacing: 0;
+}
+
+:lang(ar) .v-application {
+  line-height: 1.7;
+}

@@ -67,7 +67,7 @@ const isVuetifyIcon = computed(() => typeof props.item?.icon === 'string');
           <component :is="item.icon" v-else-if="item.icon" :size="18" class="sidebar-lucide-icon" />
         </template>
         <v-list-item-title class="dashboard-nav-item__title">{{ itemTitle }}</v-list-item-title>
-        <v-tooltip :disabled="!rail" activator="parent" location="right" :text="itemTitle"
+        <v-tooltip :disabled="!rail" activator="parent" location="end" :text="itemTitle"
           :open-delay="0" content-class="sidebar-rail-tooltip" />
       </v-list-item>
     </template>
@@ -91,7 +91,7 @@ const isVuetifyIcon = computed(() => typeof props.item?.icon === 'string');
   <v-tooltip
     v-else
     :disabled="!rail && (!item.pluginInfo || isMobile)"
-    location="right"
+    location="end"
     :open-delay="0"
     :content-class="rail ? 'sidebar-rail-tooltip' : 'plugin-page-hover-card'"
   >

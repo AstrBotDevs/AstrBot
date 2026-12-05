@@ -26,7 +26,7 @@ const DASHBOARD = path.resolve(__dirname, '..');
 const SRC = path.join(DASHBOARD, 'src');
 const LOCALES = path.join(SRC, 'i18n', 'locales');
 
-const LANGS = ['zh-CN', 'en-US', 'ru-RU', 'ja-JP'];
+const LANGS = ['zh-CN', 'en-US', 'ru-RU', 'ja-JP', 'ar-SA'];
 const BASE = 'zh-CN';
 const VERBOSE = process.argv.includes('--verbose');
 

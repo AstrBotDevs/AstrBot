@@ -1,0 +1,44 @@
+{
+  "title": "مختبر ألكايد",
+  "subtitle": "استكشف أحدث ميزات الذكاء الاصطناعي",
+  "comingSoon": "العالم أمامنا، سنستكشفه لاحقًا!",
+  "page": {
+    "title": "مشروع ألكايد.",
+    "subtitle": "مشروع AstrBot Alpha",
+    "navigation": {
+      "knowledgeBase": "قاعدة المعرفة (الإضافة)",
+      "longTermMemory": "الذاكرة طويلة الأمد",
+      "other": "..."
+    }
+  },
+  "features": {
+    "knowledgeBase": "قاعدة المعرفة",
+    "longTermMemory": "الذاكرة طويلة الأمد",
+    "advancedChat": "المحادثة المتقدمة",
+    "multiModal": "التفاعل متعدد الوسائط"
+  },
+  "status": {
+    "experimental": "تجريبي",
+    "beta": "بيتا",
+    "stable": "مستقر",
+    "deprecated": "متقادم"
+  },
+  "sigma": {
+    "subtitle": "مشروع AstrBot التجريبي",
+    "visualization": "التمثيل البياني",
+    "filterUserId": "تصفية حسب معرّف المستخدم",
+    "filter": "تصفية",
+    "resetFilter": "إعادة تعيين التصفية",
+    "refreshGraph": "تحديث الرسم البياني",
+    "nodeDetails": "تفاصيل العقدة",
+    "id": "ID",
+    "type": "النوع",
+    "name": "الاسم",
+    "userId": "معرّف المستخدم",
+    "timestamp": "الطابع الزمني",
+    "graphStats": "إحصاءات الرسم البياني",
+    "nodeCount": "عدد العقد",
+    "edgeCount": "عدد الحواف",
+    "inDevelopment": "قيد التطوير"
+  }
+} 

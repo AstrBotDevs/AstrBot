@@ -1,0 +1,160 @@
+{
+  "page": {
+    "description": "إدارة إعدادات شخصية الروبوت في المحادثة وتهيئتها"
+  },
+  "buttons": {
+    "create": "إنشاء شخصية",
+    "createFirst": "إنشاء أول شخصية",
+    "edit": "تعديل",
+    "delete": "حذف",
+    "cancel": "إلغاء",
+    "save": "حفظ",
+    "move": "نقل",
+    "addDialogPair": "إضافة زوج حوار",
+    "export": "تصدير",
+    "import": "استيراد شخصية",
+    "more": "إجراءات إضافية"
+  },
+  "labels": {
+    "presetDialogs": "الحوارات المعدّة مسبقًا (عدد الأزواج: {count})",
+    "createdAt": "تاريخ الإنشاء",
+    "updatedAt": "تاريخ التحديث"
+  },
+  "form": {
+    "personaId": "معرّف الشخصية",
+    "systemPrompt": "موجّه النظام",
+    "customErrorMessage": "رسالة الخطأ المخصصة (اختياري)",
+    "customErrorMessageHelp": "عند فشل طلب LLM لهذه الشخصية (مثل أخطاء الاتصال)، تُرسل رسالة الخطأ هذه أولًا. اتركها فارغة لاستخدام رسالة الخطأ الافتراضية.",
+    "presetDialogs": "الحوارات المعدّة مسبقًا",
+    "presetDialogsHelp": "أضف بعض الحوارات المعدّة مسبقًا لمساعدة الروبوت على فهم إعدادات الدور بشكل أفضل. يجب أن يكون عدد الحوارات زوجيًا، إذ يتناوب المستخدم والمساعد.",
+    "userMessage": "رسالة المستخدم",
+    "assistantMessage": "رسالة المساعد",
+    "capabilities": "قدرات الشخصية",
+    "capabilitiesHelp": "اختر «تحديد أدوات معيّنة» أو «تحديد مهارات معيّنة» لضبطها حسب المصدر. استخدم زر الترس لاختيار عناصر فردية من ذلك المصدر.",
+    "tools": "اختيار الأدوات",
+    "toolsHelp": "اختر الأدوات المتاحة لهذه الشخصية. تتيح الأدوات للروبوت تنفيذ وظائف محددة مثل البحث والحساب والحصول على المعلومات وغيرها.",
+    "toolsSelection": "إجراءات اختيار الأدوات",
+    "selectAllTools": "تحديد جميع الأدوات",
+    "clearAllTools": "مسح التحديد",
+    "allSelected": "تم تحديد الكل",
+    "mcpServersQuickSelect": "تحديد سريع لخوادم MCP",
+    "searchTools": "البحث في الأدوات",
+    "selectedTools": "الأدوات المحددة",
+    "builtinToolDisabledHint": "لا يمكن تفعيل الأدوات المدمجة أو تعطيلها من هنا حاليًا. يرجى تفعيل عناصر الإعدادات المقابلة أو تعطيلها في ملف الإعدادات.",
+    "noToolsAvailable": "لا توجد أدوات متاحة",
+    "noToolsFound": "لم يُعثر على أدوات مطابقة",
+    "loadingTools": "جارٍ تحميل الأدوات...",
+    "allToolsAvailable": "استخدام جميع الأدوات المتاحة",
+    "noToolsSelected": "لم تُحدَّد أي أدوات",
+    "skills": "اختيار المهارات",
+    "skillsHelp": "اختر المهارات المتاحة لهذه الشخصية. توفر المهارات سير عمل وإرشادات قابلة لإعادة الاستخدام.",
+    "skillsAllAvailable": "استخدام جميع المهارات المتاحة",
+    "skillsSelectSpecific": "تحديد مهارات معيّنة",
+    "searchSkills": "البحث في المهارات",
+    "selectedSkills": "المهارات المحددة",
+    "noSkillsAvailable": "لا توجد مهارات متاحة",
+    "noSkillsFound": "لم يُعثر على مهارات مطابقة",
+    "loadingSkills": "جارٍ تحميل المهارات...",
+    "allSkillsAvailable": "استخدام جميع المهارات المتاحة",
+    "noSkillsSelected": "لم تُحدَّد أي مهارات",
+    "skillsRuntimeNoneWarning": "بيئة تشغيل Computer Use مضبوطة على None، لذا قد لا تعمل المهارات بشكل صحيح لعدم تفعيل أي بيئة تشغيل.",
+    "createInFolder": "سيتم الإنشاء في «{folder}»",
+    "rootFolder": "كل الشخصيات"
+  },
+  "dialog": {
+    "create": {
+      "title": "إنشاء شخصية جديدة"
+    },
+    "edit": {
+      "title": "تعديل الشخصية"
+    }
+  },
+  "empty": {
+    "title": "لا توجد شخصيات مُهيّأة",
+    "description": "أنشئ شخصيتك الأولى لبدء استخدام روبوتات محادثة مخصصة",
+    "folderEmpty": "هذا المجلد فارغ",
+    "folderEmptyDescription": "أنشئ شخصية أو مجلدًا جديدًا للبدء"
+  },
+  "validation": {
+    "required": "هذا الحقل مطلوب",
+    "minLength": "الحد الأدنى لعدد الأحرف: {min}",
+    "alphanumeric": "مسموح فقط بالحروف والأرقام والشرطات السفلية (_) والشرطات (-)",
+    "dialogRequired": "لا يمكن أن يكون {type} فارغًا",
+    "personaIdExists": "اسم الشخصية هذا موجود بالفعل"
+  },
+  "messages": {
+    "loadError": "تعذّر تحميل قائمة الشخصيات",
+    "saveSuccess": "تم الحفظ بنجاح",
+    "saveError": "تعذّر الحفظ",
+    "deleteConfirm": "هل تريد حذف الشخصية «{id}»؟ لا يمكن التراجع عن هذا الإجراء.",
+    "deleteSuccess": "تم الحذف بنجاح",
+    "deleteError": "تعذّر الحذف",
+    "exportConfirm": "يتضمن التصدير موجّه النظام والحوارات المعدّة مسبقًا فقط، ولا يتضمن إعدادات الأدوات والمهارات. هل تريد المتابعة؟",
+    "exportSuccess": "تم التصدير بنجاح",
+    "exportError": "تعذّر التصدير: {error}",
+    "importSuccess": "تم استيراد الشخصية بنجاح، يرجى ضبط الأدوات والمهارات يدويًا",
+    "importError": "تعذّر الاستيراد: {error}",
+    "importFormatError": "تنسيق الملف غير صالح، يرجى تحديد ملف تصدير شخصية صالح",
+    "importMissingPrompt": "محتوى الملف غير مكتمل، وموجّه النظام مفقود",
+    "importIdExists": "اسم الشخصية موجود بالفعل، تمت إعادة تسميتها إلى «{id}»"
+  },
+  "persona": {
+    "personasTitle": "الشخصيات",
+    "toolsCount": "الأدوات",
+    "skillsCount": "المهارات",
+    "contextMenu": {
+      "moveTo": "نقل إلى..."
+    },
+    "messages": {
+      "moveSuccess": "تم نقل الشخصية بنجاح",
+      "moveError": "تعذّر نقل الشخصية"
+    }
+  },
+  "folder": {
+    "sidebarTitle": "المجلدات",
+    "rootFolder": "الجذر",
+    "foldersTitle": "المجلدات",
+    "noFolders": "لا توجد مجلدات بعد",
+    "createButton": "مجلد جديد",
+    "searchPlaceholder": "البحث في المجلدات...",
+    "form": {
+      "name": "اسم المجلد",
+      "description": "الوصف (اختياري)"
+    },
+    "validation": {
+      "nameRequired": "اسم المجلد مطلوب"
+    },
+    "contextMenu": {
+      "open": "فتح",
+      "rename": "إعادة تسمية",
+      "moveTo": "نقل إلى...",
+      "delete": "حذف"
+    },
+    "createDialog": {
+      "title": "إنشاء مجلد جديد",
+      "createButton": "إنشاء"
+    },
+    "renameDialog": {
+      "title": "إعادة تسمية المجلد"
+    },
+    "deleteDialog": {
+      "title": "حذف المجلد",
+      "message": "هل تريد حذف المجلد «{name}»؟",
+      "warning": "ستُنقل جميع الشخصيات الموجودة فيه إلى المجلد الجذر."
+    },
+    "messages": {
+      "createSuccess": "تم إنشاء المجلد بنجاح",
+      "createError": "تعذّر إنشاء المجلد",
+      "renameSuccess": "تمت إعادة تسمية المجلد بنجاح",
+      "renameError": "تعذّر إعادة تسمية المجلد",
+      "deleteSuccess": "تم حذف المجلد بنجاح",
+      "deleteError": "تعذّر حذف المجلد"
+    }
+  },
+  "moveDialog": {
+    "title": "النقل إلى مجلد",
+    "description": "اختر مجلد الوجهة لـ «{name}»",
+    "success": "تم النقل بنجاح",
+    "error": "تعذّر النقل"
+  }
+}

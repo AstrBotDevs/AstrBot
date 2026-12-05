@@ -1,0 +1,173 @@
+{
+  "header": {
+    "eyebrow": "الأتمتة",
+    "live": "مزامنة مباشرة"
+  },
+  "page": {
+    "title": "إدارة المهام المجدولة",
+    "beta": "تجريبي",
+    "subtitle": "يستيقظ AstrBot في الوقت المحدد، فينفّذ المهمة، ثم يرسل النتيجة إلى المحادثة المستهدفة.",
+    "proactive": {
+      "link": "المنصات المدعومة",
+      "supported": "الإرسال الاستباقي متاح فقط على المنصات المهيّأة أدناه",
+      "unsupported": "لم تُفعَّل أي منصة للرسائل الاستباقية. فعّلها من إعدادات المنصة."
+    }
+  },
+  "actions": {
+    "create": "مهمة جديدة",
+    "edit": "تعديل",
+    "refresh": "تحديث",
+    "delete": "حذف",
+    "cancel": "إلغاء",
+    "close": "إغلاق",
+    "more": "إجراءات إضافية",
+    "runNow": "التشغيل الآن",
+    "save": "حفظ",
+    "submit": "إنشاء"
+  },
+  "platformDialog": {
+    "title": "المنصات المدعومة",
+    "description": "تدعم المنصات التالية فقط الإرسال الاستباقي للرسائل. يمكن لـ AstrBot إرسال نتائج المهام المجدولة إلى المحادثات المستهدفة على هذه المنصات فقط."
+  },
+  "card": {
+    "onceAt": "مرة واحدة · {time}",
+    "runAt": "موعد التشغيل: {time}",
+    "nextRun": "التشغيل التالي: {time}",
+    "dailyAt": "يوميًا الساعة {time}",
+    "weeklyAt": "كل {day} الساعة {time}",
+    "monthlyAt": "شهريًا في اليوم {day} الساعة {time}",
+    "everyMinutes": "كل {count} د",
+    "everyHours": "كل {count} س",
+    "everyDays": "كل {count} ي",
+    "customCron": "مخصّص · {cron}",
+    "noDeliveryTarget": "لا يوجد هدف تسليم"
+  },
+  "filters": {
+    "search": "بحث في العنوان والمحتوى...",
+    "umo": "تصفية حسب هدف التسليم",
+    "noUmos": "لا توجد أهداف",
+    "noDeliveryTarget": "لا يوجد هدف تسليم",
+    "noMatches": "لا توجد مهام مجدولة مطابقة."
+  },
+  "overview": {
+    "totalTasks": "إجمالي المهام",
+    "totalTasksNote": "المهام المجدولة المسجّلة",
+    "enabledTasks": "المهام المفعّلة",
+    "enabledTasksNote": "مهام جاهزة للتشغيل في موعدها",
+    "oneOffTasks": "المهام لمرة واحدة",
+    "recurringTasksNote": "عدد المهام المتكررة: {count}",
+    "proactivePlatforms": "المنصات الاستباقية",
+    "proactivePlatformsNote": "المنصات القادرة على تسليم النتائج استباقيًا"
+  },
+  "section": {
+    "registered": {
+      "title": "قائمة المهام",
+      "subtitle": "راجع المهام المسجّلة وتوقيت تنفيذها وحالتها الحالية"
+    },
+    "delivery": {
+      "title": "حالة التسليم",
+      "subtitle": "بعد تشغيل المهمة، تُرسل النتائج استباقيًا عبر المنصات المدعومة",
+      "support": "الإرسال الاستباقي",
+      "available": "متاح",
+      "unavailable": "غير متاح",
+      "enabledPlatforms": "المنصات المفعّلة"
+    },
+    "quickCreate": {
+      "title": "إنشاء سريع",
+      "runMode": "وضع المهمة",
+      "target": "الاستهداف"
+    },
+    "platforms": {
+      "title": "المنصات المدعومة"
+    }
+  },
+  "table": {
+    "title": "المهام المسجّلة",
+    "subtitle": "تابع إعداد الجدولة وهدف الجلسة وسجل آخر تشغيل وحالة التفعيل",
+    "empty": "لا توجد مهام بعد.",
+    "headers": {
+      "name": "الاسم",
+      "type": "النوع",
+      "cron": "Cron",
+      "session": "معرّف الجلسة",
+      "nextRun": "التشغيل التالي",
+      "lastRun": "آخر تشغيل",
+      "note": "الملاحظة",
+      "actions": "الإجراءات"
+    },
+    "type": {
+      "once": "مرة واحدة",
+      "recurring": "متكررة",
+      "activeAgent": "الوكيل النشط",
+      "workflow": "سير العمل",
+      "unknown": "{type}"
+    },
+    "timezoneLocal": "محلي",
+    "notAvailable": "—"
+  },
+  "form": {
+    "title": "مهمة جديدة",
+    "editTitle": "تعديل المهمة",
+    "chatHint": "يمكنك أن تطلب من AstrBot في المحادثة إنشاء مهام مجدولة بدلًا من إضافتها هنا.",
+    "runOnce": "مهمة لمرة واحدة",
+    "name": "اسم المهمة *",
+    "note": "متطلبات المهمة *",
+    "scheduleMode": "وقت التنفيذ *",
+    "scheduleModes": {
+      "once": "مرة واحدة",
+      "interval": "فاصل زمني",
+      "daily": "يومي",
+      "weekly": "أسبوعي",
+      "monthly": "شهري",
+      "cron": "Cron مخصّص"
+    },
+    "intervalEvery": "كل *",
+    "intervalUnit": "الوحدة *",
+    "intervalUnits": {
+      "minutes": "دقائق",
+      "hours": "ساعات",
+      "days": "أيام"
+    },
+    "dailyTime": "الوقت *",
+    "weeklyDay": "يوم الأسبوع *",
+    "weeklyTime": "الوقت *",
+    "monthlyDay": "اليوم *",
+    "monthlyTime": "الوقت *",
+    "weekdays": {
+      "sunday": "الأحد",
+      "monday": "الاثنين",
+      "tuesday": "الثلاثاء",
+      "wednesday": "الأربعاء",
+      "thursday": "الخميس",
+      "friday": "الجمعة",
+      "saturday": "السبت"
+    },
+    "cron": "تعبير Cron *",
+    "cronPlaceholder": "0 9 * * *",
+    "runAt": "موعد التشغيل *",
+    "session": "التسليم إلى",
+    "noUmos": "لا توجد جلسات متاحة",
+    "timezone": "المنطقة الزمنية (اختياري، مثل Asia/Shanghai)",
+    "enabled": "مفعّلة"
+  },
+  "messages": {
+    "loadFailed": "تعذّر تحميل المهام",
+    "updateSuccess": "تم التحديث بنجاح",
+    "updateFailed": "تعذّر التحديث",
+    "deleteSuccess": "تم الحذف",
+    "deleteFailed": "تعذّر الحذف",
+    "nameRequired": "اسم المهمة مطلوب",
+    "sessionRequired": "هدف التسليم مطلوب",
+    "noteRequired": "متطلبات المهمة مطلوبة",
+    "cronRequired": "تعبير Cron مطلوب",
+    "runAtRequired": "يرجى اختيار موعد التشغيل",
+    "intervalRequired": "يرجى إدخال فاصل زمني صالح",
+    "dailyTimeRequired": "يرجى اختيار وقت التشغيل اليومي",
+    "weeklyTimeRequired": "يرجى اختيار يوم الأسبوع والوقت",
+    "monthlyTimeRequired": "يرجى اختيار يوم الشهر والوقت",
+    "createSuccess": "تم الإنشاء بنجاح",
+    "createFailed": "تعذّر الإنشاء",
+    "runStarted": "بدأ التشغيل",
+    "runFailed": "تعذّر التشغيل"
+  }
+}

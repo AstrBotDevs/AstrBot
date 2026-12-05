@@ -1,0 +1,65 @@
+{
+  "title": "لوحة التحكم",
+  "subtitle": "مراقبة وإحصاءات في الوقت الفعلي",
+  "lastUpdate": "آخر تحديث",
+  "status": {
+    "loading": "جارٍ التحميل...",
+    "dataError": "تعذّر جلب البيانات",
+    "noticeError": "تعذّر جلب الإشعار",
+    "online": "متصل",
+    "uptime": "مدة التشغيل",
+    "memoryUsage": "استخدام الذاكرة"
+  },
+  "stats": {
+    "totalMessage": {
+      "title": "إجمالي الرسائل",
+      "subtitle": "إجمالي الرسائل المرسلة من جميع المنصات"
+    },
+    "onlinePlatform": {
+      "title": "المنصات",
+      "subtitle": "عدد المنصات المتصلة"
+    },
+    "runningTime": {
+      "title": "مدة التشغيل",
+      "subtitle": "مدة تشغيل النظام",
+      "format": "{hours} س {minutes} د {seconds} ث"
+    },
+    "memoryUsage": {
+      "title": "استخدام الذاكرة",
+      "subtitle": "حالة استخدام ذاكرة النظام",
+      "cpuLoad": "حمل المعالج (CPU)",
+      "status": {
+        "good": "جيد",
+        "normal": "طبيعي",
+        "high": "مرتفع"
+      }
+    }
+  },
+  "charts": {
+    "messageTrend": {
+      "title": "تحليل اتجاه الرسائل",
+      "subtitle": "تتبّع التغيرات في عدد الرسائل بمرور الوقت",
+      "totalMessages": "إجمالي الرسائل",
+      "dailyAverage": "المتوسط اليومي",
+      "growthRate": "معدل النمو",
+      "timeLabel": "الوقت",
+      "messageCount": "عدد الرسائل",
+      "timeRanges": {
+        "1day": "آخر يوم",
+        "3days": "آخر 3 أيام",
+        "1week": "آخر أسبوع",
+        "1month": "آخر شهر"
+      }
+    },
+    "platformStat": {
+      "title": "إحصاءات الرسائل حسب المنصة",
+      "subtitle": "توزيع عدد الرسائل حسب المنصة",
+      "total": "الإجمالي",
+      "noData": "لا توجد بيانات للمنصات",
+      "messageUnit": "رسالة",
+      "platformCount": "المنصات",
+      "mostActive": "الأكثر نشاطًا",
+      "totalPercentage": "النسبة الإجمالية"
+    }
+  }
+}
