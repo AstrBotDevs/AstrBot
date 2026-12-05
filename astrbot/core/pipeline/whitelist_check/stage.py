@@ -1,4 +1,5 @@
 from astrbot.core import logger
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType
 
@@ -41,6 +42,14 @@ class WhitelistCheckStage(Stage):
 
         if event.get_platform_name() == "webchat":
             # WebChat 豁免
+            return
+
+        if (
+            isinstance(event, AgentWakeupEvent)
+            and event.source == "cron"
+            and event.get_platform_id() == "cron"
+        ):
+            # Internal cron sessions have no delivery target and need no allowlist entry.
             return
 
         # 检查是否在白名单
