@@ -306,6 +306,7 @@ DEFAULT_CONFIG = {
     "message_ingress": {
         "queue_capacity": 128,
         "max_in_flight": 32,
+        "max_in_flight_per_platform": 8,
         "queue_ttl": 60,
     },
     "trace_enable": False,
@@ -3427,6 +3428,7 @@ CONFIG_METADATA_2 = {
             "temp_dir_max_size": {"type": "int"},
             "message_ingress.queue_capacity": {"type": "int"},
             "message_ingress.max_in_flight": {"type": "int"},
+            "message_ingress.max_in_flight_per_platform": {"type": "int"},
             "message_ingress.queue_ttl": {"type": "int"},
             "trace_enable": {"type": "bool"},
             "trace_db_path": {"type": "string"},
@@ -5160,6 +5162,11 @@ CONFIG_METADATA_3_SYSTEM = {
                     "message_ingress.max_in_flight": {
                         "description": "Concurrent message pipeline limit",
                         "hint": "Maximum active message pipelines. Applies after restart. Minimum: 1.",
+                        "type": "int",
+                    },
+                    "message_ingress.max_in_flight_per_platform": {
+                        "description": "Per-platform-instance message pipeline limit",
+                        "hint": "Maximum active pipelines for one platform instance. Applies after restart. Minimum: 1.",
                         "type": "int",
                     },
                     "message_ingress.queue_ttl": {

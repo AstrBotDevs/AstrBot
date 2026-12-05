@@ -1396,6 +1396,10 @@
           "description": "Concurrent message pipeline limit",
           "hint": "Maximum active message pipelines across all platforms. Minimum: 1. Restart AstrBot to apply."
         },
+        "max_in_flight_per_platform": {
+          "description": "Per-platform-instance message pipeline limit",
+          "hint": "Maximum active pipelines for one platform instance. Minimum: 1. Restart AstrBot to apply."
+        },
         "queue_ttl": {
           "description": "Queued chat expiration (seconds)",
           "hint": "Drop ordinary chat messages that wait this long for a pipeline slot. Minimum: 1. Restart AstrBot to apply."

@@ -1417,6 +1417,10 @@
           "description": "消息处理并发上限",
           "hint": "所有平台同时处理的消息总数上限。最小值为 1，重启 AstrBot 后生效。"
         },
+        "max_in_flight_per_platform": {
+          "description": "单个平台实例的消息处理并发上限",
+          "hint": "每个平台实例同时处理的消息数上限。最小值为 1，重启 AstrBot 后生效。"
+        },
         "queue_ttl": {
           "description": "普通消息排队超时（秒）",
           "hint": "普通消息等待处理达到此时长后会被丢弃。最小值为 1，重启 AstrBot 后生效。"

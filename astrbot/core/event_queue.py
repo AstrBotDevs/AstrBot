@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from asyncio import CancelledError, Event, Queue, QueueFull
+from collections.abc import Callable
 from time import monotonic
 from typing import TYPE_CHECKING
 
@@ -21,6 +22,7 @@ class EventQueue(Queue["AstrMessageEvent"]):
         super().__init__(max(1, maxsize))
         self.stopped_platforms: set[str] = set()
         self._closed = False
+        self._changed = Event()
         self._space_available = Event()
         self._waiting_producers = 0
 
@@ -61,10 +63,35 @@ class EventQueue(Queue["AstrMessageEvent"]):
         super().put_nowait(item)
         if not preserve_timestamp:
             item.queued_at = monotonic()
+        self.notify_change()
 
     def _get(self) -> AstrMessageEvent:
         item = super()._get()
         self._space_available.set()
+        return item
+
+    def notify_change(self) -> None:
+        """Wake dispatch when an event arrives or a platform releases a slot."""
+        self._changed.set()
+
+    async def wait_for_change(self) -> None:
+        """Wait after a synchronous scan found no eligible event."""
+        self._changed.clear()
+        await self._changed.wait()
+
+    def get_nowait_matching(
+        self, predicate: Callable[[AstrMessageEvent], bool]
+    ) -> AstrMessageEvent | None:
+        """Remove the oldest item matching a predicate without disturbing others."""
+        index = next(
+            (index for index, item in enumerate(self._queue) if predicate(item)),
+            None,
+        )
+        if index is None:
+            return None
+        self._queue.rotate(-index)
+        item = self._get()
+        self._queue.rotate(index)
         return item
 
     def wake_waiters(self) -> None:
@@ -72,6 +99,7 @@ class EventQueue(Queue["AstrMessageEvent"]):
         self._space_available.set()
 
     def close(self) -> None:
-        """Reject new ingress and release producers waiting for capacity."""
+        """Reject new ingress and release producers and dispatcher waiters."""
         self._closed = True
         self._space_available.set()
+        self.notify_change()

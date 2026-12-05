@@ -29,9 +29,10 @@ Set the global `message_ingress` options in the default configuration file and r
 | --- | ---: | --- |
 | `queue_capacity` | 128 | Maximum events queued for a pipeline slot. |
 | `max_in_flight` | 32 | Maximum concurrently running message pipelines across all platforms and profiles. |
+| `max_in_flight_per_platform` | 8 | Maximum concurrently running pipelines for one platform instance. |
 | `queue_ttl` | 60 | Maximum time in seconds an ordinary message can wait in the ingress queue. |
 
-All three values have a minimum of 1. When the queue fills, synchronous chat callbacks drop new events. Queued ordinary messages expire before pipeline execution. The drop reason is recorded in trace logs when tracing is enabled. WebChat also returns an error and closes the response stream.
+Each value has a minimum of 1. When the queue fills, synchronous chat callbacks drop new events. Queued ordinary messages expire before pipeline execution. When tracing is enabled, each pipeline trace records its platform instance, queue wait and depth, active global and per-platform counts, and processing latency; overload reasons are also recorded. Eligible events from another platform can bypass a saturated platform queue while preserving per-platform FIFO. WebChat returns an error and closes the response stream.
 
 Agent wakeups, interactive buttons, WebChat view actions, and Discord slash commands bypass chat expiration and `stall` waiting. Their asynchronous producers wait for queue space, with at most `queue_capacity` waiting producers. Above that limit, the submission fails with a separate overload reason. These are in-memory limits. Stopping a bot or shutting down AstrBot cancels its outstanding work.
 

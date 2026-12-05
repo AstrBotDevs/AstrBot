@@ -281,7 +281,7 @@ class TestEventBusDispatch:
                     await task
 
         mock_print_event.assert_called_once_with(mock_event, "test-conf-id")
-        mock_event.trace.record.assert_called_once_with(
+        mock_event.trace.record.assert_any_call(
             "config_routed", config_name="test-conf-id"
         )
         mock_pipeline_scheduler.execute.assert_called_once_with(mock_event)
@@ -1175,3 +1175,117 @@ async def test_stopping_blocked_producer_preserves_other_platforms_backlog(
     assert queue.get_nowait() is retained
     queue.task_done()
     await asyncio.wait_for(joining, 1)
+
+
+@pytest.mark.asyncio
+async def test_platform_capacity_is_fair_and_traces_queue_pressure(
+    mock_pipeline_scheduler, mock_config_manager
+):
+    queue = EventQueue(4)
+    bus = EventBus(
+        queue,
+        {"test-conf-id": mock_pipeline_scheduler},
+        mock_config_manager,
+        max_in_flight=2,
+        max_in_flight_per_platform=1,
+    )
+    first_a, second_a, first_b = (
+        _message_event(name, platform_id=platform_id)
+        for name, platform_id in (("a1", "a"), ("a2", "a"), ("b1", "b"))
+    )
+    for event in (first_a, second_a):
+        queue.put_nowait(event)
+    started = asyncio.Queue()
+    gates = {name: asyncio.Event() for name in ("a1", "a2", "b1")}
+    completed = asyncio.Event()
+    completed_count = 0
+    recorded = {}
+
+    async def execute(event):
+        nonlocal completed_count
+        started.put_nowait(event)
+        try:
+            await gates[event.session_id].wait()
+        finally:
+            completed_count += 1
+            if completed_count == 3:
+                completed.set()
+
+    mock_pipeline_scheduler.execute.side_effect = execute
+    for event in (first_a, second_a, first_b):
+        original_record = event.trace.record
+
+        def record(action, *, _event=event, _record=original_record, **fields):
+            recorded.setdefault(_event.session_id, []).append((action, fields))
+            _record(action, **fields)
+
+        event.trace.record = record
+    dispatcher = asyncio.create_task(bus.dispatch())
+    try:
+        initial = await asyncio.wait_for(started.get(), 1)
+        assert initial.session_id == "a1"
+        queue.put_nowait(first_b)
+        assert (await asyncio.wait_for(started.get(), 1)).session_id == "b1"
+        assert bus._active_by_platform == {"a": 1, "b": 1}
+        assert len(bus._pending_tasks) == 2
+        await asyncio.sleep(0)
+        assert started.empty()
+
+        first_a_trace = dict(recorded["a1"])["pipeline_start"]
+        first_b_trace = dict(recorded["b1"])["pipeline_start"]
+        assert first_a_trace["platform_id"] == "a"
+        assert first_a_trace["queue_depth"] == 1
+        assert first_a_trace["active_global"] == 1
+        assert first_a_trace["active_platform"] == 1
+        assert first_b_trace["platform_id"] == "b"
+        assert first_b_trace["queue_depth"] == 1
+        assert first_b_trace["active_global"] == 2
+        assert first_b_trace["queue_wait_ms"] >= 0
+
+        gates["a1"].set()
+        assert (await asyncio.wait_for(started.get(), 1)).session_id == "a2"
+        gates["b1"].set()
+        gates["a2"].set()
+        await asyncio.wait_for(completed.wait(), 1)
+    finally:
+        await asyncio.wait_for(bus.close(), 1)
+        await asyncio.wait_for(dispatcher, 1)
+    await asyncio.wait_for(queue.join(), 1)
+    assert bus._active_by_platform == {}
+    assert queue._waiting_producers == 0
+
+
+@pytest.mark.asyncio
+async def test_close_cancels_platform_capacity_waiters(
+    mock_pipeline_scheduler, mock_config_manager
+):
+    queue = EventQueue(2)
+    bus = EventBus(
+        queue,
+        {"test-conf-id": mock_pipeline_scheduler},
+        mock_config_manager,
+        max_in_flight=2,
+        max_in_flight_per_platform=1,
+    )
+    first, queued = _message_event("first"), _message_event("queued")
+    queue.put_nowait(first)
+    queue.put_nowait(queued)
+    started = asyncio.Event()
+
+    async def execute(event):
+        started.set()
+        await asyncio.Event().wait()
+
+    mock_pipeline_scheduler.execute.side_effect = execute
+    dispatcher = asyncio.create_task(bus.dispatch())
+    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.sleep(0)
+
+    with patch.object(queued.trace, "record", wraps=queued.trace.record) as record:
+        await asyncio.wait_for(bus.close(), 1)
+        record.assert_called_once_with(
+            "pipeline_end", status="cancelled", reason="bus_closed", error=None
+        )
+    await asyncio.wait_for(dispatcher, 1)
+    await asyncio.wait_for(queue.join(), 1)
+    assert bus._active_by_platform == {}

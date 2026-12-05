@@ -291,6 +291,10 @@ class AstrBotCoreLifecycle:
             max_in_flight=ingress.get(
                 "max_in_flight", ingress_defaults["max_in_flight"]
             ),
+            max_in_flight_per_platform=ingress.get(
+                "max_in_flight_per_platform",
+                ingress_defaults["max_in_flight_per_platform"],
+            ),
             queue_ttl=ingress.get("queue_ttl", ingress_defaults["queue_ttl"]),
         )
 
