@@ -1998,12 +1998,13 @@ async def test_import_plugin_surfaces_unexpected_recovery_errors(
 
 
 @pytest.mark.asyncio
-async def test_import_plugin_installs_missing_requirements_before_import_even_without_import_error(
+async def test_import_plugin_warns_when_missing_requirements_are_skipped_on_import(
     plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
 ):
     requirements_path = local_updater / "requirements.txt"
     requirements_path.write_text("melon-lua>=5.3.0\n", encoding="utf-8")
     events = []
+    warnings = []
     sentinel_module = object()
 
     monkeypatch.setattr(
@@ -2019,13 +2020,18 @@ async def test_import_plugin_installs_missing_requirements_before_import_even_wi
         ),
     )
 
-    async def mock_check_plugin_dept_update(*, target_plugin=None, install_plan=None):
-        events.append(("install", target_plugin, install_plan))
+    async def unexpected_check_plugin_dept_update(*args, **kwargs):
+        raise AssertionError("dependency install should not run")
 
     monkeypatch.setattr(
         plugin_manager_pm,
         "_check_plugin_dept_update",
-        mock_check_plugin_dept_update,
+        unexpected_check_plugin_dept_update,
+    )
+    monkeypatch.setattr(
+        star_manager_module.logger,
+        "warning",
+        lambda msg, *args, **kwargs: warnings.append(msg % args if args else msg),
     )
 
     def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
@@ -2044,258 +2050,12 @@ async def test_import_plugin_installs_missing_requirements_before_import_even_wi
 
     assert imported_module is sentinel_module
     assert events == [
-        (
-            "install",
-            TEST_PLUGIN_DIR,
-            MissingRequirementsPlan(
-                missing_names=frozenset({"melon-lua"}),
-                install_lines=("melon-lua>=5.3.0",),
-                version_mismatch_names=frozenset(),
-            ),
-        ),
+        ("prefer", str(requirements_path)),
         ("import", "data.plugins.helloworld.main", ("main",)),
     ]
-
-
-@pytest.mark.asyncio
-async def test_import_plugin_with_try_except_import_sees_installed_missing_dependency_on_first_import(
-    plugin_manager_pm: PluginManager, monkeypatch, tmp_path
-):
-    import importlib
-    import sys
-
-    plugin_dir_name = "precheck_try_except_plugin"
-    plugin_dir = Path(plugin_manager_pm.plugin_store_path) / plugin_dir_name
-    plugin_dir.mkdir(parents=True, exist_ok=True)
-    (plugin_dir / "__init__.py").write_text("", encoding="utf-8")
-    (plugin_dir / "main.py").write_text(
-        "try:\n"
-        "    import fake_precheck_dep\n"
-        "    AVAILABLE = True\n"
-        "except ImportError:\n"
-        "    AVAILABLE = False\n",
-        encoding="utf-8",
-    )
-    requirements_path = plugin_dir / "requirements.txt"
-    requirements_path.write_text("fake-precheck-dep\n", encoding="utf-8")
-
-    installed_site = tmp_path / "fake_site"
-    installed_site.mkdir()
-    monkeypatch.syspath_prepend(str(plugin_dir.parent))
-    monkeypatch.syspath_prepend(str(installed_site))
-    monkeypatch.setattr(
-        "astrbot.core.star.star_manager.get_astrbot_temp_path",
-        lambda: str(tmp_path / "temp"),
-    )
-
-    install_calls = []
-
-    async def fake_pip_install(
-        *, requirements_path: str | None = None, allow_target_upgrade: bool = False
-    ):
-        del allow_target_upgrade
-        install_calls.append(requirements_path)
-        (installed_site / "fake_precheck_dep.py").write_text(
-            "VALUE = 42\n", encoding="utf-8"
-        )
-        dist_info = installed_site / "fake_precheck_dep-1.0.0.dist-info"
-        dist_info.mkdir(exist_ok=True)
-        (dist_info / "METADATA").write_text(
-            "Metadata-Version: 2.1\nName: fake-precheck-dep\nVersion: 1.0.0\n",
-            encoding="utf-8",
-        )
-        importlib.invalidate_caches()
-
-    monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.install",
-        fake_pip_install,
-    )
-
-    for mod_name in list(sys.modules):
-        if mod_name == plugin_dir_name or mod_name.startswith(f"{plugin_dir_name}."):
-            monkeypatch.delitem(sys.modules, mod_name, raising=False)
-    monkeypatch.delitem(sys.modules, "fake_precheck_dep", raising=False)
-
-    imported_module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
-        path=f"{plugin_dir_name}.main",
-        module_str="main",
-        root_dir_name=plugin_dir_name,
-        requirements_path=str(requirements_path),
-    )
-
-    assert len(install_calls) == 1
-    assert imported_module.AVAILABLE is True
-
-
-@pytest.mark.asyncio
-async def test_import_plugin_does_not_reinstall_twice_when_undeclared_import_still_fails(
-    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
-):
-    requirements_path = local_updater / "requirements.txt"
-    requirements_path.write_text("melon-lua>=5.3.0\n", encoding="utf-8")
-    events = []
-
-    monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
-        lambda *, requirements_path: events.append(("prefer", requirements_path)),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.star.star_manager.plan_missing_requirements_install",
-        lambda requirements_path: MissingRequirementsPlan(
-            missing_names=frozenset({"melon-lua"}),
-            install_lines=("melon-lua>=5.3.0",),
-            version_mismatch_names=frozenset(),
-        ),
-    )
-
-    async def mock_check_plugin_dept_update(*, target_plugin=None, install_plan=None):
-        del install_plan
-        events.append(("install", target_plugin))
-
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_check_plugin_dept_update",
-        mock_check_plugin_dept_update,
-    )
-
-    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-        del globals, locals, level
-        events.append(("import", name, tuple(fromlist)))
-        raise ModuleNotFoundError("undeclared_dep")
-
-    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
-
-    with pytest.raises(ModuleNotFoundError, match="undeclared_dep"):
-        await plugin_manager_pm._import_plugin_with_dependency_recovery(
-            path="data.plugins.helloworld.main",
-            module_str="main",
-            root_dir_name=TEST_PLUGIN_DIR,
-            requirements_path=str(requirements_path),
-        )
-
-    assert events == [
-        ("install", TEST_PLUGIN_DIR),
-        ("import", "data.plugins.helloworld.main", ("main",)),
-    ]
-
-
-@pytest.mark.asyncio
-async def test_import_plugin_continues_import_when_preinstall_fails_for_importable_or_optional_deps(
-    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
-):
-    requirements_path = local_updater / "requirements.txt"
-    requirements_path.write_text("bundled-dep\n", encoding="utf-8")
-    events = []
-    sentinel_module = object()
-
-    monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
-        lambda *, requirements_path: events.append(("prefer", requirements_path)),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.star.star_manager.plan_missing_requirements_install",
-        lambda requirements_path: MissingRequirementsPlan(
-            missing_names=frozenset({"bundled-dep"}),
-            install_lines=("bundled-dep",),
-            version_mismatch_names=frozenset(),
-        ),
-    )
-
-    async def failing_check_plugin_dept_update(
-        *, target_plugin=None, install_plan=None
-    ):
-        del install_plan
-        events.append(("install", target_plugin))
-        raise PluginDependencyInstallError(
-            plugin_label=target_plugin or TEST_PLUGIN_DIR,
-            requirements_path=str(requirements_path),
-            error=RuntimeError("offline index outage"),
-        )
-
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_check_plugin_dept_update",
-        failing_check_plugin_dept_update,
-    )
-
-    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-        del globals, locals, level
-        events.append(("import", name, tuple(fromlist)))
-        return sentinel_module
-
-    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
-
-    imported_module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
-        path="data.plugins.helloworld.main",
-        module_str="main",
-        root_dir_name=TEST_PLUGIN_DIR,
-        requirements_path=str(requirements_path),
-    )
-
-    assert imported_module is sentinel_module
-    assert events == [
-        ("install", TEST_PLUGIN_DIR),
-        ("import", "data.plugins.helloworld.main", ("main",)),
-    ]
-
-
-@pytest.mark.asyncio
-async def test_import_plugin_surfaces_preinstall_error_when_import_still_fails_with_module_not_found(
-    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
-):
-    requirements_path = local_updater / "requirements.txt"
-    requirements_path.write_text("missing-dep\n", encoding="utf-8")
-    events = []
-
-    monkeypatch.setattr(
-        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
-        lambda *, requirements_path: events.append(("prefer", requirements_path)),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.star.star_manager.plan_missing_requirements_install",
-        lambda requirements_path: MissingRequirementsPlan(
-            missing_names=frozenset({"missing-dep"}),
-            install_lines=("missing-dep",),
-            version_mismatch_names=frozenset(),
-        ),
-    )
-
-    async def failing_check_plugin_dept_update(
-        *, target_plugin=None, install_plan=None
-    ):
-        del install_plan
-        events.append(("install", target_plugin))
-        raise PluginDependencyInstallError(
-            plugin_label=target_plugin or TEST_PLUGIN_DIR,
-            requirements_path=str(requirements_path),
-            error=RuntimeError("offline index outage"),
-        )
-
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_check_plugin_dept_update",
-        failing_check_plugin_dept_update,
-    )
-
-    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-        del globals, locals, level
-        events.append(("import", name, tuple(fromlist)))
-        raise ModuleNotFoundError("missing_dep")
-
-    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
-
-    with pytest.raises(PluginDependencyInstallError, match="offline index outage"):
-        await plugin_manager_pm._import_plugin_with_dependency_recovery(
-            path="data.plugins.helloworld.main",
-            module_str="main",
-            root_dir_name=TEST_PLUGIN_DIR,
-            requirements_path=str(requirements_path),
-        )
-
-    assert events == [
-        ("install", TEST_PLUGIN_DIR),
-        ("import", "data.plugins.helloworld.main", ("main",)),
-    ]
+    assert len(warnings) == 1
+    assert TEST_PLUGIN_DIR in warnings[0]
+    assert "melon-lua" in warnings[0]
 
 
 @pytest.mark.asyncio
