@@ -663,8 +663,13 @@ async def test_gemini_handle_api_error_masks_api_key_in_logs(monkeypatch):
     err_rendered = error_calls[0][0] % error_calls[0][1]
     assert "****5678" in err_rendered
     assert key_b[:12] not in err_rendered
-    assert gemini_source._mask_api_key("") == "****"
-    assert gemini_source._mask_api_key("tiny") == "****"
+
+    provider.chosen_api_key = "tiny"
+    with pytest.raises(Exception, match="Gemini API rate limit"):
+        await provider._handle_api_error(err, [], "tiny")
+    short_err_rendered = error_calls[1][0] % error_calls[1][1]
+    assert "Current key: ****" in short_err_rendered
+    assert "tiny" not in short_err_rendered
 
 
 @pytest.mark.asyncio
@@ -672,44 +677,54 @@ async def test_gemini_video_data_uri_bypasses_image_only_validation():
     import base64
 
     video_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
-    video_data_uri = (
-        f"data:video/mp4;base64,{base64.b64encode(video_bytes).decode('ascii')}"
-    )
+    encoded_video = base64.b64encode(video_bytes).decode("ascii")
+    video_data_uri = f"data:video/mp4;base64,{encoded_video}"
+    upper_video_uri = f"DATA:VIDEO/MP4;BASE64,{encoded_video}"
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
 
-    assembled = await provider.assemble_context(
-        "describe this clip",
-        image_urls=[video_data_uri],
+    for candidate_uri in (video_data_uri, upper_video_uri):
+        assembled = await provider.assemble_context(
+            "describe this clip",
+            image_urls=[candidate_uri],
+        )
+        assert assembled["role"] == "user"
+        assert assembled["content"][1]["type"] == "image_url"
+        assert assembled["content"][1]["image_url"]["url"] == video_data_uri
+
+        contents = await provider._prepare_conversation({"messages": [assembled]})
+        assert len(contents) == 1
+        assert contents[0].parts is not None
+        assert len(contents[0].parts) == 2
+        video_part = contents[0].parts[1]
+        assert video_part.inline_data is not None
+        assert video_part.inline_data.mime_type == "video/mp4"
+        assert video_part.inline_data.data == video_bytes
+
+    assert await provider.encode_image_bs64(upper_video_uri) == video_data_uri
+
+    # Malformed video payloads, unsupported video MIME types, and non-video
+    # data URIs are rejected in strict mode and skipped cleanly in conversations.
+    invalid_uris = (
+        f"data:video/mp4;base64,{base64.b64encode(b'not-a-video').decode('ascii')}",
+        f"data:video/x-bogus;base64,{encoded_video}",
+        f"data:text/plain;base64,{base64.b64encode(b'hello').decode('ascii')}",
     )
-    assert assembled["role"] == "user"
-    assert assembled["content"][1]["type"] == "image_url"
-    assert assembled["content"][1]["image_url"]["url"] == video_data_uri
-
-    contents = await provider._prepare_conversation({"messages": [assembled]})
-    assert len(contents) == 1
-    assert contents[0].parts is not None
-    assert len(contents[0].parts) == 2
-    video_part = contents[0].parts[1]
-    assert video_part.inline_data is not None
-    assert video_part.inline_data.mime_type == "video/mp4"
-    assert video_part.inline_data.data == video_bytes
-
-    encoded = await provider.encode_image_bs64(video_data_uri)
-    assert encoded == video_data_uri
-
-    # Non-video invalid data URIs still fail strict image MIME validation and are skipped cleanly.
-    bad_uri = f"data:text/plain;base64,{base64.b64encode(b'hello').decode('ascii')}"
-    bad_contents = await provider._prepare_conversation(
-        {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": "keep"},
-                        {"type": "image_url", "image_url": {"url": bad_uri}},
-                    ],
-                }
-            ]
-        }
-    )
-    assert [p.text for p in bad_contents[0].parts or []] == ["keep"]
+    for bad_uri in invalid_uris:
+        bad_assembled = await provider.assemble_context("keep", image_urls=[bad_uri])
+        assert bad_assembled["content"] == [{"type": "text", "text": "keep"}]
+        bad_contents = await provider._prepare_conversation(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "keep"},
+                            {"type": "image_url", "image_url": {"url": bad_uri}},
+                        ],
+                    }
+                ]
+            }
+        )
+        assert [p.text for p in bad_contents[0].parts or []] == ["keep"]
+        with pytest.raises(ValueError):
+            await provider.encode_image_bs64(bad_uri)

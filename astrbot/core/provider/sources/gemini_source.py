@@ -77,18 +77,20 @@ def _normalize_gemini_model_name(model: str) -> str:
     return match.group(0) if match else name
 
 
-def _mask_api_key(key: str | None) -> str:
-    """Mask an API key to its trailing 4 characters (``****XXXX``) for safe logging."""
-    if not key:
-        return "****"
-    key_str = str(key)
-    if len(key_str) <= 4:
-        return "****"
-    return f"****{key_str[-4:]}"
-
-
 def _media_type_for_image_ref(url: str) -> str:
-    """Route ``data:video/*`` URIs through video resolution instead of image-only validation."""
+    """Determine the media resolver family for a multimodal image slot ref.
+
+    Routes ``data:video/*`` URIs through video resolution so inline video
+    payloads bypass image-only MIME validation while other references keep
+    strict image validation.
+
+    Args:
+        url: Media reference string from a user message or ``image_url`` part.
+
+    Returns:
+        ``"video"`` when ``url`` is a ``data:video/*`` URI (case-insensitive),
+        otherwise ``"image"``.
+    """
     if isinstance(url, str) and url.lstrip().lower().startswith("data:video/"):
         return "video"
     return "image"
@@ -207,16 +209,20 @@ class ProviderGoogleGenAI(Provider):
                 keys.remove(failed_key)
             if len(keys) > 0:
                 self.set_key(random.choice(keys))
+                key_str = str(self.chosen_api_key or "")
+                masked_key = f"****{key_str[-4:]}" if len(key_str) > 4 else "****"
                 logger.warning(
                     "Retrying with a different API key due to detected key issue: %s. Current key: %s",
                     e.message,
-                    _mask_api_key(self.chosen_api_key),
+                    masked_key,
                 )
                 await asyncio.sleep(1)
                 return True
+            key_str = str(self.chosen_api_key or "")
+            masked_key = f"****{key_str[-4:]}" if len(key_str) > 4 else "****"
             logger.error(
                 "No valid API keys remaining. Current key: %s",
-                _mask_api_key(self.chosen_api_key),
+                masked_key,
             )
             raise Exception("Gemini API rate limit reached or API key issue detected.")
 
@@ -1405,7 +1411,10 @@ class ProviderGoogleGenAI(Provider):
                 )
                 return None
             if not image_data:
-                logger.warning("Image preprocessing returned no data; ignoring it.")
+                logger.warning(
+                    "Media preprocessing returned no data; ignoring it: %s",
+                    describe_media_ref(image_url),
+                )
                 return None
             return {
                 "type": "image_url",
