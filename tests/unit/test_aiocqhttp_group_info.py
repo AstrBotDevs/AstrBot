@@ -195,8 +195,11 @@ async def test_aiocqhttp_result_store_guard_ignores_done_and_cancelled_futures()
         assert seq_done in ResultStore._futures
         assert pending_future.result() == first_payload
 
-        # Non-dict JSON payloads on /ws/api must be ignored safely.
+        # Non-dict JSON payloads and malformed echo fields must be ignored safely.
         ResultStore.add(["unexpected"])
+        ResultStore.add({"echo": "not-a-dict", "status": "ok"})
+        ResultStore.add({"echo": {"seq": "not-an-int"}, "status": "ok"})
+        ResultStore.add({"echo": {"seq": True}, "status": "ok"})
     finally:
         ResultStore._futures.pop(seq_cancelled, None)
         ResultStore._futures.pop(seq_done, None)

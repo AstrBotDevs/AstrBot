@@ -54,16 +54,19 @@ def _patch_aiocqhttp_result_store() -> None:
         if not isinstance(result, dict):
             return
         echo = result.get("echo")
-        if isinstance(echo, dict) and isinstance(echo.get("seq"), int):
-            seq = echo["seq"]
-            futures = getattr(cls, "_futures", None)
-            future = futures.get(seq) if isinstance(futures, dict) else None
-            if future is not None and future.done():
-                logger.debug(
-                    "[aiocqhttp] Ignoring API echo for already-finished future (seq=%s).",
-                    seq,
-                )
-                return
+        if not isinstance(echo, dict):
+            return
+        seq = echo.get("seq")
+        if not isinstance(seq, int) or isinstance(seq, bool):
+            return
+        futures = getattr(cls, "_futures", None)
+        future = futures.get(seq) if isinstance(futures, dict) else None
+        if future is not None and future.done():
+            logger.debug(
+                "[aiocqhttp] Ignoring API echo for already-finished future (seq=%s).",
+                seq,
+            )
+            return
         try:
             if original_func is not None:
                 original_func(cls, result)
