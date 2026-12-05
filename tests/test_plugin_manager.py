@@ -2019,8 +2019,8 @@ async def test_import_plugin_installs_missing_requirements_before_import_even_wi
         ),
     )
 
-    async def mock_check_plugin_dept_update(*, target_plugin=None):
-        events.append(("install", target_plugin))
+    async def mock_check_plugin_dept_update(*, target_plugin=None, install_plan=None):
+        events.append(("install", target_plugin, install_plan))
 
     monkeypatch.setattr(
         plugin_manager_pm,
@@ -2044,8 +2044,15 @@ async def test_import_plugin_installs_missing_requirements_before_import_even_wi
 
     assert imported_module is sentinel_module
     assert events == [
-        ("prefer", str(requirements_path)),
-        ("install", TEST_PLUGIN_DIR),
+        (
+            "install",
+            TEST_PLUGIN_DIR,
+            MissingRequirementsPlan(
+                missing_names=frozenset({"melon-lua"}),
+                install_lines=("melon-lua>=5.3.0",),
+                version_mismatch_names=frozenset(),
+            ),
+        ),
         ("import", "data.plugins.helloworld.main", ("main",)),
     ]
 
@@ -2141,7 +2148,8 @@ async def test_import_plugin_does_not_reinstall_twice_when_undeclared_import_sti
         ),
     )
 
-    async def mock_check_plugin_dept_update(*, target_plugin=None):
+    async def mock_check_plugin_dept_update(*, target_plugin=None, install_plan=None):
+        del install_plan
         events.append(("install", target_plugin))
 
     monkeypatch.setattr(
@@ -2166,7 +2174,6 @@ async def test_import_plugin_does_not_reinstall_twice_when_undeclared_import_sti
         )
 
     assert events == [
-        ("prefer", str(requirements_path)),
         ("install", TEST_PLUGIN_DIR),
         ("import", "data.plugins.helloworld.main", ("main",)),
     ]
@@ -2194,7 +2201,10 @@ async def test_import_plugin_continues_import_when_preinstall_fails_for_importab
         ),
     )
 
-    async def failing_check_plugin_dept_update(*, target_plugin=None):
+    async def failing_check_plugin_dept_update(
+        *, target_plugin=None, install_plan=None
+    ):
+        del install_plan
         events.append(("install", target_plugin))
         raise PluginDependencyInstallError(
             plugin_label=target_plugin or TEST_PLUGIN_DIR,
@@ -2224,7 +2234,6 @@ async def test_import_plugin_continues_import_when_preinstall_fails_for_importab
 
     assert imported_module is sentinel_module
     assert events == [
-        ("prefer", str(requirements_path)),
         ("install", TEST_PLUGIN_DIR),
         ("import", "data.plugins.helloworld.main", ("main",)),
     ]
@@ -2251,7 +2260,10 @@ async def test_import_plugin_surfaces_preinstall_error_when_import_still_fails_w
         ),
     )
 
-    async def failing_check_plugin_dept_update(*, target_plugin=None):
+    async def failing_check_plugin_dept_update(
+        *, target_plugin=None, install_plan=None
+    ):
+        del install_plan
         events.append(("install", target_plugin))
         raise PluginDependencyInstallError(
             plugin_label=target_plugin or TEST_PLUGIN_DIR,
@@ -2281,7 +2293,6 @@ async def test_import_plugin_surfaces_preinstall_error_when_import_still_fails_w
         )
 
     assert events == [
-        ("prefer", str(requirements_path)),
         ("install", TEST_PLUGIN_DIR),
         ("import", "data.plugins.helloworld.main", ("main",)),
     ]
@@ -3227,22 +3238,12 @@ async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
         _clear_star_runtime_state()
 
 
-@pytest.mark.parametrize(
-    "target", ["chat_message", "chat_workbench", "chat_workbench_with_launcher"]
-)
+@pytest.mark.parametrize("target", ["chat_message", "chat_workbench", "chat_workbench_with_launcher"])
 def test_metadata_registers_chat_views(tmp_path, target):
     _write_local_test_plugin(tmp_path, TEST_PLUGIN_REPO)
     path = tmp_path / "metadata.yaml"
     raw = yaml.safe_load(path.read_text())
-    raw["views"] = [
-        {
-            "name": "counter",
-            "target": target,
-            "title": "Counter",
-            "description": "Count items",
-            "actions": ["demo:increment"],
-        }
-    ]
+    raw["views"] = [{"name": "counter", "target": target, "title": "Counter", "description": "Count items", "actions": ["demo:increment"]}]
     path.write_text(yaml.safe_dump(raw))
     spec = PluginManager._load_plugin_metadata(str(tmp_path)).views[0]
     assert spec.target == target
@@ -3251,17 +3252,7 @@ def test_metadata_registers_chat_views(tmp_path, target):
     assert spec.actions == ["demo:increment"]
 
 
-@pytest.mark.parametrize(
-    "views",
-    [
-        None,
-        {},
-        [{"name": "../escape"}],
-        [{"name": "a", "target": "invalid"}],
-        [{"name": "a"}, {"name": "a"}],
-        [{"name": "a", "target": "plugin_page", "actions": ["run"]}],
-    ],
-)
+@pytest.mark.parametrize("views", [None, {}, [{"name": "../escape"}], [{"name": "a", "target": "invalid"}], [{"name": "a"}, {"name": "a"}], [{"name": "a", "target": "plugin_page", "actions": ["run"]}]])
 def test_metadata_rejects_invalid_views(tmp_path, views):
     _write_local_test_plugin(tmp_path, TEST_PLUGIN_REPO)
     path = tmp_path / "metadata.yaml"

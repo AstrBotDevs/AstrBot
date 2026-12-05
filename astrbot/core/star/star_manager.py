@@ -53,6 +53,7 @@ from astrbot.core.utils.metrics import Metric
 from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.requirements_utils import (
     MissingRequirementsPlan,
+    build_missing_requirements_install_lines,
     plan_missing_requirements_install,
 )
 
@@ -149,8 +150,10 @@ async def _install_requirements_with_precheck(
     *,
     plugin_label: str,
     requirements_path: str,
+    install_plan: MissingRequirementsPlan | None = None,
 ) -> None:
-    install_plan = plan_missing_requirements_install(requirements_path)
+    if install_plan is None:
+        install_plan = plan_missing_requirements_install(requirements_path)
 
     if install_plan is None:
         logger.info(
@@ -340,7 +343,10 @@ class PluginManager:
         return plugins
 
     async def _check_plugin_dept_update(
-        self, target_plugin: str | None = None
+        self,
+        target_plugin: str | None = None,
+        *,
+        install_plan: MissingRequirementsPlan | None = None,
     ) -> bool | None:
         """检查插件的依赖
         如果 target_plugin 为 None，则检查所有插件的依赖
@@ -356,13 +362,19 @@ class PluginManager:
                 to_update.append(p.root_dir_name)
         for p in to_update:
             plugin_path = os.path.join(plugin_dir, p)
-            await self._ensure_plugin_requirements(plugin_path, p)
+            await self._ensure_plugin_requirements(
+                plugin_path,
+                p,
+                install_plan=install_plan if target_plugin else None,
+            )
         return True
 
     async def _ensure_plugin_requirements(
         self,
         plugin_dir_path: str,
         plugin_label: str,
+        *,
+        install_plan: MissingRequirementsPlan | None = None,
     ) -> None:
         requirements_path = os.path.join(plugin_dir_path, "requirements.txt")
         if not os.path.exists(requirements_path):
@@ -372,6 +384,7 @@ class PluginManager:
             await _install_requirements_with_precheck(
                 plugin_label=plugin_label,
                 requirements_path=requirements_path,
+                install_plan=install_plan,
             )
         except asyncio.CancelledError:
             raise
@@ -441,6 +454,40 @@ class PluginManager:
             )
             return None
 
+    @staticmethod
+    def _build_uninstalled_preinstall_plan(
+        requirements_path: str,
+        install_plan: MissingRequirementsPlan | None,
+    ) -> MissingRequirementsPlan | None:
+        if install_plan is None or not install_plan.missing_names:
+            return None
+
+        uninstalled_names = (
+            install_plan.missing_names - install_plan.version_mismatch_names
+        )
+        if not uninstalled_names:
+            return None
+
+        if not install_plan.version_mismatch_names:
+            return install_plan
+
+        if not install_plan.install_lines:
+            return None
+
+        filtered_lines = build_missing_requirements_install_lines(
+            requirements_path,
+            install_plan.install_lines,
+            uninstalled_names,
+        )
+        if not filtered_lines:
+            return None
+
+        return MissingRequirementsPlan(
+            missing_names=uninstalled_names,
+            version_mismatch_names=frozenset(),
+            install_lines=filtered_lines,
+        )
+
     async def _import_plugin_with_dependency_recovery(
         self,
         path: str,
@@ -454,12 +501,37 @@ class PluginManager:
             requirements_path,
             reserved=reserved,
         )
+        preinstall_plan = self._build_uninstalled_preinstall_plan(
+            requirements_path,
+            recovery_state.install_plan,
+        )
 
         dependencies_installed = False
         preinstall_error: (
             PluginDependencyInstallError | DependencyConflictError | None
         ) = None
-        if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
+        if preinstall_plan is not None:
+            logger.info(
+                "Plugin %s is missing dependencies declared in requirements.txt "
+                "(%s); installing before import.",
+                root_dir_name,
+                sorted(preinstall_plan.missing_names),
+            )
+            try:
+                await self._check_plugin_dept_update(
+                    target_plugin=root_dir_name,
+                    install_plan=preinstall_plan,
+                )
+                dependencies_installed = True
+            except (PluginDependencyInstallError, DependencyConflictError) as exc:
+                preinstall_error = exc
+                logger.warning(
+                    "Failed to pre-install missing dependencies for plugin %s; "
+                    "continuing to import anyway: %s",
+                    root_dir_name,
+                    exc,
+                )
+        elif recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
             try:
                 pip_installer.prefer_installed_dependencies(
                     requirements_path=requirements_path
@@ -470,34 +542,16 @@ class PluginManager:
                     f"dependencies; continuing with a normal import: {preload_exc!s}"
                 )
 
-            if (
-                recovery_state.install_plan is not None
-                and recovery_state.install_plan.missing_names
-            ):
-                logger.info(
-                    "Plugin %s is missing dependencies declared in requirements.txt "
-                    "(%s); installing before import.",
-                    root_dir_name,
-                    sorted(recovery_state.install_plan.missing_names),
-                )
-                try:
-                    await self._check_plugin_dept_update(target_plugin=root_dir_name)
-                    dependencies_installed = True
-                except (PluginDependencyInstallError, DependencyConflictError) as exc:
-                    preinstall_error = exc
-                    logger.warning(
-                        "Failed to pre-install missing dependencies for plugin %s; "
-                        "continuing to import anyway: %s",
-                        root_dir_name,
-                        exc,
-                    )
-
         try:
             return __import__(path, fromlist=[module_str])
         except ModuleNotFoundError as import_exc:
             if preinstall_error is not None:
                 raise preinstall_error from import_exc
-            if dependencies_installed:
+            if (
+                dependencies_installed
+                and recovery_state.mode
+                is not ImportDependencyRecoveryMode.REINSTALL_ON_FAILURE
+            ):
                 raise
             if recovery_state.mode in {
                 ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
