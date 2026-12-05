@@ -101,6 +101,8 @@ let hasOpenedStream = false;
 const eventIndex = new Map();
 // SSE traces stay listed until the asynchronous history write exposes them.
 const liveTraceIds = new Set();
+// Unconfirmed live traces evicted from the in-memory page; counted until the next fetch.
+const evictedLiveTraceIds = new Set();
 // Snapshots the storage queue rejected; they may still emit and be retried.
 const rejectedTraceIds = new Set();
 // Traces evicted from page one that may still emit span updates.
@@ -572,8 +574,9 @@ function processNewTraces(newTraces, display = true) {
         status: "running", completed: false, records: [],
       });
       eventIndex.set(trace.span_id, event);
-      if (display) events.value.unshift(event);
     }
+    // display=false keeps hidden live traces out of the current page.
+    if (display && !events.value.includes(event)) events.value.unshift(event);
     if (normalized) {
       if (!event.model_updated_ns || trace.model_updated_ns.padStart(20, "0") >= event.model_updated_ns.padStart(20, "0")) {
         Object.assign(event, trace);
@@ -679,9 +682,13 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     const serverTraceIds = new Set(traces.map((trace) => trace.trace_id));
     for (const traceId of serverTraceIds) {
       liveTraceIds.delete(traceId);
+      evictedLiveTraceIds.delete(traceId);
       rejectedTraceIds.delete(traceId);
       retiredTraceIds.delete(traceId);
     }
+    // The server total reconciles prior evictions; pending writes are picked
+    // up by the deferred history refreshes.
+    evictedLiveTraceIds.clear();
     if (isDefaultFirstPage) {
       // The writer commits asynchronously: keep SSE traces the server does not
       // expose yet, but drop ones that no longer fit page one.
@@ -691,7 +698,10 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
         : -Infinity;
       for (const traceId of liveTraceIds) {
         const event = eventIndex.get(traceId);
-        if (!event || event.first_time < cutoff) liveTraceIds.delete(traceId);
+        if (!event || event.first_time < cutoff) {
+          if (event) evictedLiveTraceIds.add(traceId);
+          liveTraceIds.delete(traceId);
+        }
       }
     }
     const keep = new Set([
@@ -708,8 +718,8 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
       .sort((a, b) => b.first_time - a.first_time);
     if (isDefaultFirstPage) {
       for (const event of events.value.splice(pageSize.value)) {
+        if (liveTraceIds.delete(event.span_id)) evictedLiveTraceIds.add(event.span_id);
         eventIndex.delete(event.span_id);
-        liveTraceIds.delete(event.span_id);
         retireTrace(event);
       }
     }
@@ -723,6 +733,7 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     for (const [id, event] of eventIndex) {
       if (indexedIds.has(id)) continue;
       eventIndex.delete(id);
+      rejectedTraceIds.delete(id);
       retireTrace(event);
     }
     if (animateNew && isDefaultFirstPage) {
@@ -740,6 +751,7 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
       animateTraceListInsertion(animatedTraceIds);
     }
     totalRecords.value = (data.total || 0) + (isDefaultFirstPage ? liveTraceIds.size : 0);
+    evictedLiveTraceIds.clear();
     historyPage.value = data.page || historyPage.value;
     storageWarning.value = Boolean(data.storage?.error || data.storage?.dropped);
     if (reset && selectedSpanId.value) loadTraceDetail(selectedSpanId.value);
@@ -794,7 +806,7 @@ async function loadTraceDetail(traceId, resetRetries = false) {
     const response = await traceApi.detail(traceId);
     if (request !== detailRequest || selectedSpanId.value !== traceId) return;
     if (response.data?.status !== "ok") throw new Error("Trace detail request failed");
-    processNewTraces([response.data.data]);
+    processNewTraces([response.data.data], false);
     detailRetryAttempts = 0;
   } catch (error) {
     if (request === detailRequest && selectedSpanId.value === traceId) {
@@ -903,10 +915,7 @@ function connectSSE() {
             animateTraceListInsertion([traceId]);
             const overflow = events.value.splice(pageSize.value);
             for (const event of overflow) {
-              if (liveTraceIds.has(event.span_id)) {
-                liveTraceIds.delete(event.span_id);
-                totalRecords.value = Math.max(0, totalRecords.value - 1);
-              }
+              if (liveTraceIds.delete(event.span_id)) evictedLiveTraceIds.add(event.span_id);
               eventIndex.delete(event.span_id);
               retireTrace(event);
             }
@@ -934,9 +943,14 @@ function connectSSE() {
         const liveEvent = eventIndex.get(traceId);
         const isDisplayedLive = Boolean(liveEvent && events.value.includes(liveEvent));
         if (payload.storage_accepted === false) {
-          if (!wasRetired) rejectedTraceIds.add(traceId);
-          if (liveTraceIds.delete(traceId) && isDisplayedLive) {
+          const wasLive = liveTraceIds.delete(traceId);
+          if (wasLive) {
+            if (isDisplayedLive) totalRecords.value = Math.max(0, totalRecords.value - 1);
+          } else if (evictedLiveTraceIds.delete(traceId) && canInsertLive) {
             totalRecords.value = Math.max(0, totalRecords.value - 1);
+          }
+          if (!wasRetired && (wasLive || rejectedTraceIds.has(traceId) || !wasKnown)) {
+            rejectedTraceIds.add(traceId);
           }
           storageWarning.value = true;
         } else if (rejectedTraceIds.delete(traceId)) {
