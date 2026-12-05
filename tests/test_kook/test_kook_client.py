@@ -232,6 +232,36 @@ async def test_kook_event_warp_message(
 
 
 @pytest.mark.asyncio
+async def test_kook_bot_role_mention_does_not_leak_role_markup(monkeypatch):
+    # KOOK bots own a role named after the bot; mentioning it must not leave "(rol)id(rol)" in the text.
+    monkeypatch.setattr(
+        "astrbot.core.platform.sources.kook.kook_adapter.KookClient", mock_kook_client
+    )
+    monkeypatch.setattr(
+        "astrbot.core.platform.sources.kook.kook_adapter.KookRolesRecord",
+        mock_kook_roles_record,
+    )
+
+    from astrbot.core.platform.sources.kook.kook_adapter import KookPlatformAdapter
+
+    adapter = KookPlatformAdapter({}, {}, asyncio.Queue())
+    adapter.client.bot_nickname = "some_role"
+    event = KookWebsocketEvent.from_json(
+        KookEventDataPath.GROUP_MESSAGE_WITH_MENTION.read_text(encoding="utf-8")
+    )
+    assert isinstance(event.data, KookMessageEventData)
+
+    message = await adapter.convert_message(event.data)
+
+    assert message.message == [
+        At(qq=TEST_BOT_ID, name="some_role"),
+        Plain(text="/help"),
+        At(qq=3351526782, name="some_username"),
+        AtAll(qq="all", name=""),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_kook_button_click_enters_event_pipeline(monkeypatch):
     monkeypatch.setattr(
         "astrbot.core.platform.sources.kook.kook_adapter.KookClient",
