@@ -8,6 +8,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from io import BytesIO
+from pathlib import Path
 from typing import ClassVar
 
 from PIL import Image, ImageOps
@@ -128,7 +129,7 @@ class ToolImageCache:
                 width, height = image.size
                 if (
                     max(width, height) <= max_size
-                    and os.path.getsize(file_path) <= 2 * 1024 * 1024
+                    and Path(file_path).stat().st_size <= 2 * 1024 * 1024
                 ):
                     return self.get_image_base64_by_path(file_path, mime_type)
 
@@ -151,7 +152,7 @@ class ToolImageCache:
             # one bad format re-creates the context blow-up this method exists
             # to prevent.
             try:
-                if os.path.getsize(file_path) <= 2 * 1024 * 1024:
+                if Path(file_path).stat().st_size <= 2 * 1024 * 1024:
                     return self.get_image_base64_by_path(file_path, mime_type)
             except OSError:
                 pass
