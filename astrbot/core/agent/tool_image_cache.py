@@ -20,6 +20,9 @@ from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 # under the old multi-MB size, and cap the whole batch too.
 MAX_CONTEXT_IMAGE_BYTES = 512 * 1024
 MAX_CONTEXT_IMAGES_BYTES = 2 * 1024 * 1024
+# 40 MP is above a full-page 4K screenshot but far below Pillow's default
+# decompression-bomb threshold; the check runs before the pixels are decoded.
+MAX_CONTEXT_IMAGE_PIXELS = 40_000_000
 
 _HIGH_BIT_DEPTH_MODES = frozenset({"I", "I;16", "I;16B", "I;16L", "F"})
 
@@ -194,6 +197,15 @@ class ToolImageCache:
         """
         try:
             with Image.open(file_path) as source:
+                width, height = source.size
+                if width * height > MAX_CONTEXT_IMAGE_PIXELS:
+                    logger.warning(
+                        "Skipping tool image %s: %dx%d exceeds the context pixel budget",
+                        file_path,
+                        width,
+                        height,
+                    )
+                    return None
                 if getattr(source, "n_frames", 1) > 1:
                     image = _animation_montage(source, max_size)
                 else:
