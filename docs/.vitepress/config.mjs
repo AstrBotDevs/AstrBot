@@ -1,5 +1,5 @@
 import { defineConfig } from "vitepress";
-import { head } from "./config/head";
+import { head } from "./config/head.mts";
 
 // Redirect web entry pages in the dev server; production uses 301 rules in vercel.json and public/_redirects.
 const homepageRedirects = {
