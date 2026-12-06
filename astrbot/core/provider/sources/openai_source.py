@@ -638,6 +638,35 @@ class ProviderOpenAIOfficial(Provider):
             raise Exception(f"获取模型列表失败：{e}")
 
     @staticmethod
+    def _collapse_text_only_assistant_parts(messages: list) -> None:
+        """Send a pure-text assistant turn as a string rather than text-parts.
+
+        Some OpenAI-compatible gateways translate assistant text-parts arrays
+        lossily (notably to Anthropic), leaving the model unable to see its
+        own previous replies. Runs before think parts are extracted so a turn
+        that originally mixed text and reasoning is left as a list.
+
+        Args:
+            messages: OpenAI-style message list to update in place.
+        """
+        for msg in messages:
+            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                continue
+            content = msg.get("content")
+            if (
+                isinstance(content, list)
+                and content
+                and all(
+                    isinstance(part, dict) and part.get("type") == "text"
+                    for part in content
+                )
+            ):
+                msg["content"] = "".join(
+                    "" if part.get("text") is None else str(part.get("text"))
+                    for part in content
+                )
+
+    @staticmethod
     def _sanitize_assistant_messages(payloads: dict) -> None:
         """Normalize assistant messages and pair tool calls with their results.
 
@@ -685,24 +714,6 @@ class ProviderOpenAIOfficial(Provider):
             content = msg.get("content")
             tool_calls = msg.get("tool_calls")
             reasoning_content = msg.get("reasoning_content")
-
-            # Some OpenAI-compatible gateways translate assistant text-parts
-            # arrays lossily (notably to Anthropic), leaving the model unable
-            # to see its own previous replies. A pure-text assistant turn is
-            # valid as a plain string, so collapse it before sending.
-            if (
-                isinstance(content, list)
-                and content
-                and all(
-                    isinstance(part, dict) and part.get("type") == "text"
-                    for part in content
-                )
-            ):
-                content = "".join(
-                    "" if part.get("text") is None else str(part.get("text"))
-                    for part in content
-                )
-                msg["content"] = content
 
             if tool_calls:
                 if not isinstance(tool_calls, list):
@@ -1380,6 +1391,10 @@ class ProviderOpenAIOfficial(Provider):
             context_query = await self._materialize_context_image_parts(context_query)
 
         model = model or self.get_model()
+
+        # Collapse before _finally_convert_payload strips think parts, so a
+        # turn that mixed text and reasoning is not mistaken for pure text.
+        self._collapse_text_only_assistant_parts(context_query)
 
         payloads = {"messages": context_query, "model": model}
 
