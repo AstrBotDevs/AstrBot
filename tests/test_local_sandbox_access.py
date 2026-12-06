@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -248,7 +249,7 @@ def test_local_sandbox_resolves_dns_with_network_enabled(tmp_path, filesystem_sc
     # sandbox regression still fails after the last attempt.
     result = None
     last_timeout = None
-    for _ in range(3):
+    for attempt in range(3):
         try:
             result = create_process_sandbox().run(
                 [
@@ -267,9 +268,13 @@ def test_local_sandbox_resolves_dns_with_network_enabled(tmp_path, filesystem_sc
             )
         except SandboxTimeoutError as exc:
             last_timeout = exc
+            if attempt < 2:
+                time.sleep(2)
             continue
         if result.returncode == 0:
             break
+        if attempt < 2:
+            time.sleep(2)
 
     assert result is not None, last_timeout
     assert result.returncode == 0, result.stderr.decode()
