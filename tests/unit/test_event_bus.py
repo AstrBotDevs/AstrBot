@@ -929,17 +929,37 @@ def test_star_handler_registry_event_index_priority_and_plugin_filter(monkeypatc
     for h in (h_low, h_high_1, h_high_2, h_inactive, h_lifecycle, h_missing_lifecycle):
         reg.append(h)
 
-    # Descending priority with FIFO tie-breaking.
+    # Descending priority with FIFO tie-breaking (both per-event bucket and global list).
     assert [
         h.handler_full_name
         for h in reg.get_handlers_by_event_type(sh.EventType.AdapterMessageEvent)
     ] == ["mod.active.high1", "mod.reserved.high2", "mod.active.low"]
+    assert [h.handler_full_name for h in reg] == [
+        "mod.inactive.h",
+        "mod.active.high1",
+        "mod.reserved.high2",
+        "mod.active.low",
+        "mod.active.loaded",
+        "mod.missing.loaded",
+    ]
 
     # Whitelist keeps listed and reserved plugins; ["*"] keeps all activated.
     assert [
         h.handler_full_name
         for h in reg.get_handlers_by_event_type(
             sh.EventType.AdapterMessageEvent, plugins_name=[]
+        )
+    ] == ["mod.reserved.high2"]
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(
+            sh.EventType.AdapterMessageEvent, plugins_name=["active_plugin"]
+        )
+    ] == ["mod.active.high1", "mod.reserved.high2", "mod.active.low"]
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(
+            sh.EventType.AdapterMessageEvent, plugins_name=["other_plugin"]
         )
     ] == ["mod.reserved.high2"]
     assert [
