@@ -1649,8 +1649,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 image_parts = []
                 context_bytes = 0
                 for cached_img in cached_images:
-                    img_data = tool_image_cache.get_image_base64_for_context(
-                        cached_img.file_path, cached_img.mime_type
+                    img_data = await asyncio.to_thread(
+                        tool_image_cache.get_image_base64_for_context,
+                        cached_img.file_path,
+                        cached_img.mime_type,
                     )
                     if img_data:
                         base64_data, mime_type = img_data
