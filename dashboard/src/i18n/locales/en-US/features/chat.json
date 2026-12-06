@@ -49,6 +49,7 @@
     "transcribe": "Dictate text",
     "transcribeHint": "Your speech becomes text in the input box, so you can edit it before sending",
     "menuHint": "Dictate text or send audio",
+    "holdHint": "hold {key} to send audio",
     "noSttModel": "No speech-to-text model yet",
     "sendAudio": "Send audio",
     "sendAudioHint": "Sends the recording itself to the model",

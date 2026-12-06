@@ -41,7 +41,9 @@
         >
           <ChevronUp :size="14" :stroke-width="2" />
           <v-tooltip activator="parent" location="top" :disabled="menuOpen">{{
-            tm("voice.menuHint")
+            holdKey
+              ? `${tm("voice.menuHint")} · ${tm("voice.holdHint", { key: holdKey })}`
+              : tm("voice.menuHint")
           }}</v-tooltip>
         </v-btn>
       </template>
@@ -104,6 +106,11 @@ const emit = defineEmits<{
 
 const { tm } = useModuleI18n("features/chat");
 const menuOpen = ref(false);
+// Holding the key records and sends audio (ChatInput listens for ctrlKey, which
+// is Control on macOS). Touch screens have no keyboard, so no hint there.
+const holdKey = globalThis.matchMedia?.("(hover: hover)").matches
+  ? /Mac/.test(navigator.platform) ? "Control+B" : "Ctrl+B"
+  : "";
 // Dictation first: the text can be checked before sending.
 const VOICE_OPTIONS = [
   {

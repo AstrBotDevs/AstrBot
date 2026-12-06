@@ -49,6 +49,7 @@
     "transcribe": "文字に変換",
     "transcribeHint": "話した内容を入力欄に入れます。送信前に編集できます",
     "menuHint": "テキストに変換、または音声を送信",
+    "holdHint": "{key} 長押しで音声を送信",
     "noSttModel": "音声認識モデルが未設定",
     "sendAudio": "音声を送信",
     "sendAudioHint": "録音をそのままモデルに送ります",

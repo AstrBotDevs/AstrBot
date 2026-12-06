@@ -49,6 +49,7 @@
     "transcribe": "转成文字",
     "transcribeHint": "说完填进输入框，可以改好再发",
     "menuHint": "转成文字或发送语音",
+    "holdHint": "按住 {key} 发送语音",
     "noSttModel": "还没有语音转文字模型",
     "sendAudio": "发送语音",
     "sendAudioHint": "把录音直接发给模型",

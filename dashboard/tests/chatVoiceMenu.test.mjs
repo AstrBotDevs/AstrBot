@@ -12,7 +12,9 @@ const icons = (names) =>
 const empty = { default: { render: () => null } };
 const i18n = {
   useI18n: () => ({ t: (key) => key, locale: ref("zh-CN") }),
-  useModuleI18n: () => ({ tm: (key) => key }),
+  useModuleI18n: () => ({
+    tm: (key, params) => (params ? `${key}(${Object.values(params)})` : key),
+  }),
 };
 // Renders the activator and the items, keeping the menu's v-model.
 const styledMenu = {
@@ -83,7 +85,7 @@ function mount(file, stubs, props, globals = {}) {
       inheritAttrs: false,
       setup: (_, { attrs, slots }) => () => h(type, attrs, slots.default?.()),
     });
-  app.component("VTooltip", { render: () => null });
+  app.component("VTooltip", { setup: (_, { slots }) => () => h("tip", slots.default?.()) });
   app.config.warnHandler = () => {};
   const root = node("root");
   app.mount(root);
@@ -96,7 +98,7 @@ function mount(file, stubs, props, globals = {}) {
   return { events, all, text, stop: () => app.unmount() };
 }
 
-const mountMenu = (props) =>
+const mountMenu = (props, globals) =>
   mount(
     "ChatVoiceMenu.vue",
     {
@@ -105,10 +107,16 @@ const mountMenu = (props) =>
       "@/i18n/composables": i18n,
     },
     props,
+    globals,
   );
 
 test("one click dictates; the menu offers dictation, then sending audio", () => {
-  const view = mountMenu({ sttAvailable: true });
+  const view = mountMenu(
+    { sttAvailable: true },
+    { matchMedia: () => ({ matches: true }), navigator: { platform: "MacIntel" } },
+  );
+  // On macOS the caret's tooltip names Control+B for holding to send audio.
+  assert.match(view.text(view.all("button")[1]), /voice\.holdHint\(Control\+B\)/);
   view.all("button")[0].props.onClick();
   const rows = view.all("li");
   assert.deepEqual(
