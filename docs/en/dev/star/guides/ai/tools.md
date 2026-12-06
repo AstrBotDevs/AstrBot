@@ -93,3 +93,12 @@ Supported types: `string`, `number`, `object`, `boolean`, `array`. Since v4.5.7,
 >
 > Additionally, passing `parameters=...` directly to the decorator is **not supported** and will be silently ignored. If you need manual control over the schema, use the `@dataclass` + `add_llm_tools()` approach above.
 
+## Activating and Deactivating Tools at Runtime
+
+To enable or disable registered function-calling tools dynamically in async code, use the async methods (the synchronous `activate_llm_tool()` and `deactivate_llm_tool()` methods are deprecated):
+
+```py
+activated = await self.context.activate_llm_tool_async("get_weather")
+deactivated = await self.context.deactivate_llm_tool_async("get_weather")
+```
+

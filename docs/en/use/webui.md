@@ -29,9 +29,9 @@ Old log, trace, conversation, and statistics URLs still redirect to the correspo
 
 ## Documentation Navigation
 
-The **Usage → Plugins** documentation group contains Plugins, MCP, and Skills. **Usage → AstrBot Built-in AI** contains Agent Sandbox, SubAgent Orchestration, Proactive Capabilities, Web Search, Knowledge Base, and Context Compression. Their URLs remain unchanged.
+The **Usage → Plugins** documentation group contains Plugins, MCP, and Skills. **Usage → AstrBot Built-in AI** contains Agent Sandbox, Subagents, Proactive Capabilities, Web Search, Knowledge Base, and Context Compression. Their URLs remain unchanged.
 
-The Usage sidebar order is WebUI, AstrBot CLI, Built-in Commands, Plugins, AstrBot Built-in AI, Custom Rules, Agent Execution Mode, and Unified Webhook Mode.
+The Usage sidebar order is WebUI, AstrBot CLI, Built-in Commands, Plugins, AstrBot Built-in AI, Session Configuration Mappings, Agent Execution Mode, and Unified Webhook Mode.
 
 | Previous documentation entry | Current documentation entry |
 | --- | --- |
@@ -48,9 +48,18 @@ After starting AstrBot, you can access the admin panel by visiting `http://local
 > [!TIP]
 > - If you're deploying AstrBot on a cloud server, replace `localhost` with your server's IP address.
 
-## Login
+## Login and First-Run Setup
 
-For first-time login, AstrBot generates a random initial password and prints it in startup logs. Please read the startup log line containing the WebUI credential and use that password to log in (username is usually `astrbot`). Change the password immediately after logging in.
+When you open a new instance for the first time, follow the setup page to create an administrator account, or sign in with the random initial password from the startup logs (default username is usually `astrbot`) and change it promptly. After account setup, a guided flow walks you through configuring models, messaging platforms, and common features; you can reopen it anytime under `System Settings → Maintenance`.
+
+## Overview
+
+Select `Overview` in the sidebar to check the current status:
+
+- Check whether connected bots are online and inspect detailed errors when a bot has issues.
+- View daily token usage, message counts, and active sessions compared with the previous day.
+- Monitor uptime as well as CPU, memory, and disk usage.
+- Open the quick setup wizard and view announcements and helpful links.
 
 ## Two-Factor Authentication
 
@@ -93,9 +102,9 @@ ChatUI supports these common workflows:
   If the list does not fill the sidebar, more pages load automatically. Opening an older conversation by URL keeps its title and selected sidebar entry visible before its page loads.
 - On desktop, drag the sidebar's right edge to resize it (200–480 px); double-click the edge to restore the default width. The width is saved in the current browser and cannot be changed while the sidebar is collapsed to the rail.
 - Create, rename, and delete conversations, and switch previous conversations from the sidebar; you can also rename the current conversation in place by double-clicking its title in the middle of the header (or focusing the title and pressing Enter or F2).
-- Select the config profile, model provider, and model on the chat page; if Provider session separation is enabled, you can also choose a model for the current session only.
-- Send text, images, files, and voice input; uploaded attachments show previews and use file signature checks to help identify file types.
-- View model thinking, tool-call status, knowledge-base or web-search references, and per-message token and latency statistics.
+- Select the config profile, model provider, and model on the chat page; if per-session model separation is enabled, you can also pick a model just for the current conversation. The model settings page groups models by Conversation, Speech to Text, and Text to Speech.
+- Send text, images, files, and voice input (either transcribe voice into an editable draft or send a voice message directly); uploaded attachments show previews and detect common file types automatically.
+- Expand the inline run bar on a message to view model thinking, tool calls, and intermediate replies, along with knowledge-base or web-search sources, per-message token and latency stats, and helpful error cards.
 - Copy or regenerate existing replies, including regenerating with another model.
 - Edit a user message and continue generation from that point, or start a thread from a specific excerpt.
 - Switch between streaming/normal response modes and SSE/WebSocket transport modes.
@@ -120,7 +129,7 @@ Under `Ext. → Segmented Reply`, turn on `Enable Segmented Reply` to configure 
 
 | Previous location | Current location |
 | --- | --- |
-| Platform | Platforms & Messages |
+| AI / Platform / Plugin | AI / Platforms & Messages / Plugin |
 | Platform → General → Administrator IDs | Access Control → Administrators → Administrator IDs |
 | Platform → Whitelist | Access Control → Whitelist |
 
@@ -149,7 +158,7 @@ Global settings are under `System Settings` at the bottom of the sidebar:
 The page title and section navigation stay fixed while only the settings pane on the right scrolls.
 
 - `General`: timezone, external callback address, logs, cache, and the user experience improvement program. Below `Cache`, find `User Experience Improvement Program` and turn on `Disable User Experience Improvement Program` to stop uploading usage statistics.
-- `Appearance`: theme colors.
+- `Appearance`: showing the Chat entry in the sidebar, and theme colors.
 - `Network`: HTTP proxy, Python package sources, and GitHub proxy. For the address to use when AstrBot runs in Docker, see [Deploy with Docker](../deploy/astrbot/docker.md).
 - `Security`: WebUI HTTPS, login rate limits, and TOTP.
 - `Maintenance`: backup, restore, diagnostic export, restart, and Reopen setup.
@@ -211,7 +220,7 @@ The Agent execution heading shows chips for recorded model and persona IDs, plus
 
 Below the detail title, UMO and sender appear on separate icon-and-value rows. UMO aliases retain their hover tooltip showing the full identifier.
 
-When recorded, the configuration profile selected for the message appears below the sender. The trace keeps the name as it was at dispatch time.
+When routing information is available, the configuration profile actually matched for the message is shown below the sender.
 
 Trace text and tooltips use the system UI font rather than Outfit. Running status is blue; completed and error statuses remain green and red.
 

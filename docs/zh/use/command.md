@@ -7,7 +7,7 @@ AstrBot 的指令通过插件机制注册。为了保持主程序轻量，当前
 内置指令的回复和 `/help` 中的指令说明会使用当前会话的系统语言。在 **平台与消息 → 基本 → 系统语言** 中选择 **🇨🇳 简体中文** 或 **🇺🇸 English**；也可通过配置文件路由或会话覆盖为不同会话设置语言。指令名称保持不变，重命名或禁用指令后，帮助清单仍反映实际生效的配置。
 
 > [!NOTE]
-> 1. `/help`、`/set`、`/unset` 默认不会显示在 `/help` 输出的指令清单中，但这些指令仍然可用。
+> 1. `/help`、`/set`、`/unset`、`/dashboard_update` 默认不会显示在 `/help` 输出的指令清单中，但这些指令仍然可用。
 > 2. 如果您修改了唤醒前缀，去掉了默认的 `/`，那么指令也需要使用新的唤醒前缀触发。例如将唤醒前缀改为 `!` 后，应使用 `!help`、`!reset`，而不是 `/help`、`/reset`。
 
 ## 主程序内置指令
@@ -25,6 +25,12 @@ AstrBot 的指令通过插件机制注册。为了保持主程序轻量，当前
 - `/dashboard_update`：更新 AstrBot WebUI。该指令需要管理员权限。
 - `/set`：设置当前会话变量，常用于 Dify、Coze、DashScope 等 Agent 执行器的输入变量。
 - `/unset`：移除当前会话变量。
+
+核心内置指令源码位于：
+
+```text
+astrbot/builtin_stars/builtin_commands
+```
 
 ## 核心指令详解
 
@@ -130,7 +136,7 @@ DeerFlow 还会尝试删除旧的远端 thread。
 - 序号，用于后续切换。
 - Provider ID 和当前使用的模型（LLM 类型）。
 - 可达性标记：`✅` 表示连接正常，`❌` 表示连接失败（附带错误码）。
-- 当前正在使用的 Provider 末尾会标注 `(当前使用)`。
+- 当前正在使用的 Provider 末尾会标注 ` 👈`。
 
 > [!NOTE]
 > 可达性检测需要在 WebUI 的 `配置文件` 中选择对应配置文件，通过顶部搜索按钮搜索 `reachability_check`，开启「提供商可达性检测」并保存配置后才会生效。关闭后不显示可达性标记，列表加载更快。
@@ -142,6 +148,7 @@ DeerFlow 还会尝试删除旧的远端 thread。
 - `/provider <序号>`：切换到指定序号的 LLM Provider。
 - `/provider tts <序号>`：切换到指定序号的 TTS Provider。
 - `/provider stt <序号>`：切换到指定序号的 STT Provider。
+- `/provider --inherit`：清除当前会话对 LLM、TTS、STT Provider 的覆盖设置，恢复继承所属配置文件的默认配置。
 
 该指令需要管理员权限。
 
@@ -157,7 +164,6 @@ DeerFlow 还会尝试删除旧的远端 thread。
 
 - `/plugin`：查看、启用、停用或安装插件。
 - `/op`、`/deop`：添加或移除管理员。
-- `/provider`：查看或切换 LLM Provider。
 - `/model`：查看或切换模型。
 - `/history`：查看当前对话历史。
 - `/ls`：查看对话列表。

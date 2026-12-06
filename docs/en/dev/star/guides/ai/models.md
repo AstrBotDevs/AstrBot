@@ -11,6 +11,16 @@ umo = event.unified_msg_origin
 provider_id = await self.context.get_current_chat_provider_id(umo=umo)
 ```
 
+### Getting the Provider Instance for the Current Session
+
+When you need the active chat, TTS, or STT provider instance for a session, use the async methods (the synchronous `get_using_provider()`, `get_using_tts_provider()`, and `get_using_stt_provider()` methods are deprecated):
+
+```py
+chat_provider = await self.context.get_using_provider_async(umo=umo)
+tts_provider = await self.context.get_using_tts_provider_async(umo=umo)
+stt_provider = await self.context.get_using_stt_provider_async(umo=umo)
+```
+
 ### Generate a reply
 
 ```py

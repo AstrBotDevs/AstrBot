@@ -11,6 +11,7 @@ Mattermost 适配器通过 Bot Token 和 WebSocket 连接到 Mattermost 服务�
 - `Mattermost URL`：你的 Mattermost 服务地址，例如 `https://chat.example.com`
 - `Mattermost Bot Token`：在 Mattermost 中创建 Bot 账户后生成的访问令牌
 - `Mattermost 重连延迟`：WebSocket 断开后的重连等待时间，默认 `5`
+- 统一 Webhook 模式：需要使用交互按钮回调时开启；保存后在机器人列表点 `查看 Webhook 链接` 即可复制回调地址。
 
 填写完成后点击保存。
 

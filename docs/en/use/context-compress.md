@@ -46,6 +46,8 @@ The default summary focuses on the user's goal, task progress, conclusions, usef
 
 AstrBot checks context **before every model request**, including follow-up requests after an Agent calls tools. The selected strategy is triggered when context usage exceeds approximately **82%** of the model's context window.
 
+When a model provider reports thinking tokens separately (such as Gemini), internal thinking tokens are not counted toward the compression threshold, avoiding premature compression during long reasoning.
+
 AstrBot checks again after processing. If the context is still too long, it removes complete turns from the oldest first while keeping the latest turn. Tool calls and their results are handled together to avoid leaving incomplete call records.
 
 If the latest turn alone is too large, automatic compression may still be unable to fit the request into the model's window. Reduce the size of the input or tool output, or choose a model with a larger context window.

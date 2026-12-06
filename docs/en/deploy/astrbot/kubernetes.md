@@ -49,7 +49,7 @@ kubectl apply -f k8s/astrbot/02-deployment.yaml
     kubectl get svc -n astrbot-standalone-ns
     ```
 
-    In the output, find the `PORT(S)` column for `astrbot-webui-svc`. The format is `<internal-port>:<NodePort>/TCP`. For example, if you see `8080:30185/TCP`, the access address is `http://<NodeIP>:30185`.
+    In the output, find the `PORT(S)` column for `astrbot-standalone-nodeport`. The format is `<internal-port>:<NodePort>/TCP`. For example, if you see `6185:30185/TCP`, the access address is `http://<NodeIP>:30185`.
 
 *   **Option B: LoadBalancer**
 

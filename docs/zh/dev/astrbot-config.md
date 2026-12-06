@@ -16,138 +16,272 @@ AstrBot 默认配置如下：
 
 ```jsonc
 {
-    "config_version": 2,
+    "config_version": 6,
     "platform_settings": {
-        "unique_session": False,
+        "locale": "zh-CN",
+        "unique_session": false,
         "rate_limit": {
             "time": 60,
             "count": 30,
-            "strategy": "stall",  # stall, discard
+            "strategy": "stall" // stall, discard
         },
         "reply_prefix": "",
         "forward_threshold": 1500,
-        "enable_id_white_list": True,
+        "enable_id_white_list": true,
         "id_whitelist": [],
-        "id_whitelist_log": True,
-        "wl_ignore_admin_on_group": True,
-        "wl_ignore_admin_on_friend": True,
-        "reply_with_mention": False,
-        "reply_with_quote": False,
+        "id_blacklist": [],
+        "id_whitelist_log": true,
+        "wl_ignore_admin_on_group": true,
+        "wl_ignore_admin_on_friend": true,
+        "reply_with_mention": false,
+        "reply_with_quote": false,
         "path_mapping": [],
         "segmented_reply": {
-            "enable": False,
-            "only_llm_result": True,
+            "enable": false,
+            "only_llm_result": true,
             "interval_method": "random",
             "interval": "1.5,3.5",
             "log_base": 2.6,
             "words_count_threshold": 150,
+            "split_mode": "regex", // regex 或 words
             "regex": "(?>“[^”]*”|\\[[^\\]]*\\]|「[^」]*」|（[^）]*）|[^。])*?。|[\\s\\S]+\\Z",
-            "content_cleanup_rule": "[。.]+(?=\\s*\\Z)",
+            "split_words": ["。", "？", "！", "~", "…"],
+            "content_cleanup_rule": "[。.]+(?=\\s*\\Z)"
         },
-        "no_permission_reply": True,
-        "empty_mention_waiting": True,
-        "empty_mention_waiting_need_reply": True,
-        "friend_message_needs_wake_prefix": False,
-        "ignore_bot_self_message": False,
-        "ignore_at_all": False,
+        "no_permission_reply": true,
+        "empty_mention_waiting": true,
+        "empty_mention_waiting_need_reply": true,
+        "friend_message_needs_wake_prefix": false,
+        "ignore_bot_self_message": false,
+        "ignore_at_all": false
     },
+    "provider_sources": [],
     "provider": [],
     "provider_settings": {
-        "enable": True,
-        "default_provider_id": "",
+        "enable": true,
         "default_image_caption_provider_id": "",
         "image_caption_prompt": "Please describe the image using Chinese.",
-        "provider_pool": ["*"],  # "*" 表示使用所有可用的提供者
+        "provider_pool": ["*"],
         "wake_prefix": "",
-        "web_search": False,
+        "web_search": false,
         "websearch_provider": "tavily",
         "websearch_tavily_key": [],
         "websearch_bocha_key": [],
         "websearch_brave_key": [],
+        "websearch_baidu_app_builder_key": "",
+        "websearch_firecrawl_key": [],
+        "websearch_exa_key": [],
+        "websearch_anysearch_key": [],
         "websearch_deepseek_key": [],
         "websearch_serpapi_key": [],
-        "web_search_link": False,
-        "display_reasoning_text": False,
-        "identifier": False,
-        "group_name_display": False,
-        "datetime_system_prompt": True,
-        "default_personality": "default",
+        "web_search_link": false,
+        "display_reasoning_text": false,
+        "identifier": false,
+        "group_name_display": false,
+        "datetime_system_prompt": true,
         "persona_pool": ["*"],
         "prompt_prefix": "{{prompt}}",
-        "max_context_length": -1,
-        "dequeue_context_length": 1,
-        "streaming_response": False,
-        "show_tool_use_status": False,
-        "streaming_segmented": False,
-        "max_agent_step": 128,
-        "tool_call_timeout": 120,
+        "streaming_response": false,
+        "show_tool_use_status": false,
+        "show_tool_call_result": false,
+        "buffer_intermediate_messages": false,
+        "max_quoted_fallback_images": 20,
+        "quoted_message_parser": {
+            "max_component_chain_depth": 4,
+            "max_forward_node_depth": 6,
+            "max_forward_fetch": 32,
+            "warn_on_action_failure": false
+        },
+        "unsupported_streaming_strategy": "realtime_segmenting",
+        "reachability_check": false,
+        "file_extract": {
+            "enable": false,
+            "provider": "moonshotai",
+            "moonshotai_api_key": ""
+        },
+        "proactive_capability": {
+            "add_cron_tools": true
+        },
+        "computer_use_runtime": "none",
+        "computer_use_local_permissions": {
+            "member": {
+                "allow_execution": false,
+                "allow_network": false,
+                "filesystem_scope": "workspace"
+            },
+            "admin": {
+                "allow_execution": true,
+                "allow_network": true,
+                "filesystem_scope": "host"
+            }
+        },
+        "computer_use_require_admin": true,
+        "sandbox": {
+            "booter": "shipyard_neo",
+            "shipyard_endpoint": "",
+            "shipyard_access_token": "",
+            "shipyard_ttl": 3600,
+            "shipyard_max_sessions": 10,
+            "shipyard_neo_endpoint": "",
+            "shipyard_neo_access_token": "",
+            "shipyard_neo_profile": "python-default",
+            "shipyard_neo_ttl": 3600,
+            "cua_image": "linux",
+            "cua_os_type": "linux",
+            "cua_idle_timeout": 0,
+            "cua_telemetry_enabled": false,
+            "cua_local": true,
+            "cua_api_key": ""
+        },
+        "image_compress_options": {
+            "max_size": 1280
+        }
+    },
+    "agent": {
+        "runtime": "astrbot",
+        "config": {
+            "model": {
+                "provider_id": "",
+                "fallback_provider_ids": [],
+                "request_max_retries": 5
+            },
+            "persona": {
+                "persona_id": "default",
+                "safety_mode": true,
+                "safety_mode_strategy": "system_prompt",
+                "system_prompt": "",
+                "tools": null,
+                "skills": null
+            },
+            "compression": {
+                "max_turns": -1,
+                "trim_turns": 1,
+                "overflow_strategy": "llm_compress",
+                "instruction": "",
+                "keep_recent_ratio": 0.15,
+                "provider_id": "",
+                "fallback_max_tokens": 128000
+            },
+            "misc": {
+                "max_steps": 128,
+                "tool_schema_mode": "full",
+                "tool_call_timeout": 120,
+                "sanitize_context_by_modalities": false
+            },
+            "subagents": {
+                "enabled": false,
+                "config_ids": [],
+                "max_concurrent_agents": 3,
+                "task_timeout": 600
+            }
+        }
     },
     "provider_stt_settings": {
-        "enable": False,
-        "provider_id": "",
+        "enable": false,
+        "provider_id": ""
     },
     "provider_tts_settings": {
-        "enable": False,
+        "enable": false,
         "provider_id": "",
-        "dual_output": False,
-        "use_file_service": False,
+        "dual_output": false,
+        "use_file_service": false,
+        "trigger_probability": 1.0
     },
     "provider_ltm_settings": {
-        "group_icl_enable": False,
+        "group_icl_enable": false,
         "group_message_max_cnt": 1000,
-        "image_caption": False,
+        "image_caption": false,
+        "image_caption_provider_id": "",
+        "group_message_history_enable": false,
+        "group_message_history_max_cnt": 700,
         "active_reply": {
-            "enable": False,
+            "enable": false,
             "method": "possibility_reply",
             "possibility_reply": 0.1,
-            "whitelist": [],
-        },
+            "whitelist": []
+        }
     },
     "content_safety": {
-        "also_use_in_response": False,
-        "internal_keywords": {"enable": True, "extra_keywords": []},
-        "baidu_aip": {"enable": False, "app_id": "", "api_key": "", "secret_key": ""},
+        "also_use_in_response": false,
+        "internal_keywords": {"enable": true, "extra_keywords": []},
+        "baidu_aip": {"enable": false, "app_id": "", "api_key": "", "secret_key": ""}
     },
     "admins_id": ["astrbot"],
-    "t2i": False,
+    "t2i": false,
     "t2i_word_threshold": 150,
     "t2i_strategy": "remote",
     "t2i_endpoint": "",
-    "t2i_use_file_service": False,
+    "t2i_use_file_service": false,
     "t2i_active_template": "base",
     "http_proxy": "",
-    "no_proxy": ["localhost", "127.0.0.1", "::1"],
+    "no_proxy": ["localhost", "127.0.0.1", "::1", "10.*", "192.168.*"],
     "dashboard": {
-        "enable": True,
+        "enable": true,
         "username": "astrbot",
-        "password": "<your_password_md5>",
+        "password": "",
+        "pbkdf2_password": "",
+        "password_storage_upgraded": false,
+        "password_change_required": false,
+        "onboarding_pending": false,
         "jwt_secret": "",
         "host": "0.0.0.0",
         "port": 6185,
+        "disable_access_log": true,
+        "trust_proxy_headers": false,
+        "auth_rate_limit": {
+            "enable": true,
+            "average_interval": 1.0,
+            "max_burst": 3
+        },
+        "totp": {
+            "enable": false,
+            "secret": "",
+            "recovery_code_hash": ""
+        },
+        "ssl": {
+            "enable": false,
+            "cert_file": "",
+            "key_file": "",
+            "ca_certs": ""
+        }
     },
     "platform": [],
     "platform_specific": {
-        # 平台特异配置：按平台分类，平台下按功能分组
+        // 平台特异配置：按平台分类，平台下按功能分组
         "lark": {
-            "pre_ack_emoji": {"enable": False, "emojis": ["Typing"]},
+            "pre_ack_emoji": {"enable": false, "emojis": ["Typing"]}
         },
         "telegram": {
-            "pre_ack_emoji": {"enable": False, "emojis": ["✍️"]},
+            "pre_ack_emoji": {"enable": false, "emojis": ["✍️"]}
         },
         "discord": {
-            "pre_ack_emoji": {"enable": False, "emojis": ["🤔"]},
-        },
+            "pre_ack_emoji": {"enable": false, "emojis": ["🤔"]}
+        }
     },
     "wake_prefix": ["/"],
     "log_level": "INFO",
-    "trace_enable": False,
+    "log_file_enable": false,
+    "log_file_path": "logs/astrbot.log",
+    "log_file_max_mb": 20,
+    "temp_dir_max_size": 1024,
+    "trace_enable": false,
+    "trace_db_path": "logs/traces.db",
+    "trace_db_max_mb": 80,
+    "trace_retention_days": 7,
     "pip_install_arg": "",
     "pypi_index_url": "https://mirrors.aliyun.com/pypi/simple/",
-    "persona": [],  # deprecated
+    "persona": [], // deprecated
     "timezone": "Asia/Shanghai",
     "callback_api_base": "",
-    "default_kb_collection": "",  # 默认知识库名称
-    "plugin_set": ["*"],  # "*" 表示使用所有可用的插件, 空列表表示不使用任何插件
+    "default_kb_collection": "", // 已过时
+    "disabled_plugins": [],
+    "plugin_set": ["*"],
+    "kb_names": [],
+    "kb_fusion_top_k": 20,
+    "kb_final_top_k": 5,
+    "kb_agentic_mode": false,
+    "disable_builtin_commands": false,
+    "disable_metrics": false
 }
 ```
 
@@ -160,6 +294,10 @@ AstrBot 默认配置如下：
 ### `platform_settings`
 
 消息平台适配器的通用设置。
+
+#### `platform_settings.locale`
+
+系统语言。可选值为 `zh-CN` 和 `en-US`，默认为 `zh-CN`。用于切换核心与内置插件的系统提示、指令回复和错误提示语言，不会改变模型回答或 WebUI 界面语言。
 
 #### `platform_settings.unique_session`
 
@@ -193,6 +331,10 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 
 也可在 AstrBot 日志内获取会话 ID，当一条消息没通过白名单时，会输出 INFO 级别的日志，格式类似 `aiocqhttp:GroupMessage:547540978`
 
+#### `platform_settings.id_blacklist`
+
+黑名单 ID 列表。默认为空。停止处理列表中会话的消息；黑名单优先于白名单，管理员也不会豁免。
+
 #### `platform_settings.id_whitelist_log`
 
 是否打印未通过 ID 白名单的消息日志。默认为 `true`。
@@ -224,10 +366,12 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 - `enable`: 是否启用分段回复。默认为 `false`。
 - `only_llm_result`: 是否仅对 LLM 生成的回复进行分段。默认为 `true`。
 - `interval_method`: 分段间隔方法。可选值为 `random` 和 `log`。默认为 `random`。
-- `interval`: 分段间隔时间。对于 `random` 方法，填写两个逗号分隔的数字，表示最小和最大间隔时间（单位：秒）。对于 `log` 方法，填写一个数字，表示对数基底。默认为 `"1.5,3.5"`。
+- `interval`: 分段间隔时间，仅在 `interval_method` 为 `random` 时适用。填写两个逗号分隔的数字，表示最小和最大间隔时间（单位：秒）。默认为 `"1.5,3.5"`。
 - `log_base`: 对数基底，仅在 `interval_method` 为 `log` 时适用。默认为 `2.6`。
 - `words_count_threshold`: 分段回复的字数上限。只有字数小于此值的消息才会被分段，超过此值的长消息将直接发送（不分段）。默认为 `150`。
+- `split_mode`: 分段模式。可选值为 `regex`（正则表达式）和 `words`（分段词列表）。默认为 `regex`。
 - `regex`: 用于分段的正则表达式。默认按成对引号和括号外的中文句号分段，保留引号和括号内的标点。
+- `split_words`: 分段词列表，当 `split_mode` 为 `words` 时适用，检测到列表中的任意词即分段。默认为 `["。", "？", "！", "~", "…"]`。
 - `content_cleanup_rule`: 用于清理每段内容的正则表达式。默认移除每段末尾的中英文句号，更符合常见的中文群聊风格。比如`我到了。你慢慢来。`会分成`我到了`和`你慢慢来`两条消息。
 
 #### `platform_settings.no_permission_reply`
@@ -254,23 +398,25 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 
 是否忽略 @ 全体成员的消息。默认为 `false`。启用后，机器人将不会响应包含 @ 全体成员的消息。
 
+### `provider_sources`
+
+> 此配置项仅在 `data/cmd_config.json` 中生效，AstrBot 不会读取 `data/config/` 目录下的配置文件中的此项。
+
+已配置的模型提供商连接源列表（保存 API Base URL、API Key、提供商类型等连接信息）。
+
 ### `provider`
 
 > 此配置项仅在 `data/cmd_config.json` 中生效，AstrBot 不会读取 `data/config/` 目录下的配置文件中的此项。
 
-已配置的模型服务提供商的配置列表。
+已配置的模型实例列表，关联自 `provider_sources`。
 
 ### `provider_settings`
 
-大语言模型提供商的通用设置。
+大语言模型与内置 AI 能力的通用设置。
 
 #### `provider_settings.enable`
 
 是否启用大语言模型聊天。默认为 `true`。
-
-#### `provider_settings.default_provider_id`
-
-默认的对话模型提供商 ID。必须是 `provider` 列表中已配置的提供商 ID。如果为空，则使用配置列表中的第一个对话模型提供商。
 
 #### `provider_settings.default_image_caption_provider_id`
 
@@ -324,6 +470,18 @@ Brave 搜索引擎的 API Key 列表。使用 `brave` 作为网页搜索提供�
 
 Firecrawl 搜索引擎的 API Key 列表。使用 `firecrawl` 作为网页搜索提供商时需要填写。
 
+#### `provider_settings.websearch_baidu_app_builder_key`
+
+百度千帆智能云 AppBuilder API Key（单字符串）。使用 `baidu_ai_search` 时填写。
+
+#### `provider_settings.websearch_exa_key`
+
+Exa 搜索引擎的 API Key 列表。使用 `exa` 时填写。
+
+#### `provider_settings.websearch_anysearch_key`
+
+AnySearch API Key 列表。使用 `anysearch` 时可填写，留空则走每日免费限额的匿名模式。
+
 #### `provider_settings.websearch_deepseek_key`
 
 DeepSeek 搜索引擎的 API Key 列表。使用 `deepseek` 作为网页搜索提供商时需要填写。可使用与对话模型相同的 API Key，配置相互独立。同账号下的多个 Key 共享 QPS 限制。
@@ -352,10 +510,6 @@ SerpApi Google Search、Google News、Google Images Light、Google Finance 和 G
 
 是否在系统提示词中加上当前机器的日期时间。默认为 `true`。
 
-#### `provider_settings.default_personality`
-
-默认使用的人格的 ID。请在 WebUI 配置人格。
-
 #### `provider_settings.persona_pool`
 
 *此配置项尚未实际使用*
@@ -364,35 +518,77 @@ SerpApi Google Search、Google News、Google Images Light、Google Finance 和 G
 
 用户提示词。可使用 `{{prompt}}` 作为用户输入的占位符。如果不输入占位符则代表添加在用户输入的前面。
 
-#### `provider_settings.max_context_length`
-
-当对话上下文超出这个数量时丢弃最旧的部分，一轮聊天记为 1 条。-1 为不限制。
-
-#### `provider_settings.dequeue_context_length`
-
-当触发上面提到的 `max_context_length` 限制时，每次丢弃的对话轮数。
-
 #### `provider_settings.streaming_response`
 
-是否启用流式响应。默认为 `false`。启用后，模型的回复会实时类似打字机的效果发送给用户。此配置项仅在 WebChat、Telegram、飞书平台生效。
+是否启用流式响应。默认为 `false`。启用后，支持流式输出的消息平台（如 WebChat、Telegram、飞书、Discord、钉钉、企业微信智能机器人、Slack、Mattermost）会实时分段更新或输出模型回复。
 
 #### `provider_settings.show_tool_use_status`
 
 是否显示工具使用状态。默认为 `false`。启用后，模型在使用工具时会显示工具的名称和输入参数。
 
-#### `provider_settings.streaming_segmented`
+#### `provider_settings.show_tool_call_result`
 
-不支持流式响应的消息平台是否降级为使用分段回复。默认为 `false`。意思是，如果启用了流式响应，但当前消息平台不支持流式响应，那么是否使用分段多次回复来代替。
+是否输出工具调用结果。默认为 `false`。仅在启用 `show_tool_use_status` 时生效，最多展示 70 个字符。
 
-#### `provider_settings.max_agent_step`
+#### `provider_settings.buffer_intermediate_messages`
 
-Agent 最大步骤数限制。默认为 `128`。模型的每次工具调用算作一步。
+是否合并 Agent 中间消息。默认为 `false`。开启后，非流式模式下多步工具调用过程中产生的中间文本将缓冲，待 Agent 完成后合并为一条回复发送。
 
-#### `provider_settings.tool_call_timeout`
+#### `provider_settings.max_quoted_fallback_images`
 
-Added in `v4.3.5`
+转发消息中图片获取上限。默认为 `20`，超出部分会被截断。
 
-工具调用的最大超时时间（秒），默认为 `60` 秒。
+#### `provider_settings.quoted_message_parser`
+
+引用及合并转发消息解析限制：
+
+- `max_component_chain_depth`: 嵌套消息链最大解析深度，默认为 `4`。
+- `max_forward_node_depth`: 合并转发节点最大递归深度，默认为 `6`。
+- `max_forward_fetch`: 单次最多获取的合并转发节点数，默认为 `32`。
+- `warn_on_action_failure`: 解析转发消息失败时是否提示警告，默认为 `false`。
+
+#### `provider_settings.unsupported_streaming_strategy`
+
+在不支持流式回复的平台上的处理策略（替代旧版的 `streaming_segmented`）。默认为 `"realtime_segmenting"`（实时分段回复）。
+
+#### `provider_settings.reachability_check`
+
+`/provider` 命令列出模型时是否并发检测连通性。默认为 `false`。开启后会主动调用模型测试，可能产生额外 token 消耗。
+
+#### `provider_settings.file_extract`
+
+文档解析能力配置（`enable` 默认为 `false`，`provider` 默认 `"moonshotai"`，`moonshotai_api_key`）。
+
+#### `provider_settings.proactive_capability`
+
+主动型能力配置（`add_cron_tools` 默认为 `true`，控制是否向 Agent 注入定时任务工具）。
+
+#### `provider_settings.computer_use_runtime` / `computer_use_local_permissions` / `computer_use_require_admin` / `sandbox`
+
+Agent 电脑使用与沙箱运行配置：
+
+- `computer_use_runtime`: 可选 `none`（默认）、`local`（本机环境）、`sandbox`（第三方沙箱环境）。
+- `computer_use_local_permissions`: 按 `member` 和 `admin` 分别配置本机 `allow_execution`、`allow_network` 和 `filesystem_scope`（`none` / `workspace` / `host`）。
+- `computer_use_require_admin`: 使用远程沙箱能力是否需要 AstrBot 管理员权限，默认为 `true`。
+- `sandbox`: 第三方沙箱驱动设置，`booter` 默认为 `"shipyard_neo"`（还支持 `"shipyard"`、`"cua"`），并包含各驱动的端点、凭证、TTL 等配置。详见 [Agent 沙盒环境](../use/astrbot-agent-sandbox.md)。
+
+#### `provider_settings.image_compress_options`
+
+模型输入图片配置，`max_size` 默认为 `1280`（像素，长边上限，同时保证单张图片严格小于 512 KiB）。详见 [模型输入图片处理](../providers/image-formats.md)。
+
+> 原 `provider_settings` 下的 `default_provider_id`、`default_personality`、`max_context_length`、`dequeue_context_length`、`max_agent_step` 和 `tool_call_timeout` 已迁移至下方的 `agent.config`；`streaming_segmented` 已由 `unsupported_streaming_strategy` 替代。
+
+### `agent`
+
+Agent 执行方式与运行时配置（旧版配置会在加载时自动迁移至此结构）：
+
+- `agent.runtime`: 当前配置文件使用的 Agent 执行器，默认为 `"astrbot"`（内置 Agent 执行器），也支持 `"dify"`、`"coze"`、`"dashscope"`、`"deerflow"`。
+- `agent.config`: 对应执行器的运行配置。当 `runtime` 为 `"astrbot"` 时包含：
+  - `model`: `provider_id`（主对话模型 ID）、`fallback_provider_ids`（回退模型列表）、`request_max_retries`（请求最大重试次数，默认 `5`）。
+  - `persona`: `persona_id`（默认人格 ID，默认 `"default"`）、`safety_mode`（健康模式，默认 `true`）、`safety_mode_strategy`（默认 `"system_prompt"`）、`system_prompt`、`tools`、`skills`。
+  - `compression`: 上下文压缩配置，`max_turns`（默认 `-1` 不限）、`trim_turns`（默认 `1`）、`overflow_strategy`（默认 `"llm_compress"`）、`instruction`、`keep_recent_ratio`（默认 `0.15`）、`provider_id`、`fallback_max_tokens`（默认 `128000`）。
+  - `misc`: `max_steps`（最大步数，默认 `128`）、`tool_schema_mode`（默认 `"full"`）、`tool_call_timeout`（工具调用超时秒数，默认 `120`）、`sanitize_context_by_modalities`（默认 `false`）。
+  - `subagents`: 子代理配置，`enabled`（默认 `false`）、`config_ids`（专用 Agent 配置 ID 列表）、`max_concurrent_agents`（单会话并发上限，默认 `3`）、`task_timeout`（超时秒数，默认 `600`）。
 
 #### `provider_stt_settings`
 
@@ -426,6 +622,10 @@ Added in `v4.3.5`
 
 是否启用文件服务。默认为 `false`。启用后，机器人会将输出的语音文件以 HTTP 文件外链的形式提供给消息平台。此配置项依赖于 `callback_api_base` 的配置。
 
+#### `provider_tts_settings.trigger_probability`
+
+TTS 触发概率。默认为 `1.0`（始终触发），可设为 `0.0` 到 `1.0` 之间的浮点数按概率触发语音回复。
+
 #### `provider_ltm_settings`
 
 群聊上下文感知服务提供商的通用设置。
@@ -443,6 +643,18 @@ Added in `v4.3.5`
 #### `provider_ltm_settings.image_caption`
 
 是否自动使用群聊图片转述模型生成图片描述并注入上下文。默认为 `false`。仅在群聊记录注入上下文开启时生效。请谨慎使用，因为这可能会增加大量的 API 调用和 token 开销。
+
+#### `provider_ltm_settings.image_caption_provider_id`
+
+群聊图片转述模型 ID。用于群聊记录注入上下文的图片理解，与全局图片转述模型分开配置。
+
+#### `provider_ltm_settings.group_message_history_enable`
+
+是否将群内消息持久化保存，并允许模型通过工具查询群内历史消息。默认为 `false`。
+
+#### `provider_ltm_settings.group_message_history_max_cnt`
+
+持久化保存的最大群聊消息数量，默认为 `700`。超过后抛弃旧的消息。
 
 #### `provider_ltm_settings.active_reply`
 
@@ -480,7 +692,7 @@ Added in `v4.3.5`
 
 ### `admins_id`
 
-管理员 ID 列表。此外，还可以使用 `/op`, `/deop` 指令来添加或删除管理员。
+管理员 ID 列表。如果安装了 `builtin_commands_extension` 插件，也可以使用 `/op`、`/deop` 指令添加或删除管理员。
 
 在 WebUI 的 `配置文件` 中选择机器人使用的配置文件，再进入 `访问控制 → 管理员 → 管理员 ID` 设置。给机器人发送 `/sid` 指令以获取 `UID`。
 
@@ -513,20 +725,27 @@ HTTP 代理。如 `http://localhost:7890`。Docker 部署时请填写 AstrBot �
 
 ### `no_proxy`
 
-不使用代理的地址列表。如 `["localhost", "127.0.0.1"]`。
+不使用代理的地址列表。默认为 `["localhost", "127.0.0.1", "::1", "10.*", "192.168.*"]`。
 
 ### `dashboard`
 
 AstrBot WebUI 配置。
 
-请不要随意修改 `password` 的值。它是随机初始密码经过 `md5` 编码后的值。首次启动时请在日志中获取初始密码，并在控制面板中修改。
+请不要随意修改 `password`、`pbkdf2_password` 或 `jwt_secret`。新版实例在首次访问 WebUI 时通过引导页创建管理员账户，密码以 PBKDF2 哈希保存（旧版本迁入的配置会保留兼容迁移标记）。如忘记密码，可使用 `astrbot password` 或 `python main.py --reset-password` 重置。
 
 - `enable`: 是否启用 AstrBot WebUI。默认为 `true`。
-- `username`: AstrBot WebUI 的用户名。
-- `password`: AstrBot WebUI 的密码。首次启动会随机生成初始密码（已在日志中打印），这里保存的是该密码的 `md5` 值。请勿直接修改，除非您知道自己在做什么。
-- `jwt_secret`: JWT 的密钥。AstrBot 会在初始化时随机生成。请勿修改，除非您知道自己在做什么。
-- `host`: AstrBot WebUI 监听的地址。默认为 `0.0.0.0`。
-- `port`: AstrBot WebUI 监听的端口。默认为 `6185`。
+- `username`: AstrBot WebUI 用户名。
+- `password`: 旧版密码字段（默认空字符串，保留用于兼容迁移）。
+- `pbkdf2_password`: PBKDF2 编码后的 WebUI 密码哈希。
+- `password_storage_upgraded` / `password_change_required` / `onboarding_pending`: 密码存储迁移、强制改密与首次使用引导状态标记。
+- `jwt_secret`: JWT 密钥。AstrBot 会在初始化时随机生成，请勿随意修改。
+- `host`: AstrBot WebUI 监听地址。默认为 `0.0.0.0`。
+- `port`: AstrBot WebUI 监听端口。默认为 `6185`。
+- `disable_access_log`: 是否关闭 HTTP 访问日志。默认为 `true`。
+- `trust_proxy_headers`: 是否信任 `X-Forwarded-For` / `X-Real-IP` 等代理请求头获取客户端 IP。默认为 `false`。
+- `auth_rate_limit`: 登录接口限流设置（`enable`、`average_interval`、`max_burst`）。
+- `totp`: 二步验证（TOTP）配置（`enable`、`secret`、`recovery_code_hash`）。
+- `ssl`: HTTPS/TLS 证书配置（`enable`、`cert_file`、`key_file`、`ca_certs`）。
 
 ### `platform`
 
@@ -540,7 +759,7 @@ AstrBot WebUI 配置。
 
 #### `platform_specific.<platform>.pre_ack_emoji`
 
-启用后，当请求 LLM 前，AstrBot 会先发送一个预回复的表情以告知用户正在处理请求。此功能目前仅在飞书平台适配器和 Telegram 中生效。
+启用后，当请求 LLM 前，AstrBot 会先发送一个预回复的表情以告知用户正在处理请求。此功能目前在飞书、Telegram 和 Discord 平台适配器中生效。
 
 ##### lark (飞书)
 
@@ -567,6 +786,14 @@ AstrBot WebUI 配置。
 ### `log_level`
 
 日志级别。默认为 `INFO`。可以设置为 `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`。
+
+### `log_file_enable` / `log_file_path` / `log_file_max_mb`
+
+文件日志设置：`log_file_enable`（默认 `false`）开启后在控制台输出的同时写入文件；`log_file_path` 默认 `"logs/astrbot.log"`（相对 `data` 目录）；`log_file_max_mb` 默认 `20` MB，超限自动轮转。
+
+### `temp_dir_max_size`
+
+`data/temp` 临时目录容量上限（MB），默认为 `1024`。系统每 10 分钟检查一次，超限时按修改时间从旧到新清理，释放约 30% 当前占用空间。
 
 ### `trace_enable`
 
@@ -619,8 +846,24 @@ AstrBot API 的基础地址。用于文件服务和插件回调等功能。如 `
 
 ### `default_kb_collection`
 
-默认知识库名称。用于 RAG 功能。如果为空，则不使用知识库。
+*此配置项已过时，请使用下方的 `kb_names` 列表。* 默认知识库名称，为空表示不使用知识库。
+
+### `disabled_plugins`
+
+按插件排除列表。空列表表示不额外禁用插件。
 
 ### `plugin_set`
 
 已启用的插件列表。`*` 表示启用所有可用的插件。默认为 `["*"]`。
+
+### `kb_names` / `kb_fusion_top_k` / `kb_final_top_k` / `kb_agentic_mode`
+
+知识库检索默认配置：`kb_names` 为默认关联的知识库名称列表（默认 `[]`）；`kb_fusion_top_k` 为融合检索阶段结果数（默认 `20`）；`kb_final_top_k` 为最终返回结果数（默认 `5`）；`kb_agentic_mode` 为是否启用 Agentic 知识库检索（默认 `false`）。
+
+### `disable_builtin_commands`
+
+是否禁用 AstrBot 核心自带指令（如 `/help`、`/sid`、`/new` 等）。默认为 `false`。
+
+### `disable_metrics`
+
+是否禁用用户体验改进计划。默认为 `false`。开启后不再上传匿名使用统计数据；也可通过环境变量 `ASTRBOT_DISABLE_METRICS=1` 关闭。

@@ -170,6 +170,9 @@ export default defineConfig({
                 link: "/start",
                 collapsed: true,
                 items: [
+                  { text: "大语言模型提供商", link: "/llm" },
+                  { text: "模型参数配置", base: "/config", link: "/model-config" },
+                  { text: "模型输入图片处理", link: "/image-formats" },
                   { text: "MiraRouter", link: "/mirarouter" },
                   { text: "NewAPI", link: "/newapi" },
                   { text: "胜算云", link: "/shengsuanyun" },
@@ -219,7 +222,7 @@ export default defineConfig({
                 collapsed: false,
                 items: [
                   { text: "Agent 沙盒环境", link: "/astrbot-agent-sandbox" },
-                  { text: "SubAgent 编排", link: "/subagent" },
+                  { text: "子代理", link: "/subagent" },
                   { text: "主动型能力", link: "/proactive-agent" },
                   {
                     text: "网页搜索",
@@ -234,7 +237,7 @@ export default defineConfig({
                   { text: "上下文压缩", link: "/context-compress" },
                 ],
               },
-              { text: "自定义规则", link: "/custom-rules" },
+              { text: "会话配置映射", link: "/custom-rules" },
               { text: "Agent 执行方式", link: "/agent-runner" },
               { text: "统一 Webhook 模式", link: "/unified-webhook" },
             ],
@@ -475,6 +478,9 @@ export default defineConfig({
                 link: "/start",
                 collapsed: true,
                 items: [
+                  { text: "Large Language Model Providers", link: "/llm" },
+                  { text: "Model Parameters", base: "/en/config", link: "/model-config" },
+                  { text: "Model Input Images", link: "/image-formats" },
                   { text: "MiraRouter", link: "/mirarouter" },
                   { text: "NewAPI", link: "/newapi" },
                   { text: "ShengSuanYun", link: "/shengsuanyun" },
@@ -525,7 +531,7 @@ export default defineConfig({
                 collapsed: false,
                 items: [
                   { text: "Agent Sandbox", link: "/astrbot-agent-sandbox" },
-                  { text: "SubAgent Orchestration", link: "/subagent" },
+                  { text: "Subagents", link: "/subagent" },
                   { text: "Proactive Capabilities", link: "/proactive-agent" },
                   {
                     text: "Web Search",
@@ -540,7 +546,7 @@ export default defineConfig({
                   { text: "Context Compression", link: "/context-compress" },
                 ],
               },
-              { text: "Custom Rules", link: "/custom-rules" },
+              { text: "Session Configuration Mappings", link: "/custom-rules" },
               { text: "Agent Execution Mode", link: "/agent-runner" },
               { text: "Unified Webhook Mode", link: "/unified-webhook" },
             ],

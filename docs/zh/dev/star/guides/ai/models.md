@@ -11,6 +11,16 @@ umo = event.unified_msg_origin
 provider_id = await self.context.get_current_chat_provider_id(umo=umo)
 ```
 
+### 获取当前会话使用的模型提供商实例
+
+如需直接获取当前会话的对话、TTS 或 STT 提供商实例，请使用异步方法（同步方法 `get_using_provider()`、`get_using_tts_provider()`、`get_using_stt_provider()` 均已标记为弃用）：
+
+```py
+chat_provider = await self.context.get_using_provider_async(umo=umo)
+tts_provider = await self.context.get_using_tts_provider_async(umo=umo)
+stt_provider = await self.context.get_using_stt_provider_async(umo=umo)
+```
+
 ### 生成回复
 
 ```py

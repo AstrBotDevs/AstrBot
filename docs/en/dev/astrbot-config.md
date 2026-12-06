@@ -16,138 +16,272 @@ The default AstrBot configuration is as follows:
 
 ```jsonc
 {
-    "config_version": 2,
+    "config_version": 6,
     "platform_settings": {
-        "unique_session": False,
+        "locale": "zh-CN",
+        "unique_session": false,
         "rate_limit": {
             "time": 60,
             "count": 30,
-            "strategy": "stall",  # stall, discard
+            "strategy": "stall" // stall, discard
         },
         "reply_prefix": "",
         "forward_threshold": 1500,
-        "enable_id_white_list": True,
+        "enable_id_white_list": true,
         "id_whitelist": [],
-        "id_whitelist_log": True,
-        "wl_ignore_admin_on_group": True,
-        "wl_ignore_admin_on_friend": True,
-        "reply_with_mention": False,
-        "reply_with_quote": False,
+        "id_blacklist": [],
+        "id_whitelist_log": true,
+        "wl_ignore_admin_on_group": true,
+        "wl_ignore_admin_on_friend": true,
+        "reply_with_mention": false,
+        "reply_with_quote": false,
         "path_mapping": [],
         "segmented_reply": {
-            "enable": False,
-            "only_llm_result": True,
+            "enable": false,
+            "only_llm_result": true,
             "interval_method": "random",
             "interval": "1.5,3.5",
             "log_base": 2.6,
             "words_count_threshold": 150,
+            "split_mode": "regex", // regex or words
             "regex": "(?>“[^”]*”|\\[[^\\]]*\\]|「[^」]*」|（[^）]*）|[^。])*?。|[\\s\\S]+\\Z",
-            "content_cleanup_rule": "[。.]+(?=\\s*\\Z)",
+            "split_words": ["。", "？", "！", "~", "…"],
+            "content_cleanup_rule": "[。.]+(?=\\s*\\Z)"
         },
-        "no_permission_reply": True,
-        "empty_mention_waiting": True,
-        "empty_mention_waiting_need_reply": True,
-        "friend_message_needs_wake_prefix": False,
-        "ignore_bot_self_message": False,
-        "ignore_at_all": False,
+        "no_permission_reply": true,
+        "empty_mention_waiting": true,
+        "empty_mention_waiting_need_reply": true,
+        "friend_message_needs_wake_prefix": false,
+        "ignore_bot_self_message": false,
+        "ignore_at_all": false
     },
+    "provider_sources": [],
     "provider": [],
     "provider_settings": {
-        "enable": True,
-        "default_provider_id": "",
+        "enable": true,
         "default_image_caption_provider_id": "",
         "image_caption_prompt": "Please describe the image using Chinese.",
-        "provider_pool": ["*"],  # "*" means use all available providers
+        "provider_pool": ["*"],
         "wake_prefix": "",
-        "web_search": False,
+        "web_search": false,
         "websearch_provider": "tavily",
         "websearch_tavily_key": [],
         "websearch_bocha_key": [],
         "websearch_brave_key": [],
+        "websearch_baidu_app_builder_key": "",
+        "websearch_firecrawl_key": [],
+        "websearch_exa_key": [],
+        "websearch_anysearch_key": [],
         "websearch_deepseek_key": [],
         "websearch_serpapi_key": [],
-        "web_search_link": False,
-        "display_reasoning_text": False,
-        "identifier": False,
-        "group_name_display": False,
-        "datetime_system_prompt": True,
-        "default_personality": "default",
+        "web_search_link": false,
+        "display_reasoning_text": false,
+        "identifier": false,
+        "group_name_display": false,
+        "datetime_system_prompt": true,
         "persona_pool": ["*"],
         "prompt_prefix": "{{prompt}}",
-        "max_context_length": -1,
-        "dequeue_context_length": 1,
-        "streaming_response": False,
-        "show_tool_use_status": False,
-        "streaming_segmented": False,
-        "max_agent_step": 128,
-        "tool_call_timeout": 120,
+        "streaming_response": false,
+        "show_tool_use_status": false,
+        "show_tool_call_result": false,
+        "buffer_intermediate_messages": false,
+        "max_quoted_fallback_images": 20,
+        "quoted_message_parser": {
+            "max_component_chain_depth": 4,
+            "max_forward_node_depth": 6,
+            "max_forward_fetch": 32,
+            "warn_on_action_failure": false
+        },
+        "unsupported_streaming_strategy": "realtime_segmenting",
+        "reachability_check": false,
+        "file_extract": {
+            "enable": false,
+            "provider": "moonshotai",
+            "moonshotai_api_key": ""
+        },
+        "proactive_capability": {
+            "add_cron_tools": true
+        },
+        "computer_use_runtime": "none",
+        "computer_use_local_permissions": {
+            "member": {
+                "allow_execution": false,
+                "allow_network": false,
+                "filesystem_scope": "workspace"
+            },
+            "admin": {
+                "allow_execution": true,
+                "allow_network": true,
+                "filesystem_scope": "host"
+            }
+        },
+        "computer_use_require_admin": true,
+        "sandbox": {
+            "booter": "shipyard_neo",
+            "shipyard_endpoint": "",
+            "shipyard_access_token": "",
+            "shipyard_ttl": 3600,
+            "shipyard_max_sessions": 10,
+            "shipyard_neo_endpoint": "",
+            "shipyard_neo_access_token": "",
+            "shipyard_neo_profile": "python-default",
+            "shipyard_neo_ttl": 3600,
+            "cua_image": "linux",
+            "cua_os_type": "linux",
+            "cua_idle_timeout": 0,
+            "cua_telemetry_enabled": false,
+            "cua_local": true,
+            "cua_api_key": ""
+        },
+        "image_compress_options": {
+            "max_size": 1280
+        }
+    },
+    "agent": {
+        "runtime": "astrbot",
+        "config": {
+            "model": {
+                "provider_id": "",
+                "fallback_provider_ids": [],
+                "request_max_retries": 5
+            },
+            "persona": {
+                "persona_id": "default",
+                "safety_mode": true,
+                "safety_mode_strategy": "system_prompt",
+                "system_prompt": "",
+                "tools": null,
+                "skills": null
+            },
+            "compression": {
+                "max_turns": -1,
+                "trim_turns": 1,
+                "overflow_strategy": "llm_compress",
+                "instruction": "",
+                "keep_recent_ratio": 0.15,
+                "provider_id": "",
+                "fallback_max_tokens": 128000
+            },
+            "misc": {
+                "max_steps": 128,
+                "tool_schema_mode": "full",
+                "tool_call_timeout": 120,
+                "sanitize_context_by_modalities": false
+            },
+            "subagents": {
+                "enabled": false,
+                "config_ids": [],
+                "max_concurrent_agents": 3,
+                "task_timeout": 600
+            }
+        }
     },
     "provider_stt_settings": {
-        "enable": False,
-        "provider_id": "",
+        "enable": false,
+        "provider_id": ""
     },
     "provider_tts_settings": {
-        "enable": False,
+        "enable": false,
         "provider_id": "",
-        "dual_output": False,
-        "use_file_service": False,
+        "dual_output": false,
+        "use_file_service": false,
+        "trigger_probability": 1.0
     },
     "provider_ltm_settings": {
-        "group_icl_enable": False,
+        "group_icl_enable": false,
         "group_message_max_cnt": 1000,
-        "image_caption": False,
+        "image_caption": false,
+        "image_caption_provider_id": "",
+        "group_message_history_enable": false,
+        "group_message_history_max_cnt": 700,
         "active_reply": {
-            "enable": False,
+            "enable": false,
             "method": "possibility_reply",
             "possibility_reply": 0.1,
-            "whitelist": [],
-        },
+            "whitelist": []
+        }
     },
     "content_safety": {
-        "also_use_in_response": False,
-        "internal_keywords": {"enable": True, "extra_keywords": []},
-        "baidu_aip": {"enable": False, "app_id": "", "api_key": "", "secret_key": ""},
+        "also_use_in_response": false,
+        "internal_keywords": {"enable": true, "extra_keywords": []},
+        "baidu_aip": {"enable": false, "app_id": "", "api_key": "", "secret_key": ""}
     },
     "admins_id": ["astrbot"],
-    "t2i": False,
+    "t2i": false,
     "t2i_word_threshold": 150,
     "t2i_strategy": "remote",
     "t2i_endpoint": "",
-    "t2i_use_file_service": False,
+    "t2i_use_file_service": false,
     "t2i_active_template": "base",
     "http_proxy": "",
-    "no_proxy": ["localhost", "127.0.0.1", "::1"],
+    "no_proxy": ["localhost", "127.0.0.1", "::1", "10.*", "192.168.*"],
     "dashboard": {
-        "enable": True,
+        "enable": true,
         "username": "astrbot",
-        "password": "<your_password_md5>",
+        "password": "",
+        "pbkdf2_password": "",
+        "password_storage_upgraded": false,
+        "password_change_required": false,
+        "onboarding_pending": false,
         "jwt_secret": "",
         "host": "0.0.0.0",
         "port": 6185,
+        "disable_access_log": true,
+        "trust_proxy_headers": false,
+        "auth_rate_limit": {
+            "enable": true,
+            "average_interval": 1.0,
+            "max_burst": 3
+        },
+        "totp": {
+            "enable": false,
+            "secret": "",
+            "recovery_code_hash": ""
+        },
+        "ssl": {
+            "enable": false,
+            "cert_file": "",
+            "key_file": "",
+            "ca_certs": ""
+        }
     },
     "platform": [],
     "platform_specific": {
-        # Platform-specific settings: categorized by platform, then by feature group
+        // Platform-specific settings: categorized by platform, then by feature group
         "lark": {
-            "pre_ack_emoji": {"enable": False, "emojis": ["Typing"]},
+            "pre_ack_emoji": {"enable": false, "emojis": ["Typing"]}
         },
         "telegram": {
-            "pre_ack_emoji": {"enable": False, "emojis": ["✍️"]},
+            "pre_ack_emoji": {"enable": false, "emojis": ["✍️"]}
         },
         "discord": {
-            "pre_ack_emoji": {"enable": False, "emojis": ["🤔"]},
-        },
+            "pre_ack_emoji": {"enable": false, "emojis": ["🤔"]}
+        }
     },
     "wake_prefix": ["/"],
     "log_level": "INFO",
-    "trace_enable": False,
+    "log_file_enable": false,
+    "log_file_path": "logs/astrbot.log",
+    "log_file_max_mb": 20,
+    "temp_dir_max_size": 1024,
+    "trace_enable": false,
+    "trace_db_path": "logs/traces.db",
+    "trace_db_max_mb": 80,
+    "trace_retention_days": 7,
     "pip_install_arg": "",
     "pypi_index_url": "https://mirrors.aliyun.com/pypi/simple/",
-    "persona": [],  # deprecated
+    "persona": [], // deprecated
     "timezone": "Asia/Shanghai",
     "callback_api_base": "",
-    "default_kb_collection": "",  # Default knowledge base name
-    "plugin_set": ["*"],  # "*" means use all available plugins, empty list means none
+    "default_kb_collection": "", // deprecated
+    "disabled_plugins": [],
+    "plugin_set": ["*"],
+    "kb_names": [],
+    "kb_fusion_top_k": 20,
+    "kb_final_top_k": 5,
+    "kb_agentic_mode": false,
+    "disable_builtin_commands": false,
+    "disable_metrics": false
 }
 ```
 
@@ -160,6 +294,10 @@ Configuration version, do not modify.
 ### `platform_settings`
 
 General settings for message platform adapters.
+
+#### `platform_settings.locale`
+
+System language. Options are `zh-CN` and `en-US` (default `zh-CN`). Switches the language used for core and built-in plugin system messages, command replies, and error messages; does not change model responses or the WebUI language.
 
 #### `platform_settings.unique_session`
 
@@ -193,6 +331,10 @@ ID whitelist. If filled, only message events from the specified IDs will be proc
 
 Session IDs can also be found in AstrBot logs; when a message fails the whitelist, an INFO level log is output, e.g., `aiocqhttp:GroupMessage:547540978`.
 
+#### `platform_settings.id_blacklist`
+
+Blocked session IDs. Default is empty. Stops processing messages from listed sessions. Blacklist takes priority over whitelist, including administrators.
+
 #### `platform_settings.id_whitelist_log`
 
 Whether to print logs for messages that fail the ID whitelist. Default is `true`.
@@ -224,10 +366,12 @@ Segmented reply settings.
 - `enable`: Whether to enable segmented replies. Default is `false`.
 - `only_llm_result`: Whether to only segment replies generated by the LLM. Default is `true`.
 - `interval_method`: Method for segmentation intervals. Options are `random` and `log`. Default is `random`.
-- `interval`: Interval time for segmentation. For `random`, fill in two comma-separated numbers representing min and max intervals (seconds). For `log`, fill in one number representing the log base. Default is `"1.5,3.5"`.
+- `interval`: Interval time for segmentation, only used when `interval_method` is `random`. Fill in two comma-separated numbers representing min and max intervals (seconds). Default is `"1.5,3.5"`.
 - `log_base`: Log base, only applicable when `interval_method` is `log`. Default is `2.6`.
 - `words_count_threshold`: Character limit for segmented replies. Only messages shorter than this value will be segmented; longer messages will be sent directly (unsegmented). Default is `150`.
+- `split_mode`: Split mode. Options are `regex` and `words`. Default is `regex`.
 - `regex`: Regular expression for splitting replies. The default splits on Chinese full stops outside paired quotation marks and brackets and preserves punctuation inside the pairs.
+- `split_words`: List of split words used when `split_mode` is `words`; splits whenever any word in the list is detected. Default is `["。", "？", "！", "~", "…"]`.
 - `content_cleanup_rule`: Regular expression for cleaning up each segment. The default removes trailing Chinese and ASCII full stops to match common Chinese group chat style. For example, `我到了。你慢慢来。` becomes two messages, `我到了` and `你慢慢来`.
 
 #### `platform_settings.no_permission_reply`
@@ -254,23 +398,25 @@ Whether to ignore messages sent by the bot itself. Default is `false`. When enab
 
 Whether to ignore @all messages. Default is `false`. When enabled, the bot won't respond to messages containing @all.
 
+### `provider_sources`
+
+> This item only takes effect in `data/cmd_config.json`; AstrBot does not read this from configuration files in the `data/config/` directory.
+
+List of configured model provider connection sources (storing API Base URL, API key, provider type, and related connection settings).
+
 ### `provider`
 
 > This item only takes effect in `data/cmd_config.json`; AstrBot does not read this from configuration files in the `data/config/` directory.
 
-List of configured model service provider settings.
+List of configured model instances linked to `provider_sources`.
 
 ### `provider_settings`
 
-General settings for LLM providers.
+General settings for LLM providers and built-in AI capabilities.
 
 #### `provider_settings.enable`
 
 Whether to enable LLM chat. Default is `true`.
-
-#### `provider_settings.default_provider_id`
-
-Default conversation model provider ID. Must be a provider ID already configured in the `provider` list. If empty, the first provider in the list is used.
 
 #### `provider_settings.default_image_caption_provider_id`
 
@@ -324,6 +470,18 @@ API Key list for the Brave search engine. Required when using `brave` as the web
 
 API Key list for the Firecrawl search engine. Required when using `firecrawl` as the web search provider.
 
+#### `provider_settings.websearch_baidu_app_builder_key`
+
+Baidu Cloud AppBuilder API Key (single string). Required when using `baidu_ai_search`.
+
+#### `provider_settings.websearch_exa_key`
+
+API Key list for the Exa search engine. Required when using `exa`.
+
+#### `provider_settings.websearch_anysearch_key`
+
+API Key list for AnySearch. Leave empty to use anonymous mode with a daily free quota.
+
 #### `provider_settings.websearch_deepseek_key`
 
 API Key list for the DeepSeek search engine. Required when using `deepseek` as the web search provider. Can use the same API key as the chat model, but must be configured separately. Multiple keys under the same account share rate limits.
@@ -352,10 +510,6 @@ Whether to let the model know the name of the group it's in. Default is `false`.
 
 Whether to include the current machine date and time in the system prompt. Default is `true`.
 
-#### `provider_settings.default_personality`
-
-ID of the default personality to use. Configure personalities in the WebUI.
-
 #### `provider_settings.persona_pool`
 
 *This configuration item is not yet in actual use.*
@@ -364,35 +518,77 @@ ID of the default personality to use. Configure personalities in the WebUI.
 
 User prompt. You can use `{{prompt}}` as a placeholder for user input. If no placeholder is provided, it's prepended to the user input.
 
-#### `provider_settings.max_context_length`
-
-When the conversation context exceeds this number, the oldest parts are discarded. One round of chat counts as 1. -1 means no limit.
-
-#### `provider_settings.dequeue_context_length`
-
-The number of conversation rounds to discard each time the `max_context_length` limit is triggered.
-
 #### `provider_settings.streaming_response`
 
-Whether to enable streaming responses. Default is `false`. When enabled, the model's reply is sent to the user in real-time with a typewriter effect. This only takes effect on WebChat, Telegram, and Lark platforms.
+Whether to enable streaming responses. Default is `false`. When enabled, platforms supporting streaming output (such as WebChat, Telegram, Lark, Discord, DingTalk, WeCom AI Bot, Slack, and Mattermost) stream or incrementally update replies in real time.
 
 #### `provider_settings.show_tool_use_status`
 
 Whether to show tool usage status. Default is `false`. When enabled, the model displays the tool name and input parameters when using a tool.
 
-#### `provider_settings.streaming_segmented`
+#### `provider_settings.show_tool_call_result`
 
-Whether platforms that don't support streaming responses should fall back to segmented replies. Default is `false`. This means if streaming is enabled but the platform doesn't support it, segmented multiple replies are used instead.
+Whether to output tool call results. Default is `false`. Only takes effect when `show_tool_use_status` is enabled, showing at most 70 characters.
 
-#### `provider_settings.max_agent_step`
+#### `provider_settings.buffer_intermediate_messages`
 
-Limit on the maximum number of Agent steps. Default is `128`. Each tool call by the model counts as one step.
+Whether to merge intermediate Agent messages. Default is `false`. In non-streaming mode, intermediate text produced across multi-step tool calls is buffered and sent as one combined reply after the Agent completes.
 
-#### `provider_settings.tool_call_timeout`
+#### `provider_settings.max_quoted_fallback_images`
 
-Added in `v4.3.5`
+Maximum number of images fetched when parsing forwarded messages. Default is `20`; extra images are truncated.
 
-Maximum timeout for tool calls (seconds), default is `60` seconds.
+#### `provider_settings.quoted_message_parser`
+
+Limits for parsing quoted and forwarded messages:
+
+- `max_component_chain_depth`: Maximum nested message chain depth, default `4`.
+- `max_forward_node_depth`: Maximum recursion depth for forwarded message nodes, default `6`.
+- `max_forward_fetch`: Maximum forwarded nodes fetched per message, default `32`.
+- `warn_on_action_failure`: Whether to warn when forwarded-message parsing fails, default `false`.
+
+#### `provider_settings.unsupported_streaming_strategy`
+
+Handling strategy on platforms without streaming support (replaces the removed `streaming_segmented`). Default is `"realtime_segmenting"` (real-time segmented reply).
+
+#### `provider_settings.reachability_check`
+
+Whether `/provider` tests model connectivity in parallel when listing models. Default is `false`. Enabling this actively pings models and may consume extra tokens.
+
+#### `provider_settings.file_extract`
+
+Document extraction capability settings (`enable` defaults to `false`, `provider` defaults to `"moonshotai"`, and `moonshotai_api_key`).
+
+#### `provider_settings.proactive_capability`
+
+Proactive capability settings (`add_cron_tools` defaults to `true`, controlling whether scheduled-task tools are provided to the Agent).
+
+#### `provider_settings.computer_use_runtime` / `computer_use_local_permissions` / `computer_use_require_admin` / `sandbox`
+
+Agent Computer Use and sandbox settings:
+
+- `computer_use_runtime`: Options are `none` (default), `local` (local machine), and `sandbox` (third-party sandbox).
+- `computer_use_local_permissions`: Per-role (`member` and `admin`) settings for `allow_execution`, `allow_network`, and `filesystem_scope` (`none`, `workspace`, `host`).
+- `computer_use_require_admin`: Whether AstrBot administrator permission is required to use remote sandbox capabilities, default `true`.
+- `sandbox`: Third-party sandbox driver settings; `booter` defaults to `"shipyard_neo"` (also supports `"shipyard"` and `"cua"`), along with driver endpoints, credentials, and TTL options. See [Agent Sandbox](../use/astrbot-agent-sandbox.md).
+
+#### `provider_settings.image_compress_options`
+
+Model input image settings. `max_size` defaults to `1280` pixels (longest edge cap while keeping each encoded image strictly under 512 KiB). See [Model Input Images](../providers/image-formats.md).
+
+> `default_provider_id`, `default_personality`, `max_context_length`, `dequeue_context_length`, `max_agent_step`, and `tool_call_timeout` previously under `provider_settings` have moved to `agent.config` below; `streaming_segmented` has been replaced by `unsupported_streaming_strategy`.
+
+### `agent`
+
+Agent execution mode and runtime configuration (legacy settings migrate here automatically on load):
+
+- `agent.runtime`: Agent runner used by this profile, default `"astrbot"` (built-in Agent Runner); also supports `"dify"`, `"coze"`, `"dashscope"`, and `"deerflow"`.
+- `agent.config`: Configuration for the selected runtime. For `"astrbot"`, this includes:
+  - `model`: `provider_id` (primary chat provider ID), `fallback_provider_ids`, `request_max_retries` (default `5`).
+  - `persona`: `persona_id` (default `"default"`), `safety_mode` (default `true`), `safety_mode_strategy` (default `"system_prompt"`), `system_prompt`, `tools`, `skills`.
+  - `compression`: Context compression settings (`max_turns` default `-1`, `trim_turns` default `1`, `overflow_strategy` default `"llm_compress"`, `instruction`, `keep_recent_ratio` default `0.15`, `provider_id`, `fallback_max_tokens` default `128000`).
+  - `misc`: `max_steps` (default `128`), `tool_schema_mode` (default `"full"`), `tool_call_timeout` (seconds, default `120`), `sanitize_context_by_modalities` (default `false`).
+  - `subagents`: Subagent settings (`enabled` default `false`, `config_ids`, `max_concurrent_agents` default `3`, `task_timeout` default `600`).
 
 #### `provider_stt_settings`
 
@@ -426,6 +622,10 @@ Whether to enable dual output. Default is `false`. When enabled, the bot sends b
 
 Whether to enable the file service. Default is `false`. When enabled, the bot provides the output voice file as an external HTTP link to the message platform. This depends on the `callback_api_base` configuration.
 
+#### `provider_tts_settings.trigger_probability`
+
+TTS trigger probability. Default is `1.0` (always trigger); set a float between `0.0` and `1.0` to trigger voice replies probabilistically.
+
 #### `provider_ltm_settings`
 
 General settings for group chat context awareness providers.
@@ -443,6 +643,18 @@ Maximum number of group chat messages retained for context injection. Default is
 #### `provider_ltm_settings.image_caption`
 
 Whether to automatically describe group chat images and inject the descriptions into context. Default is `false`. This only applies when group chat record injection is enabled. Use with caution as it can significantly increase API calls and token usage.
+
+#### `provider_ltm_settings.image_caption_provider_id`
+
+Group chat image caption provider ID, configured separately from the default image caption model.
+
+#### `provider_ltm_settings.group_message_history_enable`
+
+Whether to persist group chat messages and allow the model to query them using tools. Default is `false`.
+
+#### `provider_ltm_settings.group_message_history_max_cnt`
+
+Maximum number of persisted group messages. Default is `700`; older messages are discarded once exceeded.
 
 #### `provider_ltm_settings.active_reply`
 
@@ -480,7 +692,7 @@ Baidu AI content moderation settings.
 
 ### `admins_id`
 
-List of administrator IDs. Additionally, you can use `/op` and `/deop` commands to add or remove admins.
+List of administrator IDs. If the `builtin_commands_extension` plugin is installed, you can also use `/op` and `/deop` to add or remove admins.
 
 In WebUI, select the profile used by your bot under `Config`, then open `Access Control → Administrators → Administrator IDs`. Send `/sid` to the bot to get your `UID`.
 
@@ -513,20 +725,27 @@ HTTP proxy. E.g., `http://localhost:7890`. When AstrBot runs in Docker, use an a
 
 ### `no_proxy`
 
-List of addresses that bypass the proxy. E.g., `["localhost", "127.0.0.1"]`.
+List of addresses that bypass the proxy. Default is `["localhost", "127.0.0.1", "::1", "10.*", "192.168.*"]`.
 
 ### `dashboard`
 
 AstrBot WebUI configuration.
 
-Please do not change the `password` value arbitrarily. It is an `md5` encoded password generated from the random initial password. Check the startup logs for that initial password on first run, then change it in the control panel.
+Please do not modify `password`, `pbkdf2_password`, or `jwt_secret` manually. New instances create the admin account through the first-run setup page in WebUI, storing passwords as PBKDF2 hashes (legacy upgrades retain migration flags). To reset a forgotten password, run `astrbot password` or `python main.py --reset-password`.
 
 - `enable`: Whether to enable the AstrBot WebUI. Default is `true`.
 - `username`: Username for the AstrBot WebUI.
-- `password`: Password for the AstrBot WebUI. It is initialized from a random password generated on first startup (logged at startup). Do not modify directly unless you know what you are doing.
-- `jwt_secret`: JWT secret key. AstrBot generates this randomly at initialization. Do not modify unless you know what you are doing.
+- `password`: Legacy password field (empty string by default, retained for upgrade compatibility).
+- `pbkdf2_password`: PBKDF2-hashed WebUI password.
+- `password_storage_upgraded` / `password_change_required` / `onboarding_pending`: Flags for password storage migration, forced password change, and first-run onboarding state.
+- `jwt_secret`: JWT secret key generated randomly at initialization. Do not modify unless you know what you are doing.
 - `host`: Address the AstrBot WebUI listens on. Default is `0.0.0.0`.
 - `port`: Port the AstrBot WebUI listens on. Default is `6185`.
+- `disable_access_log`: Whether to disable HTTP access logs. Default is `true`.
+- `trust_proxy_headers`: Whether to trust `X-Forwarded-For` / `X-Real-IP` proxy headers for client IP resolution. Default is `false`.
+- `auth_rate_limit`: Login rate-limiting settings (`enable`, `average_interval`, `max_burst`).
+- `totp`: Two-factor authentication (TOTP) settings (`enable`, `secret`, `recovery_code_hash`).
+- `ssl`: HTTPS/TLS certificate settings (`enable`, `cert_file`, `key_file`, `ca_certs`).
 
 ### `platform`
 
@@ -540,7 +759,7 @@ Platform-specific settings. Categorized by platform, then by feature group.
 
 #### `platform_specific.<platform>.pre_ack_emoji`
 
-When enabled, AstrBot sends a pre-reply emoji before requesting the LLM to inform the user that the request is being processed. This currently only takes effect in the Lark and Telegram platform adapters.
+When enabled, AstrBot sends a pre-reply emoji before requesting the LLM to inform the user that the request is being processed. This currently takes effect in the Lark, Telegram, and Discord platform adapters.
 
 ##### lark
 
@@ -567,6 +786,14 @@ Wake prefix. Default is `/`. When a message starts with `/`, AstrBot is awakened
 ### `log_level`
 
 Log level. Default is `INFO`. Can be set to `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`.
+
+### `log_file_enable` / `log_file_path` / `log_file_max_mb`
+
+File logging settings: `log_file_enable` (default `false`) writes logs to disk in addition to console output; `log_file_path` defaults to `"logs/astrbot.log"` (relative to `data`); `log_file_max_mb` defaults to `20` MB before automatic rotation.
+
+### `temp_dir_max_size`
+
+Maximum total size of `data/temp` in MB. Default is `1024`. Checked every 10 minutes; when exceeded, oldest files are deleted first to free about 30% of current usage.
 
 ### `trace_enable`
 
@@ -619,8 +846,24 @@ Base address for the AstrBot API. Used for file services, plugin callbacks, etc.
 
 ### `default_kb_collection`
 
-Default knowledge base name. Used for RAG. If empty, no knowledge base is used.
+*Deprecated; use the `kb_names` list below instead.* Default knowledge base name. Empty means no knowledge base is used.
+
+### `disabled_plugins`
+
+Plugins explicitly excluded from loading. Empty list means no additional exclusions.
 
 ### `plugin_set`
 
 List of enabled plugins. `*` means all available plugins are enabled. Default is `["*"]`.
+
+### `kb_names` / `kb_fusion_top_k` / `kb_final_top_k` / `kb_agentic_mode`
+
+Default knowledge base retrieval settings: `kb_names` is the list of associated knowledge base names (default `[]`); `kb_fusion_top_k` is the fusion retrieval result count (default `20`); `kb_final_top_k` is the final returned result count (default `5`); `kb_agentic_mode` enables Agentic knowledge base retrieval (default `false`).
+
+### `disable_builtin_commands`
+
+Whether to disable AstrBot's core built-in commands (such as `/help`, `/sid`, `/new`, etc.). Default is `false`.
+
+### `disable_metrics`
+
+Whether to disable the User Experience Improvement Program. Default is `false`. When enabled, anonymous usage telemetry is not uploaded; can also be disabled via the `ASTRBOT_DISABLE_METRICS=1` environment variable.

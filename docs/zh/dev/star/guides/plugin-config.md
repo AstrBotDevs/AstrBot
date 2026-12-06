@@ -486,6 +486,18 @@ class GreetingPlugin(Star):
 
 ![会话选择器](./images/plugin-config-umo.png)
 
+### 其他内置选择器 {#more-selectors}
+
+除上述带示例图的选择器外，WebUI 渲染器还支持以下 `_special` 控件标识：
+
+| `_special` 值 | 推荐 `type` | 用途 |
+| --- | --- | --- |
+| `select_providers` | `list` | 多选对话模型提供商 |
+| `select_agent_configs` | `list` | 多选子代理专用配置 |
+| `select_plugin_set` | `list` / `bool` | 选择插件集合（支持 `"selection_only": true`） |
+| `provider_pool` | `list` | 选择模型提供商池 |
+| `persona_pool` | `list` | 选择人格池 |
+
 ## 通用字段
 
 每个配置项都必须指定 `type`。以下字段可按需添加：
@@ -497,6 +509,10 @@ class GreetingPlugin(Star):
 | `hint` | 配置项的补充说明 |
 | `obvious_hint` | 设为 `true` 时直接显示 `hint` |
 | `invisible` | 设为 `true` 时不在 WebUI 中显示 |
+| `condition` | 条件显示映射（如 `{"enable": true}`），满足条件时才显示该配置项或分组 |
+| `readonly` | 设为 `true` 时在 WebUI 中以只读/禁用状态展示 |
+| `show_key` | 设为 `true` 时在配置项标题旁显示原始键名 |
+| `full_width` | 设为 `true` 时在 WebUI 中占满整行宽度显示 |
 
 `description`、`hint` 和选项的 `labels`、`subtitles` 支持[插件国际化](./plugin-i18n.md)。
 

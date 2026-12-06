@@ -34,7 +34,7 @@ astrbot init
 astrbot run
 ```
 
-`astrbot init` creates the data directories and configuration files required by AstrBot. After initialization, use `astrbot run` for later starts.
+`astrbot init` creates the data directories and configuration files required by AstrBot. After initialization, use `astrbot run` for later starts. For unattended setup, pass `-y` / `--yes` to skip confirmation prompts, and optionally set `ASTRBOT_DASHBOARD_INITIAL_PASSWORD` to pre-set the initial WebUI password.
 
 ## Top-Level Commands
 
@@ -125,9 +125,10 @@ astrbot password --username admin
 | Command | Purpose |
 | --- | --- |
 | `astrbot plug list` | List installed plugins. |
-| `astrbot plug list --all` | Also show uninstalled plugins. |
+| `astrbot plug list --all` / `-a` | Also show uninstalled plugins. |
 | `astrbot plug search <QUERY>` | Search plugins. |
-| `astrbot plug install <NAME>` | Install a plugin. |
+| `astrbot plug install <NAME>` | Install from the market by name, or pass a local folder path to copy-install. |
+| `astrbot plug install -e <PATH>` / `--editable <PATH>` | Link-install a local plugin folder (code edits take effect without re-copying). |
 | `astrbot plug update [NAME]` | Update one plugin, or all updatable plugins if no name is given. |
 | `astrbot plug remove <NAME>` | Remove an installed plugin. |
 | `astrbot plug new <NAME>` | Create a new plugin from the template. |

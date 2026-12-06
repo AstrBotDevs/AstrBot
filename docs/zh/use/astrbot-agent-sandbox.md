@@ -7,7 +7,7 @@ AstrBot 内置 AI 支持让 Agent 通过执行代码、读写文件等方式访�
 目前，“使用电脑能力” 支持两种运行环境：
 
 - 本机环境：让 AstrBot Agent 在 AstrBot **所在的本机环境**中**直接**执行代码和文件操作，**直接**访问本机环境内的文件和命令。利用 macOS 的 `Seatbelt` 或 Linux 的 `bubblewrap(bwrap)` 技术，可以在本机环境中为 AstrBot Agent 提供**受限的文件访问和执行能力**，以保护本机环境的安全性，限制机器人的不同用户使用 AstrBot Agent 时的文件访问范围和联网权限，获得一定的安全性保证。
-- 第三方沙箱环境：让 AstrBot Agent 在**独立的环境**中执行代码和文件操作，避免直接访问宿主机或 AstrBot 容器内的文件和命令。由于是独立环境，因此可以直接限制机器人的不同用户使用 AstrBot Agent 时的文件访问范围和联网权限，获得更高的安全性保证。由于是独立的环境，第三方沙箱环境通常也需要额外部署和配置，并对机器性能有更高要求。
+- 第三方沙箱环境：让 AstrBot Agent 在**独立的环境**中执行代码和文件操作，避免直接访问宿主机或 AstrBot 容器内的文件和命令。这种隔离可以提供更强的安全保障，具体的文件访问、联网限制与多用户之间的隔离效果取决于所选沙箱驱动器的能力与配置。由于是独立的环境，第三方沙箱环境通常也需要额外部署和配置，并对机器性能有更高要求。
 
 您可以在 `配置文件 -> AI -> 能力 -> 使用电脑能力` 中选择 “运行环境” 为 “本机环境” 或者 “第三方沙箱环境”。
 
@@ -39,15 +39,15 @@ AstrBot 内置 AI 支持让 Agent 通过执行代码、读写文件等方式访�
 
 - **关闭**：Agent 无法访问任何文件，文件工具不可用。
 - **工作区**：Agent 只能访问对应用户会话（按 UMO 来划分）的以下目录：
-  - 工作区目录（在 `data/workspaces/<umo>/` 下）【**读写**】
+  - 工作区目录（在 `data/workspaces/<normalized_umo>/` 下）【**读写**】。ChatUI 项目也可以使用共享项目工作区或自定义工作区。
   - AstrBot 的临时目录（`data/temp/`）【**读写**】
   - 系统临时目录（`<系统临时目录>/.astrbot/`）【**读写**】
   - AstrBot 提供给 Agent 的的技能（Skills）目录 (`data/skills/`) 【普通成员**只读**，管理员**读写**】
   - AstrBot 插件提供的技能（Skills）目录 (`data/plugins/<插件名>/skills/`) 【**只读**】
-  - AstrBot 内置插件提供的技能（Skills）目录 (`<AstrBot 运行安装目录>/builtin_stars/<插件名>/skills/`) 【**只读**】
+  - AstrBot 内置插件提供的技能（Skills）目录 (`<AstrBot 源码或安装目录>/astrbot/builtin_stars/<插件名>/skills/`) 【**只读**】
 - **整个环境**：Agent 可以访问本机环境内的**所有文件**，文件工具可以在整个环境中操作。
 
-AstrBot 为 Agent 提供的文件工具包括 `astrbot_file_read_tool`, `astrbot_file_write_tool`, `astrbot_file_edit_tool` 和 `astrbot_grep_tool`，分别对应文件的读取、写入、编辑和搜索功能。Agent 可以通过这些工具访问本机环境内的文件。
+AstrBot 为 Agent 提供的文件工具包括 `astrbot_file_read_tool`, `astrbot_file_write_tool`, `astrbot_file_edit_tool` 和 `astrbot_grep_tool`，分别对应文件的读取、写入、编辑和搜索功能。Agent 可以通过这些工具访问本机环境内的文件。启用受限代码执行时，隔离环境也会提供执行代码所需的系统工具、库与 Python 运行时。
 
 新安装的 Windows、Linux 和 macOS 使用相同的默认权限：
 
@@ -58,21 +58,29 @@ AstrBot 为 Agent 提供的文件工具包括 `astrbot_file_read_tool`, `astrbot
 
 这两组默认权限均不依赖本机进程隔离能力。除 [Windows 升级迁移](#local-windows) 外，已有配置中保存的权限保持不变。
 
-已勾选的执行权限暂时无法生效时，复选框保留勾选并显示“未生效”；悬浮或点击“未生效”标签可查看原因。
-
 以下是上述权限矩阵的一些逻辑上的限制：
 
 - 当不勾选 “允许执行代码” 时，无法勾选 “允许联网”，因为**联网权限只在执行代码时生效**。
 - 当“文件访问范围”选择“关闭”时，无法勾选 “允许执行代码” 和 “允许联网”，因为**执行代码和联网权限都需要文件访问权限**。
 
-如果您的环境**未满足本机隔离的要求**（如 Windows 尚未完成环境准备、Linux 系统未安装 bubblewrap、macOS 系统未安装 Seatbelt 等），您会看到界面上没有显示 “允许联网” 选项，并且只能配置以下权限组合：
+即使本机隔离暂时不可用，配置依然可以正常保存（包括在“总览”页引导中选择开启使用电脑能力）。工具在解析权限时会检查隔离是否可用；如果缺少 bubblewrap、启动自检失败（包括超时或容器限制）或当前平台不支持隔离，**需要隔离才能生效的执行策略会对普通成员和管理员统一拦截并禁止执行（不会自动放宽权限）**：
 
-- 文件访问范围：关闭，允许执行代码：否
-- 文件访问范围：工作区，允许执行代码：否
-- 文件访问范围：整个环境，允许执行代码：否
-- 文件访问范围：整个环境，允许执行代码：是
+- 禁止代码执行和执行时联网。已保存的文件访问范围保持不变；“工作区”范围绝不会自动扩大为“整个环境”。
+- 不依赖隔离的策略（如仅限工作区读写而不执行代码，或整个环境执行并联网）会继续按配置生效；已明确设为“关闭”的文件访问范围保持关闭。
+- 已保存的权限配置不会被覆盖。恢复本机隔离并重启 AstrBot 后，工具会自动恢复使用原保存的执行策略。
+- 权限矩阵会保留已勾选的执行复选框，并将暂不可用的执行权限标注为 **未生效**。鼠标悬停、键盘聚焦或点击 **未生效** 标签可查看原因，也可随时取消勾选。被拒绝时，LLM 会在 Shell、Python 和 shell-session 工具的返回结果中收到说明（不会注入系统提示词）。缺少依赖、平台不支持和启动自检失败会有各自的提示信息，启动失败还会附上自检报错信息。
 
-如果您发现您的环境未满足本机隔离的要求，您可以根据您的系统和环境参考下方的文档阅读，了解如何安装和配置。
+本机隔离不可用时，权限矩阵会隐藏“允许联网”列。此前矩阵左下角的隔离配置引导链接已移除，请按下方各操作系统和 Docker 说明进行配置。
+
+例如，当管理员保存了“仅工作区可执行”策略但系统未安装 bubblewrap 时，LLM 会收到如下 Shell 工具返回：
+
+```text
+error: Local isolation unavailable. Shell execution was blocked. The saved execution restrictions require isolation, but bubblewrap is not installed. Code execution and execution network access are disabled; file access keeps its configured scope (workspace). Saved permissions have not been changed. Ask the administrator to restore isolation and restart AstrBot. Do not bypass this restriction using another tool, command, or runtime.
+```
+
+管理员和普通成员适用同一套规则。角色默认值仅在该角色尚未保存任何策略时生效，绝不会替换已保存但不兼容的策略。
+
+![隔离探针失败后受限管理员执行权限标记为未生效](./images/config-local-permissions-isolation-unavailable-zh.jpg)
 
 ### macOS 用户 {#local-macos}
 

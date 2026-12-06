@@ -11,6 +11,7 @@ On the configuration page, enable it first, then fill in:
 - `Mattermost URL`: your Mattermost server URL, for example `https://chat.example.com`
 - `Mattermost Bot Token`: the access token generated after creating a bot account in Mattermost
 - `Mattermost Reconnect Delay`: how long AstrBot waits before reconnecting after a WebSocket disconnect, default `5`
+- Unified Webhook Mode: enable if you need interactive button callbacks; after saving, click `View Webhook URL` on the adapter row to copy the callback address.
 
 Then click save.
 
