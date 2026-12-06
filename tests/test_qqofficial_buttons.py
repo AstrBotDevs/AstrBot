@@ -281,7 +281,9 @@ async def test_qq_reply_uploads_media(
     event = QQOfficialMessageEvent(
         message_str="",
         message_obj=abm,
-        platform_meta=PlatformMetadata(name="qq_official", description="test", id="test"),
+        platform_meta=PlatformMetadata(
+            name="qq_official", description="test", id="test"
+        ),
         session_id=abm.session_id,
         bot=SimpleNamespace(api=SimpleNamespace(post_group_message=AsyncMock())),
     )
@@ -345,7 +347,9 @@ async def test_qq_guild_button_reply_attaches_local_image(tmp_path: Path) -> Non
     event = QQOfficialMessageEvent(
         message_str="",
         message_obj=abm,
-        platform_meta=PlatformMetadata(name="qq_official", description="test", id="test"),
+        platform_meta=PlatformMetadata(
+            name="qq_official", description="test", id="test"
+        ),
         session_id=abm.session_id,
         bot=SimpleNamespace(api=SimpleNamespace(post_message=AsyncMock())),
     )
@@ -477,7 +481,7 @@ async def test_qq_clients_acknowledge_and_dispatch_button_clicks(client_class) -
         platform = SimpleNamespace(
             remember_session_scene=Mock(),
             create_event=Mock(side_effect=lambda message: message),
-            commit_event=Mock(),
+            submit_event=AsyncMock(),
         )
         client.set_platform(platform)
 
@@ -485,7 +489,7 @@ async def test_qq_clients_acknowledge_and_dispatch_button_clicks(client_class) -
 
         client.api.on_interaction_result.assert_awaited_once_with("interaction-1", 0)
         platform.remember_session_scene.assert_called_once_with("group-1", "group")
-        event = platform.commit_event.call_args.args[0]
+        event = platform.submit_event.await_args.args[0]
         assert isinstance(event.message[0], ButtonInteraction)
     finally:
         await client.close()

@@ -887,7 +887,7 @@ class LarkPlatformAdapter(Platform):
         event = self.create_event(abm)
         if quoted_post_id is not None:
             event.set_extra("lark_quoted_post_id", quoted_post_id)
-        self.commit_event(event)
+        await self.submit_event(event)
 
     async def handle_webhook_event(self, event_data: dict) -> None:
         """处理 Webhook 事件

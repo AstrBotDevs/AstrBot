@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import RateLimitStrategy
+from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 from ..context import PipelineContext
@@ -12,11 +13,7 @@ from ..stage import Stage, register_stage
 
 @register_stage
 class RateLimitStage(Stage):
-    """检查是否需要限制消息发送的限流器。
-
-    使用 Fixed Window 算法。
-    如果触发限流，将 stall 流水线，直到下一个时间窗口来临时自动唤醒。
-    """
+    """Apply a sliding-window limit with bounded stall capacity per session."""
 
     def __init__(self) -> None:
         # 存储每个会话的请求时间队列
@@ -26,69 +23,82 @@ class RateLimitStage(Stage):
         # 限流参数
         self.rate_limit_count: int = 0
         self.rate_limit_time: timedelta = timedelta(0)
+        self.stall_pending_limit = DEFAULT_CONFIG["platform_settings"]["rate_limit"][
+            "stall_pending_limit"
+        ]
+        self._stall_pending: dict[str, int] = {}
 
     async def initialize(self, ctx: PipelineContext) -> None:
-        """初始化限流器，根据配置设置限流参数。"""
-        self.rate_limit_count = ctx.astrbot_config["platform_settings"]["rate_limit"][
-            "count"
-        ]
-        self.rate_limit_time = timedelta(
-            seconds=ctx.astrbot_config["platform_settings"]["rate_limit"]["time"],
+        """Load rate-limit settings for this pipeline profile."""
+        limit = ctx.astrbot_config["platform_settings"]["rate_limit"]
+        self.rate_limit_count = limit["count"]
+        self.rate_limit_time = timedelta(seconds=limit["time"])
+        self.rl_strategy = limit["strategy"]
+        self.stall_pending_limit = max(
+            1, limit.get("stall_pending_limit", self.stall_pending_limit)
         )
-        self.rl_strategy = ctx.astrbot_config["platform_settings"]["rate_limit"][
-            "strategy"
-        ]  # stall or discard
 
     async def process(
         self,
         event: AstrMessageEvent,
     ) -> None:
-        """检查并处理限流逻辑。如果触发限流，流水线会 stall 并在窗口期后自动恢复。
+        """Apply the profile's rate-limit policy to an incoming event.
 
         Args:
-            event (AstrMessageEvent): 当前消息事件。
-            ctx (PipelineContext): 流水线上下文。
-
-        Returns:
-            MessageEventResult: 继续或停止事件处理的结果。
-
+            event: Incoming message with a platform-scoped session identity.
         """
         if self.rate_limit_count <= 0:
             return
 
         umo = event.unified_msg_origin
 
-        async with self.locks[umo]:  # 确保同一会话不会并发修改队列
-            now = datetime.now()
-            # 检查并处理限流，可能需要多次检查直到满足条件
-            while True:
+        stall = self.rl_strategy == RateLimitStrategy.STALL.value
+        if stall:
+            if getattr(event, "requires_reliable_admission", False) is True:
+                return
+            pending = self._stall_pending.get(umo, 0)
+            if pending >= self.stall_pending_limit:
+                logger.info(
+                    "Discarding rate-limited session %s: stall capacity reached.", umo
+                )
+                return event.stop_event()
+            # Reserve before the lock so queued callers count toward the same limit.
+            self._stall_pending[umo] = pending + 1
+
+        try:
+            async with self.locks[umo]:
                 timestamps = self.event_timestamps[umo]
-                self._remove_expired_timestamps(timestamps, now)
+                while True:
+                    now = datetime.now()
+                    self._remove_expired_timestamps(timestamps, now)
 
-                if self.rate_limit_count <= 0:
-                    break
-                if len(timestamps) < self.rate_limit_count:
-                    timestamps.append(now)
-                    break
-                next_window_time = timestamps[0] + self.rate_limit_time
-                stall_duration = (next_window_time - now).total_seconds() + 0.3
+                    if len(timestamps) < self.rate_limit_count:
+                        timestamps.append(now)
+                        return
+                    next_window_time = timestamps[0] + self.rate_limit_time
+                    stall_duration = (next_window_time - now).total_seconds() + 0.3
 
-                match self.rl_strategy:
-                    case RateLimitStrategy.STALL.value:
+                    if not stall:
                         logger.info(
-                            f"Session {umo} was rate-limited. Processing will "
-                            f"pause for {stall_duration:.2f} seconds according to the "
-                            "rate-limit policy.",
-                        )
-                        await asyncio.sleep(stall_duration)
-                        now = datetime.now()
-                    case RateLimitStrategy.DISCARD.value:
-                        logger.info(
-                            f"Session {umo} was rate-limited. This request was "
-                            "discarded according to the rate-limit policy; the limit "
-                            f"resets in {stall_duration:.2f} seconds.",
+                            "Discarding rate-limited session %s; limit resets in %.2f seconds.",
+                            umo,
+                            stall_duration,
                         )
                         return event.stop_event()
+
+                    logger.info(
+                        "Pausing rate-limited session %s for %.2f seconds.",
+                        umo,
+                        stall_duration,
+                    )
+                    await asyncio.sleep(stall_duration)
+        finally:
+            if stall:
+                remaining = self._stall_pending[umo] - 1
+                if remaining:
+                    self._stall_pending[umo] = remaining
+                else:
+                    del self._stall_pending[umo]
 
     def _remove_expired_timestamps(
         self,

@@ -14,7 +14,6 @@ import os
 import threading
 import time
 import traceback
-from asyncio import Queue
 from pathlib import Path
 
 from astrbot.api import logger, sp
@@ -25,7 +24,7 @@ from astrbot.core.astr_agent_runtime import AstrAgentRuntime
 from astrbot.core.astr_agent_runtime.subagents.service import SubAgentService
 from astrbot.core.astr_agent_runtime.subagents.store import SubAgentStore
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
-from astrbot.core.config.default import VERSION
+from astrbot.core.config.default import DEFAULT_CONFIG, VERSION
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.cron import CronJobManager
 from astrbot.core.db import BaseDatabase
@@ -53,6 +52,7 @@ from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
 
 from . import astrbot_config, html_renderer
 from .event_bus import EventBus
+from .event_queue import EventQueue
 
 
 class AstrBotCoreLifecycle:
@@ -200,8 +200,11 @@ class AstrBotCoreLifecycle:
             logger.error(f"AstrBot migration failed: {e!s}")
             logger.error(traceback.format_exc())
 
-        # 初始化事件队列
-        self.event_queue = Queue()
+        ingress = self.astrbot_config_mgr.default_conf.get("message_ingress", {})
+        ingress_defaults = DEFAULT_CONFIG["message_ingress"]
+        self.event_queue = EventQueue(
+            max(1, ingress.get("queue_capacity", ingress_defaults["queue_capacity"]))
+        )
 
         # 初始化人格管理器
         self.persona_mgr = PersonaManager(self.db, self.astrbot_config_mgr)
@@ -285,6 +288,14 @@ class AstrBotCoreLifecycle:
             self.event_queue,
             self.pipeline_scheduler_mapping,
             self.astrbot_config_mgr,
+            max_in_flight=ingress.get(
+                "max_in_flight", ingress_defaults["max_in_flight"]
+            ),
+            max_in_flight_per_platform=ingress.get(
+                "max_in_flight_per_platform",
+                ingress_defaults["max_in_flight_per_platform"],
+            ),
+            queue_ttl=ingress.get("queue_ttl", ingress_defaults["queue_ttl"]),
         )
 
         # 记录启动时间

@@ -101,6 +101,7 @@ DEFAULT_CONFIG = {
             "time": 60,
             "count": 30,
             "strategy": "stall",  # stall, discard
+            "stall_pending_limit": 4,
         },
         "reply_prefix": "",
         "forward_threshold": 1500,
@@ -302,6 +303,12 @@ DEFAULT_CONFIG = {
     "log_file_path": "logs/astrbot.log",
     "log_file_max_mb": 20,
     "temp_dir_max_size": 1024,
+    "message_ingress": {
+        "queue_capacity": 128,
+        "max_in_flight": 32,
+        "max_in_flight_per_platform": 8,
+        "queue_ttl": 60,
+    },
     "trace_enable": False,
     "trace_db_path": "logs/traces.db",
     "trace_db_max_mb": 80,
@@ -1164,6 +1171,7 @@ CONFIG_METADATA_2 = {
                                 "type": "string",
                                 "options": ["stall", "discard"],
                             },
+                            "stall_pending_limit": {"type": "int"},
                         },
                     },
                     "no_permission_reply": {
@@ -3406,6 +3414,10 @@ CONFIG_METADATA_2 = {
             "log_file_path": {"type": "string", "condition": {"log_file_enable": True}},
             "log_file_max_mb": {"type": "int", "condition": {"log_file_enable": True}},
             "temp_dir_max_size": {"type": "int"},
+            "message_ingress.queue_capacity": {"type": "int"},
+            "message_ingress.max_in_flight": {"type": "int"},
+            "message_ingress.max_in_flight_per_platform": {"type": "int"},
+            "message_ingress.queue_ttl": {"type": "int"},
             "trace_enable": {"type": "bool"},
             "trace_db_path": {"type": "string"},
             "trace_db_max_mb": {"type": "int"},
@@ -4616,6 +4628,12 @@ CONFIG_METADATA_3 = {
                         "type": "string",
                         "options": ["stall", "discard"],
                     },
+                    "platform_settings.rate_limit.stall_pending_limit": {
+                        "description": "Session stall capacity",
+                        "hint": "Maximum waiting messages per session, including those waiting for the session lock. Minimum: 1.",
+                        "type": "int",
+                        "condition": {"platform_settings.rate_limit.strategy": "stall"},
+                    },
                 },
             },
             "content_safety": {
@@ -5123,6 +5141,26 @@ CONFIG_METADATA_3_SYSTEM = {
                         "description": "临时目录大小上限 (MB)",
                         "type": "int",
                         "hint": "用于限制 data/temp 目录总大小，单位为 MB。系统每 10 分钟检查一次，超限时按文件修改时间从旧到新删除，释放约 30% 当前体积。",
+                    },
+                    "message_ingress.queue_capacity": {
+                        "description": "Message queue capacity",
+                        "hint": "Maximum queued messages. Applies after restart. Minimum: 1.",
+                        "type": "int",
+                    },
+                    "message_ingress.max_in_flight": {
+                        "description": "Concurrent message pipeline limit",
+                        "hint": "Maximum active message pipelines. Applies after restart. Minimum: 1.",
+                        "type": "int",
+                    },
+                    "message_ingress.max_in_flight_per_platform": {
+                        "description": "Per-platform-instance message pipeline limit",
+                        "hint": "Maximum active pipelines for one platform instance. Applies after restart. Minimum: 1.",
+                        "type": "int",
+                    },
+                    "message_ingress.queue_ttl": {
+                        "description": "Queued chat expiration (seconds)",
+                        "hint": "Drop ordinary chat messages that wait this long for a pipeline slot. Applies after restart. Minimum: 1.",
+                        "type": "int",
                     },
                     "trace_enable": {
                         "description": "启用追踪记录",

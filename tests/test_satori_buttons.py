@@ -111,7 +111,11 @@ async def test_satori_dispatches_button_interaction(monkeypatch):
     )
     callback_id = rendered.split('id="', 1)[1].split('"', 1)[0]
     dispatched = []
-    monkeypatch.setattr(adapter, "commit_event", dispatched.append)
+
+    async def capture_submission(event):
+        dispatched.append(event)
+
+    monkeypatch.setattr(adapter, "submit_event", capture_submission)
 
     await adapter.handle_event(
         {
