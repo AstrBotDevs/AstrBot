@@ -244,8 +244,11 @@ class ToolImageCache:
             # to prevent.
             try:
                 if Path(file_path).stat().st_size <= MAX_CONTEXT_IMAGE_BYTES:
-                    return self.get_image_base64_by_path(file_path, mime_type)
-            except OSError:
+                    with Image.open(file_path) as probe:
+                        width, height = probe.size
+                    if max(width, height) <= max_size:
+                        return self.get_image_base64_by_path(file_path, mime_type)
+            except (OSError, ValueError):
                 pass
             logger.warning(
                 f"Skipping tool image {file_path}: too large to embed unprocessed"
