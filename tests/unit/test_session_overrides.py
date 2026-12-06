@@ -71,6 +71,7 @@ def pipeline_environment(override_environment):
 @pytest.fixture
 def make_message():
     """Create independent group messages for concurrent and nested executions."""
+
     def create(session_id="42"):
         message = AstrBotMessage()
         message.type = MessageType.GROUP_MESSAGE
@@ -83,13 +84,15 @@ def make_message():
         event.is_at_or_wake_command = True
         event.set_extra("activated_handlers", [])
         return event
+
     return create
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("has_overrides", [False, True])
 async def test_runtime_config_rejects_both_save_methods_without_touching_profile(
-    pipeline_environment, has_overrides,
+    pipeline_environment,
+    has_overrides,
 ):
     acm, _, _ = pipeline_environment
     if has_overrides:
@@ -107,14 +110,19 @@ async def test_runtime_config_rejects_both_save_methods_without_touching_profile
     assert profile.read_bytes() == original
     # File-backed profiles retain their existing save behavior.
     await base.save_config_async({"wake_prefix": ["saved"]})
-    assert json.loads(profile.read_text(encoding="utf-8-sig"))["wake_prefix"] == ["saved"]
+    assert json.loads(profile.read_text(encoding="utf-8-sig"))["wake_prefix"] == [
+        "saved"
+    ]
     assert config == before
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("explicit_persona", [False, True])
 async def test_persona_inheritance_uses_message_override_metadata(
-    pipeline_environment, override_environment, make_message, explicit_persona,
+    pipeline_environment,
+    override_environment,
+    make_message,
+    explicit_persona,
 ):
     acm, _, scheduler = pipeline_environment
     _, _, db = override_environment
@@ -130,7 +138,9 @@ async def test_persona_inheritance_uses_message_override_metadata(
             umo=UMO, platform_name="webchat"
         )
         assert before[2] is (not explicit_persona)
-        await overrides.update_overrides(UMO, {path: None if explicit_persona else "default"})
+        await overrides.update_overrides(
+            UMO, {path: None if explicit_persona else "default"}
+        )
         after = await personas.resolve_selected_persona(
             umo=UMO, platform_name="webchat"
         )
@@ -138,16 +148,16 @@ async def test_persona_inheritance_uses_message_override_metadata(
 
     scheduler.stages = [SimpleNamespace(process=process)]
     await scheduler.execute(make_message())
-    resolved = await personas.resolve_selected_persona(
-        umo=UMO, platform_name="webchat"
-    )
+    resolved = await personas.resolve_selected_persona(umo=UMO, platform_name="webchat")
     assert resolved[2] is explicit_persona
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("has_overrides", [False, True])
 async def test_pipeline_copies_configuration_once_per_message(
-    pipeline_environment, make_message, has_overrides,
+    pipeline_environment,
+    make_message,
+    has_overrides,
 ):
     """Visit nested profile data only once while keeping same-UMO messages isolated."""
     acm, ctx, scheduler = pipeline_environment
@@ -176,7 +186,9 @@ async def test_pipeline_copies_configuration_once_per_message(
         assert config["plugin_config"]["items"] == ["base", "local"]
 
     scheduler.stages = [SimpleNamespace(process=process)]
-    await asyncio.gather(scheduler.execute(make_message()), scheduler.execute(make_message()))
+    await asyncio.gather(
+        scheduler.execute(make_message()), scheduler.execute(make_message())
+    )
     assert len(copies) == 2
     assert snapshots[0] is not snapshots[1]
     assert acm.default_conf["plugin_config"]["items"] == ["base"]
@@ -185,7 +197,8 @@ async def test_pipeline_copies_configuration_once_per_message(
 
 @pytest.mark.asyncio
 async def test_pipeline_config_isolates_concurrent_messages_and_ai_gate(
-    pipeline_environment, make_message,
+    pipeline_environment,
+    make_message,
 ):
     acm, ctx, scheduler = pipeline_environment
     acm.default_conf["provider_settings"]["enable"] = False
@@ -225,7 +238,8 @@ async def test_pipeline_config_isolates_concurrent_messages_and_ai_gate(
 
 @pytest.mark.asyncio
 async def test_pipeline_snapshot_stays_stable_until_next_message(
-    pipeline_environment, make_message,
+    pipeline_environment,
+    make_message,
 ):
     acm, ctx, scheduler = pipeline_environment
     acm.default_conf["provider_settings"]["enable"] = False
@@ -257,7 +271,9 @@ async def test_pipeline_snapshot_stays_stable_until_next_message(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("completion", ["success", "error", "cancel"])
 async def test_pipeline_scope_cleans_up_including_inherited_tasks(
-    pipeline_environment, make_message, completion,
+    pipeline_environment,
+    make_message,
+    completion,
 ):
     acm, ctx, scheduler = pipeline_environment
     await overrides.update_overrides(UMO, {"wake_prefix": ["old"]})
@@ -285,7 +301,9 @@ async def test_pipeline_scope_cleans_up_including_inherited_tasks(
         if completion == "success":
             await scheduler.execute(make_message())
         else:
-            with pytest.raises(RuntimeError if completion == "error" else asyncio.CancelledError):
+            with pytest.raises(
+                RuntimeError if completion == "error" else asyncio.CancelledError
+            ):
                 await scheduler.execute(make_message())
         assert ctx.astrbot_config is acm.default_conf
         await overrides.update_overrides(UMO, {"wake_prefix": ["new"]})
@@ -296,7 +314,9 @@ async def test_pipeline_scope_cleans_up_including_inherited_tasks(
 
 @pytest.mark.asyncio
 async def test_event_bus_routes_final_session_to_matching_pipeline(
-    pipeline_environment, make_message, tmp_path,
+    pipeline_environment,
+    make_message,
+    tmp_path,
 ):
     acm, ctx, default_scheduler = pipeline_environment
     acm.default_conf["platform_settings"]["unique_session"] = True
@@ -306,8 +326,10 @@ async def test_event_bus_routes_final_session_to_matching_pipeline(
     acm.confs["isolated"] = config
     acm.abconf_data["isolated"] = {"name": "Isolated", "path": "isolated.json"}
     await overrides.update_overrides(
-        isolated_umo, {"wake_prefix": ["override"]},
-        profile_id="isolated", update_profile=True,
+        isolated_umo,
+        {"wake_prefix": ["override"]},
+        profile_id="isolated",
+        update_profile=True,
     )
     isolated_ctx = PipelineContext(config, ctx.plugin_manager, "isolated")
     scheduler = PipelineScheduler(isolated_ctx)
@@ -524,25 +546,34 @@ async def test_migration_moves_legacy_alias_and_keeps_auto_metadata(
 
 
 @pytest.mark.asyncio
-async def test_binding_migration_keeps_route_order_and_dynamic_base(override_environment, tmp_path):
+async def test_binding_migration_keeps_route_order_and_dynamic_base(
+    override_environment, tmp_path
+):
     from astrbot.core.config_bindings import BINDING_KEY
 
     prefs, acm, _ = override_environment
     acm.abconf_data = {
         name: {"name": name, "path": f"{name}.json"} for name in ("broad", "exact")
     }
-    acm.confs["broad"] = AstrBotConfig(str(tmp_path / "broad.json"), deepcopy(DEFAULT_CONFIG))
-    acm.confs["exact"] = AstrBotConfig(str(tmp_path / "exact.json"), deepcopy(DEFAULT_CONFIG))
+    acm.confs["broad"] = AstrBotConfig(
+        str(tmp_path / "broad.json"), deepcopy(DEFAULT_CONFIG)
+    )
+    acm.confs["exact"] = AstrBotConfig(
+        str(tmp_path / "exact.json"), deepcopy(DEFAULT_CONFIG)
+    )
     acm.confs["broad"]["kb_names"] = ["Broad"]
     acm.confs["exact"]["kb_names"] = ["Exact"]
     await prefs.global_put("umop_config_routing", {"test::*": "broad", UMO: "exact"})
-    await prefs.session_put(UMO, "config_overrides", {"provider_settings.enable": False})
+    await prefs.session_put(
+        UMO, "config_overrides", {"provider_settings.enable": False}
+    )
     await acm.ucr.initialize()
     assert list(acm.ucr.umop_to_conf_id) == ["test::*", UMO]
     assert acm.get_conf_info(UMO)["id"] == "broad"
     assert acm.get_conf(UMO)["provider_settings"]["enable"] is False
     assert await prefs.session_get(UMO, BINDING_KEY) == {
-        "profile_id": None, "overrides": {"provider_settings.enable": False}
+        "profile_id": None,
+        "overrides": {"provider_settings.enable": False},
     }
     assert await prefs.global_get("umop_config_routing") is None
     assert await prefs.session_get(UMO, "config_overrides") is None
@@ -557,7 +588,9 @@ async def test_binding_migration_keeps_route_order_and_dynamic_base(override_env
 
 
 @pytest.mark.asyncio
-async def test_profile_binding_follow_explicit_default_and_patch_survival(override_environment, tmp_path):
+async def test_profile_binding_follow_explicit_default_and_patch_survival(
+    override_environment, tmp_path
+):
     from astrbot.core.config_bindings import BINDING_KEY
 
     prefs, acm, db = override_environment
@@ -565,11 +598,17 @@ async def test_profile_binding_follow_explicit_default_and_patch_survival(overri
     acm.confs["B"] = AstrBotConfig(str(tmp_path / "B.json"), deepcopy(DEFAULT_CONFIG))
     acm.confs["B"]["kb_names"] = ["Shared"]
     await acm.ucr.update_route("test::*", "B")
-    service = service_module.SessionManagementService(SimpleNamespace(astrbot_config_mgr=acm), db)
-    response = await service.update_session_rule({
-        "umo": UMO, "rule_key": overrides.OVERRIDE_KEY,
-        "profile_id": "default", "rule_value": {"provider_settings.enable": False},
-    })
+    service = service_module.SessionManagementService(
+        SimpleNamespace(astrbot_config_mgr=acm), db
+    )
+    response = await service.update_session_rule(
+        {
+            "umo": UMO,
+            "rule_key": overrides.OVERRIDE_KEY,
+            "profile_id": "default",
+            "rule_value": {"provider_settings.enable": False},
+        }
+    )
     assert response["profile_id"] == "default"
     assert response["profile"]["id"] == "default"
     assert response["routing_profile"]["id"] == "B"
@@ -578,27 +617,40 @@ async def test_profile_binding_follow_explicit_default_and_patch_survival(overri
     assert preview["profile"]["id"] == "B"
     assert preview["inherited"]["kb_names"] == ["Shared"]
     assert acm.get_conf_info(UMO)["id"] == "default"
-    await service.update_session_rule({
-        "umo": UMO, "rule_key": overrides.OVERRIDE_KEY,
-        "profile_id": None, "rule_value": {},
-    })
+    await service.update_session_rule(
+        {
+            "umo": UMO,
+            "rule_key": overrides.OVERRIDE_KEY,
+            "profile_id": None,
+            "rule_value": {},
+        }
+    )
     assert acm.get_conf_info(UMO)["id"] == "B"
     assert acm.get_conf(UMO)["provider_settings"]["enable"] is False
     with pytest.raises(service_module.SessionManagementServiceError):
-        await service.update_session_rule({
-            "umo": UMO, "rule_key": overrides.OVERRIDE_KEY,
-            "profile_id": "missing", "rule_value": {"kb_names": []},
-        })
+        await service.update_session_rule(
+            {
+                "umo": UMO,
+                "rule_key": overrides.OVERRIDE_KEY,
+                "profile_id": "missing",
+                "rule_value": {"kb_names": []},
+            }
+        )
     assert "kb_names" not in await overrides.get_overrides(UMO)
     await overrides.update_overrides(UMO, {}, profile_id="B", update_profile=True)
     await service.delete_session_rule({"umo": UMO})
-    assert await prefs.session_get(UMO, BINDING_KEY) == {"profile_id": "B", "overrides": {}}
+    assert await prefs.session_get(UMO, BINDING_KEY) == {
+        "profile_id": "B",
+        "overrides": {},
+    }
     await overrides.update_overrides(UMO, {}, profile_id=None, update_profile=True)
     assert await prefs.session_get(UMO, BINDING_KEY) is None
 
 
 @pytest.mark.asyncio
-async def test_concurrent_profile_and_command_updates_preserve_binding(override_environment):
+async def test_concurrent_profile_and_command_updates_preserve_binding(
+    override_environment,
+):
     from astrbot.core.config_bindings import BINDING_KEY
 
     prefs, _, _ = override_environment
@@ -608,26 +660,46 @@ async def test_concurrent_profile_and_command_updates_preserve_binding(override_
         overrides.update_overrides(UMO, {"provider_tts_settings.enable": False}),
     )
     assert await prefs.session_get(UMO, BINDING_KEY) == {
-        "profile_id": "default", "overrides": {
-            "agent.config.model.provider_id": "C", "provider_tts_settings.enable": False,
+        "profile_id": "default",
+        "overrides": {
+            "agent.config.model.provider_id": "C",
+            "provider_tts_settings.enable": False,
         },
     }
 
 
 @pytest.mark.asyncio
-async def test_partial_migration_retry_keeps_existing_binding_and_groups(override_environment):
+async def test_partial_migration_retry_keeps_existing_binding_and_groups(
+    override_environment,
+):
     from astrbot.core.config_bindings import BINDING_KEY
 
     prefs, acm, _ = override_environment
     await prefs.global_put("umop_config_routing", {"test::*": "old"})
-    await prefs.put_async("umop", "test::*", BINDING_KEY, {
-        "profile_id": "new", "overrides": {}, "order": 0,
-    })
-    await prefs.session_put(UMO, "config_overrides", {
-        "provider_settings.enable": False, "kb_names": ["Legacy"],
-    })
-    await overrides.update_overrides(UMO, {"provider_settings.enable": True},
-                                     profile_id="default", update_profile=True)
+    await prefs.put_async(
+        "umop",
+        "test::*",
+        BINDING_KEY,
+        {
+            "profile_id": "new",
+            "overrides": {},
+            "order": 0,
+        },
+    )
+    await prefs.session_put(
+        UMO,
+        "config_overrides",
+        {
+            "provider_settings.enable": False,
+            "kb_names": ["Legacy"],
+        },
+    )
+    await overrides.update_overrides(
+        UMO,
+        {"provider_settings.enable": True},
+        profile_id="default",
+        update_profile=True,
+    )
     groups = {"work": {"name": "Work", "umos": [UMO]}}
     await prefs.put_async("unknown", "unknown", "session_groups", groups)
     await acm.ucr.initialize()
@@ -641,7 +713,9 @@ async def test_partial_migration_retry_keeps_existing_binding_and_groups(overrid
 
 
 @pytest.mark.asyncio
-async def test_routing_updates_are_atomic_and_concurrent_routes_survive(override_environment):
+async def test_routing_updates_are_atomic_and_concurrent_routes_survive(
+    override_environment,
+):
     from sqlalchemy import event
 
     from astrbot.core.config_bindings import BINDING_KEY
@@ -662,7 +736,9 @@ async def test_routing_updates_are_atomic_and_concurrent_routes_survive(override
         event.remove(Preference, "before_insert", fail_insert)
     assert acm.ucr.umop_to_conf_id == {"test::*": "default"}
     assert await prefs.get_async("umop", "new::*", BINDING_KEY) is None
-    assert (await prefs.get_async("umop", "test::*", BINDING_KEY))["profile_id"] == "default"
+    assert (await prefs.get_async("umop", "test::*", BINDING_KEY))[
+        "profile_id"
+    ] == "default"
     await acm.ucr.initialize()
     assert acm.ucr.umop_to_conf_id == {"test::*": "default"}
     await asyncio.gather(
@@ -674,7 +750,9 @@ async def test_routing_updates_are_atomic_and_concurrent_routes_survive(override
 
 
 @pytest.mark.asyncio
-async def test_mapping_list_includes_base_only_and_following_sessions(override_environment):
+async def test_mapping_list_includes_base_only_and_following_sessions(
+    override_environment,
+):
     prefs, acm, db = override_environment
     service = service_module.SessionManagementService(
         SimpleNamespace(astrbot_config_mgr=acm, provider_manager=SimpleNamespace()), db
@@ -690,20 +768,31 @@ async def test_mapping_list_includes_base_only_and_following_sessions(override_e
     assert rows[UMO]["rules"] == {"config_overrides": {}}
     assert rows[UMO]["display_name"] == "Project chat"
     assert rows[following]["profile_id"] is None
-    assert rows[following]["rules"]["config_overrides"]["provider_settings.enable"] is False
+    assert (
+        rows[following]["rules"]["config_overrides"]["provider_settings.enable"]
+        is False
+    )
     result = await service.list_session_rules(page=1, page_size=100, search="Project")
     assert [row["umo"] for row in result["rules"]] == [UMO]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("batch", [False, True])
-async def test_remove_mapping_preserves_unrelated_session_data(override_environment, batch):
+async def test_remove_mapping_preserves_unrelated_session_data(
+    override_environment, batch
+):
     from astrbot.core.config_bindings import BINDING_KEY
 
     prefs, acm, db = override_environment
-    service = service_module.SessionManagementService(SimpleNamespace(astrbot_config_mgr=acm), db)
-    await overrides.update_overrides(UMO, {"provider_settings.enable": False},
-                                     profile_id="default", update_profile=True)
+    service = service_module.SessionManagementService(
+        SimpleNamespace(astrbot_config_mgr=acm), db
+    )
+    await overrides.update_overrides(
+        UMO,
+        {"provider_settings.enable": False},
+        profile_id="default",
+        update_profile=True,
+    )
     await prefs.session_put(UMO, "session_variables", {"keep": True})
     groups = {"work": {"name": "Work", "umos": [UMO]}}
     await prefs.put_async("unknown", "unknown", "session_groups", groups)
@@ -738,26 +827,40 @@ async def test_legacy_exact_route_is_listed_once_and_replaced_on_profile_edit(
     assert acm.ucr.umop_to_conf_id == {"test:*:*": "default", UMO: "B"}
     assert (await prefs.session_get(UMO, BINDING_KEY))["profile_id"] is None
 
-    await service.update_session_rule({
-        "umo": UMO, "rule_key": "config_overrides", "rule_value": {"kb_names": []}
-    })
+    await service.update_session_rule(
+        {"umo": UMO, "rule_key": "config_overrides", "rule_value": {"kb_names": []}}
+    )
     assert UMO in acm.ucr.umop_to_conf_id
-    await service.update_session_rule({
-        "umo": UMO, "rule_key": "config_overrides", "rule_value": {}, "profile_id": "B"
-    })
+    await service.update_session_rule(
+        {
+            "umo": UMO,
+            "rule_key": "config_overrides",
+            "rule_value": {},
+            "profile_id": "B",
+        }
+    )
     assert acm.get_conf_info(UMO)["id"] == "B"
     assert acm.ucr.umop_to_conf_id == {"test:*:*": "default"}
     assert await prefs.session_get(UMO, BINDING_KEY) == {
-        "profile_id": "B", "overrides": {"provider_settings.enable": False, "kb_names": []}
+        "profile_id": "B",
+        "overrides": {"provider_settings.enable": False, "kb_names": []},
     }
     result = await service.list_session_rules(page=1, page_size=100, search="")
     assert result["total"] == 1
     assert result["rules"][0]["profile_id"] == "B"
-    await service.update_session_rule({
-        "umo": UMO, "rule_key": "config_overrides", "rule_value": {}, "profile_id": None
-    })
+    await service.update_session_rule(
+        {
+            "umo": UMO,
+            "rule_key": "config_overrides",
+            "rule_value": {},
+            "profile_id": None,
+        }
+    )
     assert acm.get_conf_info(UMO)["id"] == "default"
-    assert await overrides.get_overrides(UMO) == {"provider_settings.enable": False, "kb_names": []}
+    assert await overrides.get_overrides(UMO) == {
+        "provider_settings.enable": False,
+        "kb_names": [],
+    }
 
 
 @pytest.mark.asyncio
@@ -887,3 +990,65 @@ async def test_ai_prefix_normalization_uses_each_sessions_wake_prefix(
     await overrides.update_overrides(UMO, {"wake_prefix": None})
     event.unified_msg_origin = UMO
     assert [value async for value in stage.process(event)] == ["!ask"]
+
+
+@pytest.mark.asyncio
+async def test_initialized_config_manager_serves_bindings_without_sync_db_reads(
+    temp_db, tmp_path, monkeypatch
+):
+    """Serve bound and unbound UMOs from memory without synchronous SQLite queries."""
+    from astrbot.core.config_bindings import BINDING_KEY
+
+    await temp_db.initialize()
+    await temp_db.insert_preference_or_update(
+        "umo",
+        UMO,
+        BINDING_KEY,
+        {"val": {"profile_id": "custom", "overrides": {"wake_prefix": ["!"]}}},
+    )
+    prefs = SharedPreferences(temp_db)
+    await prefs.initialize()
+    try:
+        monkeypatch.setattr(overrides, "sp", prefs)
+        monkeypatch.setattr(overrides, "_locks", [asyncio.Lock() for _ in range(64)])
+        default_cfg = AstrBotConfig(
+            str(tmp_path / "default.json"), deepcopy(DEFAULT_CONFIG)
+        )
+        custom_cfg = AstrBotConfig(
+            str(tmp_path / "custom.json"), deepcopy(DEFAULT_CONFIG)
+        )
+        custom_cfg["kb_names"] = ["CustomKB"]
+        custom_cfg.save_config()
+        await prefs.global_put(
+            "abconf_mapping", {"custom": {"name": "Custom", "path": "custom.json"}}
+        )
+        monkeypatch.setattr(
+            "astrbot.core.astrbot_config_mgr.get_astrbot_config_path",
+            lambda: str(tmp_path),
+        )
+        router = UmopConfigRouter(prefs)
+        await router.initialize()
+        acm = AstrBotConfigManager(default_cfg, router, prefs)
+        await acm.initialize()
+
+        def forbid_sync_db(*_args, **_kwargs):
+            raise AssertionError("Message config resolution must not query SQLite sync")
+
+        monkeypatch.setattr(temp_db, "get_preference_sync", forbid_sync_db)
+        monkeypatch.setattr(temp_db, "get_preferences_sync", forbid_sync_db)
+
+        assert acm.get_conf_info(UMO)["id"] == "custom"
+        assert acm.get_conf_info("test:GroupMessage:unbound")["id"] == "default"
+        snapshot, paths = acm._create_message_config(UMO)
+        assert snapshot["kb_names"] == ["CustomKB"]
+        assert snapshot["wake_prefix"] == ["!"]
+        assert paths == frozenset({"wake_prefix"})
+        assert acm.get_conf("test:GroupMessage:unbound") is default_cfg
+
+        await overrides.update_overrides(
+            UMO, {"wake_prefix": None}, profile_id=None, update_profile=True
+        )
+        assert acm.get_conf_info(UMO)["id"] == "default"
+        assert acm.get_conf(UMO) is default_cfg
+    finally:
+        await prefs.close()

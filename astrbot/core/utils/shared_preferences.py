@@ -4,6 +4,7 @@ import threading
 from collections import defaultdict
 from copy import deepcopy
 from typing import Any, TypeVar, overload
+from weakref import WeakSet
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from deprecated import deprecated
@@ -60,6 +61,7 @@ class SharedPreferences:
         self._write_queue: asyncio.Queue[_WriteOperation] | None = None
         self._writer_task: asyncio.Task[None] | None = None
         self._pending_writes: list[_WriteOperation] = []
+        self._write_listeners: WeakSet[Any] = WeakSet()
         self._warned_sync_read_unsupported = False
         self._warned_sync_range_read_unsupported = False
 
@@ -71,6 +73,14 @@ class SharedPreferences:
 
     def _clear_temporary_cache(self) -> None:
         self.temporary_cache.clear()
+
+    def register_write_listener(self, listener: Any) -> None:
+        """Subscribe a weak-referenced listener to in-memory preference mutations.
+
+        Args:
+            listener: Object implementing ``_on_preference_write(operation)``.
+        """
+        self._write_listeners.add(listener)
 
     def _apply_cache_operation(self, operation: _WriteOperation) -> None:
         """Apply one preference mutation to the in-memory cache.
@@ -98,6 +108,8 @@ class SharedPreferences:
                         self._cache.pop(cache_key)
                 for target_id, target_value in value.items():
                     self._cache[(scope, target_id, key)] = deepcopy(target_value)
+            for listener in list(self._write_listeners):
+                listener._on_preference_write(operation)
 
     def _schedule_write(self, operation: _WriteOperation) -> None:
         """Schedule a preference write on the owning event loop.
@@ -195,6 +207,10 @@ class SharedPreferences:
                         for cache_key in list(self._cache):
                             if cache_key[0] == scope and cache_key[2] == key:
                                 self._cache.pop(cache_key)
+                        for listener in list(self._write_listeners):
+                            listener._on_preference_write(
+                                ("invalidate_scope_key", scope, "", key, None, None)
+                            )
                 logger.error(
                     "Failed to persist shared preference operation %s for %s/%s: %s",
                     action,
