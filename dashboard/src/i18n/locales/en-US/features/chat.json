@@ -52,7 +52,7 @@
     "holdHint": "hold {key} to send audio",
     "noSttModel": "No speech-to-text model yet",
     "sendAudio": "Send audio",
-    "sendAudioHint": "Sends the recording itself to the model",
+    "sendAudioHint": "Sends the recording; transcribed first if Speech Recognition is on",
     "sendAudioRecording": "Click ↑ when done to send",
     "cancel": "Cancel recording",
     "finishTranscription": "Finish and transcribe",

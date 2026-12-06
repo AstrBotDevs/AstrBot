@@ -52,7 +52,7 @@
     "holdHint": "按住 {key} 发送语音",
     "noSttModel": "还没有语音转文字模型",
     "sendAudio": "发送语音",
-    "sendAudioHint": "把录音直接发给模型",
+    "sendAudioHint": "发送录音；开了语音识别会先转文字",
     "sendAudioRecording": "说完点 ↑ 直接发送",
     "cancel": "取消录音",
     "finishTranscription": "结束并转写",

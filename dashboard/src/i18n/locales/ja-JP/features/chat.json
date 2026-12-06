@@ -52,7 +52,7 @@
     "holdHint": "{key} 長押しで音声を送信",
     "noSttModel": "音声認識モデルが未設定",
     "sendAudio": "音声を送信",
-    "sendAudioHint": "録音をそのままモデルに送ります",
+    "sendAudioHint": "録音を送信。音声認識が有効なら先に文字起こし",
     "sendAudioRecording": "話し終えたら ↑ で送信",
     "cancel": "録音をキャンセル",
     "finishTranscription": "録音を終了して文字起こし",

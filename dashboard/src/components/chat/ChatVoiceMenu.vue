@@ -162,7 +162,9 @@ const VOICE_OPTIONS = [
   opacity: 0.72;
 }
 
+/* Block instead of Vuetify's one-line clamp, so a long hint wraps. */
 .voice-option :deep(.v-list-item-subtitle) {
+  display: block;
   max-width: 240px;
   white-space: normal;
 }
