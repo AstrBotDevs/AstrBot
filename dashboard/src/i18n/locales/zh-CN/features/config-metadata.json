@@ -866,6 +866,14 @@
         "description": "轮询重启延迟",
         "hint": "当轮询意外结束尝试自动重启时的延迟时间，单位为秒。默认为 5s。"
       },
+      "telegram_polling_recovery_threshold": {
+        "description": "轮询恢复阈值",
+        "hint": "在故障统计窗口内连续发生多少次网络或连接池超时错误后触发重建 HTTP 客户端。默认为 5。"
+      },
+      "telegram_polling_failure_window": {
+        "description": "轮询故障统计窗口",
+        "hint": "统计连续轮询故障以触发恢复重建或重置退避的时间窗口，单位为秒。默认为 60s。"
+      },
       "telegram_token": {
         "description": "Bot Token",
         "hint": "如果你的网络环境为中国大陆，请在 `其他配置` 处设置代理或更改 api_base。"

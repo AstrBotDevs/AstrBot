@@ -463,6 +463,8 @@ CONFIG_METADATA_2 = {
                         "telegram_command_auto_refresh": True,
                         "telegram_command_register_interval": 300,
                         "telegram_polling_restart_delay": 5.0,
+                        "telegram_polling_recovery_threshold": 5,
+                        "telegram_polling_failure_window": 60.0,
                     },
                     "Discord": {
                         "id": "discord",
@@ -909,6 +911,18 @@ CONFIG_METADATA_2 = {
                         "description": "轮询重启延迟",
                         "type": "float",
                         "hint": "当轮询意外结束尝试自动重启时的延迟时间，理论上越短恢复越快，但过短（<0.1s）可能导致死循环针对 API 服务器的请求阻断。单位为秒。默认为 5s。",
+                        "show_key": True,
+                    },
+                    "telegram_polling_recovery_threshold": {
+                        "description": "轮询恢复阈值",
+                        "type": "int",
+                        "hint": "在故障统计窗口内连续发生多少次轮询网络或连接池超时错误后触发重建 HTTP 客户端。默认为 5。",
+                        "show_key": True,
+                    },
+                    "telegram_polling_failure_window": {
+                        "description": "轮询故障统计窗口",
+                        "type": "float",
+                        "hint": "统计连续轮询故障以触发恢复重建或重置退避的时间窗口，单位为秒。默认为 60s。",
                         "show_key": True,
                     },
                     "id": {
