@@ -71,7 +71,6 @@ async def test_gemini_thinking_level_is_serialized_on_every_request(
         ),
         ("gemini-4-argon", {"custom_extra_body": {"reasoning_effort": "xhigh"}}),
         ("gemini-3.8-flash", {"gm_thinking_config": {"level": "MINIMAL"}}),
-        ("gemini-2.5-flash", {"custom_extra_body": {"reasoning_effort": "high"}}),
     ],
 )
 async def test_gemini_omits_unset_or_unsupported_thinking_config(
@@ -80,7 +79,7 @@ async def test_gemini_omits_unset_or_unsupported_thinking_config(
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     provider.provider_config = provider_config
     provider.provider_settings = {}
-    provider.model_name = "gemini-2.5-flash"
+    provider.model_name = model
     provider.safety_settings = []
 
     config = await provider._prepare_query_config({"model": model})
@@ -566,7 +565,6 @@ async def test_prepare_conversation_pairs_reused_ids_and_replays_tool_parts():
 @pytest.mark.parametrize("streaming", [False, True])
 async def test_gemini_thinking_usage_preserves_context_estimate(streaming):
     provider = _gemini_stream_provider()
-    provider.model_name = "gemini-2.5-flash"
     provider.api_keys = ["unused"]
     response = types.GenerateContentResponse(
         candidates=[

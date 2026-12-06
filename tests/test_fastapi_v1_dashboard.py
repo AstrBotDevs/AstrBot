@@ -2270,8 +2270,7 @@ async def test_v1_safe_provider_routes_accept_slash_ids(
     assert schema_response.status_code == 200
     config_schema = schema_response.json()["data"]["config_schema"]
     provider_fields = config_schema["provider"]["items"]
-    thinking_fields = provider_fields["gm_thinking_config"]["items"]
-    assert thinking_fields["level"] == {"invisible": True}
+    assert "gm_thinking_config" not in provider_fields
     assert path_test_response.status_code == 200
     assert path_test_response.json()["data"]["status"] == "available"
     assert safe_test_response.status_code == 200

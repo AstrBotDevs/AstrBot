@@ -60,14 +60,6 @@ _SERVER_SIDE_PART_ATTRS = (
 )
 
 _GEMINI_MODEL_ID_RE = re.compile(r"(?<![a-z0-9])gemini-\d.*")
-# Default-deny allow-list of thinking-capable Gemini 2.5 families (pro, flash,
-# flash-lite) with optional preview/exp and dated/revision suffixes. Non-thinking
-# 2.5 variants (image, tts, native-audio, computer-use) reject thinkingConfig
-# with 400 INVALID_ARGUMENT and must not match.
-_GEMINI_25_THINKING_MODEL_RE = re.compile(
-    r"gemini-2\.5-(?:flash-lite|flash|pro)"
-    r"(?:-preview|-exp)?(?:-\d{2,3}|-\d{2}-\d{2,4})?$"
-)
 
 
 def _normalize_gemini_model_name(model: str) -> str:
@@ -267,22 +259,12 @@ class ProviderGoogleGenAI(Provider):
             modalities = ["TEXT"]
 
         tool_list: list[types.Tool] | None = []
-        native_coderunner = self.provider_config.get("gm_native_coderunner", False)
-        native_search = self.provider_config.get("gm_native_search", False)
-        url_context = self.provider_config.get("gm_url_context", False)
-
-        if "gemini-2.0-lite" in model_name:
-            if native_coderunner or native_search or url_context:
-                logger.warning(
-                    "gemini-2.0-lite does not support native code execution, search, or URL context tools. These settings will be ignored.",
-                )
-        else:
-            if native_coderunner:
-                tool_list.append(types.Tool(code_execution=types.ToolCodeExecution()))
-            if native_search:
-                tool_list.append(types.Tool(google_search=types.GoogleSearch()))
-            if url_context:
-                tool_list.append(types.Tool(url_context=types.UrlContext()))
+        if self.provider_config.get("gm_native_coderunner", False):
+            tool_list.append(types.Tool(code_execution=types.ToolCodeExecution()))
+        if self.provider_config.get("gm_native_search", False):
+            tool_list.append(types.Tool(google_search=types.GoogleSearch()))
+        if self.provider_config.get("gm_url_context", False):
+            tool_list.append(types.Tool(url_context=types.UrlContext()))
 
         has_builtin_tool = bool(tool_list)
         if tools:
@@ -333,24 +315,7 @@ class ProviderGoogleGenAI(Provider):
             raise ValueError("Gemini custom_extra_body must be a JSON object.")
 
         thinking_config = None
-        if model_name in [
-            "gemini-2.5-pro",
-            "gemini-2.5-pro-preview",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-preview",
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash-lite-preview",
-            "gemini-robotics-er-1.5-preview",
-            "gemini-live-2.5-flash-preview-native-audio-09-2025",
-        ] or bool(_GEMINI_25_THINKING_MODEL_RE.fullmatch(model_name)):
-            # The thinkingBudget parameter, introduced with the Gemini 2.5 series
-            thinking_settings = self.provider_config.get("gm_thinking_config") or {}
-            thinking_budget = thinking_settings.get("budget")
-            if thinking_budget not in (None, ""):
-                thinking_config = types.ThinkingConfig(
-                    thinking_budget=thinking_budget,
-                )
-        elif is_gemini_3 or is_gemini_4:
+        if is_gemini_3 or is_gemini_4:
             thinking_level = extra_body.get("reasoning_effort")
             model_levels, fallback_levels = (
                 (GEMINI_4_THINKING_LEVELS, GEMINI_4_FALLBACK_THINKING_LEVELS)
