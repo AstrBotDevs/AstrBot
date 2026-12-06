@@ -125,6 +125,10 @@
 
 .VPDoc .vp-doc .line-numbers-wrapper {
   border-right: 0;
+  color: #aaaab0;
+}
+
+.dark .VPDoc .vp-doc .line-numbers-wrapper {
   color: var(--vp-c-text-3);
 }
 

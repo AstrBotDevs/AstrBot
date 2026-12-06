@@ -74,7 +74,7 @@ onUnmounted(() => {
   position: fixed;
   inset: 0 0 auto;
   z-index: calc(max(var(--vp-z-index-sidebar), var(--vp-z-index-layout-top)) + 1);
-  height: 4px;
+  height: 2px;
   overflow: hidden;
   background-color: var(--vp-c-gray-2);
   pointer-events: none;
