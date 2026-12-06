@@ -130,13 +130,20 @@
                         </v-list-item>
                       </v-col>
                       <v-col cols="12" sm="6" class="config-input">
-                        <ConfigItemRenderer
-                          v-model="entry[itemKey][childKey]"
+                        <ConfigDefaultReset
+                          :model-value="entry[itemKey][childKey]"
                           :item-meta="childMeta"
-                          :plugin-name="pluginName"
-                          :plugin-i18n="pluginI18n"
-                          :config-key="templateItemPath(entry.__template_key, `${itemKey}.${childKey}`)"
-                        />
+                          :enabled="enableDefaultReset"
+                          @reset="entry[itemKey][childKey] = $event"
+                        >
+                          <ConfigItemRenderer
+                            v-model="entry[itemKey][childKey]"
+                            :item-meta="childMeta"
+                            :plugin-name="pluginName"
+                            :plugin-i18n="pluginI18n"
+                            :config-key="templateItemPath(entry.__template_key, `${itemKey}.${childKey}`)"
+                          />
+                        </ConfigDefaultReset>
                       </v-col>
                     </v-row>
                     <v-divider
@@ -162,13 +169,20 @@
                     </v-list-item>
                   </v-col>
                   <v-col cols="12" sm="6" class="config-input">
-                    <ConfigItemRenderer
-                      v-model="entry[itemKey]"
+                    <ConfigDefaultReset
+                      :model-value="entry[itemKey]"
                       :item-meta="itemMeta"
-                      :plugin-name="pluginName"
-                      :plugin-i18n="pluginI18n"
-                      :config-key="templateItemPath(entry.__template_key, itemKey)"
-                    />
+                      :enabled="enableDefaultReset"
+                      @reset="entry[itemKey] = $event"
+                    >
+                      <ConfigItemRenderer
+                        v-model="entry[itemKey]"
+                        :item-meta="itemMeta"
+                        :plugin-name="pluginName"
+                        :plugin-i18n="pluginI18n"
+                        :config-key="templateItemPath(entry.__template_key, itemKey)"
+                      />
+                    </ConfigDefaultReset>
                   </v-col>
                 </v-row>
                 <v-divider
@@ -187,6 +201,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import ConfigItemRenderer from './ConfigItemRenderer.vue'
+import ConfigDefaultReset from './ConfigDefaultReset.vue'
 import { useI18n } from '@/i18n/composables'
 import { useConfigTextResolver } from '@/composables/useConfigTextResolver'
 import {
