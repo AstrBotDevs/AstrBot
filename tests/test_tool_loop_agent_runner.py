@@ -3180,12 +3180,30 @@ async def test_mid_turn_compaction_hands_the_turn_back_to_the_model(
     """A mid-turn summary ends with the assistant's acknowledgement; a user message follows it.
 
     The message restates the turn's request as temporary text; a long request
-    keeps only its start and end.
+    keeps only its start and end. The model call after the compaction must end
+    with that message.
+
+    Args:
+        runner: The runner under test.
+        mock_provider: Provider that calls a tool twice, then answers.
+        provider_request: The turn's request.
+        mock_tool_executor: Executor for the tool calls.
+        mock_hooks: Agent hooks.
+        long_request: Whether the request is longer than the restatement limit.
     """
     limit = ToolLoopAgentRunner.RESTATED_REQUEST_MAX_CHARS
     if long_request:
         provider_request.prompt = "A" * limit + "B" * 10 + "C" * limit
     mock_provider.max_calls_before_normal_response = 2
+    # Copy each call's contexts: the runner passes its live message list.
+    sent_contexts = []
+    answer = mock_provider.text_chat
+
+    async def recording_text_chat(**kwargs):
+        sent_contexts.append(list(kwargs["contexts"]))
+        return await answer(**kwargs)
+
+    mock_provider.text_chat = recording_text_chat
     await runner.reset(
         provider=mock_provider,
         request=provider_request,
@@ -3231,3 +3249,10 @@ async def test_mid_turn_compaction_hands_the_turn_back_to_the_model(
         assert restated.text.endswith("\n" + provider_request.prompt)
     assert follow._turn_continuation
     assert mock_provider.call_count == 3
+    # The second pass compacts, so the second model call is the one right after
+    # the compaction; it ends with that message.
+    last = sent_contexts[1][-1]
+    assert last is follow
+    assert last.role == "user"
+    assert last.content[0].text == "Continue the task from where you left off."
+    assert "restated" in last.content[1].text
