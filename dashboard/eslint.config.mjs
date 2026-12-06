@@ -1,24 +1,62 @@
 import antfu from '@antfu/eslint-config'
+import format from 'eslint-plugin-format'
+
+// Prettier owns all layout. `stylistic` must stay off, otherwise two rule sets
+// rewrite the same whitespace and fight on every run.
+const prettierOptions = {
+  semi: true,
+  singleQuote: true,
+  trailingComma: 'all',
+  printWidth: 120,
+  tabWidth: 2,
+}
+
+// Vue layout rules Prettier owns. They must stay off for the same reason.
+const vueLayoutRulesOff = {
+  'vue/attributes-order': 'off',
+  'vue/block-tag-newline': 'off',
+  'vue/first-attribute-linebreak': 'off',
+  'vue/html-closing-bracket-newline': 'off',
+  'vue/html-closing-bracket-spacing': 'off',
+  'vue/html-comment-content-newline': 'off',
+  'vue/html-comment-content-spacing': 'off',
+  'vue/html-comment-indent': 'off',
+  'vue/html-indent': 'off',
+  'vue/html-quotes': 'off',
+  'vue/html-self-closing': 'off',
+  'vue/max-attributes-per-line': 'off',
+  'vue/multiline-html-element-content-newline': 'off',
+  'vue/mustache-interpolation-spacing': 'off',
+  'vue/new-line-between-multi-line-property': 'off',
+  'vue/no-multi-spaces': 'off',
+  'vue/no-spaces-around-equal-signs-in-attribute': 'off',
+  'vue/padding-line-between-blocks': 'off',
+  'vue/padding-line-between-tags': 'off',
+  'vue/singleline-html-element-content-newline': 'off',
+  'vue/v-slot-style': 'off',
+}
 
 export default antfu(
   {
-    // Formatting is handled by the Prettier-backed `formatters` integration.
-    // `stylistic` must stay off, otherwise two rule sets fight over the same whitespace.
     stylistic: false,
     formatters: {
-      // CSS / SCSS / LESS files and the <style> blocks inside .vue files
+      // Standalone CSS / SCSS / LESS files
       css: true,
     },
     vue: {
       a11y: true,
+      // The vue-level Prettier pass below already formats <style> blocks, so the
+      // formatters.css virtual style files would report the same block twice.
+      sfcBlocks: { blocks: { styles: false } },
       overrides: {
-        // D3 / D18: Vue 3 authoring style
+        ...vueLayoutRulesOff,
+        // C1: Vue 3 authoring style
         'vue/component-api-style': ['error', ['script-setup']],
         'vue/multi-word-component-names': 'error',
         'vue/component-name-in-template-casing': ['error', 'PascalCase'],
-        // D19: styles must be scoped or module
+        // C9: styles must be scoped or module
         'vue/enforce-style-attribute': ['error', { allow: ['scoped', 'module'] }],
-        // D3: template first, matching the documented block order
+        // C1: template first, matching the documented block order
         'vue/block-order': ['error', { order: ['template', 'script', 'style'] }],
         'vue/require-explicit-emits': 'error',
         'vue/define-macros-order': ['error', {
@@ -26,7 +64,7 @@ export default antfu(
           defineExposeLast: true,
         }],
         'vue/html-button-has-type': 'error',
-        // D6: no new inline snackbars; existing ones migrate to useToast()
+        // C4: no new inline snackbars; existing ones migrate to useToast()
         'vue/no-restricted-syntax': ['warn', {
           selector: 'VElement[name=\'v-snackbar\']',
           message: 'Use useToast() instead of an inline <v-snackbar>.',
@@ -34,28 +72,6 @@ export default antfu(
         // Vuetify data tables use `v-slot:item.name`, which this rule reads as a
         // modifier. Vuetify's own slot syntax is not a Vue error.
         'vue/valid-v-slot': 'off',
-        // Layout is Prettier's job (see `formatters` below). These vue rules would
-        // rewrite the same whitespace Prettier owns and fight it on every run.
-        'vue/html-indent': 'off',
-        'vue/html-closing-bracket-newline': 'off',
-        'vue/html-closing-bracket-spacing': 'off',
-        'vue/html-quotes': 'off',
-        'vue/html-self-closing': 'off',
-        'vue/max-attributes-per-line': 'off',
-        'vue/multiline-html-element-content-newline': 'off',
-        'vue/singleline-html-element-content-newline': 'off',
-        'vue/first-attribute-linebreak': 'off',
-        'vue/no-multi-spaces': 'off',
-        'vue/no-spaces-around-equal-signs-in-attribute': 'off',
-        'vue/mustache-interpolation-spacing': 'off',
-        'vue/block-tag-newline': 'off',
-        'vue/html-comment-content-newline': 'off',
-        'vue/html-comment-content-spacing': 'off',
-        'vue/html-comment-indent': 'off',
-        'vue/padding-line-between-blocks': 'off',
-        'vue/padding-line-between-tags': 'off',
-        'vue/new-line-between-multi-line-property': 'off',
-        'vue/v-slot-style': 'off',
       },
     },
     typescript: {
@@ -96,7 +112,24 @@ export default antfu(
     ],
   },
 
-  // D1 / D24: layer boundaries and module public surface.
+  // Prettier for .vue (template + script + style in one pass)
+  {
+    files: ['src/**/*.vue'],
+    plugins: { format },
+    rules: {
+      'format/prettier': ['error', { parser: 'vue', ...prettierOptions }],
+    },
+  },
+
+  // Prettier for .ts / .tsx
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    plugins: { format },
+    rules: {
+      'format/prettier': ['error', { parser: 'typescript', ...prettierOptions }],
+    },
+  },
+
   // D1 / D24: layer boundaries and module public surface.
   // Only a file *outside* a module may not deep-import into it. Imports inside the
   // same module stay legal, so the restriction is scoped per source directory.
