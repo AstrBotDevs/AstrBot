@@ -965,6 +965,15 @@ def test_star_handler_registry_event_index_priority_and_plugin_filter(monkeypatc
     ] == ["mod.reserved.high2", "mod.active.low"]
     assert h_high_1 not in list(reg)
 
+    # remove() still cleans up the original bucket if event_type was mutated in place.
+    h_high_2.event_type = sh.EventType.OnLLMRequestEvent
+    reg.remove(h_high_2)
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(sh.EventType.AdapterMessageEvent)
+    ] == ["mod.active.low"]
+    assert h_high_2 not in list(reg)
+
     reg.clear()
     assert len(reg) == 0
     assert reg.get_handlers_by_event_type(sh.EventType.AdapterMessageEvent) == []

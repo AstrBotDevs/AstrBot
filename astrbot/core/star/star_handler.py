@@ -28,6 +28,7 @@ class StarHandlerRegistry(Generic[T]):
         neg_priority = -handler.extras_configs["priority"]
         self.star_handlers_map[handler.handler_full_name] = handler
 
+        # event_type and priority are indexed at registration (remove + append to update).
         # Use bisect_right on negated priority to preserve FIFO order on ties.
         idx = bisect_right(self._neg_priorities, neg_priority)
         self._neg_priorities.insert(idx, neg_priority)
@@ -231,23 +232,23 @@ class StarHandlerRegistry(Generic[T]):
         self._handlers = kept_handlers
         self._neg_priorities = kept_prios
 
-        bucket = self._handlers_by_event_type.get(handler.event_type)
-        if bucket is not None:
-            bucket_prios = self._neg_priorities_by_event_type[handler.event_type]
+        # Scan all buckets so removal stays consistent even if event_type changed after append().
+        for event_type, bucket in list(self._handlers_by_event_type.items()):
+            bucket_prios = self._neg_priorities_by_event_type[event_type]
             new_bucket: list[StarHandlerMetadata] = []
             new_bucket_prios: list[int | float] = []
             for h, prio in zip(bucket, bucket_prios):
                 if h != handler:
                     new_bucket.append(h)
                     new_bucket_prios.append(prio)
+            if len(new_bucket) == len(bucket):
+                continue
             if new_bucket:
-                self._handlers_by_event_type[handler.event_type] = new_bucket
-                self._neg_priorities_by_event_type[handler.event_type] = (
-                    new_bucket_prios
-                )
+                self._handlers_by_event_type[event_type] = new_bucket
+                self._neg_priorities_by_event_type[event_type] = new_bucket_prios
             else:
-                del self._handlers_by_event_type[handler.event_type]
-                del self._neg_priorities_by_event_type[handler.event_type]
+                del self._handlers_by_event_type[event_type]
+                del self._neg_priorities_by_event_type[event_type]
 
     def __iter__(self):
         return iter(self._handlers)
