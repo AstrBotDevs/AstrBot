@@ -14,7 +14,7 @@ class FileTokenService:
 
     async def _cleanup_expired_tokens(self) -> None:
         """Remove expired tokens."""
-        now = time.time()
+        now = time.monotonic()
         expired_tokens = [
             token for token, (_, expire, _) in self.staged_files.items() if expire < now
         ]
@@ -74,7 +74,7 @@ class FileTokenService:
                 )
 
             file_token = str(uuid.uuid4())
-            expire_time = time.time() + (
+            expire_time = time.monotonic() + (
                 timeout if timeout is not None else self.default_timeout
             )
             self.staged_files[file_token] = (local_path, expire_time, single_use)
