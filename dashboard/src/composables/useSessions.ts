@@ -223,11 +223,12 @@ export function useSessions(chatboxMode: boolean = false) {
         selectedSessions.value = [];
         
         const basePath = chatboxMode ? '/chatbox' : '/chat';
-        router.push(basePath);
+        const navigation = router.push(basePath);
         
         if (closeMobileSidebar) {
             closeMobileSidebar();
         }
+        return navigation;
     }
 
     return {

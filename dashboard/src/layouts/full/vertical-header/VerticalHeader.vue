@@ -26,6 +26,11 @@ import AboutPage from "@/views/AboutPage.vue";
 import { authApi, isLegacyFallbackError, statsApi, updatesApi } from "@/api/v1";
 import { getDesktopRuntimeInfo } from "@/utils/desktopRuntime";
 import { getUpdateProgressMessage } from "@/utils/updateProgressMessage";
+import {
+  LAST_BOT_ROUTE_KEY,
+  LAST_CHAT_ROUTE_KEY,
+  resolveModeRoute,
+} from "@/router/chatNavigation";
 
 enableKatex();
 enableMermaid();
@@ -45,8 +50,6 @@ const { smAndDown, width: viewportWidth } = useDisplay();
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
 const route = useRoute();
-const LAST_BOT_ROUTE_KEY = "astrbot:last_bot_route";
-const LAST_CHAT_ROUTE_KEY = "astrbot:last_chat_route";
 const SHOW_PRE_RELEASES_KEY = "astrbot:updateDialog:showPreReleases";
 let dialog = ref(false);
 let accountWarning = ref(false);
@@ -146,10 +149,8 @@ const hasAvailableUpdate = computed(
     appHasNewVersion.value ||
     (!isDesktopReleaseMode.value && dashboardHasNewVersion.value),
 );
-const isChatPath = computed(
-  () => route.path === "/chat" || route.path.startsWith("/chat/"),
-);
-const isOnboardingPath = computed(() => route.path === "/chat/onboarding");
+const isChatPath = computed(() => Boolean(route.meta.chatWorkspace));
+const isOnboardingPath = computed(() => route.meta.chatWorkspace === "onboarding");
 const showMobileMenu = computed(() => smAndDown.value && !isOnboardingPath.value);
 const isDarkTheme = computed(
   () => theme.global.current.value.dark || customizer.uiTheme.includes("Dark"),
@@ -941,31 +942,11 @@ onUnmounted(() => {
   stopRestartReloadTimer();
 });
 
-// 视图模式切换
 onMounted(() => {
   isWindowsDesktop.value =
     document.documentElement.dataset.astrbotDesktopPlatform === "windows";
-  // 初次加載時保存當前路由
-  if (typeof window !== "undefined") {
-    if (isChatPath.value) {
-      // 保存 chat ID
-      const parts = route.fullPath.split("/");
-      const sessionId = parts[2];
-      if (sessionId && sessionId !== "onboarding") {
-        sessionStorage.setItem(LAST_CHAT_ROUTE_KEY, sessionId);
-        console.log("Initial save chat ID:", sessionId);
-      }
-    } else {
-      // 保存 bot 路由（非 chat 頁面）
-      sessionStorage.setItem(LAST_BOT_ROUTE_KEY, route.fullPath);
-      console.log("Initial save bot route:", route.fullPath);
-    }
-  }
 });
 
-// 监听 viewMode 变化，切换到 bot 模式时跳转到首页
-// 保存 bot 模式的最後路由
-// 監聽 route 變化，保存最後一次 bot 路由
 watch(showPreReleases, (value) => {
   if (typeof window === "undefined") return;
   localStorage.setItem(SHOW_PRE_RELEASES_KEY, value ? "true" : "false");
@@ -973,67 +954,25 @@ watch(showPreReleases, (value) => {
 
 watch(
   () => route.fullPath,
-  (newPath) => {
+  (path) => {
     if (typeof window === "undefined") return;
-    console.log("Route changed:", {
-      newPath,
-      isChat: isChatPath.value,
-      currentChatId: route.params.id,
-    });
     try {
-      // 使用現有的 isChatPath 計算屬性來避免名稱衝突
-      const isChat = isChatPath.value; // 這裡使用已經計算好的 isChatPath
-
-      // ✅ bot：只存「非 chat 頁」
-      if (!isChat) {
-        sessionStorage.setItem(LAST_BOT_ROUTE_KEY, newPath);
-      }
-
-      // ✅ chat：只存 sessionId
-      if (isChat) {
-        const parts = newPath.split("/");
-        const sessionId = parts[2];
-
-        if (sessionId && sessionId !== "onboarding") {
-          sessionStorage.setItem(LAST_CHAT_ROUTE_KEY, sessionId);
-        }
-      }
-    } catch (e) {
-      console.error("Failed to save route:", e);
-    }
-  },
-);
-
-const currentMode = computed({
-  get: () => (isChatPath.value ? "chat" : "bot"),
-  set: (val: "chat" | "bot") => {
-    try {
-      // 檢查 window 和 sessionStorage 是否存在
-      if (
-        typeof window === "undefined" ||
-        typeof sessionStorage === "undefined"
+      const sessionId = route.params.conversationId;
+      if (!isChatPath.value) {
+        sessionStorage.setItem(LAST_BOT_ROUTE_KEY, path);
+      } else if (
+        route.meta.chatWorkspace === "chat" &&
+        typeof sessionId === "string" &&
+        sessionId
       ) {
-        // 如果在非瀏覽器環境中，不做任何 sessionStorage 操作
-        console.warn("sessionStorage is not available in this environment");
-        return;
+        sessionStorage.setItem(LAST_CHAT_ROUTE_KEY, encodeURIComponent(sessionId));
       }
-
-      if (val === "chat") {
-        const lastSessionId = sessionStorage.getItem(LAST_CHAT_ROUTE_KEY);
-        router.push(lastSessionId ? `/chat/${lastSessionId}` : "/chat");
-      } else {
-        let lastBotRoute = sessionStorage.getItem(LAST_BOT_ROUTE_KEY) || "/";
-        if (lastBotRoute.startsWith("/chat")) {
-          lastBotRoute = "/";
-        }
-        router.push(lastBotRoute);
-      }
-    } catch (e) {
-      // 在受限隱私模式等環境中，sessionStorage 操作可能會拋出 SecurityError
-      console.warn("Failed to access sessionStorage in currentMode setter:", e);
+    } catch (error) {
+      console.error("Failed to save route:", error);
     }
   },
-});
+  { immediate: true },
+);
 
 const mainMenuOpen = ref(false);
 const nextMode = computed<"chat" | "bot">(() =>
@@ -1041,7 +980,7 @@ const nextMode = computed<"chat" | "bot">(() =>
 );
 
 function switchMode() {
-  currentMode.value = nextMode.value;
+  void router.push(resolveModeRoute(router, nextMode.value));
   mainMenuOpen.value = false;
 }
 
