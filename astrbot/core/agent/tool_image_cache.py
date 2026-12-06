@@ -24,6 +24,27 @@ MAX_CONTEXT_IMAGES_BYTES = 2 * 1024 * 1024
 _HIGH_BIT_DEPTH_MODES = frozenset({"I", "I;16", "I;16B", "I;16L", "F"})
 
 
+def _animation_montage(image: Image.Image, size: int) -> Image.Image:
+    """Put up to four animation frames on one canvas for the model.
+
+    Image inputs are still images; a single frame would silently drop the
+    rest, while a grid keeps the visible states and still fits one JPEG budget.
+    """
+    count = min(getattr(image, "n_frames", 1), 4)
+    cell = max(1, size // 2)
+    canvas = Image.new("RGB", (size, size), "white")
+    for index in range(count):
+        image.seek(index)
+        frame = _to_context_rgb(image.copy())
+        frame.thumbnail((cell, cell), Image.Resampling.LANCZOS)
+        column = index % 2
+        row = index // 2
+        x = column * cell + (cell - frame.width) // 2
+        y = row * cell + (cell - frame.height) // 2
+        canvas.paste(frame, (x, y))
+    return canvas
+
+
 def _to_context_rgb(image: Image.Image) -> Image.Image:
     """Flatten an image to 8-bit RGB without clipping high-bit-depth values.
 
@@ -173,7 +194,10 @@ class ToolImageCache:
         """
         try:
             with Image.open(file_path) as source:
-                image = ImageOps.exif_transpose(source)
+                if getattr(source, "n_frames", 1) > 1:
+                    image = _animation_montage(source, max_size)
+                else:
+                    image = ImageOps.exif_transpose(source)
                 width, height = image.size
                 if (
                     max(width, height) <= max_size
