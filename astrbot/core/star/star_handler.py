@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import enum
+from bisect import bisect_right
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Generic, Literal, TypeVar, overload
@@ -15,15 +16,30 @@ class StarHandlerRegistry(Generic[T]):
     def __init__(self) -> None:
         self.star_handlers_map: dict[str, StarHandlerMetadata] = {}
         self._handlers: list[StarHandlerMetadata] = []
+        self._neg_priorities: list[int | float] = []
+        self._handlers_by_event_type: dict[EventType, list[StarHandlerMetadata]] = {}
+        self._neg_priorities_by_event_type: dict[EventType, list[int | float]] = {}
 
     def append(self, handler: StarHandlerMetadata) -> None:
         """添加一个 Handler，并保持按优先级有序"""
         if "priority" not in handler.extras_configs:
             handler.extras_configs["priority"] = 0
 
+        neg_priority = -handler.extras_configs["priority"]
         self.star_handlers_map[handler.handler_full_name] = handler
-        self._handlers.append(handler)
-        self._handlers.sort(key=lambda h: -h.extras_configs["priority"])
+
+        # Use bisect_right on negated priority to preserve FIFO order on ties.
+        idx = bisect_right(self._neg_priorities, neg_priority)
+        self._neg_priorities.insert(idx, neg_priority)
+        self._handlers.insert(idx, handler)
+
+        bucket = self._handlers_by_event_type.setdefault(handler.event_type, [])
+        bucket_prios = self._neg_priorities_by_event_type.setdefault(
+            handler.event_type, []
+        )
+        bidx = bisect_right(bucket_prios, neg_priority)
+        bucket_prios.insert(bidx, neg_priority)
+        bucket.insert(bidx, handler)
 
     def _print_handlers(self) -> None:
         for handler in self._handlers:
@@ -153,32 +169,31 @@ class StarHandlerRegistry(Generic[T]):
         only_activated=True,
         plugins_name: list[str] | None = None,
     ) -> list[StarHandlerMetadata]:
+        candidates = self._handlers_by_event_type.get(event_type)
+        if not candidates:
+            return []
+
+        filter_plugins = plugins_name is not None and plugins_name != ["*"]
+        allowed_plugins = (
+            set(plugins_name)
+            if filter_plugins and event_type not in _LIFECYCLE_EXEMPT_EVENTS
+            else None
+        )
+        need_plugin = only_activated or filter_plugins
+
         handlers = []
-        for handler in self._handlers:
-            # 过滤事件类型
-            if handler.event_type != event_type:
-                continue
+        for handler in candidates:
             if not handler.enabled:
                 continue
-            # 过滤启用状态
-            if only_activated:
-                plugin = star_map.get(handler.handler_module_path)
-                if not (plugin and plugin.activated):
-                    continue
-            # 过滤插件白名单
-            if plugins_name is not None and plugins_name != ["*"]:
-                plugin = star_map.get(handler.handler_module_path)
+            plugin = star_map.get(handler.handler_module_path) if need_plugin else None
+            if only_activated and not (plugin and plugin.activated):
+                continue
+            if filter_plugins:
                 if not plugin:
                     continue
                 if (
-                    plugin.name not in plugins_name
-                    and event_type
-                    not in (
-                        EventType.OnAstrBotLoadedEvent,
-                        EventType.OnPlatformLoadedEvent,
-                        EventType.OnPluginLoadedEvent,
-                        EventType.OnPluginUnloadedEvent,
-                    )
+                    allowed_plugins is not None
+                    and plugin.name not in allowed_plugins
                     and not plugin.reserved
                 ):
                     continue
@@ -201,10 +216,38 @@ class StarHandlerRegistry(Generic[T]):
     def clear(self) -> None:
         self.star_handlers_map.clear()
         self._handlers.clear()
+        self._neg_priorities.clear()
+        self._handlers_by_event_type.clear()
+        self._neg_priorities_by_event_type.clear()
 
     def remove(self, handler: StarHandlerMetadata) -> None:
         self.star_handlers_map.pop(handler.handler_full_name, None)
-        self._handlers = [h for h in self._handlers if h != handler]
+        kept_handlers: list[StarHandlerMetadata] = []
+        kept_prios: list[int | float] = []
+        for h, prio in zip(self._handlers, self._neg_priorities):
+            if h != handler:
+                kept_handlers.append(h)
+                kept_prios.append(prio)
+        self._handlers = kept_handlers
+        self._neg_priorities = kept_prios
+
+        bucket = self._handlers_by_event_type.get(handler.event_type)
+        if bucket is not None:
+            bucket_prios = self._neg_priorities_by_event_type[handler.event_type]
+            new_bucket: list[StarHandlerMetadata] = []
+            new_bucket_prios: list[int | float] = []
+            for h, prio in zip(bucket, bucket_prios):
+                if h != handler:
+                    new_bucket.append(h)
+                    new_bucket_prios.append(prio)
+            if new_bucket:
+                self._handlers_by_event_type[handler.event_type] = new_bucket
+                self._neg_priorities_by_event_type[handler.event_type] = (
+                    new_bucket_prios
+                )
+            else:
+                del self._handlers_by_event_type[handler.event_type]
+                del self._neg_priorities_by_event_type[handler.event_type]
 
     def __iter__(self):
         return iter(self._handlers)
@@ -280,3 +323,13 @@ class StarHandlerMetadata(Generic[H]):
             "priority",
             0,
         )
+
+
+_LIFECYCLE_EXEMPT_EVENTS = frozenset(
+    {
+        EventType.OnAstrBotLoadedEvent,
+        EventType.OnPlatformLoadedEvent,
+        EventType.OnPluginLoadedEvent,
+        EventType.OnPluginUnloadedEvent,
+    }
+)
