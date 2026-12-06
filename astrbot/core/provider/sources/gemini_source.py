@@ -38,7 +38,6 @@ from .request_retry import retry_provider_request
 
 GEMINI_3_FALLBACK_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
 GEMINI_3_THINKING_LEVELS = {
-    "gemini-3.1-pro-preview": ("LOW", "MEDIUM", "HIGH"),
     "gemini-3.5-flash-lite": ("MINIMAL", "LOW", "MEDIUM", "HIGH"),
     "gemini-3.8-flash": ("LOW", "MEDIUM", "HIGH"),
 }
@@ -243,7 +242,7 @@ class ProviderGoogleGenAI(Provider):
         """
         model = cast(str, payloads.get("model", self.get_model()))
         model_name = _normalize_gemini_model_name(model)
-        is_gemini_3 = model_name.startswith("gemini-3")
+        is_gemini_3 = re.match(r"gemini-3(?:[.-]|$)", model_name) is not None
         is_gemini_4 = model_name.startswith("gemini-4")
         if not modalities or is_gemini_4:
             modalities = ["TEXT"]
@@ -281,16 +280,14 @@ class ProviderGoogleGenAI(Provider):
         if has_func_decl:
             # Built-in tools + function calling on Gemini 3/4 require server-side
             # tool invocations and VALIDATED (or ANY) mode instead of AUTO.
-            combines_tools = has_builtin_tool and (
-                is_gemini_4 or model_name.startswith(("gemini-3-", "gemini-3."))
-            )
+            combines_tools = has_builtin_tool and (is_gemini_3 or is_gemini_4)
             if tool_choice == "required":
                 mode = types.FunctionCallingConfigMode.ANY
             elif combines_tools:
                 mode = types.FunctionCallingConfigMode.VALIDATED
             else:
                 mode = types.FunctionCallingConfigMode.AUTO
-            tool_config_kwargs = {
+            tool_config_values: dict[str, types.FunctionCallingConfig | bool] = {
                 "function_calling_config": types.FunctionCallingConfig(mode=mode),
             }
             if combines_tools:
@@ -299,14 +296,14 @@ class ProviderGoogleGenAI(Provider):
                     "include_server_side_tool_invocations"
                     in types.ToolConfig.model_fields
                 ):
-                    tool_config_kwargs["include_server_side_tool_invocations"] = True
+                    tool_config_values["include_server_side_tool_invocations"] = True
                 else:
                     logger.warning(
                         "Gemini built-in tool combination with function calling "
                         "requires google-genai>=1.68.0; the installed SDK does not "
                         "support it."
                     )
-            tool_config = types.ToolConfig(**tool_config_kwargs)
+            tool_config = types.ToolConfig.model_validate(tool_config_values)
 
         extra_body = self.provider_config.get("custom_extra_body")
         if extra_body is None:

@@ -2623,7 +2623,7 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
                 "id": "chatcmpl-stream",
                 "object": "chat.completion.chunk",
                 "created": 0,
-                "model": "gemini-3-pro-preview",
+                "model": "gemini-3.8-flash",
                 "choices": [
                     {"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}
                 ],
@@ -2640,7 +2640,7 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
                 "id": "chatcmpl-test",
                 "object": "chat.completion",
                 "created": 0,
-                "model": "gemini-3-pro-preview",
+                "model": "gemini-3.8-flash",
                 "choices": [
                     {
                         "index": 0,
@@ -2662,7 +2662,7 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
     provider = _make_provider(
         {
             "provider": "google",
-            "model": "gemini-3-pro-preview",
+            "model": "gemini-3.8-flash",
             "custom_extra_body": raw_custom,
         }
     )
@@ -2670,7 +2670,7 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
     provider.client._client._transport = httpx.MockTransport(handler)
     try:
         payloads = {
-            "model": "gemini-3-pro-preview",
+            "model": "gemini-3.8-flash",
             "messages": [{"role": "user", "content": "hi"}],
         }
         if streaming:
