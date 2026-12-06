@@ -120,7 +120,6 @@
     "website": "Сайт",
     "setupGuide": "Руководство по подключению",
         "selector": {
-          "ssycloud": "SSYCloud",
           "title": "Новый провайдер моделей",
           "sponsors": "Спонсоры",
           "sponsorInfoTitle": "Спонсоры AstrBot",
@@ -164,6 +163,17 @@
         }
     },
     "models": {
+        "reasoningEffort": {
+            "none": "Выкл.",
+            "auto": "Авто",
+            "minimal": "Минимальный",
+            "low": "Низкий",
+            "medium": "Средний",
+            "high": "Высокий",
+            "xhigh": "Очень высокий",
+            "max": "Max",
+            "ultra": "Ultra"
+        },
         "title": "Модели",
         "available": "Доступные модели",
         "configured": "Настроенные модели",

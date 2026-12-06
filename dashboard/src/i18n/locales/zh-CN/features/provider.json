@@ -120,7 +120,6 @@
     "website": "官网",
     "setupGuide": "接入帮助",
     "selector": {
-      "ssycloud": "SSYCloud 胜算云",
       "title": "新建模型提供商",
       "sponsors": "赞助商",
       "sponsorInfoTitle": "AstrBot 赞助商",
@@ -164,6 +163,17 @@
     }
   },
   "models": {
+    "reasoningEffort": {
+      "none": "关闭",
+      "auto": "自动",
+      "minimal": "最低",
+      "low": "轻度",
+      "medium": "中",
+      "high": "高",
+      "xhigh": "极高",
+      "max": "Max",
+      "ultra": "Ultra"
+    },
     "title": "模型",
     "available": "可用模型",
     "configured": "已配置的模型",
