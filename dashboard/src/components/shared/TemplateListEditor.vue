@@ -1,6 +1,19 @@
 <template>
   <div class="template-list-editor">
     <div class="top-bar d-flex align-center justify-end mb-3">
+      <v-btn
+        v-if="showResetList"
+        icon
+        size="small"
+        variant="text"
+        color="primary"
+        class="top-bar-reset"
+        :title="resetListText"
+        :aria-label="resetListText"
+        @click="resetList"
+      >
+        <v-icon>mdi-restore</v-icon>
+      </v-btn>
       <v-menu transition="fade-transition">
         <template #activator="{ props: menuProps }">
           <v-btn
@@ -24,19 +37,6 @@
           </v-list-item>
         </v-list>
       </v-menu>
-      <v-btn
-        v-if="showResetList"
-        icon
-        size="small"
-        variant="text"
-        color="primary"
-        class="top-bar-reset"
-        :title="resetListText"
-        :aria-label="resetListText"
-        @click="resetList"
-      >
-        <v-icon>mdi-restore</v-icon>
-      </v-btn>
     </div>
 
     <v-alert
