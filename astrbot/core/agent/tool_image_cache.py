@@ -21,6 +21,34 @@ from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 MAX_CONTEXT_IMAGE_BYTES = 512 * 1024
 MAX_CONTEXT_IMAGES_BYTES = 2 * 1024 * 1024
 
+_HIGH_BIT_DEPTH_MODES = frozenset({"I", "I;16", "I;16B", "I;16L", "F"})
+
+
+def _to_context_rgb(image: Image.Image) -> Image.Image:
+    """Flatten an image to 8-bit RGB without clipping high-bit-depth values.
+
+    Pillow's plain ``convert("RGB")`` truncates 16-bit data, so normalize the
+    observed range before dropping to 8 bits. Transparent images are composited
+    on white, matching the JPEG context copy.
+    """
+    if image.mode in _HIGH_BIT_DEPTH_MODES:
+        low, high = image.getextrema()
+        if high > low:
+            image = image.point(
+                lambda value: (value - low) * 255.0 / (high - low)
+            ).convert("L")
+        else:
+            image = image.convert("L")
+
+    if image.mode in ("RGBA", "LA"):
+        alpha = image.getchannel("A")
+        background = Image.new("RGB", image.size, "white")
+        background.paste(image.convert("RGB"), mask=alpha)
+        return background
+    if image.mode != "RGB":
+        return image.convert("RGB")
+    return image
+
 
 @dataclass
 class CachedImage:
@@ -150,13 +178,7 @@ class ToolImageCache:
                 # Flatten alpha onto white and use JPEG: a 1280px page
                 # screenshot lands far below the per-image budget, while a
                 # PNG of a noisy page can exceed it even after resizing.
-                if image.mode in ("RGBA", "LA"):
-                    alpha = image.getchannel("A")
-                    background = Image.new("RGB", image.size, "white")
-                    background.paste(image.convert("RGB"), mask=alpha)
-                    image = background
-                elif image.mode != "RGB":
-                    image = image.convert("RGB")
+                image = _to_context_rgb(image)
 
                 for edge, quality in ((max_size, 82), (max_size, 65), (1024, 65)):
                     candidate = image.copy()
