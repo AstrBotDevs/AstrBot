@@ -1,5 +1,6 @@
 <script setup>
 import { useI18n } from '@/i18n/composables';
+import { refreshSidebarLogos } from '@/composables/usePluginSidebarItems';
 import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { AppWindow, CircleHelp, Pin, PinOff, Puzzle, User, X } from '@lucide/vue';
@@ -56,7 +57,9 @@ const iconUrl = computed(() => [props.item?.iconUrl, props.item?.logoUrl].find(
 ));
 
 const markIconFailed = (event) => {
-  failedIconUrls.value.add(event.currentTarget.getAttribute('src'));
+  const url = event.currentTarget.getAttribute('src');
+  failedIconUrls.value.add(url);
+  if (url === props.item.logoUrl) refreshSidebarLogos(url);
 };
 
 </script>

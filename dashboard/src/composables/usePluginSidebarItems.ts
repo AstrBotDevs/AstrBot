@@ -108,17 +108,25 @@ function buildPluginGroups(plugins: PluginEntry[], locale: string): menu[] {
 }
 
 let initialFetched = false;
+let pendingFetch: Promise<void> | undefined;
 
-async function initPluginState() {
-  if (initialFetched) return;
-  initialFetched = true;
+async function fetchPluginState() {
+  const previous = pluginSidebarState.plugins;
   try {
     const res = await pluginApi.list();
-    if (res.data?.status === "ok") {
+    if (res.data?.status === "ok" && pluginSidebarState.plugins === previous) {
       pluginSidebarState.plugins = res.data.data ?? [];
     }
   } catch {
-    // 静默失败，后续 getExtensions() 会补充
+    // Keep the current menu and its fallback icons on a failed refresh.
+  } finally {
+    pendingFetch = undefined;
+  }
+}
+
+export function refreshSidebarLogos(failedUrl: string) {
+  if (pluginSidebarState.plugins.some((plugin) => plugin.logo === failedUrl)) {
+    pendingFetch ??= fetchPluginState();
   }
 }
 
@@ -139,7 +147,11 @@ export function usePluginSidebarItems() {
   }
 
   onMounted(async () => {
-    await initPluginState();
+    if (!initialFetched) {
+      initialFetched = true;
+      pendingFetch ??= fetchPluginState();
+    }
+    await pendingFetch;
     refreshItems();
   });
 
