@@ -293,6 +293,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     ) -> None:
         self._events = AgentEventStream[RunnerEventPayload | AgentResponse]()
         self._message_id = str(uuid.uuid4())
+        self._message_parts: list[PlainOutput | ReasoningOutput] = []
+        self._message_buffers: list[list[str]] = []
+        self._message_content: tuple[OutputComponent, ...] | None = None
+        self._message_indices: dict[str, int] = {}
+        self._message_closed = False
+        self._message_status = TurnStatus.COMPLETED
         self.req = request
         self._conversation_event_sink = conversation_event_sink
         self._pending_assistant_event: AgentResponse | None = None
@@ -525,12 +531,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         awaitable: T.Awaitable[AwaitableResultT],
         *,
         interrupt_for_steering: bool = False,
+        waiters: set[asyncio.Task[T.Any]] | None = None,
     ) -> AwaitableResultT | None:
         """Await work until completion, stop, or an allowed steer.
 
         Args:
             awaitable: Operation to execute.
             interrupt_for_steering: Allow pending input to preempt model generation.
+            waiters: Optional pre-created signal tasks reused across stream chunks.
 
         Returns:
             The operation result, or None when user cancellation wins the race.
@@ -541,13 +549,18 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             Exception: Any exception raised by the awaited operation.
         """
         operation_task = asyncio.ensure_future(awaitable)
-        abort_task = asyncio.create_task(self._abort_signal.wait())
-        waiters = {abort_task}
-        if interrupt_for_steering:
-            waiters.add(asyncio.create_task(self._steering_signal.wait()))
+        owns_waiters = waiters is None
+        if waiters is None:
+            active_waiters: set[asyncio.Task[T.Any]] = {
+                asyncio.create_task(self._abort_signal.wait())
+            }
+            if interrupt_for_steering:
+                active_waiters.add(asyncio.create_task(self._steering_signal.wait()))
+        else:
+            active_waiters = waiters
         try:
             await asyncio.wait(
-                {operation_task, *waiters},
+                {operation_task, *active_waiters},
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if not self._is_stop_requested() and not (
@@ -565,9 +578,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             await asyncio.gather(operation_task, return_exceptions=True)
             raise
         finally:
-            for waiter in waiters:
-                waiter.cancel()
-            await asyncio.gather(*waiters, return_exceptions=True)
+            if owns_waiters:
+                for waiter in active_waiters:
+                    waiter.cancel()
+                await asyncio.gather(*active_waiters, return_exceptions=True)
 
     async def _recorded_responses(
         self,
@@ -594,6 +608,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 await self._events.emit(completed)
         self._message_id = str(uuid.uuid4())
         self._message_parts.clear()
+        self._message_buffers.clear()
         self._message_indices.clear()
         self._message_content = None
         self._message_closed = False
@@ -635,6 +650,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     if final.completion_text:
                         parts.append(TextPart(text=final.completion_text))
                 else:
+                    self._flush_message_buffers()
                     parts = [
                         ThinkPart(think=part.text or "")
                         if isinstance(part, ReasoningOutput)
@@ -701,11 +717,17 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 raise _ModelInterruptedBySteering
             if streaming:
                 stream = iterate_in_task(self.provider.text_chat_stream(**payload))
+                stream_waiters: set[asyncio.Task[T.Any]] = {
+                    asyncio.create_task(self._abort_signal.wait()),
+                    asyncio.create_task(self._steering_signal.wait()),
+                }
                 try:
                     while True:
                         try:
                             response = await self._await_or_stop(
-                                anext(stream), interrupt_for_steering=True
+                                anext(stream),
+                                interrupt_for_steering=True,
+                                waiters=stream_waiters,
                             )
                         except StopAsyncIteration:
                             break
@@ -724,6 +746,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             await settle()
                         yield response
                 finally:
+                    for waiter in stream_waiters:
+                        waiter.cancel()
+                    await asyncio.gather(*stream_waiters, return_exceptions=True)
                     await self._close_executor(stream)
             else:
                 response = await self._await_or_stop(
@@ -1149,6 +1174,21 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             },
         )
 
+    def _flush_message_buffers(self) -> None:
+        """Materialize buffered stream chunks into PlainOutput and ReasoningOutput parts."""
+        for index, chunks in enumerate(self._message_buffers):
+            if not chunks or index >= len(self._message_parts):
+                continue
+            if len(chunks) > 1 or (self._message_parts[index].text or "") != chunks[0]:
+                joined = "".join(chunks)
+                chunks[:] = [joined]
+                part = self._message_parts[index]
+                self._message_parts[index] = (
+                    ReasoningOutput(text=joined)
+                    if isinstance(part, ReasoningOutput)
+                    else PlainOutput(text=joined)
+                )
+
     def _finish_message(
         self, status: TurnStatus | None = None
     ) -> MessageCompleted | None:
@@ -1164,6 +1204,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             not self._message_parts and self._message_content is None
         ):
             return None
+        self._flush_message_buffers()
         self._message_closed = True
         return MessageCompleted(
             message_id=self._message_id,
@@ -1181,9 +1222,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             Standard payloads after provider processing and existing hooks.
         """
         self._message_id = str(uuid.uuid4())
-        self._message_parts: list[PlainOutput | ReasoningOutput] = []
-        self._message_content: tuple[OutputComponent, ...] | None = None
-        self._message_indices: dict[str, int] = {}
+        self._message_parts = []
+        self._message_buffers = []
+        self._message_content = None
+        self._message_indices = {}
         self._message_closed = False
         self._message_status = TurnStatus.COMPLETED
         if self._conversation_event_sink is not None and not self._context_initialized:
@@ -1304,17 +1346,20 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         if key not in self._message_indices:
                             self._message_indices[key] = len(self._message_parts)
                             self._message_parts.append(
-                                ReasoningOutput(text="")
+                                ReasoningOutput.model_construct(text="")
                                 if reasoning
-                                else PlainOutput(text="")
+                                else PlainOutput.model_construct(text="")
                             )
+                            self._message_buffers.append([])
                         index = self._message_indices[key]
-                        accumulated = (self._message_parts[index].text or "") + text
-                        self._message_parts[index] = (
-                            ReasoningOutput(text=accumulated)
-                            if reasoning
-                            else PlainOutput(text=accumulated)
-                        )
+                        while len(self._message_buffers) <= index:
+                            existing_text = self._message_parts[
+                                len(self._message_buffers)
+                            ].text
+                            self._message_buffers.append(
+                                [existing_text] if existing_text else []
+                            )
+                        self._message_buffers[index].append(text)
                         event_type = ReasoningDelta if reasoning else TextDelta
                         yield event_type(
                             message_id=self._message_id, part_index=index, text=text

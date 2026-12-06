@@ -702,3 +702,54 @@ async def test_error_cards_survive_stream_completion_and_history(
             run.task.cancel()
             await asyncio.gather(run.task, return_exceptions=True)
         chat_service.webchat_queue_mgr.remove_queues(session_id)
+
+
+@pytest.mark.asyncio
+async def test_streaming_chunks_defer_message_parts_materialization_until_final(
+    chat_service_instance, monkeypatch
+):
+    from astrbot.core.platform.sources.webchat.webchat_event import WebChatMessageEvent
+
+    service = chat_service_instance
+    session_id = "existing-session"
+    stream = await service.build_chat_stream(
+        "alice",
+        {"message": "hello", "session_id": session_id},
+    )
+    run = next(iter(service.chat_runs.values()))
+    build_calls = 0
+    orig_build = chat_service.BotMessageAccumulator.build_message_parts
+
+    def counted_build(self, *, final=False):
+        nonlocal build_calls
+        build_calls += 1
+        return orig_build(self, final=final)
+
+    monkeypatch.setattr(
+        chat_service.BotMessageAccumulator, "build_message_parts", counted_build
+    )
+    try:
+        await anext(stream)
+        for idx in range(20):
+            await chat_service.webchat_queue_mgr.put_back_queue(
+                run.run_id,
+                {
+                    "type": "plain",
+                    "data": f"chunk-{idx} ",
+                    "streaming": True,
+                    "message_id": run.run_id,
+                },
+            )
+        await WebChatMessageEvent._send(run.run_id, None, session_id)
+        _ = [_decode_sse_event(frame) async for frame in stream]
+        await asyncio.wait_for(run.task, timeout=1)
+        assert build_calls == 1
+        assert run.message_parts == [
+            {"type": "plain", "text": "".join(f"chunk-{i} " for i in range(20))}
+        ]
+    finally:
+        await stream.aclose()
+        if run.task and not run.task.done():
+            run.task.cancel()
+            await asyncio.gather(run.task, return_exceptions=True)
+        chat_service.webchat_queue_mgr.remove_queues(session_id)
