@@ -16,6 +16,11 @@ from PIL import Image, ImageOps
 from astrbot import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
+# A tool result may contain several screenshots. Keep each context copy well
+# under the old multi-MB size, and cap the whole batch too.
+MAX_CONTEXT_IMAGE_BYTES = 512 * 1024
+MAX_CONTEXT_IMAGES_BYTES = 2 * 1024 * 1024
+
 
 @dataclass
 class CachedImage:
@@ -138,22 +143,35 @@ class ToolImageCache:
                 width, height = image.size
                 if (
                     max(width, height) <= max_size
-                    and Path(file_path).stat().st_size <= 2 * 1024 * 1024
+                    and Path(file_path).stat().st_size <= MAX_CONTEXT_IMAGE_BYTES
                 ):
                     return self.get_image_base64_by_path(file_path, mime_type)
 
-                image.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
-                keep_alpha = image.mode in ("RGBA", "LA")
-                output = BytesIO()
-                if keep_alpha:
-                    image.save(output, format="PNG", optimize=True)
-                    out_mime = "image/png"
-                else:
-                    if image.mode != "RGB":
-                        image = image.convert("RGB")
-                    image.save(output, format="JPEG", quality=85, optimize=True)
-                    out_mime = "image/jpeg"
-                return base64.b64encode(output.getvalue()).decode("ascii"), out_mime
+                # Flatten alpha onto white and use JPEG: a 1280px page
+                # screenshot lands far below the per-image budget, while a
+                # PNG of a noisy page can exceed it even after resizing.
+                if image.mode in ("RGBA", "LA"):
+                    alpha = image.getchannel("A")
+                    background = Image.new("RGB", image.size, "white")
+                    background.paste(image.convert("RGB"), mask=alpha)
+                    image = background
+                elif image.mode != "RGB":
+                    image = image.convert("RGB")
+
+                for edge, quality in ((max_size, 82), (max_size, 65), (1024, 65)):
+                    candidate = image.copy()
+                    candidate.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+                    output = BytesIO()
+                    candidate.save(
+                        output, format="JPEG", quality=quality, optimize=True
+                    )
+                    data = output.getvalue()
+                    if len(data) <= MAX_CONTEXT_IMAGE_BYTES:
+                        return base64.b64encode(data).decode("ascii"), "image/jpeg"
+                logger.warning(
+                    f"Skipping tool image {file_path}: cannot fit the context budget"
+                )
+                return None
         except Exception as e:
             logger.warning(f"Failed to resize tool image {file_path}: {e}")
             # A small image is still safe to embed; an image the resizer could
@@ -161,7 +179,7 @@ class ToolImageCache:
             # one bad format re-creates the context blow-up this method exists
             # to prevent.
             try:
-                if Path(file_path).stat().st_size <= 2 * 1024 * 1024:
+                if Path(file_path).stat().st_size <= MAX_CONTEXT_IMAGE_BYTES:
                     return self.get_image_base64_by_path(file_path, mime_type)
             except OSError:
                 pass

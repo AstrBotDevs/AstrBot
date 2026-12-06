@@ -1647,12 +1647,23 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if supports_image:
                 # Build user message with images for LLM to review
                 image_parts = []
+                context_bytes = 0
                 for cached_img in cached_images:
                     img_data = tool_image_cache.get_image_base64_for_context(
                         cached_img.file_path, cached_img.mime_type
                     )
                     if img_data:
                         base64_data, mime_type = img_data
+                        if (
+                            context_bytes + len(base64_data)
+                            > tool_image_cache.MAX_CONTEXT_IMAGES_BYTES
+                        ):
+                            logger.warning(
+                                "Skipping tool image %s: batch context budget exceeded",
+                                cached_img.file_path,
+                            )
+                            continue
+                        context_bytes += len(base64_data)
                         image_parts.append(
                             TextPart(
                                 text=f"[Image from tool '{cached_img.tool_name}', path='{cached_img.file_path}']"
