@@ -63,6 +63,7 @@
     "@vitejs/plugin-vue": "5.2.4",
     "@vue/tsconfig": "^0.4.0",
     "eslint": "^9.39.0",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-vuejs-accessibility": "^2.6.3",
     "prettier": "^3.10.2",
     "sass": "1.66.1",
