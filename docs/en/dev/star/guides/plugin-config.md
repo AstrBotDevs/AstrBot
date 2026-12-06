@@ -495,8 +495,6 @@ Beyond the selectors illustrated above, the WebUI config renderer also supports 
 | `select_providers` | `list` | Multi-select chat model providers |
 | `select_agent_configs` | `list` | Multi-select subagent configurations |
 | `select_plugin_set` | `list` / `bool` | Select a plugin set (supports `"selection_only": true`) |
-| `provider_pool` | `list` | Select a chat provider pool |
-| `persona_pool` | `list` | Select a persona pool |
 
 ## Common fields
 

@@ -189,7 +189,7 @@ class FakePlatformEvent(AstrMessageEvent):
         await super().send(message)  # 需要最后加上这一段，执行父类的 send 方法。
 ```
 
-如果平台通过 HTTP 回调接收事件，可接入 AstrBot 的统一 Webhook 机制：在 `register_platform_adapter` 所属配置模板中开启 `unified_webhook_mode` 并实现 `Platform.webhook_callback(self, request)`（具体接入方式参见 [统一 Webhook 模式](../use/unified-webhook.md)）。
+如果平台通过 HTTP 回调接收事件，可接入 AstrBot 的统一 Webhook 机制：在配置模板中提供 `unified_webhook_mode` 与 `webhook_uuid`，为每个适配器实例生成并持久化唯一且非空的 `webhook_uuid`（内置的 `ensure_platform_webhook_config()` 仅自动为内置平台生成 UUID，而 `Platform.unified_webhook()` 要求两者同时满足），并实现 `Platform.webhook_callback(self, request)` 处理 `/api/platform/webhook/{webhook_uuid}` 请求（详见 [统一 Webhook 模式](../use/unified-webhook.md)）。
 
 ## 媒体消息处理
 

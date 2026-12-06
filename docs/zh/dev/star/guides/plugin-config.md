@@ -495,8 +495,6 @@ class GreetingPlugin(Star):
 | `select_providers` | `list` | 多选对话模型提供商 |
 | `select_agent_configs` | `list` | 多选子代理专用配置 |
 | `select_plugin_set` | `list` / `bool` | 选择插件集合（支持 `"selection_only": true`） |
-| `provider_pool` | `list` | 选择模型提供商池 |
-| `persona_pool` | `list` | 选择人格池 |
 
 ## 通用字段
 

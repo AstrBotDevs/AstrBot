@@ -196,7 +196,7 @@ class FakePlatformEvent(AstrMessageEvent):
         )  # Must be called at the end to invoke the parent class's send method.
 ```
 
-If your platform receives events over HTTP callbacks, you can integrate with AstrBot's Unified Webhook mode by enabling `unified_webhook_mode` in your adapter's config template and implementing `Platform.webhook_callback(self, request)` (see [Unified Webhook Mode](../use/unified-webhook.md)).
+If your platform receives events over HTTP callbacks, you can integrate with AstrBot's Unified Webhook mode: include `unified_webhook_mode` and `webhook_uuid` in your adapter's config template, generate and persist a unique, non-empty `webhook_uuid` per adapter instance (`ensure_platform_webhook_config()` only auto-generates UUIDs for built-in platforms in `WEBHOOK_SUPPORTED_PLATFORMS`, while `Platform.unified_webhook()` requires both), and implement `Platform.webhook_callback(self, request)` to handle requests to `/api/platform/webhook/{webhook_uuid}` (see [Unified Webhook Mode](../use/unified-webhook.md)).
 
 ## Media Message Handling
 
