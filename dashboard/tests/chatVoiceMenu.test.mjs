@@ -16,11 +16,16 @@ const i18n = {
     tm: (key, params) => (params ? `${key}(${Object.values(params)})` : key),
   }),
 };
-// Renders the activator and the items, keeping the menu's v-model.
+// Like Vuetify's menu: the activator toggles v-model, and items render only while open.
 const styledMenu = {
   default: {
-    setup: (_, { attrs, slots }) => () =>
-      h("menu", attrs, [slots.activator?.({ props: {} }), slots.default?.()]),
+    props: ["modelValue"],
+    emits: ["update:modelValue"],
+    setup: (props, { emit, slots }) => () =>
+      h("menu", { open: props.modelValue }, [
+        slots.activator?.({ props: { onClick: () => emit("update:modelValue", !props.modelValue) } }),
+        props.modelValue ? slots.default?.() : null,
+      ]),
   },
 };
 
@@ -111,7 +116,7 @@ const mountMenu = (props, globals) =>
     globals,
   );
 
-test("one click dictates; the menu offers dictation, then sending audio", () => {
+test("one click dictates; the caret opens the menu with dictation, then sending audio", async () => {
   const view = mountMenu(
     { sttAvailable: true },
     { matchMedia: () => ({ matches: true }), navigator: { platform: "MacIntel" } },
@@ -119,6 +124,9 @@ test("one click dictates; the menu offers dictation, then sending audio", () => 
   // On macOS the caret's tooltip names Control+B for holding to send audio.
   assert.match(view.text(view.all("button")[1]), /voice\.holdHint\(Control\+B\)/);
   view.all("button")[0].props.onClick();
+  view.all("button")[1].props.onClick();
+  await vue.nextTick();
+  assert.equal(view.all("menu")[0].props.open, true);
   const rows = view.all("li");
   assert.deepEqual(
     rows.map((row) => view.text(row).trim()),
@@ -137,7 +145,7 @@ test("without a speech-to-text model the mic opens the menu, which leads to the 
   const view = mountMenu({ sttAvailable: false });
   view.all("button")[0].props.onClick();
   await vue.nextTick();
-  assert.equal(view.all("menu")[0].props.modelValue, true);
+  assert.equal(view.all("menu")[0].props.open, true);
   const [dictate] = view.all("li");
   assert.match(view.text(dictate), /voice\.noSttModel ·\s*voice\.configure/);
   dictate.props.onClick();
@@ -189,6 +197,7 @@ function mountInput(props) {
         removeEventListener() {},
       },
       window: { setTimeout, clearTimeout, innerHeight: 900, matchMedia: () => ({}) },
+      clearTimeout,
       console: { warn() {}, error() {} },
     },
   );
@@ -210,6 +219,12 @@ test("holding Ctrl+B anywhere on the page for half a second records audio", asyn
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.deepEqual(view.events, []);
   await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(view.events, [["startRecording", "audio"]]);
+  // Leaving the chat page while the key is held does not start a recording.
+  listeners.keyup({ keyCode: 66 });
+  listeners.keydown(ctrlB("BODY"));
+  view.all("textarea")[0].offsetParent = null;
+  await new Promise((resolve) => setTimeout(resolve, 600));
   assert.deepEqual(view.events, [["startRecording", "audio"]]);
   view.stop();
 });

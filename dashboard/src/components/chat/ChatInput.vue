@@ -1010,7 +1010,9 @@ function handleCtrlB(e: KeyboardEvent) {
   if (ctrlKeyDown.value) return;
   ctrlKeyDown.value = true;
   ctrlKeyTimer.value = window.setTimeout(() => {
-    if (ctrlKeyDown.value && !props.recordingMode && !props.disabled) {
+    // The page may have been left while the key was held.
+    const visible = !!inputField.value?.offsetParent;
+    if (visible && ctrlKeyDown.value && !props.recordingMode && !props.disabled) {
       emit("startRecording", "audio");
     }
   }, ctrlKeyLongPressThreshold);
