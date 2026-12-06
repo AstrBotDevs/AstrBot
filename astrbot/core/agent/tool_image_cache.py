@@ -7,7 +7,10 @@ import base64
 import os
 import time
 from dataclasses import dataclass, field
+from io import BytesIO
 from typing import ClassVar
+
+from PIL import Image, ImageOps
 
 from astrbot import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
@@ -105,6 +108,45 @@ class ToolImageCache:
             file_path=file_path,
             mime_type=mime_type,
         )
+
+    def get_image_base64_for_context(
+        self,
+        file_path: str,
+        mime_type: str = "image/png",
+        max_size: int = 1280,
+    ) -> tuple[str, str] | None:
+        """Return base64 for the model context, bounded by longest edge.
+
+        The cached file stays untouched so the user can still receive the
+        original. Tool results such as full-page screenshots must not be
+        persisted into the conversation at their original multi-megabyte size:
+        every later turn would resend them.
+        """
+        try:
+            with Image.open(file_path) as source:
+                image = ImageOps.exif_transpose(source)
+                width, height = image.size
+                if (
+                    max(width, height) <= max_size
+                    and os.path.getsize(file_path) <= 2 * 1024 * 1024
+                ):
+                    return self.get_image_base64_by_path(file_path, mime_type)
+
+                image.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+                keep_alpha = image.mode in ("RGBA", "LA")
+                output = BytesIO()
+                if keep_alpha:
+                    image.save(output, format="PNG", optimize=True)
+                    out_mime = "image/png"
+                else:
+                    if image.mode != "RGB":
+                        image = image.convert("RGB")
+                    image.save(output, format="JPEG", quality=85, optimize=True)
+                    out_mime = "image/jpeg"
+                return base64.b64encode(output.getvalue()).decode("ascii"), out_mime
+        except Exception as e:
+            logger.warning(f"Failed to resize tool image {file_path}: {e}")
+            return self.get_image_base64_by_path(file_path, mime_type)
 
     def get_image_base64_by_path(
         self, file_path: str, mime_type: str = "image/png"

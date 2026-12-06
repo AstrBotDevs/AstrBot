@@ -1648,7 +1648,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 # Build user message with images for LLM to review
                 image_parts = []
                 for cached_img in cached_images:
-                    img_data = tool_image_cache.get_image_base64_by_path(
+                    img_data = tool_image_cache.get_image_base64_for_context(
                         cached_img.file_path, cached_img.mime_type
                     )
                     if img_data:
