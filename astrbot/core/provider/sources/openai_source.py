@@ -686,6 +686,21 @@ class ProviderOpenAIOfficial(Provider):
             tool_calls = msg.get("tool_calls")
             reasoning_content = msg.get("reasoning_content")
 
+            # Some OpenAI-compatible gateways translate assistant text-parts
+            # arrays lossily (notably to Anthropic), leaving the model unable
+            # to see its own previous replies. A pure-text assistant turn is
+            # valid as a plain string, so collapse it before sending.
+            if (
+                isinstance(content, list)
+                and content
+                and all(
+                    isinstance(part, dict) and part.get("type") == "text"
+                    for part in content
+                )
+            ):
+                content = "".join(str(part.get("text") or "") for part in content)
+                msg["content"] = content
+
             if tool_calls:
                 if not isinstance(tool_calls, list):
                     tool_calls = None
