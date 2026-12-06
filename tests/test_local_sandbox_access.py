@@ -23,6 +23,9 @@ from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
     seatbelt,
     unix,
 )
+from astrbot.core.astr_agent_runtime.computer.process_sandbox.base import (
+    SandboxTimeoutError,
+)
 from astrbot.core.astr_agent_runtime.tools.computer_tools import fs, python, shell
 from astrbot.dashboard.services import stat_service
 
@@ -239,22 +242,36 @@ print("virtualenv is read-only")
 @pytest.mark.parametrize("filesystem_scope", ["workspace", "host"])
 def test_local_sandbox_resolves_dns_with_network_enabled(tmp_path, filesystem_scope):
     """Resolve a public hostname through the operating system's real DNS resolver."""
-    result = create_process_sandbox().run(
-        [
-            sys.executable,
-            "-c",
-            "import socket; "
-            "assert socket.getaddrinfo('example.com', 443, type=socket.SOCK_STREAM); "
-            "print('DNS resolution succeeded')",
-        ],
-        SandboxSpec(
-            workspace=tmp_path,
-            allow_network=True,
-            filesystem_scope=filesystem_scope,
-        ),
-        timeout=20,
-    )
+    # DNS on hosted macOS runners is occasionally slow or briefly unavailable
+    # (mDNSResponder / network hiccups), so one 20-second attempt used to turn
+    # an otherwise green run red (#11682). Retry a few times instead; a real
+    # sandbox regression still fails after the last attempt.
+    result = None
+    last_timeout = None
+    for _ in range(3):
+        try:
+            result = create_process_sandbox().run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import socket; "
+                    "assert socket.getaddrinfo('example.com', 443, type=socket.SOCK_STREAM); "
+                    "print('DNS resolution succeeded')",
+                ],
+                SandboxSpec(
+                    workspace=tmp_path,
+                    allow_network=True,
+                    filesystem_scope=filesystem_scope,
+                ),
+                timeout=20,
+            )
+        except SandboxTimeoutError as exc:
+            last_timeout = exc
+            continue
+        if result.returncode == 0:
+            break
 
+    assert result is not None, last_timeout
     assert result.returncode == 0, result.stderr.decode()
     assert result.stdout.strip() == b"DNS resolution succeeded"
 
@@ -439,7 +456,7 @@ async def test_local_execution_obeys_file_tool_roots(
                     "allow_network": False,
                 }
             },
-        }
+        },
     }
     event = SimpleNamespace(
         role=role,
