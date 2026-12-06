@@ -95,7 +95,7 @@
     "missingTemplate": "找不到对应模板，请删除后重新添加。",
     "unknownTemplate": "未指定模板",
     "resetEntry": "还原此条目的模板默认值",
-    "resetList": "清空全部模板"
+    "resetList": "还原整个列表为默认值"
   },
   "umoSelector": {
     "group": "群聊",

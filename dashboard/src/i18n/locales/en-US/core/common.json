@@ -95,7 +95,7 @@
     "missingTemplate": "Template not found, please remove and add again.",
     "unknownTemplate": "Template not specified",
     "resetEntry": "Reset this entry to template defaults",
-    "resetList": "Clear all templates"
+    "resetList": "Reset the whole list to its default"
   },
   "umoSelector": {
     "group": "Group chat",
