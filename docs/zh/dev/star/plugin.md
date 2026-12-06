@@ -1020,7 +1020,9 @@ API Key、访问令牌和密码等敏感字符串应设置 `"secret": true`。�
 
 ![editor_mode_fullscreen](https://files.astrbot.app/docs/source/images/plugin/image-7.png)
 
-**_special** 字段仅 v4.0.0 之后可用。目前支持填写 `select_provider`, `select_provider_tts`, `select_provider_stt`, `select_persona`，用于让用户快速选择用户在 WebUI 上已经配置好的模型提供商、人设等数据。结果均为字符串。以 select_provider 为例，将呈现以下效果:
+`_special` 字段自 v4.0.0 起可用。`select_persona` 用于选择已配置的人格，保存人格 ID。
+
+模型单选支持 `select_provider`（对话）、`select_provider_stt`（语音识别）、`select_provider_tts`（语音合成）、`select_provider_embedding`（嵌入）、`select_provider_rerank`（重排序）和 `select_provider_decision`（判断）。字段保存所选提供商实例的 ID。下图以 `select_provider` 为例：
 
 ![image](https://files.astrbot.app/docs/source/images/plugin/image.png)
 
