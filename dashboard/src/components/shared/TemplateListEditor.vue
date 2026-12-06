@@ -80,7 +80,7 @@
         </div>
         <div class="d-flex align-center ga-1">
           <v-btn
-            v-if="enableDefaultReset && !isReadonly && isEntryModified(entry)"
+            v-if="enableDefaultReset && isEntryModified(entry)"
             icon
             size="small"
             variant="text"
@@ -256,12 +256,10 @@ const safeText = (val, fallback) => (val && typeof val === 'string' ? val : fall
 const addButtonText = computed(() => safeText(t('core.common.templateList.addEntry'), '添加条目'))
 const emptyHintText = computed(() => safeText(t('core.common.templateList.empty'), '暂无条目，请先选择模板并添加。'))
 const resetEntryText = computed(() => safeText(t('core.common.templateList.resetEntry'), '还原此条目的模板默认值'))
-const resetListText = computed(() => safeText(t('core.common.templateList.resetList'), '清空全部模板'))
-const isReadonly = computed(() => Boolean(props.listItemMeta?.readonly))
+const resetListText = computed(() => safeText(t('core.common.templateList.resetList'), '还原整个列表为默认值'))
 const showResetList = computed(
   () =>
     props.enableDefaultReset &&
-    !isReadonly.value &&
     Array.isArray(props.modelValue) &&
     isPluginConfigValueModified(props.modelValue, props.listItemMeta)
 )
@@ -417,7 +415,6 @@ function isEntryModified(entry) {
 }
 
 function resetEntry(index) {
-  if (isReadonly.value) return
   const entry = props.modelValue?.[index]
   if (!entry || !isEntryModified(entry)) return
   const next = [...props.modelValue]
