@@ -13,7 +13,7 @@
         </v-chip>
       </div>
     </div>
-    <v-btn size="small" color="primary" variant="tonal" @click="openDialog">
+    <v-btn v-if="!isReadonly" size="small" color="primary" variant="tonal" @click="openDialog">
       {{ resolveButtonText }}
     </v-btn>
   </div>
@@ -55,6 +55,7 @@
                   <v-select
                     v-else-if="template.options"
                     :model-value="isTemplateKeyAdded(templateKey) ? getTemplateValue(templateKey) : template.default ?? null"
+                    :disabled="isReadonly"
                     :items="template.options"
                     :aria-label="getTemplateTitle(template, templateKey)"
                     @update:model-value="updateTemplateValue(templateKey, $event)"
@@ -67,6 +68,7 @@
                     v-else-if="template.type === 'string'"
                     :model-value="getTemplateValue(templateKey)"
                     @update:model-value="updateTemplateValue(templateKey, $event)"
+                    :disabled="isReadonly"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -79,6 +81,7 @@
                     :model-value="getTemplateValue(templateKey)"
                     @update:model-value="updateTemplateValue(templateKey, $event)"
                     :slider="template.slider"
+                    :disabled="isReadonly"
                     :slider-preview="inline ? template.default : undefined"
                     :min="template.min"
                     :max="template.max"
@@ -90,6 +93,7 @@
                     v-else-if="template.type === 'boolean' || template.type === 'bool'"
                     :model-value="getTemplateValue(templateKey)"
                     @update:model-value="updateTemplateValue(templateKey, $event)"
+                    :disabled="isReadonly"
                     density="compact"
                     hide-details
                     color="primary"
@@ -97,7 +101,7 @@
                 </div>
                 <template v-if="!inline">
                   <v-btn
-                    v-if="isTemplateKeyAdded(templateKey)"
+                    v-if="isTemplateKeyAdded(templateKey) && !isReadonly"
                     icon
                     variant="text"
                     size="small"
@@ -121,6 +125,7 @@
               <template #label>
                 <v-text-field
                   v-model="pair.key"
+                  :disabled="isReadonly"
                   :class="{ 'config-field--full-width': inline }"
                   density="compact"
                   variant="outlined"
@@ -137,6 +142,7 @@
                     <v-text-field
                       v-if="pair.type === 'string'"
                       v-model="pair.value"
+                      :disabled="isReadonly"
                       density="compact"
                       variant="outlined"
                       hide-details
@@ -145,6 +151,7 @@
                     <ConfigNumberInput
                       v-else-if="['number', 'float', 'int'].includes(pair.type)"
                       v-model="pair.value"
+                      :disabled="isReadonly"
                       :slider="pair.slider"
                       :placeholder="t('core.common.objectEditor.placeholders.numberValue')"
                       required
@@ -153,6 +160,7 @@
                       <span v-if="inline" class="text-body-1">False</span>
                       <v-switch
                         v-model="pair.value"
+                        :disabled="isReadonly"
                         density="compact"
                         hide-details
                         color="primary"
@@ -163,6 +171,7 @@
                     <v-text-field
                       v-if="pair.type === 'json'"
                       v-model="pair.value"
+                      :disabled="isReadonly"
                       density="compact"
                       variant="outlined"
                       hide-details="auto"
@@ -173,6 +182,7 @@
                     ></v-text-field>
                   </div>
                   <v-btn
+                    v-if="!isReadonly"
                     icon
                     variant="text"
                     size="small"
@@ -196,7 +206,7 @@
       </v-card-text>
 
       <!-- Add new key-value pair section -->
-      <v-card-text v-if="section.showCustom" :class="inline ? 'pa-0' : 'pa-4'">
+      <v-card-text v-if="section.showCustom && !isReadonly" :class="inline ? 'pa-0' : 'pa-4'">
         <ConfigFieldRow :compact="!inline" :label-columns="inline ? 6 : 4">
           <template #label>
             <v-text-field
@@ -292,6 +302,11 @@ const props = defineProps({
   maxDisplayItems: {
     type: Number,
     default: 1
+  },
+  // Host-imposed read-only state, used when the enclosing field or list is readonly.
+  readonly: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -299,6 +314,7 @@ const { translateIfKey, resolveConfigText } = useConfigTextResolver(props)
 
 const emit = defineEmits(['update:modelValue'])
 
+const isReadonly = computed(() => props.readonly || Boolean(props.itemMeta?.readonly))
 const resolveButtonText = computed(() => props.buttonText || t('core.common.list.modifyButton'))
 const resolveDialogTitle = computed(() => props.dialogTitle || t('core.common.objectEditor.dialogTitle'))
 

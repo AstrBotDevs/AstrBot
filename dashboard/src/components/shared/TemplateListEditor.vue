@@ -14,7 +14,7 @@
       >
         <v-icon>mdi-restore</v-icon>
       </v-btn>
-      <v-menu transition="fade-transition">
+      <v-menu v-if="!isReadonly" transition="fade-transition">
         <template #activator="{ props: menuProps }">
           <v-btn
             color="primary"
@@ -80,7 +80,7 @@
         </div>
         <div class="d-flex align-center ga-1">
           <v-btn
-            v-if="enableDefaultReset && isEntryModified(entry)"
+            v-if="enableDefaultReset && !isReadonly && isEntryModified(entry)"
             icon
             size="small"
             variant="text"
@@ -91,7 +91,7 @@
           >
             <v-icon>mdi-restore</v-icon>
           </v-btn>
-          <v-btn icon size="small" variant="text" color="error" @click.stop="removeEntry(entryIndex)">
+          <v-btn v-if="!isReadonly" icon size="small" variant="text" color="error" @click.stop="removeEntry(entryIndex)">
             <v-icon>mdi-delete</v-icon>
           </v-btn>
         </div>
@@ -133,7 +133,7 @@
                         <ConfigDefaultReset
                           :model-value="entry[itemKey][childKey]"
                           :item-meta="childMeta"
-                          :enabled="enableDefaultReset"
+                          :enabled="enableDefaultReset && !isReadonly"
                           @reset="entry[itemKey][childKey] = $event"
                         >
                           <ConfigItemRenderer
@@ -142,6 +142,7 @@
                             :plugin-name="pluginName"
                             :plugin-i18n="pluginI18n"
                             :config-key="templateItemPath(entry.__template_key, `${itemKey}.${childKey}`)"
+                            :readonly="isReadonly"
                           />
                         </ConfigDefaultReset>
                       </v-col>
@@ -172,7 +173,7 @@
                     <ConfigDefaultReset
                       :model-value="entry[itemKey]"
                       :item-meta="itemMeta"
-                      :enabled="enableDefaultReset"
+                      :enabled="enableDefaultReset && !isReadonly"
                       @reset="entry[itemKey] = $event"
                     >
                       <ConfigItemRenderer
@@ -181,6 +182,7 @@
                         :plugin-name="pluginName"
                         :plugin-i18n="pluginI18n"
                         :config-key="templateItemPath(entry.__template_key, itemKey)"
+                        :readonly="isReadonly"
                       />
                     </ConfigDefaultReset>
                   </v-col>
@@ -257,9 +259,12 @@ const addButtonText = computed(() => safeText(t('core.common.templateList.addEnt
 const emptyHintText = computed(() => safeText(t('core.common.templateList.empty'), '暂无条目，请先选择模板并添加。'))
 const resetEntryText = computed(() => safeText(t('core.common.templateList.resetEntry'), '还原此条目的模板默认值'))
 const resetListText = computed(() => safeText(t('core.common.templateList.resetList'), '还原整个列表为默认值'))
+// A readonly template_list is frozen: no adding, deleting, editing or restoring.
+const isReadonly = computed(() => Boolean(props.listItemMeta?.readonly))
 const showResetList = computed(
   () =>
     props.enableDefaultReset &&
+    !isReadonly.value &&
     Array.isArray(props.modelValue) &&
     isPluginConfigValueModified(props.modelValue, props.listItemMeta)
 )
@@ -355,7 +360,7 @@ watch(
 )
 
 function addEntry(templateKey) {
-  if (!templateKey) return
+  if (isReadonly.value || !templateKey) return
   const template = props.templates?.[templateKey]
   if (!template) return
   const newEntry = getTemplateEntryDefaults(template, templateKey)
@@ -364,6 +369,7 @@ function addEntry(templateKey) {
 }
 
 function removeEntry(index) {
+  if (isReadonly.value) return
   const next = [...(props.modelValue || [])]
   next.splice(index, 1)
   const rebuilt = {}
@@ -415,6 +421,7 @@ function isEntryModified(entry) {
 }
 
 function resetEntry(index) {
+  if (isReadonly.value) return
   const entry = props.modelValue?.[index]
   if (!entry || !isEntryModified(entry)) return
   const next = [...props.modelValue]

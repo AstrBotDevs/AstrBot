@@ -8,6 +8,7 @@
         :min="slider.min ?? 0"
         :max="slider.max ?? 100"
         :step="slider.step ?? 1"
+        :disabled="disabled"
         color="primary"
         density="compact"
         hide-details
@@ -33,6 +34,7 @@
             && (max == null || Number(value) <= max)
       ) || t('core.common.objectEditor.invalidNumber')]"
       type="number"
+      :disabled="disabled"
       density="compact"
       variant="outlined"
       class="config-field"
@@ -55,7 +57,8 @@ const props = defineProps({
   max: { type: Number, default: undefined },
   integer: { type: Boolean, default: false },
   required: { type: Boolean, default: false },
-  placeholder: { type: String, default: undefined }
+  placeholder: { type: String, default: undefined },
+  disabled: { type: Boolean, default: false }
 })
 const emit = defineEmits(['update:modelValue'])
 const { t } = useI18n()
