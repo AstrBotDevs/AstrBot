@@ -82,13 +82,10 @@ desc: Look up the weather and return a three-day forecast.
 #       - https://example.org/support
 
 # views:
-#   - name: forecast
-#     target: chat_message
+#   - name: forecast # Matches views/forecast/index.html
+#     target: plugin_page
 #     title: Weather Forecast
 #     description: View the weather forecast for the next three days
-#     version: 1
-#     actions:
-#       - refresh
 ```
 
 | Field | Required | Description |

@@ -86,13 +86,10 @@ desc: 查询天气并返回未来三天的预报。
 #       - https://example.org/support
 
 # views:
-#   - name: forecast
-#     target: chat_message
+#   - name: forecast # 对应 views/forecast/index.html
+#     target: plugin_page
 #     title: 天气预报
 #     description: 查看未来三天的天气预报
-#     version: 1
-#     actions:
-#       - refresh
 ```
 
 | 字段 | 必填 | 说明 |
