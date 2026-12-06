@@ -122,6 +122,15 @@ class ToolImageCache:
         original. Tool results such as full-page screenshots must not be
         persisted into the conversation at their original multi-megabyte size:
         every later turn would resend them.
+
+        Args:
+            file_path: Cached tool image path.
+            mime_type: MIME type of the cached image.
+            max_size: Longest edge allowed in the context copy.
+
+        Returns:
+            Base64 data and MIME type for the context image, or None when the
+            image cannot be resized and is too large to embed safely.
         """
         try:
             with Image.open(file_path) as source:
