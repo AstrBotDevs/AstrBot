@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import re
 from types import SimpleNamespace
 from typing import Any, cast
@@ -874,31 +875,34 @@ async def test_webhook_send_by_session_sends_every_split_media_chain(tmp_path):
         {},
         asyncio.Queue(),
     )
+    images = []
+    image_ids = {}
+    for color in ("red", "blue"):
+        image_path = tmp_path / f"{color}.png"
+        PILImage.new("RGB", (2, 2), color).save(image_path)
+        images.append(Image(file=str(image_path)))
+        image_ids[image_path.read_bytes()] = color
+
+    async def upload(_route, *, json):
+        image_id = image_ids[base64.b64decode(json["file_data"])]
+        return {"file_uuid": image_id, "file_info": image_id, "ttl": 0}
+
     adapter.client.api = SimpleNamespace(
         post_group_message=AsyncMock(return_value={"id": "sent-1"}),
-        _http=SimpleNamespace(
-            request=AsyncMock(
-                return_value={"file_uuid": "u-1", "file_info": "i-1", "ttl": 0}
-            )
-        ),
+        _http=SimpleNamespace(request=upload),
     )
     adapter._session_scene["group-1"] = "group"
-    images = []
-    for filename in ("first.png", "second.png"):
-        image_path = tmp_path / filename
-        PILImage.new("RGB", (2, 2), (0, 0, 0)).save(image_path)
-        images.append(Image(file=str(image_path)))
 
     await adapter.send_by_session(
         MessageSession("qq_official_webhook", MessageType.GROUP_MESSAGE, "group-1"),
         MessageChain(chain=images),
     )
 
-    assert adapter.client.api.post_group_message.await_count == 2
-    for call in adapter.client.api.post_group_message.await_args_list:
+    calls = adapter.client.api.post_group_message.await_args_list
+    assert [call.kwargs["media"]["file_uuid"] for call in calls] == ["red", "blue"]
+    for call in calls:
         assert call.kwargs["group_openid"] == "group-1"
         assert call.kwargs["msg_type"] == 7
-        assert call.kwargs["media"]["file_uuid"] == "u-1"
 
 
 def test_qqofficial_ws_is_not_excluded_from_segmented_reply():
