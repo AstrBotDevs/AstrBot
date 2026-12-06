@@ -1101,7 +1101,7 @@ async def test_friend_send_by_session_renders_markdown():
 
 
 @pytest.mark.asyncio
-async def test_guild_channel_send_by_session_drops_msg_type():
+async def test_guild_channel_split_send_uses_original_msg_id(tmp_path):
     adapter = QQOfficialPlatformAdapter(
         {
             "id": "qq-official-test",
@@ -1119,17 +1119,23 @@ async def test_guild_channel_send_by_session_drops_msg_type():
     )
     adapter._session_scene["guild-channel-1"] = "channel"
     adapter._session_last_message_id["guild-channel-1"] = "cached-msg-id"
+    images = []
+    for color in ("red", "blue"):
+        path = tmp_path / f"{color}.png"
+        PILImage.new("RGB", (2, 2), color).save(path)
+        images.append(Image(file=str(path)))
 
     await adapter.send_by_session(
         MessageSession("qq_official", MessageType.GROUP_MESSAGE, "guild-channel-1"),
-        MessageChain(chain=[Plain("guild text"), At(qq="all")]),
+        MessageChain(chain=[Plain("guild text"), At(qq="all"), *images]),
     )
 
-    adapter.client.api.post_message.assert_awaited_once()
-    kwargs = adapter.client.api.post_message.await_args.kwargs
-    assert kwargs["channel_id"] == "guild-channel-1"
-    assert kwargs["markdown"]["content"] == "guild text<qqbot-at-everyone />"
-    assert "msg_type" not in kwargs
+    first, second = adapter.client.api.post_message.await_args_list
+    assert first.kwargs["markdown"]["content"] == "guild text<qqbot-at-everyone />"
+    for call in (first, second):
+        assert call.kwargs["msg_id"] == "cached-msg-id"
+        assert call.kwargs["channel_id"] == "guild-channel-1"
+        assert "msg_type" not in call.kwargs
 
 
 def test_split_message_chain_by_media_preserves_use_markdown():
