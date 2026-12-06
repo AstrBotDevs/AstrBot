@@ -40,7 +40,8 @@ function mount(file, stubs, props, globals = {}) {
     }).outputText,
     { module, exports: module.exports, require: (name) => stubs[name] ?? vue, ...globals },
   );
-  const node = (type, text = "") => ({ type, text, props: {}, children: [] });
+  // offsetParent: every node counts as shown; style: the input box resizes itself.
+  const node = (type, text = "") => ({ type, text, props: {}, children: [], style: {}, offsetParent: {} });
   const detach = (child) =>
     child.parent?.children.splice(child.parent.children.indexOf(child), 1);
   const app = vue
@@ -67,7 +68,7 @@ function mount(file, stubs, props, globals = {}) {
         h(module.exports.default, {
           ...props,
           ...Object.fromEntries(
-            ["start", "cancel", "configureStt", "cancelRecording"].map((name) => [
+            ["start", "cancel", "configureStt", "startRecording", "cancelRecording"].map((name) => [
               `on${name[0].toUpperCase()}${name.slice(1)}`,
               (...args) => events.push([name, ...args]),
             ]),
@@ -153,7 +154,7 @@ test("while recording the same spot cancels", () => {
   view.stop();
 });
 
-test("Esc cancels a recording", () => {
+function mountInput(props) {
   const listeners = {};
   const view = mount(
     "ChatInput.vue",
@@ -178,9 +179,9 @@ test("Esc cancels a recording", () => {
       stagedImagesUrl: [],
       stagedAudioUrl: "",
       disabled: false,
-      isRecording: true,
+      isRecording: false,
       isRunning: false,
-      recordingMode: "transcribe",
+      ...props,
     },
     {
       document: {
@@ -191,7 +192,24 @@ test("Esc cancels a recording", () => {
       console: { warn() {}, error() {} },
     },
   );
+  return { view, listeners };
+}
+
+test("Esc cancels a recording", () => {
+  const { view, listeners } = mountInput({ isRecording: true, recordingMode: "transcribe" });
   listeners.keyup({ key: "Escape" });
   assert.deepEqual(view.events, [["cancelRecording"]]);
+  view.stop();
+});
+
+test("holding Ctrl+B anywhere on the page for half a second records audio", async () => {
+  const { view, listeners } = mountInput({});
+  const ctrlB = (tagName) => ({ ctrlKey: true, keyCode: 66, target: { tagName }, preventDefault() {} });
+  listeners.keydown(ctrlB("INPUT")); // typing in another field
+  listeners.keydown(ctrlB("BODY"));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(view.events, []);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(view.events, [["startRecording", "audio"]]);
   view.stop();
 });

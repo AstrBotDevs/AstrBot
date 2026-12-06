@@ -707,7 +707,7 @@ function activePresentation(active: ActiveUploadView) {
 // Ctrl+B 长按录音相关
 const ctrlKeyDown = ref(false);
 const ctrlKeyTimer = ref<number | null>(null);
-const ctrlKeyLongPressThreshold = 300;
+const ctrlKeyLongPressThreshold = 500;
 
 // 处理清除引用 - 触发关闭动画
 function handleClearReply() {
@@ -800,21 +800,7 @@ function handleKeyDown(e: KeyboardEvent) {
   }
 
   const isEnter = e.key === "Enter";
-  if (!isEnter) {
-    // Ctrl+B 录音
-    if (!props.minimal && e.ctrlKey && e.keyCode === 66) {
-      e.preventDefault();
-      if (ctrlKeyDown.value) return;
-
-      ctrlKeyDown.value = true;
-      ctrlKeyTimer.value = window.setTimeout(() => {
-        if (ctrlKeyDown.value && !props.recordingMode && !props.disabled) {
-          emit("startRecording", "audio");
-        }
-      }, ctrlKeyLongPressThreshold);
-    }
-    return;
-  }
+  if (!isEnter) return;
 
   if (isComposingEnter(e, isComposing.value, lastCompositionEndAt.value)) {
     return;
@@ -1009,7 +995,29 @@ function focusInput() {
   inputField.value.focus();
 }
 
+// Holding Ctrl+B anywhere on the chat page records audio; releasing B sends it
+// (handleKeyUp). Not while typing in another field, and not from a hidden page
+// (the chat stays mounted under v-show).
+function handleCtrlB(e: KeyboardEvent) {
+  if (props.minimal || !e.ctrlKey || e.keyCode !== 66) return;
+  const target = e.target as HTMLElement | null;
+  const typingElsewhere =
+    target !== inputField.value &&
+    (target?.isContentEditable ||
+      ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? ""));
+  if (typingElsewhere || !inputField.value?.offsetParent) return;
+  e.preventDefault();
+  if (ctrlKeyDown.value) return;
+  ctrlKeyDown.value = true;
+  ctrlKeyTimer.value = window.setTimeout(() => {
+    if (ctrlKeyDown.value && !props.recordingMode && !props.disabled) {
+      emit("startRecording", "audio");
+    }
+  }, ctrlKeyLongPressThreshold);
+}
+
 onMounted(() => {
+  document.addEventListener("keydown", handleCtrlB);
   document.addEventListener("keyup", handleKeyUp);
   // 预加载指令列表
   fetchCommands();
@@ -1018,6 +1026,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearCompositionState();
+  document.removeEventListener("keydown", handleCtrlB);
   document.removeEventListener("keyup", handleKeyUp);
 });
 
