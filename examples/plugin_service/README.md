@@ -17,7 +17,7 @@ astrbot plug install -e examples/plugin_service/service_demo_consumer
 
 Start AstrBot, then send `/service_echo hello world`. Reload the provider from the plugin manager and send the command again. Open `service_demo_consumer` as the VS Code workspace and select the Python environment with AstrBot installed. Typing after `service.` in `main.py` offers `echo()`, and the return type exposes `text` and `length`. The consumer's Pyright directive suppresses the missing runtime module warning for the stub-only package.
 
-For a published plugin, `astrbot plug get` accepts a public GitHub repository URL or a WebUI marketplace details or installation link. `--ref` selects a GitHub tag, branch, or commit, and `--service` selects one declared service. The command writes the current project's `typings/plugin/` stubs. Install and enable the provider separately in AstrBot. [WebUI marketplace link format](../../docs/en/dev/plugin-market/2026-11-25.md#121-webui-installation-links)
+For a published plugin, `astrbot plug get` accepts a public GitHub repository URL or a WebUI marketplace details or installation link. `--ref` selects a GitHub tag, branch, or commit, and `--service` selects one declared service. The command writes the current project's `typings/plugin/` stubs. Install and enable the provider separately in AstrBot. The consumer's `metadata.yaml` declares `astrbot/service_demo_provider: ">=1,<2"` under `dependencies`, so AstrBot loads the provider first and checks its installed version before starting the consumer. [WebUI marketplace link format](../../docs/en/dev/plugin-market/2026-11-25.md#121-webui-installation-links)
 
 ## Publish a service
 

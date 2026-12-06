@@ -26,6 +26,7 @@ from astrbot.core.star.plugin_service import (
 )
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.core.star.star_manager import (
+    PluginDependencyError,
     PluginDependencyInstallError,
     PluginManager,
     PluginVersionUnsupportedError,
@@ -462,6 +463,120 @@ async def resource_preferences(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("problem", "expected_error"),
+    [
+        (None, None),
+        ("missing", "is not loaded"),
+        ("disabled", "is not loaded"),
+        ("incompatible", "but '2.0.0' is loaded"),
+        ("invalid", "Invalid version range"),
+        ("cycle", "dependency cycle"),
+        ("init failed", "provider failed to initialize"),
+    ],
+)
+async def test_plugin_dependency_activation_and_provider_changes(
+    plugin_manager_pm, mock_context, resource_preferences, tmp_path, monkeypatch, problem, expected_error
+):
+    plugin_root = Path(plugin_manager_pm.plugin_store_path)
+    manifests = {
+        "consumer_dir": {
+            "name": "consumer",
+            "author": "Local",
+            "version": "1.0.0",
+            "dependencies": {"Vendor/Provider": "invalid" if problem == "invalid" else ">=1,<2"},
+        },
+        "unrelated_dir": {"name": "unrelated", "author": "Local", "version": "1.0.0"},
+    }
+    if problem != "missing":
+        manifests["provider_dir"] = {
+            "name": "provider",
+            "author": "Vendor",
+            "version": "2.0.0" if problem == "incompatible" else "1.0.0",
+            "repo": TEST_PLUGIN_REPO,
+        }
+        if problem == "cycle":
+            manifests["provider_dir"]["dependencies"] = {"local/consumer": ">=1"}
+    for folder, manifest in manifests.items():
+        directory = plugin_root / folder
+        directory.mkdir()
+        (directory / "metadata.yaml").write_text(
+            yaml.safe_dump({"desc": "Dependency fixture", **manifest}), encoding="utf-8"
+        )
+        source = "from astrbot.api.star import Star\n\nclass Main(Star):\n    pass\n"
+        if folder == "provider_dir" and problem == "init failed":
+            source += "    async def initialize(self):\n        raise RuntimeError('provider failed to initialize')\n"
+        (directory / "main.py").write_text(source, encoding="utf-8")
+
+    monkeypatch.setattr(plugin_manager_pm, "context", mock_context)
+    monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
+    monkeypatch.setattr(plugin_manager_pm, "_get_plugin_modules", lambda: [
+        {"pname": folder, "module": "main"} for folder in manifests
+    ])
+    data = ModuleType("data")
+    data.__path__ = [str(plugin_root.parent)]
+    plugins = ModuleType("data.plugins")
+    plugins.__path__ = [str(plugin_root)]
+    data.plugins = plugins
+    monkeypatch.setitem(sys.modules, "data", data)
+    monkeypatch.setitem(sys.modules, "data.plugins", plugins)
+    if problem == "disabled":
+        await resource_preferences.global_put("inactivated_plugins", ["data.plugins.provider_dir.main"])
+
+    _clear_star_runtime_state()
+    try:
+        loaded, error = await plugin_manager_pm.load()
+        assert mock_context.get_registered_star("unrelated").activated
+        if expected_error is not None:
+            assert not loaded
+            assert expected_error in error
+            assert "consumer_dir" in plugin_manager_pm.failed_plugin_dict
+            assert mock_context.get_registered_star("consumer") is None
+            return
+
+        assert loaded, error
+        names = [plugin.name for plugin in mock_context.get_all_stars()]
+        assert names.index("provider") < names.index("consumer")
+        with pytest.raises(PluginDependencyError, match="local/consumer"):
+            await plugin_manager_pm.turn_off_plugin("provider")
+        with pytest.raises(PluginDependencyError, match="local/consumer"):
+            await plugin_manager_pm.uninstall_plugin("provider")
+
+        provider = plugin_root / "provider_dir"
+        metadata = provider / "metadata.yaml"
+        original = metadata.read_text(encoding="utf-8")
+        replacement = yaml.safe_load(original)
+        replacement["version"] = "2.0.0"
+
+        async def download(repo, proxy, *, download_url, target_dir):
+            shutil.copytree(provider, target_dir)
+            (target_dir / "metadata.yaml").write_text(yaml.safe_dump(replacement), encoding="utf-8")
+            return str(target_dir)
+
+        monkeypatch.setattr(plugin_manager_pm._updater, "install", download)
+        with pytest.raises(PluginDependencyError, match="local/consumer"):
+            await plugin_manager_pm.update_plugin("provider")
+        assert metadata.read_text(encoding="utf-8") == original
+        assert mock_context.get_registered_star("provider").version == "1.0.0"
+
+        replacement["version"] = "1.1.0"
+        replacement["dependencies"] = {"local/consumer": ">=1"}
+        with pytest.raises(PluginDependencyError, match="Dependency cycle"):
+            await plugin_manager_pm.update_plugin("provider")
+        assert metadata.read_text(encoding="utf-8") == original
+
+        del replacement["dependencies"]
+        await plugin_manager_pm.update_plugin("provider")
+        assert mock_context.get_registered_star("provider").version == "1.1.0"
+        assert mock_context.get_registered_star("consumer").activated
+    finally:
+        for key in list(sys.modules):
+            if any(key.startswith(f"data.plugins.{folder}") for folder in manifests):
+                sys.modules.pop(key)
+        _clear_star_runtime_state()
+
+
+@pytest.mark.asyncio
 async def test_example_services_call_and_reload(
     plugin_manager_pm, mock_context, resource_preferences, tmp_path, monkeypatch
 ):
@@ -488,12 +603,12 @@ async def test_example_services_call_and_reload(
     registry = mock_context.service
     _clear_star_runtime_state()
     try:
-        assert await plugin_manager_pm.load(specified_dir_name=consumer) == (True, None)
         waiting = asyncio.create_task(registry.require(service_id))
         await asyncio.sleep(0)
         assert not waiting.done()
         assert not registry.probe(service_id)
         assert await plugin_manager_pm.load(specified_dir_name=provider) == (True, None)
+        assert await plugin_manager_pm.load(specified_dir_name=consumer) == (True, None)
         first = await waiting
         assert registry.probe(service_id)
         assert not hasattr(first, "internal_method")
@@ -521,6 +636,7 @@ async def test_example_services_call_and_reload(
         await handler(event, text="reloaded")
         event.send.assert_awaited_once_with("reloaded (8)")
 
+        await plugin_manager_pm.turn_off_plugin(consumer)
         await plugin_manager_pm.turn_off_plugin(provider)
         assert not registry.probe(service_id)
         with pytest.raises(ServiceUnavailableError, match="after"):
@@ -529,6 +645,7 @@ async def test_example_services_call_and_reload(
             await second.echo(text="old")
         await plugin_manager_pm.turn_on_plugin(provider)
         assert registry.probe(service_id)
+        await plugin_manager_pm.turn_on_plugin(consumer)
 
         main = plugin_path / provider / "main.py"
         with main.open("a", encoding="utf-8") as source:
@@ -2239,42 +2356,50 @@ async def test_update_plugin_dependency_install_flow(
     monkeypatch,
     dependency_install_fails: bool,
 ):
-    mock_star = MockStar()
-    cast(Any, plugin_manager_pm.context).stars.append(mock_star)
-
-    _write_requirements(local_updater)
+    installed = plugin_manager_pm._load_plugin_metadata(str(local_updater))
+    installed.root_dir_name = local_updater.name
+    cast(Any, plugin_manager_pm.context).stars.append(installed)
+    marker = local_updater / "main.py"
+    old_code = marker.read_text(encoding="utf-8")
     events = []
     _mock_missing_requirements(monkeypatch, {"networkx"})
 
-    async def mock_update(plugin, proxy="", download_url="", repo_url=""):
-        del proxy, download_url, repo_url
-        events.append(("update", plugin.name))
+    staged_requirements = None
 
-    monkeypatch.setattr(plugin_manager_pm._updater, "update", mock_update)
+    async def mock_download(repo, proxy, *, download_url, target_dir):
+        nonlocal staged_requirements
+        assert repo == TEST_PLUGIN_REPO
+        shutil.copytree(local_updater, target_dir)
+        (target_dir / "main.py").write_text("UPDATED = True\n", encoding="utf-8")
+        _write_requirements(target_dir)
+        staged_requirements = target_dir / "requirements.txt"
+        return str(target_dir)
+
+    monkeypatch.setattr(plugin_manager_pm._updater, "install", mock_download)
     monkeypatch.setattr(
         "astrbot.core.star.star_manager.pip_installer.install",
         _build_dependency_install_mock(events, dependency_install_fails),
     )
-    monkeypatch.setattr(plugin_manager_pm, "reload", _build_reload_mock(events))
+    monkeypatch.setattr(plugin_manager_pm, "load", AsyncMock(return_value=(True, None)))
 
     if dependency_install_fails:
         with pytest.raises(PluginDependencyInstallError, match="pip failed"):
             await plugin_manager_pm.update_plugin(TEST_PLUGIN_NAME)
-        dep_event = next(event for event in events if event[0] == "deps")
-        _assert_dependency_install_event_matches(
-            dep_event,
-            expected_original_path=local_updater / "requirements.txt",
-            expected_content="networkx\n",
-        )
+        assert marker.read_text(encoding="utf-8") == old_code
+        plugin_manager_pm.load.assert_not_awaited()
     else:
         await plugin_manager_pm.update_plugin(TEST_PLUGIN_NAME)
-        dep_event = next(event for event in events if event[0] == "deps")
-        _assert_dependency_install_event_matches(
-            dep_event,
-            expected_original_path=local_updater / "requirements.txt",
-            expected_content="networkx\n",
+        assert marker.read_text(encoding="utf-8") == "UPDATED = True\n"
+        plugin_manager_pm.load.assert_awaited_once_with(
+            specified_dir_name=local_updater.name, ignore_version_check=False
         )
-        assert ("reload", TEST_PLUGIN_DIR) in events
+
+    dep_event = next(event for event in events if event[0] == "deps")
+    _assert_dependency_install_event_matches(
+        dep_event,
+        expected_original_path=staged_requirements,
+        expected_content="networkx\n",
+    )
 
 
 @pytest.mark.asyncio

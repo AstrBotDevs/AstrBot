@@ -13,6 +13,8 @@ star_map: dict[str, StarMetadata] = {}
 """key 是模块路径，__module__"""
 
 if TYPE_CHECKING:
+    from packaging.specifiers import SpecifierSet
+
     from astrbot.core.message.interactive_ui import ViewSpec
 
     from . import Star
@@ -80,6 +82,11 @@ class StarMetadata:
 
     astrbot_version: str | None = None
     """插件要求的 AstrBot 版本范围（PEP 440 specifier，如 >=4.13.0,<4.17.0）"""
+
+    dependencies: dict[str, SpecifierSet] = field(default_factory=dict)
+    """Required plugins keyed by normalized author/name."""
+
+    _initialized: bool = field(default=False, init=False, repr=False, compare=False)
 
     i18n: dict[str, dict] = field(default_factory=dict)
     """插件自带的国际化文案，按 locale 分组。"""

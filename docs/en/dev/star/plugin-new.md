@@ -178,7 +178,16 @@ If the plugin fails to load, find its card marked `Failed to load` under `Instal
 
 ### Plugin Dependency Management
 
-Currently, AstrBot manages plugin dependencies using pip's built-in `requirements.txt` file. If your plugin requires third-party libraries, please be sure to create a `requirements.txt` file in the plugin directory and list the dependencies used, to prevent Module Not Found errors when users install your plugin.
+If your plugin requires another AstrBot plugin, declare it in `metadata.yaml` under `dependencies`. Use the provider's `author/name` from its own metadata and a quoted PEP 440 version range.
+
+```yaml
+dependencies:
+  astrbot/service_demo_provider: ">=1,<2"
+```
+
+Install and enable the required plugins before loading the consumer. AstrBot initializes providers first and rejects a consumer when a requirement is missing, disabled, incompatible, or part of a dependency cycle. Disable active consumers before disabling or uninstalling their provider or replacing it with an incompatible release.
+
+For third-party Python libraries, list the packages in the plugin's `requirements.txt` so AstrBot can install them with pip.
 
 > For the complete format of `requirements.txt`, please refer to the [pip official documentation](https://pip.pypa.io/en/stable/reference/requirements-file-format/).
 

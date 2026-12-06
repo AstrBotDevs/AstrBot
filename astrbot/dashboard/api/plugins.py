@@ -12,6 +12,7 @@ from fastapi.responses import PlainTextResponse, Response
 from astrbot.api.web import PluginRequest, bind_request_context
 from astrbot.core import logger
 from astrbot.core.log import LogManager
+from astrbot.core.star.star_manager import PluginDependencyError
 from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
 from astrbot.dashboard.asgi_runtime import (
     DashboardRequestState,
@@ -159,6 +160,8 @@ async def _run_service(operation, *, log_label: str | None = None):
         return _service_ok(result)
     except PluginServiceError as exc:
         return {"status": "error", "message": exc.public_message, "data": {}}
+    except PluginDependencyError as exc:
+        return {"status": "error", "message": str(exc), "data": {}}
     except Exception:
         if log_label:
             logger.error("%s failed", log_label, exc_info=True)

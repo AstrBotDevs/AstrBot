@@ -54,7 +54,6 @@ from astrbot.dashboard.services.skills_service import SkillsService
 from tests.fixtures.helpers import (
     MockPluginBuilder,
     create_mock_updater_install,
-    create_mock_updater_update,
 )
 
 _TEST_DASHBOARD_PASSWORD = "AstrbotTest123"
@@ -2642,8 +2641,6 @@ async def test_plugins(
         builder,
         repo_to_plugin={test_repo_url: test_plugin_name},
     )
-    mock_update = create_mock_updater_update(builder)
-
     # 设置 Mock
     monkeypatch.setattr(
         core_lifecycle_td.plugin_manager._updater, "install", mock_install
@@ -2652,9 +2649,6 @@ async def test_plugins(
         core_lifecycle_td.plugin_manager,
         "inspect_plugin_repository",
         AsyncMock(return_value={}),
-    )
-    monkeypatch.setattr(
-        core_lifecycle_td.plugin_manager._updater, "update", mock_update
     )
 
     try:
@@ -2707,6 +2701,14 @@ async def test_plugins(
         exists = any(md.name == test_plugin_name for md in star_registry)
         assert exists is True, f"插件 {test_plugin_name} 未成功载入"
 
+        async def download_update(*args, **kwargs):
+            staged = Path(await mock_install(*args, **kwargs))
+            (staged / ".updated").write_text("ok", encoding="utf-8")
+            return str(staged)
+
+        monkeypatch.setattr(
+            core_lifecycle_td.plugin_manager._updater, "install", download_update
+        )
         # Git URL installs can be explicitly reinstalled from their repository.
         response = await test_client.post(
             "/api/plugin/update",
