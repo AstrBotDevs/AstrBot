@@ -146,7 +146,19 @@ class ToolImageCache:
                 return base64.b64encode(output.getvalue()).decode("ascii"), out_mime
         except Exception as e:
             logger.warning(f"Failed to resize tool image {file_path}: {e}")
-            return self.get_image_base64_by_path(file_path, mime_type)
+            # A small image is still safe to embed; an image the resizer could
+            # not handle must not fall back to its original multi-MB bytes, or
+            # one bad format re-creates the context blow-up this method exists
+            # to prevent.
+            try:
+                if os.path.getsize(file_path) <= 2 * 1024 * 1024:
+                    return self.get_image_base64_by_path(file_path, mime_type)
+            except OSError:
+                pass
+            logger.warning(
+                f"Skipping tool image {file_path}: too large to embed unprocessed"
+            )
+            return None
 
     def get_image_base64_by_path(
         self, file_path: str, mime_type: str = "image/png"
