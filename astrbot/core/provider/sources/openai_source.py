@@ -698,7 +698,10 @@ class ProviderOpenAIOfficial(Provider):
                     for part in content
                 )
             ):
-                content = "".join(str(part.get("text") or "") for part in content)
+                content = "".join(
+                    "" if part.get("text") is None else str(part.get("text"))
+                    for part in content
+                )
                 msg["content"] = content
 
             if tool_calls:
