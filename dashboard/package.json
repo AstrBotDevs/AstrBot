@@ -15,9 +15,7 @@
     "typecheck": "vue-tsc --noEmit",
     "i18n:check": "node scripts/check-i18n-keys.mjs",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
-    "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "lint:fix": "eslint . --fix"
   },
   "dependencies": {
     "@guolao/vue-monaco-editor": "^1.5.4",
