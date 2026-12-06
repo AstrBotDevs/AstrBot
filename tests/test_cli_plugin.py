@@ -1,11 +1,83 @@
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
+import httpx
 import pytest
 from click import ClickException
 from click.testing import CliRunner
 
 import astrbot.cli.utils.plugin as plugin_utils
 from astrbot.cli.commands.cmd_plug import plug
+
+EXAMPLE_PROVIDER = (
+    Path(__file__).resolve().parents[1]
+    / "examples"
+    / "plugin_service"
+    / "service_demo_provider"
+)
+
+
+@pytest.mark.parametrize("marketplace", [False, True])
+def test_plugin_get_fetches_pinned_stubs_only(tmp_path, monkeypatch, marketplace):
+    provider_id = "AstrBot/service_demo_provider"
+    repo = "https://github.com/astrbot/service-demo"
+    registry = "https://market.example/plugins.json"
+    archive = BytesIO()
+    with ZipFile(archive, "w") as zip_file:
+        for path in EXAMPLE_PROVIDER.rglob("*"):
+            if path.is_file() and "__pycache__" not in path.parts:
+                zip_file.write(path, Path("provider") / path.relative_to(EXAMPLE_PROVIDER))
+
+    urls = []
+
+    def respond(request):
+        url = str(request.url)
+        urls.append(url)
+        if url == registry:
+            return httpx.Response(200, json={provider_id: {"repo": repo}})
+        assert url == f"{repo}/archive/v1.0.0.zip"
+        return httpx.Response(200, content=archive.getvalue())
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        plugin_utils.httpx,
+        "Client",
+        lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    monkeypatch.chdir(tmp_path)
+    source = (
+        "https://bot.example/#/extension/plugins?"
+        "market_plugin_id=AstrBot%2Fservice_demo_provider&"
+        "registry_url=https%3A%2F%2Fmarket.example%2Fplugins.json"
+        if marketplace
+        else repo
+    )
+
+    result = CliRunner().invoke(
+        plug, ["get", source, "--ref", "v1.0.0"], catch_exceptions=False
+    )
+
+    stub = Path("typings/plugin/astrbot/service_demo_provider/echo/__init__.pyi")
+    assert result.exit_code == 0, result.output
+    assert urls == ([registry] if marketplace else []) + [f"{repo}/archive/v1.0.0.zip"]
+    assert stub.read_text(encoding="utf-8") == (
+        EXAMPLE_PROVIDER / "contract" / "echo" / "__init__.pyi"
+    ).read_text(encoding="utf-8")
+    assert [path for path in Path.cwd().rglob("*") if path.is_file()] == [
+        tmp_path / stub
+    ]
+
+
+def test_plugin_get_missing_contract_leaves_typings_untouched(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(
+        plug, ["get", str(EXAMPLE_PROVIDER), "--service", "missing"]
+    )
+
+    assert result.exit_code != 0
+    assert "not declared" in result.output
+    assert not (tmp_path / "typings").exists()
 
 
 def _write_plugin(path: Path, name: str = "astrbot_plugin_local_demo") -> None:

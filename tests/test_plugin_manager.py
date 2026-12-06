@@ -3,6 +3,7 @@ import errno
 import functools
 import json
 import os
+import shutil
 import sys
 import tempfile
 import zipfile
@@ -19,6 +20,10 @@ from astrbot.core import resource_settings
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.resource_settings import SETTINGS_SCOPE
 from astrbot.core.star import star_manager as star_manager_module
+from astrbot.core.star.plugin_service import (
+    PluginServiceRegistry,
+    ServiceUnavailableError,
+)
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.core.star.star_manager import (
     PluginDependencyInstallError,
@@ -27,6 +32,7 @@ from astrbot.core.star.star_manager import (
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 from astrbot.core.utils.pip_installer import PipInstallError
+from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.requirements_utils import MissingRequirementsPlan
 from astrbot.core.utils.shared_preferences import SharedPreferences
 
@@ -400,6 +406,7 @@ def plugin_manager_pm(tmp_path, monkeypatch):
     class MockContext:
         def __init__(self):
             self.stars = []
+            self.service = PluginServiceRegistry()
 
         def get_all_stars(self):
             return self.stars
@@ -452,6 +459,133 @@ async def resource_preferences(tmp_path, monkeypatch):
 
 
 # --- Tests ---
+
+
+@pytest.mark.asyncio
+async def test_example_services_call_and_reload(
+    plugin_manager_pm, mock_context, resource_preferences, tmp_path, monkeypatch
+):
+    examples = Path(__file__).resolve().parents[1] / "examples" / "plugin_service"
+    provider = "service_demo_provider"
+    consumer = "service_demo_consumer"
+    service_id = f"astrbot/{provider}:echo"
+    plugin_path = Path(plugin_manager_pm.plugin_store_path)
+    for name in (provider, consumer):
+        shutil.copytree(examples / name, plugin_path / name)
+    monkeypatch.setattr(plugin_manager_pm, "context", mock_context)
+    monkeypatch.setattr(
+        plugin_manager_pm, "reserved_plugin_path", str(tmp_path / "reserved")
+    )
+    monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
+    data = ModuleType("data")
+    data.__path__ = [str(plugin_path.parent)]
+    plugins = ModuleType("data.plugins")
+    plugins.__path__ = [str(plugin_path)]
+    data.plugins = plugins
+    monkeypatch.setitem(sys.modules, "data", data)
+    monkeypatch.setitem(sys.modules, "data.plugins", plugins)
+
+    registry = mock_context.service
+    _clear_star_runtime_state()
+    try:
+        assert await plugin_manager_pm.load(specified_dir_name=consumer) == (True, None)
+        waiting = asyncio.create_task(registry.require(service_id))
+        await asyncio.sleep(0)
+        assert not waiting.done()
+        assert not registry.probe(service_id)
+        assert await plugin_manager_pm.load(specified_dir_name=provider) == (True, None)
+        first = await waiting
+        assert registry.probe(service_id)
+        assert not hasattr(first, "internal_method")
+        cached_echo = first.echo
+
+        event = Mock(send=AsyncMock(), plain_result=lambda text: text)
+        handlers = (
+            star_manager_module.star_handlers_registry.get_handlers_by_module_name(
+                f"data.plugins.{consumer}.main"
+            )
+        )
+        handler = next(
+            handler.handler for handler in handlers if handler.handler_name == "service_echo"
+        )
+        await handler(event, text="hello world")
+        event.send.assert_awaited_once_with("hello world (11)")
+
+        assert await plugin_manager_pm.reload(provider) == (True, None)
+        second = await registry.require(service_id, timeout=0)
+        assert second is not first
+        with pytest.raises(ServiceUnavailableError, match="unloaded"):
+            await cached_echo(text="old")
+        assert not hasattr(first, "internal_method")
+        event.send.reset_mock()
+        await handler(event, text="reloaded")
+        event.send.assert_awaited_once_with("reloaded (8)")
+
+        await plugin_manager_pm.turn_off_plugin(provider)
+        assert not registry.probe(service_id)
+        with pytest.raises(ServiceUnavailableError, match="after"):
+            await registry.require(service_id, timeout=0.01)
+        with pytest.raises(ServiceUnavailableError, match="unloaded"):
+            await second.echo(text="old")
+        await plugin_manager_pm.turn_on_plugin(provider)
+        assert registry.probe(service_id)
+
+        main = plugin_path / provider / "main.py"
+        with main.open("a", encoding="utf-8") as source:
+            source.write("        raise RuntimeError('provider initialization failed')\n")
+        success, error = await plugin_manager_pm.reload(provider)
+        assert not success
+        assert "provider initialization failed" in error
+        assert not registry.probe(service_id)
+    finally:
+        for key in list(sys.modules):
+            if key.startswith(
+                (f"data.plugins.{provider}", f"data.plugins.{consumer}")
+            ):
+                sys.modules.pop(key)
+        _clear_star_runtime_state()
+
+
+@pytest.mark.asyncio
+async def test_service_provide_short_name_and_full_id_share_registration():
+    registry = PluginServiceRegistry()
+    owner = star_manager_module.StarMetadata(
+        name="service_demo_provider", author="AstrBot"
+    )
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "examples"
+        / "plugin_service"
+        / "service_demo_provider"
+    )
+    service_id = f"{owner.plugin_id}:echo"
+    implementation = Mock(echo=AsyncMock())
+    with plugin_scope(owner.plugin_id), registry._lifecycle(owner, source):
+        with pytest.raises(ValueError, match="must belong to"):
+            registry.provide("other/provider:echo", implementation)
+        registry.provide(service_id, implementation)
+        with pytest.raises(RuntimeError, match="already registered"):
+            registry.provide("echo", implementation)
+
+    assert registry.probe(service_id)
+    assert not registry.probe("echo")
+    with pytest.raises(ServiceUnavailableError):
+        await registry.require("echo", timeout=0)
+
+
+@pytest.mark.asyncio
+async def test_service_require_fails_immediately_in_lifecycle_and_can_be_cancelled():
+    registry = PluginServiceRegistry()
+    service_id = "astrbot/provider:echo"
+    with registry._lifecycle(), plugin_scope("astrbot/consumer"):
+        with pytest.raises(ServiceUnavailableError, match="lifecycle callback"):
+            await registry.require(service_id, timeout=5)
+
+    waiting = asyncio.create_task(registry.require(service_id))
+    await asyncio.sleep(0)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
 
 
 @pytest.mark.asyncio

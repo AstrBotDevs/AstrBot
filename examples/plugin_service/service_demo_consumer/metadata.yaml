@@ -1,0 +1,4 @@
+name: service_demo_consumer
+author: AstrBot
+version: 1.0.0
+desc: Calls the example echo service from a chat command.
