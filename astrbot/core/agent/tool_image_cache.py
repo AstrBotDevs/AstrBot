@@ -40,6 +40,12 @@ def _to_context_rgb(image: Image.Image) -> Image.Image:
         else:
             image = image.convert("L")
 
+    # A palette image keeps transparency only through its `transparency`
+    # entry; converting P -> RGB directly drops it and the model sees opaque
+    # colors where the image was transparent.
+    if image.mode == "P" and "transparency" in image.info:
+        image = image.convert("RGBA")
+
     if image.mode in ("RGBA", "LA"):
         alpha = image.getchannel("A")
         background = Image.new("RGB", image.size, "white")
