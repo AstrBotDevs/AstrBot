@@ -76,7 +76,7 @@ onUnmounted(() => {
   z-index: calc(max(var(--vp-z-index-sidebar), var(--vp-z-index-layout-top)) + 1);
   height: 4px;
   overflow: hidden;
-  background-color: var(--vp-c-brand-soft);
+  background-color: var(--vp-c-gray-2);
   pointer-events: none;
 }
 
@@ -84,10 +84,10 @@ onUnmounted(() => {
 .NavigationProgress::after {
   content: '';
   position: absolute;
-  inset-block: 0;
-  border-radius: 999px;
+  inset: 0;
   background-color: var(--vp-c-brand-1);
-  animation-duration: 1.8s;
+  transform-origin: left;
+  animation-duration: 2s;
   animation-iteration-count: infinite;
 }
 
@@ -111,40 +111,40 @@ onUnmounted(() => {
 
 @keyframes navigation-progress-leading {
   0% {
-    left: -12%;
-    right: 88%;
+    transform: translateX(-16%) scaleX(0.24);
   }
-  34% {
-    left: 10%;
-    right: 36%;
+  24% {
+    transform: translateX(8%) scaleX(0.46);
   }
-  72%,
+  51% {
+    transform: translateX(68%) scaleX(0.42);
+  }
+  66%,
   100% {
-    left: 100%;
-    right: -24%;
+    transform: translateX(100%) scaleX(0.16);
   }
 }
 
 @keyframes navigation-progress-trailing {
   0%,
-  28% {
-    left: -28%;
-    right: 100%;
+  38% {
+    transform: translateX(-36%) scaleX(0.36);
   }
-  66% {
-    left: 32%;
-    right: 30%;
+  56% {
+    transform: translateX(-14%) scaleX(0.46);
+  }
+  72% {
+    transform: translateX(25%) scaleX(0.67);
   }
   100% {
-    left: 100%;
-    right: -16%;
+    transform: translateX(100%) scaleX(0.22);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .NavigationProgress::before {
     animation: none;
-    inset-inline: 0 65%;
+    transform: scaleX(0.35);
   }
 
   .NavigationProgress::after {
