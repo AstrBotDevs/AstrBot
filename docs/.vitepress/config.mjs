@@ -42,6 +42,19 @@ export default defineConfig({
   title: "AstrBot",
   description: "AstrBot",
   head: head,
+  markdown: {
+    lineNumbers: true,
+    theme: {
+      light: "light-plus",
+      dark: "dark-plus",
+    },
+    config(md) {
+      md.renderer.rules.table_open = (tokens, index, options, _env, renderer) =>
+        '<div class="doc-table" tabindex="0">' + renderer.renderToken(tokens, index, options);
+      md.renderer.rules.table_close = (tokens, index, options, _env, renderer) =>
+        renderer.renderToken(tokens, index, options) + '</div>\n';
+    },
+  },
   vite: {
     plugins: [homepageRedirectPlugin()],
   },
