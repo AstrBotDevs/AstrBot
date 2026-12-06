@@ -15,7 +15,9 @@
     "typecheck": "vue-tsc --noEmit",
     "i18n:check": "node scripts/check-i18n-keys.mjs",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "@guolao/vue-monaco-editor": "^1.5.4",
@@ -63,7 +65,6 @@
     "@vitejs/plugin-vue": "5.2.4",
     "@vue/tsconfig": "^0.4.0",
     "eslint": "^9.39.0",
-    "eslint-plugin-format": "^2.0.1",
     "eslint-plugin-vuejs-accessibility": "^2.6.3",
     "prettier": "^3.10.2",
     "sass": "1.66.1",

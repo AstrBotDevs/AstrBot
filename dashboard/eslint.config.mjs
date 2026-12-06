@@ -1,17 +1,12 @@
 import antfu from '@antfu/eslint-config'
-import format from 'eslint-plugin-format'
 
-// Prettier owns all layout. `stylistic` must stay off, otherwise two rule sets
-// rewrite the same whitespace and fight on every run.
-const prettierOptions = {
-  semi: true,
-  singleQuote: true,
-  trailingComma: 'all',
-  printWidth: 120,
-  tabWidth: 2,
-}
-
-// Vue layout rules Prettier owns. They must stay off for the same reason.
+// Layout is owned by Prettier, run as its own command (see the `format` and
+// `format:check` scripts). ESLint therefore checks semantics only:
+//   - `stylistic` is off, so no ESLint rule rewrites whitespace
+//   - the vue layout rules below are off for the same reason
+// Keeping Prettier out of the lint baseline matters: folded in as
+// `format/prettier`, formatting accounts for 98% of all lint errors and
+// drowns the semantic ones in noise.
 const vueLayoutRulesOff = {
   'vue/attributes-order': 'off',
   'vue/block-tag-newline': 'off',
@@ -39,15 +34,8 @@ const vueLayoutRulesOff = {
 export default antfu(
   {
     stylistic: false,
-    formatters: {
-      // Standalone CSS / SCSS / LESS files
-      css: true,
-    },
     vue: {
       a11y: true,
-      // The vue-level Prettier pass below already formats <style> blocks, so the
-      // formatters.css virtual style files would report the same block twice.
-      sfcBlocks: { blocks: { styles: false } },
       overrides: {
         ...vueLayoutRulesOff,
         // C1: Vue 3 authoring style
@@ -110,24 +98,6 @@ export default antfu(
       'src/api/generated/**',
       'dist/**',
     ],
-  },
-
-  // Prettier for .vue (template + script + style in one pass)
-  {
-    files: ['src/**/*.vue'],
-    plugins: { format },
-    rules: {
-      'format/prettier': ['error', { parser: 'vue', ...prettierOptions }],
-    },
-  },
-
-  // Prettier for .ts / .tsx
-  {
-    files: ['src/**/*.{ts,tsx}'],
-    plugins: { format },
-    rules: {
-      'format/prettier': ['error', { parser: 'typescript', ...prettierOptions }],
-    },
   },
 
   // D1 / D24: layer boundaries and module public surface.
