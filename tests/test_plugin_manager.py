@@ -161,7 +161,9 @@ def test_load_plugin_metadata_includes_views(tmp_path: Path):
     _write_local_test_plugin(plugin_path, TEST_PLUGIN_REPO)
     metadata_path = plugin_path / "metadata.yaml"
     metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
-    metadata["views"] = [{"name": "dashboard", "title": "Dashboard"}]
+    metadata["views"] = [
+        {"name": "dashboard", "title": "Dashboard", "icon": "assets/dashboard.svg"}
+    ]
     metadata_path.write_text(yaml.dump(metadata), encoding="utf-8")
 
     loaded_metadata = PluginManager._load_plugin_metadata(str(plugin_path))
@@ -170,6 +172,7 @@ def test_load_plugin_metadata_includes_views(tmp_path: Path):
     assert len(loaded_metadata.views) == 1
     assert loaded_metadata.views[0].name == "dashboard"
     assert loaded_metadata.views[0].title == "Dashboard"
+    assert loaded_metadata.views[0].icon == "assets/dashboard.svg"
     assert loaded_metadata.views[0].target == "plugin_page"
 
 

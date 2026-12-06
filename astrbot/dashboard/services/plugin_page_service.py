@@ -21,9 +21,15 @@ from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_manager import PluginManager
 
 PLUGIN_PAGE_ASSET_TOKEN_TYPE = "plugin_page_asset"
+PLUGIN_PAGE_ICON_TOKEN_TYPE = "plugin_page_icon"
 # Aligned with the dashboard session lifetime (7 days): a plugin view
 # cannot outlive its parent dashboard page anyway.
 PLUGIN_PAGE_ASSET_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60
+PLUGIN_PAGE_ICON_MEDIA_TYPES = {
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
 # Directory names that hold plugin views inside a plugin package, in
 # preference order. "views" is preferred; "pages" stays as an alias.
 PLUGIN_PAGE_ROOT_DIR_NAMES = ("views", "pages")
@@ -643,6 +649,72 @@ class PluginPageService:
     def guess_plugin_page_mime_type(file_path: Path) -> str:
         return mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
 
+    def get_plugin_page_icon(
+        self, plugin_name: str, view_name: str, token: str
+    ) -> tuple[Path, str]:
+        """Resolve the image declared by a standalone view.
+
+        Args:
+            plugin_name: Registered plugin name.
+            view_name: Standalone view name.
+            token: Signed token issued for this view's icon.
+
+        Returns:
+            The image file path and its media type.
+
+        Raises:
+            PluginPageServiceError: If the token or image is unavailable.
+        """
+        if not (secret := self._jwt_secret()):
+            raise PluginPageServiceError("Invalid icon token", status_code=401)
+        try:
+            claims = jwt.decode(
+                token,
+                secret,
+                algorithms=["HS256"],
+                options={"require": ["exp"]},
+            )
+        except jwt.InvalidTokenError as exc:
+            raise PluginPageServiceError("Invalid icon token", status_code=401) from exc
+
+        if (
+            claims.get("token_type") != PLUGIN_PAGE_ICON_TOKEN_TYPE
+            or claims.get("plugin_name") != plugin_name
+            or claims.get("page_name") != view_name
+        ):
+            raise PluginPageServiceError("Invalid icon token", status_code=401)
+
+        not_found = PluginPageServiceError(
+            "Plugin view icon not found", status_code=404
+        )
+        plugin = self.get_plugin_metadata_by_name(plugin_name)
+        if not plugin or not plugin.activated:
+            raise not_found
+        declaration = next(
+            (view for view in plugin.views if view.name == view_name), None
+        )
+        if (
+            not declaration
+            or declaration.target != "plugin_page"
+            or not declaration.icon
+        ):
+            raise not_found
+        try:
+            # Reject URL schemes, Windows drive prefixes and alternate data streams.
+            if ":" in declaration.icon:
+                raise ValueError("Expected a plugin-relative path")
+            relative_path = self.normalize_plugin_page_path(declaration.icon)
+            root = self.get_plugin_root_dir(plugin)
+            path = (root / relative_path).resolve(strict=True)
+            path.relative_to(root)
+            media_type = PLUGIN_PAGE_ICON_MEDIA_TYPES.get(path.suffix.lower())
+            if not media_type or not path.is_file():
+                raise not_found
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise not_found from exc
+
+        return path, media_type
+
     async def serialize_plugin_page(
         self,
         plugin: StarMetadata,
@@ -677,6 +749,29 @@ class PluginPageService:
             "target": target,
             "i18n_key": f"views.{page.name}",
         }
+        if (
+            target == "plugin_page"
+            and plugin.activated
+            and declaration
+            and declaration.icon
+            and declaration.icon.strip()
+            and (secret := self._jwt_secret())
+        ):
+            icon_token = jwt.encode(
+                {
+                    "token_type": PLUGIN_PAGE_ICON_TOKEN_TYPE,
+                    "plugin_name": plugin_name,
+                    "page_name": page.name,
+                    "exp": datetime.now(UTC)
+                    + timedelta(seconds=PLUGIN_PAGE_ASSET_TOKEN_TTL_SECONDS),
+                },
+                secret,
+                algorithm="HS256",
+            )
+            page_data["icon_url"] = (
+                f"/api/v1/plugins/{quote(plugin_name, safe='')}/views/"
+                f"{quote(page.name, safe='')}/icon/{icon_token}"
+            )
         if include_content_path and asset_token:
             page_data["content_path"] = (
                 self.build_plugin_page_view_content_path(

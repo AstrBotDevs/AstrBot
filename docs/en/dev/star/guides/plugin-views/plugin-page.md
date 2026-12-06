@@ -16,6 +16,9 @@ Start with an existing plugin. `PLUGIN_NAME` must match `name` in its `metadata.
 astrbot_plugin_view_demo/
 ├─ metadata.yaml
 ├─ main.py
+├─ assets/
+│  └─ icons/
+│     └─ bridge-demo.svg
 └─ views/
    ├─ bridge-demo/
    │  ├─ index.html
@@ -41,9 +44,12 @@ views:
   - name: bridge-demo
     target: plugin_page
     title: Bridge Demo
+    icon: assets/icons/bridge-demo.svg
 ```
 
 `name` matches the directory under `views/`. The WebUI sidebar uses the [translated view title](./bridge.md#view-metadata-and-internationalization) first, then `views[].title`. Without either title, the sidebar shows the directory name, such as `bridge-demo`, including for an auto-discovered page. `display_name` sets the display name of the plugin itself.
+
+The optional `icon` is a PNG, WebP, or SVG path relative to the plugin root. Bundle the file with your plugin, for example under `assets/` or alongside the page files. Multiple views can share an icon. The sidebar uses the view icon first and falls back to the plugin's root `logo.png` and then to the default puzzle icon if an image is missing or fails to load. When grouped by plugin, the group header uses the plugin logo with the puzzle as a fallback. Use self-contained SVG images.
 
 `main.py`:
 

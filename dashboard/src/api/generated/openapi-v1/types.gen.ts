@@ -344,6 +344,19 @@ export type InstalledPlugin = {
      * The load error for a failed plugin.
      */
     error?: string;
+    /**
+     * The plugin's standalone views.
+     */
+    views?: Array<{
+        name: string;
+        title?: string;
+        description?: string;
+        /**
+         * Signed WebUI URL for the image declared for this view, when present.
+         */
+        icon_url?: string;
+        [key: string]: unknown | string;
+    }>;
     [key: string]: unknown | string | boolean;
 };
 
@@ -2516,6 +2529,21 @@ export type GetPluginPageData = {
 export type GetPluginPageResponse = (string);
 
 export type GetPluginPageError = unknown;
+
+export type GetPluginViewIconData = {
+    path: {
+        plugin_id: string;
+        /**
+         * Scoped icon token included in the view's icon_url.
+         */
+        token: string;
+        view_name: string;
+    };
+};
+
+export type GetPluginViewIconResponse = ((Blob | File));
+
+export type GetPluginViewIconError = (unknown);
 
 export type GetPluginViewTokenAssetData = {
     path: {

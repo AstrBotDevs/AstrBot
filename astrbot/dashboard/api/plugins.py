@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import jwt
 from fastapi import APIRouter, Body, Depends, Query, Request
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from astrbot.api.web import PluginRequest, bind_request_context
 from astrbot.core import logger
@@ -1183,6 +1183,32 @@ async def get_plugin_page(
         username=auth.username,
         plugin_id=plugin_id,
         view_name=view_name,
+    )
+
+
+@router.get("/plugins/{plugin_id}/views/{view_name}/icon/{token}")
+def get_plugin_view_icon(
+    plugin_id: str,
+    view_name: str,
+    token: str,
+    page_service: PluginPageService = Depends(get_page_service),
+):
+    try:
+        path, media_type = page_service.get_plugin_page_icon(
+            plugin_id, view_name, token
+        )
+    except PluginPageServiceError as exc:
+        return _plugin_page_error_response(exc.status_code, exc.public_message)
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, no-cache",
+            "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

@@ -2913,6 +2913,46 @@ paths:
         "200":
           $ref: "#/components/responses/Html"
 
+  /api/v1/plugins/{plugin_id}/views/{view_name}/icon/{token}:
+    get:
+      tags: [Plugin Views]
+      summary: Get the image declared for a standalone plugin view
+      operationId: getPluginViewIcon
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/PluginId"
+        - name: view_name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: token
+          in: path
+          required: true
+          description: Scoped icon token included in the view's icon_url.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plugin view icon image
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            image/svg+xml:
+              schema:
+                type: string
+                format: binary
+        "401":
+          description: Invalid, expired, or wrongly scoped icon token
+        "404":
+          description: The declared icon is unavailable
+
   /api/v1/plugins/{plugin_id}/views/{view_name}/_t/{token}/{asset_path}:
     get:
       tags: [Plugin Views]
@@ -6621,6 +6661,23 @@ components:
         error:
           type: string
           description: The load error for a failed plugin.
+        views:
+          type: array
+          description: The plugin's standalone views.
+          items:
+            type: object
+            required: [name]
+            properties:
+              name:
+                type: string
+              title:
+                type: string
+              description:
+                type: string
+              icon_url:
+                type: string
+                description: Signed WebUI URL for the image declared for this view, when present.
+            additionalProperties: true
       additionalProperties: true
 
     PluginUpdateRequest:

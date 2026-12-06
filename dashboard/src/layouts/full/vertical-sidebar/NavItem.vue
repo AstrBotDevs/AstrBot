@@ -11,6 +11,7 @@ const { t } = useI18n();
 const route = useRoute();
 const { smAndDown: isMobile } = useDisplay();
 const pluginInfoMenuOpen = ref(false);
+const failedIconUrls = ref(new Set());
 
 const itemStyle = computed(() => {
   const lvl = props.level ?? 0;
@@ -50,6 +51,13 @@ const pluginDisplayName = computed(() => {
 const isPinned = computed(() => Boolean(props.pinnedTos?.includes(props.item?.to)));
 
 const isVuetifyIcon = computed(() => typeof props.item?.icon === 'string');
+const iconUrl = computed(() => [props.item?.iconUrl, props.item?.logoUrl].find(
+  (url) => url && !failedIconUrls.value.has(url),
+));
+
+const markIconFailed = (event) => {
+  failedIconUrls.value.add(event.currentTarget.getAttribute('src'));
+};
 
 </script>
 
@@ -63,7 +71,9 @@ const isVuetifyIcon = computed(() => typeof props.item?.icon === 'string');
       <v-list-item v-bind="groupProps" rounded class="dashboard-nav-item" color="secondary"
         :style="{ '--indent-padding': '0px' }" :aria-label="itemTitle">
         <template #prepend>
-          <v-icon v-if="isVuetifyIcon" :icon="item.icon" size="18" />
+          <img v-if="iconUrl" :key="iconUrl" :src="iconUrl" alt="" width="18" height="18"
+            class="sidebar-image-icon" @error="markIconFailed" />
+          <v-icon v-else-if="isVuetifyIcon" :icon="item.icon" size="18" />
           <component :is="item.icon" v-else-if="item.icon" :size="18" class="sidebar-lucide-icon" />
         </template>
         <v-list-item-title class="dashboard-nav-item__title">{{ itemTitle }}</v-list-item-title>
@@ -100,7 +110,9 @@ const isVuetifyIcon = computed(() => typeof props.item?.icon === 'string');
         :active="isItemActive" rounded class="dashboard-nav-item" color="secondary" :disabled="item.disabled"
         :target="item.type === 'external' ? '_blank' : ''" :style="itemStyle" :aria-label="itemTitle">
         <template v-slot:prepend>
-          <v-icon v-if="item.icon && isVuetifyIcon" size="18" class="hide-menu" :icon="item.icon" />
+          <img v-if="iconUrl" :key="iconUrl" :src="iconUrl" alt="" width="18" height="18"
+            class="sidebar-image-icon hide-menu" @error="markIconFailed" />
+          <v-icon v-else-if="item.icon && isVuetifyIcon" size="18" class="hide-menu" :icon="item.icon" />
           <component :is="item.icon" v-else-if="item.icon" :size="18" class="sidebar-lucide-icon hide-menu" />
         </template>
         <v-list-item-title class="dashboard-nav-item__title">{{ itemTitle }}</v-list-item-title>
@@ -208,6 +220,11 @@ const isVuetifyIcon = computed(() => typeof props.item?.icon === 'string');
   flex: 0 0 auto;
   color: currentcolor;
   stroke-width: 2;
+}
+
+.sidebar-image-icon {
+  flex: 0 0 auto;
+  object-fit: contain;
 }
 
 .v-tooltip .v-overlay__content.plugin-page-hover-card {
