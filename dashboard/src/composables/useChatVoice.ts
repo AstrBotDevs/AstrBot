@@ -27,6 +27,11 @@ export function useChatVoice(options: {
   const processing = ref(false);
   const busy = computed(() => processing.value || recording.isStarting.value);
   const sttProviders = ref<{ title: string; value: string }[]>([]);
+  // Until the list has loaded, count dictation as available.
+  const sttLoaded = ref(false);
+  const sttAvailable = computed(
+    () => !sttLoaded.value || sttProviders.value.length > 0,
+  );
   const selectedSttProvider = ref(
     chatPreferences().global.sttProvider || "",
   );
@@ -44,6 +49,7 @@ export function useChatVoice(options: {
           title: String(provider.id),
           value: String(provider.id),
         }));
+      sttLoaded.value = true;
       if (
         !sttProviders.value.some(
           (provider) => provider.value === selectedSttProvider.value,
@@ -173,6 +179,7 @@ export function useChatVoice(options: {
     mode,
     busy,
     sttProviders,
+    sttAvailable,
     selectedSttProvider,
     loadProviders,
     isRecording: recording.isRecording,

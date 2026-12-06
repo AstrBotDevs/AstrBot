@@ -45,9 +45,14 @@
     ]
   },
   "voice": {
-    "transcribing": "音声入力中…",
-    "transcribe": "音声で文字入力",
-    "sendAudio": "音声を録音して送信",
+    "transcribing": "話し終えたら ✓ で入力欄に入ります",
+    "transcribe": "文字に変換",
+    "transcribeHint": "話した内容を入力欄に入れます。送信前に編集できます",
+    "menuHint": "テキストに変換、または音声を送信",
+    "noSttModel": "音声認識モデルが未設定",
+    "sendAudio": "音声を送信",
+    "sendAudioHint": "録音をそのままモデルに送ります",
+    "sendAudioRecording": "話し終えたら ↑ で送信",
     "cancel": "録音をキャンセル",
     "finishTranscription": "録音を終了して文字起こし",
     "sttModel": "文字起こしモデル",
