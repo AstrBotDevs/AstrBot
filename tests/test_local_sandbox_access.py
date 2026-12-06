@@ -269,12 +269,12 @@ def test_local_sandbox_resolves_dns_with_network_enabled(tmp_path, filesystem_sc
         except SandboxTimeoutError as exc:
             last_timeout = exc
             if attempt < 2:
-                time.sleep(2)
+                time.sleep(2 ** (attempt + 1))
             continue
         if result.returncode == 0:
             break
         if attempt < 2:
-            time.sleep(2)
+            time.sleep(2 ** (attempt + 1))
 
     assert result is not None, last_timeout
     assert result.returncode == 0, result.stderr.decode()
