@@ -1,7 +1,7 @@
 import abc
 import asyncio
 import os
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from typing import Literal, TypeAlias, Union
 
 from astrbot.core.agent.message import ContentPart, Message
@@ -361,6 +361,8 @@ class EmbeddingProvider(AbstractProvider):
         tasks_limit: int = 3,
         max_retries: int = 3,
         progress_callback=None,
+        *,
+        on_batch: Callable[[int, int, list[list[float]]], None] | None = None,
     ) -> list[list[float]]:
         """批量获取文本的向量，分批处理以节省内存
 
@@ -370,43 +372,48 @@ class EmbeddingProvider(AbstractProvider):
             tasks_limit: 并发任务数量限制
             max_retries: 失败时的最大重试次数
             progress_callback: 进度回调函数，接收参数 (current, total)
+            on_batch: Optional consumer receiving (start_idx, batch_len, batch_embeddings)
+                immediately per completed batch so Python float lists can be released early.
 
         Returns:
-            向量列表
+            向量列表（当提供 on_batch 时返回空列表）
 
         """
         semaphore = asyncio.Semaphore(tasks_limit)
         batch_results: dict[int, list[list[float]]] = {}
-        failed_batches: list[tuple[int, list[str]]] = []
         completed_count = 0
         total_count = len(texts)
 
-        async def process_batch(batch_idx: int, batch_texts: list[str]) -> None:
+        async def process_batch(
+            batch_idx: int, start_idx: int, batch_texts: list[str]
+        ) -> None:
             nonlocal completed_count
             async with semaphore:
                 for attempt in range(max_retries):
                     try:
                         batch_embeddings = await self.get_embeddings(batch_texts)
-                        batch_results[batch_idx] = batch_embeddings
-                        completed_count += len(batch_texts)
-                        if progress_callback:
-                            await progress_callback(completed_count, total_count)
-                        return
+                        break
                     except Exception as e:
                         if attempt == max_retries - 1:
-                            # 最后一次重试失败，记录失败的批次
-                            failed_batches.append((batch_idx, batch_texts))
                             raise Exception(
                                 f"批次 {batch_idx} 处理失败，已重试 {max_retries} 次: {e!s}",
                             )
                         # 等待一段时间后重试，使用指数退避
                         await asyncio.sleep(2**attempt)
 
+                if on_batch is not None:
+                    on_batch(start_idx, len(batch_texts), batch_embeddings)
+                else:
+                    batch_results[batch_idx] = batch_embeddings
+                completed_count += len(batch_texts)
+                if progress_callback:
+                    await progress_callback(completed_count, total_count)
+
         tasks = []
         for i in range(0, len(texts), batch_size):
             batch_texts = texts[i : i + batch_size]
             batch_idx = i // batch_size
-            tasks.append(process_batch(batch_idx, batch_texts))
+            tasks.append(process_batch(batch_idx, i, batch_texts))
 
         # 收集所有任务的结果，包括失败的任务
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -419,9 +426,12 @@ class EmbeddingProvider(AbstractProvider):
             )
             raise Exception(error_msg)
 
+        if on_batch is not None:
+            return []
+
         all_embeddings: list[list[float]] = []
         for batch_idx in range(len(tasks)):
-            all_embeddings.extend(batch_results[batch_idx])
+            all_embeddings.extend(batch_results.pop(batch_idx))
         return all_embeddings
 
 
