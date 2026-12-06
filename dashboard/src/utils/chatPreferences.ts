@@ -21,7 +21,10 @@ export interface ChatPreferences {
     transportMode?: string;
     sttProvider?: string;
     expandedProjectIds?: string[];
+    projectsExpanded?: boolean;
+    sessionsExpanded?: boolean;
     navigationInSidebar?: boolean;
+    sidebarWidth?: number;
     draft?: string;
     workbench?: WorkbenchLayout;
   };

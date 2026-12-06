@@ -438,7 +438,7 @@ Field reference:
 
 Add each language to its matching locale file, such as `.astrbot-plugin/i18n/zh-CN.json` for Chinese. Use `views` for new plugins; the older `pages` key remains only as a compatibility alias. Reload the plugin after editing locale files so the WebUI receives the latest metadata.
 
-If the current locale has no `title`, the ungrouped sidebar displays the plugin name. In grouped mode it displays the View directory name because the group already shows the plugin name. Render other text inside the View with `bridge.t()` and react to locale changes with `onContext()`:
+For translated view titles, the WebUI checks the current locale, `zh-CN`, and `en-US` in that order. See [Standalone plugin page](./plugin-page.md#register-the-page) for the sidebar title fallback. Render other text inside the View with `bridge.t()` and react to locale changes with `onContext()`.
 
 ```js
 function render() {
