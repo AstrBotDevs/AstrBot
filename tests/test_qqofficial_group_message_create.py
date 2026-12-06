@@ -8,6 +8,7 @@ import botpy
 import botpy.message
 import pytest
 from botpy import ConnectionSession
+from PIL import Image as PILImage
 
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import At, Image, Plain, Reply
@@ -860,6 +861,44 @@ async def test_webhook_group_send_by_session_without_cached_msg_id_omits_msg_id(
     assert "msg_id" not in kwargs
     assert "msg_seq" in kwargs
     assert adapter._session_last_message_id["group-1"] == "sent-1"
+
+
+@pytest.mark.asyncio
+async def test_webhook_send_by_session_sends_every_split_media_chain(tmp_path):
+    adapter = QQOfficialWebhookPlatformAdapter(
+        {
+            "id": "qq-official-webhook-test",
+            "appid": "123",
+            "secret": "secret",
+        },
+        {},
+        asyncio.Queue(),
+    )
+    adapter.client.api = SimpleNamespace(
+        post_group_message=AsyncMock(return_value={"id": "sent-1"}),
+        _http=SimpleNamespace(
+            request=AsyncMock(
+                return_value={"file_uuid": "u-1", "file_info": "i-1", "ttl": 0}
+            )
+        ),
+    )
+    adapter._session_scene["group-1"] = "group"
+    images = []
+    for filename in ("first.png", "second.png"):
+        image_path = tmp_path / filename
+        PILImage.new("RGB", (2, 2), (0, 0, 0)).save(image_path)
+        images.append(Image(file=str(image_path)))
+
+    await adapter.send_by_session(
+        MessageSession("qq_official_webhook", MessageType.GROUP_MESSAGE, "group-1"),
+        MessageChain(chain=images),
+    )
+
+    assert adapter.client.api.post_group_message.await_count == 2
+    for call in adapter.client.api.post_group_message.await_args_list:
+        assert call.kwargs["group_openid"] == "group-1"
+        assert call.kwargs["msg_type"] == 7
+        assert call.kwargs["media"]["file_uuid"] == "u-1"
 
 
 def test_qqofficial_ws_is_not_excluded_from_segmented_reply():

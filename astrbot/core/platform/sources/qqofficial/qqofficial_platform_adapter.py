@@ -402,7 +402,11 @@ class QQOfficialPlatformAdapter(Platform):
         )
         if len(message_chains) > 1:
             for split_message_chain in message_chains:
-                await self._send_by_session_common(session, split_message_chain)
+                # The webhook adapter borrows this method unbound, so recurse
+                # through this class instead of `self`.
+                await QQOfficialPlatformAdapter._send_by_session_common(
+                    self, session, split_message_chain
+                )
             return
 
         (
