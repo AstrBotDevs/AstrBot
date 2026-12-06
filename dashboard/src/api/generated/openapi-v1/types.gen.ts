@@ -352,7 +352,7 @@ export type InstalledPlugin = {
         title?: string;
         description?: string;
         /**
-         * Signed WebUI URL for the image declared for this view, when present.
+         * Signed WebUI image URL for this view. Clients can use it directly as an image source.
          */
         icon_url?: string;
         [key: string]: unknown | string;
@@ -2529,21 +2529,6 @@ export type GetPluginPageData = {
 export type GetPluginPageResponse = (string);
 
 export type GetPluginPageError = unknown;
-
-export type GetPluginViewIconData = {
-    path: {
-        plugin_id: string;
-        /**
-         * Scoped icon token included in the view's icon_url.
-         */
-        token: string;
-        view_name: string;
-    };
-};
-
-export type GetPluginViewIconResponse = ((Blob | File));
-
-export type GetPluginViewIconError = (unknown);
 
 export type GetPluginViewTokenAssetData = {
     path: {

@@ -8153,7 +8153,7 @@
                 },
                 "icon_url": {
                   "type": "string",
-                  "description": "Signed WebUI URL for the image declared for this view, when present."
+                  "description": "Signed WebUI image URL for this view. Clients can use it directly as an image source."
                 }
               },
               "additionalProperties": true

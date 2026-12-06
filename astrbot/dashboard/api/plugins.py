@@ -1186,8 +1186,10 @@ async def get_plugin_page(
     )
 
 
-@router.get("/plugins/{plugin_id}/views/{view_name}/icon/{token}")
-def get_plugin_view_icon(
+@router.get(
+    "/plugins/{plugin_id}/views/{view_name}/icon/{token}", include_in_schema=False
+)
+def _get_plugin_view_icon(
     plugin_id: str,
     view_name: str,
     token: str,
