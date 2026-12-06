@@ -52,6 +52,7 @@ from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 from ..exceptions import ProviderNotFoundError
 from .filter.command import CommandFilter
 from .filter.regex import RegexFilter
+from .plugin_service import PluginServiceRegistry
 from .star import StarMetadata, star_map, star_registry
 from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
 
@@ -183,6 +184,8 @@ class Context:
         """知识库管理器"""
         self.cron_manager = cron_manager
         """Cron job manager, initialized by core lifecycle."""
+        self.service = PluginServiceRegistry()
+        """Cross-plugin services registered for this AstrBot instance."""
         self.decision = DecisionService(provider_manager)
         """Decision service backed by the configured decision provider."""
         self.agent = AgentService(

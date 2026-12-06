@@ -886,6 +886,7 @@ class PluginManager:
             if self._is_plugin_module_path(module_path, module_prefix) or (
                 metadata.root_dir_name == dir_name and metadata.reserved == is_reserved
             ):
+                self.context.service._remove(metadata)
                 star_map.pop(module_path, None)
                 if metadata in star_registry:
                     star_registry.remove(metadata)
@@ -895,6 +896,7 @@ class PluginManager:
             if self._is_plugin_module_path(metadata.module_path, module_prefix) or (
                 metadata.root_dir_name == dir_name and metadata.reserved == is_reserved
             ):
+                self.context.service._remove(metadata)
                 star_registry.remove(metadata)
                 logger.info(
                     f"Removed plugin registry entry: {metadata.name or dir_name}"
@@ -1601,7 +1603,12 @@ class PluginManager:
 
                 # 执行 initialize() 方法
                 if hasattr(metadata.star_cls, "initialize") and metadata.star_cls:
-                    with plugin_scope(metadata.plugin_id):
+                    with (
+                        plugin_scope(metadata.plugin_id),
+                        self.context.service._lifecycle(
+                            metadata, Path(plugin_dir_path)
+                        ),
+                    ):
                         await metadata.star_cls.initialize()
 
                 # 触发插件加载事件
@@ -1618,8 +1625,11 @@ class PluginManager:
                             f"hook(on_plugin_loaded) -> {handler_plugin_name} - {handler.handler_name}",
                             extra={"plugin_name": handler_plugin_name},
                         )
-                        with plugin_scope(
-                            handler_plugin.plugin_id if handler_plugin else None
+                        with (
+                            plugin_scope(
+                                handler_plugin.plugin_id if handler_plugin else None
+                            ),
+                            self.context.service._lifecycle(),
                         ):
                             await handler.handler(metadata)
                     except Exception:
@@ -2162,9 +2172,9 @@ class PluginManager:
 
             plugin.activated = False
 
-    @staticmethod
-    async def _terminate_plugin(star_metadata: StarMetadata) -> None:
+    async def _terminate_plugin(self, star_metadata: StarMetadata) -> None:
         """终止插件，调用插件的 terminate() 和 __del__() 方法"""
+        self.context.service._remove(star_metadata)
         logger.info(f"Terminating plugin {star_metadata.name} ...")
 
         if not star_metadata.activated:
@@ -2197,7 +2207,10 @@ class PluginManager:
 
             future.add_done_callback(_log_del_exception)
         elif "terminate" in star_metadata.star_cls_type.__dict__:
-            with plugin_scope(star_metadata.plugin_id):
+            with (
+                plugin_scope(star_metadata.plugin_id),
+                self.context.service._lifecycle(),
+            ):
                 await star_metadata.star_cls.terminate()
 
         # 触发插件卸载事件
@@ -2209,7 +2222,10 @@ class PluginManager:
                 logger.info(
                     f"hook(on_plugin_unloaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
                 )
-                with plugin_scope(star_map[handler.handler_module_path].plugin_id):
+                with (
+                    plugin_scope(star_map[handler.handler_module_path].plugin_id),
+                    self.context.service._lifecycle(),
+                ):
                     await handler.handler(star_metadata)
             except Exception:
                 logger.error(traceback.format_exc())

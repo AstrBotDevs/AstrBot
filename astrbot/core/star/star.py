@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from astrbot.core.config import AstrBotConfig
 
+PLUGIN_METADATA_FILENAMES = ("metadata.yaml", "metadata.yml")
+
 star_registry: list[StarMetadata] = []
 star_map: dict[str, StarMetadata] = {}
 """key 是模块路径，__module__"""
