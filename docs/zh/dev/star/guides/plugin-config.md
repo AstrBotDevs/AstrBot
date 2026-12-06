@@ -494,7 +494,7 @@ class GreetingPlugin(Star):
 | --- | --- | --- |
 | `select_providers` | `list` | 多选对话模型提供商 |
 | `select_agent_configs` | `list` | 多选子代理专用配置 |
-| `select_plugin_set` | `list` / `bool` | 选择插件集合（支持 `"selection_only": true`） |
+| `select_plugin_set` | `list` | 选择插件集合（支持 `"selection_only": true`） |
 
 ## 通用字段
 
@@ -508,7 +508,7 @@ class GreetingPlugin(Star):
 | `obvious_hint` | 设为 `true` 时直接显示 `hint` |
 | `invisible` | 设为 `true` 时不在 WebUI 中显示 |
 | `condition` | 条件显示映射（如 `{"enable": true}`），满足条件时才显示该配置项或分组 |
-| `readonly` | 设为 `true` 时在 WebUI 中以只读/禁用状态展示 |
+| `readonly` | 设为 `true` 时以只读/禁用状态展示（仅对带 `options` 的单选/多选下拉框以及 `umo` / `sender_id` 选择器生效） |
 | `show_key` | 设为 `true` 时在配置项标题旁显示原始键名 |
 | `full_width` | 设为 `true` 时在 WebUI 中占满整行宽度显示 |
 

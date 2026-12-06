@@ -850,7 +850,7 @@ Base address for the AstrBot API. Used for file services, plugin callbacks, etc.
 
 ### `disabled_plugins`
 
-Plugins explicitly excluded from loading. Empty list means no additional exclusions.
+Per-profile/session exclusion list for non-reserved plugins. Filters handlers, tools, and skills for matching sessions without preventing plugins from loading at startup. Empty list means no additional exclusions.
 
 ### `plugin_set`
 

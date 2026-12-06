@@ -494,7 +494,7 @@ Beyond the selectors illustrated above, the WebUI config renderer also supports 
 | --- | --- | --- |
 | `select_providers` | `list` | Multi-select chat model providers |
 | `select_agent_configs` | `list` | Multi-select subagent configurations |
-| `select_plugin_set` | `list` / `bool` | Select a plugin set (supports `"selection_only": true`) |
+| `select_plugin_set` | `list` | Select a plugin set (supports `"selection_only": true`) |
 
 ## Common fields
 
@@ -508,7 +508,7 @@ Every field requires a `type`. Add these optional properties as needed:
 | `obvious_hint` | Set to `true` to display `hint` directly |
 | `invisible` | Set to `true` to hide the field in the WebUI |
 | `condition` | Conditional visibility map (e.g. `{"enable": true}`); shows the field or section only when matched |
-| `readonly` | Set to `true` to render the field as read-only/disabled in the WebUI |
+| `readonly` | Set to `true` to render as read-only/disabled (supported by `options` select/autocomplete controls and `umo` / `sender_id` selectors) |
 | `show_key` | Set to `true` to display the raw config key beside the field title |
 | `full_width` | Set to `true` to render the field across the full row width in the WebUI |
 
