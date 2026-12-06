@@ -348,9 +348,10 @@ Use `dict` for editable key-value pairs. Optional `template_schema` provides typ
 Working with the list on the plugin configuration page:
 
 1. Click "Add Entry" and pick a template to append an entry. New entries start expanded; click the title to collapse one.
-2. After you edit an entry's fields, a restore button appears on that entry's right (next to the delete button). It resets only that entry to its template defaults and keeps its `__template_key`, the sibling entries, the list order and the expanded state.
-3. The restore button to the right of "Add Entry" restores the whole list to the field default (clearing all entries when the schema declares no default). It is only available on the plugin configuration page, not on core configuration panels.
-4. When the field or an item is `readonly`, the matching restore action is hidden and restoring never overwrites read-only values.
+2. Every field inside an entry has its own restore button on the right. It appears only when that field differs from its template default, and resets just that field without touching the other fields of the same entry.
+3. The restore button in the entry header (next to the delete button) resets only that entry to its template defaults and keeps its `__template_key`, the sibling entries, the list order and the expanded state.
+4. The restore button to the left of "Add Entry" restores the whole list to the field default (clearing all entries when the schema declares no default). It is only available on the plugin configuration page, not on core configuration panels.
+5. When the field or an item is `readonly`, the matching restore action is hidden and restoring never overwrites read-only values.
 
 ```json
 {
