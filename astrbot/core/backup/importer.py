@@ -12,15 +12,16 @@ import os
 import shutil
 import zipfile
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.db import BaseDatabase
+from astrbot.core.db.po import Attachment
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
     get_astrbot_knowledge_base_path,
@@ -496,7 +497,7 @@ class AstrBotImporter:
                     await progress_callback("attachments", 0, 100, "正在导入附件...")
 
                 attachment_count = await self._import_attachments(
-                    zf, main_data.get("attachments", [])
+                    zf, main_data.get("attachments", []), result
                 )
                 result.imported_files["attachments"] = attachment_count
 
@@ -550,9 +551,9 @@ class AstrBotImporter:
         async with self.main_db.get_db() as session:
             async with session.begin():
                 # Replace restores also invalidate device trust on the target instance.
-                for table_name, model_class in (
-                    MAIN_DB_MODELS | EXCLUDED_MAIN_DB_MODELS
-                ).items():
+                for table_name, model_class in reversed(
+                    (MAIN_DB_MODELS | EXCLUDED_MAIN_DB_MODELS).items()
+                ):
                     try:
                         await session.execute(delete(model_class))
                         logger.debug(f"已清空表 {table_name}")
@@ -594,10 +595,92 @@ class AstrBotImporter:
         """导入主数据库数据"""
         imported: dict[str, int] = {}
 
+        from sqlalchemy import text
+
+        from astrbot.core.db.migration.migra_conversation_events import (
+            linearize_legacy_events,
+            migrate_conversations,
+        )
+        from astrbot.core.db.po import ConversationV2
+
+        if data.get("conversations") and data.get("conversations_v3"):
+            raise ValueError("Backup contains ambiguous V2 and V3 conversations")
+
+        if any("parent_event_id" in row for row in data.get("conversation_events", [])):
+            conversations, events = linearize_legacy_events(
+                data.get("conversations_v3", []), data["conversation_events"]
+            )
+            data = {
+                **data,
+                "conversations_v3": conversations,
+                "conversation_events": events,
+            }
+
+        # A recycled baseline is valid; a missing baseline or an empty message
+        # payload is not. Validate historical targets as well as the active leaf.
+        event_rows = {
+            row["event_id"]: row for row in data.get("conversation_events", [])
+        }
+        baselines = {}
+        latest_context = {}
+        latest_seq = {}
+        for event in sorted(
+            event_rows.values(), key=lambda row: (row["conversation_ref"], row["seq"])
+        ):
+            kind = event["type"]
+            owner = event["conversation_ref"]
+            latest_seq[owner] = event["seq"]
+            if event.get("payload") is None and kind != "context.rebased":
+                raise ValueError("Only a rebase may have a recycled payload")
+            if kind == "context.rebased":
+                baselines[owner] = event["event_id"]
+            # Validate legacy pointers before discarding them. New backups derive
+            # recovery boundaries solely from the ordered rebase events.
+            if "replay_from_event_id" in event and event["replay_from_event_id"] != (
+                baselines.get(owner)
+                if kind in {"message.appended", "context.rebased"}
+                else None
+            ):
+                raise ValueError("Invalid conversation recovery baseline in backup")
+            if kind in {"message.appended", "context.rebased"}:
+                latest_context[owner] = event["event_id"]
+
+        for conv in data.get("conversations_v3", []):
+            baseline_id = baselines.get(conv["id"])
+            if (
+                (
+                    "leaf_event_id" in conv
+                    and conv["leaf_event_id"] != latest_context.get(conv["id"])
+                )
+                or (
+                    "head_seq" in conv
+                    and conv["head_seq"] != latest_seq.get(conv["id"], 0)
+                )
+                or (
+                    "replay_from_event_id" in conv
+                    and conv["replay_from_event_id"] != baseline_id
+                )
+                or (baseline_id and event_rows[baseline_id]["payload"] is None)
+            ):
+                raise ValueError("Invalid current conversation context in backup")
+
         async with self.main_db.get_db() as session:
             async with session.begin():
+                await session.execute(text("BEGIN IMMEDIATE"))
+                await session.execute(text("PRAGMA defer_foreign_keys=ON"))
+                if "conversations" in data:
+                    connection = await session.connection()
+                    await connection.run_sync(
+                        lambda conn: ConversationV2.__table__.create(
+                            conn, checkfirst=True
+                        )
+                    )
                 for table_name, rows in data.items():
-                    model_class = MAIN_DB_MODELS.get(table_name)
+                    model_class = (
+                        ConversationV2
+                        if table_name == "conversations"
+                        else MAIN_DB_MODELS.get(table_name)
+                    )
                     if not model_class:
                         logger.warning(f"未知的表: {table_name}")
                         continue
@@ -606,16 +689,42 @@ class AstrBotImporter:
                     count = 0
                     for row in normalized_rows:
                         try:
+                            row = dict(row)
+                            if (
+                                table_name == "platform_message_history"
+                                and "llm_checkpoint_id" in row
+                            ):
+                                row["turn_id"] = row.pop("llm_checkpoint_id")
+                            if (
+                                table_name == "webchat_threads"
+                                and "base_checkpoint_id" in row
+                            ):
+                                row["base_event_id"] = row.pop("base_checkpoint_id")
                             # 转换 datetime 字符串为 datetime 对象
                             row = self._convert_datetime_fields(row, model_class)
                             obj = model_class(**row)
                             session.add(obj)
                             count += 1
                         except Exception as e:
+                            if table_name in {
+                                "conversations",
+                                "conversations_v3",
+                                "conversation_events",
+                                "platform_message_history",
+                                "webchat_threads",
+                            }:
+                                raise ValueError(
+                                    f"Invalid conversation backup row in {table_name}"
+                                ) from e
                             logger.warning(f"导入记录到 {table_name} 失败: {e}")
 
                     imported[table_name] = count
                     logger.debug(f"导入表 {table_name}: {count} 条记录")
+                await session.flush()
+                if "conversations" in data:
+                    await migrate_conversations(
+                        self.main_db.conversation_store, session=session
+                    )
 
         return imported
 
@@ -710,9 +819,9 @@ class AstrBotImporter:
         if isinstance(value, datetime):
             dt = value
             if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
+                dt = dt.replace(tzinfo=UTC)
             else:
-                dt = dt.astimezone(timezone.utc)
+                dt = dt.astimezone(UTC)
             return dt.isoformat()
         if isinstance(value, str):
             timestamp = value.strip()
@@ -723,9 +832,9 @@ class AstrBotImporter:
             try:
                 dt = datetime.fromisoformat(timestamp)
                 if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
+                    dt = dt.replace(tzinfo=UTC)
                 else:
-                    dt = dt.astimezone(timezone.utc)
+                    dt = dt.astimezone(UTC)
                 return dt.isoformat()
             except ValueError:
                 return None
@@ -832,6 +941,8 @@ class AstrBotImporter:
                         doc_id=doc.get("doc_id", ""),
                         text=doc.get("text", ""),
                         metadata=json.loads(doc.get("metadata", "{}")),
+                        # The copied FAISS index refers to these integer IDs.
+                        integer_id=doc.get("id"),
                     )
                 except Exception as e:
                     logger.warning(f"导入文档块失败: {e}")
@@ -842,18 +953,28 @@ class AstrBotImporter:
         self,
         zf: zipfile.ZipFile,
         attachments: list[dict],
+        result: ImportResult,
     ) -> int:
-        """导入附件文件"""
+        """Restore attachments and rebase paths when the data directory changes.
+
+        Args:
+            zf: Open backup archive.
+            attachments: Attachment records containing their original paths.
+            result: Import result used to report attachment failures.
+
+        Returns:
+            Number of files restored with their database paths updated.
+        """
         count = 0
 
-        attachments_dir = Path(self.config_path).parent / "attachments"
+        attachments_dir = (Path(self.config_path).parent / "attachments").resolve()
         attachments_dir.mkdir(parents=True, exist_ok=True)
 
         attachment_prefix = "files/attachments/"
         for name in zf.namelist():
             if name.startswith(attachment_prefix) and name != attachment_prefix:
                 try:
-                    # 从附件记录中找到原始路径
+                    # Preserve paths within this instance; rebase migrated files.
                     attachment_id = os.path.splitext(os.path.basename(name))[0]
                     original_path = None
                     for att in attachments:
@@ -861,22 +982,34 @@ class AstrBotImporter:
                             original_path = att.get("path")
                             break
 
-                    if original_path:
+                    if original_path and _validate_path_within(
+                        Path(original_path), attachments_dir
+                    ):
                         target_path = Path(original_path)
                     else:
                         target_path = attachments_dir / os.path.basename(name)
 
                     # Validate path is within attachments directory (CWE-22)
                     if not _validate_path_within(target_path, attachments_dir):
-                        logger.warning(f"附件路径越界，已跳过: {target_path}")
+                        result.add_error(
+                            f"Attachment path is outside the attachments directory: {target_path}"
+                        )
                         continue
 
                     target_path.parent.mkdir(parents=True, exist_ok=True)
                     with zf.open(name) as src, open(target_path, "wb") as dst:
                         dst.write(src.read())
+                    if original_path != str(target_path):
+                        async with self.main_db.get_db() as session:
+                            async with session.begin():
+                                await session.execute(
+                                    update(Attachment)
+                                    .where(Attachment.attachment_id == attachment_id)
+                                    .values(path=str(target_path))
+                                )
                     count += 1
                 except Exception as e:
-                    logger.warning(f"导入附件 {name} 失败: {e}")
+                    result.add_error(f"Failed to restore attachment {name}: {e}")
 
         return count
 

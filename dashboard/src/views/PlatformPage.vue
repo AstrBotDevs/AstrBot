@@ -330,7 +330,10 @@ import PlatformEditor from "@/components/platform/PlatformEditor.vue";
 import QrCodeViewer from "@/components/shared/QrCodeViewer.vue";
 import { mergeDynamicTranslations, useModuleI18n } from "@/i18n/composables";
 import { copyToClipboard } from "@/utils/clipboard";
-import { getPlatformIcon } from "@/utils/platformUtils";
+import {
+  getPlatformIcon,
+  setPlatformLogoTokens,
+} from "@/utils/platformUtils";
 
 const { tm } = useModuleI18n("features/platform");
 
@@ -392,6 +395,11 @@ async function getConfig(preferredPlatformId = null) {
     const response = await systemConfigApi.runtime();
     configData.value = response.data.data.config;
     metadata.value = response.data.data.metadata;
+    const platformLogoTokens =
+      metadata.value["platform_group"]?.metadata?.platform?.logo_tokens;
+    if (platformLogoTokens && typeof platformLogoTokens === "object") {
+      setPlatformLogoTokens(platformLogoTokens, { replace: true });
+    }
 
     const platformI18n = response.data.data.platform_i18n_translations;
     if (platformI18n && typeof platformI18n === "object") {
@@ -431,16 +439,20 @@ function handleLocaleChange() {
 }
 
 function getPlatformIconFor(platform) {
-  const templates =
-    metadata.value["platform_group"]?.metadata?.platform?.config_template || {};
-  const template =
-    templates[platform?.type] ||
-    templates[platform?.id] ||
-    Object.values(templates).find((item) => item?.type === platform?.type);
-  if (template?.logo_token) {
-    return fileApi.tokenUrl(template.logo_token);
+  const platformMeta = metadata.value["platform_group"]?.metadata?.platform;
+  const logoTokens = platformMeta?.logo_tokens || {};
+  const templates = platformMeta?.config_template || {};
+  const platformType =
+    platform?.type ||
+    templates[platform?.id]?.type ||
+    platform?.id;
+  const logoToken =
+    logoTokens[platformType] ||
+    logoTokens[platform?.id];
+  if (logoToken) {
+    return fileApi.tokenUrl(logoToken);
   }
-  return getPlatformIcon(platform?.type || platform?.id);
+  return getPlatformIcon(platformType);
 }
 
 function getPlatformStat(platformId) {
