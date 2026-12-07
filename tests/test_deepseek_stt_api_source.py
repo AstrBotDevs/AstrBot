@@ -505,9 +505,11 @@ async def test_deepseek_stt_cancellation_during_conversion_kills_ffmpeg_and_clea
 async def test_deepseek_stt_concurrent_conversions_use_unique_temp_files(
     provider_factory, tmp_path, mock_ensure_wav
 ):
+    all_requests = asyncio.Barrier(4)
+
     async def handle_request(request: httpx.Request):
         await request.aread()
-        await asyncio.sleep(0.01)
+        await asyncio.wait_for(all_requests.wait(), timeout=5)
         return httpx.Response(200, json={"text": "concurrent"})
 
     provider = provider_factory()
