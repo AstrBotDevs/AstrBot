@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import ImageURLPart, Message, TextPart
+from astrbot.core.agent.message import ImageURLPart, Message, TextPart, ThinkPart
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -524,6 +524,36 @@ def provider_request(tool_set):
 def runner():
     """创建ToolLoopAgentRunner实例"""
     return ToolLoopAgentRunner()
+
+
+@pytest.mark.asyncio
+async def test_runner_skips_empty_unsigned_thinking_parts(
+    runner, mock_provider, provider_request, mock_tool_executor, mock_hooks
+):
+    """Drop empty unsigned ThinkPart while preserving signed thoughts."""
+    mock_provider.text_chat = AsyncMock(
+        side_effect=[
+            LLMResponse(
+                role="assistant", reasoning_content="",
+                tools_call_name=["test_tool"], tools_call_args=[{"query": "a"}], tools_call_ids=["c1"],
+            ),
+            LLMResponse(
+                role="assistant", reasoning_content="", reasoning_signature="sig",
+                tools_call_name=["test_tool"], tools_call_args=[{"query": "b"}], tools_call_ids=["c2"],
+            ),
+            LLMResponse(role="assistant", completion_text="Answer", reasoning_content=""),
+        ]
+    )
+    await runner.reset(
+        provider=mock_provider, request=provider_request,
+        run_context=ContextWrapper(context=None), tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks, streaming=False,
+    )
+    await collect_events(runner.step_until_done(5))
+
+    assert [m.content for m in runner.run_context.messages if m.role == "assistant"] == [
+        None, [ThinkPart(think="", encrypted="sig")], [TextPart(text="Answer")],
+    ]
 
 
 def _make_large_tool_result_text() -> str:

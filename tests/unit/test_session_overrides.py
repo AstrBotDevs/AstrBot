@@ -311,26 +311,26 @@ async def test_event_bus_routes_final_session_to_matching_pipeline(
     )
     isolated_ctx = PipelineContext(config, ctx.plugin_manager, "isolated")
     scheduler = PipelineScheduler(isolated_ctx)
-    finished = asyncio.Event()
+    processed = False
 
     async def process(event):
+        nonlocal processed
         assert event.unified_msg_origin == isolated_umo
         assert isolated_ctx.astrbot_config is acm.get_conf(isolated_umo)
         assert isolated_ctx.astrbot_config["wake_prefix"] == ["override"]
-        finished.set()
+        processed = True
 
     scheduler.stages = [SimpleNamespace(process=process)]
     default_scheduler._process_stages = AsyncMock()
-    queue = asyncio.Queue()
-    await queue.put(make_message())
+    queue = AsyncMock(spec=asyncio.Queue)
+    queue.get.side_effect = [make_message(), asyncio.CancelledError]
     bus = EventBus(queue, {"default": default_scheduler, "isolated": scheduler}, acm)
-    task = asyncio.create_task(bus.dispatch())
-    try:
-        await asyncio.wait_for(finished.wait(), 2)
-        default_scheduler._process_stages.assert_not_called()
-    finally:
-        task.cancel()
-        await asyncio.gather(task, *bus._pending_tasks, return_exceptions=True)
+    with pytest.raises(asyncio.CancelledError):
+        await bus.dispatch()
+    await asyncio.gather(*list(bus._pending_tasks))
+    assert processed
+    default_scheduler._process_stages.assert_not_called()
+    assert not bus._pending_tasks
 
 
 @pytest.mark.asyncio

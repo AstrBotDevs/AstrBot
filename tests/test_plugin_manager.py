@@ -2037,6 +2037,67 @@ async def test_import_plugin_surfaces_unexpected_recovery_errors(
 
 
 @pytest.mark.asyncio
+async def test_import_plugin_logs_error_when_missing_requirements_are_skipped_on_import(
+    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
+):
+    requirements_path = local_updater / "requirements.txt"
+    requirements_path.write_text("melon-lua>=5.3.0\n", encoding="utf-8")
+    events = []
+    errors = []
+    sentinel_module = object()
+
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        lambda *, requirements_path: events.append(("prefer", requirements_path)),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda requirements_path: MissingRequirementsPlan(
+            missing_names=frozenset({"melon-lua"}),
+            install_lines=("melon-lua>=5.3.0",),
+            version_mismatch_names=frozenset(),
+        ),
+    )
+
+    async def unexpected_check_plugin_dept_update(*args, **kwargs):
+        raise AssertionError("dependency install should not run")
+
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_check_plugin_dept_update",
+        unexpected_check_plugin_dept_update,
+    )
+    monkeypatch.setattr(
+        star_manager_module.logger,
+        "error",
+        lambda msg, *args, **kwargs: errors.append(msg % args if args else msg),
+    )
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        del globals, locals, level
+        events.append(("import", name, tuple(fromlist)))
+        return sentinel_module
+
+    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
+
+    imported_module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
+        path="data.plugins.helloworld.main",
+        module_str="main",
+        root_dir_name=TEST_PLUGIN_DIR,
+        requirements_path=str(requirements_path),
+    )
+
+    assert imported_module is sentinel_module
+    assert events == [
+        ("prefer", str(requirements_path)),
+        ("import", "data.plugins.helloworld.main", ("main",)),
+    ]
+    assert len(errors) == 1
+    assert TEST_PLUGIN_DIR in errors[0]
+    assert "melon-lua" in errors[0]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dependency_install_fails", [False, True])
 async def test_update_plugin_dependency_install_flow(
     plugin_manager_pm: PluginManager,
@@ -2080,6 +2141,87 @@ async def test_update_plugin_dependency_install_flow(
             expected_content="networkx\n",
         )
         assert ("reload", TEST_PLUGIN_DIR) in events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("new_error", [None, "new import failed", "no entry point"])
+async def test_update_failed_plugin_in_place(
+    plugin_manager_pm, local_updater, tmp_path, monkeypatch, resource_preferences, new_error
+):
+    _clear_star_runtime_state()
+    installed = local_updater.rename(local_updater.with_name("broken_plugin"))
+    old_main = "raise RuntimeError('old import failed')\n"
+    (installed / "main.py").write_text(old_main, encoding="utf-8")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    config_path = config_dir / f"{installed.name}_config.json"
+    config_path.write_text('{"custom": true}', encoding="utf-8")
+    plugin_data_path = installed.parent.parent / "plugin_data" / installed.name / "state.db"
+    plugin_data_path.parent.mkdir(parents=True)
+    plugin_data_path.write_bytes(b"saved plugin data")
+    archive_url = "https://example.com/plugin.zip"
+    candidate = tmp_path / "new_plugin"
+    _write_local_test_plugin(candidate, TEST_PLUGIN_REPO, version="2.0.0")
+    if new_error == "new import failed":
+        (candidate / "main.py").write_text(
+            f"raise RuntimeError({new_error!r})\n", encoding="utf-8"
+        )
+    else:
+        (candidate / "main.py").write_text(
+            "from astrbot.api.star import Star\nclass Main(Star):\n    pass\n",
+            encoding="utf-8",
+        )
+
+    async def download_file(url, output_path):
+        assert url == archive_url
+        with zipfile.ZipFile(output_path, "w") as archive:
+            archive.write(candidate / "metadata.yaml", "release/metadata.yaml")
+            if new_error != "no entry point":
+                archive.write(candidate / "main.py", "release/main.py")
+
+    async def import_plugin(*, path, **kwargs):
+        module = ModuleType(path)
+        sys.modules[path] = module
+        main_path = installed / "main.py"
+        exec(compile(main_path.read_bytes(), str(main_path), "exec"), module.__dict__)
+        return module
+
+    monkeypatch.setattr(plugin_manager_pm.context, "stars", star_manager_module.star_registry)
+    monkeypatch.setattr(plugin_manager_pm, "plugin_config_path", str(config_dir))
+    monkeypatch.setattr(plugin_manager_pm, "reserved_plugin_path", str(tmp_path / "reserved"))
+    monkeypatch.setattr(plugin_manager_pm, "_import_plugin_with_dependency_recovery", import_plugin)
+    monkeypatch.setattr(plugin_manager_pm._updater, "_download_file", download_file)
+    monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
+
+    try:
+        success, error = await plugin_manager_pm.load(specified_dir_name=installed.name)
+        assert not success
+        assert "old import failed" in error
+        assert not plugin_manager_pm.context.get_all_stars()
+        operation = plugin_manager_pm.update_plugin(
+            TEST_PLUGIN_NAME, download_url=archive_url, failed_dir_name=installed.name
+        )
+
+        if new_error:
+            with pytest.raises(Exception, match="new import failed|更新插件 .* 失败"):
+                await operation
+            assert (installed / "main.py").read_text(encoding="utf-8") == old_main
+            assert plugin_manager_pm.failed_plugin_dict[installed.name]["error"] == "old import failed"
+            assert not plugin_manager_pm.context.get_all_stars()
+        else:
+            await operation
+            recovered = plugin_manager_pm.context.get_all_stars()
+            assert [(plugin.name, plugin.root_dir_name, plugin.version) for plugin in recovered] == [
+                (TEST_PLUGIN_NAME, installed.name, "2.0.0")
+            ]
+            assert not plugin_manager_pm.failed_plugin_dict
+
+        assert list(installed.parent.iterdir()) == [installed]
+        assert config_path.read_text(encoding="utf-8") == '{"custom": true}'
+        assert plugin_data_path.read_bytes() == b"saved plugin data"
+    finally:
+        _clear_star_runtime_state()
+        _clear_module_cache()
 
 
 @pytest.mark.asyncio
@@ -2999,3 +3141,57 @@ def test_metadata_rejects_invalid_views(tmp_path, views):
     path.write_text(yaml.safe_dump(raw))
     with pytest.raises(ValueError):
         PluginManager._load_plugin_metadata(str(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_import_plugin_uses_install_import_guard_without_deadlocking_on_install(
+    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
+):
+    requirements_path = local_updater / "requirements.txt"
+    requirements_path.write_text("networkx\n", encoding="utf-8")
+    sentinel_module = object()
+    attempts = {"count": 0}
+    events = []
+
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda requirements_path: MissingRequirementsPlan(
+            missing_names=frozenset({"networkx"}),
+            install_lines=("networkx>=3",),
+            version_mismatch_names=frozenset({"networkx"}),
+        ),
+    )
+
+    async def mock_check_plugin_dept_update(*, target_plugin=None):
+        del target_plugin
+        assert not star_manager_module.pip_installer._install_lock.locked()
+        async with star_manager_module.pip_installer._install_lock:
+            events.append("install")
+
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_check_plugin_dept_update",
+        mock_check_plugin_dept_update,
+    )
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        del name, globals, locals, fromlist, level
+        assert star_manager_module.pip_installer._install_lock.locked()
+        attempts["count"] += 1
+        events.append(f"import-{attempts['count']}")
+        if attempts["count"] == 1:
+            raise ModuleNotFoundError("networkx")
+        return sentinel_module
+
+    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
+
+    module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
+        path="data.plugins.helloworld.main",
+        module_str="main",
+        root_dir_name=TEST_PLUGIN_DIR,
+        requirements_path=str(requirements_path),
+    )
+
+    assert module is sentinel_module
+    assert events == ["import-1", "install", "import-2"]

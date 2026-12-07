@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
+import astrbot.core.provider.sources.request_retry as request_retry
 from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.decision import DecisionService
 from astrbot.core.provider.entities import (
@@ -655,7 +656,10 @@ async def test_does_not_retry_by_default_and_test_never_retries():
 
 
 @pytest.mark.asyncio
-async def test_retries_retryable_errors_then_succeeds():
+async def test_retries_retryable_errors_then_succeeds(monkeypatch):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
     attempts = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1035,7 +1039,12 @@ async def test_invalid_response_does_not_expose_content(body, caplog):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["status", "network", "timeout", "json"])
-async def test_failure_logs_omit_urls_and_exception_content(failure, caplog):
+async def test_failure_logs_omit_urls_and_exception_content(
+    failure, caplog, monkeypatch
+):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
     caplog.set_level(logging.WARNING, logger="astrbot")
     secret = "sensitive-credential"
 
