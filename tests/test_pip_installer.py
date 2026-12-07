@@ -1036,9 +1036,7 @@ def test_build_pip_args_extracts_requested_requirements():
     assert requested == {"demo-package"}
 
 
-def test_build_pip_args_appends_default_index_when_not_overridden(monkeypatch):
-    for key in pip_installer_module._ENV_INDEX_URL_KEYS:
-        monkeypatch.delenv(key, raising=False)
+def test_build_pip_args_appends_default_index_when_not_overridden():
     installer = PipInstaller("")
 
     args, requested = installer._build_pip_args("demo-package", None, None)
@@ -1685,8 +1683,6 @@ async def test_install_logs_redacted_pip_argv_when_credentials_present(monkeypat
 
 @pytest.mark.asyncio
 async def test_install_does_not_add_trusted_host_for_default_index(monkeypatch):
-    for key in pip_installer_module._ENV_INDEX_URL_KEYS:
-        monkeypatch.delenv(key, raising=False)
     run_pip = _make_run_pip_mock()
 
     monkeypatch.setattr(PipInstaller, "_run_pip_subprocess", run_pip)
@@ -1880,76 +1876,6 @@ async def test_run_pip_subprocess_preserves_venv_symlink_and_rejects_frozen_runt
     ) as exc_info:
         await PipInstaller("")._run_pip_subprocess(["install", "demo-package"])
     assert exc_info.value.code == 1
-
-
-@pytest.mark.parametrize(
-    ("env_vars", "pip_arg", "pypi_index_url", "mirror", "expected_args"),
-    [
-        (
-            {"PIP_INDEX_URL": "https://pip.example/simple"},
-            "",
-            None,
-            None,
-            ["install", "demo-package", "-i", "https://pip.example/simple"],
-        ),
-        (
-            {"UV_DEFAULT_INDEX": "https://uv-default.example/simple"},
-            "",
-            "",
-            None,
-            ["install", "demo-package", "-i", "https://uv-default.example/simple"],
-        ),
-        (
-            {"UV_INDEX_URL": "https://uv-legacy.example/simple"},
-            "",
-            "   ",
-            None,
-            ["install", "demo-package", "-i", "https://uv-legacy.example/simple"],
-        ),
-        (
-            {"PIP_INDEX_URL": "https://pip.example/simple"},
-            "--isolated",
-            None,
-            None,
-            ["install", "demo-package", "-i", "https://pypi.org/simple", "--isolated"],
-        ),
-        (
-            {
-                "PIP_INDEX_URL": "https://pip.example/simple",
-                "UV_DEFAULT_INDEX": "https://uv-default.example/simple",
-            },
-            "",
-            "https://config.example/simple",
-            None,
-            ["install", "demo-package", "-i", "https://config.example/simple"],
-        ),
-        (
-            {"PIP_INDEX_URL": "https://pip.example/simple"},
-            "",
-            "https://config.example/simple",
-            "https://mirror.example/simple",
-            ["install", "demo-package", "-i", "https://mirror.example/simple"],
-        ),
-    ],
-)
-def test_build_pip_args_respects_env_index_url_and_precedence(
-    monkeypatch,
-    env_vars,
-    pip_arg,
-    pypi_index_url,
-    mirror,
-    expected_args,
-):
-    for key in pip_installer_module._ENV_INDEX_URL_KEYS:
-        monkeypatch.delenv(key, raising=False)
-    for key, value in env_vars.items():
-        monkeypatch.setenv(key, value)
-
-    args, _ = PipInstaller(pip_arg, pypi_index_url=pypi_index_url)._build_pip_args(
-        "demo-package", None, mirror
-    )
-
-    assert args == expected_args
 
 
 @pytest.mark.asyncio

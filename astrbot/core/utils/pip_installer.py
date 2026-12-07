@@ -39,7 +39,6 @@ logger = logging.getLogger("astrbot")
 _SITE_PACKAGES_IMPORT_LOCK = threading.RLock()
 _WINDOWS_UNC_PATH_PREFIXES = ("\\\\?\\UNC\\", "\\??\\UNC\\")
 _WINDOWS_EXTENDED_PATH_PREFIXES = ("\\\\?\\", "\\??\\")
-_ENV_INDEX_URL_KEYS = ("PIP_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX_URL")
 _PIP_FAILURE_PATTERNS = {
     "error_prefix": re.compile(r"^\s*error:", re.IGNORECASE),
     "user_requested": re.compile(r"\bthe user requested\b", re.IGNORECASE),
@@ -947,29 +946,11 @@ class PipInstaller:
             shlex.split(self.pip_install_arg) if self.pip_install_arg else []
         )
 
-        combined_specs = [*args[1:], *pip_install_args]
-        if not _package_specs_override_index(combined_specs):
+        if not _package_specs_override_index([*args[1:], *pip_install_args]):
             # Never bypass TLS verification for the configured index. Users of
             # self-signed/private-CA mirrors can opt in explicitly through
             # pip_install_arg (e.g. --cert /path/to/ca.pem or --trusted-host).
-            env_index_url = (
-                None
-                if "--isolated" in combined_specs
-                else next(
-                    (
-                        value.strip()
-                        for key in _ENV_INDEX_URL_KEYS
-                        if (value := os.environ.get(key)) and value.strip()
-                    ),
-                    None,
-                )
-            )
-            index_url = (
-                (mirror or "").strip()
-                or (self.pypi_index_url or "").strip()
-                or env_index_url
-                or "https://pypi.org/simple"
-            )
+            index_url = mirror or self.pypi_index_url or "https://pypi.org/simple"
             args.extend(["-i", index_url])
 
         if pip_install_args:
