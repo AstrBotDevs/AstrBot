@@ -357,7 +357,7 @@ class DelegatedAgentSession(NativeAgentSession):
         instructions = ProviderRequest(
             system_prompt=f"<persona_instructions>\n{conversation.instructions}\n</persona_instructions>\n"
         )
-        await apply_skills(
+        skill_catalog = await apply_skills(
             instructions,
             config.get("provider_settings", {}),
             caller.context,
@@ -376,6 +376,7 @@ class DelegatedAgentSession(NativeAgentSession):
             permissions=request.permissions,
             plugin_tools=request.plugin_tools,
             plugin_skills=request.plugin_skills,
+            skill_catalog=skill_catalog,
             agent_session=AgentSessionRef("astrbot", self.id),
             send_to_user=request.send_to_user,
             _output_turn=caller.agent_context._output_turn

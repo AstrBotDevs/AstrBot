@@ -1,30 +1,29 @@
 import asyncio
 import json
 import os
-import shutil
 import sys
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from astrbot.api import logger
 from astrbot.core.skills.skill_manager import (
     SANDBOX_PLUGIN_SKILLS_DIR,
     SANDBOX_SKILLS_ROOT,
-    SkillManager,
-    sandbox_skill_directory,
 )
 from astrbot.core.star.context import Context
-from astrbot.core.utils.astrbot_path import (
-    get_astrbot_path,
-    get_astrbot_skills_path,
-    get_astrbot_temp_path,
-)
+from astrbot.core.utils.astrbot_path import get_astrbot_path
 from astrbot.core.utils.runtime_env import resolve_windows_shell
 
 from .booters.base import ComputerBooter
 from .booters.local import LocalBooter
+from .sandbox_registry import (
+    SandboxInstance,
+    SandboxPresetSkill,
+    sandbox_registry,
+)
 
 session_booter: dict[str, ComputerBooter] = {}
 local_booter: ComputerBooter | None = None
@@ -74,6 +73,7 @@ def _schedule_cua_idle_cleanup(session_id: str, timeout: float) -> None:
 
             booter = session_booter.get(session_id)
             if booter is not None:
+                sandbox_registry.unregister_by_booter(booter)
                 try:
                     await booter.shutdown()
                 except Exception as shutdown_err:
@@ -93,55 +93,6 @@ def _schedule_cua_idle_cleanup(session_id: str, timeout: float) -> None:
 
     task = asyncio.create_task(_expire_when_idle())
     cua_idle_state[session_id] = _CUAIdleState(expires_at=expires_at, task=task)
-
-
-def _list_local_skill_dirs(skills_root: Path) -> list[Path]:
-    skills: list[Path] = []
-    for entry in sorted(skills_root.iterdir()):
-        if not entry.is_dir():
-            continue
-        skill_md = entry / "SKILL.md"
-        if skill_md.exists():
-            skills.append(entry)
-    return skills
-
-
-def _collect_sync_skill_dirs() -> list[tuple[PurePosixPath, Path]]:
-    """Collect local and plugin-provided skills that should be synced."""
-    from astrbot.core.star.star import star_registry
-
-    skills_root = Path(get_astrbot_skills_path())
-    try:
-        skill_manager = SkillManager(skills_root=str(skills_root))
-    except OSError as exc:
-        logger.warning("[Computer] Failed to initialize skill manager: %s", exc)
-        return []
-
-    active_plugin_root_names = {
-        plugin.root_dir_name
-        for plugin in star_registry
-        if plugin.activated and plugin.root_dir_name
-    }
-    sync_dirs: list[tuple[PurePosixPath, Path]] = []
-    for skill in skill_manager.list_skills(
-        active_only=False,
-        runtime="local",
-        show_sandbox_path=False,
-        include_same_names=True,
-    ):
-        if skill.source_type == "sandbox_only":
-            continue
-        if (
-            skill.source_type == "plugin"
-            and skill.plugin_name not in active_plugin_root_names
-        ):
-            continue
-        skill_md = Path(skill.path)
-        if not skill_md.is_file():
-            continue
-        destination = sandbox_skill_directory(skill.name, skill.resource_ref.source_id)
-        sync_dirs.append((destination, skill_md.parent))
-    return sync_dirs
 
 
 def _normalize_shell_exec_result(result: object) -> dict:
@@ -218,82 +169,6 @@ def _build_python_exec_command(script: str) -> str:
         f"{script}\n"
         "PY"
     )
-
-
-def _build_apply_sync_command() -> str:
-    """Build shell command for sync stage only.
-
-    This stage mutates sandbox files (managed skill replacement) but does not scan
-    metadata. Keeping it separate allows callers to preserve old behavior while
-    reusing the apply step independently.
-    """
-    script = f"""
-import json
-import shutil
-import zipfile
-from pathlib import Path
-
-root = Path({SANDBOX_SKILLS_ROOT!r})
-zip_path = root / "skills.zip"
-tmp_extract = Path(f"{{root}}_tmp_extract")
-managed_file = root / {_MANAGED_SKILLS_FILE!r}
-
-
-def remove_tree(path: Path) -> None:
-    if not path.exists():
-        return
-    if path.is_dir():
-        shutil.rmtree(path, ignore_errors=True)
-    else:
-        path.unlink(missing_ok=True)
-
-
-def load_managed_skills() -> list[str]:
-    if not managed_file.exists():
-        return []
-    try:
-        payload = json.loads(managed_file.read_text(encoding="utf-8"))
-    except Exception:
-        return []
-    if not isinstance(payload, dict):
-        return []
-    items = payload.get("managed_skills", [])
-    if not isinstance(items, list):
-        return []
-    result: list[str] = []
-    for item in items:
-        if isinstance(item, str) and item.strip():
-            result.append(item.strip())
-    return result
-
-
-root.mkdir(parents=True, exist_ok=True)
-for managed_name in load_managed_skills():
-    remove_tree(root / managed_name)
-
-current_managed: list[str] = []
-if zip_path.exists():
-    remove_tree(tmp_extract)
-    tmp_extract.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(tmp_extract)
-    for entry in sorted(tmp_extract.iterdir()):
-        if not entry.is_dir():
-            continue
-        target = root / entry.name
-        remove_tree(target)
-        shutil.copytree(entry, target)
-        current_managed.append(entry.name)
-
-remove_tree(tmp_extract)
-remove_tree(zip_path)
-managed_file.write_text(
-    json.dumps({{"managed_skills": current_managed}}, ensure_ascii=False, indent=2),
-    encoding="utf-8",
-)
-print(json.dumps({{"managed_skills": current_managed}}, ensure_ascii=False))
-""".strip()
-    return _build_python_exec_command(script)
 
 
 def _build_scan_command() -> str:
@@ -414,14 +289,6 @@ print(
     return _build_python_exec_command(script)
 
 
-def _build_sync_and_scan_command() -> str:
-    """Legacy combined command kept for backward compatibility.
-
-    New code paths should prefer apply + scan split helpers.
-    """
-    return f"{_build_apply_sync_command()}\n{_build_scan_command()}"
-
-
 def _shell_exec_succeeded(result: dict) -> bool:
     if "success" in result:
         return bool(result.get("success"))
@@ -458,114 +325,155 @@ def _decode_sync_payload(stdout: str) -> dict | None:
     return None
 
 
-def _update_sandbox_skills_cache(payload: dict | None) -> None:
+def _extract_native_sandbox_presets(
+    payload: dict | None,
+) -> tuple[SandboxPresetSkill, ...]:
+    """Extract only native sandbox preset skills from a read-only scan payload."""
     if not isinstance(payload, dict):
-        return
-    skills = payload.get("skills", [])
-    if not isinstance(skills, list):
-        return
-    SkillManager().set_sandbox_skills_cache(skills)
-
-
-async def _apply_skills_to_sandbox(booter: ComputerBooter) -> None:
-    """Apply local skill bundle to sandbox filesystem only.
-
-    This function is intentionally limited to file mutation. Metadata scanning is
-    executed in a separate phase to keep failure domains clear.
-    """
-    logger.info("[Computer] Skill sync phase=apply start")
-    apply_result = _normalize_shell_exec_result(
-        await booter.shell.exec(_build_apply_sync_command())
-    )
-    if not _shell_exec_succeeded(apply_result):
-        detail = _format_exec_error_detail(apply_result)
-        logger.error("[Computer] Skill sync phase=apply failed: %s", detail)
-        raise RuntimeError(f"Failed to apply sandbox skill sync strategy: {detail}")
-    logger.info("[Computer] Skill sync phase=apply done")
+        return ()
+    managed = {
+        str(item).strip()
+        for item in payload.get("managed_skills", [])
+        if isinstance(item, str) and item.strip()
+    }
+    raw_skills = payload.get("skills", [])
+    if not isinstance(raw_skills, list):
+        return ()
+    seen: dict[str, SandboxPresetSkill] = {}
+    for item in raw_skills:
+        if not isinstance(item, dict):
+            continue
+        if item.get("plugin_dir"):
+            continue
+        name = str(item.get("name", "") or "").strip()
+        if not name or name in managed:
+            continue
+        path = str(item.get("path", "") or "").strip()
+        if not path:
+            continue
+        description = str(item.get("description", "") or "")
+        seen[name] = SandboxPresetSkill.from_scan_item(
+            name=name,
+            description=description,
+            sandbox_path=path,
+        )
+    return tuple(seen[key] for key in sorted(seen))
 
 
 async def _scan_sandbox_skills(booter: ComputerBooter) -> dict | None:
-    """Scan sandbox skills and return normalized payload for cache update."""
-    logger.info("[Computer] Skill sync phase=scan start")
+    """Scan native sandbox skills without modifying or uploading host skills."""
+    logger.info("[Computer] Sandbox preset skill scan start")
     scan_result = _normalize_shell_exec_result(
         await booter.shell.exec(_build_scan_command())
     )
     if not _shell_exec_succeeded(scan_result):
         detail = _format_exec_error_detail(scan_result)
-        logger.error("[Computer] Skill sync phase=scan failed: %s", detail)
-        raise RuntimeError(f"Failed to scan sandbox skills after sync: {detail}")
+        logger.error("[Computer] Sandbox preset skill scan failed: %s", detail)
+        raise RuntimeError(f"Failed to scan sandbox preset skills: {detail}")
 
     payload = _decode_sync_payload(str(scan_result.get("stdout", "") or ""))
     if payload is None:
-        logger.warning("[Computer] Skill sync phase=scan returned empty payload")
+        logger.warning("[Computer] Sandbox preset skill scan returned empty payload")
     else:
-        logger.info("[Computer] Skill sync phase=scan done")
+        logger.info("[Computer] Sandbox preset skill scan done")
     return payload
 
 
-async def _sync_skills_to_sandbox(booter: ComputerBooter) -> None:
-    """Sync local skills to sandbox and refresh cache.
+async def _scan_sandbox_preset_skills(
+    booter: ComputerBooter,
+) -> tuple[SandboxPresetSkill, ...]:
+    """Discover native sandbox preset skills for one sandbox instance without uploads."""
+    try:
+        payload = await _scan_sandbox_skills(booter)
+    except Exception as exc:
+        logger.warning(
+            "[Computer] Skipping sandbox preset skill discovery due to scan error: %s",
+            exc,
+        )
+        return ()
+    return _extract_native_sandbox_presets(payload)
 
-    Backward-compatible orchestrator: keep historical behavior while internally
-    splitting into `apply` and `scan` phases.
+
+async def _sync_skills_to_sandbox(
+    booter: ComputerBooter,
+) -> tuple[SandboxPresetSkill, ...]:
+    """Discover native sandbox preset skills on boot without uploading host skills.
+
+    Retains the internal hook name for boot-lifecycle callers and tests while
+    strictly performing read-only preset discovery (zero host skill uploads).
     """
-    sync_skill_dirs = _collect_sync_skill_dirs()
+    return await _scan_sandbox_preset_skills(booter)
 
-    temp_dir = Path(get_astrbot_temp_path())
-    temp_dir.mkdir(parents=True, exist_ok=True)
-    zip_base = temp_dir / "skills_bundle"
-    zip_path = zip_base.with_suffix(".zip")
-    bundle_root = temp_dir / f"skills_bundle_{uuid.uuid4().hex}"
+
+def register_session_sandbox(
+    session_id: str,
+    booter: ComputerBooter,
+    *,
+    booter_type: str = "",
+    preset_skills: Sequence[SandboxPresetSkill] = (),
+    sandbox_id: str | None = None,
+    set_primary: bool = False,
+) -> SandboxInstance:
+    """Register an active sandbox booter for a session in the per-instance registry.
+
+    Args:
+        session_id: Owning session UMO.
+        booter: Booted sandbox booter.
+        booter_type: Backend name (e.g. ``shipyard_neo``).
+        preset_skills: Native preset skills discovered inside this sandbox.
+        sandbox_id: Optional explicit ID; defaults to a fresh opaque ``sbx-...`` ID.
+        set_primary: Whether to also make this sandbox the session's default booter.
+
+    Returns:
+        The registered ``SandboxInstance``.
+    """
+    instance = sandbox_registry.register(
+        session_id,
+        booter,
+        booter_type=booter_type,
+        preset_skills=preset_skills,
+        sandbox_id=sandbox_id,
+        set_primary=set_primary,
+    )
+    if set_primary:
+        session_booter[session_id] = booter
+    return instance
+
+
+async def destroy_sandbox_instance(
+    sandbox_id: str,
+    *,
+    delete_sandbox: bool = False,
+) -> bool:
+    """Destroy one sandbox instance and immediately invalidate all of its Skill URIs.
+
+    Args:
+        sandbox_id: Active sandbox instance identifier.
+        delete_sandbox: Passed to ``ShipyardNeoBooter.shutdown`` when supported.
+
+    Returns:
+        True if an active sandbox instance was unregistered and shut down.
+    """
+    instance = sandbox_registry.unregister(sandbox_id)
+    if instance is None:
+        return False
+
+    if session_booter.get(instance.session_id) is instance.booter:
+        session_booter.pop(instance.session_id, None)
+        _clear_cua_idle_state(instance.session_id)
 
     try:
-        if sync_skill_dirs:
-            if zip_path.exists():
-                zip_path.unlink()
-            if bundle_root.exists():
-                shutil.rmtree(bundle_root)
-            bundle_root.mkdir(parents=True)
-            for destination, skill_dir in sync_skill_dirs:
-                target = bundle_root / destination
-                shutil.copytree(skill_dir, target)
-                # Legacy plugin directories can contain a lowercase skill.md.
-                filenames = {entry.name for entry in target.iterdir()}
-                if "SKILL.md" not in filenames and "skill.md" in filenames:
-                    (target / "skill.md").rename(target / "SKILL.md")
-            shutil.make_archive(str(zip_base), "zip", str(bundle_root))
-            # Force forward slashes for sandbox compatibility.
-            remote_zip = (Path(SANDBOX_SKILLS_ROOT) / "skills.zip").as_posix()
-            logger.info("Uploading skills bundle to sandbox...")
-            await booter.shell.exec(f"mkdir -p {SANDBOX_SKILLS_ROOT}")
-            upload_result = await booter.upload_file(str(zip_path), str(remote_zip))
-            if not upload_result.get("success", False):
-                raise RuntimeError("Failed to upload skills bundle to sandbox.")
+        if instance.booter_type == "shipyard_neo":
+            await instance.booter.shutdown(delete_sandbox=delete_sandbox)
         else:
-            logger.info(
-                "No local skills found. Keeping sandbox built-ins and refreshing metadata."
-            )
-            await booter.shell.exec(f"rm -f {SANDBOX_SKILLS_ROOT}/skills.zip")
-
-        # Keep backward-compatible behavior while splitting lifecycle into two
-        # observable phases: apply (filesystem mutation) + scan (metadata read).
-        await _apply_skills_to_sandbox(booter)
-        payload = await _scan_sandbox_skills(booter)
-        _update_sandbox_skills_cache(payload)
-        managed = payload.get("managed_skills", []) if isinstance(payload, dict) else []
-        logger.info(
-            "[Computer] Sandbox skill sync complete: managed=%d",
-            len(managed),
+            await instance.booter.shutdown()
+    except Exception as shutdown_err:
+        logger.warning(
+            "[Computer] Failed to shutdown sandbox %s: %s",
+            sandbox_id,
+            shutdown_err,
         )
-    finally:
-        if bundle_root.exists():
-            try:
-                shutil.rmtree(bundle_root)
-            except Exception:
-                logger.warning(f"Failed to remove temp skills bundle: {bundle_root}")
-        if zip_path.exists():
-            try:
-                zip_path.unlink()
-            except Exception:
-                logger.warning(f"Failed to remove temp skills zip: {zip_path}")
+    return True
 
 
 async def get_booter(
@@ -588,10 +496,9 @@ async def get_booter(
         booter = session_booter[session_id]
         if not await booter.available():
             # Clean up old booter before rebuilding so sandbox resources
-            # on Bay (containers, volumes, networks) are not leaked.
-            # Only ShipyardNeoBooter supports delete_sandbox; other booters
-            # (local, boxlite, cua, etc.) are not backed by a remote sandbox
-            # manager and don't need it.
+            # on Bay (containers, volumes, networks) are not leaked and stale
+            # sandbox URIs are invalidated immediately.
+            sandbox_registry.unregister_by_booter(booter)
             try:
                 if booter_type == "shipyard_neo":
                     await booter.shutdown(delete_sandbox=True)
@@ -663,9 +570,22 @@ async def get_booter(
             logger.info(
                 f"[Computer] Sandbox booted successfully: type={booter_type}, session={session_id}"
             )
-            await _sync_skills_to_sandbox(client)
+            preset_skills = (await _sync_skills_to_sandbox(client)) or ()
+            instance = sandbox_registry.register(
+                session_id,
+                client,
+                booter_type=booter_type,
+                preset_skills=preset_skills,
+                set_primary=True,
+            )
+            logger.info(
+                f"[Computer] Registered sandbox instance {instance.sandbox_id} "
+                f"with {len(preset_skills)} native preset skill(s) "
+                "(no eager host skill upload)"
+            )
         except Exception as e:
             logger.error(f"Error booting sandbox for session {session_id}: {e}")
+            sandbox_registry.unregister_by_booter(client)
             try:
                 if booter_type == "shipyard_neo":
                     await client.shutdown(delete_sandbox=True)
@@ -687,19 +607,23 @@ async def get_booter(
 
 
 async def sync_skills_to_active_sandboxes() -> None:
-    """Best-effort skills synchronization for all active sandbox sessions."""
+    """Refresh read-only native preset catalogs for active sandboxes without uploading host skills."""
+    active_instances = sandbox_registry.list_all_active()
     logger.info(
-        "[Computer] Syncing skills to %d active sandbox(es)", len(session_booter)
+        "[Computer] Refreshing native preset catalogs for %d active sandbox(es)",
+        len(active_instances),
     )
-    for session_id, booter in list(session_booter.items()):
+    for instance in active_instances:
         try:
-            if not await booter.available():
+            if not await instance.booter.available():
+                sandbox_registry.unregister(instance.sandbox_id)
                 continue
-            await _sync_skills_to_sandbox(booter)
+            presets = await _scan_sandbox_preset_skills(instance.booter)
+            sandbox_registry.update_presets(instance.sandbox_id, presets)
         except Exception as e:
             logger.warning(
-                "Failed to sync skills to sandbox for session %s: %s",
-                session_id,
+                "Failed to refresh sandbox preset catalog for %s: %s",
+                instance.sandbox_id,
                 e,
             )
 

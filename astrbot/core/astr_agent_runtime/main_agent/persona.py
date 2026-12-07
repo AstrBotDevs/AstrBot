@@ -14,14 +14,17 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.resource_settings import (
     PersonaSelection,
-    ResourceRef,
     resolve_tools,
-    selected_members,
 )
 from astrbot.core.skills.skill_manager import (
     SkillInfo,
     SkillManager,
     build_skills_prompt,
+)
+from astrbot.core.skills.skill_uri import (
+    SkillCatalog,
+    resolve_skill_selections,
+    skill_info_to_catalog_entry,
 )
 from astrbot.core.star import agent_capabilities as plugins
 from astrbot.core.star.context import Context
@@ -88,7 +91,7 @@ async def apply_persona(
     *,
     plugin_tools: ToolSet | None = None,
     plugin_skills: list[SkillInfo] | None = None,
-) -> None:
+) -> SkillCatalog:
     """Apply the selected persona, initial dialogue, skills, and registered tools.
 
     Args:
@@ -98,6 +101,9 @@ async def apply_persona(
         event: Event identifying the current session.
         plugin_tools: Core-authorized tools before persona selection.
         plugin_skills: Core-authorized skills before persona selection.
+
+    Returns:
+        The request-scoped filtered ``SkillCatalog`` authorizing Skill URI access.
     """
     event.set_extra("_trace_persona_id", None)
     if req.system_prompt is None:
@@ -107,7 +113,7 @@ async def apply_persona(
         req.system_prompt += CHATUI_INLINE_GENUI_SYSTEM_PROMPT
 
     if not req.conversation:
-        return
+        return SkillCatalog()
 
     (
         persona_id,
@@ -138,7 +144,7 @@ async def apply_persona(
     ):
         req.system_prompt += CHATUI_SPECIAL_DEFAULT_PERSONA_PROMPT
 
-    await apply_skills(
+    skill_catalog = await apply_skills(
         req,
         cfg,
         plugin_context,
@@ -159,6 +165,7 @@ async def apply_persona(
         req.func_tool = persona_toolset
     else:
         req.func_tool.merge(persona_toolset)
+    return skill_catalog
 
 
 def apply_safety_instructions(
@@ -187,7 +194,7 @@ async def apply_skills(
     *,
     allowed_skills: PersonaSelection = None,
     plugin_skills: list[SkillInfo] | None = None,
-) -> None:
+) -> SkillCatalog:
     """Compose runtime skills and authorized plugin skills under persona selection.
 
     Args:
@@ -197,87 +204,96 @@ async def apply_skills(
         event: Owner of this runtime input.
         allowed_skills: Persona selection for configurable skills.
         plugin_skills: Core-authorized contributions, or None for legacy SDK lookup.
+
+    Returns:
+        The filtered request-scoped ``SkillCatalog`` bound to resolved sources.
     """
     runtime = cfg.get("computer_use_runtime", "none")
+    session_id = (
+        getattr(event, "unified_msg_origin", None) if event is not None else None
+    )
     skills: list[SkillInfo] = []
     skill_manager = None
     try:
         skill_manager = SkillManager()
-        skills = skill_manager.list_skills(
-            active_only=True, runtime=runtime, include_same_names=True
-        )
+        list_kwargs: dict = {
+            "active_only": True,
+            "runtime": runtime,
+            "include_same_names": True,
+        }
+        if session_id is not None:
+            list_kwargs["session_id"] = session_id
+        try:
+            skills = skill_manager.list_skills(**list_kwargs)
+        except TypeError:
+            list_kwargs.pop("session_id", None)
+            skills = skill_manager.list_skills(**list_kwargs)
         if plugin_skills is not None:
             skills = sorted(
                 [skill for skill in skills if skill.source_type != "plugin"]
                 + list(plugin_skills),
-                key=lambda skill: skill.name,
+                key=lambda skill: (skill.name, skill.uri),
             )
         skills = plugins.filter_skills(skills, cfg)
     except Exception:
         logger.exception("Failed to list skills while preparing LLM request.")
     workspace_skills: list[SkillInfo] = []
-    if runtime == "local" and skill_manager:
+    if runtime == "local" and skill_manager and event is not None:
         workspace_root = await resolve_workspace_path(
             event.unified_msg_origin,
             plugin_context,
         )
         workspace_skills.extend(skill_manager.list_workspace_skills(workspace_root))
 
-    if skills or workspace_skills:
-        sandbox_presets = [
-            skill
-            for skill in skills
-            if runtime == "sandbox" and skill.source_type == "sandbox_only"
-        ]
-        configurable_skills = [
-            skill for skill in skills if skill.source_type != "sandbox_only"
-        ]
-        by_ref = {skill.resource_ref: skill for skill in configurable_skills}
-        if allowed_skills is None:
-            # Workspace skills still take precedence for matching names.
-            workspace_names = {skill.name for skill in workspace_skills}
-            selected_skills = [
-                skill for skill in by_ref.values() if skill.name not in workspace_names
-            ]
-            selected_skills.extend(workspace_skills)
-        else:
-            by_name = {}
-            for skill in configurable_skills:
-                by_name.setdefault(skill.name, skill)
-            members = list(selected_members(allowed_skills, "skill", by_ref))
-            explicit_names = {
-                ref.name for ref in members if isinstance(ref, ResourceRef)
-            }
-            explicit_skills = {
-                ref: by_ref[ref]
-                for ref in members
-                if isinstance(ref, ResourceRef) and ref in by_ref
-            }
-            # A qualified selection takes precedence over legacy and workspace names.
-            legacy_skills = {
-                name: by_name[name]
-                for name in members
-                if isinstance(name, str)
-                and name in by_name
-                and name not in explicit_names
-            }
-            if allowed_skills:
-                for skill in workspace_skills:
-                    if skill.name not in explicit_names:
-                        legacy_skills[skill.name] = skill
-            selected_skills = [*legacy_skills.values(), *explicit_skills.values()]
-        skills = sorted(
-            [*selected_skills, *sandbox_presets],
-            key=lambda skill: skill.name,
-        )
-        if skills:
-            req.system_prompt += (
-                f"\n<skills_instructions>\n{build_skills_prompt(skills)}\n"
+    remote_entries = ()
+    if skill_manager is not None and hasattr(skill_manager, "build_catalog_async"):
+        try:
+            remote_catalog = await skill_manager.build_catalog_async(
+                skills=(),
+                workspace_root=None,
+                include_remote=True,
             )
-            if runtime == "none":
-                req.system_prompt += (
-                    "User has not enabled the Computer Use feature. "
-                    "You cannot use shell or Python to perform skills. "
-                    "If you need to use these capabilities, ask the user to enable Computer Use in the AstrBot WebUI -> Config."
-                )
-            req.system_prompt += "\n</skills_instructions>\n"
+            remote_entries = remote_catalog.entries
+        except Exception:
+            logger.exception(
+                "Failed to list remote skills while preparing LLM request."
+            )
+
+    if not skills and not workspace_skills and not remote_entries:
+        return SkillCatalog()
+
+    sandbox_entries = [
+        skill_info_to_catalog_entry(skill)
+        for skill in skills
+        if runtime == "sandbox" and skill.source_type in {"sandbox_only", "sandbox"}
+    ]
+    configurable_entries = [
+        *[
+            skill_info_to_catalog_entry(skill)
+            for skill in skills
+            if skill.source_type not in {"sandbox_only", "sandbox"}
+        ],
+        *remote_entries,
+    ]
+    workspace_entries = [
+        skill_info_to_catalog_entry(skill) for skill in workspace_skills
+    ]
+    selection = resolve_skill_selections(
+        configurable_entries,
+        allowed_skills=allowed_skills,
+        workspace_entries=workspace_entries,
+        sandbox_entries=sandbox_entries,
+    )
+    catalog = SkillCatalog(selection.entries)
+    if catalog:
+        req.system_prompt += (
+            f"\n<skills_instructions>\n{build_skills_prompt(catalog.entries)}\n"
+        )
+        if runtime == "none":
+            req.system_prompt += (
+                "User has not enabled the Computer Use feature. "
+                "You cannot use shell or Python to perform skills. "
+                "If you need to use these capabilities, ask the user to enable Computer Use in the AstrBot WebUI -> Config."
+            )
+        req.system_prompt += "\n</skills_instructions>\n"
+    return catalog

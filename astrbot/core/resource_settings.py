@@ -42,7 +42,7 @@ PersonaSelection = list[str | dict] | None
 
 
 def without_sandbox_skill_selections(selection: PersonaSelection) -> PersonaSelection:
-    """Discard persisted persona entries for sandbox presets.
+    """Discard persisted persona entries for ephemeral sandbox or workspace skills.
 
     Args:
         selection: The saved selection or a selection from an older client.
@@ -52,11 +52,16 @@ def without_sandbox_skill_selections(selection: PersonaSelection) -> PersonaSele
     """
     if not isinstance(selection, list):
         return selection
-    return [
-        entry
-        for entry in selection
-        if not isinstance(entry, dict) or entry.get("source") != "sandbox"
-    ]
+    filtered: list[str | dict] = []
+    for entry in selection:
+        if isinstance(entry, dict) and entry.get("source") in {"sandbox", "workspace"}:
+            continue
+        if isinstance(entry, str) and entry.strip().startswith(
+            ("astrbot://skill/sandbox/", "astrbot://skill/workspace/")
+        ):
+            continue
+        filtered.append(entry)
+    return filtered
 
 
 @dataclass(frozen=True)
@@ -79,6 +84,10 @@ class ResourceRef:
             return f"mcp_servers/{quote(self.source_id or '', safe='')}/tools/{member}"
         if self.source == "local":
             return f"skills/{member}"
+        if self.source in {"sandbox", "workspace", "remote"} and self.source_id:
+            return (
+                f"{self.source}/{quote(self.source_id, safe='')}/{self.kind}s/{member}"
+            )
         return f"{self.source}/{self.kind}s/{member}"
 
     def metadata(self) -> dict:

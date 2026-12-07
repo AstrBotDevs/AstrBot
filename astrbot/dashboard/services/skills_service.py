@@ -128,11 +128,19 @@ class SkillsService:
 
         skill_mgr = SkillManager()
         if resource_key is not None:
+            if resource_key.startswith("sandbox/"):
+                raise PermissionError(
+                    "Sandbox preset skill cannot be opened from local skill files."
+                )
             skill = next(
                 (
                     item
                     for item in skill_mgr.list_skills(include_same_names=True)
-                    if item.name == skill_name and item.resource_ref.key == resource_key
+                    if item.name == skill_name
+                    and (
+                        item.resource_ref.key == resource_key
+                        or item.uri == resource_key
+                    )
                 ),
                 None,
             )
@@ -143,13 +151,25 @@ class SkillsService:
         else:
             if skill_name in {".", ".."} or not _SKILL_NAME_RE.fullmatch(skill_name):
                 raise ValueError("Invalid skill name")
-            if skill_mgr.is_sandbox_only_skill(skill_name):
-                raise PermissionError(
-                    "Sandbox preset skill cannot be opened from local skill files."
+            skills_root = Path(skill_mgr.skills_root).resolve(strict=False)
+            local_candidate = (skills_root / skill_name).resolve(strict=False)
+            has_local_skill = (
+                local_candidate != skills_root
+                and local_candidate.is_relative_to(skills_root)
+                and local_candidate.is_dir()
+                and (
+                    (local_candidate / "SKILL.md").exists()
+                    or (local_candidate / "skill.md").exists()
                 )
-            plugin_skill_dir = skill_mgr._get_plugin_skill_dir(skill_name)
-            if plugin_skill_dir is not None:
-                return plugin_skill_dir.resolve(strict=True), True
+            )
+            if not has_local_skill:
+                plugin_skill_dir = skill_mgr._get_plugin_skill_dir(skill_name)
+                if plugin_skill_dir is not None:
+                    return plugin_skill_dir.resolve(strict=True), True
+                if skill_mgr.is_sandbox_only_skill(skill_name):
+                    raise PermissionError(
+                        "Sandbox preset skill cannot be opened from local skill files."
+                    )
 
         skills_root = Path(skill_mgr.skills_root).resolve(strict=True)
         skill_dir = (skills_root / skill_name).resolve(strict=True)
@@ -301,6 +321,8 @@ class SkillsService:
                 **skill.__dict__,
                 "resource": skill.resource_ref.metadata(),
             }
+            if skill.source_type == "sandbox_only" and skill.source_id:
+                skill_data["sandbox_id"] = skill.source_id
             if skill.source_type == "plugin":
                 plugin_active = plugin_activation_by_root_name.get(
                     skill.plugin_name,

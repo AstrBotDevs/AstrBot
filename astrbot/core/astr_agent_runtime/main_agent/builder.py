@@ -134,7 +134,7 @@ async def build_main_agent(
         if req.func_tool is None:
             req.func_tool = ToolSet()
         req.func_tool.add_tool(SendMessageToUserTool())
-    await persona.apply_persona(
+    skill_catalog = await persona.apply_persona(
         req,
         config.provider_settings,
         plugin_context,
@@ -160,6 +160,7 @@ async def build_main_agent(
         event=event,
         plugin_tools=plugin_tools,
         plugin_skills=plugin_skills,
+        skill_catalog=skill_catalog,
         _runtime=runtime,
     )
     await computer_use.apply_computer_use(req, plugin_context, config, agent_context)

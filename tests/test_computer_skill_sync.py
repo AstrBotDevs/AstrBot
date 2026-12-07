@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
 
 from astrbot.core.astr_agent_runtime.computer import computer_client
 from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
+from astrbot.core.astr_agent_runtime.computer.sandbox_registry import sandbox_registry
 
 
 def _extract_embedded_python(command: str) -> str:
@@ -51,115 +52,71 @@ class _FakeBooter:
         self.uploads.append((path, file_name))
         return {"success": True}
 
+    async def available(self) -> bool:
+        return True
+
+    async def shutdown(self, **kwargs) -> None:
+        _ = kwargs
+
 
 @pytest.fixture(autouse=True)
 def _isolate_builtin_plugin_skills(monkeypatch, tmp_path: Path) -> None:
+    sandbox_registry.clear()
     builtin_plugins_root = tmp_path / "builtin_plugins"
     builtin_plugins_root.mkdir()
     monkeypatch.setattr(
         "astrbot.core.skills.skill_manager.get_astrbot_builtin_plugin_path",
         lambda: str(builtin_plugins_root),
     )
+    yield
+    sandbox_registry.clear()
 
 
-def test_sync_skills_keeps_builtin_skills_when_local_is_empty(
-    monkeypatch, tmp_path: Path
-):
-    skills_root = tmp_path / "skills"
-    plugins_root = tmp_path / "plugins"
-    temp_root = tmp_path / "temp"
-    skills_root.mkdir(parents=True, exist_ok=True)
-    plugins_root.mkdir(parents=True, exist_ok=True)
-    temp_root.mkdir(parents=True, exist_ok=True)
-
-    captured = {"skills": None}
-
-    def _fake_set_cache(self, skills):
-        captured["skills"] = skills
-
-    monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
-        lambda: str(skills_root),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.skills.skill_manager.get_astrbot_plugin_path",
-        lambda: str(plugins_root),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
-        lambda: str(temp_root),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.SkillManager.set_sandbox_skills_cache",
-        _fake_set_cache,
-    )
-
+def test_sandbox_boot_scan_keeps_builtin_presets_without_uploading_host_skills():
     booter = _FakeBooter(
-        '{"skills":[{"name":"python-sandbox","description":"ship","path":"skills/python-sandbox/SKILL.md"}]}'
+        '{"managed_skills":[],"skills":[{"name":"python-sandbox","description":"ship","path":"/workspace/skills/python-sandbox/SKILL.md"}]}'
     )
-    asyncio.run(computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter)))
+    presets = asyncio.run(
+        computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
+    )
 
     assert booter.uploads == []
-    assert any(cmd == "rm -f skills/skills.zip" for cmd in booter.shell.commands)
-    assert captured["skills"] == [
-        {
-            "name": "python-sandbox",
-            "description": "ship",
-            "path": "skills/python-sandbox/SKILL.md",
-        }
-    ]
+    assert len(presets) == 1
+    assert presets[0].name == "python-sandbox"
+    assert presets[0].description == "ship"
+    assert presets[0].sandbox_path == "/workspace/skills/python-sandbox/SKILL.md"
 
 
-def test_sync_skills_uses_managed_strategy_instead_of_wiping_all(
+def test_sandbox_boot_scan_does_not_upload_local_skills_and_filters_legacy_managed(
     monkeypatch,
     tmp_path: Path,
 ):
     skills_root = tmp_path / "skills"
-    temp_root = tmp_path / "temp"
     skill_dir = skills_root / "custom-agent-skill"
     skill_dir.mkdir(parents=True, exist_ok=True)
     skill_dir.joinpath("SKILL.md").write_text("# demo", encoding="utf-8")
-    temp_root.mkdir(parents=True, exist_ok=True)
-
-    captured = {"skills": None}
-
-    def _fake_set_cache(self, skills):
-        captured["skills"] = skills
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
+        "astrbot.core.skills.skill_manager.get_astrbot_skills_path",
         lambda: str(skills_root),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
-        lambda: str(temp_root),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.SkillManager.set_sandbox_skills_cache",
-        _fake_set_cache,
     )
 
     booter = _FakeBooter(
-        '{"skills":[{"name":"custom-agent-skill","description":"","path":"skills/custom-agent-skill/SKILL.md"}]}'
+        '{"managed_skills":["old-managed-skill"],"skills":['
+        '{"name":"old-managed-skill","description":"stale","path":"/workspace/skills/old-managed-skill/SKILL.md"},'
+        '{"name":"plugin-copy","description":"stale","path":"/workspace/skills/.astrbot-plugin-skills/abc/plugin-copy/SKILL.md","plugin_dir":"abc"},'
+        '{"name":"native-browser","description":"sandbox native","path":"/workspace/skills/native-browser/SKILL.md"}]}'
     )
-    asyncio.run(computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter)))
+    presets = asyncio.run(
+        computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
+    )
 
-    assert len(booter.uploads) == 1
-    assert booter.uploads[0][1] == "skills/skills.zip"
-    assert not any(
-        "find skills -mindepth 1 -delete" in cmd for cmd in booter.shell.commands
-    )
-    assert captured["skills"] == [
-        {
-            "name": "custom-agent-skill",
-            "description": "",
-            "path": "skills/custom-agent-skill/SKILL.md",
-        }
-    ]
+    assert booter.uploads == []
+    assert [preset.name for preset in presets] == ["native-browser"]
 
 
 @pytest.mark.asyncio
-async def test_sync_and_persona_resolve_same_named_skills_by_source(
+async def test_catalog_and_persona_resolve_same_named_skills_by_uri(
     monkeypatch,
     tmp_path: Path,
 ):
@@ -172,7 +129,6 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
 
     skills_root = tmp_path / "skills"
     plugins_root = tmp_path / "plugins"
-    temp_root = tmp_path / "temp"
     sandbox = tmp_path / "sandbox"
     sandbox_skills = sandbox / "skills"
     active_plugins = [
@@ -195,8 +151,6 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
         '{"managed_skills":["old-managed-skill"]}', encoding="utf-8"
     )
 
-    monkeypatch.setattr(computer_client, "get_astrbot_skills_path", lambda: skills_root)
-    monkeypatch.setattr(computer_client, "get_astrbot_temp_path", lambda: temp_root)
     monkeypatch.setattr(skill_manager, "get_astrbot_skills_path", lambda: skills_root)
     monkeypatch.setattr(skill_manager, "get_astrbot_plugin_path", lambda: plugins_root)
     monkeypatch.setattr(skill_manager, "get_astrbot_data_path", lambda: tmp_path)
@@ -205,9 +159,8 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     booter = _FakeBooter("")
 
     async def run_sandbox_command(command: str):
-        if command == "mkdir -p skills":  # already created by the sandbox fixture
-            return {"success": True}
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             [sys.executable, "-c", _extract_embedded_python(command)],
             cwd=sandbox,
             capture_output=True,
@@ -217,36 +170,39 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
         )
         return {"success": True, "stdout": result.stdout}
 
-    async def upload_bundle(path: str, file_name: str):
-        shutil.copyfile(path, sandbox / file_name)
-        return {"success": True}
-
     monkeypatch.setattr(booter.shell, "exec", run_sandbox_command)
-    monkeypatch.setattr(booter, "upload_file", upload_bundle)
-    manager = skill_manager.SkillManager()
-    Path(manager.sandbox_skills_cache_path).write_text(
-        '{"version":1,"skills":[{"name":"demo-skill","path":"skills/demo-skill/SKILL.md"}]}',
-        encoding="utf-8",
+
+    presets = await computer_client._sync_skills_to_sandbox(
+        cast(ComputerBooter, booter)
     )
-    legacy_skills = manager.list_skills(runtime="sandbox", include_same_names=True)
-    assert len(legacy_skills) == 3
-    assert all(not skill.sandbox_exists for skill in legacy_skills if skill.plugin_id)
+    assert booter.uploads == []
+    instance = computer_client.register_session_sandbox(
+        "sess:1",
+        cast(ComputerBooter, booter),
+        preset_skills=presets,
+        sandbox_id="sbx-alpha01",
+    )
 
-    await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
-
-    skills = manager.list_skills(runtime="sandbox", include_same_names=True)
+    manager = skill_manager.SkillManager()
+    skills = manager.list_skills(
+        runtime="sandbox", include_same_names=True, session_id="sess:1"
+    )
     assert len(skills) == 4
-    assert all(skill.sandbox_exists for skill in skills)
-    assert not (sandbox_skills / "old-managed-skill").exists()
     assert {skill.description for skill in skills} == {
         "Local skill",
         "Alice skill",
         "Bob skill",
         "Built-in skill",
     }
+    assert len({skill.entry_uri for skill in skills}) == 4
     by_description = {skill.description: skill for skill in skills}
-    for skill in by_description.values():
-        assert skill.description in Path(skill.path).read_text(encoding="utf-8")
+    assert (
+        by_description["Local skill"].entry_uri
+        == "astrbot://skill/data/demo-skill/SKILL.md"
+    )
+    assert by_description["Built-in skill"].entry_uri == (
+        f"astrbot://skill/sandbox/{instance.sandbox_id}/builtin/SKILL.md"
+    )
 
     alice = {
         "kind": "skill",
@@ -255,6 +211,7 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
         "items": ["demo-skill"],
     }
     bob = {**alice, "source_id": "bob/demo", "items": None}
+    fake_event = SimpleNamespace(unified_msg_origin="sess:1")
     cases = (
         (None, ("Local skill", "Alice skill", "Bob skill")),
         ([alice], ("Alice skill",)),
@@ -262,31 +219,24 @@ async def test_sync_and_persona_resolve_same_named_skills_by_source(
     )
     for selection, expected in cases:
         req = ProviderRequest(system_prompt="")
-        await apply_skills(
+        catalog = await apply_skills(
             req,
             {"computer_use_runtime": "sandbox"},
             None,
-            None,
+            fake_event,
             allowed_skills=selection,
         )
-        assert req.system_prompt.count("\n  File: ") == len(expected) + 1
+        assert len(catalog) == len(expected) + 1
+        assert req.system_prompt.count("\n  URI: ") == len(expected) + 1
         for description in (*expected, "Built-in skill"):
             skill = by_description[description]
-            duplicate = skill.name == "demo-skill" and len(expected) > 1
-            label = f" ({skill.plugin_id or 'local'})" if duplicate else ""
-            assert (
-                f"**{skill.name}{label}**: {description}\n  File: `{skill.path}`"
-                in req.system_prompt
-            )
-
-    active_plugins[0].activated = False
-    await computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
-    selected = by_description["Alice skill"]
-    assert not Path(selected.path).exists()
-    assert all(Path(skill.path).exists() for skill in skills if skill != selected)
+            assert f"URI: `{skill.entry_uri}`" in req.system_prompt
+        # Host absolute paths and sandbox absolute paths must never leak into prompts.
+        assert str(skills_root).replace("\\", "/") not in req.system_prompt
+        assert str(sandbox_skills).replace("\\", "/") not in req.system_prompt
 
 
-def test_sync_skills_skips_inactive_plugin_provided_skills(
+def test_sync_skills_never_uploads_inactive_or_active_plugin_skills(
     monkeypatch,
     tmp_path: Path,
 ):
@@ -295,15 +245,18 @@ def test_sync_skills_skips_inactive_plugin_provided_skills(
 
     skills_root = tmp_path / "skills"
     plugins_root = tmp_path / "plugins"
-    temp_root = tmp_path / "temp"
     skills_root.mkdir(parents=True, exist_ok=True)
-    temp_root.mkdir(parents=True, exist_ok=True)
-    plugin_skill_dir = plugins_root / "astrbot_plugin_demo" / "skills" / "demo-skill"
-    plugin_skill_dir.mkdir(parents=True)
-    plugin_skill_dir.joinpath("SKILL.md").write_text("# demo", encoding="utf-8")
+    plugin_skill = (
+        plugins_root / "astrbot_plugin_disabled" / "skills" / "disabled-skill"
+    )
+    plugin_skill.mkdir(parents=True, exist_ok=True)
+    plugin_skill.joinpath("SKILL.md").write_text(
+        "---\ndescription: Disabled plugin skill\n---\n",
+        encoding="utf-8",
+    )
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
+        "astrbot.core.skills.skill_manager.get_astrbot_skills_path",
         lambda: str(skills_root),
     )
     monkeypatch.setattr(
@@ -311,30 +264,21 @@ def test_sync_skills_skips_inactive_plugin_provided_skills(
         lambda: str(plugins_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
-        lambda: str(temp_root),
-    )
-    monkeypatch.setattr(
         star_module,
         "star_registry",
         [
             StarMetadata(
-                name="demo",
-                root_dir_name="astrbot_plugin_demo",
+                name="disabled",
+                root_dir_name="astrbot_plugin_disabled",
                 activated=False,
             )
         ],
     )
 
-    booter = _FakeBooter('{"skills":[]}')
-    asyncio.run(computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter)))
+    booter = _FakeBooter('{"managed_skills":[],"skills":[]}')
+    presets = asyncio.run(
+        computer_client._sync_skills_to_sandbox(cast(ComputerBooter, booter))
+    )
 
     assert booter.uploads == []
-    assert any(cmd == "rm -f skills/skills.zip" for cmd in booter.shell.commands)
-
-
-def test_build_scan_command_embedded_python_is_syntax_valid():
-    command = computer_client._build_scan_command()
-    script = _extract_embedded_python(command)
-
-    compile(script, "<scan_script>", "exec")
+    assert presets == ()
