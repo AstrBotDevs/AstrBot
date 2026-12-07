@@ -457,8 +457,14 @@ class ConversationManager:
         ret = self.session_conversations.get(unified_msg_origin, None)
         if not ret:
             ret = await sp.session_get(unified_msg_origin, "sel_conv_id", None)
-            if ret:
-                self.session_conversations[unified_msg_origin] = ret
+        if ret:
+            conversation = await self.db.conversation_store.get_metadata(ret)
+            if conversation is None or conversation.umo != unified_msg_origin:
+                # A migrated or deleted selection must not expose another origin's history.
+                await sp.session_remove(unified_msg_origin, "sel_conv_id")
+                self.session_conversations.pop(unified_msg_origin, None)
+                return None
+            self.session_conversations[unified_msg_origin] = ret
         return ret
 
     async def get_conversation(
