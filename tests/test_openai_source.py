@@ -2610,6 +2610,118 @@ async def test_query_filters_empty_list_content_assistant_message(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("effort", [None, "high"])
+async def test_gemini_openai_thinking_config_on_wire(streaming, effort):
+    import json
+
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.read()))
+        if streaming:
+            chunk = {
+                "id": "chatcmpl-stream",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "gemini-3-pro-preview",
+                "choices": [
+                    {"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}
+                ],
+            }
+            sse = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=sse,
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gemini-3-pro-preview",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    raw_custom = {
+        "temperature": 0.4,
+        "extra_body": {
+            "temperature": 0.9,
+            "google": {
+                "thinking_config": {"thinking_level": "low", "include_thoughts": True}
+            },
+        },
+    }
+    original_custom = copy.deepcopy(raw_custom)
+    provider = _make_provider(
+        {
+            "provider": "google",
+            "api_base": "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "model": "gemini-3-pro-preview",
+            "custom_extra_body": raw_custom,
+        }
+    )
+    provider.client._client._mounts.clear()
+    provider.client._client._transport = httpx.MockTransport(handler)
+    try:
+        payloads = {
+            "model": "gemini-3-pro-preview",
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        if effort:
+            payloads["extra_body"] = {"reasoning_effort": effort}
+        if streaming:
+            chunks = [c async for c in provider._query_stream(payloads, None)]
+            assert chunks[-1].completion_text == "ok"
+        else:
+            resp = await provider._query(payloads, None)
+            assert resp.completion_text == "ok"
+
+        assert len(captured) == 1
+        wire = captured[0]
+        assert "google" not in wire
+        assert wire.get("reasoning_effort") == effort
+        expected_thinking = {"include_thoughts": True}
+        if effort is None:
+            expected_thinking["thinking_level"] = "low"
+        assert wire["extra_body"] == {"google": {"thinking_config": expected_thinking}}
+        assert wire["temperature"] == 0.4
+        # Original provider_config must remain unmutated.
+        assert provider.provider_config["custom_extra_body"] == original_custom
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_unwrap_nested_extra_body_handles_multi_level_and_non_dict():
+    provider = _make_provider({"provider": "google"})
+    try:
+        nested = {
+            "extra_body": {
+                "a": 1,
+                "extra_body": {"a": 2, "b": 3},
+            }
+        }
+        provider._unwrap_nested_extra_body(nested)
+        assert nested == {"a": 1, "b": 3}
+
+        non_dict = {"extra_body": "literal"}
+        provider._unwrap_nested_extra_body(non_dict)
+        assert non_dict == {"extra_body": "literal"}
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
 async def test_query_merges_request_extra_body_over_custom_extra_body(monkeypatch):
     custom_extra_body = {"reasoning_effort": "low", "temperature": 0.2}
     provider = _make_provider({"custom_extra_body": custom_extra_body})
@@ -2710,8 +2822,12 @@ async def test_query_and_stream_clear_openrouter_budget_and_deepseek_thinking(
     # 1. OpenRouter: reasoning.max_tokens and reasoning.enabled are mutually
     # exclusive with reasoning.effort and must be removed on effort override.
     openrouter_custom = {
-        "reasoning": {"max_tokens": 4096, "enabled": True, "exclude": False}
+        "reasoning_effort": "low",
+        "extra_body": {
+            "reasoning": {"max_tokens": 4096, "enabled": True, "exclude": False}
+        },
     }
+    original_custom = copy.deepcopy(openrouter_custom)
     provider_or = _make_provider({"custom_extra_body": openrouter_custom})
     try:
         captured: list[dict[str, object]] = []
@@ -2751,9 +2867,7 @@ async def test_query_and_stream_clear_openrouter_budget_and_deepseek_thinking(
             assert call["extra_body"] == {
                 "reasoning": {"effort": "medium", "exclude": False},
             }
-        assert openrouter_custom == {
-            "reasoning": {"max_tokens": 4096, "enabled": True, "exclude": False}
-        }
+        assert openrouter_custom == original_custom
     finally:
         await provider_or.terminate()
 

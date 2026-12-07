@@ -2037,6 +2037,67 @@ async def test_import_plugin_surfaces_unexpected_recovery_errors(
 
 
 @pytest.mark.asyncio
+async def test_import_plugin_logs_error_when_missing_requirements_are_skipped_on_import(
+    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
+):
+    requirements_path = local_updater / "requirements.txt"
+    requirements_path.write_text("melon-lua>=5.3.0\n", encoding="utf-8")
+    events = []
+    errors = []
+    sentinel_module = object()
+
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        lambda *, requirements_path: events.append(("prefer", requirements_path)),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda requirements_path: MissingRequirementsPlan(
+            missing_names=frozenset({"melon-lua"}),
+            install_lines=("melon-lua>=5.3.0",),
+            version_mismatch_names=frozenset(),
+        ),
+    )
+
+    async def unexpected_check_plugin_dept_update(*args, **kwargs):
+        raise AssertionError("dependency install should not run")
+
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_check_plugin_dept_update",
+        unexpected_check_plugin_dept_update,
+    )
+    monkeypatch.setattr(
+        star_manager_module.logger,
+        "error",
+        lambda msg, *args, **kwargs: errors.append(msg % args if args else msg),
+    )
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        del globals, locals, level
+        events.append(("import", name, tuple(fromlist)))
+        return sentinel_module
+
+    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
+
+    imported_module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
+        path="data.plugins.helloworld.main",
+        module_str="main",
+        root_dir_name=TEST_PLUGIN_DIR,
+        requirements_path=str(requirements_path),
+    )
+
+    assert imported_module is sentinel_module
+    assert events == [
+        ("prefer", str(requirements_path)),
+        ("import", "data.plugins.helloworld.main", ("main",)),
+    ]
+    assert len(errors) == 1
+    assert TEST_PLUGIN_DIR in errors[0]
+    assert "melon-lua" in errors[0]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dependency_install_fails", [False, True])
 async def test_update_plugin_dependency_install_flow(
     plugin_manager_pm: PluginManager,

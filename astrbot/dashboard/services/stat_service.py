@@ -343,7 +343,7 @@ class StatService:
                     platform_result = await session.execute(
                         select(PlatformStat)
                         .where(PlatformStat.timestamp >= window_start)
-                        .order_by(col(PlatformStat.timestamp)),
+                        .order_by(col(PlatformStat.timestamp), col(PlatformStat.id)),
                     )
                     rows = [
                         (
@@ -374,7 +374,7 @@ class StatService:
                 platform_type_by_id: dict[str, str] = {}
                 for _, count, platform_id, platform_type in rows:
                     per_platform[platform_id] += count
-                    # Rows are sorted by timestamp, so the last type is the most recent.
+                    # The last row for an instance supplies its most recent type.
                     platform_type_by_id[platform_id] = platform_type
                 result.update(
                     {

@@ -467,7 +467,20 @@ class PluginManager:
                 )
 
         try:
-            return __import__(path, fromlist=[module_str])
+            module = __import__(path, fromlist=[module_str])
+            if (
+                recovery_state.install_plan is not None
+                and recovery_state.install_plan.missing_names
+            ):
+                logger.error(
+                    "Plugin %s loaded, but some dependencies declared in %s are "
+                    "missing or mismatched (%s) and were not automatically installed "
+                    "because importing did not raise ModuleNotFoundError.",
+                    root_dir_name,
+                    requirements_path,
+                    sorted(recovery_state.install_plan.missing_names),
+                )
+            return module
         except ModuleNotFoundError as import_exc:
             if recovery_state.mode in {
                 ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,

@@ -53,6 +53,7 @@ from .request_retry import retry_provider_request
     "OpenAI API Chat Completion 提供商适配器",
 )
 class ProviderOpenAIOfficial(Provider):
+    _GEMINI_API_HOST = "generativelanguage.googleapis.com"
     _ERROR_TEXT_CANDIDATE_MAX_CHARS = 4096
     _EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS = (
         "should be non-empty for object type",
@@ -570,6 +571,37 @@ class ProviderOpenAIOfficial(Provider):
             return value.strip().lower() in {"1", "true", "yes", "on"}
         return bool(value)
 
+    def _unwrap_nested_extra_body(self, extra_body: dict[str, Any]) -> None:
+        """Flatten configured parameters before applying overrides, keeping explicit siblings."""
+        warn_about_wrapper = False
+        for _ in range(4):
+            nested = extra_body.get("extra_body")
+            if not isinstance(nested, dict):
+                break
+            extra_body.pop("extra_body", None)
+            for key, value in nested.items():
+                if key == "extra_body" and isinstance(value, dict):
+                    extra_body["extra_body"] = value
+                else:
+                    extra_body.setdefault(key, value)
+            if (
+                nested.keys() != {"google"}
+                or self.client.base_url.host != self._GEMINI_API_HOST
+            ):
+                warn_about_wrapper = True
+
+        if warn_about_wrapper and not getattr(self, "_warned_nested_extra_body", False):
+            self._warned_nested_extra_body = True
+            provider_id = getattr(self, "provider_config", {}).get("id") or getattr(
+                self, "model_name", "unknown"
+            )
+            logger.warning(
+                "Detected nested 'extra_body' in custom_extra_body for provider %s; "
+                "unwrapping it into top-level request parameters. Place those keys "
+                "directly in custom_extra_body instead.",
+                provider_id,
+            )
+
     def _apply_request_overrides(
         self,
         payloads: dict[str, Any],
@@ -583,10 +615,19 @@ class ProviderOpenAIOfficial(Provider):
             extra_body: Additional parameters for this request.
             request_extra_body: Overrides supplied by the caller.
         """
+        self._unwrap_nested_extra_body(extra_body)
         provider = self.provider_config.get("provider")
 
         effort = (request_extra_body or {}).get("reasoning_effort")
         if effort:
+            google = extra_body.get("google")
+            if isinstance(google, dict) and isinstance(
+                google.get("thinking_config"), dict
+            ):
+                thinking_config = google["thinking_config"].copy()
+                thinking_config.pop("thinking_level", None)
+                thinking_config.pop("thinking_budget", None)
+                extra_body["google"] = {**google, "thinking_config": thinking_config}
             if payloads.get("model") == "qwen4-max" and (
                 provider in {"bailian", "dashscope"}
                 or self.client.base_url.host.endswith(".aliyuncs.com")
@@ -598,6 +639,7 @@ class ProviderOpenAIOfficial(Provider):
                 extra_body["thinking"] = {"type": "disabled"}
             elif isinstance(extra_body.get("reasoning"), dict):
                 # OpenRouter accepts either an effort or a token budget.
+                extra_body.pop("reasoning_effort", None)
                 reasoning = dict(extra_body["reasoning"])
                 reasoning.pop("max_tokens", None)
                 reasoning.pop("enabled", None)
@@ -612,6 +654,13 @@ class ProviderOpenAIOfficial(Provider):
         self,
         extra_body: dict[str, Any],
     ) -> None:
+        if (
+            "google" in extra_body
+            and self.client.base_url.host == self._GEMINI_API_HOST
+        ):
+            # Gemini expects vendor options under a literal extra_body key on the wire.
+            extra_body["extra_body"] = {"google": extra_body.pop("google")}
+
         if self.provider_config.get("provider") != "ollama":
             return
         if not self._ollama_disable_thinking_enabled():

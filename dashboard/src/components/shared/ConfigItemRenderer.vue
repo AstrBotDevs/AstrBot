@@ -16,14 +16,13 @@
         @update:model-value="emitUpdate"
       />
     </template>
-    <template v-else-if="itemMeta?._special === 'select_provider'">
-      <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'chat_completion'" />
-    </template>
-    <template v-else-if="itemMeta?._special === 'select_provider_stt'">
-      <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'speech_to_text'" />
-    </template>
-    <template v-else-if="itemMeta?._special === 'select_provider_tts'">
-      <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'text_to_speech'" />
+    <template v-else-if="singleProviderType">
+      <ProviderSelector
+        :key="singleProviderType"
+        :model-value="modelValue"
+        :provider-type="singleProviderType"
+        @update:model-value="emitUpdate"
+      />
     </template>
     <template v-else-if="itemMeta?._special === 'select_providers'">
       <ProviderSelector
@@ -345,6 +344,18 @@ const { t } = useI18n()
 const { getRaw } = useModuleI18n('features/config-metadata')
 const { configText } = usePluginI18n()
 const numericRequired = computed(() => !props.itemMeta?.omit_when_empty && props.itemMeta?.required !== false)
+
+const singleProviderType = computed(() => {
+  switch (props.itemMeta?._special) {
+    case 'select_provider': return 'chat_completion'
+    case 'select_provider_stt': return 'speech_to_text'
+    case 'select_provider_tts': return 'text_to_speech'
+    case 'select_provider_embedding': return 'embedding'
+    case 'select_provider_rerank': return 'rerank'
+    case 'select_provider_decision': return 'decision'
+    default: return null
+  }
+})
 
 watch(
   () => props.itemMeta?.omit_when_empty && props.modelValue === '',

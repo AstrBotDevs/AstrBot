@@ -14,6 +14,7 @@ from astrbot.core.provider.entities import (
     DecisionChoiceAnswer,
     DecisionChoiceQuestion,
     DecisionError,
+    DecisionScoreQuestion,
     ProviderType,
 )
 from astrbot.core.provider.manager import ProviderManager
@@ -269,6 +270,79 @@ async def test_system_one_limits_concurrent_requests():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("head", "choice", "probabilities"),
+    [
+        (
+            "relation",
+            "conflict",
+            {
+                "merge": 0.019595,
+                "link": 0.334226,
+                "conflict": 0.567173,
+                "none": 0.079005,
+            },
+        ),
+        (
+            "link_type",
+            "supersedes",
+            {
+                "supports": 0.022035,
+                "supersedes": 0.93695,
+                "context": 0.020015,
+                "related": 0.021001,
+            },
+        ),
+    ],
+)
+async def test_system_one_accepts_rounded_choice_answers(head, choice, probabilities):
+    answer = {"choice": choice, "probabilities": probabilities, "confidence": 0.9}
+    provider = _provider(
+        lambda _: httpx.Response(200, json={"answers": {head: answer}})
+    )
+    criteria = {option: option for option in probabilities}
+    try:
+        answers = await provider.ask(
+            {head: DecisionChoiceQuestion("Choose one", criteria)}
+        )
+    finally:
+        await provider.terminate()
+
+    assert answers[head].choice == choice
+    assert answers[head].probability == probabilities[choice]
+    assert answers[head].probabilities == probabilities
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("last_probability", "accepted"),
+    [(0.399998, True), (0.400002, True), (0.400003, False), (0.3, False)],
+)
+async def test_system_one_score_probability_rounding(last_probability, accepted):
+    legend = {"0": "Low", "1": "Medium", "2": "High", "3": "Very high"}
+    probabilities = {"0": 0.1, "1": 0.2, "2": 0.3, "3": last_probability}
+    answer = {
+        "score": 2.0,
+        "probabilities": probabilities,
+        "confidence": 0.9,
+        "legend": legend,
+    }
+    provider = _provider(
+        lambda _: httpx.Response(200, json={"answers": {"rating": answer}})
+    )
+    questions = {"rating": DecisionScoreQuestion("Rate it", list(legend.values()))}
+    try:
+        if accepted:
+            answers = await provider.ask(questions)
+            assert answers["rating"].probabilities == probabilities
+        else:
+            with pytest.raises(DecisionError, match="invalid score answer"):
+                await provider.ask(questions)
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "choice_answer",
     [
         {
@@ -280,6 +354,11 @@ async def test_system_one_limits_concurrent_requests():
             "choice": "respond",
             "confidence": 0.9,
             "probabilities": {"respond": 0.8, "ignore": 0.3},
+        },
+        {
+            "choice": "respond",
+            "confidence": 0.9,
+            "probabilities": {"respond": 0.8, "ignore": 0.199998},
         },
         {
             "choice": "respond",
