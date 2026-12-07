@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 import aiofiles
 
 from astrbot.core import logger
-from astrbot.core.db.vec_db.base import BaseVecDB
 from astrbot.core.exceptions import KnowledgeBaseUploadError
 from astrbot.core.provider.manager import ProviderManager
 from astrbot.core.provider.provider import (
@@ -83,8 +82,12 @@ Text chunk to process:
     for attempt in range(max_retries + 1):
         try:
             async with rate_limiter:
+                # Outer loop handles retries under rate_limiter; disable inner
+                # transport retries to avoid multiplying failed requests.
                 response = await repair_llm_service.text_chat(
-                    prompt=user_prompt, system_prompt=TEXT_REPAIR_SYSTEM_PROMPT
+                    prompt=user_prompt,
+                    system_prompt=TEXT_REPAIR_SYSTEM_PROMPT,
+                    request_max_retries=1,
                 )
 
             llm_output = response.completion_text
@@ -121,7 +124,7 @@ def _compact_chunks(chunks: list[str]) -> list[str]:
 
 
 class KBHelper:
-    vec_db: BaseVecDB
+    vec_db: "FaissVecDB"
     kb: KnowledgeBase
     init_error: str | None
 
@@ -139,6 +142,7 @@ class KBHelper:
         self.kb_root_dir = kb_root_dir
         self.chunker = chunker
         self.init_error = None
+        self._vec_db_lock = asyncio.Lock()
 
         self.kb_dir = Path(self.kb_root_dir) / self.kb.kb_id
         self.kb_medias_dir = Path(self.kb_dir) / "medias" / self.kb.kb_id
@@ -176,31 +180,45 @@ class KBHelper:
         return rp
 
     async def _ensure_vec_db(self) -> "FaissVecDB":
-        if not self.kb.embedding_provider_id:
-            raise ValueError(f"知识库 {self.kb.kb_name} 未配置 Embedding Provider")
+        async with self._vec_db_lock:
+            ep = await self.get_ep()
+            rp: RerankProvider | None = None
+            try:
+                rp = await self.get_rp()
+            except Exception as e:
+                logger.warning(
+                    f"知识库 {self.kb.kb_name}({self.kb.kb_id}) 初始化重排序能力失败，将跳过重排序: {e}",
+                )
 
-        ep = await self.get_ep()
-        rp: RerankProvider | None = None
-        try:
-            rp = await self.get_rp()
-        except Exception as e:
-            logger.warning(
-                f"知识库 {self.kb.kb_name}({self.kb.kb_id}) 初始化重排序能力失败，将跳过重排序: {e}",
+            # Reloading a provider can replace its instance without changing its ID.
+            current = getattr(self, "vec_db", None)
+            if (
+                current is not None
+                and current.embedding_provider is ep
+                and current.rerank_provider is rp
+            ):
+                self.init_error = None
+                return current
+
+            from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB
+
+            vec_db = FaissVecDB(
+                doc_store_path=str(self.kb_dir / "doc.db"),
+                index_store_path=str(self.kb_dir / "index.faiss"),
+                embedding_provider=ep,
+                rerank_provider=rp,
             )
+            try:
+                await vec_db.initialize()
+            except BaseException:
+                await vec_db.close()
+                raise
 
-        from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB
-
-        vec_db = FaissVecDB(
-            doc_store_path=str(self.kb_dir / "doc.db"),
-            index_store_path=str(self.kb_dir / "index.faiss"),
-            embedding_provider=ep,
-            rerank_provider=rp,
-        )
-        await vec_db.initialize()
-        self.vec_db = vec_db
-        # Clear stale init_error once initialization succeeds.
-        self.init_error = None
-        return vec_db
+            self.vec_db = vec_db
+            self.init_error = None
+            if current is not None:
+                await asyncio.shield(current.close())
+            return vec_db
 
     async def delete_vec_db(self) -> None:
         """删除知识库的向量数据库和所有相关文件"""
@@ -211,8 +229,10 @@ class KBHelper:
             shutil.rmtree(self.kb_dir)
 
     async def terminate(self) -> None:
-        if hasattr(self, "vec_db") and self.vec_db:
-            await self.vec_db.close()
+        async with self._vec_db_lock:
+            if hasattr(self, "vec_db"):
+                await self.vec_db.close()
+                del self.vec_db
 
     async def upload_document(
         self,

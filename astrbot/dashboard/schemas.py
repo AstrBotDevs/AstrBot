@@ -611,7 +611,11 @@ class PluginInstallRequest(OpenModel):
     url: str | None = None
     download_url: str | None = None
     proxy: str | None = None
-    ignore_version_check: bool | None = None
+    ignore_version_check: bool | None = Field(
+        default=None,
+        deprecated=True,
+        description="Accepted for compatibility. Installation always checks AstrBot version requirements.",
+    )
 
 
 class PluginValidateRepoRequest(OpenModel):

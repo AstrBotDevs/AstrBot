@@ -1,5 +1,6 @@
 import asyncio
 import fnmatch
+from collections.abc import Collection
 
 from astrbot.core.config_bindings import BINDING_KEY
 from astrbot.core.db.migration.migra_config_bindings import migrate_config_bindings
@@ -47,17 +48,24 @@ class UmopConfigRouter:
 
         return all(p == "" or fnmatch.fnmatchcase(t, p) for p, t in zip(p1_ls, p2_ls))
 
-    def get_conf_id_for_umop(self, umo: str) -> str | None:
+    def get_conf_id_for_umop(
+        self, umo: str, available_profiles: Collection[str] | None = None
+    ) -> str | None:
         """根据 UMO 获取对应的配置文件 ID
 
         Args:
             umo (str): UMO 字符串
+            available_profiles: Loaded profile IDs to consider when matching routes.
 
         Returns:
             str | None: 配置文件 ID，如果没有找到则返回 None
 
         """
         for pattern, conf_id in self.umop_to_conf_id.items():
+            if available_profiles is not None and (
+                not isinstance(conf_id, str) or conf_id not in available_profiles
+            ):
+                continue
             if self._is_umo_match(pattern, umo):
                 return conf_id
         return None

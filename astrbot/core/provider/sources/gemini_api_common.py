@@ -121,8 +121,12 @@ def create_genai_async_client(
         raise
 
     # Keep only AstrBot's UA across SDK versions that merge header case variants.
-    sdk_headers = async_client._api_client._http_options.headers
-    if isinstance(sdk_headers, dict) and "User-Agent" in request_headers:
+    if "User-Agent" in request_headers:
+        sdk_options = async_client._api_client._http_options
+        sdk_headers = sdk_options.headers
+        if sdk_headers is None:
+            sdk_headers = {}
+            sdk_options.headers = sdk_headers
         sdk_headers["user-agent"] = request_headers["User-Agent"]
         sdk_headers.pop("User-Agent", None)
 
