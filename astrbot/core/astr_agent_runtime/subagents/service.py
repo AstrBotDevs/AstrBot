@@ -342,7 +342,18 @@ class SubAgentService:
         ]
 
     def inspect_result(self, context: SubAgentContext, agent_id: str) -> dict:
-        """Read an agent's current state and result without marking delivery."""
+        """Read an agent's current state and result without marking delivery.
+
+        Args:
+            context: Bound caller in the owning main conversation.
+            agent_id: Public ID of the delegated task.
+
+        Returns:
+            A snapshot of the current turn, including its result if available.
+
+        Raises:
+            ValueError: If the caller context or task ID is invalid.
+        """
         agent = self.store.get(agent_id, self._caller(context).scope)
         return agent.describe(agent.current, result=True)
 

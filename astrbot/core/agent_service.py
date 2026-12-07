@@ -400,10 +400,22 @@ class AgentService:
         )
 
     async def spawn_subagent(self, *, text: str, name: str | None = None) -> dict:
-        """Submit text to the default native worker, without a main model turn.
+        """Submit a text task without running or waking the main agent.
 
-        The returned snapshot includes an agent ID. This does not wait for a
-        model response or arrange delivery to the parent conversation.
+        Args:
+            text: Nonempty task prompt.
+            name: Optional nonempty display name for the worker.
+
+        Returns:
+            Initial task snapshot including `agent_id` and `state`.
+            The worker may still be queued when this returns.
+
+        Raises:
+            ValueError: If the prompt or name is invalid, there is no
+                live incoming message, native
+                subagents are unavailable for the profile, or the main
+                conversation is missing or changes during admission.
+            RuntimeError: If the agent service is closed.
         """
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Nonempty task text is required")
@@ -413,17 +425,57 @@ class AgentService:
         )
 
     async def list_subagents(self) -> list[dict]:
-        """List task state snapshots visible to the current native conversation."""
+        """List tasks in the current native conversation.
+
+        Returns:
+            Task metadata and state snapshots, without result text.
+
+        Raises:
+            ValueError: If there is no live incoming message, native
+                subagents are unavailable for the profile, or the main
+                conversation is missing or changes during admission.
+            RuntimeError: If the agent service is closed.
+        """
         runtime, caller = await self._background_caller()
         return runtime.subagents.list(caller)
 
     async def get_subagent_result(self, agent_id: str) -> dict:
-        """Read state and any result without acknowledging native delivery."""
+        """Read task state and result without acknowledging delivery.
+
+        Args:
+            agent_id: Task ID returned by `spawn_subagent` or `list_subagents`.
+
+        Returns:
+            Current task snapshot, including result text or an error when
+            available. Reading does not change the native delivery state.
+
+        Raises:
+            ValueError: If there is no live incoming message, native
+                subagents are unavailable for the profile, or the main
+                conversation is missing or changes during admission. Also raised if
+                the agent ID is unknown in the current conversation.
+            RuntimeError: If the agent service is closed.
+        """
         runtime, caller = await self._background_caller()
         return runtime.subagents.inspect_result(caller, agent_id)
 
     async def cancel_subagent(self, agent_id: str) -> dict:
-        """Cancel a visible native task without deleting its result or record."""
+        """Cancel a visible task without deleting its record.
+
+        Args:
+            agent_id: Task ID returned by `spawn_subagent` or `list_subagents`.
+
+        Returns:
+            The resulting task snapshot with `cancel_requested`. If the task
+            was already terminal, use `state` to read its actual outcome.
+
+        Raises:
+            ValueError: If there is no live incoming message, native
+                subagents are unavailable for the profile, or the main
+                conversation is missing or changes during admission. Also raised if
+                the agent ID is unknown in the current conversation.
+            RuntimeError: If the agent service is closed.
+        """
         runtime, caller = await self._background_caller()
         return await runtime.subagents.cancel(caller, agent_id)
 
