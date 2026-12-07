@@ -37,3 +37,7 @@ class ContextConfig:
     """Custom context compression method. If None, the default method is used."""
     request_event_emitter: Callable[[AgentResponse], Awaitable[None]] | None = None
     """Optional runtime event sink for summary model requests."""
+    sanitize_historical_thoughts: bool = False
+    sanitize_historical_images: bool = False
+    sanitize_historical_tools: bool = False
+    max_historical_tool_result_chars: int = 500

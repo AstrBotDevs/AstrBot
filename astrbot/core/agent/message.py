@@ -211,6 +211,8 @@ class Message(BaseModel):
     tool_call_id: str | None = None
     """The ID of the tool call."""
 
+    _request_source: tuple[str, int] | None = PrivateAttr(default=None)
+    """Transient source index for copies retained by request-time compressors."""
     _no_save: bool = PrivateAttr(default=False)
     _turn_continuation: bool = PrivateAttr(default=False)
     """Whether a generated user-role message continues the current user turn."""

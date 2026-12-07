@@ -26,6 +26,10 @@ AGENT_RUNNER_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
             "keep_recent_ratio": 0.15,
             "provider_id": "",
             "fallback_max_tokens": 128000,
+            "sanitize_historical_thoughts": False,
+            "sanitize_historical_images": False,
+            "sanitize_historical_tools": False,
+            "max_historical_tool_result_chars": 500,
         },
         "misc": {
             "max_steps": 128,
@@ -126,6 +130,18 @@ def resolve_context_compression_config(
             "keep_recent_ratio", 0.15
         ),
         "llm_compress_provider_id": compression_config.get("provider_id", ""),
+        "sanitize_historical_thoughts": compression_config.get(
+            "sanitize_historical_thoughts", False
+        ),
+        "sanitize_historical_images": compression_config.get(
+            "sanitize_historical_images", False
+        ),
+        "sanitize_historical_tools": compression_config.get(
+            "sanitize_historical_tools", False
+        ),
+        "max_historical_tool_result_chars": compression_config.get(
+            "max_historical_tool_result_chars", 500
+        ),
         "max_context_length": max_turns,
         "dequeue_context_length": max(1, dequeue_turns),
         "fallback_max_context_tokens": compression_config.get(
@@ -196,6 +212,9 @@ def normalize_agent_runner(agent_runner: object) -> dict[str, Any]:
             normalized["model"]["request_max_retries"] = 1
         if normalized["misc"]["max_steps"] < 1:
             normalized["misc"]["max_steps"] = 1
+        normalized["compression"]["max_historical_tool_result_chars"] = max(
+            0, normalized["compression"]["max_historical_tool_result_chars"]
+        )
         if normalized["compression"]["trim_turns"] < 1:
             normalized["compression"]["trim_turns"] = 1
     return {"runner_type": runner_type, "config": normalized}

@@ -81,6 +81,11 @@ class MainAgentBuildConfig:
     """Provide the delivery tool when a proactive trigger has a destination."""
     group_message_history_enabled: bool = False
 
+    sanitize_historical_thoughts: bool = False
+    sanitize_historical_images: bool = False
+    sanitize_historical_tools: bool = False
+    max_historical_tool_result_chars: int = 500
+
     @classmethod
     def from_config(cls, config: dict) -> MainAgentBuildConfig:
         """Resolve shared build settings from an AstrBot session configuration.

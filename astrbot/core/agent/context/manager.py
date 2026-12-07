@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from astrbot import logger
 from astrbot.core.exceptions import ConversationPersistenceError
 
@@ -5,6 +7,7 @@ from ..message import Message
 from .compressor import LLMSummaryCompressor, TruncateByTurnsCompressor
 from .config import ContextConfig
 from .round_utils import split_into_rounds
+from .sanitizer import ContextSanitizer
 from .token_counter import EstimateTokenCounter
 from .truncator import ContextTruncator
 
@@ -27,6 +30,12 @@ class ContextManager:
         """
         self.config = config
         self.revision = 0
+        self.sanitizer = ContextSanitizer(
+            sanitize_historical_thoughts=config.sanitize_historical_thoughts,
+            sanitize_historical_images=config.sanitize_historical_images,
+            sanitize_historical_tools=config.sanitize_historical_tools,
+            max_historical_tool_result_chars=config.max_historical_tool_result_chars,
+        )
 
         self.token_counter = config.custom_token_counter or EstimateTokenCounter()
         self.truncator = ContextTruncator()
@@ -45,6 +54,58 @@ class ContextManager:
             self.compressor = TruncateByTurnsCompressor(
                 truncate_turns=config.truncate_turns
             )
+
+    async def prepare_for_request(
+        self, messages: list[Message], trusted_token_usage: int = 0
+    ) -> tuple[list[Message], list[Message]]:
+        """Prepare working history and the provider view for the same request.
+
+        Args:
+            messages: Working conversation, including the active turn.
+            trusted_token_usage: Last provider usage for the unprojected input.
+
+        Returns:
+            Working history after compaction and the messages used to budget the request.
+        """
+        projected = self.sanitizer.sanitize(messages)
+        if projected is messages:
+            processed = await self.process(
+                messages, trusted_token_usage=trusted_token_usage
+            )
+            return processed, processed
+
+        projection_id = uuid4().hex
+        for index, (view, raw) in enumerate(zip(projected, messages, strict=True)):
+            if view is not raw:
+                view._request_source = (projection_id, index)
+
+        revision = self.revision
+        processed = await self.process(projected, trusted_token_usage=0)
+        history = messages
+        if processed is not projected or self.revision != revision:
+            history = []
+            for msg in processed:
+                stored = msg
+                source = msg._request_source
+                if source is not None and source[0] == projection_id:
+                    raw = messages[source[1]]
+                    if self.config.custom_compressor is None:
+                        stored = raw
+                    elif (
+                        msg.content
+                        == self.sanitizer._sanitize_historical_message(raw).content
+                    ):
+                        # A compressor may retain a copy and edit fields other than content.
+                        stored = msg.model_copy(update={"content": raw.content})
+                        stored._request_source = None
+                history.append(stored)
+        for msg in processed:
+            if (
+                msg._request_source is not None
+                and msg._request_source[0] == projection_id
+            ):
+                msg._request_source = None
+        return history, processed
 
     async def process(
         self, messages: list[Message], trusted_token_usage: int = 0
