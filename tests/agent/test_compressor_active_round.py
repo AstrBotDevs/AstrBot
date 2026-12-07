@@ -77,3 +77,21 @@ async def test_parallel_tool_group_is_not_split():
     out = await compressor(messages)
 
     assert _orphan_tool_ids(out) == [], "assistant(tool_calls) was split from its tool results"
+
+
+@pytest.mark.asyncio
+async def test_summary_template_is_language_neutral():
+    messages = [
+        Message(role="system", content="你是运维助手，请使用中文回复。"),
+        Message(role="user", content="帮我排查磁盘占用"),
+        Message(role="assistant", content=None, tool_calls=[_tool_call("c1")]),
+        Message(role="tool", content=_big(), tool_call_id="c1"),
+    ]
+    compressor = LLMSummaryCompressor(_MockProvider(), keep_recent_ratio=0.15)
+    out = await compressor(messages)
+    joined = "\n".join(m.content for m in out if isinstance(m.content, str))
+
+    assert "Our previous history conversation summary" not in joined
+    assert "Acknowledged the summary of our previous conversation history" not in joined
+    assert "<conversation_summary>" in joined
+    assert "<summary_acknowledged/>" in joined

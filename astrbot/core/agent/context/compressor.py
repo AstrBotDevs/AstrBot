@@ -400,13 +400,17 @@ class LLMSummaryCompressor:
         result.append(
             Message(
                 role="user",
-                content=f"Our previous history conversation summary: {summary_content}",
+                content=(
+                    "<conversation_summary>\n"
+                    f"{summary_content}\n"
+                    "</conversation_summary>"
+                ),
             )
         )
         result.append(
             Message(
                 role="assistant",
-                content="Acknowledged the summary of our previous conversation history.",
+                content="<summary_acknowledged/>",
             )
         )
 
