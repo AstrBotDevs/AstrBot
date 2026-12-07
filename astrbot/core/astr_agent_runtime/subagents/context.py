@@ -16,3 +16,5 @@ class SubAgentContext(AstrAgentContext):
     subagent_scope: AgentScope | None = None
     delegable_tools: ToolSet = Field(default_factory=ToolSet)
     is_subagent: bool = False
+    sdk_limits: dict | None = None
+    """Programmatic calls use profile limits without replacing the delivery caller."""

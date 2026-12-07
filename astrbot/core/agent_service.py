@@ -45,6 +45,8 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.trace import trace_execution
 
 if TYPE_CHECKING:
+    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
+    from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
     from astrbot.core.star.context import Context
 
 
@@ -341,6 +343,89 @@ class AgentService:
         enabled = self.context.get_config(umo=umo).get("plugin_set", ["*"])
         event.plugins_name = None if enabled == ["*"] else list(enabled)
         return event
+
+    async def _background_caller(self) -> tuple[AstrAgentRuntime, SubAgentContext]:
+        """Bind a live plugin event to its existing native main conversation."""
+        from astrbot.core.agent.tool import ToolSet
+        from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
+        from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
+        from astrbot.core.astr_agent_runtime.subagents.store import AgentScope
+
+        if self._closed:
+            raise RuntimeError("Agent service is unavailable")
+        event = current_message_event.get()
+        if (
+            event is None
+            or not event._execution_active
+            or isinstance(event, AgentWakeupEvent)
+        ):
+            raise ValueError("A live incoming plugin event is required")
+        umo = event.unified_msg_origin
+        cfg = self.context.get_config(umo=umo)
+        agent = cfg.get("agent", {})
+        limits = agent.get("config", {}).get("subagents", {})
+        runtime = self._runtimes.get("astrbot")
+        if (
+            agent.get("runtime", "astrbot") != "astrbot"
+            or not isinstance(runtime, AstrAgentRuntime)
+            or not limits.get("enabled", False)
+            or cfg.get("provider_settings", {}).get("enable") is False
+        ):
+            raise ValueError("Native background agents are disabled for this profile")
+        cid = await self.context.conversation_manager.get_curr_conversation_id(umo)
+        if not cid:
+            raise ValueError("An existing main conversation is required")
+        parent = await runtime.open_session(umo, session_id=cid)
+        current_id = await self.context.conversation_manager.get_curr_conversation_id(
+            umo
+        )
+        if self._closed:
+            raise RuntimeError("Agent service is unavailable")
+        if not event._execution_active or current_message_event.get() is not event:
+            raise ValueError("A live incoming plugin event is required")
+        if current_id != parent.id:
+            raise ValueError("The active main conversation changed")
+        return runtime, SubAgentContext(
+            context=self.context,
+            event=event,
+            permissions=AgentPermissions.from_event(event),
+            agent_session=AgentSessionRef("astrbot", parent.id),
+            _runtime=runtime,
+            subagent_scope=AgentScope(umo, parent.id),
+            delegable_tools=ToolSet(),
+            plugin_tools=ToolSet(),
+            plugin_skills=[],
+            send_to_user=False,
+            sdk_limits=deepcopy(limits),
+        )
+
+    async def spawn_subagent(self, *, text: str, name: str | None = None) -> dict:
+        """Submit text to the default native worker, without a main model turn.
+
+        The returned snapshot includes an agent ID. This does not wait for a
+        model response or arrange delivery to the parent conversation.
+        """
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Nonempty task text is required")
+        runtime, caller = await self._background_caller()
+        return await runtime.spawn_agent(
+            caller, [{"type": "plain", "text": text}], name=name
+        )
+
+    async def list_subagents(self) -> list[dict]:
+        """List task state snapshots visible to the current native conversation."""
+        runtime, caller = await self._background_caller()
+        return runtime.subagents.list(caller)
+
+    async def get_subagent_result(self, agent_id: str) -> dict:
+        """Read state and any result without acknowledging native delivery."""
+        runtime, caller = await self._background_caller()
+        return runtime.subagents.inspect_result(caller, agent_id)
+
+    async def cancel_subagent(self, agent_id: str) -> dict:
+        """Cancel a visible native task without deleting its result or record."""
+        runtime, caller = await self._background_caller()
+        return await runtime.subagents.cancel(caller, agent_id)
 
     async def run_turn(
         self,

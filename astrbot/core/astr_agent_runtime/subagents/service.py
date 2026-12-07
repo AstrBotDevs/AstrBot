@@ -125,9 +125,12 @@ class SubAgentService:
             context.subagent_scope,
             context.delegable_tools,
             context,
-            limits=previous.limits if previous is not None else {},
+            limits=context.sdk_limits
+            if context.sdk_limits is not None
+            else (previous.limits if previous is not None else {}),
         )
-        self._callers[caller.scope] = caller
+        if context.sdk_limits is None:
+            self._callers[caller.scope] = caller
         return caller
 
     async def spawn(
@@ -337,6 +340,11 @@ class SubAgentService:
         return [
             agent.describe() for agent in self.store.list(self._caller(context).scope)
         ]
+
+    def inspect_result(self, context: SubAgentContext, agent_id: str) -> dict:
+        """Read an agent's current state and result without marking delivery."""
+        agent = self.store.get(agent_id, self._caller(context).scope)
+        return agent.describe(agent.current, result=True)
 
     async def result(self, context: SubAgentContext, agent_id: str) -> dict:
         """Read and acknowledge a terminal result without deleting it.

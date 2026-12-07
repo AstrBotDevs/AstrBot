@@ -333,3 +333,28 @@ async def test(self, event: AstrMessageEvent):
     yield event.plain_result(llm_resp.completion_text)
 ```
 
+### 在插件中管理原生后台任务
+
+在收到平台消息的处理函数中调用这些方法。当前配置必须使用 AstrBot 原生运行时并开启子代理，
+同时当前消息必须已有主会话。框架从消息绑定会话和调用身份，不接受调用方指定其他会话。
+
+- `spawn_subagent(text=..., name=...)` 提交任务，返回包含 `agent_id` 的快照，不等待模型回复。
+- `list_subagents()` 列出当前会话可见的任务及状态。
+- `get_subagent_result(agent_id)` 读取状态及已有结果，不改动原生结果投递状态。
+- `cancel_subagent(agent_id)` 取消可见任务，保留任务记录。
+
+后台任务只接受文本，不开放工具和技能，沿用原生任务队列和并发限制，结束后也不会主动唤醒主会话。
+可在同一会话的后续消息处理函数中读取结果。群聊可见性按原生会话隔离，不是按群成员单独隔离。
+不支持在消息处理之外调用，例如独立 Web 请求和定时任务。
+
+```python
+@filter.command("background")
+async def background(self, event: AstrMessageEvent, text: str):
+    task = await self.context.agent.spawn_subagent(text=text)
+    yield event.plain_result(task["agent_id"])
+
+@filter.command("background_status")
+async def background_status(self, event: AstrMessageEvent, agent_id: str):
+    task = await self.context.agent.get_subagent_result(agent_id)
+    yield event.plain_result(task.get("result") or task["state"])
+```

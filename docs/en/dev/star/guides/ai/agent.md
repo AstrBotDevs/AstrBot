@@ -332,3 +332,35 @@ async def test(self, event: AstrMessageEvent):
     yield event.plain_result(llm_resp.completion_text)
 ```
 
+### Manage native background tasks from a plugin
+
+Call these methods from a live incoming message handler when the profile
+uses the native AstrBot runtime with subagents enabled. The current message
+must have an existing main conversation. Core binds all operations to that
+conversation; there is no target conversation or caller override.
+
+- `spawn_subagent(text=..., name=...)` returns an accepted task snapshot with
+  `agent_id` without waiting for the worker's response.
+- `list_subagents()` lists visible tasks and their current states.
+- `get_subagent_result(agent_id)` reads the state and any available result
+  without acknowledging or changing native result delivery.
+- `cancel_subagent(agent_id)` cancels a visible task without deleting its record.
+
+These text-only tasks reuse the native worker queue and concurrency limits.
+They are not given tools or skills and do not wake the parent when they finish.
+Read the result in a later message handler in the same conversation. Visibility
+follows the native conversation boundary, not per-member access in a shared
+group conversation. Calls made outside an incoming message handler, including
+standalone web requests and timers, are not supported.
+
+```python
+@filter.command("background")
+async def background(self, event: AstrMessageEvent, text: str):
+    task = await self.context.agent.spawn_subagent(text=text)
+    yield event.plain_result(task["agent_id"])
+
+@filter.command("background_status")
+async def background_status(self, event: AstrMessageEvent, agent_id: str):
+    task = await self.context.agent.get_subagent_result(agent_id)
+    yield event.plain_result(task.get("result") or task["state"])
+```
