@@ -51,7 +51,7 @@ def log_webhook_info(platform_name: str, webhook_uuid: str) -> None:
     if not callback_base:
         callback_base = "http(s)://<your-astrbot-domain>"
 
-    if not callback_base.lower().startswith(("http://", "https://")):
+    if not callback_base.lower().startswith(("http://", "https://", "http(s)://")):
         callback_base = f"http(s)://{callback_base}"
 
     callback_base = callback_base.rstrip("/")
