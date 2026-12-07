@@ -9,6 +9,7 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Image, Json, Plain
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.core import logger
+from astrbot.core.agent_input import matches_provider_wake_prefix
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.utils.session_waiter import (
@@ -87,7 +88,14 @@ class Main(star.Star):
 
             messages_i18n = MESSAGES["zh-CN"]
 
-            should_reply = p_settings.get("empty_mention_waiting_need_reply", True)
+            provider_wake_prefix = cfg.get("provider_settings", {}).get(
+                "wake_prefix", ""
+            )
+            for prefix in wake_prefix:
+                provider_wake_prefix = provider_wake_prefix.removeprefix(prefix)
+            should_reply = p_settings.get(
+                "empty_mention_waiting_need_reply", True
+            ) and matches_provider_wake_prefix(event, provider_wake_prefix)
             prepare_group_context = (
                 should_reply
                 and self.group_chat_context is not None
