@@ -1122,3 +1122,214 @@ class TestContextManager:
         assert rounds[0][0] is messages[0]
         assert rounds[1][0] is messages[1]
         assert rounds[2][0] is messages[3]
+
+
+class TestCompressorActiveRound:
+    """Regression coverage for preserving a still-running tool round."""
+
+    @staticmethod
+    def _big() -> str:
+        return "2026-12-07 19:00:00 INFO worker step ok\n" * 40
+
+    @staticmethod
+    def _tool_call(cid: str, name: str = "list_dir") -> dict:
+        return {
+            "id": cid,
+            "type": "function",
+            "function": {"name": name, "arguments": "{}"},
+        }
+
+    @staticmethod
+    def _orphan_tool_ids(messages: list[Message]) -> list[str]:
+        seen: set = set()
+        orphans: list[str] = []
+        for msg in messages:
+            if msg.role == "assistant" and msg.tool_calls:
+                for tc in msg.tool_calls:
+                    seen.add(tc.get("id") if isinstance(tc, dict) else tc.id)
+            if msg.role == "tool" and msg.tool_call_id not in seen:
+                orphans.append(msg.tool_call_id)
+        return orphans
+
+    @staticmethod
+    def _texts(messages: list[Message]) -> str:
+        return " ".join(m.content for m in messages if isinstance(m.content, str))
+
+    @staticmethod
+    def _summary_contexts(provider: MockProvider) -> list:
+        return (provider.last_text_chat_kwargs or {}).get("contexts") or []
+
+    @classmethod
+    def _summary_texts(cls, provider: MockProvider) -> str:
+        parts: list[str] = []
+        for item in cls._summary_contexts(provider):
+            content = item.get("content") if isinstance(item, dict) else None
+            if isinstance(content, str):
+                parts.append(content)
+            elif isinstance(content, list):
+                for seg in content:
+                    if isinstance(seg, dict) and seg.get("type") == "text":
+                        parts.append(seg.get("text", ""))
+        return " ".join(parts)
+
+    @staticmethod
+    def _compressor(provider: MockProvider, ratio: float):
+        from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+
+        return LLMSummaryCompressor(provider, keep_recent_ratio=ratio)
+
+    @pytest.mark.asyncio
+    async def test_active_tool_round_is_preserved(self):
+        big = self._big()
+        messages = [
+            Message(role="system", content="你是运维助手，请使用中文回复。"),
+            Message(role="user", content="帮我排查磁盘占用"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c1")]),
+            Message(role="tool", content=big, tool_call_id="c1"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c2")]),
+            Message(role="tool", content=big, tool_call_id="c2"),
+        ]
+        provider = MockProvider()
+        out = await self._compressor(provider, 0.15)(messages)
+
+        roles = [m.role for m in out]
+        assert "tool" in roles, f"active tool round was swallowed: {roles}"
+        assert "帮我排查磁盘占用" in self._texts(out), "original user request lost"
+        assert self._orphan_tool_ids(out) == []
+
+    @pytest.mark.asyncio
+    async def test_parallel_tool_group_is_not_split(self):
+        """The last parallel exchange must stay paired with its tool results.
+
+        An earlier summarisable exchange is included on purpose: a single group
+        would fall back to whole-round summarisation and an orphan-only
+        assertion would pass even on the unfixed code.
+        """
+        big = self._big()
+        messages = [
+            Message(role="system", content="你是运维助手，请使用中文回复。"),
+            Message(role="user", content="帮我排查磁盘占用"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c0")]),
+            Message(role="tool", content=big, tool_call_id="c0"),
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[self._tool_call("c1", "df_h"), self._tool_call("c2", "ps_mem")],
+            ),
+            Message(role="tool", content=big, tool_call_id="c1"),
+            Message(role="tool", content=big, tool_call_id="c2"),
+        ]
+        provider = MockProvider()
+        out = await self._compressor(provider, 0.15)(messages)
+
+        kept_calls = set()
+        for msg in out:
+            if msg.role == "assistant" and msg.tool_calls:
+                for tc in msg.tool_calls:
+                    kept_calls.add(tc.get("id") if isinstance(tc, dict) else tc.id)
+        kept_tools = {m.tool_call_id for m in out if m.role == "tool"}
+        assert {"c1", "c2"} <= kept_calls, f"last exchange calls lost: {kept_calls}"
+        assert {"c1", "c2"} <= kept_tools, f"last exchange results lost: {kept_tools}"
+        assert self._orphan_tool_ids(out) == []
+
+    @pytest.mark.asyncio
+    async def test_earlier_recent_rounds_are_not_dropped(self):
+        messages = [
+            Message(role="system", content="你是运维助手，请使用中文回复。"),
+            Message(role="user", content="早期问题记录"),
+            Message(role="assistant", content="早期回答"),
+            Message(role="user", content="当前任务"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c1")]),
+            Message(role="tool", content="小结果", tool_call_id="c1"),
+        ]
+        provider = MockProvider()
+        await self._compressor(provider, 0.9)(messages)
+
+        assert "早期问题记录" in self._summary_texts(provider), (
+            "earlier round was dropped, not summarised"
+        )
+
+    @pytest.mark.asyncio
+    async def test_summary_request_keeps_system_messages(self):
+        messages = [
+            Message(role="system", content="SYSTEM_INSTRUCTION_KEEP_ME"),
+            Message(role="user", content="当前任务"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c1")]),
+            Message(role="tool", content="小结果", tool_call_id="c1"),
+        ]
+        provider = MockProvider()
+        await self._compressor(provider, 0.9)(messages)
+
+        roles = [
+            item.get("role") if isinstance(item, dict) else item.role
+            for item in self._summary_contexts(provider)
+        ]
+        assert "system" in roles
+        assert "SYSTEM_INSTRUCTION_KEEP_ME" in self._summary_texts(provider)
+
+    @pytest.mark.asyncio
+    async def test_turn_continuation_is_preserved(self):
+        steering = Message(role="user", content="STEERING_KEEP_ME")
+        steering._turn_continuation = True
+        messages = [
+            Message(role="system", content="你是运维助手，请使用中文回复。"),
+            Message(role="user", content="初始任务"),
+            steering,
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c0")]),
+            Message(role="tool", content=self._big(), tool_call_id="c0"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c1")]),
+            Message(role="tool", content="小结果", tool_call_id="c1"),
+        ]
+        provider = MockProvider()
+        out = await self._compressor(provider, 0.15)(messages)
+
+        assert "STEERING_KEEP_ME" in self._texts(out), "steering instruction was summarized away"
+
+    @pytest.mark.asyncio
+    async def test_ratio_zero_keeps_active_tool_round(self):
+        big = self._big()
+        messages = [
+            Message(role="system", content="你是运维助手，请使用中文回复。"),
+            Message(role="user", content="帮我排查磁盘占用"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c1")]),
+            Message(role="tool", content=big, tool_call_id="c1"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c2")]),
+            Message(role="tool", content=big, tool_call_id="c2"),
+        ]
+        provider = MockProvider()
+        out = await self._compressor(provider, 0.0)(messages)
+
+        assert "tool" in [m.role for m in out], "ratio=0 swallowed the active tool round"
+        assert "帮我排查磁盘占用" in self._texts(out)
+
+    @pytest.mark.asyncio
+    async def test_single_group_falls_back_to_whole_round(self):
+        """One group with nothing earlier to summarise keeps the old fallback."""
+        messages = [
+            Message(role="system", content="你是运维助手，请使用中文回复。"),
+            Message(role="user", content="帮我排查磁盘占用"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c1")]),
+            Message(role="tool", content=self._big(), tool_call_id="c1"),
+        ]
+        provider = MockProvider()
+        out = await self._compressor(provider, 0.15)(messages)
+
+        assert self._orphan_tool_ids(out) == []
+        assert "<conversation_summary>" in self._texts(out)
+
+    @pytest.mark.asyncio
+    async def test_summary_template_is_language_neutral(self):
+        messages = [
+            Message(role="system", content="你是运维助手，请使用中文回复。"),
+            Message(role="user", content="帮我排查磁盘占用"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c1")]),
+            Message(role="tool", content=self._big(), tool_call_id="c1"),
+        ]
+        provider = MockProvider()
+        out = await self._compressor(provider, 0.15)(messages)
+        joined = self._texts(out)
+
+        assert "Our previous history conversation summary" not in joined
+        assert "Acknowledged the summary of our previous conversation history" not in joined
+        assert "<conversation_summary>" in joined
+        assert "<summary_acknowledged/>" in joined

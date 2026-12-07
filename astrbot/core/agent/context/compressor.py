@@ -213,6 +213,42 @@ class LLMSummaryCompressor:
 
         return rounds[:recent_start], rounds[recent_start:]
 
+    def _split_active_tool_round(
+        self, active: list[Message]
+    ) -> tuple[list[Message], list[Message]] | None:
+        """Split a still-running tool round into exact and summarisable parts.
+
+        The exact part keeps every user message before the last assistant
+        (original request and any steering continuation) plus the last whole
+        tool exchange starting at that assistant, so parallel ``tool`` results
+        stay paired with their ``tool_calls``. Returns ``None`` when there is
+        nothing to summarise, and the caller keeps the whole-round fallback.
+
+        Args:
+            active: One round whose last message is a tool or tool-calling
+                assistant message.
+
+        Returns:
+            ``(exact_messages, summarised_messages)`` or ``None``.
+        """
+        tail_start = next(
+            (
+                idx
+                for idx in range(len(active) - 1, -1, -1)
+                if active[idx].role == "assistant"
+            ),
+            None,
+        )
+        if tail_start is None:
+            return None
+        tail = active[tail_start:]
+        keep = [msg for msg in active[:tail_start] if msg.role == "user"]
+        kept_ids = {id(msg) for msg in (*keep, *tail)}
+        summarised = [msg for msg in active if id(msg) not in kept_ids]
+        if not summarised or (not keep and not tail):
+            return None
+        return [*keep, *tail], summarised
+
     async def __call__(self, messages: list[Message]) -> list[Message]:
         """Use LLM to generate a summary of the conversation history.
 
@@ -241,65 +277,41 @@ class LLMSummaryCompressor:
                 old_rounds = old_rounds[:-1]
                 recent_rounds = [latest_old_round, *recent_rounds]
 
+        # A trailing tool round is still running: keep the original user
+        # request(s) and the last whole tool exchange exact, summarising the
+        # earlier steps. This also covers keep_recent_ratio == 0, where every
+        # round stays in old_rounds and recent_rounds is empty.
+        trailing = messages[-1] if messages else None
+        trailing_tool_loop = trailing is not None and (
+            trailing.role == "tool"
+            or (trailing.role == "assistant" and bool(trailing.tool_calls))
+        )
+        if trailing_tool_loop:
+            if recent_rounds:
+                split = self._split_active_tool_round(recent_rounds[-1])
+                if split is not None:
+                    exact, summarised = split
+                    old_rounds = [*old_rounds, summarised]
+                    recent_rounds = [*recent_rounds[:-1], exact]
+            elif old_rounds:
+                split = self._split_active_tool_round(old_rounds[-1])
+                if split is not None:
+                    exact, summarised = split
+                    old_rounds = [*old_rounds[:-1], summarised]
+                    recent_rounds = [exact]
+
         if not old_rounds:
             if recent_rounds and messages and messages[-1].role == "user":
                 return messages
-            if recent_rounds and messages and messages[-1].role != "user":
-                # Active tool round: keep the latest user request and the last
-                # whole tool exchange, summarise only the earlier steps.
-                active = recent_rounds[-1]
-                keep = [msg for msg in active if msg.role == "user"][:1]
-                tail_start = next(
-                    (
-                        idx
-                        for idx in range(len(active) - 1, -1, -1)
-                        if active[idx].role == "assistant"
-                    ),
-                    None,
-                )
-                tail = active[tail_start:] if tail_start is not None else active[-2:]
-                kept = {id(msg) for msg in (keep + tail)}
-                summarised = [msg for msg in active if id(msg) not in kept]
-                if summarised and (keep or tail):
-                    old_rounds = [summarised]
-                    recent_rounds = [keep + tail]
-                else:
-                    old_rounds = message_rounds
-                    recent_rounds = []
-            else:
-                old_rounds = message_rounds
-                recent_rounds = []
+            old_rounds = message_rounds
+            recent_rounds = []
 
         summary_contexts = [msg for rnd in old_rounds for msg in rnd]
         if not any(msg.role != "system" for msg in summary_contexts):
             if recent_rounds and messages and messages[-1].role == "user":
                 return messages
-            if recent_rounds and messages and messages[-1].role != "user":
-                # Active tool round with no older history: keep the latest user
-                # request and the last whole tool exchange exact, summarise
-                # only the earlier steps of this round.
-                active = recent_rounds[-1]
-                keep = [msg for msg in active if msg.role == "user"][:1]
-                tail_start = next(
-                    (
-                        idx
-                        for idx in range(len(active) - 1, -1, -1)
-                        if active[idx].role == "assistant"
-                    ),
-                    None,
-                )
-                tail = active[tail_start:] if tail_start is not None else active[-2:]
-                kept = {id(msg) for msg in (keep + tail)}
-                summarised = [msg for msg in active if id(msg) not in kept]
-                if summarised and (keep or tail):
-                    old_rounds = [summarised]
-                    recent_rounds = [keep + tail]
-                else:
-                    old_rounds = message_rounds
-                    recent_rounds = []
-            else:
-                old_rounds = message_rounds
-                recent_rounds = []
+            old_rounds = message_rounds
+            recent_rounds = []
             summary_contexts = [msg for rnd in old_rounds for msg in rnd]
             if not any(msg.role != "system" for msg in summary_contexts):
                 return messages
