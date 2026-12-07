@@ -995,11 +995,15 @@ const languages = computed(() =>
   })),
 );
 const currentLocale = computed(() => locale.value);
-const cliUpdateGuideUrl = computed(() =>
-  currentLocale.value === "zh-CN"
-    ? "https://docs.astrbot.app/deploy/update#package"
-    : "https://docs.astrbot.app/en/deploy/update#package",
-);
+const updateGuideUrl = computed(() => {
+  const anchor =
+    updateProgress.value.error_code === "git_checkout_update_required"
+      ? "source"
+      : "package";
+  return currentLocale.value === "zh-CN"
+    ? `https://docs.astrbot.app/deploy/update#${anchor}`
+    : `https://docs.astrbot.app/en/deploy/update#${anchor}`;
+});
 const changeLanguage = async (langCode: string) => {
   await switchLanguage(langCode as Locale);
   mainMenuOpen.value = false;
@@ -1468,9 +1472,10 @@ onMounted(async () => {
                     <a
                       v-if="
                         updateProgress.status === 'error' &&
-                        updateProgress.error_code === 'cli_update_required'
+                        (updateProgress.error_code === 'cli_update_required' ||
+                          updateProgress.error_code === 'git_checkout_update_required')
                       "
-                      :href="cliUpdateGuideUrl"
+                      :href="updateGuideUrl"
                       target="_blank"
                       rel="noopener noreferrer"
                       class="text-primary"

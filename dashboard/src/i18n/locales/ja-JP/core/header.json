@@ -68,6 +68,7 @@
       "reloadNow": "今すぐ再読み込み",
       "failed": "更新に失敗しました",
       "cliUpdateRequired": "CLI から起動した AstrBot は WebUI では更新できません。uv tool でインストールした場合は uv tool upgrade astrbot を、pip の場合はインストール時の Python 環境で python -m pip install --upgrade astrbot を実行してください。更新後に AstrBot を再起動してください。",
+      "gitCheckoutUpdateRequired": "AstrBot は Git チェックアウトから実行されています。WebUI からの更新はリリースアーカイブでバージョン管理下のファイルを上書きし、作業ツリーを dirty にするため実行できません。AstrBot を停止し、チェックアウトで git pull --ff-only（または git fetch --tags の後に git switch --detach <バージョンタグ>）を実行し、依存関係を同期してから再起動してください。",
       "cliUpdateGuide": "AstrBot のアップグレードガイドを読む"
     },
     "redirectConfirm": {

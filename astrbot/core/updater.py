@@ -32,6 +32,35 @@ from .zip_updater import ReleaseInfo, _RepoZipUpdater
 
 __all__ = ["AstrBotUpdater", "UpdateProgress", "UpdateProgressCallback"]
 
+GIT_CHECKOUT_UPDATE_MESSAGE = (
+    "AstrBot is running from a Git checkout and cannot update itself from the "
+    "WebUI, because applying a release archive would overwrite tracked files and "
+    "leave the checkout dirty. Stop AstrBot, run `git pull --ff-only` (or "
+    "`git fetch --tags` and `git switch --detach <version-tag>`), sync "
+    "dependencies, then restart AstrBot. "
+    "Upgrade guide: https://docs.astrbot.app/en/deploy/update#source"
+)
+
+
+class GitCheckoutUpdateError(RuntimeError):
+    """Raised when the in-app update would dirty a Git-managed source tree."""
+
+
+def is_git_checkout(path: str | Path) -> bool:
+    """Detect whether a source tree is managed by Git.
+
+    A ``.git`` directory or file (for worktrees and submodules) marks a checkout;
+    an archived release tarball has neither, so Docker and release-source layouts
+    keep the in-app update path.
+
+    Args:
+        path: Candidate AstrBot project root.
+
+    Returns:
+        True when the project root belongs to a Git working tree.
+    """
+    return (Path(path) / ".git").exists()
+
 
 @dataclass(frozen=True, slots=True)
 class UpdateProgress:
@@ -155,6 +184,8 @@ class AstrBotUpdater(_RepoZipUpdater):
         Raises:
             Exception: If either package cannot be prepared or applied.
         """
+        if is_git_checkout(self._main_path):
+            raise GitCheckoutUpdateError(GIT_CHECKOUT_UPDATE_MESSAGE)
 
         async def emit_progress(
             stage: Literal["dashboard", "core", "verify", "apply"],

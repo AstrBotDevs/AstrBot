@@ -84,7 +84,7 @@ Stop AstrBot, then run `git pull --ff-only` in the original checkout to update i
 
 Sync dependencies from the updated source directory and start AstrBot as usual. For a source checkout managed by uv, run `uv sync` followed by `uv run main.py`. For a Python virtual environment, run `python -m pip install -r requirements.txt` in that environment, followed by `python main.py`. [Source deployment](./astrbot/cli.md)
 
-If you run AstrBot directly from release source code, you can also open **⋮ → Update AstrBot** in the upper right of the browser WebUI and click **Switch** next to the target release. Wait for AstrBot to restart.
+**Update AstrBot** in the WebUI is rejected inside a Git checkout: it overwrites source files with the release archive, turning version-controlled files into uncommitted local changes that no longer match the Git history. Update source deployments with the Git flow above. If you run an extracted release source directory without `.git`, the WebUI update remains available under **⋮ → Update AstrBot**.
 
 ## Update only the WebUI {#webui-only}
 

@@ -68,6 +68,7 @@
       "reloadNow": "立即刷新",
       "failed": "更新失败",
       "cliUpdateRequired": "通过 CLI 启动的 AstrBot 不能在 WebUI 中升级。请在终端使用原来的安装方式升级：uv tool 安装请运行 uv tool upgrade astrbot；pip 安装请在原 Python 环境中运行 python -m pip install --upgrade astrbot。升级后请重启 AstrBot。",
+      "gitCheckoutUpdateRequired": "AstrBot 正运行在 Git 源码目录中，WebUI 更新会用发布包覆盖受版本控制的文件，导致工作区出现未提交改动。请停止 AstrBot，在源码目录运行 git pull --ff-only（或 git fetch --tags 后 git switch --detach <版本标签>），同步依赖后重新启动。",
       "cliUpdateGuide": "查看 AstrBot 更新指南"
     },
     "redirectConfirm": {

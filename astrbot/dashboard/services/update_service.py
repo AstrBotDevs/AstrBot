@@ -16,7 +16,12 @@ from astrbot.core.desktop_runtime import (
     DESKTOP_MANAGED_RESTART_MESSAGE,
     is_desktop_managed_backend,
 )
-from astrbot.core.updater import AstrBotUpdater, UpdateProgress
+from astrbot.core.updater import (
+    GIT_CHECKOUT_UPDATE_MESSAGE,
+    AstrBotUpdater,
+    GitCheckoutUpdateError,
+    UpdateProgress,
+)
 
 
 async def call_get_dashboard_version(*args, **kwargs):
@@ -277,6 +282,15 @@ class UpdateService:
             )
             logger.warning(f"Update task was cancelled: {progress_id}")
             raise
+        except GitCheckoutUpdateError:
+            self.update_progress[progress_id].update(
+                {
+                    "status": "error",
+                    "error_code": "git_checkout_update_required",
+                    "message": GIT_CHECKOUT_UPDATE_MESSAGE,
+                },
+            )
+            logger.warning("Rejected core update on a Git checkout: %s", progress_id)
         except Exception as exc:
             self.update_progress[progress_id].update(
                 {

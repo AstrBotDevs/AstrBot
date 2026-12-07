@@ -696,6 +696,7 @@ async def test_astrbot_updater_prepares_both_packages_before_applying(
         lambda: str(tmp_path / "temp"),
     )
     monkeypatch.setattr(updater, "_fetch_release_info", fake_fetch_release_info)
+    monkeypatch.setattr(updater, "_main_path", str(tmp_path / "checkout"))
     monkeypatch.setattr(
         core_updater,
         "get_astrbot_data_path",
@@ -727,6 +728,38 @@ async def test_astrbot_updater_prepares_both_packages_before_applying(
     assert any(event.stage == "verify" for event in progress_events)
     assert progress_events[-1].stage == "apply"
     assert progress_events[-1].status == "done"
+
+
+@pytest.mark.asyncio
+async def test_astrbot_updater_rejects_git_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    archive_root = tmp_path / "release"
+    archive_root.mkdir()
+    updater = AstrBotUpdater()
+    downloads: list[str] = []
+
+    monkeypatch.setattr(updater, "_main_path", str(checkout))
+    monkeypatch.setattr(
+        updater,
+        "_download_core_package",
+        lambda *_args, **_kwargs: downloads.append("core"),
+    )
+    monkeypatch.setattr(
+        core_updater,
+        "_download_package",
+        lambda *_args, **_kwargs: downloads.append("dashboard"),
+    )
+    assert core_updater.is_git_checkout(checkout) is True
+    assert core_updater.is_git_checkout(archive_root) is False
+
+    with pytest.raises(core_updater.GitCheckoutUpdateError, match="git pull --ff-only"):
+        await updater.update(version="v99.0.0")
+
+    assert downloads == []
 
 
 @pytest.mark.asyncio
@@ -792,6 +825,7 @@ async def test_astrbot_updater_does_not_apply_unverified_packages(
         lambda: str(tmp_path / "temp"),
     )
     monkeypatch.setattr(updater, "_fetch_release_info", fake_fetch_release_info)
+    monkeypatch.setattr(updater, "_main_path", str(tmp_path / "checkout"))
     monkeypatch.setattr(
         core_updater,
         "_download_package",

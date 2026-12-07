@@ -27,6 +27,7 @@ from astrbot.core.resource_settings import ResourceRef
 from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.star import StarMetadata, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
+from astrbot.core.updater import GIT_CHECKOUT_UPDATE_MESSAGE, GitCheckoutUpdateError
 from astrbot.core.utils.auth_password import (
     hash_dashboard_password,
     hash_md5_dashboard_password,
@@ -2411,22 +2412,33 @@ async def test_dashboard_ssl_missing_cert_and_key_falls_back_to_http(
 
 @pytest.mark.asyncio
 async def test_agent_config_accepts_default_persona(
-    app: FastAPIAppAdapter, authenticated_header: dict,
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
 ):
     test_client = app.test_client()
     response = await test_client.post(
         "/api/v1/agent-configs",
-        json={"name": "planner", "runtime": "astrbot", "config": {"persona": {"persona_id": "default"}}},
+        json={
+            "name": "planner",
+            "runtime": "astrbot",
+            "config": {"persona": {"persona_id": "default"}},
+        },
         headers=authenticated_header,
     )
     assert response.status_code == 200
     saved = (await response.get_json())["data"]
     try:
-        response = await test_client.get(f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header)
+        response = await test_client.get(
+            f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header
+        )
         assert response.status_code == 200
-        assert (await response.get_json())["data"]["config"]["persona"]["persona_id"] == "default"
+        assert (await response.get_json())["data"]["config"]["persona"][
+            "persona_id"
+        ] == "default"
     finally:
-        await test_client.delete(f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header)
+        await test_client.delete(
+            f"/api/v1/agent-configs/{saved['config_id']}", headers=authenticated_header
+        )
 
 
 @pytest.mark.asyncio
@@ -3254,6 +3266,33 @@ async def test_cli_update_guidance_in_polled_progress(
     assert "https://docs.astrbot.app/en/deploy/update#package" in progress["message"]
     assert progress["overall_percent"] == 0
     update.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_git_checkout_update_guidance_in_polled_progress(
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    update = AsyncMock(side_effect=GitCheckoutUpdateError(GIT_CHECKOUT_UPDATE_MESSAGE))
+    monkeypatch.setattr(core_lifecycle_td.astrbot_updater, "update", update)
+    client = app.test_client()
+    response = await client.post(
+        "/api/v1/updates/core",
+        headers=authenticated_header,
+        json={"version": "v4.30.2", "progress_id": "git-progress"},
+    )
+    started = await response.get_json()
+    assert started["status"] == "ok"
+    polled = await _wait_for_update_progress(
+        client, authenticated_header, started["data"]["id"], use_v1=True
+    )
+    progress = polled["data"]
+    assert progress["status"] == "error"
+    assert progress.get("error_code") == "git_checkout_update_required"
+    assert "git pull --ff-only" in progress["message"]
+    assert "https://docs.astrbot.app/en/deploy/update#source" in progress["message"]
 
 
 @pytest.mark.asyncio

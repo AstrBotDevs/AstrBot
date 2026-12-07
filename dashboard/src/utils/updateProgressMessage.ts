@@ -5,6 +5,9 @@ export function getUpdateProgressMessage(progress: MessageFields, t: (key: strin
     if (progress.error_code === "cli_update_required") {
       return t("core.header.updateDialog.progress.cliUpdateRequired");
     }
+    if (progress.error_code === "git_checkout_update_required") {
+      return t("core.header.updateDialog.progress.gitCheckoutUpdateRequired");
+    }
     return progress.message || t("core.header.updateDialog.progress.failed");
   }
   if (progress.status === "success") {
