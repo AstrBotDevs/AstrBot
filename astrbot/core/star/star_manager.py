@@ -457,9 +457,10 @@ class PluginManager:
 
         if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
             try:
-                pip_installer.prefer_installed_dependencies(
-                    requirements_path=requirements_path
-                )
+                async with pip_installer.install_import_guard():
+                    pip_installer.prefer_installed_dependencies(
+                        requirements_path=requirements_path
+                    )
             except Exception as preload_exc:
                 logger.info(
                     f"Plugin {root_dir_name} could not preload installed "
@@ -467,7 +468,8 @@ class PluginManager:
                 )
 
         try:
-            module = __import__(path, fromlist=[module_str])
+            async with pip_installer.install_import_guard():
+                module = __import__(path, fromlist=[module_str])
             if (
                 recovery_state.install_plan is not None
                 and recovery_state.install_plan.missing_names
@@ -486,13 +488,14 @@ class PluginManager:
                 ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
                 ImportDependencyRecoveryMode.RECOVER_ON_FAILURE,
             }:
-                recovered_module = self._try_import_from_installed_dependencies(
-                    path,
-                    module_str,
-                    root_dir_name,
-                    requirements_path,
-                    import_exc,
-                )
+                async with pip_installer.install_import_guard():
+                    recovered_module = self._try_import_from_installed_dependencies(
+                        path,
+                        module_str,
+                        root_dir_name,
+                        requirements_path,
+                        import_exc,
+                    )
                 if recovered_module is not None:
                     return recovered_module
             elif (
@@ -507,7 +510,8 @@ class PluginManager:
                 )
 
             await self._check_plugin_dept_update(target_plugin=root_dir_name)
-            return __import__(path, fromlist=[module_str])
+            async with pip_installer.install_import_guard():
+                return __import__(path, fromlist=[module_str])
 
     @staticmethod
     def _load_plugin_metadata(plugin_path: str, plugin_obj=None) -> StarMetadata | None:
