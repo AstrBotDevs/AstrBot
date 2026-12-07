@@ -50,6 +50,7 @@ from astrbot.core.provider.modalities import (
 from astrbot.core.provider.provider import Provider
 from astrbot.core.utils.async_generator import iterate_in_task
 from astrbot.core.utils.event_id import new_event_id
+from astrbot.core.utils.media_utils import validate_inline_image
 
 from ..context.compressor import ContextCompressor
 from ..context.config import ContextConfig
@@ -382,6 +383,37 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 0,
                 Message(role="system", content=request.system_prompt),
             )
+        # Repair only the working copy, before compression or provider selection.
+        for message in messages:
+            if not isinstance(message.content, list):
+                continue
+            for index, part in enumerate(message.content):
+                if not isinstance(part, ImageURLPart):
+                    continue
+                url = part.image_url.url
+                if url and url[:5].lower() != "data:":
+                    continue
+                header, _, payload = url.partition(",")
+                image = None
+                if header.lower().endswith(";base64"):
+                    image = await asyncio.to_thread(validate_inline_image, payload)
+                if image is None:
+                    logger.warning(
+                        "Skipped invalid inline image in agent context (part=%d)", index
+                    )
+                    notice = TextPart(text="[Invalid image attachment omitted]")
+                    if part._no_save:
+                        notice.mark_as_temp()
+                    message.content[index] = notice
+                elif url != (normalized := image.to_data_url()):
+                    part.image_url = part.image_url.model_copy(
+                        update={"url": normalized}
+                    )
+                    logger.info(
+                        "Normalized inline image in agent context (type=%s)",
+                        image.mime_type,
+                    )
+
         self.run_context.messages = messages
 
         self.stats = AgentStats()
@@ -2129,6 +2161,48 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             )
             async for item in executor:
                 if isinstance(item, CallToolResult):
+                    # Validate before emitting progress, caching or persisting tool output.
+                    blocks = list(item.content)
+                    for index, block in enumerate(blocks):
+                        if isinstance(block, ImageContent):
+                            payload = block.data
+                        elif (
+                            isinstance(block, EmbeddedResource)
+                            and isinstance(block.resource, BlobResourceContents)
+                            and (block.resource.mimeType or "").startswith("image/")
+                        ):
+                            payload = block.resource.blob
+                        else:
+                            continue
+                        image = await asyncio.to_thread(validate_inline_image, payload)
+                        if image is None:
+                            logger.warning(
+                                "Skipped invalid tool image (tool=%s, part=%d)",
+                                tool.name,
+                                index,
+                            )
+                            blocks[index] = TextContent(
+                                type="text",
+                                text="[Invalid image attachment omitted. Use the file download tool for documents.]",
+                            )
+                        elif isinstance(block, ImageContent):
+                            blocks[index] = block.model_copy(
+                                update={
+                                    "data": image.base64_data,
+                                    "mimeType": image.mime_type,
+                                }
+                            )
+                        else:
+                            resource = block.resource.model_copy(
+                                update={
+                                    "blob": image.base64_data,
+                                    "mimeType": image.mime_type,
+                                }
+                            )
+                            blocks[index] = block.model_copy(
+                                update={"resource": resource}
+                            )
+                    item = item.model_copy(update={"content": blocks})
                     progress = []
                     for block in item.content:
                         if isinstance(block, TextContent):

@@ -445,6 +445,41 @@ def detect_image_mime_type(
     return default_mime_type
 
 
+def validate_inline_image(payload: str) -> ResolvedMediaData | None:
+    """Validate untrusted model input off the event loop. Never trust its label."""
+    if not payload or len(payload) > 4 * ((MODEL_IMAGE_MAX_INPUT_BYTES + 2) // 3):
+        return None
+    try:
+        raw = _decode_base64_payload(
+            payload, error_message="Invalid image", validate=True
+        )
+        mime = detect_image_mime_type(raw, default_mime_type=None)
+        if not mime or len(raw) > MODEL_IMAGE_MAX_INPUT_BYTES:
+            return None
+        with PILImage.open(io.BytesIO(raw)) as image:
+            if (
+                PILImage.MAX_IMAGE_PIXELS
+                and image.width * image.height > PILImage.MAX_IMAGE_PIXELS
+            ):
+                return None
+            # JPEG's verify() does not check the compressed stream.
+            if image.format == "PNG":
+                image.verify()
+            else:
+                image.load()
+        return ResolvedMediaData(
+            base64_data=base64.b64encode(raw).decode("ascii"), mime_type=mime
+        )
+    except (
+        ValueError,
+        OSError,
+        SyntaxError,
+        PILImage.DecompressionBombError,
+        struct.error,
+    ):
+        return None
+
+
 async def detect_image_mime_type_async(
     image_source: bytes | str | Path,
     *,
