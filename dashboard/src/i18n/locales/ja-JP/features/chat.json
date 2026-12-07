@@ -72,6 +72,7 @@
   },
   "actions": {
     "scrollToBottom": "一番下へ移動",
+    "resizeSidebar": "サイドバーの幅を調整",
     "copy": "コピー",
     "regenerate": "再生成",
     "retry": "再試行",

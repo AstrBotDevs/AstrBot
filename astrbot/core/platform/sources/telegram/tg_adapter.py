@@ -408,6 +408,7 @@ class TelegramPlatformAdapter(Platform):
                         await self._recreate_application()
 
                 if rebuilt_immediately and not self._terminating:
+                    await asyncio.sleep(self._polling_restart_delay)
                     logger.info("Telegram polling restarted with a fresh client.")
                     continue
             except asyncio.CancelledError:

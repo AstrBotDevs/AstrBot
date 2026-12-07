@@ -189,6 +189,7 @@ class SessionManagementService:
         Returns:
             A mapping of UMOs to bindings and the total matching count.
         """
+        acm = self.core_lifecycle.astrbot_config_mgr
         umo_rules = {}
         async with self.db_helper.get_db() as session:
             session: AsyncSession
@@ -201,10 +202,15 @@ class SessionManagementService:
             prefs = result.scalars().all()
             for pref in prefs:
                 umo_id = pref.scope_id
-                umo_rules[umo_id] = pref.value["val"]
+                binding = pref.value["val"]
+                profile_id = binding.get("profile_id")
+                if profile_id is not None and (
+                    not isinstance(profile_id, str) or profile_id not in acm.confs
+                ):
+                    binding = {**binding, "profile_id": None}
+                umo_rules[umo_id] = binding
 
         # Present legacy exact routes as sessions without changing their current resolution.
-        acm = self.core_lifecycle.astrbot_config_mgr
         for pattern in acm.ucr.umop_to_conf_id:
             parts = pattern.split(":", 2)
             if len(parts) != 3 or any(
@@ -369,10 +375,16 @@ class SessionManagementService:
                 value = value.get(part) if isinstance(value, dict) else None
             values[path] = value
         aliases = await self.get_umo_alias_map([umo])
+        selected_profile_id = binding.get("profile_id")
+        if (
+            not isinstance(selected_profile_id, str)
+            or selected_profile_id not in acm.confs
+        ):
+            selected_profile_id = None
         return {
             **self.build_umo_info(umo, aliases),
             "profile": profile,
-            "profile_id": binding.get("profile_id"),
+            "profile_id": selected_profile_id,
             "routing_profile": routing_profile,
             "profiles": profiles,
             "runtime": base.get("agent", {}).get("runtime", "astrbot"),
@@ -403,9 +415,9 @@ class SessionManagementService:
             raise SessionManagementServiceError("Overrides must be an object")
         await self.get_session_overrides(umo)
         profile_id = payload.get("profile_id")
-        if (
-            profile_id is not None
-            and profile_id not in self.core_lifecycle.astrbot_config_mgr.confs
+        if profile_id is not None and (
+            not isinstance(profile_id, str)
+            or profile_id not in self.core_lifecycle.astrbot_config_mgr.confs
         ):
             raise SessionManagementServiceError("Unknown configuration profile")
         try:

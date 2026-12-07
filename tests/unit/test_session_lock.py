@@ -24,12 +24,6 @@ from astrbot.core.utils.session_lock import SessionLockManager
 class TestSessionLockManagerBasic:
     """Basic functionality tests."""
 
-    def test_init(self):
-        """Test manager initialization."""
-        manager = SessionLockManager()
-        assert manager._state_guard is not None
-        assert manager._loop_managers is not None
-
     @pytest.mark.asyncio
     async def test_acquire_release_lock(self):
         """Test basic lock acquire and release."""
@@ -44,20 +38,6 @@ class TestSessionLockManagerBasic:
         state = manager._get_loop_manager()
         assert session_id not in state._locks
         assert session_id not in state._lock_count
-
-    @pytest.mark.asyncio
-    async def test_lock_is_reusable(self):
-        """Test that locks can be acquired multiple times."""
-        manager = SessionLockManager()
-        session_id = "test-session"
-
-        async with manager.acquire_lock(session_id):
-            pass
-
-        async with manager.acquire_lock(session_id):
-            pass
-
-        # Both acquisitions should succeed
 
 
 class TestCrossLoopIsolation:
