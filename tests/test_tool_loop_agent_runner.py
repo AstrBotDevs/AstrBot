@@ -534,47 +534,25 @@ async def test_runner_skips_empty_unsigned_thinking_parts(
     mock_provider.text_chat = AsyncMock(
         side_effect=[
             LLMResponse(
-                role="assistant",
-                completion_text="",
-                reasoning_content="",
-                tools_call_name=["test_tool"],
-                tools_call_args=[{"query": "a"}],
-                tools_call_ids=["call_empty"],
+                role="assistant", reasoning_content="",
+                tools_call_name=["test_tool"], tools_call_args=[{"query": "a"}], tools_call_ids=["c1"],
             ),
             LLMResponse(
-                role="assistant",
-                completion_text="",
-                reasoning_content="",
-                reasoning_signature="sig",
-                tools_call_name=["test_tool"],
-                tools_call_args=[{"query": "b"}],
-                tools_call_ids=["call_signed"],
+                role="assistant", reasoning_content="", reasoning_signature="sig",
+                tools_call_name=["test_tool"], tools_call_args=[{"query": "b"}], tools_call_ids=["c2"],
             ),
-            LLMResponse(
-                role="assistant",
-                completion_text="Answer",
-                reasoning_content="",
-            ),
+            LLMResponse(role="assistant", completion_text="Answer", reasoning_content=""),
         ]
     )
-
     await runner.reset(
-        provider=mock_provider,
-        request=provider_request,
-        run_context=ContextWrapper(context=None),
-        tool_executor=mock_tool_executor,
-        agent_hooks=mock_hooks,
-        streaming=False,
+        provider=mock_provider, request=provider_request,
+        run_context=ContextWrapper(context=None), tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks, streaming=False,
     )
-    async for _ in runner.step_until_done(5):
-        pass
+    await collect_events(runner.step_until_done(5))
 
-    assert [
-        m.content for m in runner.run_context.messages if m.role == "assistant"
-    ] == [
-        None,
-        [ThinkPart(think="", encrypted="sig")],
-        [TextPart(text="Answer")],
+    assert [m.content for m in runner.run_context.messages if m.role == "assistant"] == [
+        None, [ThinkPart(think="", encrypted="sig")], [TextPart(text="Answer")],
     ]
 
 
