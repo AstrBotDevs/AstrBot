@@ -216,10 +216,14 @@ async def test_run_subprocess_streaming_handles_newlines_long_lines_and_keeps_ho
 
     monkeypatch.setattr(pip_installer_module, "_MAX_PIP_LINE_BYTES", 1024)
     rc_bounded, bounded_lines = await pip_installer_module._run_subprocess_streaming(
-        [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'a' * 2500)"]
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.buffer.write(b'a' * 1023 + '中'.encode('utf-8') + b'\\n')",
+        ]
     )
     assert rc_bounded == 0
-    assert [len(chunk) for chunk in bounded_lines] == [1024, 1024, 452]
+    assert bounded_lines == ["a" * 1023, "中"]
 
     # Exercise the actual _run_pip_subprocess path and confirm host state stays clean.
     monkeypatch.delattr("sys.frozen", raising=False)

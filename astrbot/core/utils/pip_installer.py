@@ -1,4 +1,5 @@
 import asyncio
+import codecs
 import contextlib
 import importlib
 import importlib.metadata as importlib_metadata
@@ -204,74 +205,47 @@ async def _run_subprocess_streaming(
 
     process = await asyncio.create_subprocess_exec(*cmd, **subprocess_kwargs)
     output_lines: deque[str] = deque(maxlen=_MAX_PIP_OUTPUT_LINES)
-    buffer = bytearray()
-    pending_cr = False
-    preferred_encoding = locale.getpreferredencoding(False)
-    fallback_encodings: list[str] = []
-    if preferred_encoding and preferred_encoding.lower() not in {"utf-8", "utf8"}:
-        fallback_encodings.append(preferred_encoding)
-    if sys.platform == "win32" and "gbk" not in {
-        enc.lower() for enc in fallback_encodings
-    }:
-        fallback_encodings.append("gbk")
+    try:
+        native_decoder = codecs.getincrementaldecoder(locale.getencoding())
+    except LookupError:
+        native_decoder = codecs.getincrementaldecoder("utf-8")
+
+    def decode(data: bytes, *, final: bool) -> tuple[str, int]:
+        try:
+            return codecs.utf_8_decode(data, "strict", final)
+        except UnicodeDecodeError:
+            decoder = native_decoder(errors="replace")
+            text = decoder.decode(data, final)
+            return text, len(data) - len(decoder.getstate()[0])
+
+    buf = bytearray()
+    after_cr = False
 
     try:
         assert process.stdout is not None
-        while True:
-            chunk = await process.stdout.read(4096)
-            eof = not chunk
-            if not eof:
-                if pending_cr:
-                    if chunk.startswith(b"\n"):
-                        chunk = chunk[1:]
-                    pending_cr = False
-                buffer.extend(chunk)
-
-            while True:
-                nl_pos = buffer.find(b"\n")
-                cr_pos = buffer.find(b"\r")
-                is_trailing_flush = False
-                if nl_pos == -1 and cr_pos == -1:
-                    if len(buffer) >= _MAX_PIP_LINE_BYTES:
-                        raw_line = bytes(buffer[:_MAX_PIP_LINE_BYTES])
-                        del buffer[:_MAX_PIP_LINE_BYTES]
-                    elif eof and buffer:
-                        raw_line = bytes(buffer)
-                        del buffer[:]
-                        is_trailing_flush = True
-                    else:
-                        break
-                elif cr_pos != -1 and (nl_pos == -1 or cr_pos < nl_pos):
-                    raw_line = bytes(buffer[:cr_pos])
-                    if cr_pos == len(buffer) - 1:
-                        del buffer[:]
-                        pending_cr = not eof
-                    elif buffer[cr_pos + 1] == ord("\n"):
-                        del buffer[: cr_pos + 2]
-                    else:
-                        del buffer[: cr_pos + 1]
-                else:
-                    raw_line = bytes(buffer[:nl_pos])
-                    del buffer[: nl_pos + 1]
-
-                cleaned = raw_line.rstrip(b"\r\n")
-                line: str | None = None
-                for encoding in ("utf-8", *fallback_encodings):
-                    try:
-                        line = cleaned.decode(encoding)
-                        break
-                    except UnicodeDecodeError:
-                        continue
-                if line is None:
-                    line = cleaned.decode("utf-8", errors="replace")
-
-                if is_trailing_flush and not line:
-                    break
-                logger.info(line)
-                output_lines.append(line)
-
-            if eof:
-                break
+        while chunk := await process.stdout.read(4096):
+            if after_cr:
+                chunk = chunk.removeprefix(b"\n")
+            after_cr = chunk.endswith(b"\r")
+            for part in chunk.splitlines(keepends=True):
+                buf.extend(part.rstrip(b"\r\n"))
+                while len(buf) > _MAX_PIP_LINE_BYTES:
+                    chunk_bytes = bytes(buf[:_MAX_PIP_LINE_BYTES])
+                    text, used = decode(chunk_bytes, final=False)
+                    if used == 0:
+                        text, used = decode(chunk_bytes, final=True)
+                    del buf[:used]
+                    logger.info(text)
+                    output_lines.append(text)
+                if part.endswith((b"\r", b"\n")):
+                    line = decode(bytes(buf), final=True)[0]
+                    buf.clear()
+                    logger.info(line)
+                    output_lines.append(line)
+        if buf:
+            line = decode(bytes(buf), final=True)[0]
+            logger.info(line)
+            output_lines.append(line)
 
         result_code = await process.wait()
     except BaseException:
