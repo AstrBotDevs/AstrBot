@@ -664,3 +664,45 @@ async def test_gemini_prepare_conversation_skips_undownloadable_images(monkeypat
         await provider._prepare_conversation(
             {"messages": [{"role": "user", "content": [img]}]}
         )
+
+
+@pytest.mark.asyncio
+async def test_gemini_4_preserves_and_merges_custom_extra_body_thinking_config():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_settings, provider.safety_settings = {}, []
+    provider.model_name = "gemini-4-pro"
+    provider.provider_config = {
+        "custom_extra_body": {
+            "thinkingConfig": {"thinkingLevel": "HIGH", "includeThoughts": True}
+        }
+    }
+    cfg = await provider._prepare_query_config({"model": provider.model_name})
+    assert cfg.thinking_config is not None
+    assert cfg.thinking_config.thinking_level == types.ThinkingLevel.HIGH
+    assert cfg.thinking_config.include_thoughts is True
+
+    provider.provider_config = {
+        "custom_extra_body": {
+            "reasoning_effort": "medium",
+            "thinking_config": {"include_thoughts": True},
+        }
+    }
+    merged = await provider._prepare_query_config({"model": "gemini-4-flash"})
+    assert merged.thinking_config is not None
+    assert merged.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
+    assert merged.thinking_config.include_thoughts is True
+
+
+def test_toolset_anthropic_and_google_schemas_sort_tools_by_name():
+    from astrbot.core.agent.tool import FunctionTool, ToolSet
+
+    tool_set = ToolSet(
+        tools=[
+            FunctionTool(name=n, description=n, parameters={"type": "object", "properties": {}})
+            for n in ("z_tool", "a_tool", "m_tool")
+        ]
+    )
+    expected = ["a_tool", "m_tool", "z_tool"]
+    assert [t["function"]["name"] for t in tool_set.openai_schema()] == expected
+    assert [t["name"] for t in tool_set.anthropic_schema()] == expected
+    assert [t["name"] for t in tool_set.google_schema()["function_declarations"]] == expected

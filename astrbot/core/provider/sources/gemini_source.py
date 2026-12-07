@@ -414,11 +414,23 @@ class ProviderGoogleGenAI(Provider):
             tools=cast(types.ToolListUnion | None, tool_list),
             tool_config=tool_config,
             safety_settings=self.safety_settings if self.safety_settings else None,
-            thinking_config=thinking_config,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(
                 disable=True,
             ),
         )
+        # Only override custom_extra_body/request thinking_config when AstrBot
+        # explicitly derived one from gm_thinking_config or reasoning_effort.
+        if thinking_config is not None:
+            existing_thinking = generation_config.get("thinking_config")
+            if existing_thinking is not None:
+                base_thinking = types.ThinkingConfig.model_validate(existing_thinking)
+                update = thinking_config.model_dump(exclude_none=True)
+                if "thinking_level" in update:
+                    update["thinking_budget"] = None
+                elif "thinking_budget" in update:
+                    update["thinking_level"] = None
+                thinking_config = base_thinking.model_copy(update=update)
+            generation_config["thinking_config"] = thinking_config
         return types.GenerateContentConfig(**generation_config)
 
     async def _prepare_conversation(self, payloads: dict) -> list[types.Content]:
