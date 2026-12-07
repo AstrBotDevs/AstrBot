@@ -1,6 +1,7 @@
 import aiohttp
 
 from astrbot import logger
+from astrbot.core.utils.http_ssl import build_tls_connector
 
 from ..entities import ProviderType, RerankResult
 from ..provider import RerankProvider
@@ -37,6 +38,8 @@ class TEIRerankProvider(RerankProvider):
         self.client = aiohttp.ClientSession(
             headers=h,
             timeout=aiohttp.ClientTimeout(total=self.timeout),
+            connector=build_tls_connector(),
+            trust_env=True,
         )
 
     async def rerank(
@@ -146,6 +149,7 @@ class TEIRerankProvider(RerankProvider):
             )
 
     async def terminate(self) -> None:
-        if self.client and not self.client.closed:
-            await self.client.close()
+        if self.client:
+            if not self.client.closed:
+                await self.client.close()
             self.client = None

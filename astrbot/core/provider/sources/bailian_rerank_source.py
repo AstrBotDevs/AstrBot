@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from astrbot import logger
+from astrbot.core.utils.http_ssl import build_tls_connector
 
 from ..entities import ProviderType, RerankResult
 from ..provider import RerankProvider
@@ -63,21 +64,31 @@ class BailianRerankProvider(RerankProvider):
             "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank",
         )
 
-        # 设置HTTP客户端
+        # HTTP client headers (session is created lazily inside an event loop)
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-
-        self.client = aiohttp.ClientSession(
-            headers={**self.request_headers, **headers},
-            timeout=aiohttp.ClientTimeout(total=self.timeout),
-        )
+        self._client_headers = {**self.request_headers, **headers}
+        self._terminated = False
+        self.client: aiohttp.ClientSession | None = None
 
         # 设置模型名称
         self.set_model(self.model)
 
         logger.info(f"AstrBot 百炼 Rerank 初始化完成。模型: {self.model}")
+
+    async def _get_client(self) -> aiohttp.ClientSession | None:
+        if getattr(self, "_terminated", False) or not hasattr(self, "_client_headers"):
+            return None
+        if self.client is None or self.client.closed:
+            self.client = aiohttp.ClientSession(
+                headers=self._client_headers,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+                connector=build_tls_connector(),
+                trust_env=True,
+            )
+        return self.client
 
     def _uses_compatible_api(self) -> bool:
         base_url_path = urlsplit(self.base_url).path.rstrip("/")
@@ -221,7 +232,12 @@ class BailianRerankProvider(RerankProvider):
         Returns:
             重排序结果列表
         """
-        if not self.client:
+        if getattr(self, "_terminated", False):
+            logger.error("百炼 Rerank 客户端会话已关闭，返回空结果")
+            return []
+
+        client = self.client or await self._get_client()
+        if not client or client.closed:
             logger.error("百炼 Rerank 客户端会话已关闭，返回空结果")
             return []
 
@@ -249,7 +265,7 @@ class BailianRerankProvider(RerankProvider):
             )
 
             # 发送请求
-            async with self.client.post(self.base_url, json=payload) as response:
+            async with client.post(self.base_url, json=payload) as response:
                 response.raise_for_status()
                 response_data = await response.json()
 
@@ -273,11 +289,13 @@ class BailianRerankProvider(RerankProvider):
             raise BailianRerankError(error_msg) from e
 
     async def terminate(self) -> None:
-        """关闭HTTP客户端会话."""
+        """Close the HTTP client session."""
+        self._terminated = True
         if self.client:
             logger.info("关闭 百炼 Rerank 客户端会话")
             try:
-                await self.client.close()
+                if not self.client.closed:
+                    await self.client.close()
             except Exception as e:
                 logger.error(f"关闭 百炼 Rerank 客户端时出错: {e}")
             finally:

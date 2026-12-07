@@ -1,6 +1,7 @@
 import aiohttp
 
 from astrbot import logger
+from astrbot.core.utils.http_ssl import build_tls_connector
 
 from ..entities import ProviderType, RerankResult
 from ..provider import RerankProvider
@@ -26,10 +27,13 @@ class NvidiaRerankProvider(RerankProvider):
         )
         self.truncate = provider_config.get("nvidia_rerank_truncate", "")
 
+        self._terminated = False
         self.client = None
         self.set_model(self.model)
 
     async def _get_client(self):
+        if getattr(self, "_terminated", False):
+            return None
         if self.client is None or self.client.closed:
             headers = {
                 "Authorization": f"Bearer {self.api_key}",
@@ -39,6 +43,8 @@ class NvidiaRerankProvider(RerankProvider):
             self.client = aiohttp.ClientSession(
                 headers={**self.request_headers, **headers},
                 timeout=aiohttp.ClientTimeout(total=self.timeout),
+                connector=build_tls_connector(),
+                trust_env=True,
             )
         return self.client
 
@@ -158,6 +164,8 @@ class NvidiaRerankProvider(RerankProvider):
             raise Exception(f"Rerank error: {e}") from e
 
     async def terminate(self) -> None:
-        if self.client and not self.client.closed:
-            await self.client.close()
+        self._terminated = True
+        if self.client:
+            if not self.client.closed:
+                await self.client.close()
             self.client = None
