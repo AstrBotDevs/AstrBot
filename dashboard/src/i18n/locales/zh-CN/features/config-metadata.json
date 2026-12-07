@@ -889,10 +889,6 @@
         "description": "统一 Webhook 模式",
         "hint": "Webhook 模式下使用 AstrBot 统一 Webhook 入口，无需单独开启端口。回调地址为 /api/v1/webhooks/platforms/{webhook_uuid}。"
       },
-      "use_markdown": {
-        "description": "主动消息使用 Markdown",
-        "hint": "启用后，机器人主动发送消息默认以 Markdown 模式发送；插件显式调用 use_markdown() 指定行为时不受此配置影响。"
-      },
       "webhook_uuid": {
         "description": "Webhook UUID",
         "hint": "统一 Webhook 模式下的唯一标识符，创建平台时自动生成。"
@@ -1259,7 +1255,6 @@
           },
           "split_mode": {
             "description": "分段模式",
-            "hint": "用于分隔一段消息。默认情况下会根据句号、问号等标点符号分隔。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。re.findall(r'<regex>', text)",
             "labels": [
               "正则表达式",
               "分段词列表"
@@ -1267,7 +1262,7 @@
           },
           "regex": {
             "description": "分段正则表达式",
-            "hint": "用于按正则规则识别分段点。建议使用能匹配分隔符的表达式。"
+            "hint": "用于匹配消息中的各个分段。例如，`[^。]+。?`按中文句号分段。"
           },
           "split_words": {
             "description": "分段词列表",
@@ -1275,7 +1270,7 @@
           },
           "content_cleanup_rule": {
             "description": "内容过滤正则表达式",
-            "hint": "移除分段后内容中的指定内容。如填写 `[。?!]` 将移除所有的句号、问号、感叹号。"
+            "hint": "用于移除每段中匹配的内容。例如，`。$`移除段末的中文句号。"
           }
         }
       }
@@ -1406,8 +1401,8 @@
         "hint": "外部服务可能会通过 AstrBot 生成的回调链接(如文件下载链接)访问 AstrBot 后端。由于 AstrBot 无法自动判断部署环境中对外可达的主机地址(host),因此需要通过此配置项显式指定外部服务如何访问 AstrBot 的地址。如 [http://localhost:6185](http://localhost:6185),[https://example.com](https://example.com) 等。"
       },
       "disable_metrics": {
-        "description": "禁用匿名使用统计",
-        "hint": "禁用后，AstrBot 将不再上传匿名使用统计数据。"
+        "description": "禁用用户体验改进计划",
+        "hint": "开启后，AstrBot 将不再上传用户体验改进计划所需的匿名使用数据。"
       },
       "dashboard": {
         "trust_proxy_headers": {
@@ -1610,32 +1605,12 @@
       },
       "custom_extra_body": {
         "description": "自定义请求体参数",
-        "hint": "用于在请求时添加额外的参数，如 temperature, top_p, max_tokens, reasoning_effort 等。",
+        "hint": "用于在请求时添加提供商支持的额外参数。填写的键会直接作为顶层请求体参数（即 SDK 的 extra_body 内容）发送，请勿再套一层 extra_body。注意：OpenAI 兼容接口（含 Gemini_OpenAI_API）不支持 Gemini 原生安全过滤配置，如需完整的思考与安全过滤控制请使用 Google Gemini 原生提供商。",
         "template_schema": {
-          "temperature": {
-            "description": "温度参数",
-            "hint": "控制输出的随机性，范围通常为 0-2。值越高越随机。",
-            "name": "Temperature"
-          },
-          "top_p": {
-            "description": "Top-p 采样",
-            "hint": "核采样参数，范围通常为 0-1。控制模型考虑的概率质量。",
-            "name": "Top-p"
-          },
-          "max_tokens": {
-            "description": "最大词元（Tokens）数",
-            "hint": "生成的最大词元（Tokens）数。",
-            "name": "Max Tokens"
-          },
-          "max_output_tokens": {
-            "description": "最大输出词元（Tokens）数",
-            "hint": "生成的最大词元（Tokens）数。",
-            "name": "Max Output Tokens"
-          },
           "reasoning_effort": {
-            "description": "推理强度",
-            "hint": "控制推理模型的推理强度，支持的值取决于具体模型。",
-            "name": "Reasoning Effort"
+            "description": "思考强度",
+            "hint": "不同模型支持的思考强度不同，部分选项可能无效。",
+            "name": "思考强度"
           }
         }
       },
@@ -1849,10 +1824,6 @@
         "budget": {
           "description": "思考预算",
           "hint": "设置Gemini 2.5的推理词元预算。留空时使用模型默认值。参见 https://ai.google.dev/gemini-api/docs/thinking#set-budget"
-        },
-        "level": {
-          "description": "思考级别",
-          "hint": "参见 https://ai.google.dev/gemini-api/docs/thinking#thinking-levels"
         }
       },
       "anth_thinking_config": {
@@ -1958,6 +1929,9 @@
         "description": "voice",
         "hint": "OpenAI TTS 的声音。OpenAI 默认支持：'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
       },
+      "stepfun-tts-voice": {
+        "description": "音色 ID"
+      },
       "deepseek-tts-voice": {
         "description": "音色",
         "hint": "DeepSeek TTS 音色，实际请求使用对应的 voice_id。",
@@ -2019,6 +1993,14 @@
         "description": "reference_id",
         "hint": "fishaudio TTS 的参考模型ID（可选）。如果填入此字段，将直接使用模型ID而不通过角色名称查询。例如：626bb6d3f3364c9cbc3aa6a67300a664。更多模型请访问：https://fish.audio/zh-CN/discovery，进入模型详情界面后可复制模型ID"
       },
+      "fishaudio-tts-format": {
+        "description": "音频格式",
+        "hint": "FishAudio TTS 返回的音频格式。默认 wav 保持兼容；长语音场景推荐选择 mp3 以显著减小音频体积并降低传输开销。"
+      },
+      "fishaudio-tts-mp3-bitrate": {
+        "description": "MP3 码率 (kbps)",
+        "hint": "仅当音频格式选择 mp3 时生效，可选 64 / 128 / 192 kbps，默认 128。"
+      },
       "whisper_hint": {
         "description": "本地部署 Whisper 模型须知",
         "hint": "启用前请 pip 安装 openai-whisper 库（N卡用户大约下载 2GB，主要是 torch 和 cuda，CPU 用户大约下载 1 GB），并且安装 ffmpeg。否则将无法正常转文字。"
@@ -2063,7 +2045,7 @@
       },
       "max_context_tokens": {
         "description": "模型上下文窗口大小",
-        "hint": "模型最大上下文 Token 大小。如果为 0，则会自动从模型元数据填充（如有）。"
+        "hint": "最大允许的上下文 Token 数。需要小于或等于模型最长上下文。"
       },
       "dify_api_key": {
         "description": "API Key",

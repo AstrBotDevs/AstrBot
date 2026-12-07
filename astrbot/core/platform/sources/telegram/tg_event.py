@@ -333,7 +333,11 @@ class TelegramPlatformEvent(AstrMessageEvent):
         image_path = None
 
         action_rows = [i for i in message.chain if isinstance(i, ActionRow)]
-        reply_markup = cls._build_inline_keyboard(action_rows)
+        reply_markup = None
+        if action_rows:
+            reply_markup = await asyncio.to_thread(
+                cls._build_inline_keyboard, action_rows
+            )
         renderable_indexes = [
             index
             for index, component in enumerate(message.chain)
@@ -702,7 +706,11 @@ class TelegramPlatformEvent(AstrMessageEvent):
 
         # 内联父类 send_streaming 的副作用（避免传入已消费的 generator）
         asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name),
+            Metric.upload(
+                msg_event_tick=1,
+                adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
+            ),
         )
         self._has_send_oper = True
 

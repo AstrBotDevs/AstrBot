@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +40,12 @@ from astrbot.core.db.po import (
     UmoSender,
 )
 from astrbot.core.db.sqlite import SQLiteDatabase
+from astrbot.core.message.interactive_ui import (
+    ViewActionRequest,
+    ViewResult,
+    ViewSpec,
+    ViewStore,
+)
 from astrbot.core.utils.upload import UploadTooLargeError
 from astrbot.core.utils.version_comparator import VersionComparator
 from astrbot.dashboard.services.backup_service import (
@@ -630,6 +637,32 @@ class TestAstrBotImporter:
         assert any("不存在" in err for err in result.errors)
 
     @pytest.mark.asyncio
+    async def test_attachment_relocation_rejects_symlink_escape(
+        self, mock_main_db, tmp_path, require_symlink
+    ):
+        """Reject relocated attachment writes escaping the target directory."""
+        attachment_dir = tmp_path / "attachments"
+        attachment_dir.mkdir()
+        outside = tmp_path / "outside.txt"
+        outside.write_bytes(b"keep")
+        (attachment_dir / "test-id.txt").symlink_to(outside)
+        archive = tmp_path / "backup.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("files/attachments/test-id.txt", "replacement")
+
+        importer = AstrBotImporter(mock_main_db, config_path=str(tmp_path / "cmd_config.json"))
+        result = ImportResult()
+        with zipfile.ZipFile(archive) as zf:
+            count = await importer._import_attachments(
+                zf, [{"attachment_id": "test-id", "path": "/old/attachments/uploaded.txt"}], result
+            )
+
+        assert count == 0
+        assert not result.success and any("outside" in e for e in result.errors)
+        assert outside.read_bytes() == b"keep"
+        mock_main_db.get_db.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_import_invalid_zip(self, mock_main_db, tmp_path):
         """测试导入无效的 ZIP 文件"""
         # 创建一个无效的文件
@@ -1078,6 +1111,45 @@ class TestBackupIntegration:
     """备份集成测试"""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("relocate", [False, True], ids=["same-root", "new-root"])
+    async def test_attachment_restore_paths(self, tmp_path, monkeypatch, relocate):
+        """Restore attachment bytes and update database paths after relocation."""
+        src_root = tmp_path / "source"
+        dst_root = tmp_path / "target" if relocate else src_root
+        src_data, dst_data = src_root / "data", dst_root / "data"
+        original = src_data / "attachments" / "uploaded.txt"
+        original.parent.mkdir(parents=True)
+        dst_data.mkdir(parents=True, exist_ok=True)
+        original.write_bytes(b"attachment payload")
+        source, target = (
+            SQLiteDatabase(str(src_data / "source.db")),
+            SQLiteDatabase(str(dst_data / "target.db")),
+        )
+        try:
+            monkeypatch.setenv("ASTRBOT_ROOT", str(src_root))
+            attachment = await source.insert_attachment(str(original), "file", "text/plain")
+            archive = await AstrBotExporter(
+                source, config_path=str(src_data / "cmd_config.json")
+            ).export_all(output_dir=str(tmp_path / "backups"))
+            original.unlink()
+
+            monkeypatch.setenv("ASTRBOT_ROOT", str(dst_root))
+            result = await AstrBotImporter(
+                target, config_path=str(dst_data / "cmd_config.json")
+            ).import_all(archive)
+
+            assert result.success and result.warnings == []
+            assert result.imported_files["attachments"] == 1
+            restored = await target.get_attachment_by_id(attachment.attachment_id)
+            restored_path = Path(restored.path)
+            assert restored_path.is_relative_to(dst_data / "attachments")
+            assert restored_path.read_bytes() == b"attachment payload"
+            assert (not original.exists()) if relocate else (restored_path == original)
+        finally:
+            await source.engine.dispose()
+            await target.engine.dispose()
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("model", "data"),
         [
@@ -1202,6 +1274,56 @@ class TestBackupIntegration:
             if model is ApiKey:
                 active = await target.get_active_api_key_by_hash(data["key_hash"])
                 assert (active is None) == (data.get("revoked_at") is not None)
+        finally:
+            await source.engine.dispose()
+            await target.engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_interactive_view_and_action_roundtrip(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+        source = SQLiteDatabase(str(tmp_path / "source.db"))
+        target = SQLiteDatabase(str(tmp_path / "target.db"))
+        try:
+            await source.initialize()
+            store = ViewStore(Path(source.db_path))
+            view = store.create(
+                "demo",
+                ViewSpec(name="counter", target="chat_message", actions=["demo:add"]),
+                ViewResult(name="counter", data={"count": 0}, text="Counter"),
+                owner="alice",
+                session_id="session-1",
+                platform_id="webchat",
+                history_platform_id="webchat",
+                run_id="run-1",
+            )
+            history = await source.insert_platform_message_history(
+                "webchat",
+                "session-1",
+                {"type": "bot", "message": [{"type": "view", "id": view["id"]}]},
+            )
+            store.bind_message(
+                view["id"],
+                str(history.id),
+                platform_id="webchat",
+                session_id="session-1",
+                history_platform_id="webchat",
+            )
+            action = ViewActionRequest(
+                action_id="demo:add", interaction_id="click-1", expected_revision=1
+            )
+            store.begin(view["id"], action)
+            receipt = store.finish(view["id"], "click-1", {"count": 1})
+            archive = await AstrBotExporter(
+                source, config_path=str(tmp_path / "missing-config.json")
+            ).export_all(str(tmp_path / "backups"))
+
+            result = await AstrBotImporter(target).import_all(archive)
+            assert result.success, result.errors
+            restored = ViewStore(Path(target.db_path))
+            assert restored.get(view["id"]) == store.get(view["id"])
+            assert restored.begin(view["id"], action) == receipt
+            restored_history = await target.get_platform_message_history_by_id(history.id)
+            assert restored_history.content == history.content
         finally:
             await source.engine.dispose()
             await target.engine.dispose()
@@ -1765,3 +1887,43 @@ class TestBackupUploadLimits:
             {"upload_id": upload_id}, owner="alice"
         )
         assert result["size"] == 100
+
+
+@pytest.mark.asyncio
+async def test_kb_restore_preserves_sparse_document_ids(tmp_path):
+    """Restoring sparse KB documents preserves integer IDs for FAISS and FTS."""
+    from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB
+
+    orig_dir, rest_dir = tmp_path / "orig", tmp_path / "rest" / "kb1"
+    orig_dir.mkdir()
+    rest_dir.mkdir(parents=True)
+    vecs = {"alpha": [1.0, 0.0], "bravo": [0.5, 0.5], "charlie": [0.0, 1.0]}
+    provider = MagicMock(get_dim=MagicMock(return_value=2))
+    provider.get_embedding = AsyncMock(side_effect=lambda c: vecs[c])
+
+    orig = FaissVecDB(str(orig_dir / "doc.db"), str(orig_dir / "index.faiss"), provider)
+    await orig.initialize()
+    try:
+        for name in ("alpha", "bravo", "charlie"):
+            await orig.insert(name, id=name)
+        await orig.delete("bravo")
+        docs = await orig.document_storage.get_documents({})
+    finally:
+        await orig.close()
+
+    await AstrBotImporter(
+        MagicMock(), kb_root_dir=str(tmp_path / "rest")
+    )._import_kb_documents("kb1", {"documents": docs})
+    shutil.copyfile(orig_dir / "index.faiss", rest_dir / "index.faiss")
+
+    rest = FaissVecDB(str(rest_dir / "doc.db"), str(rest_dir / "index.faiss"), provider)
+    await rest.initialize()
+    try:
+        assert [r.data["doc_id"] for r in await rest.retrieve("charlie", k=1)] == [
+            "charlie"
+        ]
+        sparse = await rest.document_storage.search_sparse(["charlie"], limit=1)
+        assert [(d["id"], d["doc_id"]) for d in sparse] == [(3, "charlie")]
+        assert await rest.insert("alpha", id="delta") == 4
+    finally:
+        await rest.close()
