@@ -470,6 +470,8 @@ class LLMResponse:
     """The reasoning content extracted from the LLM, if any."""
     reasoning_signature: str | None = None
     """The signature of the reasoning content, if any."""
+    reasoning_signature_source: str | None = None
+    """The provider protocol that produced the reasoning signature."""
 
     raw_completion: (
         ChatCompletion | Response | GenerateContentResponse | AnthropicMessage | None
@@ -508,6 +510,7 @@ class LLMResponse:
         is_chunk: bool = False,
         id: str | None = None,
         usage: TokenUsage | None = None,
+        reasoning_signature_source: str | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -538,6 +541,7 @@ class LLMResponse:
         self.tools_call_extra_content = tools_call_extra_content
         self.reasoning_content = reasoning_content
         self.reasoning_signature = reasoning_signature
+        self.reasoning_signature_source = reasoning_signature_source
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
 

@@ -101,6 +101,8 @@ class ThinkPart(ContentPart):
     think: str
     encrypted: str | None = None
     """Encrypted thinking content, or signature."""
+    signature_source: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    """The provider protocol that produced the encrypted content."""
 
     def merge_in_place(self, other: Any) -> bool:
         if not isinstance(other, ThinkPart):
@@ -110,6 +112,7 @@ class ThinkPart(ContentPart):
         self.think += other.think
         if other.encrypted:
             self.encrypted = other.encrypted
+            self.signature_source = other.signature_source
         return True
 
 

@@ -124,7 +124,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                     if part_type == "think":
                         serialized_state = part.get("encrypted")
                         restored_items: list[dict] = []
-                        if isinstance(serialized_state, str):
+                        if part.get(
+                            "signature_source"
+                        ) == "openai_responses" and isinstance(serialized_state, str):
                             try:
                                 state = json.loads(serialized_state)
                             except json.JSONDecodeError:
@@ -622,6 +624,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if reasoning_parts:
             llm_response.reasoning_content = "\n".join(reasoning_parts)
         if serialized_reasoning_items:
+            llm_response.reasoning_signature_source = "openai_responses"
             llm_response.reasoning_signature = json.dumps(
                 {
                     "type": self._REASONING_STATE_TYPE,

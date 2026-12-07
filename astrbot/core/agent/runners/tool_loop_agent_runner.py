@@ -203,6 +203,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 ThinkPart(
                     think=llm_resp.reasoning_content or "",
                     encrypted=llm_resp.reasoning_signature,
+                    signature_source=llm_resp.reasoning_signature_source,
                 )
             )
         if llm_resp.completion_text:
@@ -630,6 +631,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             ThinkPart(
                                 think=final.reasoning_content or "",
                                 encrypted=final.reasoning_signature,
+                                signature_source=final.reasoning_signature_source,
                             )
                         )
                     if final.completion_text:
@@ -1411,6 +1413,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     ThinkPart(
                         think=llm_resp.reasoning_content or "",
                         encrypted=llm_resp.reasoning_signature,
+                        signature_source=llm_resp.reasoning_signature_source,
                     )
                 )
             if llm_resp.completion_text:
