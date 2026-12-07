@@ -59,24 +59,20 @@ class ProviderOpenAIOfficial(Provider):
         "should be non-empty for object type",
         "must be non-empty for object type",
     )
-    _CONST_TOOL_SCHEMA_ERROR = re.compile(
-        r"""unknown name\s+["']const["']\s+at\s+.*?function_declarations\[""",
-        re.IGNORECASE | re.DOTALL,
-    )
 
     @staticmethod
     def _normalize_tool_schema_constants(source_tools: list[Any]) -> list[Any] | None:
         """Convert schema constants to singleton enums without weakening constraints.
 
         Args:
-            source_tools: Tool declarations sent in the rejected request.
+            source_tools: Tool declarations prepared for the Gemini request.
 
         Returns:
             Copied declarations if any constants were converted, otherwise None.
         """
-        fallback_tools = copy.deepcopy(source_tools)
+        normalized_tools = copy.deepcopy(source_tools)
         schemas = []
-        for tool in fallback_tools:
+        for tool in normalized_tools:
             function = tool.get("function") if isinstance(tool, dict) else None
             if isinstance(function, dict):
                 schemas.append(function.get("parameters"))
@@ -129,7 +125,7 @@ class ProviderOpenAIOfficial(Provider):
                 child = schema.get(key)
                 schemas.extend(child if isinstance(child, list) else [child])
 
-        return fallback_tools if changed else None
+        return normalized_tools if changed else None
 
     @classmethod
     def _truncate_error_text_candidate(cls, text: str) -> str:
@@ -266,15 +262,15 @@ class ProviderOpenAIOfficial(Provider):
         conversation_id: str | None,
         request_max_retries: int | None,
     ) -> AsyncIterator[tuple[Any, Any]]:
-        """Open a chat completion request with legacy tool-schema 400 fallbacks.
+        """Open a chat completion request with Gemini tool-schema compatibility.
 
         Defaults to sending standard JSON Schema ``parameters`` (including
         ``properties: {}``) for zero-argument tools. If an upstream legacy
         Gemini OpenAI-compatible endpoint rejects empty object properties with
         HTTP 400 before a response/stream is opened, retries once on a shallow
         copy with empty ``parameters`` omitted and the same pinned API key.
-        A legacy gateway that rejects ``const`` in a function declaration can
-        similarly retry with equivalent singleton enums.
+        Gemini tool declarations use equivalent singleton enums for ``const``
+        constraints before the request is sent.
 
         Args:
             payloads: Top-level SDK request keyword arguments (not mutated on fallback).
@@ -304,6 +300,19 @@ class ProviderOpenAIOfficial(Provider):
 
         active_payloads = payloads
         active_extra_body = extra_body
+        if isinstance(model_name, str) and "gemini" in model_name.lower():
+            # The SDK applies extra_body over top-level request parameters.
+            tools_in_extra_body = "tools" in extra_body
+            source_tools = (extra_body if tools_in_extra_body else payloads).get(
+                "tools"
+            )
+            if isinstance(source_tools, list) and source_tools:
+                normalized_tools = self._normalize_tool_schema_constants(source_tools)
+                if normalized_tools is not None:
+                    if tools_in_extra_body:
+                        active_extra_body = {**extra_body, "tools": normalized_tools}
+                    else:
+                        active_payloads = {**payloads, "tools": normalized_tools}
 
         def _create_request():
             request_kwargs: dict[str, Any] = {
@@ -317,7 +326,6 @@ class ProviderOpenAIOfficial(Provider):
             return self.client.chat.completions.create(**request_kwargs)
 
         retried_omit_empty_params = False
-        retried_normalize_constants = False
         while True:
             # Track whether chat_request entered and yielded: retries are only
             # safe before yield (opening the request), never after stream chunks
@@ -337,10 +345,10 @@ class ProviderOpenAIOfficial(Provider):
                     yield result
                 return
             except Exception as exc:
-                if entered or (
-                    retried_omit_empty_params and retried_normalize_constants
-                ):
+                if entered or retried_omit_empty_params:
                     raise
+                # Only match HTTP 400 responses whose body indicates legacy
+                # Gemini OpenAPI 3.0 rejection of empty OBJECT properties.
                 status_code: int | None = None
                 for attr in ("status_code", "status", "code"):
                     value = getattr(exc, attr, None)
@@ -362,19 +370,11 @@ class ProviderOpenAIOfficial(Provider):
                     )
                     if isinstance(err_code, int) and not isinstance(err_code, bool):
                         status_code = err_code
-                if status_code != 400:
-                    raise
-                candidates = self._extract_error_text_candidates(exc)
-                normalize_constants = not retried_normalize_constants and any(
-                    self._CONST_TOOL_SCHEMA_ERROR.search(candidate)
-                    for candidate in candidates
-                )
-                omit_empty_params = not retried_omit_empty_params and any(
+                if status_code != 400 or not any(
                     pattern in candidate.lower()
-                    for candidate in candidates
+                    for candidate in self._extract_error_text_candidates(exc)
                     for pattern in self._EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS
-                )
-                if not (normalize_constants or omit_empty_params):
+                ):
                     raise
 
                 # OpenAI SDK merges extra_body over top-level payloads, so prefer
@@ -387,26 +387,6 @@ class ProviderOpenAIOfficial(Provider):
                 )
                 if not isinstance(source_tools, list) or not source_tools:
                     raise
-                if normalize_constants:
-                    normalized_tools = self._normalize_tool_schema_constants(
-                        source_tools
-                    )
-                    if normalized_tools is None:
-                        raise
-                    if target_in_extra:
-                        active_extra_body = {
-                            **active_extra_body,
-                            "tools": normalized_tools,
-                        }
-                    else:
-                        active_payloads = {**active_payloads, "tools": normalized_tools}
-                    retried_normalize_constants = True
-                    logger.warning(
-                        "Model %s rejected const in a tool schema (HTTP 400); "
-                        "retrying with singleton enums.",
-                        model_name,
-                    )
-                    continue
                 fallback_tools: list[Any] = []
                 changed = False
                 for item in source_tools:

@@ -124,16 +124,16 @@ async def test_query_attempts_exactly_request_max_retries_times(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("stream", "error_path"),
+    ("stream", "model", "expect_normalized"),
     [
-        (False, "tools[0].function_declarations[0].parameters"),
-        (True, "tools[0].function_declarations[0].parameters"),
-        (False, "response_format.json_schema.schema"),
+        (False, "gemini-3.8-flash", True),
+        (True, "google/Gemini-3.8-flash", True),
+        (False, "gpt-4o-mini", False),
     ],
 )
 @pytest.mark.asyncio
-async def test_tool_const_fallback_only_retries_function_declaration_errors(
-    monkeypatch, stream, error_path
+async def test_gemini_tool_const_is_normalized_before_the_first_request(
+    monkeypatch, stream, model, expect_normalized
 ):
     provider = _make_provider()
     params = {
@@ -151,25 +151,14 @@ async def test_tool_const_fallback_only_retries_function_declaration_errors(
         [FunctionTool(name="search", description="Search", parameters=params)]
     )
     payload = {
-        "model": "gemini-3.8-flash",
+        "model": model,
         "messages": [{"role": "user", "content": "hello"}],
     }
     response = {"id": "completion", "created": 0, "model": payload["model"]}
-    error = _ErrorWithBody(
-        "Invalid JSON payload",
-        {
-            "error": {
-                "code": 400,
-                "message": f"Unknown name \"const\" at '{error_path}'",
-            }
-        },
-    )
     attempts = []
 
     async def create(**kwargs):
         attempts.append(kwargs["tools"][0]["function"]["parameters"])
-        if len(attempts) == 1:
-            raise error
         if stream:
 
             async def chunks():
@@ -209,22 +198,15 @@ async def test_tool_const_fallback_only_retries_function_declaration_errors(
                 reply async for reply in provider._query_stream(payload, tool_set)
             ]
             assert replies[-1].completion_text == "ok"
-        elif error_path.startswith("tools"):
+        else:
             reply = await provider._query(payload, tool_set)
             assert reply.completion_text == "ok"
-        else:
-            with pytest.raises(_ErrorWithBody) as exc_info:
-                await provider._query(payload, tool_set)
-            assert exc_info.value is error
 
-        assert attempts[0] == original
         assert tool_set.openai_schema()[0]["function"]["parameters"] == original
-        if error_path.startswith("tools"):
-            expected = copy.deepcopy(original)
+        expected = copy.deepcopy(original)
+        if expect_normalized:
             expected["properties"]["options"]["items"] = {"enum": ["fixed"]}
-            assert attempts == [original, expected]
-        else:
-            assert attempts == [original]
+        assert attempts == [expected]
     finally:
         await provider.terminate()
 
