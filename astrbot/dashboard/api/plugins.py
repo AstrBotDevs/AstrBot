@@ -12,6 +12,7 @@ from fastapi.responses import PlainTextResponse, Response
 from astrbot.api.web import PluginRequest, bind_request_context
 from astrbot.core import logger
 from astrbot.core.log import LogManager
+from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
 from astrbot.dashboard.asgi_runtime import (
     DashboardRequestState,
     call_request_view,
@@ -45,10 +46,10 @@ from astrbot.dashboard.services.plugin_page_service import (
     PluginPageServiceError,
 )
 from astrbot.dashboard.services.plugin_service import (
+    PLUGIN_DEFAULT_REGISTRY_URL,
     PLUGIN_OPERATION_FAILED_MESSAGE,
     PluginService,
     PluginServiceError,
-    PluginServiceWarning,
 )
 
 from .auth import AuthContext, ScopeDependency, require_dashboard_user
@@ -156,12 +157,6 @@ async def _run_service(operation, *, log_label: str | None = None):
     try:
         result = await run_maybe_async(operation)
         return _service_ok(result)
-    except PluginServiceWarning as exc:
-        return {
-            "status": "warning",
-            "message": exc.public_message,
-            "data": exc.data,
-        }
     except PluginServiceError as exc:
         return {"status": "error", "message": exc.public_message, "data": {}}
     except Exception:
@@ -255,13 +250,15 @@ async def _call_plugin_extension(
         username=username,
     )
     app_adapter = getattr(request.app.state, "dashboard_app_adapter", None)
-    if app_adapter is None:
-        with bind_request_context(plugin_request):
+    with (
+        bind_request_context(plugin_request),
+        plugin_scope(plugin_id_for_callback(view_handler)),
+    ):
+        if app_adapter is None:
             return await run_maybe_async(lambda: view_handler(**path_values))
 
-    g_obj = DashboardRequestState()
-    g_obj.username = username
-    with bind_request_context(plugin_request):
+        g_obj = DashboardRequestState()
+        g_obj.username = username
         return await call_request_view(
             request,
             app_adapter,
@@ -353,7 +350,7 @@ async def _list_plugins(
             or request.query_params.get("plugin_id"),
             logo_token_resolver=service.get_plugin_logo_token,
             installed_at_resolver=service.get_plugin_installed_at,
-            discover_pages=page_service.discover_plugin_pages,
+            serialize_pages=page_service.serialize_plugin_pages,
         ),
         log_label="/api/plugin/get",
     )
@@ -383,14 +380,11 @@ async def _install_plugin_upload(
     log_label: str,
 ):
     async def operation():
-        form, files = await multipart_parts(request)
+        _, files = await multipart_parts(request)
         upload_file = files.get("file")
         if upload_file is None:
             raise PluginServiceError("缺少插件文件")
-        return await service.install_plugin_upload_from_dashboard_form(
-            upload_file=upload_file,
-            ignore_version_check=form.get("ignore_version_check", "false"),
-        )
+        return await service.install_plugin_upload(upload_file=upload_file)
 
     return await _run_service(operation, log_label=log_label)
 
@@ -540,7 +534,6 @@ async def install_plugin_from_repository(
     install_payload = {
         "url": repository,
         "proxy": body.get("proxy"),
-        "ignore_version_check": body.get("ignore_version_check", False),
         "repository_transport": repository_transport,
         **{
             key: body[key]
@@ -575,7 +568,6 @@ async def install_plugin_from_url(
                 "url": url or download_url,
                 "download_url": download_url,
                 "proxy": body.get("proxy"),
-                "ignore_version_check": body.get("ignore_version_check", False),
                 **{
                     key: body[key]
                     for key in (
@@ -631,7 +623,12 @@ async def list_plugin_sources(
     _auth: AuthContext = Depends(require_plugin_scope),
     service: PluginService = Depends(get_service),
 ):
-    return ok({"sources": await service.get_custom_sources()})
+    return ok(
+        {
+            "sources": await service.get_custom_sources(),
+            "default_registry_url": PLUGIN_DEFAULT_REGISTRY_URL,
+        }
+    )
 
 
 @router.post("/plugin-sources")

@@ -1,14 +1,28 @@
 <template>
   <div class="w-100" :class="{ 'config-field--full-width': itemMeta?.full_width }">
     <!-- Special handling for specific metadata types -->
-    <template v-if="itemMeta?._special === 'select_provider'">
-      <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'chat_completion'" />
+    <template v-if="itemMeta?._special === 'umo'">
+      <UmoSelector
+        :model-value="modelValue"
+        :multiple="itemMeta?.type === 'list'"
+        :readonly="Boolean(itemMeta?.readonly)"
+        @update:model-value="emitUpdate"
+      />
     </template>
-    <template v-else-if="itemMeta?._special === 'select_provider_stt'">
-      <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'speech_to_text'" />
+    <template v-else-if="itemMeta?._special === 'sender_id'">
+      <SenderSelector
+        :model-value="modelValue"
+        :readonly="Boolean(itemMeta?.readonly)"
+        @update:model-value="emitUpdate"
+      />
     </template>
-    <template v-else-if="itemMeta?._special === 'select_provider_tts'">
-      <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'text_to_speech'" />
+    <template v-else-if="singleProviderType">
+      <ProviderSelector
+        :key="singleProviderType"
+        :model-value="modelValue"
+        :provider-type="singleProviderType"
+        @update:model-value="emitUpdate"
+      />
     </template>
     <template v-else-if="itemMeta?._special === 'select_providers'">
       <ProviderSelector
@@ -22,6 +36,9 @@
       <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'chat_completion'"
         :button-text="t('core.shared.providerSelector.selectProviderPool')" />
     </template>
+    <template v-else-if="itemMeta?._special === 'select_agent_configs'">
+      <AgentConfigSelector :model-value="modelValue || []" @update:model-value="emitUpdate" />
+    </template>
     <template v-else-if="itemMeta?._special === 'select_persona'">
       <PersonaSelector :model-value="modelValue" @update:model-value="emitUpdate" />
     </template>
@@ -32,7 +49,7 @@
       <KnowledgeBaseSelector :model-value="modelValue" @update:model-value="emitUpdate" />
     </template>
     <template v-else-if="itemMeta?._special === 'select_plugin_set'">
-      <PluginSetSelector :model-value="modelValue" @update:model-value="emitUpdate" />
+      <PluginSetSelector :model-value="modelValue" :selection-only="itemMeta?.selection_only" @update:model-value="emitUpdate" />
     </template>
     <template v-else-if="itemMeta?._special === 't2i_template'">
       <T2ITemplateEditor />
@@ -52,15 +69,12 @@
     </template>
     <template v-else-if="itemMeta?._special === 'get_embedding_dim'">
       <div class="d-flex align-center gap-2">
-        <v-text-field
+        <ConfigNumberInput
           :model-value="modelValue"
           @update:model-value="emitUpdate"
-          density="compact"
-          variant="outlined"
-          class="config-field"
-          type="number"
-          hide-details
-        ></v-text-field>
+          integer
+          required
+        />
         <v-btn
           color="primary"
           variant="tonal"
@@ -73,6 +87,35 @@
         </v-btn>
       </div>
     </template>
+
+    <div v-else-if="itemMeta?._special === 'model_context_window'" class="d-flex flex-column ga-2 w-100">
+      <v-select
+        :model-value="modelValue == null ? 'default' : 'custom'"
+        :items="[
+          {
+            title: itemMeta.default_context_limit
+              ? t('core.common.objectEditor.omitWhenEmptyWithValue', { value: itemMeta.default_context_limit })
+              : t('core.common.objectEditor.omitWhenEmpty'),
+            value: 'default'
+          },
+          { title: t('core.common.objectEditor.custom'), value: 'custom' }
+        ]"
+        :aria-label="getRaw(itemMeta.description) || itemMeta.description"
+        density="compact"
+        variant="outlined"
+        hide-details
+        @update:model-value="emit('update:modelValue', $event === 'default' ? undefined : '')"
+      />
+      <ConfigNumberInput
+        v-if="modelValue != null"
+        :model-value="modelValue"
+        :aria-label="getRaw(itemMeta.description) || itemMeta.description"
+        :min="1"
+        integer
+        required
+        @update:model-value="emit('update:modelValue', $event)"
+      />
+    </div>
 
     <div
       v-else-if="itemMeta?.type === 'list' && itemMeta?.options && itemMeta?.render_type === 'checkbox'"
@@ -115,6 +158,7 @@
       @update:model-value="emitUpdate"
       :items="getSelectItems(itemMeta)"
       :disabled="itemMeta?.readonly"
+      :clearable="itemMeta?.omit_when_empty"
       density="compact"
       variant="outlined"
       class="config-field"
@@ -141,9 +185,11 @@
       v-else-if="itemMeta?.type === 'string'"
       :model-value="modelValue"
       @update:model-value="emitUpdate"
-      :type="stringInputType"
+      :class="{ 'config-secret-masked': itemMeta?.secret && !secretVisible }"
       :append-inner-icon="secretToggleIcon"
-      :autocomplete="itemMeta?.secret ? 'new-password' : undefined"
+      :autocomplete="itemMeta?.secret ? 'off' : undefined"
+      :autocapitalize="itemMeta?.secret ? 'off' : undefined"
+      :spellcheck="itemMeta?.secret ? false : undefined"
       @click:append-inner="secretVisible = !secretVisible"
       density="compact"
       variant="outlined"
@@ -151,40 +197,17 @@
       hide-details
     ></v-text-field>
 
-    <div v-else-if="itemMeta?.type === 'int' || itemMeta?.type === 'float'" class="d-flex align-center gap-3">
-      <div v-if="itemMeta?.slider" style="flex: 3; display: flex; align-items: center; gap: 8px">
-        <span style="min-width: 5px; text-align: right;">
-          {{ itemMeta?.slider?.min ?? 0 }}
-        </span>
-
-        <v-slider :model-value="toNumber(numericTemp ?? modelValue)"
-          @update:model-value="val => { numericTemp = val; emitUpdate(toNumber(val)) }"
-          @end="numericTemp = null"
-          :min="itemMeta?.slider?.min ?? 0"
-          :max="itemMeta?.slider?.max ?? 100"
-          :step="itemMeta?.slider?.step ?? 1"
-          color="primary"
-          density="compact"
-          hide-details
-          style="flex: 1"></v-slider>
-
-        <span style="min-width: 5px; text-align: left;">
-          {{ itemMeta?.slider?.max ?? 100 }}
-        </span>
-      </div>
-
-      <v-text-field
-        :model-value="numericTemp ?? modelValue"
-        @update:model-value="val => (numericTemp = val)"
-        @blur="() => { if (numericTemp != null) { emitUpdate(toNumber(numericTemp)) } numericTemp = null }"
-        density="compact"
-        variant="outlined"
-        class="config-field"
-        type="number"
-        hide-details
-        style="flex: 2"
-      ></v-text-field>
-    </div>
+    <ConfigNumberInput
+      v-else-if="['int', 'float', 'number'].includes(itemMeta?.type)"
+      :model-value="modelValue"
+      :slider="itemMeta?.slider"
+      :min="itemMeta?.min"
+      :max="itemMeta?.max"
+      :integer="itemMeta?.integer"
+      :required="numericRequired"
+      :placeholder="itemMeta?.placeholder ?? (itemMeta?.omit_when_empty ? t('core.common.objectEditor.omitWhenEmpty') : undefined)"
+      @update:model-value="emitUpdate"
+    />
 
     <v-textarea
       v-else-if="itemMeta?.type === 'text'"
@@ -226,6 +249,7 @@
 
     <ObjectEditor
       v-else-if="itemMeta?.type === 'dict'"
+      :inline="itemMeta?.render_type === 'inline'"
       :model-value="modelValue"
       :item-meta="itemMeta"
       :plugin-name="pluginName"
@@ -233,15 +257,21 @@
       :config-key="configKey"
       @update:model-value="emitUpdate"
       class="config-field"
-    />
+    >
+      <template #after-template="slotProps">
+        <slot name="after-template" v-bind="slotProps" />
+      </template>
+    </ObjectEditor>
 
     <v-text-field
       v-else
       :model-value="modelValue"
       @update:model-value="emitUpdate"
-      :type="stringInputType"
+      :class="{ 'config-secret-masked': itemMeta?.secret && !secretVisible }"
       :append-inner-icon="secretToggleIcon"
-      :autocomplete="itemMeta?.secret ? 'new-password' : undefined"
+      :autocomplete="itemMeta?.secret ? 'off' : undefined"
+      :autocapitalize="itemMeta?.secret ? 'off' : undefined"
+      :spellcheck="itemMeta?.secret ? false : undefined"
       @click:append-inner="secretVisible = !secretVisible"
       density="compact"
       variant="outlined"
@@ -254,20 +284,23 @@
 <script setup>
 import { LazyMonacoEditor as VueMonacoEditor } from '@/components/shared/LazyMonacoEditor';
 import ListConfigItem from './ListConfigItem.vue'
+import SenderSelector from './SenderSelector.vue'
+import UmoSelector from './UmoSelector.vue'
 import FileConfigItem from './FileConfigItem.vue'
 import ObjectEditor from './ObjectEditor.vue'
 import ProviderSelector from './ProviderSelector.vue'
 import PersonaSelector from './PersonaSelector.vue'
+import AgentConfigSelector from './AgentConfigSelector.vue'
 import KnowledgeBaseSelector from './KnowledgeBaseSelector.vue'
 import PluginSetSelector from './PluginSetSelector.vue'
 import T2ITemplateEditor from './T2ITemplateEditor.vue'
 import DashboardTotpManager from './DashboardTotpManager.vue'
 import LocalPermissionMatrix from './LocalPermissionMatrix.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import ConfigNumberInput from './ConfigNumberInput.vue'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { usePluginI18n } from '@/utils/pluginI18n'
 
-const numericTemp = ref(null)
 const listSearchText = ref('')
 const secretVisible = ref(false)
 
@@ -310,20 +343,47 @@ const emit = defineEmits(['update:modelValue', 'get-embedding-dim', 'open-fullsc
 const { t } = useI18n()
 const { getRaw } = useModuleI18n('features/config-metadata')
 const { configText } = usePluginI18n()
+const numericRequired = computed(() => !props.itemMeta?.omit_when_empty && props.itemMeta?.required !== false)
+
+const singleProviderType = computed(() => {
+  switch (props.itemMeta?._special) {
+    case 'select_provider': return 'chat_completion'
+    case 'select_provider_stt': return 'speech_to_text'
+    case 'select_provider_tts': return 'text_to_speech'
+    case 'select_provider_embedding': return 'embedding'
+    case 'select_provider_rerank': return 'rerank'
+    case 'select_provider_decision': return 'decision'
+    default: return null
+  }
+})
+
+watch(
+  () => props.itemMeta?.omit_when_empty && props.modelValue === '',
+  (empty) => { if (empty) emit('update:modelValue', undefined) },
+  { immediate: true }
+)
 
 async function emitUpdate(val) {
-  val = validateNumericConfig(props.itemMeta?.type, val)
+  const type = props.itemMeta?.type
+  if (props.itemMeta?.omit_when_empty && (val === '' || val == null)) {
+    val = undefined
+  } else if (['int', 'float', 'number'].includes(type) && (val === '' || val == null)) {
+    // Keep an empty required field in the input draft, even if the form hides it later.
+    if (numericRequired.value) return
+    val = ''
+  } else {
+    val = validateNumericConfig(type, val)
+  }
   if (
-    props.itemMeta?._special === 'agent_runner_type'
-    && props.configRoot?.agent_runner
-    && props.itemMeta?.runner_defaults?.[val]
+    props.itemMeta?._special === 'agent_runtime'
+    && props.configRoot?.agent
+    && props.itemMeta?.runtime_defaults?.[val]
   ) {
-    props.configRoot.agent_runner.config = JSON.parse(
-      JSON.stringify(props.itemMeta.runner_defaults[val])
+    props.configRoot.agent.config = JSON.parse(
+      JSON.stringify(props.itemMeta.runtime_defaults[val])
     )
   }
   emit('update:modelValue', val)
-
 }
 
 const listSelectItems = computed(() =>
@@ -332,18 +392,10 @@ const listSelectItems = computed(() =>
     : []
 )
 
-const stringInputType = computed(() =>
-  props.itemMeta?.secret && !secretVisible.value ? 'password' : 'text'
-)
 const secretToggleIcon = computed(() => {
   if (!props.itemMeta?.secret) return undefined
   return secretVisible.value ? 'mdi-eye-off-outline' : 'mdi-eye-outline'
 })
-
-function toNumber(val) {
-  const n = parseFloat(val)
-  return isNaN(n) ? 0 : n
-}
 
 function validateNumericConfig(modelType, rawValue) {
   if (modelType === 'int' || modelType === 'float') {
@@ -496,5 +548,6 @@ function getSelectItems(itemMeta) {
 
 :deep(.config-field input[type='number']) {
   -moz-appearance: textfield;
+  appearance: textfield;
 }
 </style>

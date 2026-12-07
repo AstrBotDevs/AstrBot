@@ -77,12 +77,18 @@ class EstimateTokenCounter:
 
             if msg.tool_calls:
                 for tc in msg.tool_calls:
-                    tc_str = json.dumps(tc if isinstance(tc, dict) else tc.model_dump())
+                    tc_str = json.dumps(
+                        tc if isinstance(tc, dict) else tc.model_dump(),
+                        ensure_ascii=False,
+                    )
                     total += self._estimate_tokens(tc_str)
 
         return total
 
     def _estimate_tokens(self, text: str) -> int:
+        if text.isascii():
+            return int(len(text) * 0.3)
+
         chinese_count = len([c for c in text if "\u4e00" <= c <= "\u9fff"])
         emoji_count = len(EMOJI_PATTERN.findall(text))
         other_count = len(text) - chinese_count - emoji_count

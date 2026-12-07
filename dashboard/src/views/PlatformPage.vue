@@ -75,7 +75,7 @@
                   variant="text"
                   :aria-label="tm('workspace.delete')"
                   :title="tm('workspace.delete')"
-                  @click="deletePlatform(selectedPlatform)"
+                  @click="platformToDelete = selectedPlatform"
                 />
               </div>
 
@@ -117,7 +117,7 @@
                       variant="text"
                       :aria-label="tm('workspace.delete')"
                       :title="tm('workspace.delete')"
-                      @click="deletePlatform(platform)"
+                      @click="platformToDelete = platform"
                     />
                   </div>
                 </div>
@@ -176,6 +176,11 @@
       :updating-mode="false"
       @show-toast="showToast"
       @refresh-config="handlePlatformCreated"
+    />
+
+    <DeletePlatformDialog
+      v-model:platform="platformToDelete"
+      @deleted="handlePlatformDeleted"
     />
 
     <v-dialog v-model="showWebhookDialog" max-width="600">
@@ -320,24 +325,24 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { botApi, fileApi, systemConfigApi } from "@/api/v1";
 import AddNewPlatform from "@/components/platform/AddNewPlatform.vue";
+import DeletePlatformDialog from "@/components/platform/DeletePlatformDialog.vue";
 import PlatformEditor from "@/components/platform/PlatformEditor.vue";
 import QrCodeViewer from "@/components/shared/QrCodeViewer.vue";
 import { mergeDynamicTranslations, useModuleI18n } from "@/i18n/composables";
 import { copyToClipboard } from "@/utils/clipboard";
 import {
-  askForConfirmation as askForConfirmationDialog,
-  useConfirmDialog,
-} from "@/utils/confirmDialog";
-import { getPlatformIcon } from "@/utils/platformUtils";
+  getPlatformIcon,
+  setPlatformLogoTokens,
+} from "@/utils/platformUtils";
 
 const { tm } = useModuleI18n("features/platform");
-const confirmDialog = useConfirmDialog();
 
 const configData = ref({});
 const metadata = ref({});
 const loadingPlatforms = ref(true);
 const selectedPlatformId = ref(null);
 const showAddPlatformDialog = ref(false);
+const platformToDelete = ref(null);
 const platformStats = ref({});
 const showWebhookDialog = ref(false);
 const currentWebhookUuid = ref("");
@@ -390,6 +395,11 @@ async function getConfig(preferredPlatformId = null) {
     const response = await systemConfigApi.runtime();
     configData.value = response.data.data.config;
     metadata.value = response.data.data.metadata;
+    const platformLogoTokens =
+      metadata.value["platform_group"]?.metadata?.platform?.logo_tokens;
+    if (platformLogoTokens && typeof platformLogoTokens === "object") {
+      setPlatformLogoTokens(platformLogoTokens, { replace: true });
+    }
 
     const platformI18n = response.data.data.platform_i18n_translations;
     if (platformI18n && typeof platformI18n === "object") {
@@ -429,16 +439,20 @@ function handleLocaleChange() {
 }
 
 function getPlatformIconFor(platform) {
-  const templates =
-    metadata.value["platform_group"]?.metadata?.platform?.config_template || {};
-  const template =
-    templates[platform?.type] ||
-    templates[platform?.id] ||
-    Object.values(templates).find((item) => item?.type === platform?.type);
-  if (template?.logo_token) {
-    return fileApi.tokenUrl(template.logo_token);
+  const platformMeta = metadata.value["platform_group"]?.metadata?.platform;
+  const logoTokens = platformMeta?.logo_tokens || {};
+  const templates = platformMeta?.config_template || {};
+  const platformType =
+    platform?.type ||
+    templates[platform?.id]?.type ||
+    platform?.id;
+  const logoToken =
+    logoTokens[platformType] ||
+    logoTokens[platform?.id];
+  if (logoToken) {
+    return fileApi.tokenUrl(logoToken);
   }
-  return getPlatformIcon(platform?.type || platform?.id);
+  return getPlatformIcon(platformType);
 }
 
 function getPlatformStat(platformId) {
@@ -462,20 +476,12 @@ function getPlatformStatusClass(platform) {
   return "bot-list-item__status-dot--disabled";
 }
 
-async function deletePlatform(platform) {
-  const message = `${tm("messages.deleteConfirm")} ${platform.id}?`;
-  if (!(await askForConfirmationDialog(message, confirmDialog))) return;
-
-  try {
-    const response = await botApi.delete(platform.id);
-    if (selectedPlatformId.value === platform.id) {
-      selectedPlatformId.value = null;
-    }
-    await getConfig();
-    showSuccess(response.data.message || tm("messages.deleteSuccess"));
-  } catch (error) {
-    showError(error);
+async function handlePlatformDeleted(platformId) {
+  if (selectedPlatformId.value === platformId) {
+    selectedPlatformId.value = null;
   }
+  await getConfig();
+  showSuccess(tm("messages.deleteSuccess"));
 }
 
 function handlePlatformCreated(platformId) {
