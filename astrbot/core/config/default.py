@@ -1703,6 +1703,18 @@ CONFIG_METADATA_2 = {
                         "proxy": "",
                         "custom_headers": {},
                     },
+                    "OpenDesign Go": {
+                        "id": "opendesign_go",
+                        "provider": "opendesign_go",
+                        "type": "openai_chat_completion",
+                        "provider_type": "chat_completion",
+                        "enable": True,
+                        "key": [],
+                        "timeout": 120,
+                        "api_base": "https://amr-link.open-design.ai/v1",
+                        "proxy": "",
+                        "custom_headers": {},
+                    },
                     "FastGPT": {
                         "id": "fastgpt",
                         "provider": "fastgpt",
