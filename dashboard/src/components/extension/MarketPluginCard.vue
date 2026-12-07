@@ -40,9 +40,10 @@ const cardDescription = computed(() =>
   ),
 );
 
-const canInstallPlugin = computed(() => {
-  return Boolean(props.plugin?.market_plugin_id);
-});
+const canInstallPlugin = computed(
+  () => Boolean(props.plugin?.market_plugin_id) &&
+    props.plugin?.astrbot_version_supported !== false,
+);
 
 const hasDownloadCount = computed(() => {
   return (
@@ -204,7 +205,9 @@ const handleOpen = () => {
         v-if="!plugin?.installed"
         location="top"
         :disabled="canInstallPlugin"
-        :text="tm('messages.missingMarketPluginId')"
+        :text="plugin.astrbot_version_supported === false
+          ? plugin.astrbot_support_message || tm('messages.incompatibleAstrbotVersion')
+          : tm('messages.missingMarketPluginId')"
       >
         <template v-slot:activator="{ props: tooltipProps }">
           <div v-bind="tooltipProps">

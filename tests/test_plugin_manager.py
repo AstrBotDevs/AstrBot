@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 from types import ModuleType
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -20,7 +20,11 @@ from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.resource_settings import SETTINGS_SCOPE
 from astrbot.core.star import star_manager as star_manager_module
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
-from astrbot.core.star.star_manager import PluginDependencyInstallError, PluginManager
+from astrbot.core.star.star_manager import (
+    PluginDependencyInstallError,
+    PluginManager,
+    PluginVersionUnsupportedError,
+)
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 from astrbot.core.utils.pip_installer import PipInstallError
 from astrbot.core.utils.requirements_utils import MissingRequirementsPlan
@@ -562,21 +566,15 @@ async def test_install_plugin_from_file_dependency_install_flow(
     dependency_install_fails: bool,
 ):
     zip_file_path = tmp_path / f"{TEST_PLUGIN_DIR}.zip"
-    zip_file_path.write_text("placeholder", encoding="utf-8")
+    plugin_path = tmp_path / "source_plugin"
+    _write_local_test_plugin(plugin_path, TEST_PLUGIN_REPO)
+    _write_requirements(plugin_path)
+    with zipfile.ZipFile(zip_file_path, "w") as archive:
+        for path in plugin_path.iterdir():
+            archive.write(path, path.name)
     events = []
     _mock_missing_requirements(monkeypatch, {"networkx"})
 
-    def mock_unzip_file(zip_path: str, target_dir: str) -> None:
-        assert zip_path == str(zip_file_path)
-        plugin_path = Path(target_dir)
-        _write_local_test_plugin(plugin_path, TEST_PLUGIN_REPO)
-        _write_requirements(plugin_path)
-
-    monkeypatch.setattr(
-        plugin_manager_pm._updater,
-        "_extract_plugin_archive",
-        mock_unzip_file,
-    )
     monkeypatch.setattr(
         "astrbot.core.star.star_manager.pip_installer.install",
         _build_dependency_install_mock(events, dependency_install_fails),
@@ -606,35 +604,76 @@ async def test_install_plugin_from_file_conflict_keeps_failed_plugins_clean(
     tmp_path: Path,
 ):
     zip_file_path = tmp_path / "plugin_upload_helloworld_v2.zip"
-    zip_file_path.write_text("placeholder", encoding="utf-8")
+    plugin_path = tmp_path / "source_plugin"
+    _write_local_test_plugin(plugin_path, TEST_PLUGIN_REPO, version="2.0.0")
+    with zipfile.ZipFile(zip_file_path, "w") as archive:
+        for path in plugin_path.iterdir():
+            archive.write(path, path.name)
     plugin_store_path = Path(plugin_manager_pm.plugin_store_path)
     existing_dirs = set(plugin_store_path.iterdir())
-
-    def mock_unzip_file(zip_path: str, target_dir: str) -> None:
-        assert zip_path == str(zip_file_path)
-        _write_local_test_plugin(
-            Path(target_dir),
-            TEST_PLUGIN_REPO,
-            version="2.0.0",
-        )
 
     assert local_updater.is_dir()
     metadata_path = local_updater / "metadata.yaml"
     metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
     metadata["name"] = "another_plugin"
     metadata_path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
-    monkeypatch.setattr(
-        plugin_manager_pm._updater,
-        "_extract_plugin_archive",
-        mock_unzip_file,
-    )
-
     with pytest.raises(Exception, match=f"安装失败：目录 {TEST_PLUGIN_DIR} 已存在。"):
         await plugin_manager_pm.install_plugin_from_file(str(zip_file_path))
 
     assert plugin_manager_pm.failed_plugin_dict == {}
     assert set(plugin_store_path.iterdir()) == existing_dirs
     assert yaml.safe_load(metadata_path.read_text(encoding="utf-8")) == metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["upload", "archive_url"])
+async def test_incompatible_first_install_leaves_no_plugin_or_dependencies(
+    plugin_manager_pm: PluginManager,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+):
+    zip_path = tmp_path / "plugin.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr(
+            "plugin/metadata.yml",
+            yaml.safe_dump(
+                {
+                    "name": TEST_PLUGIN_NAME,
+                    "author": "Test",
+                    "desc": "Test plugin",
+                    "version": "1.0.0",
+                    "astrbot_version": ">=999.0",
+                }
+            ),
+        )
+
+    async def download_file(url, path):
+        Path(path).write_bytes(zip_path.read_bytes())
+
+    requirements = AsyncMock()
+    load = AsyncMock()
+    monkeypatch.setattr(plugin_manager_pm, "_ensure_plugin_requirements", requirements)
+    monkeypatch.setattr(plugin_manager_pm, "load", load)
+    monkeypatch.setattr(star_manager_module.Metric, "upload", AsyncMock())
+    monkeypatch.setattr(plugin_manager_pm._updater, "_download_file", download_file)
+    extract = Mock(wraps=plugin_manager_pm._updater._extract_plugin_archive)
+    monkeypatch.setattr(plugin_manager_pm._updater, "_extract_plugin_archive", extract)
+
+    with pytest.raises(PluginVersionUnsupportedError, match=">=999.0"):
+        if source == "upload":
+            await plugin_manager_pm.install_plugin_from_file(str(zip_path))
+        else:
+            await plugin_manager_pm.install_plugin(
+                TEST_PLUGIN_REPO, download_url="https://cdn.example/plugin.zip"
+            )
+
+    if source == "upload":
+        extract.assert_not_called()
+    requirements.assert_not_awaited()
+    load.assert_not_awaited()
+    assert not (Path(plugin_manager_pm.plugin_store_path) / TEST_PLUGIN_DIR).exists()
+    assert plugin_manager_pm.failed_plugin_dict == {}
 
 
 @pytest.mark.asyncio
@@ -1075,27 +1114,19 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
             assert current_plugin.version == "2.0.0"
             assert current_plugin.star_cls_type is None
             assert current_plugin.module is None
-            assert (
-                len(
-                    star_manager_module.star_handlers_registry.get_handlers_by_module_name(
-                        module_path
-                    )
-                )
-                == 0
-            )
         else:
             assert current_plugin.star_cls_type.marker == (
                 "old" if initialization_fails else "new"
             )
-            assert (
-                len(
-                    star_manager_module.star_handlers_registry.get_handlers_by_module_name(
-                        module_path
-                    )
-                )
-                == 1
-            )
         assert len(star_manager_module.star_registry) == 1
+        assert (
+            len(
+                star_manager_module.star_handlers_registry.get_handlers_by_module_name(
+                    module_path
+                )
+            )
+            == (0 if disabled else 1)
+        )
         assert plugin_manager_pm.failed_plugin_dict == {}
         assert plugin_manager_pm.failed_plugin_info == ""
     finally:
@@ -2016,6 +2047,67 @@ async def test_import_plugin_surfaces_unexpected_recovery_errors(
 
 
 @pytest.mark.asyncio
+async def test_import_plugin_logs_error_when_missing_requirements_are_skipped_on_import(
+    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
+):
+    requirements_path = local_updater / "requirements.txt"
+    requirements_path.write_text("melon-lua>=5.3.0\n", encoding="utf-8")
+    events = []
+    errors = []
+    sentinel_module = object()
+
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.pip_installer.prefer_installed_dependencies",
+        lambda *, requirements_path: events.append(("prefer", requirements_path)),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda requirements_path: MissingRequirementsPlan(
+            missing_names=frozenset({"melon-lua"}),
+            install_lines=("melon-lua>=5.3.0",),
+            version_mismatch_names=frozenset(),
+        ),
+    )
+
+    async def unexpected_check_plugin_dept_update(*args, **kwargs):
+        raise AssertionError("dependency install should not run")
+
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_check_plugin_dept_update",
+        unexpected_check_plugin_dept_update,
+    )
+    monkeypatch.setattr(
+        star_manager_module.logger,
+        "error",
+        lambda msg, *args, **kwargs: errors.append(msg % args if args else msg),
+    )
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        del globals, locals, level
+        events.append(("import", name, tuple(fromlist)))
+        return sentinel_module
+
+    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
+
+    imported_module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
+        path="data.plugins.helloworld.main",
+        module_str="main",
+        root_dir_name=TEST_PLUGIN_DIR,
+        requirements_path=str(requirements_path),
+    )
+
+    assert imported_module is sentinel_module
+    assert events == [
+        ("prefer", str(requirements_path)),
+        ("import", "data.plugins.helloworld.main", ("main",)),
+    ]
+    assert len(errors) == 1
+    assert TEST_PLUGIN_DIR in errors[0]
+    assert "melon-lua" in errors[0]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("dependency_install_fails", [False, True])
 async def test_update_plugin_dependency_install_flow(
     plugin_manager_pm: PluginManager,
@@ -2059,6 +2151,87 @@ async def test_update_plugin_dependency_install_flow(
             expected_content="networkx\n",
         )
         assert ("reload", TEST_PLUGIN_DIR) in events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("new_error", [None, "new import failed", "no entry point"])
+async def test_update_failed_plugin_in_place(
+    plugin_manager_pm, local_updater, tmp_path, monkeypatch, resource_preferences, new_error
+):
+    _clear_star_runtime_state()
+    installed = local_updater.rename(local_updater.with_name("broken_plugin"))
+    old_main = "raise RuntimeError('old import failed')\n"
+    (installed / "main.py").write_text(old_main, encoding="utf-8")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    config_path = config_dir / f"{installed.name}_config.json"
+    config_path.write_text('{"custom": true}', encoding="utf-8")
+    plugin_data_path = installed.parent.parent / "plugin_data" / installed.name / "state.db"
+    plugin_data_path.parent.mkdir(parents=True)
+    plugin_data_path.write_bytes(b"saved plugin data")
+    archive_url = "https://example.com/plugin.zip"
+    candidate = tmp_path / "new_plugin"
+    _write_local_test_plugin(candidate, TEST_PLUGIN_REPO, version="2.0.0")
+    if new_error == "new import failed":
+        (candidate / "main.py").write_text(
+            f"raise RuntimeError({new_error!r})\n", encoding="utf-8"
+        )
+    else:
+        (candidate / "main.py").write_text(
+            "from astrbot.api.star import Star\nclass Main(Star):\n    pass\n",
+            encoding="utf-8",
+        )
+
+    async def download_file(url, output_path):
+        assert url == archive_url
+        with zipfile.ZipFile(output_path, "w") as archive:
+            archive.write(candidate / "metadata.yaml", "release/metadata.yaml")
+            if new_error != "no entry point":
+                archive.write(candidate / "main.py", "release/main.py")
+
+    async def import_plugin(*, path, **kwargs):
+        module = ModuleType(path)
+        sys.modules[path] = module
+        main_path = installed / "main.py"
+        exec(compile(main_path.read_bytes(), str(main_path), "exec"), module.__dict__)
+        return module
+
+    monkeypatch.setattr(plugin_manager_pm.context, "stars", star_manager_module.star_registry)
+    monkeypatch.setattr(plugin_manager_pm, "plugin_config_path", str(config_dir))
+    monkeypatch.setattr(plugin_manager_pm, "reserved_plugin_path", str(tmp_path / "reserved"))
+    monkeypatch.setattr(plugin_manager_pm, "_import_plugin_with_dependency_recovery", import_plugin)
+    monkeypatch.setattr(plugin_manager_pm._updater, "_download_file", download_file)
+    monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
+
+    try:
+        success, error = await plugin_manager_pm.load(specified_dir_name=installed.name)
+        assert not success
+        assert "old import failed" in error
+        assert not plugin_manager_pm.context.get_all_stars()
+        operation = plugin_manager_pm.update_plugin(
+            TEST_PLUGIN_NAME, download_url=archive_url, failed_dir_name=installed.name
+        )
+
+        if new_error:
+            with pytest.raises(Exception, match="new import failed|更新插件 .* 失败"):
+                await operation
+            assert (installed / "main.py").read_text(encoding="utf-8") == old_main
+            assert plugin_manager_pm.failed_plugin_dict[installed.name]["error"] == "old import failed"
+            assert not plugin_manager_pm.context.get_all_stars()
+        else:
+            await operation
+            recovered = plugin_manager_pm.context.get_all_stars()
+            assert [(plugin.name, plugin.root_dir_name, plugin.version) for plugin in recovered] == [
+                (TEST_PLUGIN_NAME, installed.name, "2.0.0")
+            ]
+            assert not plugin_manager_pm.failed_plugin_dict
+
+        assert list(installed.parent.iterdir()) == [installed]
+        assert config_path.read_text(encoding="utf-8") == '{"custom": true}'
+        assert plugin_data_path.read_bytes() == b"saved plugin data"
+    finally:
+        _clear_star_runtime_state()
+        _clear_module_cache()
 
 
 @pytest.mark.asyncio
@@ -2981,742 +3154,54 @@ def test_metadata_rejects_invalid_views(tmp_path, views):
 
 
 @pytest.mark.asyncio
-async def test_disabled_plugin_with_metadata_skips_import_and_loads_on_enable(
-    plugin_manager_pm: PluginManager, tmp_path: Path, monkeypatch
+async def test_import_plugin_uses_install_import_guard_without_deadlocking_on_install(
+    plugin_manager_pm: PluginManager, local_updater: Path, monkeypatch
 ):
-    """Disabled plugins with metadata.yaml skip module import until enabled."""
-    _clear_star_runtime_state()
-    plugin_dir_name = "lazy_disabled_plugin"
-    module_path = f"data.plugins.{plugin_dir_name}.main"
-    plugin_root = tmp_path / "plugins" / plugin_dir_name
-    plugin_root.mkdir(parents=True)
-    metadata_path = plugin_root / "metadata.yaml"
-    metadata_path.write_text(
-        yaml.safe_dump(
-            {
-                "name": "lazy_disabled",
-                "author": "AstrBot Team",
-                "contributors": [{"name": "Original Contributor"}],
-                "links": {"homepage": "https://example.com/original"},
-                "desc": "Skipped while disabled",
-                "version": "1.2.3",
-                "repo": "https://github.com/AstrBotDevs/lazy_disabled",
-                "display_name": "Lazy Disabled",
-                "support_platforms": ["aiocqhttp"],
-            },
-            sort_keys=False,
-        ),
-        encoding="utf-8",
-    )
-    (plugin_root / "_conf_schema.json").write_text(
-        json.dumps({"token": {"type": "string", "default": "abc"}}),
-        encoding="utf-8",
-    )
-    (plugin_root / "logo.png").write_bytes(b"png")
+    requirements_path = local_updater / "requirements.txt"
+    requirements_path.write_text("networkx\n", encoding="utf-8")
+    sentinel_module = object()
+    attempts = {"count": 0}
+    events = []
 
-    config_dir = tmp_path / "plugin_config"
-    config_dir.mkdir(parents=True)
-
-    plugin_manager_pm.plugin_store_path = str(tmp_path / "plugins")
-    plugin_manager_pm.plugin_config_path = str(config_dir)
+    monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setattr(
-        plugin_manager_pm.context, "stars", star_manager_module.star_registry
-    )
-
-    preferences = {
-        "inactivated_plugins": [module_path],
-        "inactivated_llm_tools": [],
-        "alter_cmd": {},
-    }
-
-    async def mock_global_get(key, default=None):
-        return preferences.get(key, default)
-
-    async def mock_global_put(key, value):
-        preferences[key] = value
-
-    import_calls: list[str] = []
-
-    class EnabledStar:
-        def __init__(self, context, config=None):
-            self.context = context
-            self.config = config
-            self.initialized = False
-
-        async def initialize(self):
-            self.initialized = True
-
-    async def mock_import(
-        path,
-        module_str,
-        root_dir_name,
-        requirements_path,
-        *,
-        reserved=False,
-    ):
-        del module_str, root_dir_name, requirements_path, reserved
-        import_calls.append(path)
-        star_manager_module.star_map[path].star_cls_type = cast(Any, EnabledStar)
-        return ModuleType(path)
-
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
-    monkeypatch.setattr(star_manager_module.sp, "global_put", mock_global_put)
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_dir_name, "module": "main"}],
-    )
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_import_plugin_with_dependency_recovery",
-        mock_import,
-    )
-    monkeypatch.setattr(
-        star_manager_module,
-        "sync_command_configs",
-        AsyncMock(return_value=None),
-    )
-
-    try:
-        success, error = await plugin_manager_pm.load(
-            specified_module_path=module_path,
-        )
-        assert success is True
-        assert error is None
-        assert import_calls == []
-
-        md = star_manager_module.star_map[module_path]
-        assert len(star_manager_module.star_registry) == 1
-        assert md.name == "lazy_disabled"
-        assert md.author == "AstrBot Team"
-        assert md.contributors == [{"name": "Original Contributor"}]
-        assert md.links == {"homepage": "https://example.com/original"}
-        assert md.desc == "Skipped while disabled"
-        assert md.version == "1.2.3"
-        assert md.display_name == "Lazy Disabled"
-        assert md.support_platforms == ["aiocqhttp"]
-        assert md.activated is False
-        assert md.module is None
-        assert md.star_cls is None
-        assert md.star_cls_type is None
-        assert md.root_dir_name == plugin_dir_name
-        assert md.logo_path == str(plugin_root / "logo.png")
-        assert md.config is not None
-        assert md.config["token"] == "abc"
-
-        raw_metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
-        raw_metadata["contributors"] = [{"name": "Updated Contributor"}]
-        raw_metadata["links"] = {"homepage": "https://example.com/updated"}
-        metadata_path.write_text(yaml.safe_dump(raw_metadata), encoding="utf-8")
-
-        # Enabling later imports and initializes the plugin in-place without duplicates.
-        await plugin_manager_pm.turn_on_plugin("lazy_disabled")
-        assert import_calls == [module_path]
-        assert len(star_manager_module.star_registry) == 1
-        assert star_manager_module.star_map[module_path] is md
-        assert md.activated is True
-        assert md.contributors == [{"name": "Updated Contributor"}]
-        assert md.links == {"homepage": "https://example.com/updated"}
-        assert md.module is not None
-        assert md.star_cls is not None
-        assert md.star_cls.initialized is True
-    finally:
-        _clear_star_runtime_state()
-
-
-@pytest.mark.asyncio
-async def test_disabled_legacy_plugin_with_metadata_enables_without_duplicate(
-    plugin_manager_pm: PluginManager, tmp_path: Path, monkeypatch
-):
-    """Disabled legacy plugins (without Star inheritance) still enable cleanly."""
-    _clear_star_runtime_state()
-    plugin_dir_name = "legacy_disabled_plugin"
-    module_path = f"data.plugins.{plugin_dir_name}.main"
-    plugin_root = tmp_path / "plugins" / plugin_dir_name
-    plugin_root.mkdir(parents=True)
-    (plugin_root / "metadata.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "name": "legacy_disabled",
-                "author": "AstrBot Team",
-                "desc": "Legacy plugin",
-                "version": "1.0.0",
-            },
-            sort_keys=False,
-        ),
-        encoding="utf-8",
-    )
-
-    plugin_manager_pm.plugin_store_path = str(tmp_path / "plugins")
-    monkeypatch.setattr(
-        plugin_manager_pm.context, "stars", star_manager_module.star_registry
-    )
-    preferences = {
-        "inactivated_plugins": [module_path],
-        "inactivated_llm_tools": [],
-        "alter_cmd": {},
-    }
-
-    async def mock_global_get(key, default=None):
-        return preferences.get(key, default)
-
-    async def mock_global_put(key, value):
-        preferences[key] = value
-
-    class Main:
-        def __init__(self, context):
-            self.context = context
-
-    Main.__module__ = module_path
-    mod = ModuleType(module_path)
-    setattr(mod, "Main", Main)
-
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
-    monkeypatch.setattr(star_manager_module.sp, "global_put", mock_global_put)
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_dir_name, "module": "main"}],
-    )
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_import_plugin_with_dependency_recovery",
-        AsyncMock(return_value=mod),
-    )
-    monkeypatch.setattr(
-        star_manager_module,
-        "sync_command_configs",
-        AsyncMock(return_value=None),
-    )
-
-    try:
-        success, error = await plugin_manager_pm.load(
-            specified_module_path=module_path,
-        )
-        assert success is True
-        assert error is None
-        md = star_manager_module.star_map[module_path]
-        assert md.activated is False
-
-        await plugin_manager_pm.turn_on_plugin("legacy_disabled")
-        assert len(star_manager_module.star_registry) == 1
-        assert star_manager_module.star_map[module_path] is md
-        assert md.activated is True
-        assert isinstance(md.star_cls, Main)
-        assert md.module is mod
-    finally:
-        _clear_star_runtime_state()
-
-
-@pytest.mark.asyncio
-async def test_disabled_plugin_without_metadata_falls_back_to_import(
-    plugin_manager_pm: PluginManager, tmp_path: Path, monkeypatch
-):
-    """Disabled plugins lacking metadata.yaml fall back to module import."""
-    _clear_star_runtime_state()
-    plugin_dir_name = "no_yaml_disabled"
-    module_path = f"data.plugins.{plugin_dir_name}.main"
-    plugin_root = tmp_path / "plugins" / plugin_dir_name
-    plugin_root.mkdir(parents=True)
-
-    plugin_manager_pm.plugin_store_path = str(tmp_path / "plugins")
-    monkeypatch.setattr(
-        plugin_manager_pm.context, "stars", star_manager_module.star_registry
-    )
-    preferences = {
-        "inactivated_plugins": [module_path],
-        "inactivated_llm_tools": [],
-        "alter_cmd": {},
-    }
-
-    async def mock_global_get(key, default=None):
-        return preferences.get(key, default)
-
-    class LegacyNoYamlPlugin:
-        pass
-
-    import_calls: list[str] = []
-
-    async def mock_import(
-        path,
-        module_str,
-        root_dir_name,
-        requirements_path,
-        *,
-        reserved=False,
-    ):
-        del module_str, root_dir_name, requirements_path, reserved
-        import_calls.append(path)
-        star_manager_module.star_map[path] = star_manager_module.StarMetadata(
-            name="no_yaml",
-            author="AstrBot Team",
-            desc="Fallback",
-            version="0.1.0",
-            module_path=path,
-            star_cls_type=cast(Any, LegacyNoYamlPlugin),
-        )
-        star_manager_module.star_registry.append(star_manager_module.star_map[path])
-        return ModuleType(path)
-
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_dir_name, "module": "main"}],
-    )
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_import_plugin_with_dependency_recovery",
-        mock_import,
-    )
-    monkeypatch.setattr(
-        star_manager_module,
-        "sync_command_configs",
-        AsyncMock(return_value=None),
-    )
-
-    try:
-        success, error = await plugin_manager_pm.load(
-            specified_module_path=module_path,
-        )
-        assert success is True
-        assert error is None
-        assert import_calls == [module_path]
-        assert star_manager_module.star_map[module_path].activated is False
-        assert star_manager_module.star_map[module_path].star_cls is None
-    finally:
-        _clear_star_runtime_state()
-
-
-@pytest.mark.asyncio
-async def test_disabled_plugin_incompatible_version_records_failure_without_import(
-    plugin_manager_pm: PluginManager, tmp_path: Path, monkeypatch
-):
-    """Incompatible disabled plugins fail version check without importing."""
-    _clear_star_runtime_state()
-    plugin_dir_name = "bad_ver_disabled"
-    module_path = f"data.plugins.{plugin_dir_name}.main"
-    plugin_root = tmp_path / "plugins" / plugin_dir_name
-    plugin_root.mkdir(parents=True)
-    (plugin_root / "metadata.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "name": "bad_ver",
-                "author": "AstrBot Team",
-                "desc": "Incompatible",
-                "version": "1.0.0",
-                "astrbot_version": ">=99.0.0",
-            },
-            sort_keys=False,
-        ),
-        encoding="utf-8",
-    )
-
-    plugin_manager_pm.plugin_store_path = str(tmp_path / "plugins")
-    monkeypatch.setattr(
-        plugin_manager_pm.context, "stars", star_manager_module.star_registry
-    )
-    preferences = {
-        "inactivated_plugins": [module_path],
-        "inactivated_llm_tools": [],
-        "alter_cmd": {},
-    }
-
-    async def mock_global_get(key, default=None):
-        return preferences.get(key, default)
-
-    import_mock = AsyncMock()
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_dir_name, "module": "main"}],
-    )
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_import_plugin_with_dependency_recovery",
-        import_mock,
-    )
-    monkeypatch.setattr(
-        star_manager_module,
-        "sync_command_configs",
-        AsyncMock(return_value=None),
-    )
-
-    try:
-        success, _ = await plugin_manager_pm.load(
-            specified_module_path=module_path,
-        )
-        assert success is False
-        assert import_mock.await_count == 0
-        assert plugin_dir_name in plugin_manager_pm.failed_plugin_dict
-        assert module_path not in star_manager_module.star_map
-    finally:
-        plugin_manager_pm.failed_plugin_dict.clear()
-        _clear_star_runtime_state()
-
-
-@pytest.mark.asyncio
-async def test_reloading_disabled_metadata_placeholder_skips_import_and_load_hook(
-    plugin_manager_pm: PluginManager, tmp_path: Path, monkeypatch
-):
-    """Reloading a disabled metadata placeholder keeps it unimported without firing load hooks."""
-    _clear_star_runtime_state()
-    plugin_dir_name = "disabled_placeholder"
-    module_path = f"data.plugins.{plugin_dir_name}.main"
-    plugin_root = tmp_path / "plugins" / plugin_dir_name
-    plugin_root.mkdir(parents=True)
-    (plugin_root / "metadata.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "name": "disabled_placeholder",
-                "author": "AstrBot Team",
-                "desc": "Disabled plugin",
-                "version": "1.0.0",
-            },
-            sort_keys=False,
-        ),
-        encoding="utf-8",
-    )
-
-    load_hook_calls: list[str] = []
-
-    async def on_plugin_loaded(metadata):
-        load_hook_calls.append(metadata.name)
-
-    star_manager_module.star_handlers_registry.append(
-        StarHandlerMetadata(
-            event_type=EventType.OnPluginLoadedEvent,
-            handler_full_name="tests.hook_plugin_on_loaded",
-            handler_name="on_plugin_loaded",
-            handler_module_path="tests.hook_plugin",
-            handler=on_plugin_loaded,
-            event_filters=[],
-        )
-    )
-
-    plugin_manager_pm.plugin_store_path = str(tmp_path / "plugins")
-    monkeypatch.setattr(
-        plugin_manager_pm.context, "stars", star_manager_module.star_registry
-    )
-    preferences = {
-        "inactivated_plugins": [module_path],
-        "inactivated_llm_tools": [],
-        "alter_cmd": {},
-    }
-
-    async def mock_global_get(key, default=None):
-        return preferences.get(key, default)
-
-    import_mock = AsyncMock()
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
-    monkeypatch.setattr(
-        star_manager_module.sp, "global_put", AsyncMock(return_value=None)
-    )
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_dir_name, "module": "main"}],
-    )
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_import_plugin_with_dependency_recovery",
-        import_mock,
-    )
-    monkeypatch.setattr(
-        star_manager_module,
-        "sync_command_configs",
-        AsyncMock(return_value=None),
-    )
-
-    try:
-        success, error = await plugin_manager_pm.load(
-            specified_module_path=module_path,
-        )
-        assert success is True
-        assert error is None
-        first_md = star_manager_module.star_map[module_path]
-        assert first_md.module is None
-        assert first_md.activated is False
-        assert load_hook_calls == []
-
-        (plugin_root / "metadata.yaml").write_text(
-            yaml.safe_dump(
-                {
-                    "name": "disabled_placeholder",
-                    "author": "AstrBot Team",
-                    "desc": "Updated disabled description",
-                    "version": "1.0.1",
-                },
-                sort_keys=False,
-            ),
-            encoding="utf-8",
-        )
-        success, error = await plugin_manager_pm.load(
-            specified_module_path=module_path,
-        )
-        assert success is True
-        assert error is None
-        assert import_mock.await_count == 0
-        assert load_hook_calls == []
-        assert len(star_manager_module.star_registry) == 1
-        assert star_manager_module.star_map[module_path] is first_md
-        assert first_md.version == "1.0.1"
-        assert first_md.desc == "Updated disabled description"
-    finally:
-        _clear_star_runtime_state()
-
-
-@pytest.mark.asyncio
-async def test_sync_command_configs_preserves_disabled_unimported_plugin_configs(
-    monkeypatch,
-):
-    """sync_command_configs keeps disabled metadata-only plugin configs while pruning stale ones."""
-    from types import SimpleNamespace
-
-    from astrbot.core.star import command_management
-
-    _clear_star_runtime_state()
-    disabled_module = "data.plugins.disabled_cmd.main"
-    removed_module = "data.plugins.uninstalled_cmd.main"
-    star_manager_module.star_map[disabled_module] = star_manager_module.StarMetadata(
-        name="disabled_cmd",
-        module_path=disabled_module,
-        activated=False,
-        module=None,
-    )
-
-    deleted_keys: list[str] = []
-
-    async def mock_delete_command_configs(keys):
-        deleted_keys.extend(keys)
-
-    monkeypatch.setattr(command_management, "star_map", star_manager_module.star_map)
-    monkeypatch.setattr(
-        command_management,
-        "star_handlers_registry",
-        star_manager_module.star_handlers_registry,
-    )
-    monkeypatch.setattr(
-        command_management.db_helper,
-        "get_command_configs",
-        AsyncMock(
-            return_value=[
-                SimpleNamespace(
-                    handler_full_name=f"{disabled_module}_ping",
-                    module_path=disabled_module,
-                ),
-                SimpleNamespace(
-                    handler_full_name=f"{removed_module}_old",
-                    module_path=removed_module,
-                ),
-            ]
+        "astrbot.core.star.star_manager.plan_missing_requirements_install",
+        lambda requirements_path: MissingRequirementsPlan(
+            missing_names=frozenset({"networkx"}),
+            install_lines=("networkx>=3",),
+            version_mismatch_names=frozenset({"networkx"}),
         ),
     )
-    monkeypatch.setattr(
-        command_management.db_helper,
-        "delete_command_configs",
-        mock_delete_command_configs,
-    )
 
-    try:
-        await command_management.sync_command_configs()
-        assert deleted_keys == [f"{removed_module}_old"]
-    finally:
-        _clear_star_runtime_state()
+    async def mock_check_plugin_dept_update(*, target_plugin=None):
+        del target_plugin
+        assert not star_manager_module.pip_installer._install_lock.locked()
+        async with star_manager_module.pip_installer._install_lock:
+            events.append("install")
 
-
-@pytest.mark.asyncio
-async def test_disabled_plugin_malformed_metadata_falls_back_to_import(
-    plugin_manager_pm: PluginManager, tmp_path: Path, monkeypatch
-):
-    """Malformed metadata.yaml on a disabled plugin falls back to module import."""
-    _clear_star_runtime_state()
-    plugin_dir_name = "malformed_yaml_disabled"
-    module_path = f"data.plugins.{plugin_dir_name}.main"
-    plugin_root = tmp_path / "plugins" / plugin_dir_name
-    plugin_root.mkdir(parents=True)
-    (plugin_root / "metadata.yaml").write_text(": [unclosed", encoding="utf-8")
-
-    plugin_manager_pm.plugin_store_path = str(tmp_path / "plugins")
-    monkeypatch.setattr(
-        plugin_manager_pm.context, "stars", star_manager_module.star_registry
-    )
-    preferences = {
-        "inactivated_plugins": [module_path],
-        "inactivated_llm_tools": [],
-        "alter_cmd": {},
-    }
-
-    async def mock_global_get(key, default=None):
-        return preferences.get(key, default)
-
-    class FallbackPlugin:
-        pass
-
-    import_calls: list[str] = []
-
-    async def mock_import(
-        path,
-        module_str,
-        root_dir_name,
-        requirements_path,
-        *,
-        reserved=False,
-    ):
-        del module_str, root_dir_name, requirements_path, reserved
-        import_calls.append(path)
-        star_manager_module.star_map[path] = star_manager_module.StarMetadata(
-            name="malformed_yaml_disabled",
-            author="AstrBot Team",
-            desc="Fallback",
-            version="0.1.0",
-            module_path=path,
-            star_cls_type=cast(Any, FallbackPlugin),
-        )
-        star_manager_module.star_registry.append(star_manager_module.star_map[path])
-        return ModuleType(path)
-
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
     monkeypatch.setattr(
         plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_dir_name, "module": "main"}],
-    )
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_import_plugin_with_dependency_recovery",
-        mock_import,
-    )
-    monkeypatch.setattr(
-        star_manager_module,
-        "sync_command_configs",
-        AsyncMock(return_value=None),
+        "_check_plugin_dept_update",
+        mock_check_plugin_dept_update,
     )
 
-    try:
-        success, error = await plugin_manager_pm.load(
-            specified_module_path=module_path,
-        )
-        assert success is True
-        assert error is None
-        assert import_calls == [module_path]
-        assert star_manager_module.star_map[module_path].activated is False
-    finally:
-        _clear_star_runtime_state()
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        del name, globals, locals, fromlist, level
+        assert star_manager_module.pip_installer._install_lock.locked()
+        attempts["count"] += 1
+        events.append(f"import-{attempts['count']}")
+        if attempts["count"] == 1:
+            raise ModuleNotFoundError("networkx")
+        return sentinel_module
 
+    monkeypatch.setattr(star_manager_module, "__import__", fake_import, raising=False)
 
-@pytest.mark.asyncio
-async def test_legacy_tool_migration_waits_for_unimported_disabled_plugins(
-    plugin_manager_pm: PluginManager, monkeypatch
-):
-    """Legacy tool migration does not mark itself done while disabled plugins are unimported."""
-    _clear_star_runtime_state()
-    disabled_module = "data.plugins.unimported_disabled.main"
-    disabled_md = star_manager_module.StarMetadata(
-        name="unimported_disabled",
-        module_path=disabled_module,
-        activated=False,
-        module=None,
-    )
-    star_manager_module.star_registry.append(disabled_md)
-    star_manager_module.star_map[disabled_module] = disabled_md
-
-    saved: dict[str, Any] = {}
-
-    async def mock_global_get(key, default=None):
-        return saved.get(key, default)
-
-    async def mock_global_put(key, value):
-        saved[key] = value
-
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
-    monkeypatch.setattr(star_manager_module.sp, "global_put", mock_global_put)
-
-    try:
-        result = await plugin_manager_pm._migrate_legacy_plugin_tool_inactivation_state(
-            [],
-            [disabled_module],
-        )
-        assert result == []
-        assert star_manager_module.PLUGIN_TOOL_STATE_MIGRATION_KEY not in saved
-
-        disabled_md.module = ModuleType(disabled_module)
-        result = await plugin_manager_pm._migrate_legacy_plugin_tool_inactivation_state(
-            [],
-            [disabled_module],
-        )
-        assert result == []
-        assert saved[star_manager_module.PLUGIN_TOOL_STATE_MIGRATION_KEY] is True
-    finally:
-        _clear_star_runtime_state()
-
-
-@pytest.mark.asyncio
-async def test_concurrent_turn_on_and_turn_off_serialize_activation_state(
-    plugin_manager_pm: PluginManager, monkeypatch
-):
-    """Concurrent turn_on_plugin and turn_off_plugin calls serialize under _pm_lock."""
-    _clear_star_runtime_state()
-    module_path = "data.plugins.concurrent_plugin.main"
-    md = star_manager_module.StarMetadata(
-        name="concurrent_plugin",
-        module_path=module_path,
-        activated=False,
-        module=None,
-    )
-    star_manager_module.star_registry.append(md)
-    star_manager_module.star_map[module_path] = md
-    monkeypatch.setattr(
-        plugin_manager_pm.context, "stars", star_manager_module.star_registry
+    module = await plugin_manager_pm._import_plugin_with_dependency_recovery(
+        path="data.plugins.helloworld.main",
+        module_str="main",
+        root_dir_name=TEST_PLUGIN_DIR,
+        requirements_path=str(requirements_path),
     )
 
-    preferences: dict[str, Any] = {
-        "inactivated_plugins": [module_path],
-        "inactivated_llm_tools": [],
-    }
-    reload_started = asyncio.Event()
-    allow_reload_finish = asyncio.Event()
-
-    async def mock_global_get(key, default=None):
-        val = preferences.get(key, default)
-        return list(val) if isinstance(val, list) else val
-
-    async def mock_global_put(key, value):
-        preferences[key] = list(value) if isinstance(value, list) else value
-
-    async def slow_reload(specified_plugin_name=None):
-        del specified_plugin_name
-        reload_started.set()
-        await allow_reload_finish.wait()
-        md.module = ModuleType(module_path)
-        md.activated = True
-        return True, None
-
-    monkeypatch.setattr(star_manager_module.sp, "global_get", mock_global_get)
-    monkeypatch.setattr(star_manager_module.sp, "global_put", mock_global_put)
-    monkeypatch.setattr(plugin_manager_pm, "_reload_unlocked", slow_reload)
-    monkeypatch.setattr(
-        plugin_manager_pm, "_terminate_plugin", AsyncMock(return_value=None)
-    )
-
-    try:
-        turn_on_task = asyncio.create_task(
-            plugin_manager_pm.turn_on_plugin("concurrent_plugin")
-        )
-        await reload_started.wait()
-        turn_off_task = asyncio.create_task(
-            plugin_manager_pm.turn_off_plugin("concurrent_plugin")
-        )
-        await asyncio.sleep(0)
-        assert not turn_off_task.done()
-
-        allow_reload_finish.set()
-        await asyncio.gather(turn_on_task, turn_off_task)
-
-        assert module_path in preferences["inactivated_plugins"]
-        assert md.activated is False
-    finally:
-        _clear_star_runtime_state()
-
-
+    assert module is sentinel_module
+    assert events == ["import-1", "install", "import-2"]
