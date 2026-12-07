@@ -1303,6 +1303,25 @@ class TestCompressorActiveRound:
         assert "帮我排查磁盘占用" in self._texts(out)
 
     @pytest.mark.asyncio
+    async def test_ratio_zero_single_group_still_keeps_active_round(self):
+        """ratio=0 with an earlier round: summarise history, keep the current round."""
+        messages = [
+            Message(role="system", content="你是运维助手，请使用中文回复。"),
+            Message(role="user", content="早期问题记录"),
+            Message(role="assistant", content="早期回答"),
+            Message(role="user", content="CURRENT_TASK"),
+            Message(role="assistant", content=None, tool_calls=[self._tool_call("c1")]),
+            Message(role="tool", content="CURRENT_TOOL_RESULT", tool_call_id="c1"),
+        ]
+        provider = MockProvider()
+        out = await self._compressor(provider, 0.0)(messages)
+
+        texts = self._texts(out)
+        assert "CURRENT_TASK" in texts, "current round was summarised despite earlier history"
+        assert "CURRENT_TOOL_RESULT" in texts
+        assert "早期问题记录" in self._summary_texts(provider)
+
+    @pytest.mark.asyncio
     async def test_single_group_falls_back_to_whole_round(self):
         """One group with nothing earlier to summarise keeps the old fallback."""
         messages = [

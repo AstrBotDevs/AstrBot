@@ -294,11 +294,18 @@ class LLMSummaryCompressor:
                     old_rounds = [*old_rounds, summarised]
                     recent_rounds = [*recent_rounds[:-1], exact]
             elif old_rounds:
-                split = self._split_active_tool_round(old_rounds[-1])
+                active = old_rounds[-1]
+                split = self._split_active_tool_round(active)
                 if split is not None:
                     exact, summarised = split
                     old_rounds = [*old_rounds[:-1], summarised]
                     recent_rounds = [exact]
+                elif len(old_rounds) > 1:
+                    # Nothing inside the active round can be summarised, but
+                    # earlier rounds exist: keep the active round exact and
+                    # summarise the earlier ones only.
+                    old_rounds = old_rounds[:-1]
+                    recent_rounds = [active]
 
         if not old_rounds:
             if recent_rounds and messages and messages[-1].role == "user":
