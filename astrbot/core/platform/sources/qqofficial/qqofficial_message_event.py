@@ -57,6 +57,10 @@ class APIReturnNoneError(Exception):
     pass
 
 
+class MessageSendError(RuntimeError):
+    """Raised when a message cannot be routed to the original QQ event."""
+
+
 _IMAGE_UPLOAD_MAX_ATTEMPTS = 3
 
 
@@ -512,8 +516,10 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             | botpy.message.C2CMessage
             | Interaction,
         ):
-            logger.warning(f"[QQOfficial] 不支持的消息源类型: {type(source)}")
-            return None
+            raise MessageSendError(
+                "[QQOfficial] Cannot send message: message_obj.raw_message is "
+                f"{type(source).__name__}; the event may have expired."
+            )
 
         (
             plain_text,
