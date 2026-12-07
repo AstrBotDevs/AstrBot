@@ -3170,10 +3170,15 @@ async def test_running_tool_returns_its_real_result_before_steering(
 
 
 @pytest.mark.asyncio
-async def test_invalid_history_image_is_repaired_before_compression(
-    runner, mock_hooks, tool_set
+@pytest.mark.parametrize("modalities", [[], ["image", "tool_use"]])
+async def test_inline_images_repaired_only_for_provider(
+    runner, mock_hooks, tool_set, tmp_path, modalities
 ):
-    provider = CapturingProvider(modalities=["image", "tool_use"])
+    from astrbot.core.agent.conversation_events import ConversationEventWriter
+    from astrbot.core.agent.message import dump_messages
+    from astrbot.core.db.sqlite import SQLiteDatabase
+
+    provider = CapturingProvider(modalities=modalities)
 
     def image(url):
         return {
@@ -3189,27 +3194,44 @@ async def test_invalid_history_image_is_repaired_before_compression(
         image("data:image/png;base64,%%%"),
         image(""),
     ]
-    request = ProviderRequest(
-        prompt="continue",
-        func_tool=tool_set,
-        contexts=[{"role": "user", "content": parts}],
-    )
-    await runner.reset(
-        provider=provider,
-        request=request,
-        run_context=ContextWrapper(context=None),
-        tool_executor=MockToolExecutor,
-        agent_hooks=mock_hooks,
-    )
-    content = runner.run_context.messages[0].content
-    assert all("omitted" in content[i].text for i in (0, 4, 5))
-    assert content[1].text == "keep this"
-    assert content[2].image_url.url == "data:image/png;base64," + PNG_DATA
-    assert content[2].image_url.tool_result_index == 2
-    assert content[3].image_url.url == "https://example.org/photo"
-    assert parts[0]["image_url"]["url"].endswith("UEsDBA==")
-    await collect_events(runner.step())
-    assert "UEsDBA==" not in str(provider.received_contexts[0])
+    db = SQLiteDatabase(str(tmp_path / "images.db"))
+    await db.initialize()
+    try:
+        conv = await db.create_conversation("umo", "p")
+        store = db.conversation_store
+        writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
+        original = [{"role": "user", "content": parts}]
+        await writer.save_history(original)
+        writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
+        await runner.reset(
+            provider=provider,
+            request=ProviderRequest(
+                prompt="continue", func_tool=tool_set, contexts=writer.get_messages()
+            ),
+            run_context=ContextWrapper(context=None),
+            tool_executor=MockToolExecutor,
+            agent_hooks=mock_hooks,
+            conversation_event_sink=writer.consume,
+        )
+        await writer.start_turn({"kind": "agent"})
+        await collect_events(runner.step_until_done(2))
+        await writer.save_history(dump_messages(runner.run_context.messages))
+        await writer.finish_turn("completed")
+        saved = (await store.read(conv.conversation_id)).messages
+        assert len(saved) == 3
+        assert saved[0]["content"] == parts
+        sent = provider.received_contexts[0][0]
+        content = (sent.model_dump() if isinstance(sent, Message) else sent)["content"]
+        assert all("omitted" in content[i]["text"] for i in (0, 4, 5))
+        assert content[1]["text"] == "keep this"
+        assert content[2]["image_url"] == {
+            "url": "data:image/png;base64," + PNG_DATA,
+            "id": "keep",
+            "tool_result_index": 2,
+        }
+        assert content[3]["image_url"]["url"] == "https://example.org/photo"
+    finally:
+        await db.engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -3262,6 +3284,7 @@ async def test_bad_tool_image_keeps_valid_siblings(
     assert "UEsDBA==" not in str(messages)
     assert "data:image/png;base64," + PNG_DATA in str(messages)
     assert len(list(tmp_path.iterdir())) == 1
+
 
 @pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP", "GIF"])
 def test_inline_image_validation_uses_real_bytes(fmt):

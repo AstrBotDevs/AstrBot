@@ -565,7 +565,7 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
 
     monkeypatch.setattr(native_builder, "build_main_agent", build)
     monkeypatch.setattr(tool_image_cache, "_cache_dir", str(tmp_path / "images"))
-    image_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+    image_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
     output = "large background output " * 1000
     await wake_main_agent(
         runtime.context,
@@ -578,7 +578,12 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
             CallToolResult(
                 content=[
                     TextContent(type="text", text=output),
-                    ImageContent(type="image", data=image_data, mimeType="image/png"),
+                    ImageContent(type="image", data="UEsDBA==", mimeType="image/png"),
+                    ImageContent(
+                        type="image",
+                        data=image_data,
+                        mimeType="application/octet-stream",
+                    ),
                     EmbeddedResource(
                         type="resource",
                         resource=BlobResourceContents(
@@ -597,6 +602,8 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
     assert len(files) == 1
     saved = files[0].read_text(encoding="utf-8")
     assert saved.startswith(output)
+    assert "Invalid image attachment omitted" in saved
+    assert "UEsDBA==" not in saved
     assert "Image returned and cached at path=" in saved
     assert image_data not in saved
     assert len(list((tmp_path / "images").glob("*.png"))) == 2

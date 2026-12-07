@@ -60,6 +60,8 @@ class ToolImageCache:
             "image/gif": ".gif",
             "image/webp": ".webp",
             "image/bmp": ".bmp",
+            "image/heic": ".heic",
+            "image/heif": ".heif",
             "image/svg+xml": ".svg",
         }
         return mime_to_ext.get(mime_type.lower(), ".png")
