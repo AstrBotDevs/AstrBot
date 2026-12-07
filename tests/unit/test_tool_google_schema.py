@@ -122,6 +122,24 @@ def test_google_schema_keeps_enums_only_on_string_fields():
     genai_types.Tool(function_declarations=schema["function_declarations"])
 
 
+def test_google_schema_converts_boolean_property_schema():
+    tool_module = load_tool_module()
+    FunctionTool = tool_module.FunctionTool
+    ToolSet = tool_module.ToolSet
+
+    tool = FunctionTool(
+        name="set_flag",
+        description="Set a flag.",
+        parameters={"type": "object", "properties": {"value": True}},
+    )
+
+    schema = ToolSet([tool]).google_schema()
+    parameters = schema["function_declarations"][0]["parameters"]
+
+    assert parameters["properties"]["value"] == {"type": "null"}
+    genai_types.Tool(function_declarations=schema["function_declarations"])
+
+
 def test_openai_schema_sorts_tools_by_name_without_mutating_toolset_order():
     tool_module = load_tool_module()
     FunctionTool = tool_module.FunctionTool

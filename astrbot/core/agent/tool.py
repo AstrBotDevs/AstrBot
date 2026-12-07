@@ -257,8 +257,13 @@ class ToolSet:
     def google_schema(self) -> dict:
         """Convert tools to Google GenAI API format."""
 
-        def convert_schema(schema: dict) -> dict:
+        def convert_schema(schema: dict | bool) -> dict:
             """Convert schema to Gemini API format."""
+            # Gemini's Schema requires a type and has no boolean form, so a JSON
+            # Schema boolean subschema is converted like an untyped schema.
+            if isinstance(schema, bool):
+                schema = {}
+
             supported_types = {
                 "string",
                 "number",
