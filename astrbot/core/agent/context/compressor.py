@@ -244,15 +244,62 @@ class LLMSummaryCompressor:
         if not old_rounds:
             if recent_rounds and messages and messages[-1].role == "user":
                 return messages
-            old_rounds = message_rounds
-            recent_rounds = []
+            if recent_rounds and messages and messages[-1].role != "user":
+                # Active tool round: keep the latest user request and the last
+                # whole tool exchange, summarise only the earlier steps.
+                active = recent_rounds[-1]
+                keep = [msg for msg in active if msg.role == "user"][:1]
+                tail_start = next(
+                    (
+                        idx
+                        for idx in range(len(active) - 1, -1, -1)
+                        if active[idx].role == "assistant"
+                    ),
+                    None,
+                )
+                tail = active[tail_start:] if tail_start is not None else active[-2:]
+                kept = {id(msg) for msg in (keep + tail)}
+                summarised = [msg for msg in active if id(msg) not in kept]
+                if summarised and (keep or tail):
+                    old_rounds = [summarised]
+                    recent_rounds = [keep + tail]
+                else:
+                    old_rounds = message_rounds
+                    recent_rounds = []
+            else:
+                old_rounds = message_rounds
+                recent_rounds = []
 
         summary_contexts = [msg for rnd in old_rounds for msg in rnd]
         if not any(msg.role != "system" for msg in summary_contexts):
             if recent_rounds and messages and messages[-1].role == "user":
                 return messages
-            old_rounds = message_rounds
-            recent_rounds = []
+            if recent_rounds and messages and messages[-1].role != "user":
+                # Active tool round with no older history: keep the latest user
+                # request and the last whole tool exchange exact, summarise
+                # only the earlier steps of this round.
+                active = recent_rounds[-1]
+                keep = [msg for msg in active if msg.role == "user"][:1]
+                tail_start = next(
+                    (
+                        idx
+                        for idx in range(len(active) - 1, -1, -1)
+                        if active[idx].role == "assistant"
+                    ),
+                    None,
+                )
+                tail = active[tail_start:] if tail_start is not None else active[-2:]
+                kept = {id(msg) for msg in (keep + tail)}
+                summarised = [msg for msg in active if id(msg) not in kept]
+                if summarised and (keep or tail):
+                    old_rounds = [summarised]
+                    recent_rounds = [keep + tail]
+                else:
+                    old_rounds = message_rounds
+                    recent_rounds = []
+            else:
+                old_rounds = message_rounds
+                recent_rounds = []
             summary_contexts = [msg for rnd in old_rounds for msg in rnd]
             if not any(msg.role != "system" for msg in summary_contexts):
                 return messages
