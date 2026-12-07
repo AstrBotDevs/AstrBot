@@ -737,6 +737,8 @@ async def test_astrbot_updater_rejects_git_checkout(
 ) -> None:
     checkout = tmp_path / "checkout"
     (checkout / ".git").mkdir(parents=True)
+    nested = checkout / "vendor" / "AstrBot"
+    nested.mkdir(parents=True)
     archive_root = tmp_path / "release"
     archive_root.mkdir()
     updater = AstrBotUpdater()
@@ -754,12 +756,35 @@ async def test_astrbot_updater_rejects_git_checkout(
         lambda *_args, **_kwargs: downloads.append("dashboard"),
     )
     assert core_updater.is_git_checkout(checkout) is True
+    assert core_updater.is_git_checkout(nested) is True
     assert core_updater.is_git_checkout(archive_root) is False
 
     with pytest.raises(core_updater.GitCheckoutUpdateError, match="git pull --ff-only"):
         await updater.update(version="v99.0.0")
 
     assert downloads == []
+
+
+def test_apply_core_package_rechecks_git_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A checkout created after download must not receive the archive."""
+    main_path = tmp_path / "project"
+    main_path.mkdir()
+    zip_path = tmp_path / "core.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr("AstrBot-main/README.md", "core")
+    updater = AstrBotUpdater()
+    monkeypatch.setattr(updater, "_main_path", str(main_path))
+    assert core_updater.is_git_checkout(main_path) is False
+
+    (main_path / ".git").mkdir()
+
+    with pytest.raises(core_updater.GitCheckoutUpdateError):
+        updater._apply_core_package(zip_path)
+
+    assert not (main_path / "README.md").exists()
 
 
 @pytest.mark.asyncio

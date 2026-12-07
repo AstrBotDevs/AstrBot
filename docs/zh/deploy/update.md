@@ -84,7 +84,7 @@ kubectl rollout status deployment/astrbot-standalone -n astrbot-standalone-ns
 
 在更新后的源码目录同步依赖，再按原方式启动。使用 `uv` 管理源码依赖时运行 `uv sync`，然后运行 `uv run main.py`。使用 Python 虚拟环境时，在该环境中运行 `python -m pip install -r requirements.txt`，然后运行 `python main.py`。[源码部署](./astrbot/cli.md)
 
-WebUI 的「更新 AstrBot」会在 Git 检出目录中被拒绝：该操作用发布包覆盖源码文件，会把受版本控制的文件改成本地未提交改动，和当前 Git 历史脱节。源码部署请始终按上面的 Git 流程更新。若你运行的是下载解压的发布版源码（目录中没有 `.git`），仍可在 WebUI 使用「⋮ → 更新 AstrBot」。
+WebUI 的「更新 AstrBot」会在 Git 检出目录中被拒绝：该操作用发布包覆盖源码文件，会把受版本控制的文件改成本地未提交改动，和当前 Git 历史脱节。检测会向上查找 `.git`，因此 AstrBot 位于更大仓库的子目录时同样会被拒绝。源码部署请始终按上面的 Git 流程更新。若你运行的是下载解压的发布版源码（自身及上级目录都没有 `.git`），仍可在 WebUI 使用「⋮ → 更新 AstrBot」。
 
 ## 只更新 WebUI {#webui-only}
 

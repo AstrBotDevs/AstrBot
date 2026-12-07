@@ -47,19 +47,24 @@ class GitCheckoutUpdateError(RuntimeError):
 
 
 def is_git_checkout(path: str | Path) -> bool:
-    """Detect whether a source tree is managed by Git.
+    """Detect whether a source tree is covered by a Git working tree.
 
-    A ``.git`` directory or file (for worktrees and submodules) marks a checkout;
-    an archived release tarball has neither, so Docker and release-source layouts
-    keep the in-app update path.
+    Walks the directory and its ancestors: a nested AstrBot directory inside a
+    larger repository still has version-controlled files, and applying the release
+    archive there dirties the enclosing checkout. Worktrees and submodules mark
+    themselves with a ``.git`` file rather than a directory. Extracted release
+    archives and Docker images have no ``.git`` anywhere above them, so their
+    in-app update path stays available.
 
     Args:
         path: Candidate AstrBot project root.
 
     Returns:
-        True when the project root belongs to a Git working tree.
+        True when the project root is inside a Git working tree.
     """
-    return (Path(path) / ".git").exists()
+    return any(
+        (parent / ".git").exists() for parent in (Path(path), *Path(path).parents)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,8 +525,11 @@ class AstrBotUpdater(_RepoZipUpdater):
             None.
 
         Raises:
+            GitCheckoutUpdateError: If the project root is inside a Git working tree.
             Exception: If the archive cannot be extracted or applied.
         """
+        if is_git_checkout(self._main_path):
+            raise GitCheckoutUpdateError(GIT_CHECKOUT_UPDATE_MESSAGE)
 
         logger.info("AstrBot Core update package downloaded; extracting the archive.")
         self._extract_archive(str(zip_path), self._main_path)
