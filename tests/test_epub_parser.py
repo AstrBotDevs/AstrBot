@@ -134,6 +134,8 @@ def _make_epub_bytes_with_generic_content() -> bytes:
     Lead text
     <p>页内链接：需要<a href="#backup">离线备份</a>才能继续。</p>
     <p>Piura<a href="text00000.html#filepos0000045863">*5</a>, continued.</p>
+    <p><a href="https://example.com/guide.html">External guide</a></p>
+    <p><a href="//example.com/reference.xhtml#note-1">External reference</a></p>
     <img src="Image00000.jpg" alt="" />
     <div>Inside div</div>
     <section>Inside section</section>
@@ -212,6 +214,8 @@ async def test_epub_parser_preserves_generic_container_text():
     assert "Lead text" in result.text
     assert "页内链接：需要离线备份才能继续。" in result.text
     assert r"Piura\*5, continued." in result.text
+    assert "[External guide](https://example.com/guide.html)" in result.text
+    assert "[External reference](//example.com/reference.xhtml#note-1)" in result.text
     assert "filepos" not in result.text
     assert r"[\*5]" not in result.text
     assert "Image00000.jpg" not in result.text
