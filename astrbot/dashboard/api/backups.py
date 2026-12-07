@@ -48,6 +48,9 @@ def _ok_result(result):
     return ok(result)
 
 
+_RESERVED_BACKUP_SUBPATHS = frozenset({"settings", "tasks", "upload"})
+
+
 def _safe_backup_filename(filename: str | None) -> str:
     if not filename:
         raise BackupServiceError("缺少参数 filename")
@@ -59,6 +62,11 @@ def _safe_backup_filename(filename: str | None) -> str:
         or filename.startswith(".")
     ):
         raise BackupServiceError("文件名包含非法路径字符")
+    lower = filename.lower()
+    if lower in _RESERVED_BACKUP_SUBPATHS:
+        raise BackupServiceError("无效的备份文件名：不能使用保留路径名称")
+    if not lower.endswith(".zip"):
+        raise BackupServiceError("无效的备份文件名，仅支持 .zip 文件")
     return filename
 
 
