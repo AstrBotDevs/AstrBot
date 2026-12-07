@@ -640,6 +640,32 @@ class TestAstrBotImporter:
         assert any("不存在" in err for err in result.errors)
 
     @pytest.mark.asyncio
+    async def test_attachment_relocation_rejects_symlink_escape(
+        self, mock_main_db, tmp_path, require_symlink
+    ):
+        """Reject relocated attachment writes escaping the target directory."""
+        attachment_dir = tmp_path / "attachments"
+        attachment_dir.mkdir()
+        outside = tmp_path / "outside.txt"
+        outside.write_bytes(b"keep")
+        (attachment_dir / "test-id.txt").symlink_to(outside)
+        archive = tmp_path / "backup.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("files/attachments/test-id.txt", "replacement")
+
+        importer = AstrBotImporter(mock_main_db, config_path=str(tmp_path / "cmd_config.json"))
+        result = ImportResult()
+        with zipfile.ZipFile(archive) as zf:
+            count = await importer._import_attachments(
+                zf, [{"attachment_id": "test-id", "path": "/old/attachments/uploaded.txt"}], result
+            )
+
+        assert count == 0
+        assert not result.success and any("outside" in e for e in result.errors)
+        assert outside.read_bytes() == b"keep"
+        mock_main_db.get_db.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_import_invalid_zip(self, mock_main_db, tmp_path):
         """测试导入无效的 ZIP 文件"""
         # 创建一个无效的文件
@@ -1087,6 +1113,45 @@ class TestModelMappings:
 
 class TestBackupIntegration:
     """备份集成测试"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("relocate", [False, True], ids=["same-root", "new-root"])
+    async def test_attachment_restore_paths(self, tmp_path, monkeypatch, relocate):
+        """Restore attachment bytes and update database paths after relocation."""
+        src_root = tmp_path / "source"
+        dst_root = tmp_path / "target" if relocate else src_root
+        src_data, dst_data = src_root / "data", dst_root / "data"
+        original = src_data / "attachments" / "uploaded.txt"
+        original.parent.mkdir(parents=True)
+        dst_data.mkdir(parents=True, exist_ok=True)
+        original.write_bytes(b"attachment payload")
+        source, target = (
+            SQLiteDatabase(str(src_data / "source.db")),
+            SQLiteDatabase(str(dst_data / "target.db")),
+        )
+        try:
+            monkeypatch.setenv("ASTRBOT_ROOT", str(src_root))
+            attachment = await source.insert_attachment(str(original), "file", "text/plain")
+            archive = await AstrBotExporter(
+                source, config_path=str(src_data / "cmd_config.json")
+            ).export_all(output_dir=str(tmp_path / "backups"))
+            original.unlink()
+
+            monkeypatch.setenv("ASTRBOT_ROOT", str(dst_root))
+            result = await AstrBotImporter(
+                target, config_path=str(dst_data / "cmd_config.json")
+            ).import_all(archive)
+
+            assert result.success and result.warnings == []
+            assert result.imported_files["attachments"] == 1
+            restored = await target.get_attachment_by_id(attachment.attachment_id)
+            restored_path = Path(restored.path)
+            assert restored_path.is_relative_to(dst_data / "attachments")
+            assert restored_path.read_bytes() == b"attachment payload"
+            assert (not original.exists()) if relocate else (restored_path == original)
+        finally:
+            await source.engine.dispose()
+            await target.engine.dispose()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
