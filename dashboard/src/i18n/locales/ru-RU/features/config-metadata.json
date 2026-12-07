@@ -1791,7 +1791,7 @@
             },
             "embedding_dimensions_mode": {
                 "description": "Режим параметра dimensions",
-                "hint": "Управляет отправкой параметра dimensions в OpenAI-совместимых запросах Embedding. auto отправляет его только для официальных моделей OpenAI embedding-3; используйте always, если совместимый API поддерживает параметр, или never, если он отклоняет параметр."
+                "hint": "В режиме auto отправка dimensions зависит от провайдера и модели. OpenRouter отправляет его для семейств text-embedding-3, gemini-embedding и qwen3-embedding. Режим always всегда отправляет параметр, а never пропускает его."
             },
             "embedding_model": {
                 "description": "Модель эмбеддингов",
@@ -2011,6 +2011,22 @@
             "openai-tts-voice": {
                 "description": "API Base URL",
                 "hint": "Голоса OpenAI TTS: alloy, echo и др."
+            },
+            "openrouter-tts-voice": {
+                "description": "Голос",
+                "hint": "ID голоса OpenRouter TTS (зависит от модели). Оставляйте пустым, только если провайдер поддерживает голос по умолчанию."
+            },
+            "openrouter-tts-format": {
+                "description": "Формат вывода",
+                "hint": "auto выбирает mp3 / wav / pcm по каталогу моделей OpenRouter (pcm оборачивается в WAV)."
+            },
+            "openrouter-tts-speed": {
+                "description": "Скорость речи",
+                "hint": "Необязательный множитель скорости (например, 1.0) для поддерживаемых моделей; оставьте пустым, чтобы не отправлять."
+            },
+            "openrouter-tts-instructions": {
+                "description": "Инструкции стиля",
+                "hint": "Необязательные инструкции стиля или эмоций для поддерживаемых моделей (например, Gemini, Qwen, Fish Audio); оставьте пустым, чтобы не отправлять."
             },
             "stepfun-tts-voice": {
                 "description": "ID голоса"
