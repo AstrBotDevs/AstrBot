@@ -7,7 +7,8 @@ from astrbot.core.config.default import WEBHOOK_SUPPORTED_PLATFORMS
 
 def _get_callback_api_base() -> str:
     try:
-        return astrbot_config.get("callback_api_base", "").rstrip("/")
+        configured = astrbot_config.get("callback_api_base") or ""
+        return str(configured).strip().rstrip("/")
     except Exception as e:
         logger.error(f"获取 callback_api_base 失败: {e!s}")
         return ""
@@ -48,7 +49,7 @@ def log_webhook_info(platform_name: str, webhook_uuid: str) -> None:
     if not callback_base:
         callback_base = "http(s)://<your-astrbot-domain>"
 
-    if not callback_base.startswith("http"):
+    if not callback_base.lower().startswith(("http://", "https://")):
         callback_base = f"http(s)://{callback_base}"
 
     callback_base = callback_base.rstrip("/")
