@@ -8,7 +8,7 @@ Plugins are extensions that add features to AstrBot. They can introduce chat com
 
 For example, if you want your bot to check the weather, subscribe to updates, generate images, or interact with a service in chat, look for a suitable plugin in the market. **Using plugins usually requires no programming. Writing or modifying a plugin does.**
 
-This guide starts with installation and everyday use. If you want to build a plugin, go to the [Plugin Development Guide](/en/dev/star/plugin-new.html).
+This guide starts with installation and everyday use. If you want to build a plugin, go to the [Plugin Development Guide](../dev/star/plugin-new.md).
 
 ## What are plugins, and what can they do?
 
@@ -52,11 +52,13 @@ Search by plugin name or a keyword describing the feature you want. The **Catego
 
 If the description is incomplete, open the repository and read its README and usage documentation. Stars, downloads, and update dates can help you browse, but they do not replace compatibility checks or usage instructions.
 
+In the detail page's **Info** section, **Contributors** shows the people credited on the plugin and any public email addresses or homepages they provide. If no contributors are listed, **Author** shows the publisher. The section also shows links to the plugin homepage, issue tracker, documentation, community, and funding pages when available.
+
 ### 3. Install and check that it loads
 
 Click **Install**, confirm the installation source, and wait for the operation to finish. Return to **Installed**, find the plugin, and check that it is open and has no loading errors.
 
-If it appears under **Failed to Load Plugins**, read the error, follow the [troubleshooting advice](#troubleshooting), and click **Reload** after fixing the problem.
+If the plugin card is marked **Failed to load**, read the error on the card and follow the [troubleshooting advice](#troubleshooting).
 
 ### 4. Configure the plugin
 
@@ -86,11 +88,13 @@ The market provides search and sorting. Category options come from the selected 
 Plugins run in AstrBot's Python environment. Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. Agent local isolation settings restrict agent execution; they do not automatically isolate arbitrary plugin code.
 :::
 
-For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). See [Publishing Plugins](/en/dev/star/plugin-publish.html) for the full process.
+For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). See [Publishing Plugins](../dev/star/plugin-publish.md) for the full process.
 
 ## Install from a repository or file
 
 You can manually install a plugin that is not listed in the market, or a specific package supplied by its author. Click the **Install (+)** button in the lower-right corner of the installed plugins or market page.
+
+The WebUI blocks installation when the plugin's declared AstrBot version range excludes your current version. The marketplace disables the install button. For repository links and ZIP uploads, the WebUI shows the required version after reading the plugin metadata.
 
 ### Install from a URL
 
@@ -145,9 +149,9 @@ Pay attention to the options for deleting plugin configuration files and persist
 
 | Extension | Main purpose | Learn more |
 | --- | --- | --- |
-| Plugins | Python extensions integrated into AstrBot's message and AI workflows, with commands, tools, event handlers, pages, and more. | This page and the [Plugin Development Guide](/en/dev/star/plugin-new.html) |
-| MCP | Connect independent tool services through the MCP protocol so models can call their tools. | [MCP](/en/use/mcp.html) |
-| Skills | Provide task instructions, workflows, reference materials, and scripts to guide an agent. | [Skills](/en/use/skills.html) |
+| Plugins | Python extensions integrated into AstrBot's message and AI workflows, with commands, tools, event handlers, pages, and more. | This page and the [Plugin Development Guide](../dev/star/plugin-new.md) |
+| MCP | Connect independent tool services through the MCP protocol so models can call their tools. | [MCP](./mcp.md) |
+| Skills | Provide task instructions, workflows, reference materials, and scripts to guide an agent. | [Skills](./skills.md) |
 
 They can work together. A plugin may provide tools and bundle a Skill explaining how to use them. Plugin-bundled Skills appear under **Extensions → Skills** and can be enabled or disabled. Their files are managed by the plugin and cannot be edited or deleted directly through the local Skills page.
 
@@ -161,13 +165,13 @@ For URL installations, check the repository address. For file installations, che
 
 ### A plugin fails to load
 
-Read the error under **Failed to Load Plugins**, or open **Data & Logs → Logs** for details.
+The **Failed to Load Plugins** panel at the top of **Installed** lists the affected plugins and their errors. You can also read the error on a card marked **Failed to load** or open **Data & Logs → Logs** for details.
 
 - **Missing Python dependency**: install the dependency as documented by the plugin. The logs page also provides a Pip package installation option. Install into the Python environment actually running AstrBot; with Docker, installing only on the host is insufficient.
 - **Missing external program or service**: configure the required program, account, or service according to the plugin documentation.
 - **Code errors or incompatible versions**: check the plugin and AstrBot versions, review known issues, and contact the author if necessary.
 
-After fixing the problem, click **Reload**. You do not need to restart the entire AstrBot process just to reload a failed plugin.
+Open the plugin card’s **…** menu and choose **Update to** the available version or **Reinstall**. If you resolved the issue locally, click **Reload** to try again.
 
 ### Installation succeeds, but the bot does not respond
 
@@ -189,11 +193,11 @@ Use the plugin repository's Issues page or the author's stated support channel. 
 
 If existing plugins do not meet your needs, you can build one in Python. Basic Python and Git / GitHub experience is recommended. Follow this learning path:
 
-1. **Create a project**: follow the [Plugin Development Guide](/en/dev/star/plugin-new.html) and create a repository from the [helloworld template](https://github.com/Soulter/helloworld). An `astrbot_plugin_` name prefix is recommended.
+1. **Create a project**: follow the [Plugin Development Guide](../dev/star/plugin-new.md) and create a repository from the [helloworld template](https://github.com/Soulter/helloworld). An `astrbot_plugin_` name prefix is recommended.
 2. **Set up development**: place the repository in AstrBot's `data/plugins/<plugin-directory>/` and fill in `metadata.yaml` so AstrBot can identify its name, version, author, and other metadata.
-3. **Build a minimal feature**: start with a command that receives a message and replies. See [Message Event Listening](/en/dev/star/guides/listen-message-event.html) and [Sending Messages](/en/dev/star/guides/send-message.html), then test with your bot.
-4. **Add capabilities gradually**: introduce [AI tools and model interaction](/en/dev/star/guides/ai.html), [plugin configuration](/en/dev/star/guides/plugin-config.html), [data storage](/en/dev/star/guides/storage.html), or [plugin pages](/en/dev/star/guides/plugin-views/plugin-page.html) as needed. Reload through the WebUI after code changes.
+3. **Build a minimal feature**: start with a command that receives a message and replies. See [Message Event Listening](../dev/star/guides/listen-message-event.md) and [Sending Messages](../dev/star/guides/send-message.md), then test with your bot.
+4. **Add capabilities gradually**: introduce [AI tools and model interaction](../dev/star/guides/ai.md), [plugin configuration](../dev/star/guides/plugin-config.md), [data storage](../dev/star/guides/storage.md), or [plugin pages](../dev/star/guides/plugin-views/plugin-page.md) as needed. Reload through the WebUI after code changes.
 5. **Document usage**: describe features, installation, commands or tools, configuration, dependencies, supported platforms, and version requirements in the README. Declare required Python dependencies and complete the plugin metadata.
-6. **Publish**: push the code to GitHub and follow the [publishing guide](/en/dev/star/plugin-publish.html) to submit through [AstrBot Cloud](https://cloud.astrbot.app/publish). Publishing requires an AstrBot Cloud account.
+6. **Publish**: push the code to GitHub and follow the [publishing guide](../dev/star/plugin-publish.md) to submit through [AstrBot Cloud](https://cloud.astrbot.app/publish). Publishing requires an AstrBot Cloud account.
 
 The development guide covers environment setup and API usage in detail. For a first plugin, get a simple command working before adding configuration, tools, or external services; this makes problems easier to diagnose.

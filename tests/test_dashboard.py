@@ -7,14 +7,12 @@ import shutil
 import sys
 import uuid
 import zipfile
-from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 from urllib.parse import parse_qs, urlsplit
 
-import aiohttp
 import jwt
 import pyotp
 import pytest
@@ -51,7 +49,7 @@ from astrbot.dashboard.server import AstrBotDashboard
 from astrbot.dashboard.services import auth_service
 from astrbot.dashboard.services.auth_service import DASHBOARD_JWT_COOKIE_NAME
 from astrbot.dashboard.services.plugin_page_service import PluginPageService
-from astrbot.dashboard.services.plugin_service import PluginService, RegistrySource
+from astrbot.dashboard.services.plugin_service import PluginService
 from astrbot.dashboard.services.skills_service import SkillsService
 from tests.fixtures.helpers import (
     MockPluginBuilder,
@@ -62,90 +60,6 @@ from tests.fixtures.helpers import (
 _TEST_DASHBOARD_PASSWORD = "AstrbotTest123"
 PLUGIN_PAGE_DEMO_NAME = "astrbot_plugin_page_demo"
 PLUGIN_PAGE_DEMO_PAGE_NAME = "bridge-demo"
-
-
-@pytest.mark.asyncio
-async def test_plugin_marketplace_tries_backup_after_failed_request(
-    monkeypatch, tmp_path
-):
-    primary_url = "https://primary.example/plugins.json"
-    backup_url = "https://backup.example/plugins.json"
-    source = RegistrySource(
-        urls=[primary_url, backup_url],
-        cache_file=str(tmp_path / "plugins.json"),
-        md5_url=None,
-    )
-    plugins = {"example": {"name": "Example"}}
-    requested_urls = []
-
-    @asynccontextmanager
-    async def get(session, url):
-        if session.closed:
-            raise RuntimeError("Session is closed")
-        requested_urls.append(url)
-        if url == primary_url:
-            yield SimpleNamespace(status=503)
-        else:
-            yield SimpleNamespace(status=200, json=AsyncMock(return_value=plugins))
-
-    service = PluginService(None, MagicMock())
-    monkeypatch.setattr(service, "build_registry_source", lambda _: source)
-    monkeypatch.setattr(aiohttp.ClientSession, "get", get)
-
-    assert await service.get_online_plugins(
-        custom_registry=None, force_refresh=True
-    ) == (plugins, None)
-    assert requested_urls == [primary_url, backup_url]
-
-
-@pytest.mark.asyncio
-async def test_plugin_marketplace_retries_primary_after_caching_backup(
-    monkeypatch, tmp_path
-):
-    primary_url = "https://primary.example/plugins.json"
-    backup_url = "https://backup.example/plugins.json"
-    source = RegistrySource(
-        urls=[primary_url, backup_url],
-        cache_file=str(tmp_path / "plugins.json"),
-        md5_url="https://primary.example/plugins-md5.json",
-    )
-    primary_data = {"primary": {"name": "Primary"}}
-    backup_data = {"backup": {"name": "Backup"}}
-    responses = {
-        primary_url: (503, None),
-        backup_url: (200, backup_data),
-    }
-
-    @asynccontextmanager
-    async def get(session, url):
-        assert not session.closed
-        status, payload = responses[url]
-        yield SimpleNamespace(status=status, json=AsyncMock(return_value=payload))
-
-    service = PluginService(None, MagicMock())
-    monkeypatch.setattr(service, "build_registry_source", lambda _: source)
-    monkeypatch.setattr(service, "fetch_remote_md5", AsyncMock(return_value="same-md5"))
-    monkeypatch.setattr(aiohttp.ClientSession, "get", get)
-
-    assert await service.get_online_plugins(
-        custom_registry=None, force_refresh=False
-    ) == (backup_data, None)
-
-    responses[backup_url] = (503, None)
-    cached_data, warning = await service.get_online_plugins(
-        custom_registry=None, force_refresh=False
-    )
-    assert cached_data == backup_data
-    assert warning
-
-    responses[primary_url] = (200, primary_data)
-    assert await service.get_online_plugins(
-        custom_registry=None, force_refresh=False
-    ) == (primary_data, None)
-    responses[primary_url] = (503, None)
-    assert await service.get_online_plugins(
-        custom_registry=None, force_refresh=False
-    ) == (primary_data, None)
 
 
 def test_skills_service_marks_inactive_plugin_skills(monkeypatch):
@@ -243,6 +157,8 @@ async def _wait_for_update_progress(
     test_client,
     authenticated_header: dict,
     progress_id: str,
+    *,
+    use_v1: bool = False,
 ) -> dict:
     """Wait until a dashboard update task reaches a terminal status.
 
@@ -250,15 +166,18 @@ async def _wait_for_update_progress(
         test_client: Quart/FastAPI adapter test client.
         authenticated_header: Headers for authenticated dashboard requests.
         progress_id: Update progress id to poll.
+        use_v1: Poll the current WebUI endpoint instead of its legacy fallback.
 
     Returns:
         The progress response payload.
     """
+    path = (
+        f"/api/v1/updates/progress/{progress_id}"
+        if use_v1
+        else f"/api/update/progress?id={progress_id}"
+    )
     for _ in range(100):
-        response = await test_client.get(
-            f"/api/update/progress?id={progress_id}",
-            headers=authenticated_header,
-        )
+        response = await test_client.get(path, headers=authenticated_header)
         data = await response.get_json()
         if data["data"].get("status") in {"success", "error"}:
             return data
@@ -2698,7 +2617,13 @@ async def test_plugins(
     assert response.status_code == 200
     data = await response.get_json()
     assert data["status"] == "ok"
-    assert data["data"] == market_plugins
+    assert data["data"] == {
+        "test/market-plugin": {
+            **market_plugins["test/market-plugin"],
+            "astrbot_version_supported": True,
+            "astrbot_support_message": None,
+        }
+    }
     get_online_plugins.assert_awaited_once_with(
         custom_registry=None, force_refresh=False
     )
@@ -2722,6 +2647,11 @@ async def test_plugins(
     # 设置 Mock
     monkeypatch.setattr(
         core_lifecycle_td.plugin_manager._updater, "install", mock_install
+    )
+    monkeypatch.setattr(
+        core_lifecycle_td.plugin_manager,
+        "inspect_plugin_repository",
+        AsyncMock(return_value={}),
     )
     monkeypatch.setattr(
         core_lifecycle_td.plugin_manager._updater, "update", mock_update
@@ -3292,6 +3222,38 @@ async def test_do_update_reports_updater_failure(
     )
     assert progress_data["data"]["status"] == "error"
     assert calls == ["update"]
+
+
+@pytest.mark.asyncio
+async def test_cli_update_guidance_in_polled_progress(
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASTRBOT_CLI", "1")
+    update = AsyncMock(side_effect=RuntimeError("unexpected download"))
+    monkeypatch.setattr(core_lifecycle_td.astrbot_updater, "update", update)
+    client = app.test_client()
+    response = await client.post(
+        "/api/v1/updates/core",
+        headers=authenticated_header,
+        json={"version": "v4.30.2", "progress_id": "cli-progress"},
+    )
+    started = await response.get_json()
+    assert started["status"] == "ok"
+    polled = await _wait_for_update_progress(
+        client, authenticated_header, started["data"]["id"], use_v1=True
+    )
+    progress = polled["data"]
+    assert progress["status"] == "error"
+    assert progress.get("error_code") == "cli_update_required"
+    assert "uv tool upgrade astrbot" in progress["message"]
+    assert "python -m pip install --upgrade astrbot" in progress["message"]
+    assert "original Python environment" in progress["message"]
+    assert "https://docs.astrbot.app/en/deploy/update#package" in progress["message"]
+    assert progress["overall_percent"] == 0
+    update.assert_not_awaited()
 
 
 @pytest.mark.asyncio

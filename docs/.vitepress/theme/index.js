@@ -2,6 +2,7 @@
 import { h } from 'vue'
 import DefaultTheme from 'vitepress/theme'
 import './styles/style.css'
+import './styles/markdown.css'
 import './styles/custom-block.css'
 import './styles/font.css'
 import Layout from './components/Layout.vue'
