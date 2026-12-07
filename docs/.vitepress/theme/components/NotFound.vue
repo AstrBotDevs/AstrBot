@@ -1,10 +1,11 @@
 <script setup>
-import { useRouter } from 'vitepress'
+import { useData, useRouter } from 'vitepress'
 
 const router = useRouter()
+const { theme } = useData()
 
 const goHome = () => {
-  router.go('/')
+  router.go(theme.value.logoLink || '/what-is-astrbot')
 }
 </script>
 

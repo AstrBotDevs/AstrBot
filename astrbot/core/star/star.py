@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from astrbot.core.config import AstrBotConfig
 
@@ -11,7 +11,17 @@ star_map: dict[str, StarMetadata] = {}
 """key 是模块路径，__module__"""
 
 if TYPE_CHECKING:
+    from astrbot.core.message.interactive_ui import ViewSpec
+
     from . import Star
+
+
+class PluginContributor(TypedDict):
+    name: str
+    contact: NotRequired[dict[str, str]]
+
+
+type PluginFunding = dict[str, str | list[str]]
 
 
 @dataclass
@@ -72,8 +82,11 @@ class StarMetadata:
     i18n: dict[str, dict] = field(default_factory=dict)
     """插件自带的国际化文案，按 locale 分组。"""
 
-    views: list[dict] = field(default_factory=list)
+    views: list[ViewSpec] = field(default_factory=list)
     """插件注册的 Views 元数据。"""
+
+    contributors: list[PluginContributor] = field(default_factory=list)
+    links: dict[str, str | PluginFunding] = field(default_factory=dict)
 
     @property
     def plugin_id(self) -> str:

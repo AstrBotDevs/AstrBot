@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, Mock
 
 import httpx
@@ -17,12 +18,16 @@ import jwt
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse
 from PIL import Image as PILImage
 
 import astrbot.dashboard.services.config_service as config_service
 import astrbot.dashboard.services.stat_service as stat_service
 from astrbot.core import file_token_service
+from astrbot.core.agent.mcp_client import MCPTool
+from astrbot.core.db import BaseDatabase
+from astrbot.core.star.star import StarMetadata
+from astrbot.core.star.star_manager import PluginManager
 from astrbot.core.utils import llm_metadata
 from astrbot.dashboard.api.app import create_dashboard_asgi_app
 from astrbot.dashboard.api.backups import download_backup as download_backup_route
@@ -36,7 +41,7 @@ from astrbot.dashboard.asgi_runtime import (
 from astrbot.dashboard.responses import ok
 from astrbot.dashboard.services.api_key_service import ApiKeyService
 from astrbot.dashboard.services.auth_service import DASHBOARD_JWT_COOKIE_NAME
-from astrbot.dashboard.services.backup_service import BackupDownload
+from astrbot.dashboard.services.backup_service import BackupDownload, BackupService
 from astrbot.dashboard.services.plugin_service import (
     PLUGIN_UPDATE_SOURCE_REQUIRED_MESSAGE,
     PluginServiceError,
@@ -96,6 +101,7 @@ class FakeDb:
         self.touched_key_ids: list[str] = []
         self.umo_ids = ["webchat:FriendMessage:webchat!user!session-1"]
         self.preferences: list[object] = []
+        self.get_umo_senders = AsyncMock(return_value=[])
 
     async def get_active_api_key_by_hash(self, key_hash: str) -> FakeApiKey | None:
         return self.api_keys.get(key_hash)
@@ -173,12 +179,6 @@ class FakeLlmTools:
 
     async def disable_mcp_server(self, name: str, *, timeout: int) -> None:
         self.disabled_servers.append(name)
-
-    def iter_builtin_tools(self) -> list:
-        return []
-
-    def is_builtin_tool(self, _tool_name: str) -> bool:
-        return False
 
     def activate_llm_tool(self, _tool_name: str, *, star_map) -> bool:
         return True
@@ -330,6 +330,7 @@ class FakeConversationManager:
         self.last_umo_query = ""
         self.last_sort = ("created_at", "desc")
         self.last_group_by_session = False
+        self.last_group_webchat = False
         self.conversations: dict[tuple[str, str], FakeConversation] = {
             (user_id, "conversation/with/slash"): FakeConversation(
                 cid="conversation/with/slash",
@@ -352,6 +353,7 @@ class FakeConversationManager:
         sort_by: str = "created_at",
         sort_order: str = "desc",
         group_by_session: bool = False,
+        group_webchat: bool = False,
         include_history: bool = True,
     ):
         self.last_include_history = include_history
@@ -359,6 +361,7 @@ class FakeConversationManager:
         self.last_umo_query = umo_query
         self.last_sort = (sort_by, sort_order)
         self.last_group_by_session = group_by_session
+        self.last_group_webchat = group_webchat
         self.last_filter_args = {
             "platforms": platforms,
             "message_types": message_types,
@@ -666,247 +669,6 @@ def _build_fake_config() -> dict:
     )
 
 
-async def _request_json(request: Request, *, silent: bool = False):
-    try:
-        return await request.json()
-    except Exception:
-        if silent:
-            return None
-        raise
-
-
-def _register_dashboard_alias_routes(
-    app: FastAPI,
-    config: dict,
-    provider_manager: FakeProviderManager,
-) -> None:
-    def _alias_username(request: Request) -> str:
-        auth_header = request.headers.get("Authorization", "")
-        token = auth_header.removeprefix("Bearer ").strip()
-        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-        return payload["username"]
-
-    def alias_get(path: str):
-        return app.get(path, include_in_schema=False)
-
-    def alias_post(path: str):
-        return app.post(path, include_in_schema=False)
-
-    def alias_api_route(path: str, methods: list[str]):
-        return app.api_route(path, methods=methods, include_in_schema=False)
-
-    @alias_get("/api/config/platform/list")
-    async def dashboard_alias_platform_list():
-        return ok({"platforms": config["platform"]})
-
-    @alias_get("/api/config/provider/list")
-    async def dashboard_alias_provider_list(request: Request):
-        provider_type = request.query_params.get("provider_type")
-        provider_types = provider_type.split(",") if provider_type else []
-        provider_source_types = {
-            source["id"]: source.get("provider_type", "chat_completion")
-            for source in provider_manager.provider_sources_config
-        }
-        providers = []
-        for provider in provider_manager.providers_config:
-            source_id = provider.get("provider_source_id")
-            if source_id:
-                if provider_source_types.get(source_id) in provider_types:
-                    providers.append(
-                        provider_manager.get_merged_provider_config(provider)
-                    )
-                continue
-            if provider.get("provider_type") in provider_types:
-                providers.append(provider)
-        return ok(providers)
-
-    @alias_get("/api/stat/start-time")
-    async def dashboard_alias_start_time():
-        return ok({"start_time": 1234567890})
-
-    @alias_get("/api/session/active-umos")
-    async def dashboard_alias_active_umos():
-        return ok(
-            {
-                "umos": ["webchat:FriendMessage:webchat!user!session-1"],
-                "umo_infos": [
-                    {
-                        "umo": "webchat:FriendMessage:webchat!user!session-1",
-                        "platform": "webchat",
-                        "message_type": "FriendMessage",
-                        "session_id": "webchat!user!session-1",
-                    }
-                ],
-            }
-        )
-
-    @alias_get("/api/plugin/get")
-    async def dashboard_alias_plugin_list(request: Request):
-        return ok(
-            {
-                "plugins": [{"name": "astrbot_plugin_demo"}],
-                "alias_username": _alias_username(request),
-            }
-        )
-
-    @alias_post("/api/plugin/off")
-    async def dashboard_alias_plugin_off(request: Request):
-        return ok(
-            {
-                "payload": await _request_json(request),
-                "alias_username": _alias_username(request),
-            }
-        )
-
-    @alias_post("/api/plugin/on")
-    async def dashboard_alias_plugin_on(request: Request):
-        return ok(
-            {
-                "payload": await _request_json(request),
-                "alias_username": _alias_username(request),
-            }
-        )
-
-    @alias_get("/api/plugin/detail")
-    async def dashboard_alias_plugin_detail(request: Request):
-        return ok({"name": request.query_params.get("name")})
-
-    @alias_post("/api/plugin/uninstall")
-    async def dashboard_alias_plugin_uninstall(request: Request):
-        return ok({"payload": await _request_json(request)})
-
-    @alias_get("/api/plugin/readme")
-    async def dashboard_alias_plugin_readme(request: Request):
-        return ok({"name": request.query_params.get("name"), "content": "readme"})
-
-    @alias_get("/api/plugin/changelog")
-    async def dashboard_alias_plugin_changelog(request: Request):
-        return ok({"name": request.query_params.get("name"), "content": "changes"})
-
-    @alias_post("/api/plugin/reload")
-    async def dashboard_alias_plugin_reload(request: Request):
-        return ok({"payload": await _request_json(request)})
-
-    @alias_post("/api/plugin/update")
-    async def dashboard_alias_plugin_update(request: Request):
-        return ok({"payload": await _request_json(request)})
-
-    @alias_post("/api/plugin/check-compat")
-    async def dashboard_alias_plugin_version_support(request: Request):
-        return ok(
-            {
-                "payload": await _request_json(request),
-                "alias_username": _alias_username(request),
-            }
-        )
-
-    @alias_get("/api/config/get")
-    async def dashboard_alias_config_get(request: Request):
-        return ok(
-            {
-                "plugin_name": request.query_params.get("plugin_name"),
-                "schema": {"type": "object"},
-            }
-        )
-
-    @alias_post("/api/config/plugin/update")
-    async def dashboard_alias_plugin_config_update(request: Request):
-        return ok(
-            {
-                "plugin_name": request.query_params.get("plugin_name"),
-                "payload": await _request_json(request),
-            }
-        )
-
-    @alias_api_route("/api/plug/{plugin_path:path}", methods=["GET", "POST"])
-    async def dashboard_alias_plugin_extension(plugin_path: str, request: Request):
-        return ok(
-            {
-                "plugin_path": plugin_path,
-                "method": request.method,
-                "payload": await _request_json(request, silent=True),
-                "alias_username": _alias_username(request),
-            }
-        )
-
-    @alias_get("/api/config/file/get")
-    async def dashboard_alias_config_file_get(request: Request):
-        return ok(
-            {
-                "scope": request.query_params.get("scope"),
-                "name": request.query_params.get("name"),
-                "key": request.query_params.get("key"),
-            }
-        )
-
-    @alias_post("/api/config/file/upload")
-    async def dashboard_alias_config_file_upload(request: Request):
-        return ok(
-            {
-                "scope": request.query_params.get("scope"),
-                "name": request.query_params.get("name"),
-                "key": request.query_params.get("key"),
-                "payload": await _request_json(request, silent=True),
-            }
-        )
-
-    @alias_post("/api/config/file/delete")
-    async def dashboard_alias_config_file_delete(request: Request):
-        return ok(
-            {
-                "scope": request.query_params.get("scope"),
-                "name": request.query_params.get("name"),
-                "payload": await _request_json(request),
-            }
-        )
-
-    @alias_get("/api/skills")
-    async def dashboard_alias_skill_list():
-        return ok({"skills": [{"name": "demo_skill"}], "runtime": "local"})
-
-    @alias_post("/api/skills/update")
-    async def dashboard_alias_skill_update(request: Request):
-        return ok({"payload": await _request_json(request)})
-
-    @alias_post("/api/skills/delete")
-    async def dashboard_alias_skill_delete(request: Request):
-        return ok({"payload": await _request_json(request)})
-
-    @alias_get("/api/skills/download")
-    async def dashboard_alias_skill_download(request: Request):
-        return ok({"name": request.query_params.get("name")})
-
-    @alias_get("/api/skills/files")
-    async def dashboard_alias_skill_files(request: Request):
-        return ok(
-            {
-                "name": request.query_params.get("name"),
-                "path": request.query_params.get("path"),
-            }
-        )
-
-    @alias_get("/api/skills/file")
-    async def dashboard_alias_skill_file_get(request: Request):
-        return ok(
-            {
-                "name": request.query_params.get("name"),
-                "path": request.query_params.get("path"),
-            }
-        )
-
-    @alias_post("/api/skills/file")
-    async def dashboard_alias_skill_file_update(request: Request):
-        return ok({"payload": await _request_json(request)})
-
-    @alias_post("/api/config/provider/get_embedding_dim")
-    async def dashboard_alias_provider_embedding_dim(request: Request):
-        return ok({"payload": await _request_json(request)})
-
-    @alias_get("/api/file/{file_token}")
-    async def dashboard_alias_token_file(file_token: str):
-        return PlainTextResponse(f"token:{file_token}")
-
-
 @pytest.fixture
 def fake_db() -> FakeDb:
     return FakeDb()
@@ -934,23 +696,13 @@ def fake_core_lifecycle():
     async def terminate_platform(platform_id: str) -> None:
         terminated_platform_ids.append(platform_id)
 
-    demo_plugin = SimpleNamespace(
+    demo_plugin = StarMetadata(
         name="astrbot_plugin_demo",
-        repo=None,
         author="demo",
         desc="Demo plugin",
         version="1.0.0",
-        reserved=False,
-        activated=True,
         display_name="AstrBot Plugin Demo",
-        logo=None,
-        logo_path=None,
-        support_platforms=[],
         astrbot_version="",
-        i18n={},
-        root_dir_name=None,
-        star_handler_full_names=[],
-        skills=[],
     )
 
     async def turn_off_plugin(plugin_name: str) -> None:
@@ -991,6 +743,7 @@ def fake_core_lifecycle():
         umop_config_router=umop_config_router,
         platform_manager=SimpleNamespace(
             platform_insts=[platform],
+            get_insts=lambda: [platform],
             fake_platform=platform,
             reload=reload_platform,
             load_platform=load_platform,
@@ -1012,12 +765,16 @@ def fake_core_lifecycle():
             reload=reload_plugin,
             _validate_astrbot_version_specifier=validate_astrbot_version_specifier,
         ),
+        agent_configs=SimpleNamespace(lock=asyncio.Lock()),
+        agent_runtimes={},
         star_context=SimpleNamespace(
+            get_all_stars=lambda: [demo_plugin],
             registered_web_apis=[
                 ("/<path:plugin_path>", plugin_extension, ["GET", "POST"], "demo")
             ]
         ),
         kb_manager=None,
+        subagents=None,
     )
 
 
@@ -1025,15 +782,10 @@ def fake_core_lifecycle():
 def asgi_app(fake_core_lifecycle, fake_db: FakeDb):
     app = create_dashboard_asgi_app(
         core_lifecycle=fake_core_lifecycle,
-        db=fake_db,
+        db=cast(BaseDatabase, fake_db),
         jwt_secret=JWT_SECRET,
     )
     app.state.dashboard_app_adapter = FastAPIAppAdapter(app)
-    _register_dashboard_alias_routes(
-        app,
-        fake_core_lifecycle.astrbot_config,
-        fake_core_lifecycle.provider_manager,
-    )
     return app
 
 
@@ -1057,6 +809,76 @@ def _jwt_headers() -> dict[str, str]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/v1/stats", "/api/stat/get"])
+async def test_stats_routes_include_daily_usage_and_system_resources(
+    asgi_app, asgi_client, temp_db, path
+):
+    """Both stats routes preserve existing fields and expose daily and host data."""
+    asgi_app.state.services.stats.db_helper = temp_db
+    response = await asgi_client.get(
+        path, params={"offset_sec": 3600}, headers=_jwt_headers()
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["message_count"] == 0
+    assert len(data["message_time_series"]) == 1
+    assert data["daily_usage"] == {
+        "today": {"tokens": 0, "messages": 0, "active_sessions": 0},
+        "yesterday": {"tokens": 0, "messages": 0, "active_sessions": 0},
+    }
+    assert data["memory"]["system"] == data["system"]["memory"]["total"] >> 20
+    assert data["running"] == stat_service.StatService.get_running_time_components(
+        data["system"]["uptime_seconds"]
+    )
+    removed = await asgi_client.get("/api/v1/stats/overview", headers=_jwt_headers())
+    assert removed.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/v1/stats", "/api/stat/get"])
+@pytest.mark.parametrize(
+    ("sections", "expected_fields"),
+    [
+        ("daily_usage,system", {"daily_usage", "system"}),
+        (
+            "messages,process,instances",
+            {
+                "message_count",
+                "message_time_series",
+                "platform",
+                "cpu_percent",
+                "memory",
+                "running",
+                "start_time",
+                "thread_count",
+                "platform_count",
+                "plugin_count",
+                "plugins",
+            },
+        ),
+        ("unknown", None),
+        ("", None),
+    ],
+)
+async def test_stats_routes_select_sections(
+    asgi_app, asgi_client, temp_db, path, sections, expected_fields
+):
+    """Both routes honor sections and reject malformed query selections."""
+    asgi_app.state.services.stats.db_helper = temp_db
+    response = await asgi_client.get(
+        path, params={"sections": sections}, headers=_jwt_headers()
+    )
+
+    if expected_fields is None:
+        assert response.status_code == 400
+        assert "sections must be" in response.json()["message"]
+    else:
+        assert response.status_code == 200
+        assert set(response.json()["data"]) == expected_fields
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("desktop_auth", [False, True])
 @pytest.mark.parametrize("status", ["missing", "unavailable", "detected"])
 async def test_version_routes_return_startup_runtime_snapshot(
@@ -1066,7 +888,7 @@ async def test_version_routes_return_startup_runtime_snapshot(
     platform = SimpleNamespace(
         system=Mock(return_value="Linux"), machine=Mock(return_value="aarch64")
     )
-    from astrbot.core.computer import process_sandbox
+    from astrbot.core.astr_agent_runtime.computer import process_sandbox
 
     process_sandbox.get_process_sandbox_status.cache_clear()
     monkeypatch.setattr(process_sandbox, "platform", platform)
@@ -1099,7 +921,9 @@ async def test_version_routes_return_startup_runtime_snapshot(
         stat_service.StatService, "is_default_cred", AsyncMock(return_value=False)
     )
     app = create_dashboard_asgi_app(
-        core_lifecycle=fake_core_lifecycle, db=fake_db, jwt_secret=JWT_SECRET
+        core_lifecycle=fake_core_lifecycle,
+        db=cast(BaseDatabase, fake_db),
+        jwt_secret=JWT_SECRET,
     )
 
     # Environment changes take effect in this snapshot after restarting AstrBot.
@@ -1153,7 +977,7 @@ async def test_public_versions_route_uses_static_folder(
 
     app = create_dashboard_asgi_app(
         core_lifecycle=fake_core_lifecycle,
-        db=fake_db,
+        db=cast(BaseDatabase, fake_db),
         jwt_secret=JWT_SECRET,
         static_folder=str(static_folder),
     )
@@ -1303,7 +1127,7 @@ async def test_dashboard_static_dist_files_are_served(
 
     app = create_dashboard_asgi_app(
         core_lifecycle=fake_core_lifecycle,
-        db=fake_db,
+        db=cast(BaseDatabase, fake_db),
         jwt_secret=JWT_SECRET,
         static_folder=str(static_folder),
     )
@@ -1386,7 +1210,7 @@ async def test_dashboard_index_clears_legacy_cache_only_for_desktop_bundle(
 
     app = create_dashboard_asgi_app(
         core_lifecycle=fake_core_lifecycle,
-        db=fake_db,
+        db=cast(BaseDatabase, fake_db),
         jwt_secret=JWT_SECRET,
         static_folder=str(static_folder),
     )
@@ -1419,7 +1243,8 @@ async def test_v1_backup_download_accepts_bearer_token(
     prepare_download = Mock(
         return_value=BackupDownload(path=str(backup_path), filename=filename)
     )
-    service = SimpleNamespace(
+    service = Mock(
+        spec=BackupService,
         config={"dashboard": {"jwt_secret": JWT_SECRET}},
         prepare_download=prepare_download,
     )
@@ -1661,6 +1486,7 @@ async def test_conversation_workspace_filters_and_options(
             "sort_by": "updated_at",
             "sort_order": "asc",
             "group_by_session": "true",
+            "group_webchat": "true",
         },
         headers=_jwt_headers(),
     )
@@ -1670,6 +1496,7 @@ async def test_conversation_workspace_filters_and_options(
     assert manager.last_umo_query == "session-1"
     assert manager.last_sort == ("updated_at", "asc")
     assert manager.last_group_by_session is True
+    assert manager.last_group_webchat is True
 
 
 @pytest.mark.asyncio
@@ -1793,16 +1620,22 @@ async def test_v1_active_umos_filters_by_exact_platform_instance(
 
 @pytest.mark.asyncio
 async def test_v1_sender_lookup_requires_auth_and_returns_source(
-    asgi_client: httpx.AsyncClient, fake_db: FakeDb,
+    asgi_client: httpx.AsyncClient,
+    fake_db: FakeDb,
 ):
     """Expose source session names without allowing unauthenticated lookup."""
-    fake_db.get_umo_senders = AsyncMock(return_value=[(
-        SimpleNamespace(umo="qq:GroupMessage:1000", sender_id="123", sender_name="Alice"),
-        None,
-    )])
+    fake_db.get_umo_senders.return_value = [
+        (
+            SimpleNamespace(
+                umo="qq:GroupMessage:1000", sender_id="123", sender_name="Alice"
+            ),
+            None,
+        )
+    ]
     assert (await asgi_client.get("/api/v1/sessions/senders")).status_code == 401
     response = await asgi_client.get(
-        "/api/v1/sessions/senders", params={"search": " Alice ", "limit": 10},
+        "/api/v1/sessions/senders",
+        params={"search": " Alice ", "limit": 10},
         headers=_jwt_headers(),
     )
     assert response.status_code == 200
@@ -1824,22 +1657,34 @@ async def test_v1_sender_lookup_requires_auth_and_returns_source(
     fake_db.get_umo_senders.assert_awaited_once_with("", 101, ["123", "456"], offset=0)
     for limit in (0, 101):
         response = await asgi_client.get(
-            "/api/v1/sessions/senders", params={"limit": limit}, headers=_jwt_headers(),
+            "/api/v1/sessions/senders",
+            params={"limit": limit},
+            headers=_jwt_headers(),
         )
         assert response.status_code == 422
 
 
 @pytest.mark.asyncio
 async def test_v1_sender_lookup_pages_results_and_validates_page(
-    asgi_client: httpx.AsyncClient, fake_db: FakeDb,
+    asgi_client: httpx.AsyncClient,
+    fake_db: FakeDb,
 ):
     """Pass page offsets through and hide the extra row used to detect the next page."""
-    fake_db.get_umo_senders = AsyncMock(return_value=[
-        (SimpleNamespace(umo="qq:GroupMessage:room", sender_id=str(index), sender_name=f"User {index}"), None)
+    fake_db.get_umo_senders.return_value = [
+        (
+            SimpleNamespace(
+                umo="qq:GroupMessage:room",
+                sender_id=str(index),
+                sender_name=f"User {index}",
+            ),
+            None,
+        )
         for index in range(3)
-    ])
+    ]
     response = await asgi_client.get(
-        "/api/v1/sessions/senders", params={"page": 2, "limit": 2}, headers=_jwt_headers(),
+        "/api/v1/sessions/senders",
+        params={"page": 2, "limit": 2},
+        headers=_jwt_headers(),
     )
     assert response.status_code == 200
     data = response.json()["data"]
@@ -1849,7 +1694,9 @@ async def test_v1_sender_lookup_pages_results_and_validates_page(
     fake_db.get_umo_senders.assert_awaited_once_with("", 3, None, offset=2)
     for page in (0, -1):
         response = await asgi_client.get(
-            "/api/v1/sessions/senders", params={"page": page}, headers=_jwt_headers(),
+            "/api/v1/sessions/senders",
+            params={"page": page},
+            headers=_jwt_headers(),
         )
         assert response.status_code == 422
 
@@ -1903,13 +1750,20 @@ async def test_v1_system_config_update_preserves_independent_bot_provider_sectio
 async def test_config_update_revokes_only_affected_shell_sessions(
     asgi_app, fake_core_lifecycle, monkeypatch, tmp_path, change
 ):
-    from astrbot.core.computer import computer_client
-    from astrbot.core.computer.booters.local import LocalBooter
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.agent.run_context import ContextWrapper
+    from astrbot.core.astr_agent_runtime.computer import computer_client
+    from astrbot.core.astr_agent_runtime.computer.booters.local import (
+        LocalBooter,
+        LocalShellComponent,
+    )
+    from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     config = fake_core_lifecycle.astrbot_config
     config["admins_id"] = ["creator", "other-admin"]
-    config["agent_runner"] = {"runner_type": "local"}
+    config["agent"] = {"runtime": "astrbot"}
     config["provider_settings"] = {
         "computer_use_runtime": "local",
         "computer_use_local_permissions": {
@@ -1927,7 +1781,10 @@ async def test_config_update_revokes_only_affected_shell_sessions(
     monkeypatch.setattr(
         shell_tools, "workspace_root_for_context", AsyncMock(return_value=tmp_path)
     )
+    shell = booter.shell
+    assert isinstance(shell, LocalShellComponent)
     sessions = []
+    admin_context = None
     try:
         for role, profile, sender_id in (
             ("member", config, "member"),
@@ -1935,22 +1792,20 @@ async def test_config_update_revokes_only_affected_shell_sessions(
             ("admin", other_config, "creator"),
             ("admin", config, "other-admin"),
         ):
-            context = SimpleNamespace(
-                context=SimpleNamespace(
-                    context=SimpleNamespace(get_config=lambda umo, p=profile: p),
-                    event=SimpleNamespace(
-                        role=role,
-                        unified_msg_origin="test:friend:revocation",
-                        get_sender_id=lambda sender_id=sender_id: sender_id,
-                    ),
-                )
+            agent_context = SimpleNamespace(
+                context=SimpleNamespace(get_config=lambda umo, p=profile: p),
+                event=SimpleNamespace(
+                    role=role,
+                    unified_msg_origin="test:friend:revocation",
+                    get_sender_id=lambda sender_id=sender_id: sender_id,
+                ),
             )
-            result = json.loads(
-                await shell_tools.LocalExecuteShellTool().call(
-                    context, command='python -u -c "input()"', yield_time_ms=0
-                )
+            context = ContextWrapper(context=cast(AstrAgentContext, agent_context))
+            result = await shell_tools.LocalExecuteShellTool().call(
+                context, command='python -u -c "input()"', yield_time_ms=0
             )
-            sessions.append(booter.shell._sessions[result["session_id"]])
+            assert isinstance(result, str)
+            sessions.append(shell._sessions[json.loads(result)["session_id"]])
             if profile is config and sender_id == "creator":
                 admin_context = context
 
@@ -1976,14 +1831,16 @@ async def test_config_update_revokes_only_affected_shell_sessions(
             for index, session in enumerate(sessions)
             if index != revoked_index
         )
-        assert sessions[revoked_index].session_id not in booter.shell._sessions
+        assert sessions[revoked_index].session_id not in shell._sessions
         if change == "admin_removal":
+            assert admin_context is not None
             assert admin_context.context.event.role == "admin"
             result = await shell_tools.LocalExecuteShellTool().call(
                 admin_context, command="echo unexpected", yield_time_ms=0
             )
+            assert isinstance(result, str)
             assert "permissions changed" in result
-            assert len(booter.shell._sessions) == 3
+            assert len(shell._sessions) == 3
 
         # Pre-upgrade sessions must not acquire a grant from the current config.
         sessions[2].permission_check = None
@@ -1991,51 +1848,33 @@ async def test_config_update_revokes_only_affected_shell_sessions(
         payload["provider_settings"]["computer_use_runtime"] = "none"
         await service.update_profile("default", payload)
         assert all(session.process.returncode is not None for session in sessions)
-        assert not booter.shell._sessions
+        assert not shell._sessions
     finally:
-        await booter.shell.shutdown_sessions()
+        await booter.shutdown()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope", ["workspace", "host"])
 @pytest.mark.parametrize(
-    ("system", "backend", "status", "reason"),
+    ("system", "backend", "status", "error"),
     [
-        ("windows", None, "unsupported", "windows"),
-        ("linux", "bubblewrap", "missing", "bwrap"),
-        ("darwin", "seatbelt", "missing", "sandbox-exec"),
+        ("windows", None, "unsupported", None),
+        ("linux", "bubblewrap", "missing", None),
+        ("darwin", "seatbelt", "missing", None),
         ("linux", "bubblewrap", "unavailable", "setting up uid map: Permission denied"),
         ("darwin", "seatbelt", "unavailable", "sandbox_apply: Operation not permitted"),
     ],
 )
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/api/v1/system-config",
-        "/api/v1/config-profiles/default",
-        "/api/config/astrbot/update",
-    ],
-)
-async def test_config_api_saves_local_permissions_without_isolation(
-    asgi_app,
-    asgi_client,
-    fake_core_lifecycle,
-    path,
-    scope,
-    system,
-    backend,
-    status,
-    reason,
+async def test_config_profile_saves_local_permissions_without_isolation(
+    fake_core_lifecycle, scope, system, backend, status, error
 ):
-    runtime = asgi_app.state.services.stats.runtime
-    assert asgi_app.state.services.config_profiles.runtime is runtime
-    runtime.update({"os": system, "sandbox": {"backend": backend, "status": status}})
-    if status == "unavailable":
-        runtime["sandbox"]["error"] = reason
-    original = copy.deepcopy(fake_core_lifecycle.astrbot_config)
-    payload = copy.deepcopy(original)
-    payload["agent_runner"] = {"runner_type": "local"}
-    payload["provider_settings"] = {
+    sandbox = {"backend": backend, "status": status}
+    if error:
+        sandbox["error"] = error
+    service = config_service.ConfigProfileService(
+        fake_core_lifecycle, runtime={"os": system, "sandbox": sandbox}
+    )
+    expected_settings = {
         "computer_use_runtime": "local",
         "computer_use_local_permissions": {
             "member": {
@@ -2043,41 +1882,44 @@ async def test_config_api_saves_local_permissions_without_isolation(
                 "allow_execution": True,
                 "allow_network": True,
             },
-            "admin": {"filesystem_scope": "none"},
+            "admin": {
+                "filesystem_scope": "none",
+                "allow_execution": False,
+                "allow_network": False,
+            },
         },
     }
-    legacy = path.startswith("/api/config/")
-    response = await asgi_client.request(
-        "POST" if legacy else "PUT",
-        path,
-        headers=_jwt_headers(),
-        json={"conf_id": "default", "config": payload} if legacy else payload,
+    settings = copy.deepcopy(expected_settings)
+    settings["computer_use_local_permissions"]["admin"] = {"filesystem_scope": "none"}
+
+    await service.update_profile(
+        "default", {"agent": {"runtime": "astrbot"}, "provider_settings": settings}
     )
 
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-    payload["provider_settings"]["computer_use_local_permissions"]["admin"].update(
-        allow_execution=False, allow_network=False
-    )
-    assert (
-        fake_core_lifecycle.astrbot_config["provider_settings"]
-        == payload["provider_settings"]
-    )
+    assert fake_core_lifecycle.astrbot_config["provider_settings"] == expected_settings
     assert fake_core_lifecycle.reloaded_config_ids == ["default"]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["missing", "unavailable", "unsupported"])
-async def test_welcome_page_can_enable_local_computer_access_without_isolation(
-    asgi_app, asgi_client, fake_core_lifecycle, status
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [
+        ("PUT", "/api/v1/config-profiles/default", "missing"),
+        ("PUT", "/api/v1/system-config", "unavailable"),
+        ("POST", "/api/config/astrbot/update", "unsupported"),
+    ],
+)
+async def test_config_api_enables_local_runtime_with_default_permissions(
+    asgi_app, asgi_client, fake_core_lifecycle, method, path, status
 ):
     """Welcome setup only changes the runtime and retains default permissions."""
     from astrbot.core.config.default import get_local_permission_defaults
 
     runtime = asgi_app.state.services.stats.runtime
+    assert asgi_app.state.services.config_profiles.runtime is runtime
     runtime.update({"os": "linux", "sandbox": {"status": status}})
     config = fake_core_lifecycle.astrbot_config
-    config["agent_runner"] = {"runner_type": "local"}
+    config["agent"] = {"runtime": "astrbot"}
     config["provider_settings"] = {
         "computer_use_runtime": "none",
         "computer_use_local_permissions": get_local_permission_defaults("Linux"),
@@ -2085,8 +1927,11 @@ async def test_welcome_page_can_enable_local_computer_access_without_isolation(
     payload = copy.deepcopy(config)
     payload["provider_settings"]["computer_use_runtime"] = "local"
 
-    response = await asgi_client.put(
-        "/api/v1/config-profiles/default", headers=_jwt_headers(), json=payload
+    response = await asgi_client.request(
+        method,
+        path,
+        headers=_jwt_headers(),
+        json={"conf_id": "default", "config": payload} if method == "POST" else payload,
     )
 
     assert response.status_code == 200, response.text
@@ -2168,6 +2013,18 @@ async def test_v1_provider_schema_keeps_reasoning_in_model_metadata(
     provider = next(item for item in data["providers"] if item["id"] == "gpt-mini")
     assert "reasoning" not in provider
     assert data["model_metadata"]["gpt-4o-mini"] == model_metadata
+    reasoning_effort = data["config_schema"]["provider"]["items"]["custom_extra_body"][
+        "template_schema"
+    ]["reasoning_effort"]
+    assert reasoning_effort["options"] == [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+    ]
 
 
 @pytest.mark.asyncio
@@ -2412,11 +2269,9 @@ async def test_v1_safe_provider_routes_accept_slash_ids(
     assert get_response.json()["data"]["provider"]["id"] == provider_id
     assert schema_response.status_code == 200
     config_schema = schema_response.json()["data"]["config_schema"]
-    reasoning_effort_preset = config_schema["provider"]["items"]["custom_extra_body"][
-        "template_schema"
-    ]["reasoning_effort"]
-    assert reasoning_effort_preset["type"] == "string"
-    assert reasoning_effort_preset["default"] == "high"
+    provider_fields = config_schema["provider"]["items"]
+    thinking_fields = provider_fields["gm_thinking_config"]["items"]
+    assert thinking_fields["level"] == {"invisible": True}
     assert path_test_response.status_code == 200
     assert path_test_response.json()["data"]["status"] == "available"
     assert safe_test_response.status_code == 200
@@ -2671,7 +2526,6 @@ async def test_v1_plugin_url_install_accepts_download_url_and_missing_body(
         "url": "https://github.com/AstrBotDevs/astrbot-plugin-demo",
         "download_url": "https://cdn.example/plugin.zip",
         "proxy": None,
-        "ignore_version_check": True,
         "install_method": "market",
         "registry_url": "https://example.com/plugins.json",
         "market_plugin_id": "AstrBotDevs/astrbot-plugin-demo",
@@ -2721,12 +2575,23 @@ async def test_v1_plugin_repository_install_uses_transport_route(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("has_definitions", "category_id"),
+    [(True, "utility"), (True, "unknown"), (False, "utility"), (True, None)],
+)
 async def test_plugin_service_market_install_uses_registry_entry(
     asgi_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
+    has_definitions: bool,
+    category_id: str | None,
 ):
     plugin_service = asgi_app.state.services.plugins
     captured = {}
+    category = {
+        "id": "utility",
+        "display_name": "Utilities",
+        "i18n": {"zh-CN": {"display_name": "实用工具"}},
+    }
 
     async def fake_get_online_plugins(*, custom_registry, force_refresh):
         captured["registry_url"] = custom_registry
@@ -2736,11 +2601,13 @@ async def test_plugin_service_market_install_uses_registry_entry(
                 "schema_version": 1,
                 "name": "Test Market",
                 "version": "2026.06.27",
+                **({"categories": [category]} if has_definitions else {}),
             },
             "astrbot-plugin-demo": {
                 "author": "AstrBotDevs",
                 "repo": "https://github.com/AstrBotDevs/astrbot-plugin-demo",
                 "download_url": "https://cdn.example/market-plugin.zip",
+                "category": category_id,
             },
         }, None
 
@@ -2756,23 +2623,21 @@ async def test_plugin_service_market_install_uses_registry_entry(
         captured["download_url"] = download_url
         return {"name": "astrbot_plugin_demo"}
 
-    async def fake_persist_plugin_install_source(
-        plugin_info,
-        payload,
-        *,
-        fallback_method,
-        repo_url,
-        download_url,
-    ):
-        captured["persist_payload"] = payload
-        captured["persist_fallback_method"] = fallback_method
-        captured["persist_repo_url"] = repo_url
-        captured["persist_download_url"] = download_url
+    async def fake_get_plugin_install_sources():
+        return {}
+
+    async def fake_save_plugin_install_sources(records):
+        captured["records"] = records
 
     async def fake_sync_skills_after_plugin_change():
         captured["synced"] = True
 
     monkeypatch.setattr(plugin_service, "get_online_plugins", fake_get_online_plugins)
+    monkeypatch.setattr(
+        plugin_service,
+        "find_plugin_by_name",
+        lambda name: SimpleNamespace(root_dir_name=name),
+    )
     monkeypatch.setattr(
         plugin_service.plugin_manager,
         "install_plugin",
@@ -2781,8 +2646,13 @@ async def test_plugin_service_market_install_uses_registry_entry(
     )
     monkeypatch.setattr(
         plugin_service,
-        "persist_plugin_install_source",
-        fake_persist_plugin_install_source,
+        "get_plugin_install_sources",
+        fake_get_plugin_install_sources,
+    )
+    monkeypatch.setattr(
+        plugin_service,
+        "save_plugin_install_sources",
+        fake_save_plugin_install_sources,
     )
     monkeypatch.setattr(
         plugin_service,
@@ -2797,6 +2667,7 @@ async def test_plugin_service_market_install_uses_registry_entry(
             "install_method": "market",
             "registry_url": "https://example.com/plugins.json",
             "market_plugin_id": "AstrBotDevs/astrbot-plugin-demo",
+            "category": {"id": "client_supplied"},
             "proxy": "https://proxy.example",
             "ignore_version_check": True,
         }
@@ -2809,22 +2680,97 @@ async def test_plugin_service_market_install_uses_registry_entry(
     assert captured["repo_url"] == "https://github.com/AstrBotDevs/astrbot-plugin-demo"
     assert captured["download_url"] == "https://cdn.example/market-plugin.zip"
     assert captured["proxy"] == "https://proxy.example"
-    assert captured["ignore_version_check"] is True
-    assert captured["persist_fallback_method"] == "repository"
-    assert (
-        captured["persist_repo_url"]
-        == "https://github.com/AstrBotDevs/astrbot-plugin-demo"
-    )
-    assert captured["persist_download_url"] == "https://cdn.example/market-plugin.zip"
-    assert (
-        captured["persist_payload"]["registry_url"]
-        == "https://example.com/plugins.json"
-    )
-    assert (
-        captured["persist_payload"]["market_plugin_id"]
-        == "AstrBotDevs/astrbot-plugin-demo"
-    )
+    assert captured["ignore_version_check"] is False
+    record = captured["records"]["astrbot_plugin_demo"]
+    assert record["install_method"] == "market"
+    assert record["repo"] == captured["repo_url"]
+    assert record["download_url"] == captured["download_url"]
+    assert record["registry_url"] == captured["registry_url"]
+    assert record["market_plugin_id"] == "AstrBotDevs/astrbot-plugin-demo"
+    if has_definitions and category_id == category["id"]:
+        assert record["category"] == category
+    else:
+        assert "category" not in record
     assert captured["synced"] is True
+
+
+@pytest.mark.asyncio
+async def test_v1_plugin_market_blocks_incompatible_download(
+    asgi_app: FastAPI,
+    asgi_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    service = asgi_app.state.services.plugins
+    entry = {
+        "author": "AstrBotDevs",
+        "repo": "https://github.com/AstrBotDevs/astrbot-plugin-demo",
+        "download_url": "https://cdn.example/plugin.zip",
+        "astrbot_version": ">=999.0",
+    }
+    market = {"astrbot-plugin-demo": entry}
+    monkeypatch.setattr(service, "get_online_plugins", AsyncMock(return_value=(market, None)))
+    monkeypatch.setattr(
+        service.plugin_manager,
+        "_validate_astrbot_version_specifier",
+        PluginManager._validate_astrbot_version_specifier,
+    )
+    install = AsyncMock()
+    monkeypatch.setattr(service.plugin_manager, "install_plugin", install, raising=False)
+
+    listing = await asgi_client.get("/api/v1/plugins/market", headers=_jwt_headers())
+    listed_entry = listing.json()["data"]["astrbot-plugin-demo"]
+    assert listed_entry["astrbot_version_supported"] is False
+    assert ">=999.0" in listed_entry["astrbot_support_message"]
+    assert "astrbot_version_supported" not in entry
+
+    response = await asgi_client.post(
+        "/api/v1/plugins/install/url",
+        json={
+            "install_method": "market",
+            "market_plugin_id": "AstrBotDevs/astrbot-plugin-demo",
+            "ignore_version_check": True,
+        },
+        headers=_jwt_headers(),
+    )
+    assert response.json()["status"] == "error"
+    assert ">=999.0" in response.json()["message"]
+    install.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_v1_plugin_github_blocks_incompatible_download_after_metadata_check(
+    asgi_app: FastAPI,
+    asgi_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    service = asgi_app.state.services.plugins
+    monkeypatch.setattr(
+        service.plugin_manager,
+        "_validate_astrbot_version_specifier",
+        PluginManager._validate_astrbot_version_specifier,
+    )
+    inspect = AsyncMock(return_value={"astrbot_version": ">=999.0"})
+    monkeypatch.setattr(service.plugin_manager, "inspect_plugin_repository", inspect, raising=False)
+    install = AsyncMock()
+    monkeypatch.setattr(service.plugin_manager, "install_plugin", install, raising=False)
+
+    repository = "https://github.com/AstrBotDevs/astrbot-plugin-demo"
+    validation = await asgi_client.post(
+        "/api/v1/plugins/validate/repo",
+        json={"repository": repository},
+        headers=_jwt_headers(),
+    )
+    assert validation.json()["data"]["astrbot_version_supported"] is False
+
+    response = await asgi_client.post(
+        "/api/v1/plugins/install/github",
+        json={"repository": repository, "ignore_version_check": True},
+        headers=_jwt_headers(),
+    )
+    assert response.json()["status"] == "error"
+    assert ">=999.0" in response.json()["message"]
+    assert inspect.await_count == 2
+    install.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -3354,6 +3300,111 @@ async def test_plugin_service_update_github_source_uses_plugin_repo(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("batch", [False, True])
+async def test_v1_failed_plugin_can_bind_a_source_and_update(
+    asgi_app: FastAPI,
+    asgi_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    batch: bool,
+):
+    service = asgi_app.state.services.plugins
+    manager = service.plugin_manager
+    dir_name = "legacy_plugin_directory"
+    name = "AstrBotPluginDemo"
+    repo = "https://github.com/AstrBotDevs/astrbot-plugin-demo"
+    failed = {"name": name, "repo": repo, "version": "1.0.0", "error": "import failed"}
+    manager.failed_plugin_dict[dir_name] = failed
+    sources = {}
+    stars = manager.context.get_all_stars()
+    monkeypatch.setattr(stars[0], "activated", False)
+    monkeypatch.setattr(manager.context, "get_all_stars", lambda: stars)
+    monkeypatch.setattr(
+        manager.context,
+        "get_registered_star",
+        lambda name: next((star for star in stars if star.name == name), None),
+        raising=False,
+    )
+    monkeypatch.setattr(manager, "plugin_store_path", str(tmp_path), raising=False)
+    monkeypatch.setattr(service, "get_plugin_install_sources", AsyncMock(side_effect=lambda: sources.copy()))
+    monkeypatch.setattr(service, "save_plugin_install_sources", AsyncMock(side_effect=sources.update))
+    monkeypatch.setattr(service, "get_plugin_installed_at", lambda _plugin: None)
+    monkeypatch.setattr(service, "sync_skills_after_plugin_change", AsyncMock())
+
+    async def repair_plugin(plugin_name, proxy, *, download_url, repo_url, failed_dir_name):
+        assert plugin_name == dir_name == failed_dir_name
+        assert download_url == ""
+        assert repo_url == repo
+        assert manager.failed_plugin_dict.pop(dir_name) == failed
+        stars.append(StarMetadata(name=name, root_dir_name=dir_name, version="2.0.0"))
+
+    monkeypatch.setattr(manager, "update_plugin", repair_plugin, raising=False)
+    headers = _jwt_headers()
+    response = await asgi_client.get("/api/v1/plugins", headers=headers)
+    assert response.json()["status"] == "ok"
+    listed = {plugin["name"]: plugin for plugin in response.json()["data"]}
+    assert listed["astrbot_plugin_demo"]["activated"] is False
+    assert listed["astrbot_plugin_demo"]["failed"] is False
+    card = listed[name]
+    assert card["name"] == name
+    assert card["root_dir_name"] == dir_name
+    assert card["failed"] is True
+    assert card["activated"] is False
+    assert card["error"] == "import failed"
+    assert card["pages"] == []
+    assert card["install_source"]["implicit"] is True
+
+    response = await asgi_client.post(
+        f"/api/v1/plugins/{dir_name}/source",
+        json={"install_method": "repository"},
+        headers=headers,
+    )
+    assert response.json()["status"] == "ok"
+    assert sources[dir_name]["repo"] == repo
+
+    response = await asgi_client.post(
+        "/api/v1/plugins/update",
+        json={"plugin_ids": [dir_name]} if batch else {"plugin_id": dir_name},
+        headers=headers,
+    )
+    assert response.json()["status"] == "ok"
+    if batch:
+        assert response.json()["data"]["results"][0]["status"] == "ok"
+    assert sources[dir_name]["updated_at"]
+    assert stars[-1].name == name
+    response = await asgi_client.get("/api/v1/plugins", headers=headers)
+    assert response.json()["status"] == "ok"
+    cards = [plugin for plugin in response.json()["data"] if plugin["name"] == name]
+    assert len(cards) == 1
+    assert cards[0]["failed"] is False
+    assert cards[0]["version"] == "2.0.0"
+    response = await asgi_client.get("/api/v1/plugins/failed", headers=headers)
+    assert response.json()["data"] == {}
+
+
+@pytest.mark.asyncio
+async def test_v1_plugin_update_rejects_ambiguous_installation_id(
+    asgi_app: FastAPI,
+    asgi_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    manager = asgi_app.state.services.plugins.plugin_manager
+    loaded = StarMetadata(name="shared_id", root_dir_name="loaded_dir")
+    manager.failed_plugin_dict["shared_id"] = {"name": "failed_plugin"}
+    monkeypatch.setattr(manager.context, "get_registered_star", Mock(return_value=loaded), raising=False)
+    update = AsyncMock()
+    monkeypatch.setattr(manager, "update_plugin", update, raising=False)
+
+    response = await asgi_client.post(
+        "/api/v1/plugins/update", json={"plugin_id": "shared_id"}, headers=_jwt_headers()
+    )
+
+    assert response.json()["status"] == "error"
+    assert "匹配多个安装" in response.json()["message"]
+    update.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_v1_plugin_update_all_hides_internal_exceptions(
     asgi_client: httpx.AsyncClient,
 ):
@@ -3441,6 +3492,26 @@ async def test_v1_plugin_extension_supports_astrbot_web_api(
         "username": "fastapi-v1-test",
         "plugin_name": "web",
     }
+
+
+@pytest.mark.asyncio
+async def test_agent_runtimes_require_config_scope(
+    asgi_client,
+    fake_core_lifecycle,
+    fake_db,
+):
+    fake_core_lifecycle.subagents = None
+    fake_db.add_api_key("plugin-test", ["plugin"])
+    response = await asgi_client.get(
+        "/api/v1/agent-runtimes",
+        headers={"Authorization": "ApiKey plugin-test"},
+    )
+    assert response.status_code == 403
+    response = await asgi_client.get(
+        "/api/v1/agent-runtimes", headers=_jwt_headers()
+    )
+    assert response.status_code == 200
+    assert response.json()["data"] == []
 
 
 @pytest.mark.asyncio
@@ -3567,11 +3638,11 @@ async def test_multipart_parts_preserves_duplicate_form_values():
 
     from astrbot.dashboard.api.multipart import multipart_parts
 
-    class FakeRequest:
-        async def form(self):
-            return FormData([("tag", "one"), ("tag", "two")])
-
-    form, files = await multipart_parts(FakeRequest())
+    request = Mock(
+        spec=Request,
+        form=AsyncMock(return_value=FormData([("tag", "one"), ("tag", "two")])),
+    )
+    form, files = await multipart_parts(request)
 
     assert form.getlist("tag") == ["one", "two"]
     assert not files
@@ -3779,6 +3850,44 @@ async def test_v1_safe_plugin_routes_accept_slash_ids(
 
 
 @pytest.mark.asyncio
+async def test_v1_plugin_source_add_is_idempotent_for_concurrent_requests(
+    asgi_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    sources = [{"name": "existing", "url": "https://market.example/other.json"}]
+    writes = []
+
+    async def fake_global_get(_key, _default=None):
+        return list(sources)
+
+    async def fake_global_put(_key, value):
+        await asyncio.sleep(0)
+        sources[:] = value
+        writes.append(value)
+
+    monkeypatch.setattr(
+        "astrbot.dashboard.services.plugin_service.sp.global_get", fake_global_get
+    )
+    monkeypatch.setattr(
+        "astrbot.dashboard.services.plugin_service.sp.global_put", fake_global_put
+    )
+    new_source = {"name": "Cloud", "url": "https://market.example/plugins.json"}
+    responses = await asyncio.gather(
+        *(
+            asgi_client.post(
+                "/api/v1/plugin-sources", json=new_source, headers=_jwt_headers()
+            )
+            for _ in range(2)
+        )
+    )
+
+    assert all(response.status_code == 200 for response in responses)
+    assert all(response.json()["data"]["sources"] == sources for response in responses)
+    assert sources[1:] == [new_source]
+    assert len(writes) == 1
+
+
+@pytest.mark.asyncio
 async def test_v1_safe_plugin_source_delete_accepts_slash_ids(
     asgi_client: httpx.AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -3930,9 +4039,14 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
     PILImage.new("RGB", (1, 1), "red").save(logo_file)
     platform = SimpleNamespace(
         name="logo-test",
+        id="logo-test",
+        description="Logo test adapter",
+        adapter_display_name="Logo Test",
         logo_path=logo_file.name,
         default_config_tmpl={"type": "logo-test"},
         config_metadata=None,
+        support_streaming_message=False,
+        support_proactive_message=False,
     )
     monkeypatch.setattr(file_token_service, "staged_files", {})
     monkeypatch.setattr(config_service, "platform_registry", [platform])
@@ -3961,10 +4075,21 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
     platform_metadata = config_response.json()["data"]["metadata"]["platform_group"][
         "metadata"
     ]["platform"]
-    token = platform_metadata["config_template"][platform.name]["logo_token"]
+    assert "logo_token" not in platform_metadata["config_template"][platform.name]
+    token = platform_metadata["logo_tokens"][platform.name]
     if cached_token is not None:
         assert token != cached_token
     logo_url = f"/api/v1/files/tokens/{token}"
+
+    bot_types_response = await asgi_client.get(
+        "/api/v1/bot-types", headers=_jwt_headers()
+    )
+    assert bot_types_response.status_code == 200
+    bot_types = bot_types_response.json()["data"]["bot_types"]
+    assert len(bot_types) == 1
+    assert bot_types[0]["type"] == platform.name
+    assert bot_types[0]["logo_token"] == token
+    assert "logo_token" not in bot_types[0]["default_config"]
 
     first_response = await asgi_client.get(logo_url)
     second_response = await asgi_client.get(logo_url)
@@ -3976,9 +4101,7 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
     responses = await asyncio.gather(*(asgi_client.get(logo_url) for _ in range(3)))
     assert all(response.status_code == 200 for response in responses)
 
-    templates = {}
-    await display_service.register_platform_logo(platform, templates)
-    assert templates[platform.name]["logo_token"] == token
+    assert await display_service.resolve_platform_logo_token(platform) == token
 
 
 @pytest.mark.asyncio
@@ -4018,11 +4141,11 @@ def test_v1_openapi_alias_websocket_routes_are_mounted(asgi_app):
 
 def test_dashboard_config_aliases_are_registered_on_fastapi(asgi_app):
     assert (
-        str(asgi_app.url_path_for("dashboard_alias_platform_list"))
+        str(asgi_app.url_path_for("list_dashboard_alias_platforms"))
         == "/api/config/platform/list"
     )
     assert (
-        str(asgi_app.url_path_for("dashboard_alias_provider_list"))
+        str(asgi_app.url_path_for("list_dashboard_alias_providers"))
         == "/api/config/provider/list"
     )
     assert (
@@ -4094,6 +4217,37 @@ async def test_v1_safe_mcp_routes_accept_slash_server_names(
     )
     assert sync_response.status_code == 200
     assert fake_tools.synced_modelscope_tokens == ["token"]
+
+
+@pytest.mark.asyncio
+async def test_v1_mcp_rename_reconnects_under_new_server_name(
+    asgi_client: httpx.AsyncClient, fake_core_lifecycle
+):
+    headers = _jwt_headers()
+    fake_tools = fake_core_lifecycle.provider_manager.llm_tools
+    original = fake_tools.config["mcpServers"]["demo-server"].copy()
+    taken_namespace = MCPTool.server_namespace("modelscope/demo")
+
+    conflict = await asgi_client.put(
+        "/api/v1/mcp/servers/by-name",
+        headers=headers,
+        json={"server_name": "demo-server", "config": {"name": taken_namespace}},
+    )
+    assert conflict.status_code == 400
+    assert "already uses tool namespace" in conflict.json()["message"]
+    assert fake_tools.config["mcpServers"]["demo-server"] == original
+
+    new_name = "知识库"
+    response = await asgi_client.put(
+        "/api/v1/mcp/servers/by-name",
+        headers=headers,
+        json={"server_name": "demo-server", "config": {"name": new_name}},
+    )
+    assert response.status_code == 200
+    assert "demo-server" not in fake_tools.config["mcpServers"]
+    assert fake_tools.config["mcpServers"][new_name] == original
+    assert fake_tools.disabled_servers == ["demo-server"]
+    assert fake_tools.enabled_servers == [(new_name, original)]
 
 
 @pytest.mark.asyncio
@@ -4208,10 +4362,12 @@ async def test_v1_safe_skill_routes_accept_slash_names(
         assert name == skill_name
         return SkillArchive(path=archive_path, filename="skill.zip")
 
-    def fake_list_skill_files(name: str, path: str):
+    def fake_list_skill_files(name: str, path: str, *, resource_key: str | None = None):
+        assert resource_key is None
         return {"name": name, "path": path}
 
-    def fake_get_skill_file(name: str, path: str):
+    def fake_get_skill_file(name: str, path: str, *, resource_key: str | None = None):
+        assert resource_key is None
         return {"name": name, "path": path}
 
     async def fake_update_skill_file(data):
@@ -4278,6 +4434,7 @@ async def test_v1_safe_skill_routes_accept_slash_names(
         "name": skill_name,
         "path": "src/main.py",
         "content": "print(1)",
+        "resource_key": None,
     }
     assert delete_response.status_code == 200
     assert delete_response.json()["data"]["payload"] == {"name": skill_name}
@@ -5255,3 +5412,90 @@ async def test_bot_delete_cleanup_query_is_validated(asgi_app, asgi_client, rout
     invalid = await asgi_client.delete(route, params={"bot_id": "bot", "cleanup": "unknown"}, headers=_jwt_headers())
     assert invalid.status_code == 422
     assert delete_bot.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_session_binding_distinguishes_follow_from_omitted_profile(
+    asgi_client, monkeypatch
+):
+    from astrbot.dashboard.services.session_management_service import (
+        SessionManagementService,
+    )
+
+    update = AsyncMock(return_value={})
+    monkeypatch.setattr(SessionManagementService, "update_session_rule", update)
+    payload = {
+        "umo": "test:GroupMessage:42",
+        "rule_key": "config_overrides",
+        "rule_value": {},
+    }
+    for selection in ({}, {"profile_id": None}, {"profile_id": "default"}):
+        response = await asgi_client.post(
+            "/api/v1/sessions/rules",
+            headers=_jwt_headers(),
+            json={**payload, **selection},
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "ok"
+        update.assert_awaited_once_with({**payload, **selection})
+        update.reset_mock()
+
+
+@pytest.mark.asyncio
+async def test_chat_transcription_requires_auth_and_passes_selected_provider(
+    asgi_client, asgi_app
+):
+    service = asgi_app.state.services.chat
+    received = []
+
+    async def transcribe(file, provider_id):
+        received.append((await file.read(), provider_id))
+        return {"text": "dictated words", "provider_id": provider_id}
+
+    service.transcribe_audio = transcribe
+    response = await asgi_client.post(
+        "/api/v1/chat/transcriptions",
+        files={"file": ("voice.webm", b"recording", "audio/webm")},
+        data={"provider_id": "stt-2"},
+    )
+    assert response.status_code == 401
+    assert received == []
+    response = await asgi_client.post(
+        "/api/v1/chat/transcriptions",
+        headers=_jwt_headers(),
+        files={"file": ("voice.webm", b"recording", "audio/webm")},
+        data={"provider_id": "stt-2"},
+    )
+    assert response.status_code == 200
+    assert response.json()["data"] == {"text": "dictated words", "provider_id": "stt-2"}
+    assert received == [(b"recording", "stt-2")]
+
+
+@pytest.mark.asyncio
+async def test_session_auth_rejects_scoped_asset_token(asgi_client, asgi_app):
+    from astrbot.dashboard.services.backup_service import BackupServiceError
+    from astrbot.dashboard.services.live_chat_service import LiveChatAuthError
+
+    asset_token = asgi_app.state.services.plugin_pages.issue_plugin_page_asset_token(
+        plugin_name="demo_plugin",
+        view_name="main",
+        jwt_secret=JWT_SECRET,
+        username="admin",
+        locale="en-US",
+    )
+    session_token = _jwt_headers()["Authorization"].removeprefix("Bearer ")
+    for path in ("/api/v1/plugins", "/api/plugin/get"):
+        resp = await asgi_client.get(
+            path,
+            headers={
+                "Authorization": f"bearer {asset_token}",
+                "Cookie": f"{DASHBOARD_JWT_COOKIE_NAME}={session_token}",
+            },
+        )
+        assert resp.status_code == 401
+    with pytest.raises(LiveChatAuthError, match="Invalid token"):
+        asgi_app.state.services.live_chat.authenticate_token(asset_token, JWT_SECRET)
+    with pytest.raises(BackupServiceError, match="Token 无效"):
+        asgi_app.state.services.backups.prepare_download(
+            filename="sample.zip", token=asset_token, jwt_secret=JWT_SECRET
+        )

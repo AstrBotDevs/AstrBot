@@ -106,12 +106,15 @@ class Metric:
             Metric._flush_task = asyncio.create_task(Metric._flush_periodically())
 
     @staticmethod
-    async def _save_platform_stats(kwargs: dict[str, Any]) -> None:
+    async def _save_platform_stats(
+        kwargs: dict[str, Any], adapter_id: str | None
+    ) -> None:
         try:
             if "adapter_name" in kwargs:
+                adapter_name = kwargs["adapter_name"]
                 await db_helper.insert_platform_stats(
-                    platform_id=kwargs["adapter_name"],
-                    platform_type=kwargs.get("adapter_type", "unknown"),
+                    platform_id=adapter_id or adapter_name,
+                    platform_type=kwargs.get("adapter_type", adapter_name),
                 )
         except Exception as e:
             logger.error(f"保存指标到数据库失败: {e}")
@@ -213,13 +216,16 @@ class Metric:
             pass
 
     @staticmethod
-    async def upload(**kwargs) -> None:
-        """上传相关非敏感的指标以更好地了解 AstrBot 的使用情况。上传的指标不会包含任何有关消息文本、用户信息等敏感信息。
+    async def upload(*, adapter_id: str | None = None, **kwargs) -> None:
+        """Record local platform counts and queue usage metrics when uploads are enabled.
 
-        Powered by TickStats.
+        Args:
+            adapter_id: Adapter instance ID used only for local message statistics.
+            **kwargs: Metric fields. The adapter name identifies its type and is
+                the fallback for local counts when no instance ID is supplied.
         """
+        await Metric._save_platform_stats(kwargs, adapter_id)
         if Metric._is_disabled():
             return
 
-        await Metric._save_platform_stats(kwargs)
         await Metric._add_pending_metrics(dict(kwargs))

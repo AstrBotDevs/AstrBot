@@ -20,6 +20,20 @@ def _provider() -> ProviderAnthropic:
     return ProviderAnthropic.__new__(ProviderAnthropic)
 
 
+@pytest.mark.parametrize("keys", [None, [], [""], [" \t\n"]])
+def test_anthropic_rejects_missing_key_before_creating_client(monkeypatch, keys):
+    def unexpected_client(**kwargs):
+        pytest.fail("The SDK client must not be created without an API key")
+
+    monkeypatch.setattr(
+        "astrbot.core.provider.sources.anthropic_source.AsyncAnthropic",
+        unexpected_client,
+    )
+    config = {} if keys is None else {"key": keys}
+    with pytest.raises(ValueError, match="Anthropic API Key is required"):
+        ProviderAnthropic(config, {})
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("custom_headers", "expected_key"),
@@ -502,6 +516,46 @@ async def test_malformed_custom_tools_reach_api_validation(
 
     assert len(captured) == 2
     assert captured[0] == captured[1]
+
+    # !Important! Claude requests must include max_tokens.
+    assert captured[0]["max_tokens"] == 64*1024
+
     assert captured[0]["tools"][0]["name"] == "get_time"
     assert captured[0]["tools"][1:] == custom_tools
     assert provider.provider_config["custom_extra_body"]["tools"] == custom_tools
+
+
+@pytest.mark.asyncio
+async def test_query_concatenates_multiple_text_blocks():
+    provider = ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-test",
+            "key": ["test-key"],
+        },
+        provider_settings={},
+    )
+
+    class FakeMessages:
+        async def create(self, **kwargs):
+            return Message(
+                id="msg_1",
+                content=[
+                    TextBlock(text="Let me search. ", type="text"),
+                    TextBlock(text="The answer is ", type="text"),
+                    TextBlock(text="42.", type="text"),
+                ],
+                model="claude-test",
+                role="assistant",
+                stop_reason="end_turn",
+                stop_sequence=None,
+                type="message",
+                usage=Usage(input_tokens=1, output_tokens=1),
+            )
+
+    provider.client = SimpleNamespace(messages=FakeMessages())
+
+    response = await provider._query({"model": "claude-test", "messages": []}, None)
+
+    assert response.completion_text == "Let me search. The answer is 42."

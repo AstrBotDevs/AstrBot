@@ -1,3 +1,7 @@
+import { chatWorkspaceRoutes } from './chatNavigation';
+
+const ChatBoxPage = () => import('@/views/ChatBoxPage.vue');
+
 const ChatBoxRoutes = {
     path: '/chatbox',
     component: () => import('@/layouts/blank/BlankLayout.vue'),
@@ -5,12 +9,18 @@ const ChatBoxRoutes = {
         {
             name: 'ChatBox',
             path: '/chatbox',
-            component: () => import('@/views/ChatBoxPage.vue'),
+            component: ChatBoxPage,
+            meta: { chatWorkspace: 'chat' as const },
             children: [
+                ...chatWorkspaceRoutes.map((workspace) => ({
+                    ...workspace,
+                    name: `ChatBox${workspace.name}`,
+                    component: ChatBoxPage,
+                })),
                 {
                     path: ':conversationId',
                     name: 'ChatBoxDetail',
-                    component: () => import('@/views/ChatBoxPage.vue'),
+                    component: ChatBoxPage,
                     props: true
                 }
             ]
