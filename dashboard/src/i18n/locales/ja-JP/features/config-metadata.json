@@ -1,7 +1,32 @@
 {
   "ai_group": {
     "name": "AI",
-    "agent_runner": {
+    "subagents": {
+      "description": "Subagents",
+      "agent": {
+        "config": {
+          "subagents": {
+            "enabled": {
+              "description": "Enable Subagents",
+              "hint": "Allow AstrBot to create generic or specialized subagents when appropriate to complete tasks."
+            },
+            "config_ids": {
+              "hint": "Configure specialized subagents with their own personas, toolsets, and other settings. Even without configuring any, AstrBot dynamically creates generic subagents when needed to complete tasks.",
+              "description": "Specialized Agent Configurations"
+            },
+            "max_concurrent_agents": {
+              "description": "Concurrent Agents per Conversation",
+              "hint": "Other tasks queue. Default: 3."
+            },
+            "task_timeout": {
+              "description": "Task Timeout (seconds)",
+              "hint": "Includes queue time. Default: 600 seconds."
+            }
+          }
+        }
+      }
+    },
+    "agent": {
       "description": "エージェントの実行方式",
       "hint": "AI 会話のランナーを選択します。ランナーを切り替えると、新しい種類のデフォルト設定が適用され、以前の種類のパラメーターは引き継がれません。",
       "provider_settings": {
@@ -10,8 +35,8 @@
           "hint": "AI 会話のマスタースイッチ"
         }
       },
-      "agent_runner": {
-        "runner_type": {
+      "agent": {
+        "runtime": {
           "description": "ランナー",
           "labels": [
             "組み込みエージェント",
@@ -25,7 +50,7 @@
     },
     "dify_runner": {
       "description": "Dify 設定",
-      "agent_runner": {
+      "agent": {
         "config": {
           "dify_api_type": {
             "description": "アプリケーションの種類"
@@ -56,7 +81,7 @@
     },
     "coze_runner": {
       "description": "Coze 設定",
-      "agent_runner": {
+      "agent": {
         "config": {
           "coze_api_key": {
             "description": "API Key"
@@ -81,7 +106,7 @@
     },
     "dashscope_runner": {
       "description": "Alibaba Cloud Bailianアプリケーション設定",
-      "agent_runner": {
+      "agent": {
         "config": {
           "dashscope_app_type": {
             "description": "アプリケーションの種類"
@@ -117,7 +142,7 @@
     },
     "deerflow_runner": {
       "description": "DeerFlow 設定",
-      "agent_runner": {
+      "agent": {
         "config": {
           "deerflow_api_base": {
             "description": "API Base URL"
@@ -161,7 +186,7 @@
     "ai": {
       "description": "モデル",
       "hint": "組み込みエージェントが使用する会話モデルと、共通の画像説明モデル・音声モデルを設定します。",
-      "agent_runner": {
+      "agent": {
         "config": {
           "model": {
             "provider_id": {
@@ -217,7 +242,7 @@
     "persona": {
       "description": "ペルソナ",
       "hint": "AstrBot にペルソナを設定します。",
-      "agent_runner": {
+      "agent": {
         "config": {
           "persona": {
             "persona_id": {
@@ -276,7 +301,7 @@
             "AnySearch"
           ],
           "subtitles": [
-            "Google のウェブ・画像・学術・金融検索",
+            "Google のウェブ・ニュース・画像・学術・金融検索",
             "DeepSeek 公式検索 API",
             "",
             "",
@@ -320,7 +345,7 @@
         },
         "websearch_serpapi_key": {
           "description": "SerpApi API Key",
-          "hint": "Google のウェブ・画像・学術・金融検索に対応。複数の Key を追加してローテーションできます。Key の取得：[https://serpapi.com/manage-api-key](https://serpapi.com/manage-api-key)"
+          "hint": "Google のウェブ・ニュース・画像・学術・金融検索に対応。複数の Key を追加してローテーションできます。Key の取得：[https://serpapi.com/manage-api-key](https://serpapi.com/manage-api-key)"
         },
         "websearch_deepseek_key": {
           "description": "DeepSeek API Key",
@@ -351,7 +376,11 @@
         "computer_use_runtime": {
           "description": "実行環境",
           "hint": "エージェントにアクセスを許可する環境です。",
-          "labels": ["環境を使用しない", "ローカルコンピューター", "外部サンドボックス"]
+          "labels": [
+            "環境を使用しない",
+            "ローカルコンピューター",
+            "外部サンドボックス"
+          ]
         },
         "computer_use_local_permissions": {
           "description": "ローカル権限ポリシー"
@@ -448,6 +477,8 @@
         "modes": {
           "none": "無効"
         },
+        "networkAlwaysOn": "常に有効",
+        "windowsHostNetworkHint": "Windows では「環境全体」でコードを実行する場合、通信だけを無効にはできません。「ワークスペース」に切り替えると無効にできます。",
         "runtimeUnknown": "実行環境の情報を取得できません。",
         "memberWarning": "一般メンバーにネットワーク接続または環境全体へのアクセスが許可されています。",
         "executionInactive": "未適用",
@@ -457,6 +488,9 @@
           "os": "OS",
           "arch": "アーキテクチャ",
           "sandbox": "ローカル隔離",
+          "windowsUnavailable": "{backend} · 準備未完了",
+          "windowsSetupHint": "設定を保存して AstrBot を再起動してください。管理者の承認を求められた場合は、サンドボックスの初期化を許可してください。",
+          "errorDetails": "診断の詳細を表示",
           "unavailableHint": "サンドボックスの起動に失敗したため、制限付きの Shell/Python 実行とワークスペース内のファイル検索に影響があります。以下のエラーを参考に、システムのセキュリティポリシー（Linux の AppArmor やユーザー名前空間の制限など）またはコンテナの制限を確認し、修正後に AstrBot を再起動して再検査してください。",
           "dialog": {
             "intro": "macOS の Seatbelt または Linux の bubblewrap（bwrap）を利用して、AstrBot Agent の実行環境を安全に隔離し、AstrBot Agent を利用する各ユーザーのファイルアクセス範囲とネットワーク権限を制限することで、安全性を高めます。",
@@ -503,7 +537,7 @@
     "truncate_and_compress": {
       "hint": "AstrBot が作業メモリを管理する方法を設定します。詳細：[コンテキスト管理方式](https://docs.astrbot.app/en/use/context-compress.html)。",
       "description": "コンテキスト管理方式",
-      "agent_runner": {
+      "agent": {
         "config": {
           "compression": {
             "max_turns": {
@@ -544,7 +578,7 @@
     },
     "others": {
       "description": "その他の設定",
-      "agent_runner": {
+      "agent": {
         "config": {
           "misc": {
             "max_steps": {
@@ -939,10 +973,6 @@
         "description": "統合 Webhook モード",
         "hint": "Webhook モードで AstrBot の統合 Webhook エントリーポイントを使用し、個別のポートを開く必要をなくします。コールバックアドレスは /api/v1/webhooks/platforms/{webhook_uuid} です。"
       },
-      "use_markdown": {
-        "description": "プロアクティブメッセージで Markdown を使用",
-        "hint": "有効にすると、Bot が自発的に送信するメッセージは既定で Markdown モードで送信されます。プラグインが use_markdown() を明示的に呼び出して指定した場合は、この設定の影響を受けません。"
-      },
       "webhook_uuid": {
         "description": "Webhook UUID",
         "hint": "統合 Webhook モードの一意識別子です。プラットフォームの作成時に自動生成されます。"
@@ -1082,6 +1112,14 @@
     "general": {
       "description": "基本設定",
       "platform_settings": {
+        "locale": {
+          "description": "システム言語",
+          "hint": "プラグインやエラーメッセージなどで使用するシステムの言語を設定します。モデルの回答や WebUI の言語は変更しません。",
+          "labels": [
+            "🇨🇳 简体中文",
+            "🇺🇸 English"
+          ]
+        },
         "unique_session": {
           "description": "会話を分離",
           "hint": "有効にすると、会話の分離に対応するプラットフォームでは、グループメンバーごとに独立したコンテキストを使用します。コマンドの権限はコマンド管理で設定してください。"
@@ -1113,7 +1151,7 @@
       },
       "wake_prefix": {
         "description": "ウェイクワード",
-        "hint": "ボットを起動するメッセージ接頭辞の一覧です。ボットへのメンションでも起動できます。"
+        "hint": "ボットを起動するメッセージ接頭辞の一覧です。ボットへのメンションでも起動できます。\n\n`/help` や `/sid` などの組み込みコマンドもウェイクワードに依存します。グループチャットではウェイクワードで始まらない限り実行されません。プライベートチャットでは、「ダイレクトメッセージでウェイクワードを必須にする」が無効なら、接頭辞なしでコマンドを直接入力して実行できます。"
       },
       "disable_builtin_commands": {
         "description": "組み込みコマンドを無効化",
@@ -1219,6 +1257,15 @@
     }
   },
   "access_group": {
+    "blacklist": {
+      "description": "Blacklist",
+      "platform_settings": {
+        "id_blacklist": {
+          "description": "Blocked session IDs",
+          "hint": "Stop processing these sessions. Blacklist takes priority over whitelist, including administrators."
+        }
+      }
+    },
     "name": "アクセス制御",
     "admins": {
       "description": "管理者",
@@ -1292,7 +1339,6 @@
           },
           "split_mode": {
             "description": "分割モード",
-            "hint": "メッセージの分割に使用します。デフォルトでは句点や疑問符などの句読点に基づいて分割します。`[。？！]` を入力すると、すべての句点、疑問符、感嘆符が削除されます。re.findall(r'<regex>', text)",
             "labels": [
               "正規表現",
               "分割語句一覧"
@@ -1300,7 +1346,7 @@
           },
           "regex": {
             "description": "分割用正規表現",
-            "hint": "正規表現の規則に基づいて分割位置を検出します。区切り文字に一致するパターンを推奨します。"
+            "hint": "メッセージの各部分にマッチします。例えば、`[^。]+。?`で句点ごとに分割します。"
           },
           "split_words": {
             "description": "分割語句一覧",
@@ -1308,7 +1354,7 @@
           },
           "content_cleanup_rule": {
             "description": "コンテンツフィルター用正規表現",
-            "hint": "分割後のコンテンツから指定した内容を削除します。`[。?!]` を入力すると、すべての句点、疑問符、感嘆符が削除されます。"
+            "hint": "分割後の各部分からマッチしたテキストを削除します。例えば、`。$`で末尾の句点を削除します。"
           }
         }
       }
@@ -1428,7 +1474,7 @@
       },
       "pip_install_arg": {
         "description": "pip インストールの追加引数",
-        "hint": "プラグインの依存関係をインストールする際は、Python の pip を使用します。`--break-system-package` などの追加引数を指定できます。"
+        "hint": "プラグインの依存関係をインストールする際は、Python の pip を使用します。`--break-system-package` などの追加引数を指定できます。PyPI インデックスの TLS 証明書は既定で検証されます。自己署名/プライベート CA のミラーを使用する場合は、`--cert <CA バンドルのパス>` を指定する(推奨)か、明示的に `--trusted-host <ホスト名>` を追加してください。"
       },
       "pypi_index_url": {
         "description": "PyPI リポジトリアドレス",
@@ -1439,8 +1485,8 @@
         "hint": "外部サービスは、AstrBot が生成したコールバックリンク（ファイルダウンロードリンクなど）を通じて AstrBot バックエンドへアクセスする場合があります。AstrBot はデプロイ環境で外部から到達可能なホストアドレス（ホスト）を自動判定できないため、この設定で外部サービスから AstrBot へアクセスするアドレスを明示的に指定します。例: [http://localhost:6185](http://localhost:6185)、[https://example.com](https://example.com)。"
       },
       "disable_metrics": {
-        "description": "匿名利用統計を無効化",
-        "hint": "この設定を有効にすると、AstrBot は匿名の利用統計データをアップロードしません。"
+        "description": "ユーザーエクスペリエンス改善プログラムを無効化",
+        "hint": "オンにすると、AstrBot はユーザーエクスペリエンス改善プログラムに必要な匿名の使用データをアップロードしなくなります。"
       },
       "dashboard": {
         "trust_proxy_headers": {
@@ -1632,10 +1678,9 @@
           "ツール使用"
         ]
       },
-
       "custom_headers": {
         "description": "カスタムリクエストヘッダー",
-        "hint": "ここで追加したキーと値のペアは、カスタム HTTP リクエストヘッダーとして OpenAI SDK の default_headers に統合されます。値は文字列である必要があります。"
+        "hint": "ここで追加したキーと値のペアは、AstrBot からプロバイダーへの HTTP リクエストにカスタムヘッダーとして付加されます。値は文字列である必要があります。"
       },
       "ollama_disable_thinking": {
         "description": "思考モードを無効化",
@@ -1643,27 +1688,12 @@
       },
       "custom_extra_body": {
         "description": "カスタムリクエストボディパラメーター",
-        "hint": "リクエストに temperature、top_p、max_tokens、reasoning_effort などの追加パラメーターを含めるために使用します。",
+        "hint": "プロバイダーがサポートする追加パラメーターをリクエストに含めます。指定したキーはトップレベル（SDK の extra_body 内容）としてそのまま送信されるため、extra_body で二重に囲まないでください。なお、Gemini_OpenAI_API などの OpenAI 互換 API は Gemini ネイティブのセーフティ設定に非対応です。",
         "template_schema": {
-          "temperature": {
-            "description": "Temperature パラメーター",
-            "hint": "出力のランダム性を制御します。通常の範囲は 0～2 で、値が高いほどランダムになります。",
-            "name": "Temperature"
-          },
-          "top_p": {
-            "description": "Top-p サンプリング",
-            "hint": "Nucleus サンプリングのパラメーターです。通常の範囲は 0～1 で、モデルが考慮する確率質量を制御します。",
-            "name": "Top-p"
-          },
-          "max_tokens": {
-            "description": "最大トークン数",
-            "hint": "生成する最大トークン数です。",
-            "name": "Max Tokens"
-          },
           "reasoning_effort": {
             "description": "推論強度",
-            "hint": "推論モデルの推論強度を制御します。対応する値はモデルによって異なります。",
-            "name": "Reasoning Effort"
+            "hint": "対応する推論強度はモデルによって異なり、一部のオプションは効果がない場合があります。",
+            "name": "推論強度"
           }
         }
       },
@@ -1782,6 +1812,9 @@
       "dashscope_embedding": {
         "hint": "Alibaba Cloud BailianEmbedding のデフォルトアドレスは https://dashscope.aliyuncs.com/api/v1 です。"
       },
+      "volcengine_embedding": {
+        "hint": "Volcengine Embedding、デフォルトのアドレスは https://ark.cn-beijing.volces.com/api/v3 です。Agent Plan は https://ark.cn-beijing.volces.com/api/plan/v3 です。"
+      },
       "volcengine_cluster": {
         "description": "Volcengine クラスター",
         "hint": "音声クローンモデルを使用する場合は volcano_icl または volcano_icl_concurr を選択できます。デフォルトは volcano_tts です。"
@@ -1829,21 +1862,25 @@
       "dashscope_tts_voice": {
         "description": "ボイス"
       },
+      "dashscope_tts_websocket_url": {
+        "description": "WebSocket エンドポイント",
+        "hint": "任意。Qwen-Audio-TTS モデルを使用する場合に入力してください。空欄の場合は DashScope SDK のデフォルトアドレスを使用します。wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference などの完全な WebSocket URL を入力し、{WorkspaceId} を実際のワークスペース ID に置き換えてください。"
+      },
       "gm_resp_image_modal": {
         "description": "画像モダリティを有効化",
         "hint": "有効にすると、画像コンテンツを返せるようになります。モデルが対応していない場合はエラーになります。対応モデルは Google Gemini の公式ウェブサイトを確認してください。画像を生成する場合は、より良い結果を得るために `メンバー認識を有効化` 設定を無効にしてください。"
       },
       "gm_native_search": {
         "description": "ネイティブ検索を有効化",
-        "hint": "有効にすると、すべての関数ツールが無効になります。無料利用枠の制限は公式ドキュメントを参照してください。"
+        "hint": "関数ツールとの併用は Gemini 3 以降のモデルのみ対応しています。Gemini 3 以降のネイティブ検索は有料枠でのみ利用できます。料金は公式ドキュメントを参照してください。"
       },
       "gm_native_coderunner": {
         "description": "ネイティブコードランナーを有効化",
-        "hint": "有効にすると、すべての関数ツールが無効になります。"
+        "hint": "関数ツールとの併用は Gemini 3 以降のモデルのみ対応しています。"
       },
       "gm_url_context": {
         "description": "URL コンテキスト機能を有効化",
-        "hint": "有効にすると、すべての関数ツールが無効になります。"
+        "hint": "関数ツールとの併用は Gemini 3 以降のモデルのみ対応しています。"
       },
       "gm_safety_settings": {
         "description": "セーフティフィルター",
@@ -1869,11 +1906,7 @@
         "description": "思考設定",
         "budget": {
           "description": "思考予算",
-          "hint": "モデルの推論で使用する思考トークン数の上限を指定します。参照：https://ai.google.dev/gemini-api/docs/thinking#set-budget"
-        },
-        "level": {
-          "description": "思考レベル",
-          "hint": "Gemini 3 以降のモデルでの使用を推奨します。推論動作を制御できます。参照: https://ai.google.dev/gemini-api/docs/thinking#thinking-levels"
+          "hint": "Gemini 2.5の思考トークン予算を設定します。空欄の場合はモデルの既定値を使用します。参照 https://ai.google.dev/gemini-api/docs/thinking#set-budget"
         }
       },
       "anth_thinking_config": {
@@ -1979,6 +2012,18 @@
         "description": "voice",
         "hint": "OpenAI TTS のボイスです。OpenAI のデフォルト対応値: 'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
       },
+      "stepfun-tts-voice": {
+        "description": "ボイス ID"
+      },
+      "deepseek-tts-voice": {
+        "description": "ボイス",
+        "hint": "DeepSeek TTS のボイスです。対応する voice_id が API に送信されます。",
+        "labels": ["Stella（女性、デフォルト）", "Tide（男性）"]
+      },
+      "deepseek-tts-filter-markdown": {
+        "description": "Markdown をフィルター",
+        "hint": "合成前に Markdown 書式を削除します。デフォルトで有効です。"
+      },
       "elevenlabs-tts-voice-id": {
         "description": "ボイス ID",
         "hint": "ElevenLabs のボイス ID です。https://elevenlabs.io/app/voice-library でボイス ID を参照してコピーできます。デフォルトは 'JBFqnCBsd6RMkjVDRZzb'（George）です。"
@@ -2031,6 +2076,14 @@
         "description": "reference_id",
         "hint": "fishaudio TTS の参照モデル ID（任意）です。指定すると、キャラクター名で検索せずにモデル ID を直接使用します。例: 626bb6d3f3364c9cbc3aa6a67300a664。その他のモデル: https://fish.audio/zh-CN/discovery。モデル詳細画面でモデル ID をコピーできます。"
       },
+      "fishaudio-tts-format": {
+        "description": "音声フォーマット",
+        "hint": "FishAudio TTS が返す音声フォーマットです。互換性維持のためデフォルトは wav です。長文音声ではファイルサイズを大幅に削減できる mp3 を推奨します。"
+      },
+      "fishaudio-tts-mp3-bitrate": {
+        "description": "MP3 ビットレート (kbps)",
+        "hint": "音声フォーマットに mp3 を選択した場合のみ有効です。64 / 128 / 192 kbps から選択でき、デフォルトは 128 です。"
+      },
       "whisper_hint": {
         "description": "Whisper モデルをローカルデプロイする際の注意事項",
         "hint": "有効にする前に、pip で openai-whisper ライブラリをインストールし（NVIDIA GPU ユーザーは主に torch と cuda のため約 2 GB、CPU ユーザーは約 1 GB をダウンロードします）、ffmpeg もインストールしてください。未導入の場合、正常に文字起こしできません。"
@@ -2057,6 +2110,14 @@
       "api_base": {
         "description": "API Base URL"
       },
+      "total_timeout": {
+        "description": "総タイムアウト",
+        "hint": "1 回の判定リクエストの総タイムアウト（秒）です。同時実行枠の待機、再試行、バックオフを含みます。既定値は 5 秒です。"
+      },
+      "max_concurrency": {
+        "description": "最大同時実行数",
+        "hint": "このプロバイダーで同時に実行する判定リクエストの上限です。既定値は 4 です。"
+      },
       "proxy": {
         "description": "プロキシアドレス",
         "hint": "HTTP/HTTPS プロキシアドレスです。形式例: http://127.0.0.1:7890。このプロバイダーの API リクエストにのみ適用され、Docker 内部ネットワークの通信には影響しません。"
@@ -2067,7 +2128,7 @@
       },
       "max_context_tokens": {
         "description": "モデルのコンテキストウィンドウサイズ",
-        "hint": "モデルの最大コンテキストトークン数です。0 の場合、利用可能であればモデルメタデータから自動入力します。"
+        "hint": "コンテキストに含められるトークン数の上限です。モデルの最大コンテキスト長以下に設定してください。"
       },
       "dify_api_key": {
         "description": "API Key",

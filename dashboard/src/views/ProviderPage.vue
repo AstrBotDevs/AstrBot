@@ -1,7 +1,7 @@
 <template>
-  <div class="provider-page">
+  <div class="provider-page" :class="{ 'provider-page--embedded': embedded }">
     <v-container fluid class="pa-0">
-      <div class="provider-tabs-scroll">
+      <div v-if="!embedded" class="provider-tabs-scroll">
         <div
           class="provider-tabs"
           role="tablist"
@@ -92,7 +92,7 @@
 
               <v-divider></v-divider>
 
-              <div class="provider-config-body">
+              <v-form ref="providerSourceForm" class="provider-config-body" @submit.prevent>
                 <section class="provider-section config-form">
                   <div class="provider-section-head">
                     <div class="provider-section-title">{{ tm('providers.settings') }}</div>
@@ -152,7 +152,7 @@
                     @add-model-provider="openModelAddDialog"
                   />
                 </section>
-              </div>
+              </v-form>
             </div>
 
             <div v-else class="provider-empty-state">
@@ -208,19 +208,40 @@
 
               <v-divider></v-divider>
 
-              <div class="provider-config-body">
+              <v-form ref="legacyProviderForm" class="provider-config-body" @submit.prevent>
                 <section class="provider-section config-form">
                   <div class="provider-section-head">
                     <div class="provider-section-title">{{ tm('providers.settings') }}</div>
                   </div>
                   <AstrBotConfig
-                    :iterable="newSelectedProviderConfig"
-                    :metadata="configSchema"
+                    :iterable="legacyConfigSections.basic"
+                    :metadata="legacyConfigSchema"
                     metadataKey="provider"
                     :is-editing="updatingMode"
                   />
                 </section>
-              </div>
+
+                <v-divider v-if="legacyConfigSections.advanced"></v-divider>
+
+                <details
+                  v-if="legacyConfigSections.advanced"
+                  :key="selectedLegacyProvider.id"
+                  class="provider-section provider-section--advanced config-form"
+                >
+                  <summary class="provider-section-head provider-section-title">
+                    {{ tm('providerSources.advancedConfig') }}
+                    <v-icon class="provider-section-chevron" size="20">mdi-chevron-right</v-icon>
+                  </summary>
+                  <div class="provider-section-content">
+                    <AstrBotConfig
+                      :iterable="legacyConfigSections.advanced"
+                      :metadata="legacyConfigSchema"
+                      metadataKey="provider"
+                      :is-editing="updatingMode"
+                    />
+                  </div>
+                </details>
+              </v-form>
             </div>
 
             <div v-else class="provider-empty-state">
@@ -264,19 +285,21 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="showProviderEditDialog" width="800">
+    <v-dialog v-model="showProviderEditDialog" width="700">
       <v-card>
         <v-card-title class="text-h3 pa-4 pb-0 pl-6">
           {{ providerEditDialogTitle }}
         </v-card-title>
         <v-card-text class="py-4 config-form">
-          <AstrBotConfig
-            v-if="providerEditData"
-            :iterable="providerEditData"
-            :metadata="providerModelConfigSchema"
-            metadataKey="provider"
-            :is-editing="true"
-          />
+          <v-form ref="providerEditForm" @submit.prevent="saveEditedProvider">
+            <AstrBotConfig
+              v-if="providerEditData"
+              :iterable="providerEditData"
+              :metadata="providerModelConfigSchema"
+              metadataKey="provider"
+              :is-editing="true"
+            />
+          </v-form>
         </v-card-text>
         <v-card-actions class="pa-4">
           <v-spacer></v-spacer>
@@ -318,6 +341,7 @@ import { useProviderModelConfigDialog } from '@/composables/useProviderModelConf
 import { useProviderSources } from '@/composables/useProviderSources'
 
 const props = defineProps({
+  embedded: { type: Boolean, default: false },
   defaultTab: {
     type: String,
     default: 'chat_completion'
@@ -366,11 +390,13 @@ const {
   supportsAudioInput,
   supportsToolCall,
   supportsReasoning,
+  getModelMetadata,
   formatContextLimit,
   updateDefaultTab,
   selectProviderSource,
   addProviderSource,
   deleteProviderSource,
+  providerSourceForm,
   saveProviderSource,
   fetchAvailableModels,
   buildModelProviderConfig,
@@ -385,14 +411,95 @@ const {
   showMessage
 })
 
+const decisionHintKeys = {
+  system_one_decision: 'decisionHints',
+  openai_decision: 'openaiDecisionHints'
+}
+
+const speechHintKeys = {
+  deepseek_tts_api: 'deepseekTtsHints',
+  deepseek_stt_api: 'deepseekSttHints',
+  stepfun_tts_api: 'stepfunTtsHints'
+}
+
+const legacyConfigSchema = computed(() => {
+  const schema = JSON.parse(JSON.stringify(configSchema.value || {}))
+  const providerType = selectedLegacyProvider.value?.type
+  if (providerType === 'volcengine_tts') {
+    for (const key of ['timeout', 'volcengine_speed_ratio']) {
+      const item = schema.provider?.items?.[key]
+      if (item) item.required = false
+    }
+    return schema
+  }
+  const hintKey = decisionHintKeys[providerType]
+  const speechHintKey = speechHintKeys[providerType]
+  if (!hintKey && !speechHintKey) return schema
+
+  const items = schema.provider?.items
+  if (!items) return schema
+  if (hintKey) {
+    if (items.key) {
+      items.key.type = 'string'
+      delete items.key.items
+    }
+    // The schema only shows these fields for System One; every decision type uses them.
+    for (const field of ['total_timeout', 'max_concurrency']) {
+      if (items[field]) delete items[field].condition
+    }
+    if (items.api_base) items.api_base.hint = tm(`providers.${hintKey}.apiBase`)
+    if (items.model && providerType === 'openai_decision') {
+      items.model.hint = tm('providers.openaiDecisionHints.model')
+    } else if (items.model) {
+      items.model.hint = tm('providers.decisionHints.model')
+    }
+    if (items.custom_headers) {
+      items.custom_headers.hint = tm('providers.decisionHints.customHeaders')
+    }
+  }
+  if (speechHintKey && items.api_base) {
+    items.api_base.hint = tm(`providers.${speechHintKey}.apiBase`)
+  }
+  if (providerType === 'stepfun_tts_api' && items.model) {
+    items.model.hint = tm('providers.stepfunTtsHints.model')
+  }
+  return schema
+})
+
 const unsavedLegacyProviderMarker = Symbol('unsavedLegacyProvider')
 const legacyProviderDrafts = ref([])
+const legacyProviderForm = ref(null)
 const selectedLegacyProvider = ref(null)
 const newSelectedProviderConfig = ref({})
 const newProviderOriginalId = ref('')
 const updatingMode = ref(false)
 const loading = ref(false)
 const isLegacyProviderModified = ref(false)
+const legacyConfigSections = computed(() => {
+  const config = newSelectedProviderConfig.value
+  if (!decisionHintKeys[config.type]) return { basic: config, advanced: null }
+
+  const advancedFields = new Set([
+    'timeout', 'total_timeout', 'max_concurrency',
+    'proxy', 'custom_headers'
+  ])
+  const basic = {}
+  const advanced = {}
+  for (const key of Object.keys(config)) {
+    const property = {
+      get() {
+        return config[key]
+      },
+      set(value) {
+        config[key] = value
+      }
+    }
+    // Keep hidden fields accessible to schema conditions in both sections.
+    Object.defineProperty(basic, key, { ...property, enumerable: !advancedFields.has(key) })
+    Object.defineProperty(advanced, key, { ...property, enumerable: advancedFields.has(key) })
+  }
+  return { basic, advanced }
+})
 const showManualModelDialog = ref(false)
 let suppressLegacyProviderWatch = false
 
@@ -404,6 +511,7 @@ const displayedLegacyProviders = computed(() => [
 ])
 
 const {
+  providerEditForm,
   showProviderEditDialog,
   providerEditData,
   savingProviders,
@@ -415,6 +523,7 @@ const {
 } = useProviderModelConfigDialog({
   selectedProviderSource,
   configSchema,
+  getModelMetadata,
   buildModelProviderConfig,
   modelAlreadyConfigured,
   loadConfig,
@@ -566,6 +675,9 @@ function selectLegacyProvider(provider) {
   if (defaultConfig) {
     mergeConfigWithOrder(newSelectedProviderConfig.value, provider, defaultConfig)
   }
+  if (provider.type === 'system_one_decision') {
+    delete newSelectedProviderConfig.value.probability_tolerance
+  }
 
   updatingMode.value = !provider[unsavedLegacyProviderMarker]
   isLegacyProviderModified.value = Boolean(provider[unsavedLegacyProviderMarker])
@@ -576,6 +688,8 @@ function selectLegacyProvider(provider) {
 
 async function saveLegacyProvider() {
   if (!selectedLegacyProvider.value) return
+  if (selectedLegacyProvider.value.type !== 'volcengine_tts'
+    && legacyProviderForm.value && !(await legacyProviderForm.value.validate()).valid) return
 
   loading.value = true
   const wasUpdating = updatingMode.value
@@ -673,6 +787,16 @@ async function testSingleProvider(provider) {
   min-height: 0;
 }
 
+.provider-page--embedded .provider-content {
+  max-width: none;
+  padding: 0;
+}
+
+.provider-page--embedded .provider-workbench {
+  border: 0;
+  border-radius: 0;
+}
+
 .provider-tabs-scroll {
   flex: 0 0 auto;
   overflow-x: auto;
@@ -695,7 +819,7 @@ async function testSingleProvider(provider) {
   align-items: center;
   background: transparent;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-control);
   color: rgba(var(--v-theme-on-surface), 0.58);
   cursor: pointer;
   display: inline-flex;
@@ -724,6 +848,7 @@ async function testSingleProvider(provider) {
 }
 
 .provider-content {
+  container: provider-workbench / inline-size;
   display: flex;
   flex: 1;
   margin: 0 auto;
@@ -735,7 +860,7 @@ async function testSingleProvider(provider) {
 
 .provider-workbench {
   border: 1px solid var(--provider-border);
-  border-radius: 16px;
+  border-radius: var(--astrbot-radius-card);
   background: var(--provider-surface);
   display: grid;
   flex: 1;
@@ -758,19 +883,22 @@ async function testSingleProvider(provider) {
 
 .provider-workbench__main {
   display: flex;
+  overflow: auto;
 }
 
 .provider-config-shell {
+  container: provider-config / inline-size;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 
 .provider-config-header {
   background: var(--provider-surface);
   display: flex;
+  flex-wrap: wrap;
   flex: 0 0 auto;
   justify-content: space-between;
   align-items: flex-start;
@@ -812,7 +940,7 @@ async function testSingleProvider(provider) {
   flex: 1;
   min-height: 0;
   overscroll-behavior: contain;
-  overflow-y: auto;
+  overflow: auto;
   scrollbar-gutter: stable;
 }
 
@@ -874,9 +1002,9 @@ async function testSingleProvider(provider) {
   color: rgba(var(--v-theme-on-surface), 0.56);
 }
 
-@media (max-width: 960px) {
+@container provider-workbench (max-width: 960px) {
   .provider-workbench {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1px minmax(0, 1fr);
   }
 
@@ -908,10 +1036,6 @@ async function testSingleProvider(provider) {
 @media (max-width: 600px) {
   .provider-tabs-scroll {
     padding-inline: 4px;
-  }
-
-  .provider-workbench {
-    border-radius: 12px;
   }
 
   .provider-tab {

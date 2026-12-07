@@ -41,8 +41,8 @@ AstrBot 默认配置如下：
             "interval": "1.5,3.5",
             "log_base": 2.6,
             "words_count_threshold": 150,
-            "regex": ".*?[。？！~…]+|.+$",
-            "content_cleanup_rule": "",
+            "regex": "(?>“[^”]*”|\\[[^\\]]*\\]|「[^」]*」|（[^）]*）|[^。])*?。|[\\s\\S]+\\Z",
+            "content_cleanup_rule": "[。.]+(?=\\s*\\Z)",
         },
         "no_permission_reply": True,
         "empty_mention_waiting": True,
@@ -165,6 +165,8 @@ AstrBot 默认配置如下：
 
 是否启用「隔离对话」。默认为 `false`。启用后，支持隔离的渠道会为每位群成员使用独立上下文；不支持隔离的渠道仍使用原有上下文。`/new` 和 `/reset` 的权限由[指令管理设置](../use/command.md)决定，默认跟随对话是否隔离。
 
+该开关同时会改写群消息的会话标识，但**仅对支持隔离的渠道生效**（不支持隔离的渠道不改写）：`session_id` 变为平台相关的复合 ID（如 QQ 上为 `发送者ID_群ID`，钉钉上仅为 `发送者ID`），`unified_msg_origin` 也随之变化。插件如需以群为单位存储或查询数据，应使用 `event.get_group_id()` 获取原始群号，详见[处理消息事件](./star/guides/listen-message-event.md)。
+
 #### `platform_settings.rate_limit`
 
 当消息速率超过限制时的处理策略。`time` 为时间窗口，`count` 为消息数量，`strategy` 为限制策略。`stall` 为等待，`discard` 为丢弃。
@@ -225,8 +227,8 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 - `interval`: 分段间隔时间。对于 `random` 方法，填写两个逗号分隔的数字，表示最小和最大间隔时间（单位：秒）。对于 `log` 方法，填写一个数字，表示对数基底。默认为 `"1.5,3.5"`。
 - `log_base`: 对数基底，仅在 `interval_method` 为 `log` 时适用。默认为 `2.6`。
 - `words_count_threshold`: 分段回复的字数上限。只有字数小于此值的消息才会被分段，超过此值的长消息将直接发送（不分段）。默认为 `150`。
-- `regex`: 用于分隔一段消息。默认情况下会根据句号、问号等标点符号分隔。`re.findall(r'<regex>', text)`。默认值为 `".*?[。？！~…]+|.+$"`。
-- `content_cleanup_rule`: 移除分段后的内容中的指定的内容。支持正则表达式。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。`re.sub(r'<regex>', '', text)`。
+- `regex`: 用于分段的正则表达式。默认按成对引号和括号外的中文句号分段，保留引号和括号内的标点。
+- `content_cleanup_rule`: 用于清理每段内容的正则表达式。默认移除每段末尾的中英文句号，更符合常见的中文群聊风格。比如`我到了。你慢慢来。`会分成`我到了`和`你慢慢来`两条消息。
 
 #### `platform_settings.no_permission_reply`
 
@@ -296,7 +298,7 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 
 网页搜索提供商类型。默认为 `tavily`。目前支持 `serpapi`、`deepseek`、`tavily`、`bocha`、`baidu_ai_search`、`brave`、`firecrawl`、`exa`、`anysearch`。
 
-- `serpapi`：使用 SerpApi Google Search、Google Images Light、Google Finance 和 Google Scholar。
+- `serpapi`：使用 SerpApi Google Search、Google News、Google Images Light、Google Finance 和 Google Scholar。
 - `deepseek`：使用 DeepSeek Search API。
 - `tavily`：使用 Tavily 搜索引擎。
 - `bocha`：使用 BoCha 搜索引擎。
@@ -328,7 +330,7 @@ DeepSeek 搜索引擎的 API Key 列表。使用 `deepseek` 作为网页搜索�
 
 #### `provider_settings.websearch_serpapi_key`
 
-SerpApi Google Search、Google Images Light、Google Finance 和 Google Scholar 共用的 API Key 列表。使用 `serpapi` 作为网页搜索提供商时需要填写。前往 [SerpApi](https://serpapi.com/manage-api-key) 获取 Key。多个 Key 轮询使用，鉴权或额度错误时会尝试下一个 Key。
+SerpApi Google Search、Google News、Google Images Light、Google Finance 和 Google Scholar 共用的 API Key 列表。使用 `serpapi` 作为网页搜索提供商时需要填写。前往 [SerpApi](https://serpapi.com/manage-api-key) 获取 Key。多个 Key 轮询使用，鉴权或额度错误时会尝试下一个 Key。
 
 #### `provider_settings.web_search_link`
 
@@ -507,7 +509,7 @@ AstrBot API 的地址。用于渲染 Markdown 图片。当 `t2i_strategy` 为 `r
 
 ### `http_proxy`
 
-HTTP 代理。如 `http://localhost:7890`。Docker 部署时请填写 AstrBot 容器能访问到的地址，见 [Docker 部署](/deploy/astrbot/docker.md)。
+HTTP 代理。如 `http://localhost:7890`。Docker 部署时请填写 AstrBot 容器能访问到的地址，见 [Docker 部署](../deploy/astrbot/docker.md)。
 
 ### `no_proxy`
 

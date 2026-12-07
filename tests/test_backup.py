@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +31,7 @@ from astrbot.core.backup.importer import (
 from astrbot.core.config.default import VERSION
 from astrbot.core.db import po
 from astrbot.core.db.po import (
+    AgentConfigRecord,
     ApiKey,
     ConversationV2,
     DashboardTrustedDevice,
@@ -38,6 +40,12 @@ from astrbot.core.db.po import (
     UmoSender,
 )
 from astrbot.core.db.sqlite import SQLiteDatabase
+from astrbot.core.message.interactive_ui import (
+    ViewActionRequest,
+    ViewResult,
+    ViewSpec,
+    ViewStore,
+)
 from astrbot.core.utils.upload import UploadTooLargeError
 from astrbot.core.utils.version_comparator import VersionComparator
 from astrbot.dashboard.services.backup_service import (
@@ -1120,6 +1128,8 @@ class TestModelMappings:
             and issubclass(model, SQLModel)
             and "__table__" in vars(model)
         }
+        # The V2 mapping is retained only for migration and legacy backup imports.
+        assert models.pop("conversations") is ConversationV2
         assert MAIN_DB_MODELS.keys().isdisjoint(EXCLUDED_MAIN_DB_MODELS)
         assert models == MAIN_DB_MODELS | EXCLUDED_MAIN_DB_MODELS
         assert EXCLUDED_MAIN_DB_MODELS == {
@@ -1130,7 +1140,8 @@ class TestModelMappings:
         """测试主数据库模型映射包含预期的表"""
         expected_tables = [
             "platform_stats",
-            "conversations",
+            "conversations_v3",
+            "conversation_events",
             "personas",
             "preferences",
             "chatui_projects",
@@ -1221,6 +1232,20 @@ class TestBackupIntegration:
         ("model", "data"),
         [
             (
+                AgentConfigRecord,
+                {
+                    "config_id": "c584220d-a53c-4499-89ad-0724d6f8ab2e",
+                    "name": "Researcher",
+                    "description": "Research delegated tasks",
+                    "enabled": False,
+                    "runtime": "astrbot",
+                    "config": {
+                        "persona": {"persona_id": "researcher"},
+                        "model": {"provider_id": "chat-provider"},
+                    },
+                },
+            ),
+            (
                 UmoAlias,
                 {
                     "umo": "qq:GroupMessage:123",
@@ -1279,7 +1304,10 @@ class TestBackupIntegration:
                 },
             ),
         ],
-        ids=["umo-alias", "umo-sender", "provider-stats", "api-key", "revoked-api-key"],
+        ids=[
+            "agent-config", "umo-alias", "umo-sender", "provider-stats",
+            "api-key", "revoked-api-key",
+        ],
     )
     async def test_persistent_models_roundtrip(
         self, tmp_path, monkeypatch, model, data
@@ -1306,7 +1334,10 @@ class TestBackupIntegration:
             async with target.get_db() as session:
                 async with session.begin():
                     primary_key = next(iter(model.__table__.primary_key)).name
-                    session.add(model(**(data | {primary_key: 999})))
+                    stale_key = (
+                        "stale-record" if isinstance(data.get(primary_key), str) else 999
+                    )
+                    session.add(model(**(data | {primary_key: stale_key})))
             exporter = AstrBotExporter(
                 main_db=source, config_path=str(tmp_path / "missing-config.json")
             )
@@ -1321,6 +1352,56 @@ class TestBackupIntegration:
             if model is ApiKey:
                 active = await target.get_active_api_key_by_hash(data["key_hash"])
                 assert (active is None) == (data.get("revoked_at") is not None)
+        finally:
+            await source.engine.dispose()
+            await target.engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_interactive_view_and_action_roundtrip(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+        source = SQLiteDatabase(str(tmp_path / "source.db"))
+        target = SQLiteDatabase(str(tmp_path / "target.db"))
+        try:
+            await source.initialize()
+            store = ViewStore(Path(source.db_path))
+            view = store.create(
+                "demo",
+                ViewSpec(name="counter", target="chat_message", actions=["demo:add"]),
+                ViewResult(name="counter", data={"count": 0}, text="Counter"),
+                owner="alice",
+                session_id="session-1",
+                platform_id="webchat",
+                history_platform_id="webchat",
+                run_id="run-1",
+            )
+            history = await source.insert_platform_message_history(
+                "webchat",
+                "session-1",
+                {"type": "bot", "message": [{"type": "view", "id": view["id"]}]},
+            )
+            store.bind_message(
+                view["id"],
+                str(history.id),
+                platform_id="webchat",
+                session_id="session-1",
+                history_platform_id="webchat",
+            )
+            action = ViewActionRequest(
+                action_id="demo:add", interaction_id="click-1", expected_revision=1
+            )
+            store.begin(view["id"], action)
+            receipt = store.finish(view["id"], "click-1", {"count": 1})
+            archive = await AstrBotExporter(
+                source, config_path=str(tmp_path / "missing-config.json")
+            ).export_all(str(tmp_path / "backups"))
+
+            result = await AstrBotImporter(target).import_all(archive)
+            assert result.success, result.errors
+            restored = ViewStore(Path(target.db_path))
+            assert restored.get(view["id"]) == store.get(view["id"])
+            assert restored.begin(view["id"], action) == receipt
+            restored_history = await target.get_platform_message_history_by_id(history.id)
+            assert restored_history.content == history.content
         finally:
             await source.engine.dispose()
             await target.engine.dispose()
@@ -1884,3 +1965,43 @@ class TestBackupUploadLimits:
             {"upload_id": upload_id}, owner="alice"
         )
         assert result["size"] == 100
+
+
+@pytest.mark.asyncio
+async def test_kb_restore_preserves_sparse_document_ids(tmp_path):
+    """Restoring sparse KB documents preserves integer IDs for FAISS and FTS."""
+    from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB
+
+    orig_dir, rest_dir = tmp_path / "orig", tmp_path / "rest" / "kb1"
+    orig_dir.mkdir()
+    rest_dir.mkdir(parents=True)
+    vecs = {"alpha": [1.0, 0.0], "bravo": [0.5, 0.5], "charlie": [0.0, 1.0]}
+    provider = MagicMock(get_dim=MagicMock(return_value=2))
+    provider.get_embedding = AsyncMock(side_effect=lambda c: vecs[c])
+
+    orig = FaissVecDB(str(orig_dir / "doc.db"), str(orig_dir / "index.faiss"), provider)
+    await orig.initialize()
+    try:
+        for name in ("alpha", "bravo", "charlie"):
+            await orig.insert(name, id=name)
+        await orig.delete("bravo")
+        docs = await orig.document_storage.get_documents({})
+    finally:
+        await orig.close()
+
+    await AstrBotImporter(
+        MagicMock(), kb_root_dir=str(tmp_path / "rest")
+    )._import_kb_documents("kb1", {"documents": docs})
+    shutil.copyfile(orig_dir / "index.faiss", rest_dir / "index.faiss")
+
+    rest = FaissVecDB(str(rest_dir / "doc.db"), str(rest_dir / "index.faiss"), provider)
+    await rest.initialize()
+    try:
+        assert [r.data["doc_id"] for r in await rest.retrieve("charlie", k=1)] == [
+            "charlie"
+        ]
+        sparse = await rest.document_storage.search_sparse(["charlie"], limit=1)
+        assert [(d["id"], d["doc_id"]) for d in sparse] == [(3, "charlie")]
+        assert await rest.insert("alpha", id="delta") == 4
+    finally:
+        await rest.close()

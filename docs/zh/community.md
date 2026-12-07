@@ -24,6 +24,15 @@
 - 17 群：201300335
 - 18 群：167034393
 - 闲聊群：975206796
+- 开发群：1039761811
+
+### 腾讯频道
+
+https://pd.qq.com/s/7o9bthcr47
+
+### 调查问卷
+
+- [【腾讯文档】AstrBot 社区问题反馈 & 功能许愿箱（30秒极速提交）](https://docs.qq.com/form/page/DV0JFdWFFc09KRnN0)
 
 ### Discord
 
