@@ -119,6 +119,13 @@ class SilentToolExecutor:
 
     @staticmethod
     async def execute(tool, run_context, **tool_args):
+        """Complete without yielding any tool result.
+
+        Args:
+            tool: Tool passed by the runner.
+            run_context: Context for the tool execution.
+            **tool_args: Arguments supplied for the tool call.
+        """
         if False:
             yield None
 
