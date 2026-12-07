@@ -9,7 +9,7 @@ import {
 } from "vue";
 import axios from "axios";
 import DOMPurify from "dompurify";
-import MarkdownIt from "markdown-it";
+import MarkdownIt from "markdown-it-ts";
 import defaultPluginIcon from "/favicon.svg";
 import { pluginApi } from "@/api/v1";
 import { useI18n } from "@/i18n/composables";
@@ -38,6 +38,7 @@ const props = defineProps({
 const { tm, router } = props.state;
 const { locale } = useI18n();
 const {
+  categoryName,
   pluginName,
   pluginDesc: resolvePluginDesc,
   pluginViewTitle,
@@ -99,7 +100,9 @@ const renderedChangelog = ref("");
 const expandedCommandGroups = ref(new Set());
 const logoLoadFailed = ref(false);
 const detailPageRef = ref(null);
+const detailHeaderRef = ref(null);
 const isHeaderStuck = ref(false);
+let scrollContainer = null;
 const pluginDetail = ref(null);
 
 const pluginData = computed(() => pluginDetail.value || props.plugin);
@@ -155,16 +158,67 @@ const authorDisplay = computed(() => {
   return typeof author === "string" ? author.trim() : "";
 });
 
-const categoryDisplay = computed(() => {
-  const rawCategory =
-    pluginData.value?.category || props.marketPlugin?.category || "";
-  const category = String(rawCategory || "").trim();
-  if (!category) return "";
+const getHttpsHref = (value) => {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.href : "";
+  } catch {
+    return "";
+  }
+};
 
-  const normalized = category.toLowerCase().replace(/\s+/g, "_");
-  const label = tm(`market.categories.${normalized}`);
-  return label === `market.categories.${normalized}` ? category : label;
+const contributorsDisplay = computed(() => {
+  const contributors = pluginData.value?.contributors;
+  if (!Array.isArray(contributors)) return [];
+  return contributors.flatMap((contributor) => {
+    const name = contributor?.name;
+    if (typeof name !== "string" || !name.trim()) return [];
+    const address = contributor.contact?.email;
+    const email = typeof address === "string" ? address.trim() : "";
+    const emailHref = /^[^\s@\uD800-\uDFFF]+@[^\s@\uD800-\uDFFF]+$/u.test(email)
+      ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
+      : "";
+    const homepageHref = getHttpsHref(contributor.contact?.homepage);
+    return [{ name: name.trim(), email, emailHref, homepageHref }];
+  });
 });
+
+const fundingDisplay = computed(() => {
+  const funding = pluginData.value?.links?.funding;
+  if (!funding || typeof funding !== "object" || Array.isArray(funding)) {
+    return [];
+  }
+
+  const platformLabels = {
+    github: "GitHub Sponsors",
+    afdian: tm("detail.info.fundingAfdian"),
+    open_collective: "Open Collective",
+    buy_me_a_coffee: "Buy Me a Coffee",
+    patreon: "Patreon",
+    ko_fi: "Ko-fi",
+  };
+  const links = Object.entries(platformLabels).flatMap(([platform, label]) => {
+    const href = getHttpsHref(funding[platform]);
+    return href ? [{ label, href }] : [];
+  });
+
+  if (Array.isArray(funding.custom)) {
+    for (const value of funding.custom) {
+      const href = getHttpsHref(value);
+      if (href) links.push({ label: new URL(href).hostname, href });
+    }
+  }
+  return links;
+});
+
+const categoryDisplay = computed(() =>
+  categoryName(
+    isMarketDetail.value
+      ? props.marketPlugin?.market_category
+      : pluginData.value?.install_source?.category,
+  ),
+);
 
 const authorWebsite = computed(() => {
   const plugin = pluginData.value || {};
@@ -265,7 +319,13 @@ const infoRows = computed(() => {
       value: versionDisplay.value,
       optional: true,
     },
-    { label: tm("detail.info.author"), value: authorDisplay.value },
+    contributorsDisplay.value.length
+      ? {
+          label: tm("detail.info.contributors"),
+          value: contributorsDisplay.value,
+          kind: "contributors",
+        }
+      : { label: tm("detail.info.author"), value: authorDisplay.value },
     {
       label: tm("detail.info.category"),
       value: categoryDisplay.value,
@@ -311,6 +371,24 @@ const infoRows = computed(() => {
       optional: true,
     },
   ];
+
+  const linkLabels = {
+    homepage: tm("detail.info.pluginHomepage"),
+    issues: tm("detail.info.issues"),
+    documentation: tm("detail.info.documentation"),
+    community: tm("detail.info.community"),
+  };
+  for (const [key, label] of Object.entries(linkLabels)) {
+    const value = pluginData.value?.links?.[key];
+    const href = getHttpsHref(value);
+    if (href) rows.push({ label, value: value.trim(), href });
+  }
+  rows.push({
+    label: tm("detail.info.funding"),
+    value: fundingDisplay.value,
+    kind: "funding",
+    optional: true,
+  });
 
   return rows.filter(
     (row) =>
@@ -646,12 +724,22 @@ const handleDocsClick = (event) => {
 };
 
 const updateHeaderStuckState = () => {
-  const scrollTop =
-    document.scrollingElement?.scrollTop ||
-    document.documentElement.scrollTop ||
-    window.scrollY ||
-    0;
-  isHeaderStuck.value = scrollTop > 0;
+  const headerEl = detailHeaderRef.value;
+  const scrollTop = scrollContainer
+    ? scrollContainer.scrollTop
+    : window.scrollY;
+  const containerTop = scrollContainer
+    ? scrollContainer.getBoundingClientRect().top
+    : 0;
+  const containerPaddingTop = scrollContainer
+    ? parseFloat(getComputedStyle(scrollContainer).paddingTop) || 0
+    : 0;
+  const stickyTop = parseFloat(getComputedStyle(headerEl).top) || 0;
+
+  isHeaderStuck.value =
+    scrollTop > 0 &&
+    headerEl.getBoundingClientRect().top <=
+      containerTop + containerPaddingTop + stickyTop + 1;
 };
 
 const scrollToHashTarget = async () => {
@@ -843,26 +931,41 @@ watch(
 );
 
 onMounted(() => {
+  let node = detailHeaderRef.value.parentElement;
+  while (
+    node &&
+    node !== document.body &&
+    node !== document.documentElement
+  ) {
+    if (/(auto|scroll|overlay)/.test(getComputedStyle(node).overflowY)) {
+      scrollContainer = node;
+      break;
+    }
+    node = node.parentElement;
+  }
+
   updateHeaderStuckState();
   scrollToHashTarget();
-  window.addEventListener("scroll", updateHeaderStuckState, { passive: true });
-  document.addEventListener("scroll", updateHeaderStuckState, {
-    capture: true,
-    passive: true,
-  });
+  (scrollContainer || window).addEventListener(
+    "scroll",
+    updateHeaderStuckState,
+    { passive: true },
+  );
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("scroll", updateHeaderStuckState);
-  document.removeEventListener("scroll", updateHeaderStuckState, {
-    capture: true,
-  });
+  (scrollContainer || window).removeEventListener(
+    "scroll",
+    updateHeaderStuckState,
+  );
+  scrollContainer = null;
 });
 </script>
 
 <template>
   <div ref="detailPageRef" class="plugin-detail-page">
     <div
+      ref="detailHeaderRef"
       class="detail-header"
       :class="{ 'detail-header--stuck': isHeaderStuck }"
     >
@@ -1052,6 +1155,28 @@ onBeforeUnmount(() => {
                 >
                   {{ row.actionText }}
                 </v-btn>
+                <ul
+                  v-else-if="row.kind === 'contributors'"
+                  class="detail-contributors"
+                >
+                  <li v-for="(contributor, index) in row.value" :key="index">
+                    <span>{{ contributor.name }}</span>
+                    <a
+                      v-if="contributor.emailHref"
+                      :href="contributor.emailHref"
+                    >
+                      {{ contributor.email }}
+                    </a>
+                    <a
+                      v-if="contributor.homepageHref"
+                      :href="contributor.homepageHref"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    >
+                      {{ contributor.homepageHref }}
+                    </a>
+                  </li>
+                </ul>
                 <div v-else-if="row.kind === 'tags'" class="detail-tags">
                   <v-chip
                     v-for="tag in row.value"
@@ -1066,6 +1191,27 @@ onBeforeUnmount(() => {
                 </div>
                 <div v-else-if="row.kind === 'platforms'" class="detail-tags">
                   <PluginPlatformChip :platforms="row.value" />
+                </div>
+                <div
+                  v-else-if="row.kind === 'funding'"
+                  class="d-flex flex-wrap ga-3"
+                >
+                  <a
+                    v-for="(link, index) in row.value"
+                    :key="index"
+                    :href="link.href"
+                    :title="link.href"
+                    class="detail-link"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    <span>{{ link.label }}</span>
+                    <v-icon
+                      icon="mdi-open-in-new"
+                      size="16"
+                      aria-hidden="true"
+                    />
+                  </a>
                 </div>
                 <button
                   v-else-if="row.href"
@@ -1155,10 +1301,10 @@ onBeforeUnmount(() => {
 }
 
 .detail-header--stuck::before {
-  background: rgb(var(--v-theme-surface));
+  background: rgb(var(--v-theme-background));
   box-shadow: 0 1px 0 rgba(var(--v-border-color), var(--v-border-opacity));
   content: "";
-  inset: 0 calc(50% - 50vw);
+  inset: -10px calc(50% - 50vw) 0;
   position: absolute;
   z-index: -1;
 }
@@ -1329,10 +1475,10 @@ onBeforeUnmount(() => {
   background-color: rgba(var(--v-theme-primary), 0.1);
   border-radius: 4px;
   font-size: 0.9em;
-  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 2px 6px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .command-cell code.command-code--group {
@@ -1356,6 +1502,17 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.detail-contributors {
+  list-style: none;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+
+.detail-contributors a {
+  color: rgb(var(--v-theme-primary));
+  margin-inline-start: 8px;
 }
 
 .detail-tags {
