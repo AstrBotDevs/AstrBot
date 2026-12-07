@@ -35,6 +35,7 @@ from astrbot.core.db.po import (
     ApiKey,
     ConversationV2,
     DashboardTrustedDevice,
+    Preference,
     ProviderStat,
     UmoAlias,
     UmoSender,
@@ -263,6 +264,53 @@ class TestAstrBotExporter:
             assert "manifest.json" in namelist
             assert "databases/main_db.json" in namelist
             assert "config/cmd_config.json" in namelist
+
+    @pytest.mark.asyncio
+    async def test_main_db_export_failure_aborts_archive(self, tmp_path, monkeypatch):
+        """A serialization failure must not become an empty table in a valid ZIP."""
+        db = SQLiteDatabase(str(tmp_path / "main.db"))
+        await db.initialize()
+        try:
+            async with db.get_db() as session, session.begin():
+                session.add(
+                    Preference(
+                        scope="global",
+                        scope_id="global",
+                        key="theme",
+                        value={"value": "dark"},
+                    )
+                )
+                session.add(
+                    Preference(
+                        scope="global",
+                        scope_id="global",
+                        key="accent",
+                        value={"value": "blue"},
+                    )
+                )
+
+            monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+            exporter = AstrBotExporter(
+                main_db=db,
+                config_path=str(tmp_path / "missing-config.json"),
+            )
+            model_to_dict = exporter._model_to_dict
+
+            def fail_on_accent(record):
+                if isinstance(record, Preference) and record.key == "accent":
+                    raise ValueError("forced serialization failure")
+                return model_to_dict(record)
+
+            monkeypatch.setattr(exporter, "_model_to_dict", fail_on_accent)
+            with pytest.raises(ValueError, match="forced serialization failure"):
+                await exporter.export_all(output_dir=str(tmp_path / "backups"))
+
+            assert list((tmp_path / "backups").glob("astrbot_backup_*.zip")) == []
+            async with db.get_db() as session:
+                keys = (await session.execute(select(Preference.key))).scalars().all()
+                assert set(keys) == {"theme", "accent"}
+        finally:
+            await db.engine.dispose()
 
 
 class TestAstrBotImporter:

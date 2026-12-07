@@ -324,7 +324,7 @@ class AstrBotExporter:
                     )
                 except Exception as e:
                     logger.warning(f"导出表 {table_name} 失败: {e}")
-                    export_data[table_name] = []
+                    raise
 
         return export_data
 
