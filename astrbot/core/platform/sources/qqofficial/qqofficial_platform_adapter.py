@@ -397,14 +397,21 @@ class QQOfficialPlatformAdapter(Platform):
                 session.session_id.rsplit("_", 1)[-1],
             )
 
+        msg_id = self._session_last_message_id.get(session.session_id)
         message_chains = QQOfficialMessageEvent._split_message_chain_by_media(
             message_chain
         )
-        if len(message_chains) > 1:
-            for split_message_chain in message_chains:
-                await self._send_by_session_common(session, split_message_chain)
-            return
+        for chunk in message_chains:
+            await QQOfficialPlatformAdapter._send_session_chunk(
+                self, session, chunk, msg_id
+            )
 
+    async def _send_session_chunk(
+        self,
+        session: MessageSesion,
+        message_chain: MessageChain,
+        msg_id: str | None,
+    ) -> None:
         (
             plain_text,
             image_base64,
@@ -448,7 +455,6 @@ class QQOfficialPlatformAdapter(Platform):
             return
 
         # 主动推送不需要 msg_id，见 https://github.com/AstrBotDevs/AstrBot/issues/7904
-        msg_id = self._session_last_message_id.get(session.session_id)
         scene = self._session_scene.get(session.session_id)
         allow_group_proactive_send = (
             session.message_type == MessageType.GROUP_MESSAGE
