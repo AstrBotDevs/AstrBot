@@ -1,6 +1,7 @@
 import asyncio
 from unittest.mock import AsyncMock
 
+import numpy as np
 import pytest
 
 from astrbot.core.db.vec_db.faiss_impl.embedding_storage import EmbeddingStorage
@@ -136,6 +137,53 @@ async def test_insert_batch_rejects_embedding_content_count_mismatch() -> None:
     }
     vec_db.embedding_provider.get_embeddings_batch.assert_not_awaited()
     vec_db.document_storage.insert_documents_batch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_retrieve_does_not_truncate_ranked_ids_at_storage_limit() -> None:
+    vec_db = FaissVecDB.__new__(FaissVecDB)
+    vec_db.embedding_provider = AsyncMock()
+    vec_db.embedding_provider.get_embedding.return_value = [0.1]
+    vec_db.embedding_storage = AsyncMock()
+
+    # The closest document has the highest id, so an unordered limit applied
+    # to the id lookup would drop it before the ranked order is restored.
+    ranked_ids = [101] + list(range(1, 101))
+    vec_db.embedding_storage.search.return_value = (
+        np.zeros((1, len(ranked_ids))),
+        np.array([ranked_ids]),
+    )
+
+    async def get_documents(
+        metadata_filters: dict,
+        ids: list[int] | None = None,
+        offset: int | None = 0,
+        limit: int | None = 100,
+    ) -> list[dict]:
+        docs = [
+            {"id": doc_id, "text": f"doc-{doc_id}"}
+            for doc_id in sorted(ids if ids is not None else [])
+            if doc_id != -1
+        ]
+        return docs if limit is None else docs[:limit]
+
+    vec_db.document_storage = AsyncMock()
+    vec_db.document_storage.get_documents.side_effect = get_documents
+
+    results = await FaissVecDB.retrieve(
+        vec_db,
+        "query",
+        k=1,
+        fetch_k=len(ranked_ids),
+        metadata_filters={"manual": "sports"},
+    )
+
+    vec_db.embedding_storage.search.assert_awaited_once()
+    assert vec_db.embedding_storage.search.await_args.kwargs["k"] == len(ranked_ids)
+    assert results[0].data["id"] == 101
+    call_kwargs = vec_db.document_storage.get_documents.await_args.kwargs
+    assert call_kwargs["limit"] is None
+    assert list(call_kwargs["ids"]) == ranked_ids
 
 
 def test_embedding_storage_rejects_zero_dimension_for_a_fresh_index(tmp_path) -> None:
