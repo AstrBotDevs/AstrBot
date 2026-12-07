@@ -7,8 +7,10 @@ from astrbot.core.config.default import WEBHOOK_SUPPORTED_PLATFORMS
 
 def _get_callback_api_base() -> str:
     try:
-        configured = astrbot_config.get("callback_api_base") or ""
-        return str(configured).strip().rstrip("/")
+        configured = astrbot_config.get("callback_api_base")
+        if not isinstance(configured, str):
+            return ""
+        return configured.strip().rstrip("/")
     except Exception as e:
         logger.error(f"获取 callback_api_base 失败: {e!s}")
         return ""
