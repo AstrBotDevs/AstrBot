@@ -567,7 +567,7 @@ async def test_gemini_unsupported_request_level_preserves_provider_level():
     assert config.thinking_config.thinking_level == types.ThinkingLevel.LOW
 
 
-def test_gemini_4_thinking_levels_match_frontend_registry():
+def test_gemini_thinking_levels_match_frontend_registry():
     import json
     from pathlib import Path
 
@@ -580,15 +580,24 @@ def test_gemini_4_thinking_levels_match_frontend_registry():
     )
     frontend_registry = json.loads(json_path.read_text(encoding="utf-8"))
 
-    assert [level.upper() for level in frontend_registry["fallback"]] == [
-        level
-        for level in gemini_source.GEMINI_4_FALLBACK_THINKING_LEVELS
-        if level != "XHIGH"
-    ]
-    assert {
-        model_id: tuple(level.upper() for level in levels)
-        for model_id, levels in frontend_registry["models"].items()
-    } == gemini_source.GEMINI_4_THINKING_LEVELS
+    for family, fallback, models in (
+        (
+            "gemini-3",
+            gemini_source.GEMINI_3_FALLBACK_THINKING_LEVELS,
+            gemini_source.GEMINI_3_THINKING_LEVELS,
+        ),
+        (
+            "gemini-4",
+            gemini_source.GEMINI_4_FALLBACK_THINKING_LEVELS,
+            gemini_source.GEMINI_4_THINKING_LEVELS,
+        ),
+    ):
+        registry = frontend_registry[family]
+        assert tuple(level.upper() for level in registry["fallback"]) == fallback
+        assert {
+            model_id: tuple(level.upper() for level in levels)
+            for model_id, levels in registry["models"].items()
+        } == models
 
 
 @pytest.mark.asyncio

@@ -365,15 +365,12 @@ class ProviderGoogleGenAI(Provider):
                 ),
                 fallback_levels,
             )
-            if is_gemini_4:
-                request_level = (payloads.get("extra_body") or {}).get(
-                    "reasoning_effort"
-                )
-                if (
-                    isinstance(request_level, str)
-                    and request_level.upper() in allowed_levels
-                ):
-                    thinking_level = request_level
+            request_level = (payloads.get("extra_body") or {}).get("reasoning_effort")
+            if (
+                isinstance(request_level, str)
+                and request_level.upper() in allowed_levels
+            ):
+                thinking_level = request_level
             if isinstance(thinking_level, str) and (
                 thinking_level := thinking_level.strip().upper()
             ) not in {"", "AUTO"}:

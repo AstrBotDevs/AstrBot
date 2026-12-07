@@ -23,10 +23,13 @@ test("shows the selectable levels for each Gemini model", () => {
   const standard = ["low", "medium", "high"];
   const extended = [...standard, "xhigh"];
   for (const [model, levels] of [
+    ["models/gemini-3.1-pro-preview", standard],
+    ["gemini-3.5-flash-lite", ["minimal", ...standard]],
     ["gemini-4-carbon", standard],
     ["models/gemini-4-argon-preview", standard],
     ["gemini-4-neon", extended],
     ["gemini-4-hydrogen-001", extended],
+    ["gemini-4-preview", standard],
     ["gemini-2.5-pro", []],
   ]) {
     const provider = { type: "googlegenai_chat_completion", model };

@@ -1,6 +1,7 @@
 import { computed, nextTick, ref, type Ref } from 'vue'
 import { providerApi } from '@/api/v1'
 import { formatContextLimit, type ProviderModelMetadata } from '@/utils/providerMetadata'
+import { geminiReasoningLevels } from '@/utils/reasoningEffort'
 
 interface UseProviderModelConfigDialogOptions {
   selectedProviderSource: Ref<any | null>
@@ -11,31 +12,6 @@ interface UseProviderModelConfigDialogOptions {
   loadConfig: () => Promise<void> | void
   tm: (key: string, params?: Record<string, string | number>) => string
   showMessage: (message: string, color?: string) => void
-}
-
-const GEMINI_3_DEFAULT_REASONING_LEVELS = ['auto', 'minimal', 'low', 'medium', 'high']
-const GEMINI_3_REASONING_LEVELS = {
-  'gemini-3.1-pro-preview': ['auto', 'low', 'medium', 'high'],
-  'gemini-3.5-flash-lite': ['auto', 'minimal', 'low', 'medium', 'high'],
-  'gemini-3.8-flash': ['auto', 'low', 'medium', 'high']
-}
-
-const GEMINI_4_DEFAULT_REASONING_LEVELS = ['auto', 'low', 'medium', 'high', 'xhigh']
-const GEMINI_4_REASONING_LEVELS = {
-  'gemini-4-carbon': ['auto', 'low', 'medium', 'high'],
-  'gemini-4-argon': ['auto', 'low', 'medium', 'high'],
-  'gemini-4-neon': ['auto', 'low', 'medium', 'high', 'xhigh'],
-  'gemini-4-hydrogen': ['auto', 'low', 'medium', 'high', 'xhigh']
-}
-
-function geminiReasoningLevels(modelName: string) {
-  const isGemini4 = modelName.startsWith('gemini-4')
-  if (!isGemini4 && !modelName.startsWith('gemini-3') && !modelName.startsWith('gemini-3.')) return
-
-  const modelLevels = isGemini4 ? GEMINI_4_REASONING_LEVELS : GEMINI_3_REASONING_LEVELS
-  return Object.entries(modelLevels).find(([modelId]) =>
-    modelName === modelId || modelName.startsWith(`${modelId}-`)
-  )?.[1] ?? (isGemini4 ? GEMINI_4_DEFAULT_REASONING_LEVELS : GEMINI_3_DEFAULT_REASONING_LEVELS)
 }
 
 export function useProviderModelConfigDialog(options: UseProviderModelConfigDialogOptions) {
@@ -67,7 +43,6 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
     const schema = JSON.parse(JSON.stringify(configSchema.value))
     const hiddenKeys = ['id', 'model']
     const modelId = providerEditData.value?.model || ''
-    const modelName = modelId.toLowerCase().split('/').pop() || ''
 
     if (schema.provider.items.max_context_tokens) {
       schema.provider.items.max_context_tokens._special = 'model_context_window'
@@ -87,11 +62,11 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
         // Discard the generic reasoning suggestion from older schemas.
         delete reasoning_effort.default
         if (adapterType === 'googlegenai_chat_completion') {
-          const options = geminiReasoningLevels(modelName)
-          if (options) {
+          const levels = geminiReasoningLevels(modelId, 'config')
+          if (levels.length) {
             extraBody.template_schema.reasoning_effort = {
               ...reasoning_effort,
-              options: options.map(value => ({ title: tm(`models.reasoningEffort.${value}`), value }))
+              options: ['auto', ...levels].map(value => ({ title: tm(`models.reasoningEffort.${value}`), value }))
             }
           }
         } else {

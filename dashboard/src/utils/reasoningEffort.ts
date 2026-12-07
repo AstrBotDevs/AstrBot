@@ -1,12 +1,26 @@
 import geminiThinkingLevels from "./geminiThinkingLevels.json";
 import type { ProviderModelMetadata } from "./providerMetadata";
 
-// Known model levels mirror GEMINI_4_THINKING_LEVELS in gemini_source.py.
-export const GEMINI_4_REASONING_LEVELS: Record<string, string[]> =
-  geminiThinkingLevels.models;
-// Offer only the shared levels until a model's xhigh support is known.
-export const GEMINI_4_FALLBACK_REASONING_LEVELS: string[] =
-  geminiThinkingLevels.fallback;
+export function geminiReasoningLevels(
+  modelId: string,
+  surface: "chat" | "config",
+): string[] {
+  const model = modelId.slice(modelId.lastIndexOf("/") + 1).trim().toLowerCase();
+  const family = Object.entries(geminiThinkingLevels).find(([prefix]) =>
+    model.startsWith(prefix),
+  );
+  if (!family) return [];
+
+  const [prefix, { models, fallback }] = family;
+  const match = Object.entries(models).find(
+    ([id]) => model === id || model.startsWith(`${id}-`),
+  );
+  if (match) return match[1];
+  // Chat offers xhigh only for Gemini 4 models known to support it.
+  return surface === "chat" && prefix === "gemini-4"
+    ? fallback.filter(level => level !== "xhigh")
+    : fallback;
+}
 
 // Ordered reasoning effort spectrum (weakest to strongest).
 export const REASONING_EFFORT_LEVELS = [
@@ -45,12 +59,7 @@ export function resolveReasoningEffort(
 
   let supported = metadata?.reasoning_efforts ?? [];
   if (provider.type === "googlegenai_chat_completion") {
-    const model = provider.model?.toLowerCase().split("/").pop() ?? "";
-    supported = model.startsWith("gemini-4")
-      ? Object.entries(GEMINI_4_REASONING_LEVELS).find(
-          ([id]) => model === id || model.startsWith(`${id}-`),
-        )?.[1] ?? GEMINI_4_FALLBACK_REASONING_LEVELS
-      : [];
+    supported = geminiReasoningLevels(provider.model ?? "", "chat");
   }
   const offValue = metadata?.reasoning_off_value;
   if (offValue) {
