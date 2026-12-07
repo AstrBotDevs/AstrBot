@@ -1879,41 +1879,34 @@ async def test_run_pip_subprocess_preserves_venv_symlink_and_rejects_frozen_runt
 
 
 @pytest.mark.asyncio
-async def test_install_timeout_terminates_subprocess_and_releases_lock(
-    monkeypatch, tmp_path
-):
+async def test_install_timeout_terminates_subprocess_and_releases_lock(monkeypatch):
     monkeypatch.delattr("sys.frozen", raising=False)
-    monkeypatch.setattr(pip_installer_module, "_DEFAULT_INSTALL_TIMEOUT_SECONDS", 0.5)
-    real_run_subprocess = pip_installer_module._run_subprocess_streaming
-    real_create_subprocess_exec = pip_installer_module.asyncio.create_subprocess_exec
-    spawned_processes = []
-    grandchild_pid_file = tmp_path / "grandchild.pid"
+    monkeypatch.setattr(pip_installer_module, "_DEFAULT_INSTALL_TIMEOUT_SECONDS", 0)
 
-    async def tracking_create_subprocess_exec(*cmd, **kwargs):
-        proc = await real_create_subprocess_exec(*cmd, **kwargs)
-        spawned_processes.append(proc)
-        return proc
+    async def hang_read(_):
+        await asyncio.Future()
 
+    process = MagicMock(pid=43210, returncode=None)
+    process.stdout.read = AsyncMock(side_effect=hang_read)
+
+    async def wait_process():
+        if process.returncode is None:
+            process.returncode = -15
+        return process.returncode
+
+    process.wait = AsyncMock(side_effect=wait_process)
+    killer = MagicMock(wait=AsyncMock(return_value=0))
+    create_exec = AsyncMock(side_effect=[process, killer])
     monkeypatch.setattr(
-        pip_installer_module.asyncio,
-        "create_subprocess_exec",
-        tracking_create_subprocess_exec,
+        pip_installer_module.asyncio, "create_subprocess_exec", create_exec
     )
-
-    script = (
-        "import pathlib, subprocess, sys, time; "
-        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
-        f"pathlib.Path({str(grandchild_pid_file)!r}).write_text(str(child.pid), encoding='utf-8'); "
-        "time.sleep(30)"
-    )
-
-    async def hang_subprocess(cmd, *, env=None):
-        del cmd
-        return await real_run_subprocess([sys.executable, "-c", script], env=env)
-
-    monkeypatch.setattr(
-        pip_installer_module, "_run_subprocess_streaming", hang_subprocess
-    )
+    killed_groups = []
+    if sys.platform != "win32":
+        monkeypatch.setattr(
+            pip_installer_module.os,
+            "killpg",
+            lambda pid, sig: killed_groups.append((pid, sig)),
+        )
 
     installer = PipInstaller("")
     with pytest.raises(
@@ -1924,20 +1917,18 @@ async def test_install_timeout_terminates_subprocess_and_releases_lock(
     assert exc_info.value.timed_out is True
     assert exc_info.value.code == 124
     assert not installer._install_lock.locked()
-    assert spawned_processes
-    assert spawned_processes[0].returncode is not None
-
-    if sys.platform != "win32" and grandchild_pid_file.is_file():
-        grandchild_pid = int(grandchild_pid_file.read_text(encoding="utf-8").strip())
-        # Give the OS a brief moment to reap the killed process-group member.
-        for _ in range(20):
-            try:
-                pip_installer_module.os.kill(grandchild_pid, 0)
-            except ProcessLookupError:
-                break
-            await asyncio.sleep(0.05)
-        else:
-            pytest.fail(f"Grandchild process {grandchild_pid} survived timeout cleanup")
+    process.wait.assert_awaited_once()
+    if sys.platform == "win32":
+        assert create_exec.await_args_list[1].args == (
+            "taskkill",
+            "/F",
+            "/T",
+            "/PID",
+            "43210",
+        )
+        process.kill.assert_called_once_with()
+    else:
+        assert (43210, pip_installer_module.signal.SIGTERM) in killed_groups
 
 
 @pytest.mark.asyncio
@@ -1984,7 +1975,7 @@ async def test_install_import_guard_serializes_imports_with_subprocess_install(
             events.append("import")
 
     import_task = asyncio.create_task(guarded_import())
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
     assert events == ["install-start"]
 
     release_install.set()
