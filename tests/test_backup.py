@@ -1,5 +1,6 @@
 """备份功能单元测试"""
 
+import asyncio
 import hashlib
 import json
 import os
@@ -263,6 +264,35 @@ class TestAstrBotExporter:
             assert "manifest.json" in namelist
             assert "databases/main_db.json" in namelist
             assert "config/cmd_config.json" in namelist
+
+    @pytest.mark.asyncio
+    async def test_main_db_export_failure_aborts_and_preserves_concurrent_archive(
+        self, temp_backup_dir, tmp_path, monkeypatch
+    ):
+        """A table export error aborts and removes only its own partial ZIP."""
+        empty = MagicMock()
+        empty.scalars.return_value.all.return_value = []
+        ok_db, bad_db = MagicMock(), MagicMock()
+        ok_db.get_db.return_value.__aenter__ = AsyncMock(
+            return_value=AsyncMock(execute=AsyncMock(return_value=empty))
+        )
+        bad_db.get_db.return_value.__aenter__ = AsyncMock(
+            return_value=AsyncMock(
+                execute=AsyncMock(side_effect=[None, RuntimeError("boom")])
+            )
+        )
+        monkeypatch.setattr("astrbot.core.backup.exporter.get_backup_directories", lambda: {})
+        fixed = MagicMock(now=MagicMock(return_value=datetime(2026, 1, 2, 3, 4, 5)))
+        monkeypatch.setattr("astrbot.core.backup.exporter.datetime", fixed)
+
+        cfg = str(tmp_path / "missing.json")
+        ok_res, bad_res = await asyncio.gather(
+            AstrBotExporter(ok_db, config_path=cfg).export_all(str(temp_backup_dir)),
+            AstrBotExporter(bad_db, config_path=cfg).export_all(str(temp_backup_dir)),
+            return_exceptions=True,
+        )
+        assert isinstance(bad_res, RuntimeError)
+        assert isinstance(ok_res, str) and list(temp_backup_dir.glob("*.zip")) == [Path(ok_res)]
 
 
 class TestAstrBotImporter:
