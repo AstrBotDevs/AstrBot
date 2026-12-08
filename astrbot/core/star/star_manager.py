@@ -61,6 +61,7 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
+from .service_contract import discover_service_names
 from .star import PluginContributor, PluginFunding, star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
@@ -661,6 +662,7 @@ class PluginManager:
                     else None
                 ),
                 views=views,
+                services=discover_service_names(plugin_root),
                 i18n=PluginManager._load_plugin_i18n(plugin_path),
             )
 
@@ -1341,6 +1343,7 @@ class PluginManager:
                             metadata.support_platforms = metadata_yaml.support_platforms
                             metadata.astrbot_version = metadata_yaml.astrbot_version
                             metadata.views = metadata_yaml.views
+                            metadata.services = metadata_yaml.services
                             metadata.i18n = metadata_yaml.i18n
                     except Exception as e:
                         plugin_logger.warning(

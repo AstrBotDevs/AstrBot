@@ -10,7 +10,7 @@ from typing import Any
 
 from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 
-from .service_contract import read_service_contract
+from .service_contract import read_service_methods
 from .star import StarMetadata
 
 _ServiceMethod = Callable[..., Awaitable[Any]]
@@ -126,7 +126,8 @@ class PluginServiceRegistry:
         ):
             raise RuntimeError("Plugin services must be provided during initialize()")
 
-        owner_id = scope.owner.plugin_id
+        owner = scope.owner
+        owner_id = owner.plugin_id
         namespace, separator, name = service_id.rpartition(":")
         if (
             owner_id != current_plugin_id.get()
@@ -138,11 +139,20 @@ class PluginServiceRegistry:
         if service_id in self._services or service_id in scope.pending:
             raise RuntimeError(f"Plugin service {service_id!r} is already registered")
 
-        contract = read_service_contract(scope.root, name)
-        if contract.plugin_id != owner_id:
-            raise ValueError(f"Plugin metadata does not declare {service_id!r}")
+        if name not in owner.services:
+            raise ValueError(f"Plugin {owner_id!r} does not declare service {name!r}")
+        if not all(
+            value
+            and value.isprintable()
+            and value == value.strip()
+            and "/" not in value
+            and ":" not in value
+            for value in (owner.author, owner.name)
+        ):
+            raise ValueError("Expected a plugin author and name without '/' or ':'")
+
         methods: dict[str, _ServiceMethod | None] = {}
-        for method in contract.methods:
+        for method in read_service_methods(scope.root, name):
             implementation_method = getattr(implementation, method, None)
             if not inspect.iscoroutinefunction(implementation_method):
                 raise ValueError(
