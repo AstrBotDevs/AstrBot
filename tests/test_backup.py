@@ -717,6 +717,8 @@ class TestAstrBotImporter:
         self, temp_db, tmp_path
     ):
         """测试 replace 模式下主库清空失败会直接终止导入"""
+        async with temp_db.get_db() as session, session.begin():
+            session.add(UmoAlias(umo="keep", creator_sender_id="u1", user_alias="a"))
         zip_path = tmp_path / "valid_backup.zip"
         manifest = {
             "version": "1.1",
@@ -739,6 +741,9 @@ class TestAstrBotImporter:
         assert any("清空主数据库失败" in err for err in result.errors)
         assert any("清空表 platform_stats 失败" in err for err in result.errors)
         importer._clear_main_db.assert_awaited_once()
+        async with temp_db.get_db() as session:
+            aliases = await session.execute(select(UmoAlias.umo))
+            assert aliases.scalars().all() == ["keep"]
 
 
 class TestSecureFilename:
@@ -1951,11 +1956,12 @@ async def test_restore_legacy_zip(
 
     # A broken replacement must leave the previously imported ledger intact.
     data["provider_stats"].append(data["provider_stats"][0])
-    with zipfile.ZipFile(archive, "w") as zf:
-        zf.writestr("manifest.json", json.dumps(manifest))
-        zf.writestr("databases/main_db.json", json.dumps(data))
-    assert not (await restore.import_all(str(archive))).success
-    assert (await AstrBotExporter(temp_db)._export_main_database()) == exported
+    for broken in (data, {"chat_request_stats": []}):
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+            zf.writestr("databases/main_db.json", json.dumps(broken))
+        assert not (await restore.import_all(str(archive))).success
+        assert (await AstrBotExporter(temp_db)._export_main_database()) == exported
 
 
 @pytest.mark.parametrize(
@@ -1964,6 +1970,7 @@ async def test_restore_legacy_zip(
         ("4.30.0", "4.31.0", ["provider_stats"], False),
         ("4.30.0", "4.32.0-beta.1", ["provider_stats"], True),
         ("4.30.0", "4.32.0", ["chat_request_stats"], False),
+        ("4.30.0", "4.32.0", None, False),
         ("4.33.0", "4.32.0", ["provider_stats"], False),
         ("3.9.0", "4.32.0", ["provider_stats"], False),
     ],
@@ -2017,3 +2024,98 @@ async def test_kb_restore_preserves_sparse_document_ids(tmp_path):
         assert await rest.insert("alpha", id="delta") == 4
     finally:
         await rest.close()
+
+
+@pytest.mark.asyncio
+async def test_import_replace_preserves_db_on_checksum_or_write_failure(tmp_path):
+    """Bad checksums, empty payloads, and flush errors never wipe existing main DB."""
+    db = SQLiteDatabase(str(tmp_path / "main.db"))
+    await db.initialize()
+    try:
+        async with db.get_db() as s, s.begin():
+            s.add(UmoAlias(umo="keep", creator_sender_id="u1", user_alias="orig"))
+        imp = AstrBotImporter(main_db=db)
+        base_m = {"version": BACKUP_MANIFEST_VERSION, "astrbot_version": VERSION}
+        cases = [
+            ({**base_m, "checksums": {"databases/main_db.json": "sha256:" + "0" * 64}}, {"platform_stats": []}),
+            (base_m, {}),
+            (base_m, {"umo_aliases": [{"umo": "d", "creator_sender_id": "u1"}, {"umo": "d", "creator_sender_id": "u1"}]}),
+        ]
+        for idx, (manifest, payload) in enumerate(cases):
+            zp = tmp_path / f"bad_{idx}.zip"
+            with zipfile.ZipFile(zp, "w") as zf:
+                zf.writestr("manifest.json", json.dumps(manifest))
+                zf.writestr("databases/main_db.json", json.dumps(payload))
+            if idx == 0:
+                assert not imp.pre_check(str(zp)).valid
+            assert not (await imp.import_all(str(zp), mode="replace")).success
+        async with db.get_db() as s:
+            assert [r.umo for r in (await s.execute(select(UmoAlias))).scalars()] == ["keep"]
+    finally:
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_unloaded_kb_export_cleanup_and_sp_cache_invalidation(
+    tmp_path, monkeypatch
+):
+    """Unloaded KB doc.db export, targeted cleanup, manifest flags, and SP cache clear."""
+    from astrbot.core.db.vec_db.faiss_impl.document_storage import DocumentStorage
+    from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+    from astrbot.core.utils.shared_preferences import SharedPreferences
+
+    monkeypatch.setattr("astrbot.core.backup.exporter.get_backup_directories", lambda: {})
+    monkeypatch.setattr("astrbot.core.backup.importer.get_backup_directories", lambda: {})
+    db = SQLiteDatabase(str(tmp_path / "main.db"))
+    kb_root = tmp_path / "knowledge_base"
+    kb_root.mkdir()
+    kb_db = KBSQLiteDatabase(str(kb_root / "kb.db"))
+    test_sp = SharedPreferences(db_helper=db, json_storage_path=str(tmp_path / "sp.json"))
+    await db.initialize()
+    await kb_db.initialize()
+    try:
+        await test_sp.put_async("global", "global", "theme", "light")
+        async with kb_db.get_db() as s, s.begin():
+            s.add(KnowledgeBase(kb_id="kb-1", kb_name="Unloaded"))
+        kb_dir = kb_root / "kb-1"
+        kb_dir.mkdir()
+        storage = DocumentStorage(str(kb_dir / "doc.db"))
+        await storage.initialize()
+        try:
+            await storage.insert_document("c7", "hello", {"k": "v"}, integer_id=7)
+        finally:
+            await storage.close()
+
+        cfg = tmp_path / "cmd_config.json"
+        cfg.write_text("{}", encoding="utf-8")
+        kb_mgr = MagicMock(kb_db=kb_db, kb_insts={}, load_kbs=AsyncMock())
+        zp = await AstrBotExporter(db, kb_mgr, str(cfg)).export_all(str(tmp_path / "out"))
+
+        with zipfile.ZipFile(zp, "r") as zf:
+            manifest = json.loads(zf.read("manifest.json"))
+            docs = json.loads(zf.read("databases/kb_kb-1/documents.json"))["documents"]
+        assert manifest["has_config"] is True and manifest["has_knowledge_bases"] is True
+        assert [(d["id"], d["doc_id"]) for d in docs] == [(7, "c7")]
+
+        # Unsafe kb_id rejected; restore cleans kb-1 but keeps unrelated dir & invalidates SP
+        imp = AstrBotImporter(db, kb_mgr, str(cfg))
+        with pytest.raises(ValueError, match="unsafe kb_id"):
+            imp._validate_kb_metadata({"knowledge_bases": [{"kb_id": "../x"}]})
+        notes = kb_root / "manual_notes"
+        notes.mkdir()
+        test_sp.put("theme", "dark", scope="global", scope_id="global")
+
+        svc = BackupService(db=db, core_lifecycle=MagicMock(kb_manager=kb_mgr, astrbot_config={}))
+        svc.data_dir, svc.backup_dir = str(tmp_path), str(tmp_path / "out")
+        svc._init_task("t1", "import", "pending")
+        with patch("astrbot.dashboard.services.backup_service.sp", test_sp):
+            await svc.background_import_task("t1", zp)
+
+        assert svc.backup_tasks["t1"]["status"] == "completed"
+        assert notes.exists() and (kb_root / "kb.db").exists()
+        assert await test_sp.get_async("global", "global", "theme") == "light"
+    finally:
+        await test_sp.close()
+        await kb_db.engine.dispose()
+        await db.engine.dispose()
