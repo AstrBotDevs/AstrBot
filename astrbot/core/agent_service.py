@@ -412,7 +412,7 @@ class AgentService:
 
         Raises:
             ValueError: If the prompt or name is invalid, there is no
-                live incoming message, native
+                live incoming message with a sender ID, native
                 subagents are unavailable for the profile, or the main
                 conversation is missing or changes during admission.
             RuntimeError: If the agent service is closed.
@@ -460,7 +460,7 @@ class AgentService:
         return runtime.subagents.inspect_result(caller, agent_id)
 
     async def cancel_subagent(self, agent_id: str) -> dict:
-        """Cancel a visible task without deleting its record.
+        """Cancel a plugin task started by the current sender without deleting it.
 
         Args:
             agent_id: Task ID returned by `spawn_subagent` or `list_subagents`.
@@ -474,6 +474,8 @@ class AgentService:
                 subagents are unavailable for the profile, or the main
                 conversation is missing or changes during admission. Also raised if
                 the agent ID is unknown in the current conversation.
+            PermissionError: If the task was not started by the current sender
+                through the plugin API.
             RuntimeError: If the agent service is closed.
         """
         runtime, caller = await self._background_caller()

@@ -167,6 +167,12 @@ class SubAgentService:
         if not isinstance(runtime, str) or runtime not in self.runtimes:
             raise ValueError(f"Unknown agent runtime: {runtime}")
         options: dict[str, Any] = {"config": deepcopy(config or {})}
+        if context.sdk_limits is not None:
+            sender_id = caller.event.get_sender_id()
+            if not sender_id.strip():
+                raise ValueError("A sender ID is required to start a plugin task")
+            # Delivery ownership may change after a follow-up; the initiator cannot.
+            options["plugin_initiator_id"] = sender_id
         if config_id is not None:
             options["config_id"] = config_id
         if name is not None:
@@ -447,9 +453,18 @@ class SubAgentService:
 
         Returns:
             Current result and cancellation status.
+
+        Raises:
+            ValueError: If the task is not visible in the current conversation.
+            PermissionError: If the caller cannot cancel this task.
         """
         caller = self._caller(context)
         agent = self.store.get(agent_id, caller.scope)
+        initiator = agent.options.get("plugin_initiator_id")
+        if (context.sdk_limits is not None or initiator is not None) and (
+            not initiator or caller.event.get_sender_id() != initiator
+        ):
+            raise PermissionError("Only the plugin task initiator can cancel it")
         handle = self._turn_handles.get(agent.agent_id)
         if handle is not None:
             await handle.cancel()

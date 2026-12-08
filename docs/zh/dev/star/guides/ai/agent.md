@@ -341,7 +341,8 @@ async def test(self, event: AstrMessageEvent):
 - `spawn_subagent(text=..., name=...)` 提交任务，返回包含 `agent_id` 的快照，不等待模型回复。
 - `list_subagents()` 列出当前会话可见的任务及状态。
 - `get_subagent_result(agent_id)` 读取状态及已有结果，不改动原生结果投递状态。
-- `cancel_subagent(agent_id)` 取消可见任务，保留任务记录。
+- `cancel_subagent(agent_id)` 仅允许当前消息发送者取消自己通过插件 API 发起的任务，并保留任务记录。
+  同一会话的其他成员仍可列出任务和读取结果，但不能取消。
 
 后台任务只接受文本，不开放工具和技能，沿用原生任务队列和并发限制，结束后也不会主动唤醒主会话。
 可在同一会话的后续消息处理函数中读取结果。群聊可见性按原生会话隔离，不是按群成员单独隔离。

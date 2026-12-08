@@ -1,15 +1,21 @@
 """Integration coverage for the plugin-facing native background task API."""
 
 import asyncio
+from copy import copy
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from astrbot.api.star import Star
 from astrbot.core.agent.runtime import AgentPermissions
+from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.astr_agent_runtime.main_agent import persona as persona_build
 from astrbot.core.astr_agent_runtime.subagents.store import DeliveryStage
 from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
 from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.skills.skill_manager import SkillInfo
 
 
 class ExampleTaskPlugin(Star):
@@ -23,9 +29,12 @@ class ExampleTaskPlugin(Star):
         return await self.context.agent.cancel_subagent(agent_id)
 
 
-def message(env):
+def message(env, sender_id="alice"):
+    message_obj = copy(env.event.message_obj)
+    message_obj.sender = copy(message_obj.sender)
+    message_obj.sender.user_id = sender_id
     return AstrMessageEvent(
-        "poc", env.event.message_obj, env.event.platform_meta, env.event.session_id
+        "poc", message_obj, env.event.platform_meta, env.event.session_id
     )
 
 
@@ -55,9 +64,8 @@ async def test_plugin_controls_two_native_workers_without_main_model(
         first = await plugin.submit("First independent task")
         second = await plugin.submit("Second independent task")
         third = await plugin.submit("Wait for one free worker slot")
-        calls = [await asyncio.wait_for(started.get(), 3) for _ in range(2)]
-        for request in calls:
-            assert request.get("func_tool") is None or not request["func_tool"].tools
+        for _ in range(2):
+            await asyncio.wait_for(started.get(), 3)
         states = {x["agent_id"]: x["state"] for x in await plugin.tasks()}
         assert states == {
             first["agent_id"]: "running",
@@ -116,8 +124,6 @@ async def test_requires_live_caller_enabled_native_profile_and_same_conversation
         env.config["enabled"] = True
         agent_id = (await plugin.submit("Only in original conversation"))["agent_id"]
         env.context.conversation_manager.get_curr_conversation_id.return_value = "other"
-        from copy import copy
-
         other = copy(env.conversation)
         other.cid = "other"
         mgr = env.context.conversation_manager
@@ -145,3 +151,86 @@ async def test_rejects_a_conversation_switch_during_admission(environment):
             await env.context.agent.spawn_subagent(text="Do not start this task")
     assert not env.store.agents
     env.provider.text_chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_plugin_worker_does_not_inherit_persona_capabilities(
+    environment, monkeypatch
+):
+    env = environment
+    tool = FunctionTool(
+        name="fixture_tool", description="Test tool", parameters={"type": "object"}
+    )
+    env.manager.func_list.append(tool)
+    env.root.delegable_tools = ToolSet([tool])
+    skill = SkillInfo("fixture_skill", "Test skill", "fixture/SKILL.md", True)
+    monkeypatch.setattr(
+        persona_build,
+        "SkillManager",
+        lambda: SimpleNamespace(list_skills=lambda **_: [skill]),
+    )
+    profile = env.context.get_config()
+    profile["agent"]["config"]["persona"] = {"persona_id": "fixture"}
+    env.context.get_config = lambda **_: profile
+    env.context.persona_manager.get_persona_v3_by_id.return_value = {
+        "prompt": "Fixture persona instructions",
+        "tools": [tool.name],
+        "skills": [skill.name],
+    }
+
+    native = await env.native.spawn_agent(
+        env.root, [{"type": "plain", "text": "Native task"}]
+    )
+    result = await env.service.wait(env.root, [native["agent_id"]], 2000, "all")
+    assert result["agents"][0]["state"] == "completed"
+    request = env.provider.text_chat.call_args.kwargs
+    assert request["func_tool"].names() == [tool.name]
+    assert skill.name in str(request["contexts"])
+
+    plugin = ExampleTaskPlugin(env.context)
+    with event_context(message(env)):
+        task = await plugin.submit("Plugin task")
+    result = await env.service.wait(env.root, [task["agent_id"]], 2000, "all")
+    assert result["agents"][0]["state"] == "completed"
+    request = env.provider.text_chat.call_args.kwargs
+    assert request.get("func_tool") is None or not request["func_tool"].tools
+    assert "Fixture persona instructions" in str(request["contexts"])
+    assert "<skills_instructions>" not in str(request["contexts"])
+    assert skill.name not in str(request["contexts"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment", ["test:GroupMessage:room"], indirect=True)
+async def test_only_plugin_task_initiator_can_cancel_in_shared_conversation(
+    environment,
+):
+    env = environment
+    plugin = ExampleTaskPlugin(env.context)
+    release = asyncio.Event()
+
+    async def respond(**_):
+        await release.wait()
+
+    env.provider.text_chat.side_effect = respond
+
+    with event_context(message(env, sender_id="")):
+        with pytest.raises(ValueError, match="sender ID"):
+            await plugin.submit("Missing sender")
+
+    with event_context(message(env)):
+        task = await plugin.submit("Alice's task")
+    agent_id = task["agent_id"]
+    bob = message(env, sender_id="bob")
+    bob.role = "admin"
+    with event_context(bob):
+        assert [task["agent_id"] for task in await plugin.tasks()] == [agent_id]
+        result = await env.context.agent.get_subagent_result(agent_id)
+        assert result["state"] in {"pending", "running"}
+        with pytest.raises(PermissionError, match="initiator"):
+            await plugin.cancel(agent_id)
+    with pytest.raises(PermissionError, match="initiator"):
+        await env.service.cancel(replace(env.root, event=bob), agent_id)
+
+    with event_context(message(env)):
+        result = await plugin.cancel(agent_id)
+        assert result["state"] == "cancelled"

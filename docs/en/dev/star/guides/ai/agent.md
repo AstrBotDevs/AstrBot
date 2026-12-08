@@ -344,7 +344,10 @@ conversation; there is no target conversation or caller override.
 - `list_subagents()` lists visible tasks and their current states.
 - `get_subagent_result(agent_id)` reads the state and any available result
   without acknowledging or changing native result delivery.
-- `cancel_subagent(agent_id)` cancels a visible task without deleting its record.
+- `cancel_subagent(agent_id)` cancels a task started through the plugin API by
+  the current message sender, without deleting its record. Another member in
+  the same conversation can still list the task and read its result but
+  cannot cancel it.
 
 These text-only tasks reuse the native worker queue and concurrency limits.
 They are not given tools or skills and do not wake the parent when they finish.
