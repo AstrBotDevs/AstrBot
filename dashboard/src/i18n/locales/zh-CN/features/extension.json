@@ -66,14 +66,13 @@
   "status": {
     "enabled": "启用",
     "disabled": "禁用",
-    "loaded": "已打开",
-    "stopped": "已关闭",
     "system": "系统",
     "loading": "加载中...",
     "installed": "已安装",
+    "loadFailed": "加载失败",
     "preset": "预置",
     "unknown": "未知",
-    "unsupported": "不支持"
+    "unsupported": "版本不兼容"
   },
   "tooltips": {
     "enable": "点击启用",
@@ -137,21 +136,24 @@
       "astrbotVersion": "AstrBot 版本要求",
       "supportPlatforms": "支持平台",
       "authorWebsite": "作者网站",
-      "repository": "仓库"
+      "pluginHomepage": "插件主页",
+      "funding": "赞助",
+      "fundingAfdian": "爱发电",
+      "repository": "仓库",
+      "contributors": "贡献者",
+      "issues": "问题反馈",
+      "documentation": "使用文档",
+      "community": "社区"
     }
   },
   "market": {
     "recommended": "🥳 推荐",
-    "allPlugins": "📦 全部插件",
     "category": "分类",
+    "expandCategories": "展开全部分类",
+    "collapseCategories": "收起分类",
+    "refresh": "刷新",
     "categories": {
-      "all": "全部",
-      "ai_tools": "AI 增强",
-      "entertainment": "娱乐",
-      "productivity": "效率",
-      "integrations": "外部集成",
-      "utilities": "生活实用",
-      "other": "其他"
+      "all": "全部"
     },
     "showFullName": "完整名称",
     "devDocs": "插件开发文档",
@@ -210,10 +212,6 @@
         "followGlobal": "跟随全局"
       }
     },
-    "loading": {
-      "title": "加载中...",
-      "logs": "日志"
-    },
     "uninstall": {
       "title": "删除插件",
       "message": "你确定要删除当前插件吗？",
@@ -223,6 +221,16 @@
       "dataHint": "删除 data/plugin_data、plugins_data 目录下的数据，以及数据库中插件的 KV 数据"
     },
     "install": {
+      "sourceRequired": "请先添加这个插件源，再确认安装插件。继续后，AstrBot 将访问该地址，请仅添加可信的插件源。",
+      "addSourceAndContinue": "添加并继续",
+      "validatingSource": "正在验证插件源…",
+      "savingSource": "正在添加插件源…",
+      "loadingPlugin": "正在查找插件…",
+      "retryPreview": "重试",
+      "marketPluginNotFound": "指定的插件源中没有找到可安装的插件。",
+      "invalidMarketPluginId": "无效的市场插件 ID，应为作者/插件名。",
+      "invalidRegistryUrl": "插件源地址必须是有效的 HTTPS URL。",
+      "linkConflict": "安装链接包含多个安装来源。",
       "title": "安装插件",
       "fromFile": "从文件安装",
       "fromUrl": "从链接安装",
@@ -235,19 +243,15 @@
       "title": "更新插件",
       "sectionTitle": "更新",
       "downloadSource": "将从以下位置安装更新包体：",
-      "confirm": "确认更新"
+      "confirm": "确认更新",
+      "changelogUnavailable": "无法加载更新日志。",
+      "retryChangelog": "重试"
     },
     "danger_warning": {
       "title": "警告",
       "message": "该插件可能包含不安全的代码或功能，可能导致系统异常或数据损失等。请确认是否继续安装？",
       "confirm": "继续",
       "cancel": "取消"
-    },
-    "versionSupport": {
-      "title": "版本兼容性警告",
-      "message": "该插件声明的 AstrBot 版本范围与当前版本不匹配。你可以无视警告继续安装，但可能无法正常运行。",
-      "confirm": "无视警告，继续安装",
-      "cancel": "取消安装"
     },
     "forceUpdate": {
       "title": "未检测到新版本",
@@ -308,6 +312,7 @@
     "pluginDisabled": "该插件当前已关闭，请先打开后再访问视图",
     "pluginViewNotFound": "未找到该插件可视化视图",
     "pluginViewLoadFailed": "加载插件可视化视图失败",
+    "incompatibleAstrbotVersion": "当前 AstrBot 版本与此插件不兼容，无法安装。",
     "missingMarketPluginId": "缺少合法的插件标识，无法从该插件市场源安装",
     "sourceBindSuccess": "插件源已更新",
     "validatingPlugin": "正在校验插件...",

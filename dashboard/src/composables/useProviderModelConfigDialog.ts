@@ -1,9 +1,11 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, nextTick, ref, type Ref } from 'vue'
 import { providerApi } from '@/api/v1'
+import { formatContextLimit, type ProviderModelMetadata } from '@/utils/providerMetadata'
 
 interface UseProviderModelConfigDialogOptions {
   selectedProviderSource: Ref<any | null>
   configSchema: Ref<Record<string, any>>
+  getModelMetadata: (modelId: string) => ProviderModelMetadata | null | undefined
   buildModelProviderConfig?: (modelId: string) => any
   modelAlreadyConfigured?: (modelId: string) => boolean
   loadConfig: () => Promise<void> | void
@@ -11,46 +13,46 @@ interface UseProviderModelConfigDialogOptions {
   showMessage: (message: string, color?: string) => void
 }
 
-// Quick-add templates for `custom_extra_body` on Gemini providers. They use the
-// Gemini SDK parameter names (max_output_tokens instead of OpenAI's max_tokens).
-// Other parameters can still be added by key; the Gemini SDK validates them.
-const GEMINI_EXTRA_BODY_TEMPLATE = {
-  temperature: {
-    name: 'Temperature',
-    description: '温度参数',
-    hint: '控制输出的随机性，范围通常为 0-2。值越高越随机。',
-    type: 'float',
-    default: 1.0,
-    slider: { min: 0, max: 2, step: 0.1 }
-  },
-  top_p: {
-    name: 'Top-p',
-    description: 'Top-p 采样',
-    hint: '核采样参数，范围通常为 0-1。控制模型考虑的概率质量。',
-    type: 'float',
-    default: 1.0,
-    slider: { min: 0, max: 1, step: 0.01 }
-  },
-  max_output_tokens: {
-    name: 'Max Output Tokens',
-    description: '最大输出词元（Tokens）数',
-    hint: '生成的最大词元（Tokens）数。',
-    type: 'int',
-    default: 8192
-  }
+const GEMINI_3_DEFAULT_REASONING_LEVELS = ['auto', 'minimal', 'low', 'medium', 'high']
+const GEMINI_3_REASONING_LEVELS = {
+  'gemini-3.1-pro-preview': ['auto', 'low', 'medium', 'high'],
+  'gemini-3.5-flash-lite': ['auto', 'minimal', 'low', 'medium', 'high'],
+  'gemini-3.8-flash': ['auto', 'low', 'medium', 'high']
+}
+
+const GEMINI_4_DEFAULT_REASONING_LEVELS = ['auto', 'low', 'medium', 'high', 'xhigh']
+const GEMINI_4_REASONING_LEVELS = {
+  'gemini-4-carbon': ['auto', 'low', 'medium', 'high'],
+  'gemini-4-argon': ['auto', 'low', 'medium', 'high'],
+  'gemini-4-neon': ['auto', 'low', 'medium', 'high', 'xhigh'],
+  'gemini-4-hydrogen': ['auto', 'low', 'medium', 'high', 'xhigh']
+}
+
+function geminiReasoningLevels(modelName: string) {
+  const isGemini4 = modelName.startsWith('gemini-4')
+  if (!isGemini4 && !modelName.startsWith('gemini-3') && !modelName.startsWith('gemini-3.')) return
+
+  const modelLevels = isGemini4 ? GEMINI_4_REASONING_LEVELS : GEMINI_3_REASONING_LEVELS
+  return Object.entries(modelLevels).find(([modelId]) =>
+    modelName === modelId || modelName.startsWith(`${modelId}-`)
+  )?.[1] ?? (isGemini4 ? GEMINI_4_DEFAULT_REASONING_LEVELS : GEMINI_3_DEFAULT_REASONING_LEVELS)
 }
 
 export function useProviderModelConfigDialog(options: UseProviderModelConfigDialogOptions) {
   const {
     selectedProviderSource,
     configSchema,
+    getModelMetadata,
     buildModelProviderConfig,
     modelAlreadyConfigured,
     loadConfig,
     tm,
     showMessage
   } = options
-
+  const providerEditForm = ref<{
+    $el: HTMLFormElement
+    validate: () => Promise<{ valid: boolean }>
+  } | null>(null)
   const showProviderEditDialog = ref(false)
   const providerEditData = ref<any | null>(null)
   const providerEditOriginalId = ref('')
@@ -64,9 +66,41 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
 
     const schema = JSON.parse(JSON.stringify(configSchema.value))
     const hiddenKeys = ['id', 'model']
+    const modelId = providerEditData.value?.model || ''
+    const modelName = modelId.toLowerCase().split('/').pop() || ''
 
-    if (selectedProviderSource.value?.type === 'googlegenai_chat_completion') {
-      schema.provider.items.custom_extra_body.template_schema = GEMINI_EXTRA_BODY_TEMPLATE
+    if (schema.provider.items.max_context_tokens) {
+      schema.provider.items.max_context_tokens._special = 'model_context_window'
+      schema.provider.items.max_context_tokens.default_context_limit = formatContextLimit(undefined, getModelMetadata(modelId))
+    }
+
+    const extraBody = schema.provider.items.custom_extra_body
+    const adapterType = selectedProviderSource.value?.type || providerEditData.value?.type
+    if (extraBody?.template_schema) {
+      extraBody.render_type = 'inline'
+      extraBody.inline_advanced_title = 'features.config.sections.advanced'
+      extraBody.inline_primary_fields = ['reasoning_effort']
+      const { reasoning_effort } = extraBody.template_schema
+      // Older backends may still include sampling and output presets in the schema.
+      extraBody.template_schema = {}
+      if (reasoning_effort) {
+        // Discard the generic reasoning suggestion from older schemas.
+        delete reasoning_effort.default
+        if (adapterType === 'googlegenai_chat_completion') {
+          const options = geminiReasoningLevels(modelName)
+          if (options) {
+            extraBody.template_schema.reasoning_effort = {
+              ...reasoning_effort,
+              options: options.map(value => ({ title: tm(`models.reasoningEffort.${value}`), value }))
+            }
+          }
+        } else {
+          extraBody.template_schema.reasoning_effort = { ...reasoning_effort, render_type: 'reasoning_effort' }
+        }
+      }
+      if (extraBody.template_schema.reasoning_effort) {
+        extraBody.inline_fields_after = { reasoning_effort: 'max_context_tokens' }
+      }
     }
 
     for (const key of hiddenKeys) {
@@ -87,6 +121,25 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
 
   function openProviderEdit(provider: any) {
     const editableProvider = JSON.parse(JSON.stringify(provider))
+    const providerType = editableProvider.provider_type
+      || selectedProviderSource.value?.provider_type
+      || (editableProvider.provider_source_id ? 'chat_completion' : undefined)
+    if (providerType === 'chat_completion' || 'max_context_tokens' in editableProvider) {
+      // Older configurations use 0 for the default context window.
+      const maxContextTokens = Number(editableProvider.max_context_tokens)
+      editableProvider.max_context_tokens = maxContextTokens > 0 ? maxContextTokens : undefined
+    }
+    if (providerType === 'chat_completion') {
+      editableProvider.custom_extra_body ??= {}
+    }
+    // Keep model fields together without introducing fields on other provider types.
+    for (const key of ['modalities', 'max_context_tokens', 'custom_extra_body']) {
+      if (key in editableProvider) {
+        const value = editableProvider[key]
+        delete editableProvider[key]
+        editableProvider[key] = value
+      }
+    }
     if (editableProvider.provider_source_id) {
       delete editableProvider.reasoning
     }
@@ -110,6 +163,13 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
     const newProviderConfig = buildModelProviderConfig?.(modelId)
     if (!newProviderConfig) return
 
+    for (const key of ['modalities', 'max_context_tokens', 'custom_extra_body']) {
+      if (key in newProviderConfig) {
+        const value = newProviderConfig[key]
+        delete newProviderConfig[key]
+        newProviderConfig[key] = value
+      }
+    }
     providerEditData.value = newProviderConfig
     providerEditOriginalId.value = ''
     providerEditMode.value = 'add'
@@ -118,6 +178,13 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
 
   async function saveEditedProvider() {
     if (!providerEditData.value) return
+    const form = providerEditForm.value
+    if (form && !(await form.validate()).valid) {
+      // Reveal validation errors in the collapsed request parameters.
+      await nextTick()
+      form.$el.querySelector('details:not([open]) .v-input--error')?.closest('details')?.setAttribute('open', '')
+      return
+    }
 
     savingProviders.value.push(providerEditData.value.id)
     try {
@@ -126,11 +193,15 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
       if (isAdding && !sourceId) {
         throw new Error(tm('providerSources.selectHint'))
       }
+      const providerConfig = { ...providerEditData.value }
+      if (providerConfig.max_context_tokens === '' || providerConfig.max_context_tokens == null) {
+        delete providerConfig.max_context_tokens
+      }
       const res = isAdding
-        ? await providerApi.createInSource(sourceId, providerEditData.value)
+        ? await providerApi.createInSource(sourceId, providerConfig)
         : await providerApi.update(
           providerEditOriginalId.value || providerEditData.value.id,
-          providerEditData.value
+          providerConfig
       )
 
       if (res.data.status === 'error') {
@@ -154,6 +225,7 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
   }
 
   return {
+    providerEditForm,
     showProviderEditDialog,
     providerEditData,
     savingProviders,

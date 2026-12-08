@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useChatHeaderStore } from "@/stores/chatHeader";
 import { useHeaderContextStore } from "@/stores/headerContext";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
-import { useCustomizerStore } from "@/stores/customizer";
+import { chatSidebarWidthFor, useCustomizerStore } from "@/stores/customizer";
 import axios from "axios";
 import Logo from "@/components/shared/Logo.vue";
 import { useAuthStore } from "@/stores/auth";
@@ -25,6 +25,12 @@ import type { Locale } from "@/i18n/types";
 import AboutPage from "@/views/AboutPage.vue";
 import { authApi, isLegacyFallbackError, statsApi, updatesApi } from "@/api/v1";
 import { getDesktopRuntimeInfo } from "@/utils/desktopRuntime";
+import { getUpdateProgressMessage } from "@/utils/updateProgressMessage";
+import {
+  LAST_BOT_ROUTE_KEY,
+  LAST_CHAT_ROUTE_KEY,
+  resolveModeRoute,
+} from "@/router/chatNavigation";
 
 enableKatex();
 enableMermaid();
@@ -40,12 +46,10 @@ const mobileDrawer = useMobileDrawerStore();
 const isWindowsDesktop = ref(false);
 const astrbotDesktop = computed(() => window.astrbotDesktop);
 const theme = useTheme();
-const { smAndDown } = useDisplay();
+const { smAndDown, width: viewportWidth } = useDisplay();
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
 const route = useRoute();
-const LAST_BOT_ROUTE_KEY = "astrbot:last_bot_route";
-const LAST_CHAT_ROUTE_KEY = "astrbot:last_chat_route";
 const SHOW_PRE_RELEASES_KEY = "astrbot:updateDialog:showPreReleases";
 let dialog = ref(false);
 let accountWarning = ref(false);
@@ -97,6 +101,7 @@ type UpdateProgress = {
   stage: string;
   version: string;
   message: string;
+  error_code?: string;
   overall_percent: number;
   stages: Record<string, DownloadStage>;
 };
@@ -144,19 +149,25 @@ const hasAvailableUpdate = computed(
     appHasNewVersion.value ||
     (!isDesktopReleaseMode.value && dashboardHasNewVersion.value),
 );
-const isChatPath = computed(
-  () => route.path === "/chat" || route.path.startsWith("/chat/"),
-);
+const isChatPath = computed(() => Boolean(route.meta.chatWorkspace));
+const isOnboardingPath = computed(() => route.meta.chatWorkspace === "onboarding");
+const showMobileMenu = computed(() => smAndDown.value && !isOnboardingPath.value);
 const isDarkTheme = computed(
   () => theme.global.current.value.dark || customizer.uiTheme.includes("Dark"),
 );
 const chatHeaderStyle = computed(() => {
   if (!isChatPath.value) return undefined;
-  const sidebarWidth = smAndDown.value
+  const hasDesktopSidebar = !smAndDown.value && !isOnboardingPath.value;
+  const pairedNavigationWidth = hasDesktopSidebar && customizer.chatNavigationInSidebar ? 56 : 0;
+  const sidebarWidth = !hasDesktopSidebar
     ? 0
     : customizer.chatSidebarCollapsed
       ? 56
-      : 245;
+      : chatSidebarWidthFor(
+          customizer.chatSidebarWidth,
+          viewportWidth.value,
+          pairedNavigationWidth,
+        );
   return {
     // The chat toolbar is window chrome, so it must paint the full window. The
     // sidebar width remains available to contextual content through this CSS
@@ -164,7 +175,8 @@ const chatHeaderStyle = computed(() => {
     // window material in the top-left corner.
     left: "0px",
     width: "100%",
-    "--astrbot-chat-sidebar-width": `${sidebarWidth}px`,
+    "--astrbot-chat-sidebar-width": `${sidebarWidth + pairedNavigationWidth}px`,
+    "--astrbot-workbench-preferred-width": chatHeader.workbenchWidth ? `${chatHeader.workbenchWidth}px` : undefined,
   };
 });
 const getAppUpdaterBridge = (): AstrBotAppUpdaterBridge | null => {
@@ -225,30 +237,9 @@ const updateStageItems = computed(() => [
     progress: updateProgress.value.stages.core || createEmptyDownloadStage(),
   },
 ]);
-const updateProgressMessage = computed(() => {
-  if (updateProgress.value.status === "error") {
-    return (
-      updateProgress.value.message ||
-      t("core.header.updateDialog.progress.failed")
-    );
-  }
-  if (updateProgress.value.status === "success") {
-    return (
-      updateProgress.value.message ||
-      t("core.header.updateDialog.progress.completed")
-    );
-  }
-  if (updateProgress.value.stage === "dependencies") {
-    return t("core.header.updateDialog.progress.dependencies");
-  }
-  if (updateProgress.value.stage === "restart") {
-    return t("core.header.updateDialog.progress.restart");
-  }
-  return (
-    updateProgress.value.message ||
-    t("core.header.updateDialog.progress.preparing")
-  );
-});
+const updateProgressMessage = computed(() =>
+  getUpdateProgressMessage(updateProgress.value, t),
+);
 // Form validation
 const formValid = ref(true);
 const passwordRules = computed(() => [
@@ -486,16 +477,16 @@ function getVersion() {
   statsApi
     .version()
     .then((res) => {
-      botCurrVersion.value = "v" + (res.data.data.version || "");
-      dashboardCurrentVersion.value = res.data.data?.dashboard_version || "";
+      const { status, data } = res.data;
+      if (status !== "ok" || !data) return;
+
+      botCurrVersion.value = "v" + (data.version || "");
+      dashboardCurrentVersion.value = data.dashboard_version || "";
       commonStore.setAstrBotVersion(
-        res.data.data.version || "",
-        res.data.data?.dashboard_version || undefined,
+        data.version || "",
+        data.dashboard_version || undefined,
       );
-      const change_pwd_hint = res.data.data?.change_pwd_hint;
-      const md5_pwd_hint = res.data.data?.md5_pwd_hint;
-      const password_upgrade_required =
-        res.data.data?.password_upgrade_required;
+      const { change_pwd_hint, md5_pwd_hint, password_upgrade_required } = data;
       if (change_pwd_hint || md5_pwd_hint || password_upgrade_required) {
         dialog.value = true;
         accountWarning.value = true;
@@ -520,7 +511,15 @@ function getVersion() {
         } else {
           localStorage.removeItem("password_upgrade_required");
         }
-      } else {
+      } else if (
+        change_pwd_hint === false &&
+        md5_pwd_hint === false &&
+        password_upgrade_required === false
+      ) {
+        if (accountWarning.value) {
+          dialog.value = false;
+          accountWarning.value = false;
+        }
         accountWarningMd5.value = false;
         accountWarningUpgrade.value = false;
         localStorage.removeItem("change_pwd_hint");
@@ -943,31 +942,11 @@ onUnmounted(() => {
   stopRestartReloadTimer();
 });
 
-// 视图模式切换
 onMounted(() => {
   isWindowsDesktop.value =
     document.documentElement.dataset.astrbotDesktopPlatform === "windows";
-  // 初次加載時保存當前路由
-  if (typeof window !== "undefined") {
-    if (isChatPath.value) {
-      // 保存 chat ID
-      const parts = route.fullPath.split("/");
-      const sessionId = parts[2];
-      if (sessionId) {
-        sessionStorage.setItem(LAST_CHAT_ROUTE_KEY, sessionId);
-        console.log("Initial save chat ID:", sessionId);
-      }
-    } else {
-      // 保存 bot 路由（非 chat 頁面）
-      sessionStorage.setItem(LAST_BOT_ROUTE_KEY, route.fullPath);
-      console.log("Initial save bot route:", route.fullPath);
-    }
-  }
 });
 
-// 监听 viewMode 变化，切换到 bot 模式时跳转到首页
-// 保存 bot 模式的最後路由
-// 監聽 route 變化，保存最後一次 bot 路由
 watch(showPreReleases, (value) => {
   if (typeof window === "undefined") return;
   localStorage.setItem(SHOW_PRE_RELEASES_KEY, value ? "true" : "false");
@@ -975,67 +954,25 @@ watch(showPreReleases, (value) => {
 
 watch(
   () => route.fullPath,
-  (newPath) => {
+  (path) => {
     if (typeof window === "undefined") return;
-    console.log("Route changed:", {
-      newPath,
-      isChat: isChatPath.value,
-      currentChatId: route.params.id,
-    });
     try {
-      // 使用現有的 isChatPath 計算屬性來避免名稱衝突
-      const isChat = isChatPath.value; // 這裡使用已經計算好的 isChatPath
-
-      // ✅ bot：只存「非 chat 頁」
-      if (!isChat) {
-        sessionStorage.setItem(LAST_BOT_ROUTE_KEY, newPath);
-      }
-
-      // ✅ chat：只存 sessionId
-      if (isChat) {
-        const parts = newPath.split("/");
-        const sessionId = parts[2];
-
-        if (sessionId) {
-          sessionStorage.setItem(LAST_CHAT_ROUTE_KEY, sessionId);
-        }
-      }
-    } catch (e) {
-      console.error("Failed to save route:", e);
-    }
-  },
-);
-
-const currentMode = computed({
-  get: () => (isChatPath.value ? "chat" : "bot"),
-  set: (val: "chat" | "bot") => {
-    try {
-      // 檢查 window 和 sessionStorage 是否存在
-      if (
-        typeof window === "undefined" ||
-        typeof sessionStorage === "undefined"
+      const sessionId = route.params.conversationId;
+      if (!isChatPath.value) {
+        sessionStorage.setItem(LAST_BOT_ROUTE_KEY, path);
+      } else if (
+        route.meta.chatWorkspace === "chat" &&
+        typeof sessionId === "string" &&
+        sessionId
       ) {
-        // 如果在非瀏覽器環境中，不做任何 sessionStorage 操作
-        console.warn("sessionStorage is not available in this environment");
-        return;
+        sessionStorage.setItem(LAST_CHAT_ROUTE_KEY, encodeURIComponent(sessionId));
       }
-
-      if (val === "chat") {
-        const lastSessionId = sessionStorage.getItem(LAST_CHAT_ROUTE_KEY);
-        router.push(lastSessionId ? `/chat/${lastSessionId}` : "/chat");
-      } else {
-        let lastBotRoute = sessionStorage.getItem(LAST_BOT_ROUTE_KEY) || "/";
-        if (lastBotRoute.startsWith("/chat")) {
-          lastBotRoute = "/";
-        }
-        router.push(lastBotRoute);
-      }
-    } catch (e) {
-      // 在受限隱私模式等環境中，sessionStorage 操作可能會拋出 SecurityError
-      console.warn("Failed to access sessionStorage in currentMode setter:", e);
+    } catch (error) {
+      console.error("Failed to save route:", error);
     }
   },
-});
+  { immediate: true },
+);
 
 const mainMenuOpen = ref(false);
 const nextMode = computed<"chat" | "bot">(() =>
@@ -1043,7 +980,7 @@ const nextMode = computed<"chat" | "bot">(() =>
 );
 
 function switchMode() {
-  currentMode.value = nextMode.value;
+  void router.push(resolveModeRoute(router, nextMode.value));
   mainMenuOpen.value = false;
 }
 
@@ -1058,6 +995,11 @@ const languages = computed(() =>
   })),
 );
 const currentLocale = computed(() => locale.value);
+const cliUpdateGuideUrl = computed(() =>
+  currentLocale.value === "zh-CN"
+    ? "https://docs.astrbot.app/deploy/update#package"
+    : "https://docs.astrbot.app/en/deploy/update#package",
+);
 const changeLanguage = async (langCode: string) => {
   await switchLanguage(langCode as Locale);
   mainMenuOpen.value = false;
@@ -1089,13 +1031,15 @@ onMounted(async () => {
     :class="{
       'chat-mode-header': isChatPath,
       'chat-mode-header--dark': isChatPath && isDarkTheme,
+      'top-header--browser-menu': showMobileMenu && !isDesktopReleaseMode,
+      'top-header--window-controls-inset': smAndDown || isOnboardingPath,
     }"
     :absolute="isChatPath"
     :style="chatHeaderStyle"
   >
     <!-- Mobile: open the navigation drawer (sidebars become temporary overlays). -->
     <v-btn
-      v-if="$vuetify.display.smAndDown"
+      v-if="showMobileMenu"
       class="header-menu-btn"
       icon
       rounded="lg"
@@ -1142,6 +1086,7 @@ onMounted(async () => {
         rounded="sm"
         icon
         :title="tm('workspaceFiles.open')"
+        :aria-pressed="chatHeader.workspaceFilesOpen"
         @click="chatHeader.TOGGLE_WORKSPACE_FILES"
       >
         <v-icon size="20">
@@ -1153,9 +1098,9 @@ onMounted(async () => {
         </v-icon>
       </v-btn>
 
-      <!-- Bot/Chat mode switch - single button, hidden in chat mobile menu -->
+      <!-- Bot/Chat mode switch - single button, hidden in chat mobile menu and onboarding -->
       <v-btn
-        v-if="!customizer.chatNavigationInSidebar && (!isChatPath || !$vuetify.display.smAndDown)"
+        v-if="!isOnboardingPath && !customizer.chatNavigationInSidebar && (!isChatPath || !$vuetify.display.smAndDown)"
         class="mode-switch-btn"
         :class="{ 'mr-4 hidden-xs': !isChatPath }"
         variant="text"
@@ -1196,6 +1141,7 @@ onMounted(async () => {
         <!-- Bot/Chat 模式切换 - 仅在手机端显示 -->
         <template
           v-if="
+            !isOnboardingPath &&
             !customizer.chatNavigationInSidebar && (
               (isChatPath && $vuetify.display.smAndDown) ||
               (!isChatPath && $vuetify.display.xs)
@@ -1390,6 +1336,8 @@ onMounted(async () => {
         </v-list-item-title>
       </v-list-item>
       </StyledMenu>
+      <!-- Keep the Teleport destination mounted while ChatUI leaves or re-enters. -->
+      <div v-show="isChatPath" id="chat-workbench-header" />
       <!-- Custom caption buttons on Windows, where the native title bar is disabled. -->
       <div v-if="isWindowsDesktop" class="header-caption-btns">
         <v-btn
@@ -1517,6 +1465,18 @@ onMounted(async () => {
                     <div class="text-subtitle-1 font-weight-medium">
                       {{ updateProgressMessage }}
                     </div>
+                    <a
+                      v-if="
+                        updateProgress.status === 'error' &&
+                        updateProgress.error_code === 'cli_update_required'
+                      "
+                      :href="cliUpdateGuideUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-primary"
+                    >
+                      {{ t("core.header.updateDialog.progress.cliUpdateGuide") }}
+                    </a>
                     <div class="text-caption text-medium-emphasis">
                       {{ t("core.header.updateDialog.progress.target") }}
                       {{ updateProgress.version || "latest" }}
@@ -2199,7 +2159,9 @@ onMounted(async () => {
   color: rgb(var(--v-theme-on-surface));
 }
 
-.workspace-files-trigger--active {
+/* Outranks `.top-header .header-actions .v-btn`, which clears every header
+   button's background, so an open panel's button stays highlighted. */
+.top-header .header-actions .v-btn.workspace-files-trigger--active {
   background: rgba(var(--v-theme-on-surface), 0.08) !important;
 }
 
@@ -2597,12 +2559,13 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
   padding-inline-end: 24px !important;
 }
 
-/* On macOS the traffic lights sit over the toolbar's left zone once the sidebar
-   is no longer permanent, so the menu button must clear them. */
-@media (max-width: 959.98px) {
-  html[data-astrbot-desktop-platform='macos'] .top-header .v-toolbar__content {
-    padding-inline-start: 74px !important;
-  }
+.top-header.top-header--browser-menu .v-toolbar__content {
+  padding-inline-start: 8px;
+}
+
+/* On macOS the traffic lights overlay the toolbar when there is no permanent sidebar. */
+html[data-astrbot-desktop-platform='macos'] .top-header--window-controls-inset .v-toolbar__content {
+  padding-inline-start: 74px !important;
 }
 
 .top-header .header-menu-btn {
@@ -2614,6 +2577,11 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
 
 .top-header .header-menu-btn:hover {
   color: rgba(var(--v-theme-on-surface), 0.9);
+}
+
+.top-header--browser-menu .v-toolbar__content > .header-menu-btn:first-child {
+  margin-inline-start: 0;
+  margin-inline-end: 12px;
 }
 
 .header-toolbar-label {
@@ -2717,4 +2685,38 @@ html[data-astrbot-desktop-platform='macos'] .top-header.chat-mode-header.chat-mo
   color: #fff;
 }
 
+</style>
+
+<style>
+#chat-workbench-header:empty {
+  display: none;
+}
+#chat-workbench-header {
+  min-width: 0;
+  flex-shrink: 0;
+}
+#chat-workbench-header:has(.workbench-launcher) {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  height: var(--astrbot-toolbar-height);
+}
+#chat-workbench-header:has(.workbench-header) {
+  width: calc(var(--astrbot-workbench-width) - var(--workbench-caption-width, 0px));
+  border-left: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+}
+.top-header:has(#chat-workbench-header .workbench-header) {
+  --astrbot-active-workbench-width: var(--astrbot-workbench-width);
+}
+.top-header:has(#chat-workbench-header:not(:empty)) .header-actions {
+  margin-right: -18px;
+}
+.top-header:has(.header-caption-btns) {
+  --workbench-caption-width: 132px;
+}
+@media (min-width: 960px) and (max-width: 1400px) {
+  .top-header:has(#chat-workbench-header .workbench-header) .chat-toolbar-context-title {
+    display: none;
+  }
+}
 </style>
