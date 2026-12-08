@@ -605,11 +605,22 @@ class ProviderOpenAIOfficial(Provider):
                 provider_id,
             )
 
+    _VALID_PROMPT_CACHE_RETENTIONS = frozenset({"in_memory", "24h"})
+
     def _apply_provider_specific_request_overrides(
         self,
         extra_body: dict[str, Any],
     ) -> None:
         self._unwrap_nested_extra_body(extra_body)
+
+        retention = self.provider_config.get("prompt_cache_retention")
+        if (
+            isinstance(retention, str)
+            and (normalized := retention.strip().lower())
+            in self._VALID_PROMPT_CACHE_RETENTIONS
+            and "prompt_cache_retention" not in extra_body
+        ):
+            extra_body["prompt_cache_retention"] = normalized
 
         if self.provider_config.get("provider") != "ollama":
             return

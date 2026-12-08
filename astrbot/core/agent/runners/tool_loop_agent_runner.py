@@ -326,6 +326,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             custom_token_counter=self.custom_token_counter,
             custom_compressor=self.custom_compressor,
             request_event_emitter=conversation_event_sink,
+            llm_compress_func_tool=(
+                request.func_tool
+                if request.func_tool is not None
+                and tool_schema_mode != "skills_like"
+                and (
+                    self.llm_compress_provider is None
+                    or self.llm_compress_provider is provider
+                )
+                else None
+            ),
         )
         self.request_context_manager = ContextManager(
             self.request_context_manager_config

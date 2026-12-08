@@ -40,6 +40,7 @@ class ContextManager:
                 instruction_text=config.llm_compress_instruction,
                 token_counter=self.token_counter,
                 request_event_emitter=config.request_event_emitter,
+                func_tool=config.llm_compress_func_tool,
             )
         else:
             self.compressor = TruncateByTurnsCompressor(

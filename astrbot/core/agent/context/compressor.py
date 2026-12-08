@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -24,6 +25,7 @@ from astrbot.core.exceptions import ConversationPersistenceError
 from astrbot.core.utils.event_id import new_event_id
 
 if TYPE_CHECKING:
+    from astrbot.core.provider.func_tool_manager import ToolSet
     from astrbot.core.provider.provider import Provider
 
 from ..context.truncator import ContextTruncator
@@ -137,6 +139,7 @@ class LLMSummaryCompressor:
         compression_threshold: float = 0.82,
         token_counter: TokenCounter | None = None,
         request_event_emitter: Callable[[AgentResponse], Awaitable[None]] | None = None,
+        func_tool: "ToolSet | None" = None,
     ) -> None:
         """Initialize the LLM summary compressor.
 
@@ -148,9 +151,12 @@ class LLMSummaryCompressor:
             compression_threshold: The compression trigger threshold (default: 0.82).
             token_counter: Optional context token estimator.
             request_event_emitter: Optional acknowledged runner event sink.
+            func_tool: Optional static tool set matching the primary chat request
+                so summary calls reuse the warm KV-cache prefix.
         """
         self.provider = provider
         self.request_event_emitter = request_event_emitter
+        self.func_tool = func_tool
         self.keep_recent_ratio = min(max(float(keep_recent_ratio), 0.0), 0.3)
         self.compression_threshold = compression_threshold
         self.token_counter = token_counter or EstimateTokenCounter()
@@ -296,13 +302,36 @@ class LLMSummaryCompressor:
         status = "failed"
         error_code = None
         event_id = new_event_id()
+        chat_kwargs: dict[str, object] = {
+            "request_max_retries": 1,
+        }
+        if self.func_tool is not None and not self.func_tool.empty():
+            modalities = self.provider.provider_config.get("modalities", None)
+            if not (
+                isinstance(modalities, list)
+                and modalities
+                and "tool_use" not in modalities
+            ):
+                # Forward the primary request's static tools so providers with
+                # tools-first prefix caching (Gemini/Anthropic/OpenAI) hit the
+                # warm cache while tool_choice="none" prevents tool execution.
+                chat_kwargs["func_tool"] = self.func_tool
+                try:
+                    params = inspect.signature(self.provider.text_chat).parameters
+                except (TypeError, ValueError):
+                    params = {}
+                if "tool_choice" in params or any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+                ):
+                    chat_kwargs["tool_choice"] = "none"
+
         try:
             attempts = [sanitized_summary_contexts]
             for idx, attempt_contexts in enumerate(attempts):
                 try:
                     response = await self.provider.text_chat(
                         contexts=attempt_contexts,
-                        request_max_retries=1,
+                        **chat_kwargs,
                     )
                     error_code = None
                     status = "failed" if response.role == "err" else "completed"

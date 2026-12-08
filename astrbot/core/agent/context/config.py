@@ -7,6 +7,7 @@ from .compressor import ContextCompressor
 from .token_counter import TokenCounter
 
 if TYPE_CHECKING:
+    from astrbot.core.provider.func_tool_manager import ToolSet
     from astrbot.core.provider.provider import Provider
 
 
@@ -37,3 +38,5 @@ class ContextConfig:
     """Custom context compression method. If None, the default method is used."""
     request_event_emitter: Callable[[AgentResponse], Awaitable[None]] | None = None
     """Optional runtime event sink for summary model requests."""
+    llm_compress_func_tool: "ToolSet | None" = None
+    """Static tool definitions forwarded to summary calls for KV-cache prefix reuse."""

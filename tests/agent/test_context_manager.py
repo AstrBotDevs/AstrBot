@@ -1151,3 +1151,42 @@ class TestContextManager:
             for call in provider.text_chat.await_args_list
         ] == [True, False]
         assert any("ok summary" in str(m.content) for m in result)
+
+
+@pytest.mark.asyncio
+async def test_provider_cache_protocol_hysteresis_and_compressor_tools():
+    from types import SimpleNamespace
+
+    import astrbot.core.provider.sources.openai_responses_source as resp_src
+    from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+    from astrbot.core.agent.tool import FunctionTool
+    from astrbot.core.config.agent_runner import resolve_context_compression_config
+    from astrbot.core.provider.func_tool_manager import ToolSet
+    from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
+    from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
+
+    anth = object.__new__(ProviderAnthropic)
+    anth.provider_config = {"anthropic_cache_ttl": "1h"}
+    payload = {"tools": [{"name": "a", "input_schema": {}}, {"name": "b", "input_schema": {}}], "system": [{"type": "text", "text": "s"}]}
+    anth._apply_explicit_prompt_cache_breakpoints(payload)
+    oai, extra = object.__new__(ProviderOpenAIOfficial), {}
+    oai.provider_config = {"prompt_cache_retention": "24h"}
+    oai._apply_provider_specific_request_overrides(extra)
+    resp_p, cap = object.__new__(resp_src.ProviderOpenAIResponses), {}
+    resp_p.provider_config, resp_p.default_params, resp_p.get_model = {"prompt_cache_retention": "24h"}, {"model", "input", "store"}, lambda: "gpt-5"
+    async def fail_create(**kw):
+        cap.update(kw)
+        raise RuntimeError("stop")
+    resp_p.client = SimpleNamespace(responses=SimpleNamespace(create=fail_create))
+    with pytest.raises(RuntimeError, match="stop"):
+        await resp_p._query({"model": "gpt-5", "input": []}, None)
+    seen_kw: dict = {}
+    class ToolProvider:
+        provider_config = {"id": "p"}
+        async def text_chat(self, *, contexts, func_tool=None, tool_choice="auto", **kw):
+            seen_kw.update(func_tool=func_tool, tool_choice=tool_choice)
+            return LLMResponse(role="assistant", completion_text="summary")
+    tools = ToolSet(tools=[FunctionTool(name="t", description="t", parameters={"type": "object", "properties": {}})])
+    out = await LLMSummaryCompressor(provider=ToolProvider(), func_tool=tools)([Message(role="user", content="a"), Message(role="assistant", content="b"), Message(role="user", content="c")])
+    assert payload["tools"][-1]["cache_control"] == payload["system"][-1]["cache_control"] == {"type": "ephemeral", "ttl": "1h"} and extra["prompt_cache_retention"] == cap["extra_body"]["prompt_cache_retention"] == "24h"
+    assert resolve_context_compression_config({"max_turns": 50})["dequeue_context_length"] == 10 and seen_kw == {"func_tool": tools, "tool_choice": "none"} and any("summary" in str(m.content) for m in out)

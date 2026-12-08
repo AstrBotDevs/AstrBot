@@ -227,7 +227,7 @@ class ProviderGoogleGenAI(Provider):
         self,
         payloads: dict,
         tools: ToolSet | None = None,
-        tool_choice: Literal["auto", "required"] = "auto",
+        tool_choice: Literal["auto", "required", "none"] = "auto",
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
         conversation_id: str | None = None,
@@ -304,6 +304,8 @@ class ProviderGoogleGenAI(Provider):
             )
             if tool_choice == "required":
                 mode = types.FunctionCallingConfigMode.ANY
+            elif tool_choice == "none":
+                mode = types.FunctionCallingConfigMode.NONE
             elif combines_tools:
                 mode = types.FunctionCallingConfigMode.VALIDATED
             else:
@@ -1189,7 +1191,7 @@ class ProviderGoogleGenAI(Provider):
         tool_calls_result=None,
         model=None,
         extra_user_content_parts=None,
-        tool_choice: Literal["auto", "required"] = "auto",
+        tool_choice: Literal["auto", "required", "none"] = "auto",
         request_max_retries: int | None = None,
         **kwargs,
     ) -> LLMResponse:
@@ -1265,7 +1267,7 @@ class ProviderGoogleGenAI(Provider):
         system_prompt=None,
         tool_calls_result=None,
         model=None,
-        tool_choice: Literal["auto", "required"] = "auto",
+        tool_choice: Literal["auto", "required", "none"] = "auto",
         request_max_retries: int | None = None,
         *,
         extra_user_content_parts=None,
