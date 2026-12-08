@@ -1,5 +1,4 @@
 import ast
-import keyword
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,41 +13,18 @@ class ServiceContract:
     """A service interface read from a plugin release's type stub."""
 
     plugin_id: str
-    name: str
     methods: tuple[str, ...]
-    stub: str
-
-    @property
-    def stub_path(self) -> Path:
-        """Return the stub's relative path under the consumer's typings directory."""
-        # Keep ordinary identifiers readable and encode any other component reversibly.
-        parts = [*self.plugin_id.split("/"), self.name.replace("-", "_")]
-        return Path(
-            "plugin",
-            *(
-                part
-                if part.isascii()
-                and part.isidentifier()
-                and not keyword.iskeyword(part)
-                and not part.startswith("encoded_")
-                else f"encoded_{part.encode().hex()}"
-                for part in parts
-            ),
-            "__init__.pyi",
-        )
 
 
-def read_service_contracts(
-    root: Path, *, service: str | None = None
-) -> list[ServiceContract]:
-    """Read declared service contracts without importing plugin code.
+def read_service_contract(root: Path, name: str) -> ServiceContract:
+    """Read a declared service contract without importing plugin code.
 
     Args:
         root: Provider plugin project directory.
-        service: Service name to read, or None to read all declared services.
+        name: Name of the service declared in plugin metadata.
 
     Returns:
-        The selected contracts, including their original type stubs.
+        The provider's plugin ID and the service's public async methods.
 
     Raises:
         ValueError: If metadata or a selected contract is missing or invalid.
@@ -81,53 +57,37 @@ def read_service_contracts(
     declared = metadata.get("services")
     if not isinstance(declared, list) or not declared:
         raise ValueError(f"Expected a list of service names in {metadata_path}")
-    if service is not None and service not in declared:
-        raise ValueError(f"Service {service!r} is not declared in {metadata_path}")
+    if name not in declared:
+        raise ValueError(f"Service {name!r} is not declared in {metadata_path}")
+    if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", name):
+        raise ValueError(f"Invalid service name: {name!r}. Use lowercase kebab case.")
 
-    contracts = []
-    seen = set()
-    for name in declared if service is None else [service]:
-        if not isinstance(name, str) or not re.fullmatch(
-            r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", name
-        ):
+    stub_path = root / "contract" / name / "__init__.pyi"
+    stub = stub_path.read_text(encoding="utf-8-sig")
+    try:
+        module = ast.parse(stub, filename=str(stub_path))
+    except SyntaxError as exc:
+        raise ValueError(f"Invalid type stub {stub_path}: {exc.msg}") from exc
+    protocols = [
+        node
+        for node in module.body
+        if isinstance(node, ast.ClassDef)
+        and len(node.bases) == 1
+        and ast.unparse(node.bases[0]) in {"Protocol", "typing.Protocol"}
+    ]
+    if len(protocols) != 1:
+        raise ValueError(
+            f"{stub_path} must declare one class inheriting typing.Protocol"
+        )
+    methods = []
+    for node in protocols[0].body:
+        if isinstance(node, ast.AsyncFunctionDef) and not node.name.startswith("_"):
+            if node.name not in methods:
+                methods.append(node.name)
+        elif isinstance(node, (ast.FunctionDef, ast.Assign, ast.AnnAssign)):
             raise ValueError(
-                f"Invalid service name: {name!r}. Use lowercase kebab case."
+                f"{stub_path} may only expose async methods in its Protocol"
             )
-        if name in seen:
-            raise ValueError(f"Duplicate service {name!r} in {metadata_path}")
-        seen.add(name)
-
-        stub_path = root / "contract" / name / "__init__.pyi"
-        stub = stub_path.read_text(encoding="utf-8-sig")
-        try:
-            module = ast.parse(stub, filename=str(stub_path))
-        except SyntaxError as exc:
-            raise ValueError(f"Invalid type stub {stub_path}: {exc.msg}") from exc
-        protocols = [
-            node
-            for node in module.body
-            if isinstance(node, ast.ClassDef)
-            and len(node.bases) == 1
-            and ast.unparse(node.bases[0]) in {"Protocol", "typing.Protocol"}
-        ]
-        if len(protocols) != 1:
-            raise ValueError(
-                f"{stub_path} must declare one class inheriting typing.Protocol"
-            )
-        methods = []
-        for node in protocols[0].body:
-            if isinstance(node, ast.AsyncFunctionDef) and not node.name.startswith("_"):
-                if node.name not in methods:
-                    methods.append(node.name)
-            elif isinstance(node, ast.FunctionDef) or isinstance(
-                node, (ast.Assign, ast.AnnAssign)
-            ):
-                raise ValueError(
-                    f"{stub_path} may only expose async methods in its Protocol"
-                )
-        if not methods:
-            raise ValueError(
-                f"{stub_path} must declare at least one public async method"
-            )
-        contracts.append(ServiceContract(plugin_id, name, tuple(methods), stub))
-    return contracts
+    if not methods:
+        raise ValueError(f"{stub_path} must declare at least one public async method")
+    return ServiceContract(plugin_id, tuple(methods))
