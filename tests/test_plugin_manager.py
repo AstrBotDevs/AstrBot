@@ -1067,7 +1067,12 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
         )
         assert success, error
         old_plugin = star_manager_module.star_map[module_path]
-        assert old_plugin.star_cls_type.marker == "old"
+        if disabled:
+            assert old_plugin.version == "1.0.0"
+            assert old_plugin.star_cls_type is None
+            assert old_plugin.module is None
+        else:
+            assert old_plugin.star_cls_type.marker == "old"
 
         metadata["version"] = "2.0.0"
         metadata["astrbot_version"] = ">=999.0"
@@ -1105,9 +1110,14 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
         assert current_plugin is not old_plugin
         assert current_plugin.activated is (not disabled)
         assert (current_plugin.star_cls is None) is disabled
-        assert current_plugin.star_cls_type.marker == (
-            "old" if initialization_fails and not disabled else "new"
-        )
+        if disabled:
+            assert current_plugin.version == "2.0.0"
+            assert current_plugin.star_cls_type is None
+            assert current_plugin.module is None
+        else:
+            assert current_plugin.star_cls_type.marker == (
+                "old" if initialization_fails else "new"
+            )
         assert len(star_manager_module.star_registry) == 1
         assert (
             len(
@@ -1115,7 +1125,7 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
                     module_path
                 )
             )
-            == 1
+            == (0 if disabled else 1)
         )
         assert plugin_manager_pm.failed_plugin_dict == {}
         assert plugin_manager_pm.failed_plugin_info == ""
