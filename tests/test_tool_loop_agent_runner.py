@@ -3195,3 +3195,94 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert len(finished) == 1 and finished[0].status == "completed"
     assert finished[0].structured_result is None
     wakeup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("long_request", [False, True])
+async def test_mid_turn_compaction_hands_the_turn_back_to_the_model(
+    runner,
+    mock_provider,
+    provider_request,
+    mock_tool_executor,
+    mock_hooks,
+    long_request,
+):
+    """A mid-turn summary ends with the assistant's acknowledgement; a user message follows it.
+
+    The message restates the turn's request as temporary text; a long request
+    keeps only its start and end. The model call after the compaction must end
+    with that message.
+
+    Args:
+        runner: The runner under test.
+        mock_provider: Provider that calls a tool twice, then answers.
+        provider_request: The turn's request.
+        mock_tool_executor: Executor for the tool calls.
+        mock_hooks: Agent hooks.
+        long_request: Whether the request is longer than the restatement limit.
+    """
+    limit = ToolLoopAgentRunner.RESTATED_REQUEST_MAX_CHARS
+    if long_request:
+        provider_request.prompt = "A" * limit + "B" * 10 + "C" * limit
+    mock_provider.max_calls_before_normal_response = 2
+    # Copy each call's contexts: the runner passes its live message list.
+    sent_contexts = []
+    answer = mock_provider.text_chat
+
+    async def recording_text_chat(**kwargs):
+        sent_contexts.append(list(kwargs["contexts"]))
+        return await answer(**kwargs)
+
+    mock_provider.text_chat = recording_text_chat
+    await runner.reset(
+        provider=mock_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+    )
+    calls = 0
+
+    async def summarize(messages, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls != 2:
+            return messages
+        return [
+            Message(
+                role="user", content="Our previous history conversation summary: ..."
+            ),
+            Message(role="assistant", content="Acknowledged the summary."),
+        ]
+
+    runner.request_context_manager.process = AsyncMock(side_effect=summarize)
+    async for _ in runner.step_until_done(5):
+        pass
+
+    contents = [m.content for m in runner.run_context.messages]
+    ack = contents.index("Acknowledged the summary.")
+    follow = runner.run_context.messages[ack + 1]
+    assert follow.role == "user"
+    assert follow.content[0].text == "Continue the task from where you left off."
+    restated = follow.content[1]
+    assert "restated" in restated.text
+    # Sent to the model, not restored later.
+    assert restated._no_save
+    if long_request:
+        kept = restated.text.split("\n", 3)[-1]
+        assert kept == (
+            "A" * (limit // 2)
+            + f"\n[... {limit + 10} characters omitted ...]\n"
+            + "C" * (limit // 2)
+        )
+    else:
+        assert restated.text.endswith("\n" + provider_request.prompt)
+    assert follow._turn_continuation
+    assert mock_provider.call_count == 3
+    # The second pass compacts, so the second model call is the one right after
+    # the compaction; it ends with that message.
+    last = sent_contexts[1][-1]
+    assert last is follow
+    assert last.role == "user"
+    assert last.content[0].text == "Continue the task from where you left off."
+    assert "restated" in last.content[1].text
