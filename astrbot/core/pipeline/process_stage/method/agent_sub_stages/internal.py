@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack
 from copy import deepcopy
 from functools import partial
 
@@ -18,7 +19,16 @@ from astrbot.core.llm_error_messages import (
     LLM_ERROR_CODE_EXTRA_KEY,
     LLM_ERROR_MESSAGE_EXTRA_KEY,
 )
-from astrbot.core.message.components import File, Image, Json, Record, Reply, Video
+from astrbot.core.message.components import (
+    At,
+    AtAll,
+    File,
+    Image,
+    Json,
+    Record,
+    Reply,
+    Video,
+)
 from astrbot.core.message.message_event_result import (
     MessageChain,
     MessageEventResult,
@@ -30,9 +40,11 @@ from astrbot.core.persona_error_reply import (
 from astrbot.core.pipeline.stage import Stage
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.speech_output import stream_speech
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.session_lock import SessionLockManager
 
 from ....context import PipelineContext
 from ...follow_up import (
@@ -58,7 +70,28 @@ class InternalAgentSubStage(Stage):
         self.buffer_intermediate_messages = settings.get(
             "buffer_intermediate_messages", False
         )
+        self.mention_admission = SessionLockManager()
+        self.group_mention_policy = settings.get("group_mention_policy", "steer")
         self.show_reasoning = settings.get("display_reasoning_text", False)
+
+    def _mention_policy_for(self, event: AstrMessageEvent, runtime_name: str) -> str:
+        """Apply the profile policy only to direct group mentions of the built-in agent."""
+        if (
+            self.group_mention_policy not in ("same_sender", "queue")
+            or runtime_name != "astrbot"
+            or isinstance(event, AgentWakeupEvent)
+            or event.get_message_type() != MessageType.GROUP_MESSAGE
+        ):
+            return "steer"
+        self_id = event.get_self_id()
+        if self_id and any(
+            isinstance(part, At)
+            and not isinstance(part, AtAll)
+            and str(part.qq) == str(self_id)
+            for part in event.get_messages()
+        ):
+            return self.group_mention_policy
+        return "steer"
 
     async def process(
         self, event: AstrMessageEvent, provider_wake_prefix: str
@@ -72,6 +105,7 @@ class InternalAgentSubStage(Stage):
         Yields:
             Pipeline progress after setting a result for platform delivery.
         """
+        admission = AsyncExitStack()
         capture = None
         consumed = activated = typing = False
         turn = None
@@ -99,9 +133,17 @@ class InternalAgentSubStage(Stage):
             )
             if not has_input and event.get_extra("provider_request") is None:
                 return
-            # Wakeups queue their own turns, including when they use the selected session.
+            policy = self._mention_policy_for(event, runtime_name)
+            if policy != "steer":
+                # Preserve arrival order across typing, waiting hooks and file preparation.
+                await admission.enter_async_context(
+                    self.mention_admission.acquire_lock(event.unified_msg_origin)
+                )
+            # Wakeups and independently queued mentions always open their own turns.
             active = (
-                runtime.active_turn(event.unified_msg_origin) if not is_wakeup else None
+                runtime.active_turn(event.unified_msg_origin)
+                if not is_wakeup and policy != "queue"
+                else None
             )
             if active is not None:
                 selected = await runtime.open_session(
@@ -109,8 +151,16 @@ class InternalAgentSubStage(Stage):
                     input=AgentInput(event, AgentPermissions.from_event(event)),
                 )
                 active = selected.active_turn
+                if active is not None and policy == "same_sender":
+                    sender = event.get_sender_id()
+                    if (
+                        not sender.strip()
+                        or sender != active.input.event.get_sender_id()
+                    ):
+                        active = None
             capture = try_capture_follow_up(event, active)
             if capture is not None:
+                await admission.aclose()
                 consumed, activated = await prepare_follow_up_capture(capture)
                 if consumed:
                     follow_up = {"target_run_id": capture.target_run_id}
@@ -165,6 +215,7 @@ class InternalAgentSubStage(Stage):
                         admit_agent_input, self.ctx.plugin_manager.context, input
                     ),
                 )
+            await admission.aclose()
             active_event_registry.register_agent_stop_callback(event, turn.request_stop)
             stream_to_general = (
                 self.unsupported_streaming_strategy == "turn_off"
@@ -267,6 +318,7 @@ class InternalAgentSubStage(Stage):
             else:
                 await event.send(MessageChain().message(str(error)))
         finally:
+            await admission.aclose()
             if turn is not None:
                 active_event_registry.unregister_agent_stop_callback(
                     event, turn.request_stop

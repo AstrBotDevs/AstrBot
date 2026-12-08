@@ -162,6 +162,7 @@ DEFAULT_CONFIG = {
         "display_reasoning_text": False,
         "identifier": False,
         "group_name_display": False,
+        "group_mention_policy": "steer",
         "datetime_system_prompt": True,
         "persona_pool": ["*"],
         "prompt_prefix": "{{prompt}}",
@@ -3210,6 +3211,9 @@ CONFIG_METADATA_2 = {
                     "identifier": {
                         "type": "bool",
                     },
+                    "group_mention_policy": {
+                        "type": "string",
+                    },
                     "group_name_display": {
                         "type": "bool",
                     },
@@ -4381,6 +4385,18 @@ CONFIG_METADATA_3 = {
                         "description": "用户识别",
                         "type": "bool",
                         "hint": "在用户提示词前带上用户 ID 信息。",
+                    },
+                    "provider_settings.group_mention_policy": {
+                        "description": "群聊任务进行时的新 @",
+                        "hint": "仅用于群成员直接 @ 机器人的消息。独立排队的消息在同一会话中另起一轮，保留原消息和引用。",
+                        "type": "string",
+                        "options": ["steer", "same_sender", "queue"],
+                        "labels": [
+                            "允许群成员补充当前任务",
+                            "仅允许发起人补充",
+                            "每次 @ 独立排队",
+                        ],
+                        "condition": {"agent.runtime": "astrbot"},
                     },
                     "provider_settings.group_name_display": {
                         "description": "显示群名称",

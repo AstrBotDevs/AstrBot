@@ -31,6 +31,7 @@ from astrbot.core.astr_agent_runtime.runner import AgentRunner
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
 from astrbot.core.log import _log_context
+from astrbot.core.message.components import At, Image, Plain, Reply
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.pipeline.context import PipelineContext
 from astrbot.core.pipeline.scheduler import PipelineScheduler
@@ -215,6 +216,7 @@ async def runtime(monkeypatch):
             await asyncio.sleep(0)
             await asyncio.gather(*list(bus._pending_tasks), return_exceptions=True)
 
+    control.provider = provider
     control.native = native
     control.context, control.conversation = context, conversation
     control.bus, control.scheduler, control.drain = bus, scheduler, drain
@@ -348,6 +350,132 @@ async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
     history = json.loads(runtime.conversation.history)
     assert history[-2]["content"] == [{"type": "text", "text": "Next input"}]
     assert history[-1]["content"] == [{"type": "text", "text": "Reply 2"}]
+
+
+def group_mention_event(user, text, parts):
+    message = AstrBotMessage()
+    message.type = MessageType.GROUP_MESSAGE
+    message.group_id = "room"
+    message.self_id = "bot"
+    message.sender = MessageMember(user_id=user)
+    message.message = [*parts, Plain(text)]
+    return AstrMessageEvent(
+        text,
+        message,
+        PlatformMetadata(id="target", name="aiocqhttp", description="Target"),
+        "room",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("policy", "sender", "direct_mention", "queued"),
+    [
+        (None, "bob", True, False),
+        ("same_sender", "alice", True, False),
+        ("same_sender", "bob", True, True),
+        ("queue", "alice", True, True),
+        ("queue", "bob", False, False),
+    ],
+)
+async def test_busy_group_mention_policy(
+    runtime, policy, sender, direct_mention, queued
+):
+    """An independent mention keeps its sender, quoted input and shared history."""
+    config = runtime.context.get_config()
+    config["platform_settings"]["unique_session"] = False
+    if policy is not None:
+        config["provider_settings"]["group_mention_policy"] = policy
+    await runtime.agent_stage.initialize(runtime.agent_stage.ctx)
+    runtime.gate.clear()
+
+    first = group_mention_event("alice", "/llm First", [At(qq="bot")])
+    second = group_mention_event(
+        sender,
+        "/llm Second",
+        [At(qq="bot")] if direct_mention else [],
+    )
+    if queued and sender == "bob":
+        runtime.provider.provider_config["modalities"] = ["text", "image"]
+        image_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        second.message_obj.message.append(
+            Reply(
+                id="earlier",
+                chain=[Plain("Quoted input"), Image.fromBase64(image_data)],
+                sender_id=sender,
+            )
+        )
+    queue = runtime.context.get_event_queue()
+    await queue.put(first)
+    await asyncio.wait_for(runtime.started.wait(), 2)
+    session = runtime.native.active_turn(first.unified_msg_origin).session
+    await queue.put(second)
+    # Wait for either admission path to settle while the first model call is blocked.
+    async with asyncio.timeout(2):
+        while not session.pending_turn_count and not runtime.cleaned.is_set():
+            await asyncio.sleep(0)
+    assert bool(session.pending_turn_count) is queued
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    assert bool(second.get_extra("_follow_up_captured")) is not queued
+    if queued:
+        assert runtime.events == [first, second]
+        assert runtime.events[1].get_sender_id() == sender
+        assert any(msg["role"] == "assistant" for msg in runtime.requests[1])
+        if sender == "bob":
+            assert "Quoted input" in json.dumps(runtime.requests[1])
+            assert "Quoted input" not in json.dumps(runtime.requests[0])
+            assert any(
+                part["type"] == "image_url"
+                for part in runtime.requests[1][-1]["content"]
+            )
+    else:
+        assert runtime.events == [first]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_slow", [False, True])
+async def test_group_mentions_keep_order_during_slow_admission(runtime, cancel_slow):
+    """A slow input must reach the shared conversation before the next mention."""
+    config = runtime.context.get_config()
+    config["platform_settings"]["unique_session"] = False
+    config["provider_settings"]["group_mention_policy"] = "queue"
+    await runtime.agent_stage.initialize(runtime.agent_stage.ctx)
+    runtime.gate.clear()
+    first, second, third = [
+        group_mention_event(sender, "/llm " + sender, [At(qq="bot")])
+        for sender in ("alice", "bob", "carol")
+    ]
+    paused, resume = asyncio.Event(), asyncio.Event()
+
+    async def slow_typing():
+        paused.set()
+        await resume.wait()
+
+    second.send_typing = slow_typing
+    queue = runtime.context.get_event_queue()
+    await queue.put(first)
+    await asyncio.wait_for(runtime.started.wait(), 2)
+    await queue.put(second)
+    await asyncio.wait_for(paused.wait(), 2)
+    parent = runtime.native.active_turn(first.unified_msg_origin)
+    runtime.gate.set()
+    await asyncio.wait_for(parent.result(), 2)
+    await queue.put(third)
+    async with asyncio.timeout(2):
+        while not third._execution_active and third not in runtime.events:
+            await asyncio.sleep(0)
+    if cancel_slow:
+        slow_task = next(
+            task
+            for task, event in runtime.bus._pending_tasks.items()
+            if event is second
+        )
+        slow_task.cancel()
+    else:
+        resume.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    assert runtime.events == ([first, third] if cancel_slow else [first, second, third])
 
 
 @pytest.mark.asyncio
