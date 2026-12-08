@@ -4,7 +4,6 @@ import uuid
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
 from zipfile import ZipFile
 
 import click
@@ -56,8 +55,6 @@ def download_repository(
     url: str,
     target_path: Path,
     proxy: str | None = None,
-    *,
-    revision: str | None = None,
 ) -> None:
     """Download repository source without requiring a local Git executable.
 
@@ -65,7 +62,6 @@ def download_repository(
         url: Supported repository URL.
         target_path: Directory that will receive the repository source.
         proxy: Optional URL-prefix mirror for the archive request.
-        revision: Specific tag, branch, or commit to download.
 
     Raises:
         ValueError: If the repository URL is unsupported or invalid.
@@ -77,20 +73,14 @@ def download_repository(
     try:
         repository = GitHubRepository.parse(url)
         reference = (
-            f"revision {revision}"
-            if revision is not None
-            else f"branch {repository.branch}"
+            f"branch {repository.branch}"
             if repository.branch
             else "default reference HEAD"
         )
         click.echo(
             f"Downloading {repository.owner}/{repository.name} from GitHub {reference}"
         )
-        download_url = (
-            repository.revision_archive_url(revision)
-            if revision is not None
-            else repository.archive_url
-        )
+        download_url = repository.archive_url
         if proxy:
             download_url = f"{proxy.rstrip('/')}/{download_url}"
 
@@ -108,65 +98,6 @@ def download_repository(
     finally:
         if temp_dir.exists():
             shutil.rmtree(temp_dir, ignore_errors=True)
-
-
-def resolve_contract_repository(source: str) -> tuple[str, str | None]:
-    """Resolve a WebUI marketplace link to its plugin repository.
-
-    Args:
-        source: Repository URL or WebUI marketplace details or install link.
-
-    Returns:
-        The repository URL and the marketplace plugin ID, when present.
-
-    Raises:
-        ValueError: If the marketplace link, registry, or entry is invalid.
-        httpx.HTTPError: If downloading the marketplace index fails.
-    """
-    link = urlsplit(source)
-    route = urlsplit(link.fragment) if link.fragment else link
-    query = parse_qs(route.query, keep_blank_values=True)
-    path = route.path.rstrip("/")
-    if path == "/extension/plugins" and "market_plugin_id" in query:
-        plugin_ids = query["market_plugin_id"]
-    elif path.startswith(("/extension/plugins/market/", "/extension/market/")):
-        plugin_ids = [unquote(path.split("/market/", 1)[1])]
-    else:
-        return source, None
-    if (
-        len(plugin_ids) != 1
-        or len(plugin_ids[0].split("/")) != 2
-        or not all(plugin_ids[0].split("/"))
-        or "install_url" in query
-    ):
-        raise ValueError("Expected one marketplace plugin ID in the form author/name")
-    plugin_id = plugin_ids[0]
-    registry_urls = query.get("registry_url", [PLUGIN_DEFAULT_REGISTRY_URL])
-    registry_url = registry_urls[0]
-    registry = urlsplit(registry_url)
-    if (
-        len(registry_urls) != 1
-        or registry.scheme != "https"
-        or not registry.hostname
-        or registry.username is not None
-        or registry.fragment
-    ):
-        raise ValueError("Expected one HTTPS marketplace registry URL")
-    with httpx.Client(follow_redirects=True) as client:
-        response = client.get(registry_url)
-        response.raise_for_status()
-        entries = response.json()
-    if isinstance(entries, dict):
-        for key, entry in entries.items():
-            if key == "$meta" or not isinstance(entry, dict):
-                continue
-            name = entry.get("name") or key
-            if plugin_id in {key, f"{entry.get('author')}/{name}"}:
-                repo = entry.get("repo")
-                if isinstance(repo, str) and repo.strip():
-                    return repo, plugin_id
-                break
-    raise ValueError(f"Marketplace entry {plugin_id!r} has no repository")
 
 
 def load_yaml_metadata(plugin_dir: Path) -> dict:

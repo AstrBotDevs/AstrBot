@@ -1,6 +1,0 @@
-name: service_demo_provider
-author: AstrBot
-version: 1.0.0
-desc: Provides the example echo service.
-services:
-  - echo
