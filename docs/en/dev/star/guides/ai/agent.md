@@ -350,6 +350,9 @@ conversation; there is no target conversation or caller override.
   cannot cancel it.
 
 These text-only tasks reuse the native worker queue and concurrency limits.
+Each unified message origin (UMO) can have up to 32 queued plugin submissions,
+excluding tasks that have started or ended. A full queue raises
+`RuntimeError` with a `queue_full` prefix and does not create a task.
 They are not given tools or skills and do not wake the parent when they finish.
 Read the result in a later message handler in the same conversation. Visibility
 follows the native conversation boundary, not per-member access in a shared

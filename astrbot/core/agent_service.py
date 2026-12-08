@@ -415,7 +415,8 @@ class AgentService:
                 live incoming message with a sender ID, native
                 subagents are unavailable for the profile, or the main
                 conversation is missing or changes during admission.
-            RuntimeError: If the agent service is closed.
+            RuntimeError: If the agent service is closed or the plugin task queue
+                is full (`queue_full`).
         """
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Nonempty task text is required")

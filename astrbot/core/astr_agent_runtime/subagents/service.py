@@ -38,6 +38,9 @@ if TYPE_CHECKING:
     from astrbot.core.star.context import Context
 
 
+_MAX_PENDING_PLUGIN_TASKS = 32
+
+
 class SubAgentService:
     """Expose one session API while agent runtimes own their execution details."""
 
@@ -55,6 +58,7 @@ class SubAgentService:
         self._running: dict[str, int] = {}
         self._closing = False
         self._lifecycle_lock = asyncio.Lock()
+        self._plugin_admission_lock = asyncio.Lock()
         self._cleanup_tasks: set[asyncio.Task[None]] = set()
 
     async def start(self, context: Context) -> None:
@@ -158,10 +162,9 @@ class SubAgentService:
 
         Raises:
             ValueError: If input, runtime, or ownership is invalid.
+            RuntimeError: If the plugin task queue is full.
         """
         caller = self._caller(context)
-        parent = caller.agent_context.agent_session
-        assert parent is not None
         content = parse_input_content(messages)
         messages = [item.model_dump(exclude_none=True) for item in content]
         if not isinstance(runtime, str) or runtime not in self.runtimes:
@@ -189,6 +192,36 @@ class SubAgentService:
             caller=caller,
             send_to_user=caller.agent_context.send_to_user,
         )
+        if context.sdk_limits is None:
+            return await self._register_spawn(caller, runtime, options, input, messages)
+
+        # Hold admission through registration so another submitter cannot take
+        # the same slot while this one is opening its child conversation.
+        async with self._plugin_admission_lock:
+            if not caller.event._execution_active:
+                raise ValueError("A live incoming plugin event is required")
+            self._caller(context)
+            pending = sum(
+                agent.scope.umo == caller.scope.umo
+                and "plugin_initiator_id" in agent.options
+                and agent.turns[0].state == AgentState.PENDING
+                for agent in self.store.agents.values()
+            )
+            if pending >= _MAX_PENDING_PLUGIN_TASKS:
+                raise RuntimeError("queue_full: too many pending plugin tasks")
+            return await self._register_spawn(caller, runtime, options, input, messages)
+
+    async def _register_spawn(
+        self,
+        caller: AgentCaller,
+        runtime: str,
+        options: dict[str, Any],
+        input: DelegatedAgentInput,
+        messages: list[dict],
+    ) -> dict:
+        """Open, durably register, and schedule a validated task."""
+        parent = caller.agent_context.agent_session
+        assert parent is not None
         session = await self.runtimes[runtime].open_session(
             caller.scope.umo,
             options={"profile": "subagent", **options},

@@ -12,6 +12,7 @@ from astrbot.api.star import Star
 from astrbot.core.agent.runtime import AgentPermissions
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.main_agent import persona as persona_build
+from astrbot.core.astr_agent_runtime.subagents import service as subagent_service
 from astrbot.core.astr_agent_runtime.subagents.store import DeliveryStage
 from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
 from astrbot.core.provider.entities import LLMResponse
@@ -234,3 +235,40 @@ async def test_only_plugin_task_initiator_can_cancel_in_shared_conversation(
     with event_context(message(env)):
         result = await plugin.cancel(agent_id)
         assert result["state"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_plugin_pending_limit_rejects_concurrent_overflow_and_reuses_slots(
+    environment, monkeypatch
+):
+    env = environment
+    monkeypatch.setattr(subagent_service, "_MAX_PENDING_PLUGIN_TASKS", 2)
+    env.config["max_concurrent_agents"] = 1
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def respond(**_):
+        started.set()
+        await release.wait()
+
+    env.provider.text_chat.side_effect = respond
+    plugin = ExampleTaskPlugin(env.context)
+    with event_context(message(env)):
+        running = await plugin.submit("Hold the worker slot")
+        await asyncio.wait_for(started.wait(), 3)
+        submitted = await asyncio.gather(
+            *(plugin.submit(f"Queued task {i}") for i in range(3)),
+            return_exceptions=True,
+        )
+        queued = [task for task in submitted if isinstance(task, dict)]
+        rejected = [error for error in submitted if isinstance(error, Exception)]
+        assert len(queued) == 2
+        assert len(rejected) == 1
+        assert isinstance(rejected[0], RuntimeError)
+        assert str(rejected[0]).startswith("queue_full:")
+        assert len(await plugin.tasks()) == 3
+        assert len(await env.db.get_preferences(scope="subagent_session")) == 3
+        assert all(task["state"] == "pending" for task in queued)
+        assert (await plugin.cancel(queued[0]["agent_id"]))["state"] == "cancelled"
+        assert (await plugin.submit("Use the freed slot"))["state"] == "pending"
+        assert (await plugin.cancel(running["agent_id"]))["state"] == "cancelled"
