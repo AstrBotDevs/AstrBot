@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -17,6 +18,7 @@ from mcp.types import (
 )
 from opentelemetry.trace import format_trace_id, get_current_span
 
+from astrbot.core.agent.events import ReasoningDelta, TextDelta
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runtime import AgentSessionRef
@@ -31,8 +33,10 @@ from astrbot.core.astr_agent_runtime.runner import AgentRunner
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
 from astrbot.core.log import _log_context
+from astrbot.core.message.components import Image, Plain
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.pipeline.context import PipelineContext
+from astrbot.core.pipeline.process_stage.follow_up import try_capture_follow_up
 from astrbot.core.pipeline.scheduler import PipelineScheduler
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import (
@@ -42,7 +46,7 @@ from astrbot.core.platform.astr_message_event import (
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
-from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
 from astrbot.core.utils import trace as trace_module
 
@@ -337,7 +341,12 @@ async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
     assert (earlier_reply in runtime.requests[1]) == (follow_up == "wakeup")
     model_input = runtime.requests[1][-1]
     assert model_input["role"] == "user"
-    assert model_input["content"][0] == {"type": "text", "text": "Next input"}
+    expected_text = (
+        "Next input"
+        if follow_up == "wakeup"
+        else "Next input\n<system_reminder>User ID: alice, Nickname: N/A</system_reminder>"
+    )
+    assert model_input["content"][0] == {"type": "text", "text": expected_text}
     reminders = model_input["content"][1:]
     if follow_up == "wakeup":
         assert reminders == []
@@ -346,7 +355,7 @@ async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
         assert "a steer for the current turn" in reminders[0]["text"]
     assert len(runtime.events) == (2 if follow_up == "wakeup" else 1)
     history = json.loads(runtime.conversation.history)
-    assert history[-2]["content"] == [{"type": "text", "text": "Next input"}]
+    assert history[-2]["content"] == [{"type": "text", "text": expected_text}]
     assert history[-1]["content"] == [{"type": "text", "text": "Reply 2"}]
 
 
@@ -635,3 +644,67 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
         event.type == "message.appended" and event.payload["message"]["role"] == "user"
         for event in events
     ) == 1
+
+
+@pytest.mark.asyncio
+async def test_group_steer_isolation_and_preempt_guards(runtime):
+    """Isolate group steering by sender and block media or late preemption."""
+
+    def _ev(text: str, sender: str, parts=None) -> AstrMessageEvent:
+        m = AstrBotMessage()
+        m.type, m.sender = MessageType.GROUP_MESSAGE, MessageMember(sender, sender)
+        m.group_id = m.session_id = m.self_id = "g"
+        m.message, m.message_str = parts or [Plain(text)], text
+        meta = runtime.context.get_platform_inst("t").meta()
+        return AstrMessageEvent(text, m, meta, "g")
+
+    runtime.gate.clear()
+    owner, same = _ev("/llm first", "alice"), _ev("more", "alice")
+    await runtime.context.get_event_queue().put(owner)
+    await asyncio.wait_for(runtime.started.wait(), 1)
+    turn = runtime.native.active_turn(owner.unified_msg_origin)
+    for bad in (_ev("x", "bob"), _ev("x", ""), _ev("x", "alice", [Image(file="a")])):
+        assert try_capture_follow_up(bad, turn) is None
+    turn.emit(ReasoningDelta(message_id="m1", part_index=0, text="..."))
+    turn._started_at = time.monotonic() - 15.0
+    assert not turn.has_emitted_visible_text and not try_capture_follow_up(same, turn)
+    turn._started_at = time.monotonic()
+    turn.emit(TextDelta(message_id="m1", part_index=0, text="hi"))
+    assert turn.has_emitted_visible_text and not try_capture_follow_up(same, turn)
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 1)
+
+
+@pytest.mark.asyncio
+async def test_discard_pending_steer_and_in_flight_commit_race():
+    """Guard recall-vs-await and discard-vs-in-flight-commit steering races."""
+
+    async def _sink(resp) -> bool:
+        entered.set()
+        await release.wait()
+        return True
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    r, ctx = AgentRunner(), ContextWrapper(SimpleNamespace(_output_turn=None))
+    prov = SimpleNamespace(provider_config={"id": "m"}, get_model=lambda: "m")
+    await r.reset(prov, ProviderRequest("r"), ctx, MagicMock(), BaseAgentRunHooks())
+    r._conversation_event_sink = _sink
+    op = asyncio.get_running_loop().create_future()
+    wait_t = asyncio.create_task(r._await_or_stop(op, interrupt_for_steering=True))
+    await asyncio.sleep(0)
+    r.follow_up(message_text="recalled", message_id="m1")
+    await asyncio.sleep(0)
+    assert r.discard_pending_follow_up("m1") and not r.discard_pending_follow_up("m1")
+    await asyncio.sleep(0)
+    assert not wait_t.done() and not op.cancelled()
+    op.set_result("ok")
+    assert await asyncio.wait_for(wait_t, 1) == "ok"
+    t_a = r.follow_up(message_text="A", message_id="id-a")
+    commit = asyncio.create_task(r._append_pending_follow_ups())
+    await asyncio.wait_for(entered.wait(), 1)
+    t_b = r.follow_up(message_text="B", message_id="id-b")
+    assert not r.discard_pending_follow_up("id-a")
+    release.set()
+    await asyncio.wait_for(commit, 1)
+    assert t_a and t_a.consumed and not t_a.committing
+    assert r._pending_follow_ups == [t_b] and r._steering_signal.is_set()

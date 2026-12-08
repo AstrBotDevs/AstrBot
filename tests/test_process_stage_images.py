@@ -1302,7 +1302,11 @@ async def test_quoted_voice_transcription_stays_in_the_reply(harness, tmp_path):
     request = harness.captured[0].req
     assert request.prompt == "Can you explain?"
     assert [part.text for part in request.extra_user_content_parts].count(quoted) == 1
-    assert follow_up_text(event) == (f"Can you explain?\n\n{quoted}", None)
+    assert follow_up_text(event) == (
+        f"Can you explain?\n\n{quoted}\n"
+        "<system_reminder>User ID: user, Nickname: User</system_reminder>",
+        None,
+    )
 
 
 @pytest.mark.asyncio

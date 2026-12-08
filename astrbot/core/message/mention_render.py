@@ -131,4 +131,20 @@ def follow_up_text(event: AstrMessageEvent) -> tuple[str, str | None]:
             message_str = body
     if quoted := ReplyChainParser().format_embedded_replies(event):
         message_str = f"{message_str}\n\n{quoted}" if message_str.strip() else quoted
-    return message_str or event.get_message_outline(), reminder
+    text = message_str or event.get_message_outline()
+    if text.strip():
+        meta_parts: list[str] = []
+        message_obj = getattr(event, "message_obj", None)
+        sender = getattr(message_obj, "sender", None)
+        user_id = str(getattr(sender, "user_id", "") or "").strip()
+        nickname = str(getattr(sender, "nickname", "") or "").strip()
+        message_id = str(getattr(message_obj, "message_id", "") or "").strip()
+        if user_id or nickname:
+            meta_parts.append(
+                f"User ID: {user_id or 'N/A'}, Nickname: {nickname or 'N/A'}"
+            )
+        if message_id:
+            meta_parts.append(f"Message ID: {message_id}")
+        if meta_parts:
+            text = f"{text}\n<system_reminder>{', '.join(meta_parts)}</system_reminder>"
+    return text, reminder

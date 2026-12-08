@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from dataclasses import dataclass, field
 
 from astrbot.core import logger
@@ -80,6 +81,8 @@ class MainAgentBuildConfig:
     enable_message_delivery: bool = False
     """Provide the delivery tool when a proactive trigger has a destination."""
     group_message_history_enabled: bool = False
+    steering_preempt_grace_seconds: float = 8.0
+    """Maximum elapsed turn seconds within which same-sender steering may preempt."""
 
     @classmethod
     def from_config(cls, config: dict) -> MainAgentBuildConfig:
@@ -107,6 +110,17 @@ class MainAgentBuildConfig:
                 tool_schema_mode,
             )
             tool_schema_mode = "full"
+        raw_grace = misc.get("steering_preempt_grace_seconds", 8.0)
+        if isinstance(raw_grace, bool):
+            steering_preempt_grace_seconds = 8.0
+        else:
+            try:
+                parsed_grace = float(raw_grace)
+                steering_preempt_grace_seconds = (
+                    max(0.0, parsed_grace) if math.isfinite(parsed_grace) else 8.0
+                )
+            except (TypeError, ValueError):
+                steering_preempt_grace_seconds = 8.0
         return cls(
             tool_call_timeout=misc.get("tool_call_timeout", 120),
             max_steps=coerce_int_config(
@@ -140,4 +154,5 @@ class MainAgentBuildConfig:
             ),
             timezone=config.get("timezone"),
             max_quoted_fallback_images=settings.get("max_quoted_fallback_images", 20),
+            steering_preempt_grace_seconds=steering_preempt_grace_seconds,
         )

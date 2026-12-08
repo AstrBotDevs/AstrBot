@@ -112,6 +112,8 @@ class FollowUpTicket:
     temp_text: str | None = None
     """Temporary reminder text appended beside the follow-up; it stays visible
     for the current run but is excluded from restored long-term history."""
+    message_id: str | None = None
+    committing: bool = False
     consumed: bool = False
     resolved: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -542,23 +544,39 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """
         operation_task = asyncio.ensure_future(awaitable)
         abort_task = asyncio.create_task(self._abort_signal.wait())
+        steering_task = (
+            asyncio.create_task(self._steering_signal.wait())
+            if interrupt_for_steering
+            else None
+        )
         waiters = {abort_task}
-        if interrupt_for_steering:
-            waiters.add(asyncio.create_task(self._steering_signal.wait()))
+        if steering_task is not None:
+            waiters.add(steering_task)
         try:
-            await asyncio.wait(
-                {operation_task, *waiters},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            if not self._is_stop_requested() and not (
-                interrupt_for_steering and self._steering_signal.is_set()
-            ):
-                return operation_task.result()
-            operation_task.cancel()
-            await asyncio.gather(operation_task, return_exceptions=True)
-            if self._is_stop_requested():
-                return None
-            raise _ModelInterruptedBySteering
+            while True:
+                await asyncio.wait(
+                    {operation_task, *waiters},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if self._is_stop_requested():
+                    operation_task.cancel()
+                    await asyncio.gather(operation_task, return_exceptions=True)
+                    return None
+                if interrupt_for_steering and self._steering_signal.is_set():
+                    operation_task.cancel()
+                    await asyncio.gather(operation_task, return_exceptions=True)
+                    raise _ModelInterruptedBySteering
+                if operation_task.done():
+                    return operation_task.result()
+                # A pending steer woke steering_task but was discarded before preemption.
+                if steering_task is not None and steering_task.done():
+                    waiters.discard(steering_task)
+                    steering_task = asyncio.create_task(self._steering_signal.wait())
+                    waiters.add(steering_task)
+                if abort_task.done() and not self._is_stop_requested():
+                    waiters.discard(abort_task)
+                    abort_task = asyncio.create_task(self._abort_signal.wait())
+                    waiters.add(abort_task)
         except asyncio.CancelledError:
             if not operation_task.done():
                 operation_task.cancel()
@@ -951,12 +969,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         *,
         message_text: str,
         temp_text: str | None = None,
+        message_id: str | None = None,
     ) -> FollowUpTicket | None:
         """Queue user input and interrupt any in-progress model generation.
 
         Args:
             message_text: Additional user input to append without modification.
             temp_text: Optional temporary reminder stored beside the input.
+            message_id: Optional platform message identifier for pending discard.
 
         Returns:
             A consumption ticket, or None if the input cannot be accepted.
@@ -966,17 +986,54 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         text = message_text or ""
         if not text.strip():
             return None
-        ticket = FollowUpTicket(seq=self._follow_up_seq, text=text, temp_text=temp_text)
+        normalized_message_id = str(message_id or "").strip() or None
+        ticket = FollowUpTicket(
+            seq=self._follow_up_seq,
+            text=text,
+            temp_text=temp_text,
+            message_id=normalized_message_id,
+        )
         self._follow_up_seq += 1
         self._pending_follow_ups.append(ticket)
         self._steering_signal.set()
         return ticket
 
+    def discard_pending_follow_up(self, message_id: str) -> bool:
+        """Remove unconsumed follow-ups matching ``message_id`` before model send.
+
+        Args:
+            message_id: Platform message identifier to remove from the pending queue.
+
+        Returns:
+            True if at least one pending follow-up was removed.
+        """
+        target = str(message_id or "").strip()
+        if not target or not self._pending_follow_ups:
+            return False
+        kept: list[FollowUpTicket] = []
+        removed = False
+        for ticket in self._pending_follow_ups:
+            if not ticket.committing and ticket.message_id == target:
+                removed = True
+                ticket.resolved.set()
+            else:
+                kept.append(ticket)
+        if not removed:
+            return False
+        self._pending_follow_ups = kept
+        if not self._pending_follow_ups:
+            self._steering_signal.clear()
+        return True
+
     async def _append_pending_follow_ups(self) -> None:
         """Persist queued steering inputs as one user message in the current turn."""
         if not self._pending_follow_ups:
             return
-        follow_ups = list(self._pending_follow_ups)
+        follow_ups = [t for t in self._pending_follow_ups if not t.committing]
+        if not follow_ups:
+            return
+        for ticket in follow_ups:
+            ticket.committing = True
         content: list[TextPart] = []
         for index, ticket in enumerate(follow_ups):
             content.append(TextPart(text=("\n" if index else "") + ticket.text))
@@ -995,12 +1052,23 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         )
         message = Message(role="user", content=content)
         message._turn_continuation = True
-        await self._append_context_messages([message])
-        # Keep inputs accepted while persistence was in flight.
-        del self._pending_follow_ups[: len(follow_ups)]
+        try:
+            await self._append_context_messages([message])
+        except BaseException:
+            for ticket in follow_ups:
+                ticket.committing = False
+            raise
+        # Keep inputs accepted while persistence was in flight, removing only committed tickets.
+        committed_ids = {id(ticket) for ticket in follow_ups}
+        self._pending_follow_ups = [
+            ticket
+            for ticket in self._pending_follow_ups
+            if id(ticket) not in committed_ids
+        ]
         if not self._pending_follow_ups:
             self._steering_signal.clear()
         for ticket in follow_ups:
+            ticket.committing = False
             ticket.consumed = True
             ticket.resolved.set()
 
