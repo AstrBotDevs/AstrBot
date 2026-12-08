@@ -7,6 +7,7 @@ from anthropic import _base_client as anthropic_base_client
 from anthropic.types import Message, MessageDeltaUsage, TextBlock, Usage
 
 from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.provider.entities import TokenUsage
 from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
 
@@ -559,3 +560,36 @@ async def test_query_concatenates_multiple_text_blocks():
     response = await provider._query({"model": "claude-test", "messages": []}, None)
 
     assert response.completion_text == "Let me search. The answer is 42."
+
+
+@pytest.mark.asyncio
+async def test_query_null_content_raises_empty_output_error():
+    provider = ProviderAnthropic(
+        provider_config={
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "model": "claude-test",
+            "key": ["test-key"],
+        },
+        provider_settings={},
+    )
+
+    class FakeMessages:
+        async def create(self, **kwargs):
+            # Anthropic-compatible endpoints can answer HTTP 200 with a null
+            # content field instead of an empty list.
+            return Message.model_construct(
+                id="msg_null",
+                content=None,
+                model="claude-test",
+                role="assistant",
+                stop_reason="end_turn",
+                stop_sequence=None,
+                type="message",
+                usage=Usage(input_tokens=1, output_tokens=0),
+            )
+
+    provider.client = SimpleNamespace(messages=FakeMessages())
+
+    with pytest.raises(EmptyModelOutputError):
+        await provider._query({"model": "claude-test", "messages": []}, None)
