@@ -97,6 +97,9 @@ class StarMetadata:
     contributors: list[PluginContributor] = field(default_factory=list)
     links: dict[str, str | PluginFunding] = field(default_factory=dict)
 
+    services: list[str] = field(default_factory=list)
+    """Service names discovered from the plugin's contract directory."""
+
     @property
     def plugin_id(self) -> str:
         p_name = (self.name or "unknown").lower().replace("/", "_")

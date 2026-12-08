@@ -1,65 +1,41 @@
 import ast
 import re
-from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
-
-from .star import PLUGIN_METADATA_FILENAMES, StarMetadata
+_SERVICE_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
 
-@dataclass(frozen=True, slots=True)
-class ServiceContract:
-    """A service interface read from a plugin release's type stub."""
+def discover_service_names(root: Path) -> list[str]:
+    """Find service declarations by their type stub paths.
 
-    plugin_id: str
-    methods: tuple[str, ...]
+    Args:
+        root: Provider plugin project directory.
+
+    Returns:
+        Sorted names with a stub at ``contract/<service>/__init__.pyi``.
+    """
+    return sorted(
+        stub.parent.name
+        for stub in (root / "contract").glob("*/__init__.pyi")
+        if _SERVICE_NAME.fullmatch(stub.parent.name) and stub.is_file()
+    )
 
 
-def read_service_contract(root: Path, name: str) -> ServiceContract:
+def read_service_methods(root: Path, name: str) -> tuple[str, ...]:
     """Read a declared service contract without importing plugin code.
 
     Args:
         root: Provider plugin project directory.
-        name: Name of the service declared in plugin metadata.
+        name: Name of the service to read.
 
     Returns:
-        The provider's plugin ID and the service's public async methods.
+        The service's public async method names.
 
     Raises:
-        ValueError: If metadata or a selected contract is missing or invalid.
-        OSError: If a metadata file or stub cannot be read.
+        ValueError: If the service name or stub contents are invalid.
+        OSError: If the stub cannot be read.
     """
-    metadata_path = next(
-        (root / name for name in PLUGIN_METADATA_FILENAMES if (root / name).is_file()),
-        None,
-    )
-    if metadata_path is None:
-        raise ValueError(f"Missing plugin metadata in {root}")
-    try:
-        metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8-sig"))
-    except yaml.YAMLError as exc:
-        raise ValueError(f"Invalid plugin metadata in {metadata_path}") from exc
-    if not isinstance(metadata, dict) or not all(
-        isinstance(value := metadata.get(key), str)
-        and value
-        and value.isprintable()
-        and value == value.strip()
-        and "/" not in value
-        and ":" not in value
-        for key in ("author", "name")
-    ):
-        raise ValueError(
-            f"Expected a plugin author and name without '/' or ':' in {metadata_path}"
-        )
-
-    plugin_id = StarMetadata(name=metadata["name"], author=metadata["author"]).plugin_id
-    declared = metadata.get("services")
-    if not isinstance(declared, list) or not declared:
-        raise ValueError(f"Expected a list of service names in {metadata_path}")
-    if name not in declared:
-        raise ValueError(f"Service {name!r} is not declared in {metadata_path}")
-    if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", name):
+    if not _SERVICE_NAME.fullmatch(name):
         raise ValueError(f"Invalid service name: {name!r}. Use lowercase kebab case.")
 
     stub_path = root / "contract" / name / "__init__.pyi"
@@ -90,4 +66,4 @@ def read_service_contract(root: Path, name: str) -> ServiceContract:
             )
     if not methods:
         raise ValueError(f"{stub_path} must declare at least one public async method")
-    return ServiceContract(plugin_id, tuple(methods))
+    return tuple(methods)
