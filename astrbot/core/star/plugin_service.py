@@ -10,7 +10,7 @@ from typing import Any
 
 from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 
-from .service_contract import read_service_contracts
+from .service_contract import read_service_contract
 from .star import StarMetadata
 
 _ServiceMethod = Callable[..., Awaitable[Any]]
@@ -138,7 +138,7 @@ class PluginServiceRegistry:
         if service_id in self._services or service_id in scope.pending:
             raise RuntimeError(f"Plugin service {service_id!r} is already registered")
 
-        contract = read_service_contracts(scope.root, service=name)[0]
+        contract = read_service_contract(scope.root, name)
         if contract.plugin_id != owner_id:
             raise ValueError(f"Plugin metadata does not declare {service_id!r}")
         methods: dict[str, _ServiceMethod | None] = {}

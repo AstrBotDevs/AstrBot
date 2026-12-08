@@ -1,13 +1,8 @@
 import re
 import shutil
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
-from zipfile import BadZipFile
 
 import click
-import httpx
-
-from astrbot.core.repository import normalize_repository_url
 
 from ..utils import (
     PluginStatus,
@@ -18,7 +13,6 @@ from ..utils import (
     install_local_plugin,
     manage_plugin,
 )
-from ..utils.plugin import resolve_contract_repository
 
 
 @click.group()
@@ -191,68 +185,6 @@ def install(name: str | None, local_path: Path | None, proxy: str | None) -> Non
         raise click.ClickException(f"Plugin {name} not found or already installed")
 
     manage_plugin(plugin, plug_path, is_update=False, proxy=proxy)
-
-
-@plug.command()
-@click.argument("source")
-@click.option("--ref", help="GitHub tag, branch, or commit to fetch.")
-@click.option("--service", help="Fetch only this service name.")
-def get(source: str, ref: str | None, service: str | None) -> None:
-    """Fetch service type stubs into the current project's typings directory.
-
-    SOURCE can be a public GitHub repository, WebUI marketplace link, or local
-    plugin directory.
-
-    \f
-
-    Args:
-        source: Public GitHub repository, marketplace link, or local plugin path.
-        ref: Optional repository revision to fetch.
-        service: Optional service name to select.
-    """
-    from astrbot.core.star.service_contract import read_service_contracts
-
-    project = Path.cwd()
-    local = Path(source).expanduser()
-    try:
-        if "://" not in source and local.is_dir():
-            if ref is not None:
-                raise ValueError("--ref requires a repository or marketplace URL")
-            contracts = read_service_contracts(local, service=service)
-        else:
-            repo, market_id = resolve_contract_repository(source)
-            with TemporaryDirectory(prefix="astrbot-contract-") as temp:
-                provider = Path(temp) / "provider"
-                download_repository(
-                    normalize_repository_url(repo), provider, revision=ref
-                )
-                contracts = read_service_contracts(provider, service=service)
-            if market_id is not None and contracts[0].plugin_id != market_id.lower():
-                raise ValueError(
-                    f"Repository metadata does not match marketplace plugin {market_id!r}"
-                )
-
-        for contract in contracts:
-            target = project / "typings" / contract.stub_path
-            if not target.resolve().is_relative_to(project):
-                raise ValueError(f"Stub destination is outside the project: {target}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            staged = None
-            try:
-                with NamedTemporaryFile(
-                    mode="w", encoding="utf-8", dir=target.parent, delete=False
-                ) as stub:
-                    staged = Path(stub.name)
-                    stub.write(contract.stub)
-                staged.replace(target)
-            finally:
-                if staged is not None:
-                    staged.unlink(missing_ok=True)
-            click.echo(
-                f"{contract.plugin_id}:{contract.name} -> {target.relative_to(project)}"
-            )
-    except (ValueError, OSError, BadZipFile, httpx.HTTPError) as exc:
-        raise click.ClickException(str(exc)) from exc
 
 
 @plug.command()

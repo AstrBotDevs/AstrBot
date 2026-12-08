@@ -1,6 +1,0 @@
-name: service_demo_consumer
-author: AstrBot
-version: 1.0.0
-desc: Calls the example echo service from a chat command.
-dependencies:
-  astrbot/service_demo_provider: ">=1,<2"
