@@ -232,11 +232,11 @@ class BailianRerankProvider(RerankProvider):
         Returns:
             重排序结果列表
         """
-        if getattr(self, "_terminated", False):
-            logger.error("百炼 Rerank 客户端会话已关闭，返回空结果")
-            return []
-
-        client = self.client or await self._get_client()
+        client = (
+            None
+            if getattr(self, "_terminated", False)
+            else (self.client or await self._get_client())
+        )
         if not client or client.closed:
             logger.error("百炼 Rerank 客户端会话已关闭，返回空结果")
             return []
