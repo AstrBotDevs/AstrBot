@@ -516,8 +516,8 @@ async def test_plugin_services_call_and_reload(
     service_provider,
 ):
     provider = service_provider.name
+    plugin_id = f"astrbot/{provider}"
     consumer = "service_test_consumer"
-    service_id = f"astrbot/{provider}:echo"
     plugin_path = Path(plugin_manager_pm.plugin_store_path)
     shutil.copytree(service_provider, plugin_path / provider)
     consumer_path = plugin_path / consumer
@@ -534,7 +534,7 @@ async def test_plugin_services_call_and_reload(
         "class Consumer(Star):\n"
         '    @filter.command("service_echo")\n'
         "    async def service_echo(self, event, text: GreedyStr):\n"
-        f"        service = await self.context.service.require({service_id!r})\n"
+        f"        service = await self.context.service.require({plugin_id!r}, 'echo')\n"
         "        await event.send(event.plain_result(await service.echo(text=text)))\n",
         encoding="utf-8",
     )
@@ -555,15 +555,15 @@ async def test_plugin_services_call_and_reload(
     _clear_star_runtime_state()
     try:
         assert await plugin_manager_pm.load(specified_dir_name=consumer) == (True, None)
-        waiting = asyncio.create_task(registry.require(service_id))
+        waiting = asyncio.create_task(registry.require(plugin_id, "echo"))
         await asyncio.sleep(0)
         assert not waiting.done()
-        assert not registry.probe(service_id)
+        assert not registry.probe(plugin_id, "echo")
         assert await plugin_manager_pm.load(specified_dir_name=provider) == (True, None)
         first = await waiting
         assert mock_context.get_registered_star(provider).services == ["echo"]
         assert mock_context.get_registered_star(consumer).services == []
-        assert registry.probe(service_id)
+        assert registry.probe(plugin_id, "echo")
         assert not hasattr(first, "internal_method")
         cached_echo = first.echo
 
@@ -586,8 +586,8 @@ async def test_plugin_services_call_and_reload(
             "additional-service",
             "echo",
         ]
-        assert not registry.probe(f"astrbot/{provider}:additional-service")
-        second = await registry.require(service_id, timeout=0)
+        assert not registry.probe(plugin_id, "additional-service")
+        second = await registry.require(plugin_id, "echo", timeout=0)
         assert second is not first
         with pytest.raises(ServiceUnavailableError, match="unloaded"):
             await cached_echo(text="old")
@@ -597,13 +597,13 @@ async def test_plugin_services_call_and_reload(
         event.send.assert_awaited_once_with("reloaded (8)")
 
         await plugin_manager_pm.turn_off_plugin(provider)
-        assert not registry.probe(service_id)
+        assert not registry.probe(plugin_id, "echo")
         with pytest.raises(ServiceUnavailableError, match="after"):
-            await registry.require(service_id, timeout=0.01)
+            await registry.require(plugin_id, "echo", timeout=0.01)
         with pytest.raises(ServiceUnavailableError, match="unloaded"):
             await second.echo(text="old")
         await plugin_manager_pm.turn_on_plugin(provider)
-        assert registry.probe(service_id)
+        assert registry.probe(plugin_id, "echo")
 
         main = plugin_path / provider / "main.py"
         with main.open("a", encoding="utf-8") as source:
@@ -611,7 +611,7 @@ async def test_plugin_services_call_and_reload(
         success, error = await plugin_manager_pm.reload(provider)
         assert not success
         assert "provider initialization failed" in error
-        assert not registry.probe(service_id)
+        assert not registry.probe(plugin_id, "echo")
     finally:
         for key in list(sys.modules):
             if key.startswith(
@@ -639,21 +639,21 @@ async def test_service_provide_short_name_and_full_id_share_registration(
         with pytest.raises(RuntimeError, match="already registered"):
             registry.provide("echo", implementation)
 
-    assert registry.probe(service_id)
-    assert not registry.probe("echo")
+    assert registry.probe(plugin_id=owner.plugin_id, service_name="echo")
+    assert not registry.probe("other/provider", "echo")
     with pytest.raises(ServiceUnavailableError):
-        await registry.require("echo", timeout=0)
+        await registry.require("other/provider", "echo", timeout=0)
 
 
 @pytest.mark.asyncio
 async def test_service_require_fails_immediately_in_lifecycle_and_can_be_cancelled():
     registry = PluginServiceRegistry()
-    service_id = "astrbot/provider:echo"
+    plugin_id = "astrbot/provider"
     with registry._lifecycle(), plugin_scope("astrbot/consumer"):
         with pytest.raises(ServiceUnavailableError, match="lifecycle callback"):
-            await registry.require(service_id, timeout=5)
+            await registry.require(plugin_id, "echo", timeout=5)
 
-    waiting = asyncio.create_task(registry.require(service_id))
+    waiting = asyncio.create_task(registry.require(plugin_id, "echo"))
     await asyncio.sleep(0)
     waiting.cancel()
     with pytest.raises(asyncio.CancelledError):
