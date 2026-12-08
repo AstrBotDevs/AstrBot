@@ -19,6 +19,7 @@ import struct
 import subprocess
 import tempfile
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,6 +46,10 @@ IMAGE_COMPRESS_DEFAULT_OPTIMIZE = True
 IMAGE_COMPRESS_DEFAULT_MIN_FILE_SIZE_MB = 1.0
 # Model image inputs larger than this are skipped before decoding.
 MODEL_IMAGE_MAX_INPUT_BYTES = 64 * 1024 * 1024
+# Bound both compressed data and decoded pixels across concurrent agent turns.
+INLINE_IMAGE_MAX_BYTES = 16 * 1024 * 1024
+INLINE_IMAGE_MAX_PIXELS = 4096 * 4096
+_IMAGE_VALIDATOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="inline-image")
 
 MEDIA_MIME_EXTENSIONS = {
     "audio/wav": ".wav",
@@ -65,6 +70,8 @@ MEDIA_MIME_EXTENSIONS = {
     "image/bmp": ".bmp",
     "image/tiff": ".tiff",
     "image/avif": ".avif",
+    "image/heic": ".heic",
+    "image/heif": ".heif",
     "video/mp4": ".mp4",
     "video/webm": ".webm",
     "video/quicktime": ".mov",
@@ -443,6 +450,114 @@ def detect_image_mime_type(
         if header.startswith(magic):
             return mime_type
     return default_mime_type
+
+
+def _heif_mime_type(raw: bytes) -> str | None:
+    """Recognize HEIF containers even when Pillow has no HEIF decoder."""
+    size = int.from_bytes(raw[:4], "big")
+    if raw[4:8] != b"ftyp" or not 16 <= size <= len(raw) - 8 or size % 4:
+        return None
+    if raw[8:12] in (b"heic", b"heix", b"hevc", b"hevx"):
+        mime = "image/heic"
+    elif raw[8:12] in (b"mif1", b"msf1"):
+        mime = "image/heif"
+    else:
+        return None
+
+    # Require complete boxes, not just a recognizable file type header.
+    offset = size
+    has_meta = has_data = False
+    while offset < len(raw):
+        size, kind = struct.unpack_from(">I4s", raw, offset)
+        header = 8
+        if size == 1:
+            size = struct.unpack_from(">Q", raw, offset + 8)[0]
+            header = 16
+        elif size == 0:
+            size = len(raw) - offset
+        if size < header or offset + size > len(raw):
+            return None
+        if kind == b"meta" and size > header + 4:
+            has_meta = True
+            has_data |= raw.find(b"idat", offset + header, offset + size) != -1
+        elif kind == b"mdat" and size > header:
+            has_data = True
+        offset += size
+    return mime if has_meta and has_data else None
+
+
+def validate_inline_image(payload: str) -> ResolvedMediaData | None:
+    """Check image data without trusting the supplied MIME label.
+
+    Args:
+        payload: Base64 data or a complete base64 data URI.
+
+    Returns:
+        Normalized image data, or None for invalid or oversized inputs.
+        HEIC and HEIF are checked at the container level for remote decoders.
+    """
+    max_encoded = 4 * ((INLINE_IMAGE_MAX_BYTES + 2) // 3)
+    if payload[:5].lower() == "data:":
+        comma = payload.find(",")
+        if (
+            comma < 12
+            or payload[comma - 7 : comma].lower() != ";base64"
+            or len(payload) - comma - 1 > max_encoded
+        ):
+            return None
+        payload = payload[comma + 1 :]
+    if not payload or len(payload) > max_encoded or not payload.isascii():
+        return None
+    try:
+        # Avoid allocating one object per whitespace-delimited fragment.
+        payload = payload.translate(str.maketrans("", "", " \t\r\n\v\f"))
+        raw = _decode_base64_payload(
+            payload, error_message="Invalid image", validate=True
+        )
+        if len(raw) > INLINE_IMAGE_MAX_BYTES:
+            return None
+        mime = detect_image_mime_type(raw, default_mime_type=None)
+        if mime is None:
+            mime = _heif_mime_type(raw)
+            if mime is None:
+                return None
+        else:
+            with PILImage.open(io.BytesIO(raw)) as image:
+                if image.width * image.height > INLINE_IMAGE_MAX_PIXELS:
+                    return None
+                if image.format == "PNG":
+                    # verify() checks chunk CRCs, but does not decode IDAT.
+                    image.verify()
+                    with PILImage.open(io.BytesIO(raw)) as pixels:
+                        pixels.load()
+                else:
+                    image.load()
+        return ResolvedMediaData(
+            base64_data=payload + "=" * (-len(payload) % 4), mime_type=mime
+        )
+    except (
+        EOFError,
+        ValueError,
+        OSError,
+        SyntaxError,
+        PILImage.DecompressionBombError,
+        struct.error,
+    ):
+        return None
+
+
+async def validate_inline_image_async(payload: str) -> ResolvedMediaData | None:
+    """Validate one image off the event loop with bounded decoder concurrency.
+
+    Args:
+        payload: Base64 image data or a complete base64 data URI.
+
+    Returns:
+        The validated image, or None if validation failed.
+    """
+    return await asyncio.get_running_loop().run_in_executor(
+        _IMAGE_VALIDATOR, validate_inline_image, payload
+    )
 
 
 async def detect_image_mime_type_async(

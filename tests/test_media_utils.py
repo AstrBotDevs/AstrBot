@@ -4,6 +4,7 @@ import os
 import struct
 import sys
 import wave
+import zlib
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -1282,3 +1283,63 @@ async def test_image_base64_data_degrades_download_http_error(tmp_path, monkeypa
     monkeypatch.setattr(media_utils, "download_file", AsyncMock(side_effect=boom))
     with pytest.raises(RuntimeError, match="unexpected"):
         await resolve(url, media_type="image")
+
+
+def _inline_png() -> bytes:
+    output = BytesIO()
+    media_utils.PILImage.new("RGB", (2, 2)).save(output, format="PNG")
+    return output.getvalue()
+
+
+def test_invalid_png_stream_with_valid_crc_is_rejected():
+    raw = bytearray(_inline_png())
+    start = raw.index(b"IDAT")
+    end = start + 4 + int.from_bytes(raw[start - 4 : start], "big")
+    raw[start + 4] = 0
+    raw[end : end + 4] = struct.pack(">I", zlib.crc32(raw[start:end]))
+    with media_utils.PILImage.open(BytesIO(raw)) as image:
+        image.verify()
+    assert media_utils.validate_inline_image(base64.b64encode(raw).decode()) is None
+
+
+def test_inline_image_limits_precede_pixel_decoding(monkeypatch):
+    raw = _inline_png()
+    encoded = base64.b64encode(raw).decode()
+    monkeypatch.setattr(
+        media_utils.PILImage.Image, "load", lambda self: pytest.fail("decoded pixels")
+    )
+    monkeypatch.setattr(media_utils, "INLINE_IMAGE_MAX_PIXELS", 3)
+    assert media_utils.validate_inline_image(encoded) is None
+    monkeypatch.setattr(media_utils, "INLINE_IMAGE_MAX_BYTES", len(raw) - 1)
+    monkeypatch.setattr(
+        media_utils.PILImage, "open", lambda *_: pytest.fail("opened oversized file")
+    )
+    assert media_utils.validate_inline_image(encoded) is None
+
+
+def test_inline_image_handles_decoder_eof(monkeypatch):
+    encoded = base64.b64encode(_inline_png()).decode()
+
+    def truncated(*args):
+        raise EOFError
+
+    monkeypatch.setattr(media_utils.PILImage, "open", truncated)
+    assert media_utils.validate_inline_image(encoded) is None
+
+
+@pytest.mark.parametrize(
+    "brand, mime", [(b"heic", "image/heic"), (b"mif1", "image/heif"), (b"mp42", None)]
+)
+def test_inline_heif_container_detection(brand, mime):
+    raw = struct.pack(">I4s4sI4s", 20, b"ftyp", brand, 0, brand) + struct.pack(
+        ">I4sI4sI4s4s", 16, b"meta", 0, b"pict", 12, b"mdat", b"data"
+    )
+    encoded = base64.b64encode(raw).decode()
+    result = media_utils.validate_inline_image(encoded)
+    if mime:
+        assert result and result.mime_type == mime and result.base64_data == encoded
+    else:
+        assert result is None
+    assert (
+        media_utils.validate_inline_image(base64.b64encode(raw[:-1]).decode()) is None
+    )

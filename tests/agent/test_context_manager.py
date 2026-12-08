@@ -174,6 +174,25 @@ class TestContextManager:
         assert recorded.data["usage"]["output_tokens"] == 3
 
     @pytest.mark.asyncio
+    async def test_summary_omits_invalid_images_without_mutating_history(self):
+        from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+
+        provider = MockProvider()
+        compressor = LLMSummaryCompressor(provider=provider, keep_recent_ratio=0.01)
+        messages = self.create_messages(6)
+        url = "data:image/png;base64,UEsDBA=="
+        messages[0].content = [
+            TextPart(text="Keep this"),
+            ImageURLPart(image_url=ImageURLPart.ImageURL(url=url)),
+        ]
+        await compressor(messages)
+        sent = provider.last_text_chat_kwargs["contexts"]
+        assert "Keep this" in str(sent)
+        assert "Invalid image attachment omitted" in str(sent)
+        assert url not in str(sent)
+        assert messages[0].content[1].image_url.url == url
+
+    @pytest.mark.asyncio
     async def test_llm_compressor_handles_textpart_content(self):
         from astrbot.core.agent.context.compressor import LLMSummaryCompressor
 

@@ -25,6 +25,8 @@ from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest, TokenUsage
 from astrbot.core.provider.provider import Provider
 
+PNG_DATA = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
+
 
 async def next_event(iterator, kind):
     """Consume diagnostics until the requested standard fact is observed."""
@@ -146,7 +148,7 @@ class MockMixedContentToolExecutor:
                 content=[
                     ImageContent(
                         type="image",
-                        data="dGVzdA==",
+                        data=PNG_DATA,
                         mimeType="image/png",
                     ),
                     TextContent(type="text", text="直播间标题：新游首发：零~红蝶~"),
@@ -1062,7 +1064,7 @@ async def test_tool_result_includes_all_calltoolresult_content(
     assert "直播间标题：新游首发：零~红蝶~" in content
     assert saved_images == [
         {
-            "base64_data": "dGVzdA==",
+            "base64_data": PNG_DATA,
             "tool_call_id": "call_123",
             "tool_name": "test_tool",
             "index": 0,
@@ -2438,7 +2440,7 @@ async def test_internal_user_messages_preserve_current_turn_and_reloaded_history
     monkeypatch.setattr(
         tool_image_cache,
         "get_image_base64_by_path",
-        lambda *args: ("dGVzdA==", "image/png"),
+        lambda *args: (PNG_DATA, "image/png"),
     )
     db = SQLiteDatabase(str(tmp_path / "internal_turn_history.db"))
     await db.initialize()
@@ -3195,3 +3197,140 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert len(finished) == 1 and finished[0].status == "completed"
     assert finished[0].structured_result is None
     wakeup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("modalities", [[], ["image", "tool_use"]])
+async def test_inline_images_repaired_only_for_provider(
+    runner, mock_hooks, tool_set, tmp_path, modalities
+):
+    from astrbot.core.agent.conversation_events import ConversationEventWriter
+    from astrbot.core.agent.message import dump_messages
+    from astrbot.core.db.sqlite import SQLiteDatabase
+
+    provider = CapturingProvider(modalities=modalities)
+
+    def image(url):
+        return {
+            "type": "image_url",
+            "image_url": {"url": url, "id": "keep", "tool_result_index": 2},
+        }
+
+    parts = [
+        image("data:application/octet-stream;base64,UEsDBA=="),
+        {"type": "text", "text": "keep this"},
+        image("data:application/octet-stream;base64," + PNG_DATA),
+        image("https://example.org/photo"),
+        image("data:image/png;base64,%%%"),
+        image(""),
+    ]
+    db = SQLiteDatabase(str(tmp_path / "images.db"))
+    await db.initialize()
+    try:
+        conv = await db.create_conversation("umo", "p")
+        store = db.conversation_store
+        writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
+        original = [{"role": "user", "content": parts}]
+        await writer.save_history(original)
+        writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
+        await runner.reset(
+            provider=provider,
+            request=ProviderRequest(
+                prompt="continue", func_tool=tool_set, contexts=writer.get_messages()
+            ),
+            run_context=ContextWrapper(context=None),
+            tool_executor=MockToolExecutor,
+            agent_hooks=mock_hooks,
+            conversation_event_sink=writer.consume,
+        )
+        await writer.start_turn({"kind": "agent"})
+        await collect_events(runner.step_until_done(2))
+        await writer.save_history(dump_messages(runner.run_context.messages))
+        await writer.finish_turn("completed")
+        saved = (await store.read(conv.conversation_id)).messages
+        assert len(saved) == 3
+        assert saved[0]["content"] == parts
+        sent = provider.received_contexts[0][0]
+        content = (sent.model_dump() if isinstance(sent, Message) else sent)["content"]
+        assert all("omitted" in content[i]["text"] for i in (0, 4, 5))
+        assert content[1]["text"] == "keep this"
+        assert content[2]["image_url"] == {
+            "url": "data:image/png;base64," + PNG_DATA,
+            "id": "keep",
+            "tool_result_index": 2,
+        }
+        assert content[3]["image_url"]["url"] == "https://example.org/photo"
+    finally:
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_bad_tool_image_keeps_valid_siblings(
+    runner, mock_provider, mock_hooks, provider_request, tmp_path, monkeypatch
+):
+    from mcp.types import (
+        BlobResourceContents,
+        CallToolResult,
+        EmbeddedResource,
+        ImageContent,
+        TextContent,
+    )
+
+    from astrbot.core.agent.tool_image_cache import tool_image_cache
+
+    monkeypatch.setattr(tool_image_cache, "_cache_dir", str(tmp_path))
+
+    async def execute(**kwargs):
+        yield CallToolResult(
+            content=[
+                ImageContent(
+                    type="image", data="UEsDBA==", mimeType="application/octet-stream"
+                ),
+                TextContent(type="text", text="still here"),
+                EmbeddedResource(
+                    type="resource",
+                    resource=BlobResourceContents(
+                        uri="file:///broken.png", blob="bad!", mimeType="image/png"
+                    ),
+                ),
+                ImageContent(
+                    type="image", data=PNG_DATA, mimeType="application/octet-stream"
+                ),
+            ]
+        )
+
+    await runner.reset(
+        provider=mock_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=SimpleNamespace(execute=execute),
+        agent_hooks=mock_hooks,
+    )
+    await collect_events(runner.step())
+    messages = runner.run_context.messages
+    result = next(m for m in messages if m.role == "tool")
+    assert result.tool_call_id and "still here" in str(result.content)
+    assert str(result.content).count("Invalid image") == 2
+    assert "UEsDBA==" not in str(messages)
+    assert "data:image/png;base64," + PNG_DATA in str(messages)
+    assert len(list(tmp_path.iterdir())) == 1
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP", "GIF"])
+def test_inline_image_validation_uses_real_bytes(fmt):
+    import base64
+    import io
+
+    from PIL import Image
+
+    from astrbot.core.utils.media_utils import validate_inline_image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 32)).save(buffer, fmt)
+    raw = buffer.getvalue()
+    encoded = base64.b64encode(raw).decode()
+    valid = validate_inline_image(encoded.rstrip("="))
+    assert valid and valid.mime_type == "image/" + fmt.lower()
+    assert valid.to_bytes() == raw
+    assert validate_inline_image(encoded + "*") is None
+    assert validate_inline_image(base64.b64encode(raw[:16]).decode()) is None

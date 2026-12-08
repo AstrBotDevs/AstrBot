@@ -46,10 +46,12 @@ from astrbot.core.provider.entities import (
 from astrbot.core.provider.modalities import (
     log_context_sanitize_stats,
     sanitize_contexts_by_modalities,
+    sanitize_inline_images,
 )
 from astrbot.core.provider.provider import Provider
 from astrbot.core.utils.async_generator import iterate_in_task
 from astrbot.core.utils.event_id import new_event_id
+from astrbot.core.utils.media_utils import validate_inline_image_async
 
 from ..context.compressor import ContextCompressor
 from ..context.config import ContextConfig
@@ -588,7 +590,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """
         request_id = new_event_id()
         await self._flush_pending_response()
-        payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
+        payload["contexts"] = await sanitize_inline_images(
+            self._sanitize_contexts_for_provider(contexts)
+        )
         if self._events.active:
             if completed := self._finish_message():
                 await self._events.emit(completed)
@@ -1546,6 +1550,51 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 async for resp in responses:
                     yield resp
 
+    @staticmethod
+    async def _validate_tool_images(
+        item: CallToolResult, tool_name: str
+    ) -> CallToolResult:
+        """Validate before emitting progress, caching or persisting tool output."""
+        blocks = list(item.content)
+        for index, block in enumerate(blocks):
+            if isinstance(block, ImageContent):
+                payload = block.data
+            elif (
+                isinstance(block, EmbeddedResource)
+                and isinstance(block.resource, BlobResourceContents)
+                and (block.resource.mimeType or "").startswith("image/")
+            ):
+                payload = block.resource.blob
+            else:
+                continue
+            image = await validate_inline_image_async(payload)
+            if image is None:
+                logger.warning(
+                    "Skipped invalid tool image (tool=%s, part=%d)",
+                    tool_name,
+                    index,
+                )
+                blocks[index] = TextContent(
+                    type="text",
+                    text="[Invalid image attachment omitted. Use the file download tool for documents.]",
+                )
+            elif isinstance(block, ImageContent):
+                blocks[index] = block.model_copy(
+                    update={
+                        "data": image.base64_data,
+                        "mimeType": image.mime_type,
+                    }
+                )
+            else:
+                resource = block.resource.model_copy(
+                    update={
+                        "blob": image.base64_data,
+                        "mimeType": image.mime_type,
+                    }
+                )
+                blocks[index] = block.model_copy(update={"resource": resource})
+        return item.model_copy(update={"content": blocks})
+
     async def prepare_tool_result(
         self, *, result: CallToolResult, tool_call_id: str, tool_name: str
     ) -> tuple[str, list[CachedImage]]:
@@ -1559,6 +1608,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         Returns:
             Inline text with overflow references, and images cached for model review.
         """
+        return await self._prepare_validated_tool_result(
+            result=await self._validate_tool_images(result, tool_name),
+            tool_call_id=tool_call_id,
+            tool_name=tool_name,
+        )
+
+    async def _prepare_validated_tool_result(
+        self, *, result: CallToolResult, tool_call_id: str, tool_name: str
+    ) -> tuple[str, list[CachedImage]]:
         if not result.content and result.structuredContent is None:
             return "The tool returned no content.", []
         cached_images = []
@@ -1806,7 +1864,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     if isinstance(resp, CallToolResult):
                         res = resp
                         _final_resp = resp
-                        inline_result, cached_images = await self.prepare_tool_result(
+                        (
+                            inline_result,
+                            cached_images,
+                        ) = await self._prepare_validated_tool_result(
                             result=res,
                             tool_call_id=func_tool_id,
                             tool_name=func_tool_name,
@@ -2129,6 +2190,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             )
             async for item in executor:
                 if isinstance(item, CallToolResult):
+                    item = await self._validate_tool_images(item, tool.name)
                     progress = []
                     for block in item.content:
                         if isinstance(block, TextContent):

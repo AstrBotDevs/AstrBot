@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from astrbot import logger
-from astrbot.core.agent.message import Message
+from astrbot.core.agent.message import ImageURLPart, Message, TextPart
+from astrbot.core.utils.media_utils import validate_inline_image_async
 
 
 @dataclass(slots=True)
@@ -32,6 +33,71 @@ def _message_to_dict(message: dict[str, Any] | Message) -> dict[str, Any] | None
     if isinstance(message, dict):
         return dict(copy.deepcopy(message))
     return None
+
+
+async def sanitize_inline_images(
+    contexts: list[Message] | list[dict[str, Any]],
+) -> list[Message] | list[dict[str, Any]]:
+    """Repair inline images on the provider request only.
+
+    Args:
+        contexts: Typed agent messages or serialized provider messages.
+
+    Returns:
+        Request messages with invalid attachments omitted. Unchanged parts
+        are shared with the original conversation and must not be mutated.
+    """
+    result = contexts.copy()
+    for index, message in enumerate(contexts):
+        content = (
+            message.content if isinstance(message, Message) else message.get("content")
+        )
+        if not isinstance(content, list):
+            continue
+        parts = content.copy()
+        for i, part in enumerate(content):
+            if isinstance(part, ImageURLPart):
+                url = part.image_url.url
+            elif (
+                isinstance(part, dict)
+                and part.get("type") == "image_url"
+                and isinstance(part.get("image_url"), dict)
+            ):
+                url = part["image_url"].get("url")
+            else:
+                continue
+            if not isinstance(url, str) or (url and url[:5].lower() != "data:"):
+                continue
+            image = await validate_inline_image_async(url)
+            if image is None:
+                logger.warning(
+                    "Skipped invalid inline image in agent context (message=%d, part=%d)",
+                    index,
+                    i,
+                )
+                notice = TextPart(text="[Invalid image attachment omitted]")
+                parts[i] = (
+                    notice if isinstance(message, Message) else notice.model_dump()
+                )
+            elif url != (normalized := image.to_data_url()):
+                logger.info(
+                    "Normalized inline image in agent context (type=%s)",
+                    image.mime_type,
+                )
+                if isinstance(part, ImageURLPart):
+                    replacement = part.model_copy(deep=True)
+                    replacement.image_url.url = normalized
+                    parts[i] = replacement
+                else:
+                    parts[i] = {
+                        **part,
+                        "image_url": {**part["image_url"], "url": normalized},
+                    }
+        if isinstance(message, Message):
+            result[index] = message.model_copy(update={"content": parts})
+        else:
+            result[index] = {**message, "content": parts}
+    return result
 
 
 def sanitize_contexts_by_modalities(
