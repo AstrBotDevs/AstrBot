@@ -303,7 +303,36 @@ class DelegatedAgentSession(NativeAgentSession):
         if plugin_tools is None:
             plugin_tools = manager.get_full_tool_set()
         parent_plugin_tools = caller.agent_context.plugin_tools
-        selected = resolve_tools(conversation.tools, caller.tools.tools)
+        resolve_candidates = caller.tools.tools
+        if conversation.tools is not None:
+            # Dedicated subagent tools often live only on their own persona and
+            # have no counterpart in the parent persona. They are still served by
+            # the plugin registry, so extend the candidate pool by declaration,
+            # but only when the subagent explicitly declares tools. None (inherit
+            # from the parent) keeps the original behavior and does not widen
+            # permissions.
+            resolve_candidates = list(resolve_candidates)
+            # Only add tools that have no usable version in the parent pool: when
+            # the same name maps to a different source, let the parent-resolved
+            # instance keep its legacy name so a later variant cannot displace it.
+            known_refs = set()
+            known_names = set()
+            for candidate in resolve_candidates:
+                if getattr(candidate, "active", True):
+                    known_refs.add(tool_ref(candidate))
+                    known_names.add(candidate.name)
+            for registered in plugin_tools:
+                ref = tool_ref(registered)
+                if (
+                    ref in known_refs
+                    or registered.name in known_names
+                    or not getattr(registered, "active", True)
+                ):
+                    continue
+                known_refs.add(ref)
+                known_names.add(registered.name)
+                resolve_candidates.append(registered)
+        selected = resolve_tools(conversation.tools, resolve_candidates)
         registered_by_ref = {tool_ref(tool): tool for tool in plugin_tools}
         tools = ToolSet()
         for tool in selected:
@@ -326,6 +355,11 @@ class DelegatedAgentSession(NativeAgentSession):
             ):
                 tool = registered_by_ref.get(tool_ref(tool))
             if tool is None or not tool.active:
+                continue
+            # A plugin may be reloaded or disabled after the parent captured its
+            # candidates, so re-check against the current registry.
+            live_tool = manager.get_func(tool.name)
+            if live_tool is not None and not getattr(live_tool, "active", True):
                 continue
             metadata = (
                 star_map.get(tool.handler_module_path)
