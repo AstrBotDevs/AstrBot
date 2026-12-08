@@ -519,7 +519,7 @@ class Context:
         return self.provider_manager.embedding_provider_insts
 
     def get_all_rerank_providers(self) -> list[RerankProvider]:
-        """获取所有用于 Rerank 任务的 Provider。"""
+        """Return all configured rerank providers."""
         return self.provider_manager.rerank_provider_insts
 
     @deprecated(reason="Use get_using_provider_async() instead.")
