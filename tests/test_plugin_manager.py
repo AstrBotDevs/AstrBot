@@ -468,7 +468,7 @@ def service_provider(tmp_path):
     contract.mkdir(parents=True)
     (provider / "metadata.yaml").write_text(
         "name: service_test_provider\nauthor: AstrBot\nversion: 1.0.0\n"
-        "desc: Service provider fixture\nservices: [echo]\n",
+        "desc: Service provider fixture\n",
         encoding="utf-8",
     )
     (contract / "__init__.pyi").write_text(
@@ -491,9 +491,28 @@ def service_provider(tmp_path):
     return provider
 
 
+def test_plugin_metadata_discovers_only_service_contracts(service_provider):
+    metadata_path = service_provider / "metadata.yaml"
+    with metadata_path.open("a", encoding="utf-8") as metadata:
+        metadata.write("services: [manifest-only]\n")
+
+    contracts = service_provider / "contract"
+    for name in ("alpha-service", "nested/extra", "shared_types"):
+        shutil.copytree(contracts / "echo", contracts / name)
+    (contracts / "no-stub").mkdir()
+
+    metadata = PluginManager._load_plugin_metadata(str(service_provider))
+
+    assert metadata.services == ["alpha-service", "echo"]
+
+
 @pytest.mark.asyncio
 async def test_plugin_services_call_and_reload(
-    plugin_manager_pm, mock_context, resource_preferences, tmp_path, monkeypatch,
+    plugin_manager_pm,
+    mock_context,
+    resource_preferences,
+    tmp_path,
+    monkeypatch,
     service_provider,
 ):
     provider = service_provider.name
@@ -542,6 +561,8 @@ async def test_plugin_services_call_and_reload(
         assert not registry.probe(service_id)
         assert await plugin_manager_pm.load(specified_dir_name=provider) == (True, None)
         first = await waiting
+        assert mock_context.get_registered_star(provider).services == ["echo"]
+        assert mock_context.get_registered_star(consumer).services == []
         assert registry.probe(service_id)
         assert not hasattr(first, "internal_method")
         cached_echo = first.echo
@@ -558,7 +579,14 @@ async def test_plugin_services_call_and_reload(
         await handler(event, text="hello world")
         event.send.assert_awaited_once_with("hello world (11)")
 
+        contracts = plugin_path / provider / "contract"
+        shutil.copytree(contracts / "echo", contracts / "additional-service")
         assert await plugin_manager_pm.reload(provider) == (True, None)
+        assert mock_context.get_registered_star(provider).services == [
+            "additional-service",
+            "echo",
+        ]
+        assert not registry.probe(f"astrbot/{provider}:additional-service")
         second = await registry.require(service_id, timeout=0)
         assert second is not first
         with pytest.raises(ServiceUnavailableError, match="unloaded"):
@@ -594,16 +622,19 @@ async def test_plugin_services_call_and_reload(
 
 
 @pytest.mark.asyncio
-async def test_service_provide_short_name_and_full_id_share_registration(service_provider):
+async def test_service_provide_short_name_and_full_id_share_registration(
+    service_provider,
+):
     registry = PluginServiceRegistry()
-    owner = star_manager_module.StarMetadata(
-        name=service_provider.name, author="AstrBot"
-    )
+    owner = PluginManager._load_plugin_metadata(str(service_provider))
+    (service_provider / "metadata.yaml").unlink()
     service_id = f"{owner.plugin_id}:echo"
     implementation = Mock(echo=AsyncMock())
     with plugin_scope(owner.plugin_id), registry._lifecycle(owner, service_provider):
         with pytest.raises(ValueError, match="must belong to"):
             registry.provide("other/provider:echo", implementation)
+        with pytest.raises(ValueError, match="does not declare service 'missing'"):
+            registry.provide("missing", implementation)
         registry.provide(service_id, implementation)
         with pytest.raises(RuntimeError, match="already registered"):
             registry.provide("echo", implementation)
