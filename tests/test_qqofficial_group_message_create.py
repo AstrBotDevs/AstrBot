@@ -1275,7 +1275,10 @@ async def test_qqofficial_none_raw_message_raises_and_suppresses_after_send_hook
     monkeypatch.setattr("astrbot.core.pipeline.respond.stage.call_event_hook", hook)
 
     event.set_result(MessageEventResult(chain=[Plain("reply")]))
+    send_spy = AsyncMock(wraps=event.send)
+    event.send = send_spy
     await stage.process(event)
+    assert send_spy.await_count == 1
     hook.assert_not_awaited()
     assert event.get_result() is None
 
