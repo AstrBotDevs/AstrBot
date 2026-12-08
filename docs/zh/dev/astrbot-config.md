@@ -48,6 +48,7 @@ AstrBot 默认配置如下：
         "empty_mention_waiting": True,
         "empty_mention_waiting_need_reply": True,
         "friend_message_needs_wake_prefix": False,
+        "send_wake_prefix_to_llm": False,
         "ignore_bot_self_message": False,
         "ignore_at_all": False,
     },
@@ -245,6 +246,10 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 #### `platform_settings.friend_message_needs_wake_prefix`
 
 是否在消息平台的私聊消息中需要唤醒前缀。默认为 `false`。启用后，在私聊消息中，用户需要使用唤醒前缀才能触发机器人的响应。
+
+#### `platform_settings.send_wake_prefix_to_llm`
+
+是否让模型看到触发本次对话的基础唤醒词。默认为 `false`。开启后，实际命中的 `wake_prefix` 会保留在发给模型的消息中，适合把唤醒词设为机器人名字的场景；不影响指令解析和插件匹配，也不包括 `provider_settings.wake_prefix`（额外聊天前缀）。
 
 #### `platform_settings.ignore_bot_self_message`
 

@@ -1023,6 +1023,10 @@
           "description": "Private Messages Require Wake Word",
           "hint": "Private messages must also include a wake prefix to activate the bot."
         },
+        "send_wake_prefix_to_llm": {
+          "description": "Show Wake Word to Model",
+          "hint": "When enabled, the base wake prefix that triggered the conversation stays in the message sent to the model—handy when using the bot's name as a wake word. Command parsing and plugin matching are unchanged, and the extra chat prefix is not included."
+        },
         "reply_prefix": {
           "description": "Reply Text Prefix",
           "hint": "The text prefix added to replies."

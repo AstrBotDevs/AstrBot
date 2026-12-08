@@ -48,6 +48,7 @@ The default AstrBot configuration is as follows:
         "empty_mention_waiting": True,
         "empty_mention_waiting_need_reply": True,
         "friend_message_needs_wake_prefix": False,
+        "send_wake_prefix_to_llm": False,
         "ignore_bot_self_message": False,
         "ignore_at_all": False,
     },
@@ -245,6 +246,10 @@ In the above item (`empty_mention_waiting`), if waiting is triggered, enabling t
 #### `platform_settings.friend_message_needs_wake_prefix`
 
 Whether private messages on platforms require a wake prefix. Default is `false`. When enabled, users must use a wake prefix to trigger a bot response in private chats.
+
+#### `platform_settings.send_wake_prefix_to_llm`
+
+Whether to keep the matching base wake prefix in the message sent to the model. Default is `false`. Useful when the wake word is set to the bot's name so the model knows it is being addressed. Command parsing and plugin matching are unchanged, and `provider_settings.wake_prefix` (additional chat prefix) is not affected.
 
 #### `platform_settings.ignore_bot_self_message`
 
