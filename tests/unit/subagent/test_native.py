@@ -450,7 +450,7 @@ async def test_expert_tool_declared_outside_parent_toolset_still_resolves(
         "prompt": "Painter instructions",
         "tools": [painter.name],
     }
-    # 父代理人格没有这个工具，但插件注册表（plugin_tools）里有。
+    # The parent persona does not declare this tool, but plugin_tools does.
     env.root.delegable_tools = ToolSet()
     env.root.plugin_tools = ToolSet([painter])
     selected = await env.save_agent("painter", persona_id="painter")
@@ -472,7 +472,8 @@ async def test_expert_tool_disabled_after_parent_snapshot_is_not_exposed(
     environment, monkeypatch
 ):
     env = environment
-    # 父代理侧的快照仍是 active；注册表里的同名工具此刻已经被停用。
+    # The parent-side snapshot is still active; the same-named tool in the
+    # registry is disabled now.
     snapshot = FunctionTool(
         name="generate_selfie", description="Selfie", parameters={}
     )
@@ -524,7 +525,8 @@ async def test_expert_same_name_variant_keeps_parent_selected_tool(
         "prompt": "Painter instructions",
         "tools": [parent_tool.name],
     }
-    # 父代理解析出的是自己的实例；注册表快照里另有同名但不同来源的变体。
+    # The parent resolved its own instance; the registry snapshot has a
+    # same-named variant from another source.
     env.root.delegable_tools = ToolSet([parent_tool])
     env.root.plugin_tools = ToolSet([parent_tool, variant])
     selected = await env.save_agent("painter", persona_id="painter")

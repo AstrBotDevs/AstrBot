@@ -305,12 +305,16 @@ class DelegatedAgentSession(NativeAgentSession):
         parent_plugin_tools = caller.agent_context.plugin_tools
         resolve_candidates = caller.tools.tools
         if conversation.tools is not None:
-            # 专职子代理的工具常常只挂在自己的人格上，父代理人格里并没有同名项。
-            # 这些工具同样由插件注册表提供，所以按声明补全候选池；只在子代理显式
-            # 声明了 tools 时补全，None（继承父代理）保持原行为，不扩大权限。
+            # Dedicated subagent tools often live only on their own persona and
+            # have no counterpart in the parent persona. They are still served by
+            # the plugin registry, so extend the candidate pool by declaration,
+            # but only when the subagent explicitly declares tools. None (inherit
+            # from the parent) keeps the original behavior and does not widen
+            # permissions.
             resolve_candidates = list(resolve_candidates)
-            # 只把「父代理池里没有可用版本」的工具补进来：同名不同源时让父代理
-            # 已解析的实例继续占住 legacy name，避免后追加的变体把它顶掉。
+            # Only add tools that have no usable version in the parent pool: when
+            # the same name maps to a different source, let the parent-resolved
+            # instance keep its legacy name so a later variant cannot displace it.
             known_refs = set()
             known_names = set()
             for candidate in resolve_candidates:
@@ -352,7 +356,8 @@ class DelegatedAgentSession(NativeAgentSession):
                 tool = registered_by_ref.get(tool_ref(tool))
             if tool is None or not tool.active:
                 continue
-            # 父代理捕获候选之后插件可能被重载或停用，按当前注册表再确认一次。
+            # A plugin may be reloaded or disabled after the parent captured its
+            # candidates, so re-check against the current registry.
             live_tool = manager.get_func(tool.name)
             if live_tool is not None and not getattr(live_tool, "active", True):
                 continue
