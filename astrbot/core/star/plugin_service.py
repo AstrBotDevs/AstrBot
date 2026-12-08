@@ -161,11 +161,14 @@ class PluginServiceRegistry:
             methods[method] = implementation_method
         scope.pending[service_id] = _ServiceHandle(service_id, owner_id, methods)
 
-    async def require(self, service_id: str, *, timeout: float = 5) -> object:
+    async def require(
+        self, plugin_id: str, service_name: str, *, timeout: float = 5
+    ) -> object:
         """Acquire a handle to a currently registered service or wait for it.
 
         Args:
-            service_id: Service ID in the form ``author/plugin:service-name``.
+            plugin_id: Provider plugin ID in the form ``author/plugin``.
+            service_name: Service name declared by that plugin.
             timeout: Acquisition deadline in seconds. Zero disables waiting.
 
         Returns:
@@ -178,6 +181,7 @@ class PluginServiceRegistry:
         """
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("Service timeout must be a finite, nonnegative number")
+        service_id = f"{plugin_id}:{service_name}"
         unavailable = f"Plugin service {service_id!r} is unavailable"
         try:
             async with asyncio.timeout(timeout):
@@ -198,13 +202,14 @@ class PluginServiceRegistry:
                 f"{unavailable} after {timeout:g} seconds"
             ) from exc
 
-    def probe(self, service_id: str) -> bool:
+    def probe(self, plugin_id: str, service_name: str) -> bool:
         """Check current availability without waiting or invoking the provider.
 
         Args:
-            service_id: Service ID in the form ``author/plugin:service-name``.
+            plugin_id: Provider plugin ID in the form ``author/plugin``.
+            service_name: Service name declared by that plugin.
 
         Returns:
             Whether the requested service is registered.
         """
-        return service_id in self._services
+        return f"{plugin_id}:{service_name}" in self._services
