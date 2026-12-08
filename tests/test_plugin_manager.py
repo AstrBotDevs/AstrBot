@@ -461,17 +461,64 @@ async def resource_preferences(tmp_path, monkeypatch):
 # --- Tests ---
 
 
+@pytest.fixture
+def service_provider(tmp_path):
+    provider = tmp_path / "service_test_provider"
+    contract = provider / "contract" / "echo"
+    contract.mkdir(parents=True)
+    (provider / "metadata.yaml").write_text(
+        "name: service_test_provider\nauthor: AstrBot\nversion: 1.0.0\n"
+        "desc: Service provider fixture\nservices: [echo]\n",
+        encoding="utf-8",
+    )
+    (contract / "__init__.pyi").write_text(
+        "from typing import Protocol\n\n"
+        "class EchoService(Protocol):\n"
+        "    async def echo(self, *, text: str) -> str: ...\n",
+        encoding="utf-8",
+    )
+    (provider / "main.py").write_text(
+        "from astrbot.api.star import Star\n\n"
+        "class Provider(Star):\n"
+        "    async def echo(self, *, text):\n"
+        '        return f"{text} ({len(text)})"\n\n'
+        "    async def internal_method(self):\n"
+        "        pass\n\n"
+        "    async def initialize(self):\n"
+        '        self.context.service.provide("echo", self)\n',
+        encoding="utf-8",
+    )
+    return provider
+
+
 @pytest.mark.asyncio
-async def test_example_services_call_and_reload(
-    plugin_manager_pm, mock_context, resource_preferences, tmp_path, monkeypatch
+async def test_plugin_services_call_and_reload(
+    plugin_manager_pm, mock_context, resource_preferences, tmp_path, monkeypatch,
+    service_provider,
 ):
-    examples = Path(__file__).resolve().parents[1] / "examples" / "plugin_service"
-    provider = "service_demo_provider"
-    consumer = "service_demo_consumer"
+    provider = service_provider.name
+    consumer = "service_test_consumer"
     service_id = f"astrbot/{provider}:echo"
     plugin_path = Path(plugin_manager_pm.plugin_store_path)
-    for name in (provider, consumer):
-        shutil.copytree(examples / name, plugin_path / name)
+    shutil.copytree(service_provider, plugin_path / provider)
+    consumer_path = plugin_path / consumer
+    consumer_path.mkdir()
+    (consumer_path / "metadata.yaml").write_text(
+        f"name: {consumer}\nauthor: AstrBot\nversion: 1.0.0\n"
+        "desc: Service consumer fixture\n",
+        encoding="utf-8",
+    )
+    (consumer_path / "main.py").write_text(
+        "from astrbot.api.event import filter\n"
+        "from astrbot.api.star import Star\n"
+        "from astrbot.core.star.filter.command import GreedyStr\n\n"
+        "class Consumer(Star):\n"
+        '    @filter.command("service_echo")\n'
+        "    async def service_echo(self, event, text: GreedyStr):\n"
+        f"        service = await self.context.service.require({service_id!r})\n"
+        "        await event.send(event.plain_result(await service.echo(text=text)))\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(plugin_manager_pm, "context", mock_context)
     monkeypatch.setattr(
         plugin_manager_pm, "reserved_plugin_path", str(tmp_path / "reserved")
@@ -547,20 +594,14 @@ async def test_example_services_call_and_reload(
 
 
 @pytest.mark.asyncio
-async def test_service_provide_short_name_and_full_id_share_registration():
+async def test_service_provide_short_name_and_full_id_share_registration(service_provider):
     registry = PluginServiceRegistry()
     owner = star_manager_module.StarMetadata(
-        name="service_demo_provider", author="AstrBot"
-    )
-    source = (
-        Path(__file__).resolve().parents[1]
-        / "examples"
-        / "plugin_service"
-        / "service_demo_provider"
+        name=service_provider.name, author="AstrBot"
     )
     service_id = f"{owner.plugin_id}:echo"
     implementation = Mock(echo=AsyncMock())
-    with plugin_scope(owner.plugin_id), registry._lifecycle(owner, source):
+    with plugin_scope(owner.plugin_id), registry._lifecycle(owner, service_provider):
         with pytest.raises(ValueError, match="must belong to"):
             registry.provide("other/provider:echo", implementation)
         registry.provide(service_id, implementation)
