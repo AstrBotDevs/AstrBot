@@ -1,5 +1,5 @@
 import logging
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import openai
@@ -158,3 +158,42 @@ async def test_chat_request_uses_active_message_config_retry_limit(monkeypatch):
     finally:
         current_message_config.reset(token)
         await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_retry_budget_long_timeout_multikey_429_and_sdk_no_retry(monkeypatch):
+    import asyncio
+
+    import astrbot.core.provider.sources.openai_source as openai_src
+    from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
+    from astrbot.core.provider.sources.openai_embedding_source import (
+        OpenAIEmbeddingProvider,
+    )
+
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+    assert request_retry.compute_request_total_timeout(540) == 540.0 and request_retry.compute_request_total_timeout(120) == 180.0
+    counts, req = [0, 0], httpx.Request("POST", "https://api.example.com/v1/chat/completions")
+    async def slow_timeout():
+        counts[0] += 1
+        raise openai.APITimeoutError(request=req)
+    async def hung():
+        counts[1] += 1
+        await asyncio.sleep(0.2)
+    with pytest.raises(openai.APITimeoutError):
+        await retry_provider_request("T", slow_timeout, max_attempts=5, per_attempt_timeout=60.0)
+    with pytest.raises(TimeoutError):
+        await retry_provider_request("T", hung, max_attempts=5, total_timeout=0.05)
+    prov, seen = ProviderOpenAIOfficial({"id": "mk", "type": "openai_chat_completion", "model": "gpt-4o-mini", "key": ["k1", "k2"]}, {}), []
+    async def fail_429(**_kw):
+        seen.append(prov.client.api_key)
+        raise openai.RateLimitError("Error code: 429", response=httpx.Response(429, request=req), body={})
+    monkeypatch.setattr(prov.client.chat.completions, "create", fail_429)
+    monkeypatch.setattr(openai_src.asyncio, "sleep", AsyncMock(return_value=None))
+    with pytest.raises(openai.RateLimitError):
+        await prov.text_chat(prompt="hi", request_max_retries=5)
+    await prov.terminate()
+    emb = OpenAIEmbeddingProvider({"id": "e", "embedding_api_key": "k"}, {})
+    gm = ProviderGoogleGenAI({"id": "g", "model": "gemini-4-hydrogen", "key": ["k"], "api_base": "https://generativelanguage.googleapis.com"}, {})
+    assert counts == [2, 1] and seen[0] != seen[1] and len(seen) == 6 and emb.client.max_retries == 0 and gm.client._api_client._http_options.retry_options.attempts == 1
+    await gm.terminate()
