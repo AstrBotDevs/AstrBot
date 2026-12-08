@@ -1290,18 +1290,14 @@ class LarkMessageEvent(AstrMessageEvent):
                     if delta != snapshot:
                         text_changed.set()
 
-        async def _consume_rest_and_fallback(gen, initial_text: str) -> None:
-            """Card creation failed; consume remaining chunks and send non-streaming."""
+        async def _consume_rest_and_fallback(gen, buffer: MessageChain) -> None:
+            """Send the unsent current components and remaining chunks non-streaming."""
             nonlocal fallback_used
             fallback_used = True
-            buffer = MessageChain().message(initial_text) if initial_text else None
             async for chain in gen:
                 if not isinstance(chain, MessageChain):
                     continue
-                if buffer is None:
-                    buffer = chain
-                else:
-                    buffer.chain.extend(chain.chain)
+                buffer.chain.extend(chain.chain)
             if buffer:
                 buffer.squash_plain()
                 await self.send(buffer)
@@ -1348,7 +1344,7 @@ class LarkMessageEvent(AstrMessageEvent):
                         sender_task = None
                     continue
 
-                for comp in chain.chain:
+                for index, comp in enumerate(chain.chain):
                     if isinstance(comp, Plain):
                         delta += comp.text
 
@@ -1359,7 +1355,12 @@ class LarkMessageEvent(AstrMessageEvent):
                                 logger.warning(
                                     "[Lark] 无法创建流式卡片，回退到非流式发送"
                                 )
-                                await _consume_rest_and_fallback(generator, delta)
+                                await _consume_rest_and_fallback(
+                                    generator,
+                                    MessageChain(
+                                        [Plain(delta), *chain.chain[index + 1 :]]
+                                    ),
+                                )
                                 return
 
                             sent = await self._send_card_message(
@@ -1370,13 +1371,21 @@ class LarkMessageEvent(AstrMessageEvent):
                                 logger.error(
                                     "[Lark] 发送流式卡片消息失败，回退到非流式发送"
                                 )
-                                await _consume_rest_and_fallback(generator, delta)
+                                await _consume_rest_and_fallback(
+                                    generator,
+                                    MessageChain(
+                                        [Plain(delta), *chain.chain[index + 1 :]]
+                                    ),
+                                )
                                 return
 
                             logger.info("[Lark] 流式输出: 使用 CardKit 流式卡片")
                             sender_task = asyncio.create_task(_sender_loop())
 
                         text_changed.set()
+                    else:
+                        # CardKit streams text only; attachments use the IM APIs.
+                        await self.send(MessageChain([comp]))
         finally:
             done = True
             text_changed.set()
