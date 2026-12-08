@@ -127,7 +127,7 @@ class AstrBotExporter:
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        # 每次导出独占一个 ZIP，失败清理不能影响同秒启动的其他任务。
+        # Allocate a unique ZIP per export so failure cleanup cannot remove a concurrent export.
         fd, zip_path = tempfile.mkstemp(
             prefix=f"astrbot_backup_{timestamp}_", suffix=".zip", dir=output_dir
         )

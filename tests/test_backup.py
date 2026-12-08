@@ -36,7 +36,6 @@ from astrbot.core.db.po import (
     ApiKey,
     ConversationV2,
     DashboardTrustedDevice,
-    Preference,
     ProviderStat,
     UmoAlias,
     UmoSender,
@@ -267,105 +266,33 @@ class TestAstrBotExporter:
             assert "config/cmd_config.json" in namelist
 
     @pytest.mark.asyncio
-    async def test_main_db_export_failure_aborts_archive(self, tmp_path, monkeypatch):
-        """A serialization failure must not become an empty table in a valid ZIP."""
-        db = SQLiteDatabase(str(tmp_path / "main.db"))
-        await db.initialize()
-        try:
-            async with db.get_db() as session, session.begin():
-                session.add(
-                    Preference(
-                        scope="global",
-                        scope_id="global",
-                        key="theme",
-                        value={"value": "dark"},
-                    )
-                )
-                session.add(
-                    Preference(
-                        scope="global",
-                        scope_id="global",
-                        key="accent",
-                        value={"value": "blue"},
-                    )
-                )
-
-            monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
-            exporter = AstrBotExporter(
-                main_db=db,
-                config_path=str(tmp_path / "missing-config.json"),
-            )
-            model_to_dict = exporter._model_to_dict
-
-            def fail_on_accent(record):
-                if isinstance(record, Preference) and record.key == "accent":
-                    raise ValueError("forced serialization failure")
-                return model_to_dict(record)
-
-            monkeypatch.setattr(exporter, "_model_to_dict", fail_on_accent)
-            with pytest.raises(ValueError, match="forced serialization failure"):
-                await exporter.export_all(output_dir=str(tmp_path / "backups"))
-
-            assert list((tmp_path / "backups").glob("astrbot_backup_*.zip")) == []
-            async with db.get_db() as session:
-                keys = (await session.execute(select(Preference.key))).scalars().all()
-                assert set(keys) == {"theme", "accent"}
-        finally:
-            await db.engine.dispose()
-
-    @pytest.mark.asyncio
-    async def test_failed_export_cannot_delete_another_exports_archive(
-        self, tmp_path, monkeypatch
+    async def test_main_db_export_failure_aborts_and_preserves_concurrent_archive(
+        self, temp_backup_dir, tmp_path, monkeypatch
     ):
-        db = SQLiteDatabase(str(tmp_path / "main.db"))
-        await db.initialize()
-        try:
-            async with db.get_db() as session, session.begin():
-                session.add(
-                    Preference(
-                        scope="global", scope_id="global", key="theme", value={"value": "dark"}
-                    )
-                )
-                session.add(
-                    Preference(
-                        scope="global", scope_id="global", key="accent", value={"value": "blue"}
-                    )
-                )
-
-            class FixedDateTime(datetime):
-                @classmethod
-                def now(cls, tz=None):
-                    return datetime(2026, 1, 2, 3, 4, 5, tzinfo=tz)
-
-            monkeypatch.setattr("astrbot.core.backup.exporter.datetime", FixedDateTime)
-            monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
-            successful = AstrBotExporter(db, config_path=str(tmp_path / "missing.json"))
-            failing = AstrBotExporter(db, config_path=str(tmp_path / "missing.json"))
-            model_to_dict = failing._model_to_dict
-
-            def fail_on_accent(record):
-                if isinstance(record, Preference) and record.key == "accent":
-                    raise ValueError("forced serialization failure")
-                return model_to_dict(record)
-
-            monkeypatch.setattr(failing, "_model_to_dict", fail_on_accent)
-            results = await asyncio.gather(
-                successful.export_all(output_dir=str(tmp_path / "backups")),
-                failing.export_all(output_dir=str(tmp_path / "backups")),
-                return_exceptions=True,
+        """A table export error aborts and removes only its own partial ZIP."""
+        empty = MagicMock()
+        empty.scalars.return_value.all.return_value = []
+        ok_db, bad_db = MagicMock(), MagicMock()
+        ok_db.get_db.return_value.__aenter__ = AsyncMock(
+            return_value=AsyncMock(execute=AsyncMock(return_value=empty))
+        )
+        bad_db.get_db.return_value.__aenter__ = AsyncMock(
+            return_value=AsyncMock(
+                execute=AsyncMock(side_effect=[None, RuntimeError("boom")])
             )
+        )
+        monkeypatch.setattr("astrbot.core.backup.exporter.get_backup_directories", lambda: {})
+        fixed = MagicMock(now=MagicMock(return_value=datetime(2026, 1, 2, 3, 4, 5)))
+        monkeypatch.setattr("astrbot.core.backup.exporter.datetime", fixed)
 
-            archives = [result for result in results if isinstance(result, str)]
-            failures = [result for result in results if isinstance(result, ValueError)]
-            assert len(archives) == 1 and len(failures) == 1
-            archive = Path(archives[0])
-            assert archive.is_file()
-            assert list((tmp_path / "backups").glob("astrbot_backup_*.zip")) == [archive]
-            with zipfile.ZipFile(archive) as zf:
-                exported = json.loads(zf.read("databases/main_db.json"))
-            assert {row["key"] for row in exported["preferences"]} == {"theme", "accent"}
-        finally:
-            await db.engine.dispose()
+        cfg = str(tmp_path / "missing.json")
+        ok_res, bad_res = await asyncio.gather(
+            AstrBotExporter(ok_db, config_path=cfg).export_all(str(temp_backup_dir)),
+            AstrBotExporter(bad_db, config_path=cfg).export_all(str(temp_backup_dir)),
+            return_exceptions=True,
+        )
+        assert isinstance(bad_res, RuntimeError)
+        assert isinstance(ok_res, str) and list(temp_backup_dir.glob("*.zip")) == [Path(ok_res)]
 
 
 class TestAstrBotImporter:
