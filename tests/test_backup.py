@@ -1,5 +1,6 @@
 """备份功能单元测试"""
 
+import asyncio
 import hashlib
 import json
 import os
@@ -309,6 +310,60 @@ class TestAstrBotExporter:
             async with db.get_db() as session:
                 keys = (await session.execute(select(Preference.key))).scalars().all()
                 assert set(keys) == {"theme", "accent"}
+        finally:
+            await db.engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_failed_export_cannot_delete_another_exports_archive(
+        self, tmp_path, monkeypatch
+    ):
+        db = SQLiteDatabase(str(tmp_path / "main.db"))
+        await db.initialize()
+        try:
+            async with db.get_db() as session, session.begin():
+                session.add(
+                    Preference(
+                        scope="global", scope_id="global", key="theme", value={"value": "dark"}
+                    )
+                )
+                session.add(
+                    Preference(
+                        scope="global", scope_id="global", key="accent", value={"value": "blue"}
+                    )
+                )
+
+            class FixedDateTime(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return datetime(2026, 1, 2, 3, 4, 5, tzinfo=tz)
+
+            monkeypatch.setattr("astrbot.core.backup.exporter.datetime", FixedDateTime)
+            monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+            successful = AstrBotExporter(db, config_path=str(tmp_path / "missing.json"))
+            failing = AstrBotExporter(db, config_path=str(tmp_path / "missing.json"))
+            model_to_dict = failing._model_to_dict
+
+            def fail_on_accent(record):
+                if isinstance(record, Preference) and record.key == "accent":
+                    raise ValueError("forced serialization failure")
+                return model_to_dict(record)
+
+            monkeypatch.setattr(failing, "_model_to_dict", fail_on_accent)
+            results = await asyncio.gather(
+                successful.export_all(output_dir=str(tmp_path / "backups")),
+                failing.export_all(output_dir=str(tmp_path / "backups")),
+                return_exceptions=True,
+            )
+
+            archives = [result for result in results if isinstance(result, str)]
+            failures = [result for result in results if isinstance(result, ValueError)]
+            assert len(archives) == 1 and len(failures) == 1
+            archive = Path(archives[0])
+            assert archive.is_file()
+            assert list((tmp_path / "backups").glob("astrbot_backup_*.zip")) == [archive]
+            with zipfile.ZipFile(archive) as zf:
+                exported = json.loads(zf.read("databases/main_db.json"))
+            assert {row["key"] for row in exported["preferences"]} == {"theme", "accent"}
         finally:
             await db.engine.dispose()
 

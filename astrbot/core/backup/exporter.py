@@ -7,6 +7,7 @@
 import hashlib
 import json
 import os
+import tempfile
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -126,8 +127,11 @@ class AstrBotExporter:
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        zip_filename = f"astrbot_backup_{timestamp}.zip"
-        zip_path = os.path.join(output_dir, zip_filename)
+        # 每次导出独占一个 ZIP，失败清理不能影响同秒启动的其他任务。
+        fd, zip_path = tempfile.mkstemp(
+            prefix=f"astrbot_backup_{timestamp}_", suffix=".zip", dir=output_dir
+        )
+        os.close(fd)
 
         logger.info(f"开始导出备份到 {zip_path}")
         self._checksums = {}
