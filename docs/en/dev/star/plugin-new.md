@@ -191,6 +191,60 @@ For third-party Python libraries, list the packages in the plugin's `requirement
 
 > For the complete format of `requirements.txt`, please refer to the [pip official documentation](https://pip.pypa.io/en/stable/reference/requirements-file-format/).
 
+## Plugin services {#plugin-services}
+
+Plugins can expose async methods to other plugins through `ctx.service`.
+
+### Provide a service
+
+Create `contract/<service_name>/__init__.pyi` in the plugin root and include it in the published plugin. AstrBot discovers service names from this directory during plugin loading and reload and stores them in `StarMetadata.services`.
+
+Use lowercase ASCII letters and digits, starting with a letter. Single hyphens may separate parts of the name. For example, `echo`, `echo-me`, and `echo-2` are valid. AstrBot skips directories with names such as `Echo`, `echo_me`, or `echo--me`. Calling `provide()` with a name absent from `StarMetadata.services` raises `ValueError`. If that error escapes `initialize()`, the provider fails to load and its services are left unpublished.
+
+In `contract/echo-me/__init__.pyi`, define exactly one `Protocol` with at least one public `async def` method.
+
+```python
+from typing import Protocol
+
+class EchoService(Protocol):
+    async def echo(self, text: str) -> str: ...
+```
+
+Register an object that implements the declared methods during `initialize()`. AstrBot uses the current plugin as the service owner and publishes the service after initialization succeeds.
+
+```python
+from astrbot.api.star import Star
+
+class EchoProvider(Star):
+    async def initialize(self) -> None:
+        self.context.service.provide("echo-me", self)
+
+    async def echo(self, text: str) -> str:
+        return text
+```
+
+### Consume a service
+
+Read the provider's `author` and `name` from `metadata.yaml` and join their lowercase values as `author/name`. Use that plugin ID and the service's directory name as separate arguments. For a provider with `author: Team-Alpha` and `name: image-tools`, the call is `await ctx.service.require("team-alpha/image-tools", "echo-me")`.
+
+For editor completion, copy the provider's stub to a directory on your type checker's stub search path. For example, place it at `typings/echo_contract/__init__.pyi` in a Pyright project, then import the type under `TYPE_CHECKING` and cast the handle. The inline directive suppresses Pyright's missing-source warning for this stub-only import.
+
+```python
+from typing import TYPE_CHECKING, cast
+
+from astrbot.api.star import Context
+
+if TYPE_CHECKING:
+    from echo_contract import EchoService  # pyright: ignore[reportMissingModuleSource]
+
+async def echo_from_provider(ctx: Context, text: str) -> str:
+    handle = await ctx.service.require("team-alpha/image-tools", "echo-me")
+    service = cast("EchoService", handle)
+    return await service.echo(text)
+```
+
+`ctx.service.probe("team-alpha/image-tools", "echo-me")` checks whether the service is registered at that moment. `require()` waits up to five seconds by default. Pass `timeout=0` to check immediately. An unavailable service raises `ServiceUnavailableError` from `astrbot.api.star` when the wait expires or immediately during a plugin lifecycle callback. Acquire a new handle after the provider reloads because AstrBot revokes the previous handle.
+
 ## Development Principles
 
 Thank you for contributing to the AstrBot ecosystem. Please follow these principles when developing plugins, which are also good programming practices:
