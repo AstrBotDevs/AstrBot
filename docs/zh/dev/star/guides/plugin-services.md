@@ -31,6 +31,8 @@ class EchoService(Protocol):
         ...
 ```
 
+保持已发布的服务契约稳定。同一个插件主版本内，保留既有服务 ID，并让已有调用继续兼容。删除方法、新增必填参数或以不兼容的方式改变返回值结构时，应提升**提供方插件的主版本号**，并在更新说明里给出迁移方式。
+
 ### 注册实现
 
 编写独立的 `EchoServiceImpl` 类继承 `EchoService`。在插件的 `initialize()` 中将协议类和实现实例配成元组传给 `provide()`，注册表会从协议中读取服务 ID。服务会在 `initialize()` 成功返回后发布。
@@ -128,6 +130,20 @@ async def echo_from_provider(ctx: Context, text: str) -> str:
     )
     return await service.echo(text)
 ```
+
+### 声明提供方插件依赖（可选）
+
+如果消费方必须依赖某个提供方才能工作，可以在消费方的 `metadata.yaml` 中声明 [AstrBot 插件依赖](../plugin-new.md#声明-astrbot-插件依赖)。键使用提供方的插件 ID，值使用加引号的 PEP 440 版本范围。
+
+```yaml
+dependencies:
+  team-alpha/image-tools: ">=1.2,<2"
+```
+
+- 将**下限**设为包含所需契约的最早兼容插件版本。示例假设所需契约从 `1.2` 开始提供。
+- 通常将**上限**设为小于下一个主版本。示例用 `<2`，允许升级到兼容的 `1.x` 版本。验证下一主版本兼容后，再放宽范围。
+
+声明后，AstrBot 会先检查提供方是否启用并满足版本要求，再加载消费方。可降级的功能可以按需调用服务，并在服务不可用时提供替代行为。
 
 ### 处理服务不可用
 
