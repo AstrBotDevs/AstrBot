@@ -416,13 +416,14 @@ class Context:
         return star_registry
 
     async def reload_star(self, star_name: str) -> tuple[bool, str | None]:
-        """Reload a registered star by its metadata name.
+        """Load or reload a star by its metadata name.
 
         Args:
-            star_name: Exact name from the star's metadata.
+            star_name: Exact name from the star's metadata. On first load, the
+                star's directory under data/plugins must have the same name.
 
         Returns:
-            Whether the star reloaded successfully and an error message on failure.
+            Whether the star loaded successfully and an error message on failure.
 
         .. versionadded:: 4.30.4
         """
@@ -430,7 +431,7 @@ class Context:
             return False, "A star name is required."
         if self._star_manager is None:
             return False, "Plugin manager is unavailable."
-        return await self._star_manager.reload(star_name)
+        return await self._star_manager.reload(star_name, load_if_missing=True)
 
     def get_llm_tool_manager(self) -> FunctionToolManager:
         """获取 LLM Tool Manager，其用于管理注册的所有的 Function-calling tools"""

@@ -1670,6 +1670,43 @@ async def test_reload_star_only_loads_the_named_star(plugin_manager_pm, monkeypa
 
 
 @pytest.mark.asyncio
+async def test_reload_star_loads_a_new_plugin_from_its_matching_directory(
+    plugin_manager_pm, resource_preferences, monkeypatch, tmp_path
+):
+    manager = plugin_manager_pm
+    context = Context.__new__(Context)
+    context._star_manager = manager
+    store = Path(manager.plugin_store_path)
+    name = "reload_star_test_plugin"
+    plugin = store / name
+    plugin.mkdir()
+    (plugin / "main.py").write_text(
+        "from astrbot.api.star import Star\nclass NewPlugin(Star):\n    pass\n",
+        encoding="utf-8",
+    )
+    metadata = plugin / "metadata.yaml"
+    manifest = 'author: Test\nversion: "1.0.0"\ndesc: First load test\n'
+    metadata.write_text(f"name: different_plugin\n{manifest}", encoding="utf-8")
+    monkeypatch.setattr(manager, "reserved_plugin_path", str(tmp_path / "reserved"))
+    for package_name, directory in (("data", store.parent), ("data.plugins", store)):
+        package = ModuleType(package_name)
+        package.__path__ = [str(directory)]
+        monkeypatch.setitem(sys.modules, package_name, package)
+
+    try:
+        assert context.get_registered_star(name) is None
+        assert (await context.reload_star(name))[0] is False
+        assert f"data.plugins.{name}.main" not in sys.modules
+
+        metadata.write_text(f"name: {name}\n{manifest}", encoding="utf-8")
+        assert await context.reload_star(name) == (True, None)
+        assert context.get_registered_star(name).star_cls is not None
+    finally:
+        manager._purge_modules(root_dir_name=name)
+        _clear_star_runtime_state()
+
+
+@pytest.mark.asyncio
 async def test_reload_all_unbinds_every_registered_plugin(
     plugin_manager_pm: PluginManager, monkeypatch
 ):
