@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from astrbot.core.config import AstrBotConfig
 
+PLUGIN_METADATA_FILENAMES = ("metadata.yaml", "metadata.yml")
+
 star_registry: list[StarMetadata] = []
 star_map: dict[str, StarMetadata] = {}
 """key 是模块路径，__module__"""
@@ -87,6 +89,9 @@ class StarMetadata:
 
     contributors: list[PluginContributor] = field(default_factory=list)
     links: dict[str, str | PluginFunding] = field(default_factory=dict)
+
+    services: list[str] = field(default_factory=list)
+    """Service names discovered from stubs or published during initialization."""
 
     @property
     def plugin_id(self) -> str:
