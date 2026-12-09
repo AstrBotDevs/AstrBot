@@ -373,6 +373,10 @@
                 <UmoSelector
                   v-model="newJob.sessions"
                   :label="tm('form.session')"
+                  :max-items="MAX_DELIVERY_SESSIONS"
+                  :max-items-message="
+                    tm('messages.sessionLimit', { max: MAX_DELIVERY_SESSIONS })
+                  "
                   multiple
                 />
               </div>
@@ -423,6 +427,7 @@ const creating = ref(false);
 const editingJobId = ref("");
 const runningJobIds = ref(new Set<string>());
 const NO_DELIVERY_TARGET_FILTER = "__astrbot_no_delivery_target__";
+const MAX_DELIVERY_SESSIONS = 20;
 type ScheduleMode =
   | "once"
   | "interval"
@@ -1053,6 +1058,20 @@ function validateJobForm(): boolean {
   }
   if (!newJob.value.note.trim()) {
     toast(tm("messages.noteRequired"), "warning");
+    return false;
+  }
+  const deliverySessionCount = new Set(
+    newJob.value.sessions.map((s) => String(s || "").trim()).filter(Boolean),
+  ).size;
+  if (!deliverySessionCount) {
+    toast(tm("messages.sessionRequired"), "warning");
+    return false;
+  }
+  if (deliverySessionCount > MAX_DELIVERY_SESSIONS) {
+    toast(
+      tm("messages.sessionLimit", { max: MAX_DELIVERY_SESSIONS }),
+      "warning",
+    );
     return false;
   }
   return validateScheduleFields();

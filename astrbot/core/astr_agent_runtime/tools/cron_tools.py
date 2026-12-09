@@ -205,6 +205,19 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             job = await cron_mgr.db.get_cron_job(str(job_id))
             if not job:
                 return f"error: cron job {job_id} not found."
+            job_payload = job.payload if isinstance(job.payload, dict) else {}
+            sessions = job_payload.get("sessions")
+            if isinstance(sessions, list):
+                delivery_sessions = []
+                for session in sessions:
+                    umo = str(session or "").strip()
+                    if umo and umo not in delivery_sessions:
+                        delivery_sessions.append(umo)
+                if len(delivery_sessions) > 1:
+                    return (
+                        f"error: cron job {job_id} has multiple delivery sessions "
+                        "and can only be edited or deleted from the dashboard."
+                    )
             same_session = _extract_job_session(job) == current_umo
             can_manage = _job_belongs_to_current_sender(
                 job, current_umo, current_sender_id

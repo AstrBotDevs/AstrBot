@@ -47,12 +47,40 @@ async def delete_bot_data(
 
     if "cron_jobs" in targets:
         for job in await core.db.list_cron_jobs():
-            session = (job.payload or {}).get("session")
-            if isinstance(session, str) and session.partition(":")[0] == bot_id:
+            payload = job.payload or {}
+            raw_sessions = payload.get("sessions")
+            delivery_sessions = []
+            if isinstance(raw_sessions, list):
+                for raw_session in raw_sessions:
+                    umo = str(raw_session or "").strip()
+                    if umo and umo not in delivery_sessions:
+                        delivery_sessions.append(umo)
+            if not delivery_sessions:
+                legacy_session = str(payload.get("session") or "").strip()
+                if legacy_session:
+                    delivery_sessions.append(legacy_session)
+
+            remaining_sessions = [
+                umo for umo in delivery_sessions if umo.partition(":")[0] != bot_id
+            ]
+            if len(remaining_sessions) == len(delivery_sessions):
+                continue
+            if not remaining_sessions:
                 if core.cron_manager:
                     await core.cron_manager.delete_job(job.job_id)
                 else:
                     await core.db.delete_cron_job(job.job_id)
+                continue
+
+            updated_payload = {
+                **payload,
+                "session": remaining_sessions[0],
+                "sessions": remaining_sessions,
+            }
+            if core.cron_manager:
+                await core.cron_manager.update_job(job.job_id, payload=updated_payload)
+            else:
+                await core.db.update_cron_job(job.job_id, payload=updated_payload)
 
     if targets & {"custom_rules", "preferences", "conversations", "routing"}:
         async with core.db.get_db() as session:

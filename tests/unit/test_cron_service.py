@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.dashboard.services.cron_service import CronService
+from astrbot.dashboard.services.cron_service import CronService, CronServiceError
 
 
 @pytest.mark.parametrize(
@@ -40,8 +40,6 @@ from astrbot.dashboard.services.cron_service import CronService
             "Asia/Shanghai",
             True,
         ),
-        (False, None, "UTC", "", "UTC", True),
-        (False, None, "", "", None, True),
     ],
 )
 @pytest.mark.asyncio
@@ -98,6 +96,32 @@ async def test_create_job_resolves_default_timezone(
         config_manager.get_conf.assert_called_once_with(session or None)
     else:
         config_manager.get_conf.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "delivery_fields",
+    [{}, {"session": ""}, {"session": "   "}, {"sessions": []}],
+)
+async def test_create_job_requires_delivery_session(delivery_fields: dict) -> None:
+    """Reject targetless jobs instead of letting them fail when triggered."""
+    cron_manager = SimpleNamespace(
+        add_active_job=AsyncMock(return_value=_active_job({"note": "test"}))
+    )
+    service = _make_service(cron_manager)
+    payload = {
+        "name": "test-job",
+        "note": "test",
+        "cron_expression": "0 9 * * *",
+        **delivery_fields,
+    }
+
+    with pytest.raises(
+        CronServiceError, match="At least one delivery session is required"
+    ):
+        await service.create_job(payload)
+
+    cron_manager.add_active_job.assert_not_awaited()
 
 
 def _make_service(cron_manager: SimpleNamespace) -> CronService:
@@ -187,28 +211,26 @@ async def test_create_job_backfills_sessions_from_single_session() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_job_caps_delivery_sessions() -> None:
-    """Delivery sessions are capped to keep one schedule bounded."""
-    job = SimpleNamespace(
-        job_id="job-1",
-        name="test-job",
-        payload={"note": "test"},
-        run_once=False,
+async def test_create_job_rejects_oversized_delivery_sessions() -> None:
+    """Reject excess destinations instead of silently dropping them."""
+    cron_manager = SimpleNamespace(
+        add_active_job=AsyncMock(return_value=_active_job({"note": "test"}))
     )
-    cron_manager = SimpleNamespace(add_active_job=AsyncMock(return_value=job))
     service = _make_service(cron_manager)
 
-    await service.create_job(
-        {
-            "name": "test-job",
-            "note": "test",
-            "cron_expression": "0 9 * * *",
-            "sessions": [f"test:group:{i}" for i in range(30)],
-        }
-    )
+    with pytest.raises(
+        CronServiceError, match="At most 20 delivery sessions are allowed"
+    ):
+        await service.create_job(
+            {
+                "name": "test-job",
+                "note": "test",
+                "cron_expression": "0 9 * * *",
+                "sessions": [f"test:group:{i}" for i in range(21)],
+            }
+        )
 
-    call_kwargs = cron_manager.add_active_job.await_args.kwargs
-    assert len(call_kwargs["payload"]["sessions"]) == 20
+    cron_manager.add_active_job.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -232,23 +254,23 @@ async def test_update_job_replaces_delivery_sessions() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_job_clears_delivery_sessions() -> None:
-    """An empty sessions list removes the delivery target entirely."""
+async def test_update_job_requires_delivery_session() -> None:
+    """Reject clearing every destination from an existing job."""
     job = _active_job(
         {"session": "test:group:1", "sessions": ["test:group:1"], "note": "old"}
     )
-    updated = _active_job({"note": "old"})
     cron_manager = SimpleNamespace(
         db=SimpleNamespace(get_cron_job=AsyncMock(return_value=job)),
-        update_job=AsyncMock(return_value=updated),
+        update_job=AsyncMock(return_value=job),
     )
     service = _make_service(cron_manager)
 
-    await service.update_job("job-1", {"sessions": []})
+    with pytest.raises(
+        CronServiceError, match="At least one delivery session is required"
+    ):
+        await service.update_job("job-1", {"sessions": []})
 
-    call_kwargs = cron_manager.update_job.await_args.kwargs
-    assert "sessions" not in call_kwargs["payload"]
-    assert "session" not in call_kwargs["payload"]
+    cron_manager.update_job.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -282,23 +304,30 @@ async def test_update_job_normalizes_nested_delivery_sessions() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_job_caps_nested_delivery_sessions() -> None:
-    """Nested payload sessions respect the same target cap as top-level ones."""
+@pytest.mark.parametrize(
+    "update_payload",
+    [
+        {"sessions": [f"test:group:{i}" for i in range(21)]},
+        {"payload": {"sessions": [f"test:group:{i}" for i in range(21)]}},
+    ],
+)
+async def test_update_job_rejects_oversized_delivery_sessions(
+    update_payload: dict,
+) -> None:
+    """Apply the destination limit to top-level and nested updates."""
     job = _active_job({"note": "old"})
-    updated = _active_job({"note": "old"})
     cron_manager = SimpleNamespace(
         db=SimpleNamespace(get_cron_job=AsyncMock(return_value=job)),
-        update_job=AsyncMock(return_value=updated),
+        update_job=AsyncMock(return_value=job),
     )
     service = _make_service(cron_manager)
 
-    await service.update_job(
-        "job-1",
-        {"payload": {"sessions": [f"test:group:{i}" for i in range(30)]}},
-    )
+    with pytest.raises(
+        CronServiceError, match="At most 20 delivery sessions are allowed"
+    ):
+        await service.update_job("job-1", update_payload)
 
-    call_kwargs = cron_manager.update_job.await_args.kwargs
-    assert len(call_kwargs["payload"]["sessions"]) == 20
+    cron_manager.update_job.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

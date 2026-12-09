@@ -1,7 +1,7 @@
 """Tests for CronJobManager."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -260,7 +260,7 @@ class TestAddActiveJob:
         sample_cron_job.run_once = True
         mock_db.create_cron_job.return_value = sample_cron_job
 
-        run_at = datetime.now(timezone.utc) + timedelta(days=30)
+        run_at = datetime.now(UTC) + timedelta(days=30)
 
         with pytest.raises(CronJobSchedulingError, match="Invalid isoformat string"):
             await cron_manager.add_active_job(
@@ -621,7 +621,7 @@ class TestScheduleJob:
     @pytest.mark.asyncio
     async def test_schedule_job_run_once(self, cron_manager, mock_context):
         """Test scheduling a run-once job."""
-        future_date = datetime.now(timezone.utc) + timedelta(days=30)
+        future_date = datetime.now(UTC) + timedelta(days=30)
         job = CronJob(
             job_id="run-once-job",
             name="Run Once",
@@ -701,7 +701,7 @@ class TestRunActiveAgentJob:
     @pytest.mark.parametrize(
         ("sessions", "error", "status"),
         [
-            (["invalid", "test:GroupMessage:valid"], "", "dispatched"),
+            (["invalid", "test:GroupMessage:valid"], "invalid", "dispatched"),
             (
                 ["invalid", "missing:GroupMessage:valid"],
                 "failed to dispatch to all 2 delivery sessions",
@@ -735,10 +735,11 @@ class TestRunActiveAgentJob:
 
         update = mock_db.update_cron_job.await_args.kwargs
         assert update["status"] == status
-        if error:
-            assert error in update["last_error"]
+        assert error in update["last_error"]
+        if status == "failed":
             assert queue.empty()
         else:
+            assert "not enough values to unpack" in update["last_error"]
             assert queue.qsize() == 1
             assert queue.get_nowait().unified_msg_origin == sessions[-1]
 
@@ -769,7 +770,7 @@ class TestRunActiveAgentJob:
         if allow_admin_role is not None:
             sample_cron_job.payload["allow_admin_role"] = allow_admin_role
         await cron_manager._run_active_agent_job(
-            sample_cron_job, datetime(2026, 11, 1, tzinfo=timezone.utc)
+            sample_cron_job, datetime(2026, 11, 1, tzinfo=UTC)
         )
         expected = (
             "admin" if still_admin and allow_admin_role is not False else "member"
@@ -796,7 +797,7 @@ class TestRunActiveAgentJob:
         sample_cron_job.payload = {"session": session}
         with pytest.raises(ValueError, match="has no target UMO"):
             await cron_manager._run_active_agent_job(
-                sample_cron_job, datetime(2026, 11, 1, tzinfo=timezone.utc)
+                sample_cron_job, datetime(2026, 11, 1, tzinfo=UTC)
             )
         wake.assert_not_awaited()
         mock_context.get_config.assert_not_called()

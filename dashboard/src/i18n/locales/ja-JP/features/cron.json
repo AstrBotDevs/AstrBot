@@ -145,7 +145,7 @@
     "cron": "Cron 式 *",
     "cronPlaceholder": "0 9 * * *",
     "runAt": "実行時刻 *",
-    "session": "配信先（任意、複数選択可）",
+    "session": "配信先（複数選択、最大 20 件）*",
     "noUmos": "利用可能なセッションがありません",
     "timezone": "タイムゾーン（任意、例：Asia/Shanghai）",
     "enabled": "有効"
@@ -158,6 +158,7 @@
     "deleteFailed": "削除に失敗しました",
     "nameRequired": "タスク名を入力してください",
     "sessionRequired": "配信先を選択してください",
+    "sessionLimit": "配信先は最大 {max} 件まで選択できます",
     "noteRequired": "タスク要件を入力してください",
     "cronRequired": "Cron 式を入力してください",
     "runAtRequired": "実行時刻を選択してください",

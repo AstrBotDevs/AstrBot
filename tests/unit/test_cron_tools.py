@@ -299,6 +299,40 @@ async def test_future_task_admin_can_edit_group_job_without_changing_creator(cre
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["edit", "delete"])
+async def test_future_task_multi_target_jobs_stay_dashboard_managed(action):
+    """Chat admins cannot change deliveries outside their current session."""
+    existing_job = _raw_job(
+        "job-1",
+        payload={
+            "session": "test:group:shared",
+            "sessions": ["test:group:shared", "test:group:other"],
+            "note": "shared note",
+            "origin": "api",
+        },
+    )
+    cron_mgr = SimpleNamespace(
+        db=SimpleNamespace(get_cron_job=AsyncMock(return_value=existing_job)),
+        update_job=AsyncMock(return_value=existing_job),
+        delete_job=AsyncMock(),
+    )
+    kwargs = {"action": action, "job_id": "job-1"}
+    if action == "edit":
+        kwargs["note"] = "changed by a chat admin"
+
+    result = await FutureTaskTool().call(
+        _context(cron_mgr, sender_id="admin-user", is_admin=True), **kwargs
+    )
+
+    assert result == (
+        "error: cron job job-1 has multiple delivery sessions and can only be "
+        "edited or deleted from the dashboard."
+    )
+    cron_mgr.update_job.assert_not_awaited()
+    cron_mgr.delete_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_future_task_group_admin_override_requires_a_group_message():
     """Admin overrides must not apply outside group chats."""
     tool = FutureTaskTool()

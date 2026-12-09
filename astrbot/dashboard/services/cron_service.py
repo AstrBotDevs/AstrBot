@@ -70,7 +70,7 @@ class CronService:
             cron_expression = payload.get("cron_expression")
             note = payload.get("note") or payload.get("description") or name
             delivery_sessions = self._normalize_delivery_sessions(
-                payload.get("sessions")
+                payload.get("sessions"), reject_oversized=True
             )
             if not delivery_sessions:
                 session = str(payload.get("session") or "").strip()
@@ -80,6 +80,8 @@ class CronService:
                 # The primary session keeps per-session config lookups and
                 # legacy payload readers working.
                 session = delivery_sessions[0]
+            if not delivery_sessions:
+                raise CronServiceError("At least one delivery session is required.")
             persona_id = payload.get("persona_id")
             provider_id = payload.get("provider_id")
             timezone_name = str(payload.get("timezone") or "").strip()
@@ -219,7 +221,9 @@ class CronService:
             merged_payload.update(payload["payload"])
 
         if "sessions" in payload:
-            sessions = self._normalize_delivery_sessions(payload.get("sessions"))
+            sessions = self._normalize_delivery_sessions(
+                payload.get("sessions"), reject_oversized=True
+            )
         elif "session" in payload:
             session = str(payload.get("session") or "").strip()
             sessions = [session] if session else []
@@ -228,17 +232,17 @@ class CronService:
             # carry sessions too. Normalize them with the same de-duplication
             # and cap so the scheduler can never fan out to more targets than
             # the serialized payload exposes.
-            sessions = self._normalize_delivery_sessions(merged_payload.get("sessions"))
+            sessions = self._normalize_delivery_sessions(
+                merged_payload.get("sessions"), reject_oversized=True
+            )
             if not sessions:
                 session = str(merged_payload.get("session") or "").strip()
                 sessions = [session] if session else []
 
-        if sessions:
-            merged_payload["sessions"] = sessions
-            merged_payload["session"] = sessions[0]
-        else:
-            merged_payload.pop("sessions", None)
-            merged_payload.pop("session", None)
+        if not sessions:
+            raise CronServiceError("At least one delivery session is required.")
+        merged_payload["sessions"] = sessions
+        merged_payload["session"] = sessions[0]
 
         self._merge_note(payload, job, merged_payload, updates)
 
@@ -279,25 +283,37 @@ class CronService:
         updates["payload"] = merged_payload
 
     @staticmethod
-    def _normalize_delivery_sessions(raw: object) -> list[str]:
+    def _normalize_delivery_sessions(
+        raw: object, *, reject_oversized: bool = False
+    ) -> list[str]:
         """Normalize the delivery sessions requested by an API caller.
 
         Args:
             raw: Raw sessions value from the request, expected to be a list.
+            reject_oversized: Whether to reject instead of truncating excess targets.
 
         Returns:
             Stripped, de-duplicated session strings, capped at
             ``_MAX_DELIVERY_SESSIONS`` entries. Empty for invalid input.
+
+        Raises:
+            CronServiceError: If ``reject_oversized`` is true and more than
+                ``_MAX_DELIVERY_SESSIONS`` unique targets are supplied.
         """
         sessions: list[str] = []
         if not isinstance(raw, list):
             return sessions
         for item in raw:
             text = str(item or "").strip()
-            if text and text not in sessions:
-                sessions.append(text)
+            if not text or text in sessions:
+                continue
             if len(sessions) >= _MAX_DELIVERY_SESSIONS:
+                if reject_oversized:
+                    raise CronServiceError(
+                        f"At most {_MAX_DELIVERY_SESSIONS} delivery sessions are allowed."
+                    )
                 break
+            sessions.append(text)
         return sessions
 
     @staticmethod

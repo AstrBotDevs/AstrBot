@@ -288,11 +288,11 @@ export type CronJobRequest = {
     cron_expression?: string;
     timezone?: string;
     /**
-     * Legacy single delivery session. Ignored when "sessions" is provided and non-empty.
+     * Legacy single delivery session. Ignored when "sessions" is provided and non-empty. A target is required through either field.
      */
     session?: string;
     /**
-     * Delivery sessions for the job. The job wakes the agent once per session and delivers the result to each of them. Takes precedence over "session".
+     * Up to 20 unique delivery sessions for the job. Required unless the legacy "session" is supplied. The job wakes the agent once per session and delivers the result to each of them. Takes precedence over "session" when non-empty.
      */
     sessions?: Array<(string)>;
     note?: string;

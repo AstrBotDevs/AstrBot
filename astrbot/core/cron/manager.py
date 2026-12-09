@@ -403,7 +403,9 @@ class CronJobManager:
                 if job.job_type == "basic":
                     await self._run_basic_job(job)
                 elif job.job_type == "active_agent":
-                    await self._run_active_agent_job(job, start_time=start_time)
+                    last_error = await self._run_active_agent_job(
+                        job, start_time=start_time
+                    )
                     status = "dispatched"
                 else:
                     raise ValueError(f"Unknown cron job type: {job.job_type}")
@@ -442,7 +444,9 @@ class CronJobManager:
         if asyncio.iscoroutine(result):
             await result
 
-    async def _run_active_agent_job(self, job: CronJob, start_time: datetime) -> None:
+    async def _run_active_agent_job(
+        self, job: CronJob, start_time: datetime
+    ) -> str | None:
         from astrbot.core.agent_wakeup import wake_main_agent
 
         payload = job.payload or {}
@@ -470,7 +474,7 @@ class CronJobManager:
             "run_started_at": start_time.isoformat(),
             "run_at": payload.get("run_at"),
         }
-        dispatch_errors: list[Exception] = []
+        dispatch_errors: list[tuple[str, Exception]] = []
         for umo in targets:
             try:
                 cfg = self.ctx.get_config(umo=umo)
@@ -503,13 +507,23 @@ class CronJobManager:
                 logger.exception(
                     f"Cron job {job.job_id} could not dispatch to session {umo}."
                 )
-                dispatch_errors.append(exc)
+                dispatch_errors.append((umo, exc))
+        if not dispatch_errors:
+            return None
+
+        failure_details = "; ".join(
+            f"{umo}: {error!s}" for umo, error in dispatch_errors
+        )
         if len(dispatch_errors) == len(targets):
-            first_error = dispatch_errors[0]
+            first_error = dispatch_errors[0][1]
             raise RuntimeError(
                 f"Cron job {job.job_id} failed to dispatch to all "
-                f"{len(targets)} delivery sessions. First error: {first_error!s}"
+                f"{len(targets)} delivery sessions. Failures: {failure_details}"
             ) from first_error
+        return (
+            f"Cron job {job.job_id} partially dispatched. "
+            f"Failed deliveries: {failure_details}"
+        )
 
 
 __all__ = ["CronJobManager"]
