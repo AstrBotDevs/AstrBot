@@ -5,6 +5,7 @@ import os
 import shlex
 import uuid
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from pydantic import Field
 from pydantic.dataclasses import dataclass
@@ -12,18 +13,18 @@ from pydantic.dataclasses import dataclass
 import astrbot.core.message.components as Comp
 from astrbot.api import logger
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import FunctionTool, ToolExecResult
 from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.computer_tools.fs import _remote_basename
 from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-    check_admin_permission,
     get_local_permission_policy,
     is_local_runtime,
     workspace_root,
     workspace_root_for_context,
 )
-from astrbot.core.astr_agent_runtime.tools.registry import builtin_tool
+from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
@@ -71,7 +72,6 @@ def _can_send_local_file(
     return is_local_runtime(context) and not _is_restricted_local_env(context)
 
 
-@builtin_tool
 @dataclass
 class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
     name: str = "send_message_to_user"
@@ -100,7 +100,7 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                             },
                             "text": {
                                 "type": "string",
-                                "description": "Text content for `plain` type.",
+                                "description": "Message text for `plain`, or an optional caption sent as plain text before a `file`. The attachment keeps its filename.",
                             },
                             "path": {
                                 "type": "string",
@@ -209,19 +209,49 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
     async def call(
         self, context: ContextWrapper[AstrAgentContext], **kwargs
     ) -> ToolExecResult:
-        # Security: only AstrBot admins can send messages to other sessions.
-        # Non-admin users are always restricted to their own session.
-        # See https://github.com/AstrBotDevs/AstrBot/issues/7822
-        current_session = context.context.event.unified_msg_origin
-        session = kwargs.get("session") or current_session
-        if session != current_session:
-            if permission_error := check_admin_permission(
-                context, "Send message to another session"
-            ):
-                return permission_error
         messages = kwargs.get("messages")
         if not isinstance(messages, list) or not messages:
             return "error: messages parameter is empty or invalid."
+
+        current_session = context.context.event.unified_msg_origin
+        session = kwargs.get("session") or current_session
+        try:
+            target_session = (
+                MessageSession.from_str(session)
+                if isinstance(session, str)
+                else session
+            )
+        except Exception:
+            # In proactive contexts (e.g. cron), the LLM may pass a bare session_id
+            # without platform/type prefix; expand it only when ':' is absent.
+            # See https://github.com/AstrBotDevs/AstrBot/issues/7907
+            if isinstance(session, str) and current_session and ":" not in session:
+                try:
+                    cur = MessageSession.from_str(current_session)
+                    target_session = MessageSession(
+                        platform_name=cur.platform_id,
+                        message_type=cur.message_type,
+                        session_id=session,
+                    )
+                except Exception:
+                    return f"error: invalid session: {session}"
+            else:
+                return f"error: invalid session: {session}"
+
+        # Security: only AstrBot admins can send messages to other sessions.
+        # Non-admin users are always restricted to their own session.
+        # See https://github.com/AstrBotDevs/AstrBot/issues/7822
+        if (
+            str(target_session) != current_session
+            and not get_agent_permissions(context).is_admin
+        ):
+            return (
+                "error: Permission denied. Send message to another session is only allowed for admin users. "
+                "Tell user to add their user ID under `AstrBot WebUI -> Config -> "
+                "Access Control -> Administrators -> Administrator IDs` in the "
+                "profile used by this bot if they need this feature. "
+                f"User's ID is: {context.context.event.get_sender_id()}. User's ID can be found by using /sid command."
+            )
 
         components: list[Comp.BaseMessageComponent] = []
         for idx, msg in enumerate(messages):
@@ -277,18 +307,16 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                 elif msg_type == "file":
                     path = msg.get("path")
                     url = msg.get("url")
-                    name = (
-                        msg.get("text")
-                        or (_remote_basename(path) if path else "")
-                        or (os.path.basename(url) if url else "")
-                        or "file"
-                    )
+                    if caption := (msg.get("text") or "").strip():
+                        components.append(Comp.Plain(text=caption))
                     if path:
                         local_path, _ = await self._resolve_path_from_sandbox(
                             context, path, component_type="file"
                         )
+                        name = _remote_basename(path) or "file"
                         components.append(Comp.File(name=name, file=local_path))
                     elif url:
+                        name = os.path.basename(unquote(urlsplit(url).path)) or "file"
                         components.append(Comp.File(name=name, url=url))
                     else:
                         return f"error: messages[{idx}] must include path or url for file component."
@@ -308,35 +336,18 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
             except Exception as exc:
                 return f"error: failed to build messages[{idx}] component: {exc}"
 
-        try:
-            target_session = (
-                MessageSession.from_str(session)
-                if isinstance(session, str)
-                else session
-            )
-        except Exception:
-            # LLM 在 cron 等主动场景下可能只传 session_id（如 oc_xxx），
-            # 而不是完整的三段式 platform_id:message_type:session_id。
-            # 此时用 current_session 的前两段补全。
-            # 注意：这里的session是传入的session参数，实际上是用户输入的session_id
-            # current_session才是完整的三段式session字符串。
-            # 仅当传入字符串不含 ':'（明显是裸 session_id）时才用 current_session 补全，
-            # 避免 LLM 传了带 ':' 但格式错误的目标 session 被错误修复。
-            # issue: https://github.com/AstrBotDevs/AstrBot/issues/7907
-            if isinstance(session, str) and current_session and ":" not in session:
-                try:
-                    cur = MessageSession.from_str(current_session)
-                    target_session = MessageSession(
-                        platform_name=cur.platform_id,
-                        message_type=cur.message_type,
-                        session_id=session,
-                    )
-                except Exception:
-                    return f"error: invalid session: {session}"
-            else:
-                return f"error: invalid session: {session}"
-
         message_chain = MessageChain(chain=components)
+        try:
+            send_to_user = prepare_tool_output(
+                context.context, message_chain, target_umo=str(target_session)
+            )
+        except (RuntimeError, ValueError) as exc:
+            return f"error: cannot submit message output: {exc}"
+        if not send_to_user:
+            return (
+                f"Message prepared for session {target_session} and handed to the "
+                "caller for delivery. It has not been sent. Do not submit it again."
+            )
         try:
             sent = await context.context.context.send_message(
                 target_session,
@@ -364,9 +375,6 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
         return f"Message sent to session {target_session}"
 
 
-@builtin_tool(
-    config={"provider_ltm_settings.group_message_history_enable": True},
-)
 @dataclass
 class GetGroupMessageHistoryTool(FunctionTool[AstrAgentContext]):
     name: str = "get_group_message_history"

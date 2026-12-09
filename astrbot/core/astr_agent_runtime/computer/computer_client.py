@@ -6,10 +6,15 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from astrbot.api import logger
-from astrbot.core.skills.skill_manager import SANDBOX_SKILLS_ROOT, SkillManager
+from astrbot.core.skills.skill_manager import (
+    SANDBOX_PLUGIN_SKILLS_DIR,
+    SANDBOX_SKILLS_ROOT,
+    SkillManager,
+    sandbox_skill_directory,
+)
 from astrbot.core.star.context import Context
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_path,
@@ -101,7 +106,7 @@ def _list_local_skill_dirs(skills_root: Path) -> list[Path]:
     return skills
 
 
-def _collect_sync_skill_dirs() -> list[tuple[str, Path]]:
+def _collect_sync_skill_dirs() -> list[tuple[PurePosixPath, Path]]:
     """Collect local and plugin-provided skills that should be synced."""
     from astrbot.core.star.star import star_registry
 
@@ -117,11 +122,12 @@ def _collect_sync_skill_dirs() -> list[tuple[str, Path]]:
         for plugin in star_registry
         if plugin.activated and plugin.root_dir_name
     }
-    sync_dirs: list[tuple[str, Path]] = []
+    sync_dirs: list[tuple[PurePosixPath, Path]] = []
     for skill in skill_manager.list_skills(
         active_only=False,
         runtime="local",
         show_sandbox_path=False,
+        include_same_names=True,
     ):
         if skill.source_type == "sandbox_only":
             continue
@@ -133,7 +139,8 @@ def _collect_sync_skill_dirs() -> list[tuple[str, Path]]:
         skill_md = Path(skill.path)
         if not skill_md.is_file():
             continue
-        sync_dirs.append((skill.name, skill_md.parent))
+        destination = sandbox_skill_directory(skill.name, skill.resource_ref.source_id)
+        sync_dirs.append((destination, skill_md.parent))
     return sync_dirs
 
 
@@ -307,7 +314,7 @@ root = Path({SANDBOX_SKILLS_ROOT!r})
 managed_file = root / {_MANAGED_SKILLS_FILE!r}
 
 # Resolve absolute path at runtime so prompts always have a reliable path
-root_abs = str(root.resolve())
+root_abs = root.resolve()
 
 
 # NOTE: This parser mirrors skill_manager._parse_frontmatter_description.
@@ -368,10 +375,13 @@ def collect_skills() -> list[dict[str, str]]:
     skills: list[dict[str, str]] = []
     if not root.exists():
         return skills
-    for skill_dir in sorted(root.iterdir()):
-        if not skill_dir.is_dir():
-            continue
-        skill_md = skill_dir / "SKILL.md"
+    paths = [(path, None) for path in sorted(root.glob("*/SKILL.md"))]
+    plugin_root = root / {SANDBOX_PLUGIN_SKILLS_DIR!r}
+    paths.extend(
+        (path, path.parent.parent.name)
+        for path in sorted(plugin_root.glob("*/*/SKILL.md"))
+    )
+    for skill_md, plugin_dir in paths:
         if not skill_md.is_file():
             continue
         description = ""
@@ -380,13 +390,14 @@ def collect_skills() -> list[dict[str, str]]:
             description = parse_description(text)
         except Exception:
             description = ""
-        skills.append(
-            {{
-                "name": skill_dir.name,
-                "description": description,
-                "path": f"{{root_abs}}/{{skill_dir.name}}/SKILL.md",
-            }}
-        )
+        entry = {{
+            "name": skill_md.parent.name,
+            "description": description,
+            "path": (root_abs / skill_md.relative_to(root)).as_posix(),
+        }}
+        if plugin_dir is not None:
+            entry["plugin_dir"] = plugin_dir
+        skills.append(entry)
     return skills
 
 
@@ -513,8 +524,13 @@ async def _sync_skills_to_sandbox(booter: ComputerBooter) -> None:
             if bundle_root.exists():
                 shutil.rmtree(bundle_root)
             bundle_root.mkdir(parents=True)
-            for skill_name, skill_dir in sync_skill_dirs:
-                shutil.copytree(skill_dir, bundle_root / skill_name)
+            for destination, skill_dir in sync_skill_dirs:
+                target = bundle_root / destination
+                shutil.copytree(skill_dir, target)
+                # Legacy plugin directories can contain a lowercase skill.md.
+                filenames = {entry.name for entry in target.iterdir()}
+                if "SKILL.md" not in filenames and "skill.md" in filenames:
+                    (target / "skill.md").rename(target / "SKILL.md")
             shutil.make_archive(str(zip_base), "zip", str(bundle_root))
             # Force forward slashes for sandbox compatibility.
             remote_zip = (Path(SANDBOX_SKILLS_ROOT) / "skills.zip").as_posix()

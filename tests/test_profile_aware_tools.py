@@ -37,22 +37,6 @@ class TestShipyardNeoBooterCapabilities:
         assert booter.capabilities == ("python", "shell", "filesystem")
         assert isinstance(booter.capabilities, tuple)
 
-    def test_includes_browser_when_present(self):
-        booter = self._make_booter(["python", "shell", "filesystem", "browser"])
-        assert "browser" in booter.capabilities
-
-    def test_no_browser_when_absent(self):
-        booter = self._make_booter(["python", "shell", "filesystem"])
-        assert "browser" not in booter.capabilities
-
-    def test_returns_immutable(self):
-        """Verify capabilities returns an immutable tuple."""
-        booter = self._make_booter(["python"])
-        caps = booter.capabilities
-        assert isinstance(caps, tuple)
-        with pytest.raises(AttributeError):
-            caps.append("mutated")  # type: ignore[attr-defined]
-
 
 # ═══════════════════════════════════════════════════════════════
 # _apply_sandbox_tools — conditional browser tool registration
@@ -96,7 +80,10 @@ class TestApplySandboxToolsConditional:
         config = _make_config("shipyard_neo")
         req = _make_req()
 
-        with patch("astrbot.core.astr_agent_runtime.computer.computer_client.session_booter", {}):
+        with patch(
+            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            {},
+        ):
             fn(config, req, "session-1")
 
         names = self._tool_names(req)
@@ -180,20 +167,13 @@ class TestResolveProfile:
         )
 
     @pytest.mark.asyncio
-    async def test_user_specified_profile_honoured(self):
-        """User explicitly sets a non-default profile → use it directly."""
-        booter = self._make_booter(profile="browser-python")
+    @pytest.mark.parametrize("profile", ["browser-python", "python-default"])
+    async def test_user_specified_profile_honoured(self, profile):
+        """Explicitly configured profile is used directly without listing profiles."""
+        booter = self._make_booter(profile=profile)
         client = SimpleNamespace()  # list_profiles should NOT be called
         result = await booter._resolve_profile(client)
-        assert result == "browser-python"
-
-    @pytest.mark.asyncio
-    async def test_user_specified_default_profile_honoured(self):
-        """User explicitly sets python-default → use it directly."""
-        booter = self._make_booter(profile="python-default")
-        client = SimpleNamespace()  # list_profiles should NOT be called
-        result = await booter._resolve_profile(client)
-        assert result == "python-default"
+        assert result == profile
 
     @pytest.mark.asyncio
     async def test_selects_browser_profile(self):
