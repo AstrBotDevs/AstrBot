@@ -1343,12 +1343,15 @@ class PluginManager:
             else:
                 return False, error
 
-    async def reload(self, specified_plugin_name=None):
+    async def reload(
+        self, specified_plugin_name: str | None = None, *, load_if_missing: bool = False
+    ) -> tuple[bool, str | None]:
         """重新加载插件
 
         Args:
             specified_plugin_name (str, optional): 要重载的特定插件名称。
                                                  如果为 None，则重载所有插件。
+            load_if_missing: Allow a first load from a matching third-party directory.
 
         Returns:
             tuple: 返回 load() 方法的结果，包含 (success, error_message)
@@ -1363,6 +1366,48 @@ class PluginManager:
                     if smd.name == specified_plugin_name:
                         specified_module_path = smd.module_path
                         break
+
+            if specified_plugin_name is not None and not specified_module_path:
+                name = specified_plugin_name
+                if not load_if_missing:
+                    return False, f"Plugin {name} was not found."
+
+                try:
+                    self._validate_importable_name(name)
+                    store = Path(self.plugin_store_path).resolve()
+                    plugin_dir = next(
+                        (
+                            directory
+                            for directory in store.iterdir()
+                            if directory.name == name
+                        ),
+                        None,
+                    )
+                    if (
+                        plugin_dir is None
+                        or not plugin_dir.is_dir()
+                        or plugin_dir.resolve() != plugin_dir
+                    ):
+                        return False, f"Plugin {name} was not found in data/plugins."
+                    metadata = self._load_plugin_metadata(str(plugin_dir))
+                except Exception as exc:
+                    return False, str(exc)
+                if metadata is None or metadata.name != name:
+                    return (
+                        False,
+                        f"Metadata name must match the plugin directory {name}.",
+                    )
+
+                entry = (
+                    "main" if (plugin_dir / "main.py").is_file() else plugin_dir.name
+                )
+                if not (plugin_dir / f"{entry}.py").is_file():
+                    return False, f"Plugin {name} has no Python entry point."
+                module_path = f"data.plugins.{plugin_dir.name}.{entry}"
+                success, error = await self.load(module_path)
+                if success and module_path not in star_map:
+                    return False, f"Plugin {name} did not register a Star."
+                return success, error
 
             # 终止插件
             if not specified_module_path:

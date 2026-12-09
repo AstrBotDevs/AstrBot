@@ -21,6 +21,7 @@ from astrbot.core import resource_settings
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.resource_settings import SETTINGS_SCOPE
 from astrbot.core.star import star_manager as star_manager_module
+from astrbot.core.star.context import Context
 from astrbot.core.star.plugin_service import (
     PluginServiceRegistry,
     ServiceUnavailableError,
@@ -1651,6 +1652,63 @@ async def test_reload_failed_plugin_dependency_install_flow(
             expected_content="networkx\n",
         )
         assert events[1] == ("load", TEST_PLUGIN_DIR)
+
+
+@pytest.mark.asyncio
+async def test_reload_star_only_loads_the_named_star(plugin_manager_pm, monkeypatch):
+    context = Context.__new__(Context)
+    context._star_manager = plugin_manager_pm
+    module = "data.plugins.helloworld.main"
+    star = star_manager_module.StarMetadata(name="helloworld", module_path=module)
+    monkeypatch.setattr(star_manager_module, "star_registry", [star])
+    monkeypatch.setattr(star_manager_module, "star_map", {})
+    load = AsyncMock(return_value=(True, None))
+    monkeypatch.setattr(plugin_manager_pm, "load", load)
+
+    assert (await context.reload_star("missing"))[0] is False
+    assert (await context.reload_star(""))[0] is False
+    load.assert_not_awaited()
+    assert await context.reload_star("helloworld") == (True, None)
+    load.assert_awaited_once_with(module)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_named_entry", [False, True])
+async def test_reload_star_loads_a_new_plugin_from_its_matching_directory(
+    plugin_manager_pm, resource_preferences, monkeypatch, tmp_path, use_named_entry
+):
+    manager = plugin_manager_pm
+    context = Context.__new__(Context)
+    context._star_manager = manager
+    store = Path(manager.plugin_store_path)
+    name = "reload_star_test_plugin"
+    entry = name if use_named_entry else "main"
+    plugin = store / name
+    plugin.mkdir()
+    (plugin / f"{entry}.py").write_text(
+        "from astrbot.api.star import Star\nclass NewPlugin(Star):\n    pass\n",
+        encoding="utf-8",
+    )
+    metadata = plugin / "metadata.yaml"
+    manifest = 'author: Test\nversion: "1.0.0"\ndesc: First load test\n'
+    metadata.write_text(f"name: different_plugin\n{manifest}", encoding="utf-8")
+    monkeypatch.setattr(manager, "reserved_plugin_path", str(tmp_path / "reserved"))
+    for package_name, directory in (("data", store.parent), ("data.plugins", store)):
+        package = ModuleType(package_name)
+        package.__path__ = [str(directory)]
+        monkeypatch.setitem(sys.modules, package_name, package)
+
+    try:
+        assert context.get_registered_star(name) is None
+        assert (await context.reload_star(name))[0] is False
+        assert f"data.plugins.{name}.{entry}" not in sys.modules
+
+        metadata.write_text(f"name: {name}\n{manifest}", encoding="utf-8")
+        assert await context.reload_star(name) == (True, None)
+        assert context.get_registered_star(name).star_cls is not None
+    finally:
+        manager._purge_modules(root_dir_name=name)
+        _clear_star_runtime_state()
 
 
 @pytest.mark.asyncio
