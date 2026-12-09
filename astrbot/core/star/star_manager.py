@@ -1364,6 +1364,9 @@ class PluginManager:
                         specified_module_path = smd.module_path
                         break
 
+            if specified_plugin_name is not None and not specified_module_path:
+                return False, f"Plugin {specified_plugin_name} was not found."
+
             # 终止插件
             if not specified_module_path:
                 # 重载所有插件

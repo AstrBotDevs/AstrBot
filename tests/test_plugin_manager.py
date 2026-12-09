@@ -21,6 +21,7 @@ from astrbot.core import resource_settings
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.resource_settings import SETTINGS_SCOPE
 from astrbot.core.star import star_manager as star_manager_module
+from astrbot.core.star.context import Context
 from astrbot.core.star.plugin_service import (
     PluginServiceRegistry,
     ServiceUnavailableError,
@@ -1648,6 +1649,24 @@ async def test_reload_failed_plugin_dependency_install_flow(
             expected_content="networkx\n",
         )
         assert events[1] == ("load", TEST_PLUGIN_DIR)
+
+
+@pytest.mark.asyncio
+async def test_reload_star_only_loads_the_named_star(plugin_manager_pm, monkeypatch):
+    context = Context.__new__(Context)
+    context._star_manager = plugin_manager_pm
+    module = "data.plugins.helloworld.main"
+    star = star_manager_module.StarMetadata(name="helloworld", module_path=module)
+    monkeypatch.setattr(star_manager_module, "star_registry", [star])
+    monkeypatch.setattr(star_manager_module, "star_map", {})
+    load = AsyncMock(return_value=(True, None))
+    monkeypatch.setattr(plugin_manager_pm, "load", load)
+
+    assert (await context.reload_star("missing"))[0] is False
+    assert (await context.reload_star(""))[0] is False
+    load.assert_not_awaited()
+    assert await context.reload_star("helloworld") == (True, None)
+    load.assert_awaited_once_with(module)
 
 
 @pytest.mark.asyncio
