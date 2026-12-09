@@ -26,6 +26,11 @@ from astrbot import logger
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.utils.log_pipe import LogPipe
 
+from .mcp_oauth import (
+    create_mcp_http_auth,
+    has_mcp_oauth_config,
+    probe_mcp_http_oauth_connection,
+)
 from .run_context import TContext
 from .tool import FunctionTool
 
@@ -169,6 +174,9 @@ def _prepare_config(config: dict) -> dict:
     else:
         config = dict(config)
     config.pop("active", None)
+    config.pop("oauth2_enabled", None)
+    config.pop("oauth2_authorized", None)
+    config.pop("oauth2_grant_type", None)
     return config
 
 
@@ -615,34 +623,40 @@ class MCPClient:
         if "url" in cfg:
             configured_transport = cfg.get("transport") or cfg.get("type")
             transport_type = configured_transport or "streamable_http"
-            success, error_msg = await _quick_test_mcp_connection(
-                {**cfg, "transport": transport_type}
-            )
-            # An endpoint that rejects Streamable HTTP's POST may serve legacy
-            # SSE via GET instead. Authentication and network errors propagate.
-            if (
-                not configured_transport
-                and not success
-                and error_msg.startswith(
-                    (
-                        "HTTP 400:",
-                        "HTTP 404:",
-                        "HTTP 405:",
-                        "HTTP 406:",
-                        "HTTP 415:",
-                        "HTTP 422:",
-                        "HTTP 501:",
-                    )
-                )
-            ):
-                transport_type = "sse"
-                success, sse_error = await _quick_test_mcp_connection(
+            auth = await create_mcp_http_auth(cfg)
+            if not has_mcp_oauth_config(cfg):
+                success, error_msg = await _quick_test_mcp_connection(
                     {**cfg, "transport": transport_type}
                 )
+                # An endpoint that rejects Streamable HTTP's POST may serve legacy
+                # SSE via GET instead. Authentication and network errors propagate.
+                if (
+                    not configured_transport
+                    and not success
+                    and error_msg.startswith(
+                        (
+                            "HTTP 400:",
+                            "HTTP 404:",
+                            "HTTP 405:",
+                            "HTTP 406:",
+                            "HTTP 415:",
+                            "HTTP 422:",
+                            "HTTP 501:",
+                        )
+                    )
+                ):
+                    transport_type = "sse"
+                    success, sse_error = await _quick_test_mcp_connection(
+                        {**cfg, "transport": transport_type}
+                    )
+                    if not success:
+                        error_msg = f"Streamable HTTP: {error_msg}. SSE: {sse_error}"
                 if not success:
-                    error_msg = f"Streamable HTTP: {error_msg}. SSE: {sse_error}"
-            if not success:
-                raise Exception(error_msg)
+                    raise Exception(error_msg)
+            elif auth is not None:
+                await probe_mcp_http_oauth_connection(
+                    {**cfg, "transport": transport_type}, auth
+                )
 
             if transport_type != "streamable_http":
                 # SSE transport method
@@ -651,6 +665,7 @@ class MCPClient:
                     headers=cfg.get("headers", {}),
                     timeout=cfg.get("timeout", 5),
                     sse_read_timeout=cfg.get("sse_read_timeout", 60 * 5),
+                    auth=auth,
                 )
                 streams = await self.exit_stack.enter_async_context(
                     self._streams_context,
@@ -677,6 +692,7 @@ class MCPClient:
                         timeout=timeout,
                         sse_read_timeout=sse_read_timeout,
                         terminate_on_close=cfg.get("terminate_on_close", True),
+                        auth=auth,
                     )
                 elif streamable_http_client:
                     http_client = await self.exit_stack.enter_async_context(
@@ -687,6 +703,7 @@ class MCPClient:
                                 read=sse_read_timeout_seconds,
                             ),
                             follow_redirects=True,
+                            auth=auth,
                         ),
                     )
                     self._streams_context = streamable_http_client(

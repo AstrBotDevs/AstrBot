@@ -52,6 +52,10 @@
       "network": {
         "title": "代理与依赖源"
       },
+      "mcp": {
+        "title": "MCP",
+        "subtitle": "配置 MCP OAuth 客户端和授权回调。"
+      },
       "webuiSecurity": {
         "title": "WebUI 安全"
       },
