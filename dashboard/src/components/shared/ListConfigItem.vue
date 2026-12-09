@@ -3,6 +3,7 @@
     <div v-if="isSingleItemMode" class="flex-grow-1 d-flex align-center ga-2">
       <v-text-field
         v-model="singleItemValue"
+        :readonly="readonly"
         :class="{ 'config-secret-masked': secret && !secretVisible }"
         :append-inner-icon="secretToggleIcon"
         :autocomplete="secret ? 'off' : undefined"
@@ -28,7 +29,7 @@
         </v-chip>
       </div>
     </div>
-    <v-btn size="small" color="primary" variant="tonal" @click="openDialog">
+    <v-btn v-if="!readonly" size="small" color="primary" variant="tonal" @click="openDialog">
       {{ preferSingleItem ? t('core.common.list.addMore') : (buttonText || t('core.common.list.modifyButton')) }}
     </v-btn>
   </div>
@@ -214,6 +215,10 @@ const props = defineProps({
     default: true
   },
   secret: {
+    type: Boolean,
+    default: false
+  },
+  readonly: {
     type: Boolean,
     default: false
   }

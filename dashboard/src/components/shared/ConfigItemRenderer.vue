@@ -5,14 +5,14 @@
       <UmoSelector
         :model-value="modelValue"
         :multiple="itemMeta?.type === 'list'"
-        :readonly="Boolean(itemMeta?.readonly)"
+        :readonly="isReadonly"
         @update:model-value="emitUpdate"
       />
     </template>
     <template v-else-if="itemMeta?._special === 'sender_id'">
       <SenderSelector
         :model-value="modelValue"
-        :readonly="Boolean(itemMeta?.readonly)"
+        :readonly="isReadonly"
         @update:model-value="emitUpdate"
       />
     </template>
@@ -128,6 +128,7 @@
         @update:model-value="emitUpdate"
         :label="getLabel(itemMeta, optionIndex, option)"
         :value="option"
+        :disabled="isReadonly"
         class="config-checkbox"
         color="primary"
         density="compact"
@@ -143,7 +144,7 @@
       :items="listSelectItems"
       item-title="title"
       item-value="value"
-      :disabled="itemMeta?.readonly"
+      :disabled="isReadonly"
       density="compact"
       variant="outlined"
       class="config-field"
@@ -157,7 +158,7 @@
       :model-value="modelValue"
       @update:model-value="emitUpdate"
       :items="getSelectItems(itemMeta)"
-      :disabled="itemMeta?.readonly"
+      :disabled="isReadonly"
       :clearable="itemMeta?.omit_when_empty"
       density="compact"
       variant="outlined"
@@ -171,6 +172,7 @@
         :language="itemMeta?.editor_language || 'json'"
         style="min-height: 100px; flex-grow: 1; border: 1px solid rgba(0, 0, 0, 0.1);"
         :value="modelValue"
+        :options="editorOptions"
         @update:value="emitUpdate"
       >
       </VueMonacoEditor>
@@ -191,6 +193,7 @@
       :autocapitalize="itemMeta?.secret ? 'off' : undefined"
       :spellcheck="itemMeta?.secret ? false : undefined"
       @click:append-inner="secretVisible = !secretVisible"
+      :readonly="isReadonly"
       density="compact"
       variant="outlined"
       class="config-field"
@@ -206,6 +209,7 @@
       :integer="itemMeta?.integer"
       :required="numericRequired"
       :placeholder="itemMeta?.placeholder ?? (itemMeta?.omit_when_empty ? t('core.common.objectEditor.omitWhenEmpty') : undefined)"
+      :disabled="isReadonly"
       @update:model-value="emitUpdate"
     />
 
@@ -213,6 +217,7 @@
       v-else-if="itemMeta?.type === 'text'"
       :model-value="modelValue"
       @update:model-value="emitUpdate"
+      :readonly="isReadonly"
       variant="outlined"
       rows="3"
       class="config-field"
@@ -223,6 +228,7 @@
       v-else-if="itemMeta?.type === 'bool'"
       :model-value="modelValue"
       @update:model-value="emitUpdate"
+      :disabled="isReadonly"
       color="primary"
       inset
       density="compact"
@@ -235,6 +241,7 @@
       :item-meta="itemMeta"
       :plugin-name="pluginName"
       :config-key="configKey"
+      :readonly="isReadonly"
       @update:model-value="emitUpdate"
       class="config-field"
     />
@@ -244,6 +251,7 @@
       :model-value="modelValue"
       @update:model-value="emitUpdate"
       :secret="Boolean(itemMeta?.secret)"
+      :readonly="isReadonly"
       class="config-field"
     />
 
@@ -255,6 +263,7 @@
       :plugin-name="pluginName"
       :plugin-i18n="pluginI18n"
       :config-key="configKey"
+      :readonly="isReadonly"
       @update:model-value="emitUpdate"
       class="config-field"
     >
@@ -273,6 +282,7 @@
       :autocapitalize="itemMeta?.secret ? 'off' : undefined"
       :spellcheck="itemMeta?.secret ? false : undefined"
       @click:append-inner="secretVisible = !secretVisible"
+      :readonly="isReadonly"
       density="compact"
       variant="outlined"
       class="config-field"
@@ -336,6 +346,11 @@ const props = defineProps({
   configRoot: {
     type: Object,
     default: null
+  },
+  // Forces every control into its read-only state, used by hosts such as a readonly template list.
+  readonly: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -343,6 +358,9 @@ const emit = defineEmits(['update:modelValue', 'get-embedding-dim', 'open-fullsc
 const { t } = useI18n()
 const { getRaw } = useModuleI18n('features/config-metadata')
 const { configText } = usePluginI18n()
+const isReadonly = computed(() => props.readonly || Boolean(props.itemMeta?.readonly))
+// Stable object so the Monaco wrapper is not reconfigured on every render.
+const editorOptions = computed(() => ({ readOnly: isReadonly.value }))
 const numericRequired = computed(() => !props.itemMeta?.omit_when_empty && props.itemMeta?.required !== false)
 
 const singleProviderType = computed(() => {

@@ -93,7 +93,9 @@
     "addEntry": "項目を追加",
     "empty": "項目がありません。テンプレートを選択して追加してください",
     "missingTemplate": "対応するテンプレートが見つかりません。削除してから追加し直してください。",
-    "unknownTemplate": "テンプレートが指定されていません"
+    "unknownTemplate": "テンプレートが指定されていません",
+    "resetEntry": "この項目をテンプレートのデフォルトに戻す",
+    "resetList": "リスト全体をデフォルトに戻す"
   },
   "umoSelector": {
     "group": "グループチャット",

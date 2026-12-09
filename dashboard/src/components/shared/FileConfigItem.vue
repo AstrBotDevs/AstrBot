@@ -1,7 +1,7 @@
 <template>
   <div class="file-config-item">
     <div class="d-flex align-center gap-2">
-      <v-btn size="small" color="primary" variant="tonal" @click="dialog = true">
+      <v-btn v-if="!readonly" size="small" color="primary" variant="tonal" @click="dialog = true">
         {{ tm('fileUpload.button') }}
       </v-btn>
       <span class="text-caption text-medium-emphasis ml-2">
@@ -36,9 +36,9 @@
                     variant="tonal">
                     {{ getStatusText(item.status) }}
                   </v-chip>
-                  <v-btn v-if="item.status === 'unconfigured'" icon="mdi-plus" size="x-small" variant="text"
+                  <v-btn v-if="!readonly && item.status === 'unconfigured'" icon="mdi-plus" size="x-small" variant="text"
                     @click="addToConfig(item.path)" />
-                  <v-btn icon="mdi-delete" size="x-small" variant="text"
+                  <v-btn v-if="!readonly" icon="mdi-delete" size="x-small" variant="text"
                     @click="item.status === 'unconfigured' ? deletePhysicalFile(item.path) : deleteFile(item.path)" />
                 </div>
               </template>
@@ -46,7 +46,7 @@
 
             <v-divider v-if="mergedFileItems.length > 0" class="my-2" />
 
-            <v-list-item class="upload-item" :class="{ dragover: isDragging }" @drop.prevent="handleDrop"
+            <v-list-item v-if="!readonly" class="upload-item" :class="{ dragover: isDragging }" @drop.prevent="handleDrop"
               @dragover.prevent="isDragging = true" @dragleave="isDragging = false" @click="openFilePicker">
               <template #prepend>
                 <v-icon size="18" color="primary">mdi-plus</v-icon>
@@ -94,6 +94,10 @@ const props = defineProps({
   configKey: {
     type: String,
     default: ''
+  },
+  readonly: {
+    type: Boolean,
+    default: false
   }
 })
 
