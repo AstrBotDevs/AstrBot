@@ -131,6 +131,7 @@ AwaitableResultT = T.TypeVar("AwaitableResultT")
 class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     TOOL_RESULT_MAX_ESTIMATED_TOKENS = 27_500
     TOOL_RESULT_PREVIEW_MAX_ESTIMATED_TOKENS = 7000
+    TOOL_RESULT_IMAGES_MAX_CONTEXT_BYTES = 2 * 1024 * 1024
     EMPTY_OUTPUT_RETRY_ATTEMPTS = 3
     EMPTY_OUTPUT_RETRY_WAIT_MIN_S = 1
     EMPTY_OUTPUT_RETRY_WAIT_MAX_S = 4
@@ -1629,54 +1630,153 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         *,
         content: list[ContentPart] | None = None,
         tool_result_index: int | None = None,
-    ) -> None:
+        max_bytes: int | None = None,
+    ) -> int:
         """Append cached tool images when the current model supports vision.
 
         Args:
             cached_images: Images produced by the shared tool result preparation.
             content: Prepared input to extend before persistence; otherwise append a message.
             tool_result_index: Position of the owning response in this tool batch.
+            max_bytes: Remaining decoded image byte budget for the current batch.
+
+        Returns:
+            Decoded image bytes appended to context.
         """
-        # If there are cached images and the model supports image input,
-        # append a user message with images so LLM can see them
-        if cached_images:
-            modalities = self.provider.provider_config.get("modalities", [])
-            supports_image = (
-                not modalities or "image" in modalities
-            )  # Empty list is treated as unconfigured for backward compatibility
-            if supports_image:
-                # Build user message with images for LLM to review
-                image_parts = []
-                for cached_img in cached_images:
-                    img_data = tool_image_cache.get_image_base64_by_path(
-                        cached_img.file_path, cached_img.mime_type
+        if not cached_images:
+            return 0
+        modalities = self.provider.provider_config.get("modalities", [])
+        if modalities and "image" not in modalities:
+            return 0
+
+        from PIL import Image
+
+        from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
+        from astrbot.core.utils.media_utils import (
+            ImageInputTooLargeError,
+            normalize_model_image_max_size,
+            prepare_model_image,
+        )
+
+        agent_ctx = getattr(self.run_context, "context", None)
+        get_config = getattr(getattr(agent_ctx, "context", None), "get_config", None)
+        umo = getattr(getattr(agent_ctx, "event", None), "unified_msg_origin", None)
+        cfg = get_config(umo=umo) if callable(get_config) else None
+        opts = (
+            (cfg.get("provider_settings") or {}).get("image_compress_options")
+            if isinstance(cfg, dict)
+            else None
+        )
+        max_size = normalize_model_image_max_size(
+            opts.get("max_size") if isinstance(opts, dict) else None
+        )
+
+        output_dir = Path(get_astrbot_temp_path())
+        image_parts = []
+        batch_bytes = 0
+        limit = (
+            self.TOOL_RESULT_IMAGES_MAX_CONTEXT_BYTES
+            if max_bytes is None
+            else max_bytes
+        )
+        for cached_img in cached_images:
+            img_data: tuple[str, str] | None = None
+            omit_reason: str | None = None
+            preview_note = ""
+            if Path(cached_img.file_path).is_file():
+                try:
+                    prepared = await prepare_model_image(
+                        cached_img.file_path, max_size=max_size, output_dir=output_dir
                     )
-                    if img_data:
-                        base64_data, mime_type = img_data
-                        image_parts.append(
-                            TextPart(
-                                text=f"[Image from tool '{cached_img.tool_name}', path='{cached_img.file_path}']"
+                except ImageInputTooLargeError:
+                    prepared, omit_reason = None, "exceeds input size limit"
+                except Image.DecompressionBombError:
+                    prepared, omit_reason = None, "exceeds pixel safety limit"
+                if prepared is None:
+                    omit_reason = omit_reason or "could not be prepared within limits"
+                else:
+                    prepared_path, is_montage, needs_cleanup, _ = prepared
+                    mime = cached_img.mime_type
+                    try:
+                        if needs_cleanup:
+                            mime = (
+                                "image/jpeg"
+                                if prepared_path.endswith(".jpg")
+                                else "image/png"
                             )
+                            if is_montage:
+                                preview_note = ", preview 3x3 montage"
+                            else:
+                                with (
+                                    Image.open(cached_img.file_path) as orig,
+                                    Image.open(prepared_path) as prev,
+                                ):
+                                    ow, oh = orig.size
+                                    if orig.getexif().get(274, 1) in {5, 6, 7, 8}:
+                                        ow, oh = oh, ow
+                                    pw, ph = prev.size
+                                if (pw, ph) != (ow, oh):
+                                    scale = max(ow, oh) / max(pw, ph)
+                                    preview_note = (
+                                        f", preview resized to {pw}x{ph} from original {ow}x{oh}"
+                                        f" (multiply coordinates by {scale:.2f} for original)"
+                                    )
+                        img_data = tool_image_cache.get_image_base64_by_path(
+                            prepared_path, mime
                         )
-                        image_parts.append(
+                    finally:
+                        if needs_cleanup:
+                            Path(prepared_path).unlink(missing_ok=True)
+            else:
+                img_data = tool_image_cache.get_image_base64_by_path(
+                    cached_img.file_path, cached_img.mime_type
+                )
+            if img_data is None and not omit_reason:
+                omit_reason = "cached image unavailable"
+
+            if img_data:
+                base64_data, mime_type = img_data
+                img_bytes = (len(base64_data) * 3) // 4
+                if batch_bytes + img_bytes > limit:
+                    omit_reason = "batch size limit reached"
+                else:
+                    batch_bytes += img_bytes
+                    image_parts.extend(
+                        [
+                            TextPart(
+                                text=f"[Image from tool '{cached_img.tool_name}', path='{cached_img.file_path}'{preview_note}]"
+                            ),
                             ImageURLPart(
                                 image_url=ImageURLPart.ImageURL(
                                     url=f"data:{mime_type};base64,{base64_data}",
                                     id=cached_img.file_path,
                                     tool_result_index=tool_result_index,
                                 )
-                            )
-                        )
-                if image_parts:
-                    if content is not None:
-                        content.extend(image_parts)
-                    else:
-                        image_message = Message(role="user", content=image_parts)
-                        image_message._turn_continuation = True
-                        await self._append_context_messages([image_message])
-                    logger.debug(
-                        f"Appended {len(cached_images)} cached image(s) to context for LLM review"
+                            ),
+                        ]
                     )
+            if omit_reason:
+                logger.warning(
+                    "Omitting tool image %s: %s", cached_img.file_path, omit_reason
+                )
+                tool_name = getattr(cached_img, "tool_name", "unknown")
+                image_parts.append(
+                    TextPart(
+                        text=f"[Image from tool '{tool_name}', path='{cached_img.file_path}' (omitted: {omit_reason})]"
+                    )
+                )
+
+        if image_parts:
+            if content is not None:
+                content.extend(image_parts)
+            else:
+                image_message = Message(role="user", content=image_parts)
+                image_message._turn_continuation = True
+                await self._append_context_messages([image_message])
+            logger.debug(
+                f"Appended {len(cached_images)} cached image(s) to context for LLM review"
+            )
+        return batch_bytes
 
     async def _handle_function_tools(
         self,
@@ -1685,6 +1785,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     ) -> T.AsyncGenerator[_HandleFunctionToolsResult, None]:
         """处理函数工具调用。"""
         tool_call_result_blocks: list[ToolCallMessageSegment] = []
+        remaining_image_bytes = self.TOOL_RESULT_IMAGES_MAX_CONTEXT_BYTES
         logger.info(f"Agent 使用工具: {llm_response.tools_call_name}")
 
         def _append_tool_call_result(tool_call_id: str, content: str) -> None:
@@ -1813,10 +1914,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         )
                         if cached_images:
                             image_parts: list[ContentPart] = []
-                            await self.append_tool_result_images(
-                                cached_images,
-                                content=image_parts,
-                                tool_result_index=len(tool_call_result_blocks),
+                            remaining_image_bytes -= (
+                                await self.append_tool_result_images(
+                                    cached_images,
+                                    content=image_parts,
+                                    tool_result_index=len(tool_call_result_blocks),
+                                    max_bytes=remaining_image_bytes,
+                                )
                             )
                             yield _HandleFunctionToolsResult.from_image_parts(
                                 image_parts

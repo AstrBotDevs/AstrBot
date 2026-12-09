@@ -3195,3 +3195,45 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert len(finished) == 1 and finished[0].status == "completed"
     assert finished[0].structured_result is None
     wakeup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_append_tool_result_images_bounds_size_and_keeps_original(
+    runner, mock_provider, tmp_path, monkeypatch
+):
+    from base64 import b64decode, b64encode
+    from io import BytesIO
+
+    from PIL import Image
+
+    from astrbot.core.agent.tool_image_cache import tool_image_cache
+
+    monkeypatch.setattr(tool_image_cache, "_cache_dir", str(tmp_path))
+    buf = BytesIO()
+    Image.new("RGB", (2000, 400), "red").save(buf, format="PNG")
+    big = tool_image_cache.save_image(b64encode(buf.getvalue()).decode(), "c1", "t", 0)
+    bad = tool_image_cache.save_image(b64encode(b"bad").decode(), "c2", "t", 1)
+    runner.provider = mock_provider
+    runner.run_context = ContextWrapper(
+        context=SimpleNamespace(
+            context=SimpleNamespace(
+                get_config=lambda umo=None: {
+                    "provider_settings": {"image_compress_options": {"max_size": 128}}
+                }
+            ),
+            event=SimpleNamespace(unified_msg_origin="umo"),
+        )
+    )
+    parts = []
+    await runner.append_tool_result_images([big, bad], content=parts)
+
+    with Image.open(big.file_path) as orig:
+        assert orig.size == (2000, 400)
+    (img,) = [p for p in parts if isinstance(p, ImageURLPart)]
+    with Image.open(BytesIO(b64decode(img.image_url.url.split(",", 1)[1]))) as prev:
+        assert max(prev.size) <= 128
+    texts = [p.text for p in parts if isinstance(p, TextPart)]
+    assert any(
+        "original 2000x400" in t and "multiply coordinates by" in t for t in texts
+    )
+    assert any(bad.file_path in t and "omitted:" in t for t in texts)
