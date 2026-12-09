@@ -330,6 +330,11 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         Args:
             generator: Message chains produced by the running agent.
             use_fallback: Whether non-C2C replies are sent at sentence boundaries.
+
+        Raises:
+            ValueError: If the event lacks a routable QQ message source or target.
+            Exception: Propagates delivery or generator errors after clearing
+                the accumulated buffer.
         """
         # 先标记事件层“已执行发送操作”，避免异常路径遗漏
         await super().send_streaming(generator, use_fallback)
@@ -420,9 +425,10 @@ class QQOfficialMessageEvent(AstrMessageEvent):
                 ret = await self._post_send()
 
         except Exception as e:
-            logger.error(f"发送流式消息时出错: {e}", exc_info=True)
-            # 避免累计内容在异常后被整包重复发送：仅清理缓存，不做非流式整包兜底
-            # 如需兜底，应该只发送未发送 delta（后续可继续优化）
+            logger.error(f"Error sending streaming message: {e}", exc_info=True)
+            raise
+        finally:
+            # Clear accumulated buffer to prevent replaying an already-posted prefix
             self.send_buffer = None
 
         return None
@@ -480,17 +486,20 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         return chunks
 
     async def _post_send(self, stream: dict | None = None):
-        if not self.send_buffer:
+        buffer = self.send_buffer
+        if not buffer:
             return None
 
-        message_chains = self._split_message_chain_by_media(self.send_buffer)
+        message_chains = self._split_message_chain_by_media(buffer)
         stream_for_chain = stream if len(message_chains) == 1 else None
 
         ret = None
-        for message_chain in message_chains:
-            ret = await self._post_send_one(message_chain, stream_for_chain)
-
-        self.send_buffer = None
+        try:
+            for message_chain in message_chains:
+                ret = await self._post_send_one(message_chain, stream_for_chain)
+        finally:
+            if self.send_buffer is buffer:
+                self.send_buffer = None
 
         return ret
 
@@ -499,7 +508,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         message_to_send: MessageChain,
         stream: dict | None = None,
     ):
-        if not message_to_send:
+        if not message_to_send or not message_to_send.chain:
             return None
 
         source = self.message_obj.raw_message
@@ -512,8 +521,9 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             | botpy.message.C2CMessage
             | Interaction,
         ):
-            logger.warning(f"[QQOfficial] 不支持的消息源类型: {type(source)}")
-            return None
+            raise ValueError(
+                f"[QQOfficial] Cannot send reply: unsupported raw_message type {type(source).__name__}"
+            )
 
         (
             plain_text,
@@ -580,7 +590,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             plain_text = plain_text + "\n"
 
         # 根据消息链的 use_markdown_ 标记决定发送模式
-        use_md = getattr(self.send_buffer, "use_markdown_", None)
+        use_md = getattr(message_to_send, "use_markdown_", None)
         if use_md is False:
             payload: dict = {
                 "content": plain_text,
@@ -634,8 +644,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         match source:
             case botpy.message.GroupMessage() | Interaction(scene="group"):
                 if not source.group_openid:
-                    logger.error("[QQOfficial] Group reply has no group_openid.")
-                    return None
+                    raise ValueError("[QQOfficial] Group reply has no group_openid.")
 
                 if image_base64:
                     media = await self.upload_group_and_c2c_image(
@@ -698,8 +707,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
                     else source.author.user_openid
                 )
                 if not openid:
-                    logger.error("[QQOfficial] C2C reply has no user_openid.")
-                    return None
+                    raise ValueError("[QQOfficial] C2C reply has no user_openid.")
 
                 if image_base64:
                     media = await self.upload_group_and_c2c_image(
@@ -770,8 +778,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
 
             case botpy.message.Message() | Interaction(scene="guild"):
                 if not source.channel_id:
-                    logger.error("[QQOfficial] Channel reply has no channel_id.")
-                    return None
+                    raise ValueError("[QQOfficial] Channel reply has no channel_id.")
                 if image_path:
                     payload["file_image"] = image_path
                 # Guild text-channel send API (/channels/{channel_id}/messages) does not use v2 msg_type.
@@ -787,6 +794,10 @@ class QQOfficialMessageEvent(AstrMessageEvent):
                 )
 
             case botpy.message.DirectMessage():
+                if not getattr(source, "guild_id", None):
+                    raise ValueError(
+                        "[QQOfficial] Direct message reply has no guild_id."
+                    )
                 if image_path:
                     payload["file_image"] = image_path
                 # Guild DM send API (/dms/{guild_id}/messages) does not use v2 msg_type.
@@ -802,12 +813,14 @@ class QQOfficialMessageEvent(AstrMessageEvent):
                 )
 
             case Interaction():
-                logger.warning(
+                raise ValueError(
                     "[QQOfficial] Cannot reply to button interaction without a scene target."
                 )
 
             case _:
-                pass
+                raise ValueError(
+                    f"[QQOfficial] Unsupported message source type: {type(source).__name__}"
+                )
 
         await super().send(message_to_send)
 
@@ -1070,7 +1083,13 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         markdown: message.MarkdownPayload | None = None,
         keyboard: message.Keyboard | None = None,
         stream: dict | None = None,
-    ) -> message.Message | None:
+    ) -> message.Message:
+        """Send a C2C message via the QQ Official HTTP API with retries.
+
+        Raises:
+            APIReturnNoneError: If the API keeps returning ``None`` after retries.
+            RuntimeError: If the API returns invalid JSON or a non-dict response.
+        """
         payload = {
             key: value
             for key, value in locals().items()
@@ -1094,18 +1113,27 @@ class QQOfficialMessageEvent(AstrMessageEvent):
                 raise APIReturnNoneError(err_msg)
             return result
 
-        result = None
         try:
             result = await _do_request()
         except APIReturnNoneError:
-            logger.warning(
-                f"[QQOfficial] post_c2c_message: 发送消息失败，API 返回 None，共尝试{retry_times}次后放弃"
+            logger.error(
+                "[QQOfficial] post_c2c_message failed: API returned None after %d attempts",
+                retry_times,
             )
-            return None
+            raise
+
+        if isinstance(result, str):
+            try:
+                result = json.loads(result)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    "[QQOfficial] post_c2c_message returned invalid JSON string"
+                ) from exc
 
         if not isinstance(result, dict):
-            logger.error(f"[QQOfficial] post_c2c_message: 响应不是 dict: {result}")
-            return None
+            raise RuntimeError(
+                f"[QQOfficial] post_c2c_message returned unexpected response type: {type(result).__name__}"
+            )
 
         return message.Message(**result)
 

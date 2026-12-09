@@ -204,12 +204,26 @@ def test_embedding_storage_accepts_a_valid_dimension_for_a_fresh_index() -> None
 
 @pytest.mark.asyncio
 async def test_get_embeddings_batch_preserves_input_order_when_batches_finish_out_of_order():
-    provider = DelayedEmbeddingProvider()
+    second_batch_finished = asyncio.Event()
+    completion_order: list[str] = []
 
+    class OutOfOrderEmbeddingProvider(DelayedEmbeddingProvider):
+        async def get_embeddings(self, text: list[str]) -> list[list[float]]:
+            if text[0] == "chunk-0":
+                await asyncio.wait_for(second_batch_finished.wait(), timeout=5)
+            embeddings = [await self.get_embedding(item) for item in text]
+            completion_order.append(text[0])
+            if text[0] == "chunk-2":
+                second_batch_finished.set()
+            return embeddings
+
+    provider = OutOfOrderEmbeddingProvider()
     embeddings = await provider.get_embeddings_batch(
         ["chunk-0", "chunk-1", "chunk-2", "chunk-3"],
         batch_size=2,
         tasks_limit=2,
+        max_retries=1,
     )
 
+    assert completion_order == ["chunk-2", "chunk-0"]
     assert embeddings == [[0.0], [1.0], [2.0], [3.0]]
