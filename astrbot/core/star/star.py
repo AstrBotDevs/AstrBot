@@ -65,6 +65,9 @@ class StarMetadata:
     activated: bool = True
     """是否被激活"""
 
+    initialized: bool = field(default=False, init=False, repr=False, compare=False)
+    """Whether the active plugin instance completed initialization."""
+
     config: AstrBotConfig | None = None
     """插件配置"""
 
@@ -85,8 +88,6 @@ class StarMetadata:
 
     dependencies: dict[str, SpecifierSet] = field(default_factory=dict)
     """Required plugins keyed by normalized author/name."""
-
-    _initialized: bool = field(default=False, init=False, repr=False, compare=False)
 
     i18n: dict[str, dict] = field(default_factory=dict)
     """插件自带的国际化文案，按 locale 分组。"""

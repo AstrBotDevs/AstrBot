@@ -446,7 +446,7 @@ class PluginManager:
             return
         loaded: dict[str, list[StarMetadata]] = {}
         for star in star_registry:
-            if star._initialized:
+            if star.initialized:
                 loaded.setdefault(star.plugin_id, []).append(star)
 
         # A targeted reload can introduce a cycle through an already initialized plugin.
@@ -499,7 +499,7 @@ class PluginManager:
         dependents = [
             (plugin, requirement)
             for plugin in star_registry
-            if plugin._initialized
+            if plugin.initialized
             and plugin is not provider
             and (requirement := plugin.dependencies.get(provider.plugin_id)) is not None
         ]
@@ -1849,7 +1849,7 @@ class PluginManager:
                     ):
                         await metadata.star_cls.initialize()
 
-                metadata._initialized = (
+                metadata.initialized = (
                     metadata.activated and metadata.star_cls is not None
                 )
 
@@ -2425,7 +2425,7 @@ class PluginManager:
 
     async def _terminate_plugin(self, star_metadata: StarMetadata) -> None:
         """终止插件，调用插件的 terminate() 和 __del__() 方法"""
-        star_metadata._initialized = False
+        star_metadata.initialized = False
         self.context.service._remove(star_metadata)
         logger.info(f"Terminating plugin {star_metadata.name} ...")
 
