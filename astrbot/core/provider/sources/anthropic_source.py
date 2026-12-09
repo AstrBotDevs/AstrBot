@@ -425,12 +425,17 @@ class ProviderAnthropic(Provider):
             content = msg.get("content")
             if role == "assistant":
                 pending_tool_use_ids = set()
+                seen_ids: set[str] = set()
                 if isinstance(content, list):
                     for block in content:
                         if isinstance(block, dict) and block.get("type") == "tool_use":
                             tool_use_id = block.get("id")
                             if isinstance(tool_use_id, str) and tool_use_id:
-                                pending_tool_use_ids.add(tool_use_id)
+                                if tool_use_id in seen_ids:
+                                    pending_tool_use_ids.discard(tool_use_id)
+                                else:
+                                    seen_ids.add(tool_use_id)
+                                    pending_tool_use_ids.add(tool_use_id)
                 sanitized.append(msg)
                 continue
 
@@ -487,18 +492,12 @@ class ProviderAnthropic(Provider):
                     and isinstance(nxt.get("content"), list)
                     else set()
                 )
-                blocks, seen = [], set()
-                for b in msg["content"]:
-                    if isinstance(b, dict) and b.get("type") == "tool_use":
-                        tid = b.get("id")
-                        if (
-                            not isinstance(tid, str)
-                            or tid not in matched
-                            or tid in seen
-                        ):
-                            continue
-                        seen.add(tid)
-                    blocks.append(b)
+                blocks = [
+                    b
+                    for b in msg["content"]
+                    if not (isinstance(b, dict) and b.get("type") == "tool_use")
+                    or (isinstance(b.get("id"), str) and b["id"] in matched)
+                ]
                 if not blocks:
                     continue
                 msg = {**msg, "content": blocks}
