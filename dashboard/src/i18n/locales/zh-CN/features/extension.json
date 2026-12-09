@@ -476,6 +476,28 @@
       "confirmNotRegistered": "$confirm 未正确注册"
     }
   },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ 官方机器人（Websocket）",
+    "qq_official_webhook": "QQ 官方机器人（Webhook）",
+    "lark": "飞书（Lark）",
+    "weixin_oc": "个人微信",
+    "wecom_ai_bot": "企业微信（智能机器人）",
+    "wecom": "企业微信应用 & 微信客服",
+    "weixin_official_account": "微信公众平台",
+    "dingtalk": "钉钉（DingTalk）",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "Line",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
+  },
   "conflicts": {
     "title": "检测到指令冲突",
     "message": "这会导致部分指令工作异常，建议前往【指令管理】面板进行处理。",
