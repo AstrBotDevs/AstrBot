@@ -86,7 +86,7 @@ class ToolImageCache:
             CachedImage object with file path.
         """
         ext = self._get_file_extension(mime_type)
-        file_name = f"{tool_call_id}_{index}_{uuid.uuid4().hex[:8]}{ext}"
+        file_name = f"{tool_call_id}_{index}_{uuid.uuid4().hex}{ext}"
         file_path = os.path.join(self._cache_dir, file_name)
 
         try:

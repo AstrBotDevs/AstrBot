@@ -1690,6 +1690,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                 except ImageInputTooLargeError:
                     prepared, omit_reason = None, "exceeds input size limit"
+                except Image.DecompressionBombError:
+                    prepared, omit_reason = None, "exceeds pixel safety limit"
                 if prepared is None:
                     omit_reason = omit_reason or "could not be prepared within limits"
                 else:
@@ -1729,6 +1731,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 img_data = tool_image_cache.get_image_base64_by_path(
                     cached_img.file_path, cached_img.mime_type
                 )
+            if img_data is None and not omit_reason:
+                omit_reason = "cached image unavailable"
 
             if img_data:
                 base64_data, mime_type = img_data
@@ -1755,9 +1759,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 logger.warning(
                     "Omitting tool image %s: %s", cached_img.file_path, omit_reason
                 )
+                tool_name = getattr(cached_img, "tool_name", "unknown")
                 image_parts.append(
                     TextPart(
-                        text=f"[Image from tool '{cached_img.tool_name}', path='{cached_img.file_path}' (omitted: {omit_reason})]"
+                        text=f"[Image from tool '{tool_name}', path='{cached_img.file_path}' (omitted: {omit_reason})]"
                     )
                 )
 

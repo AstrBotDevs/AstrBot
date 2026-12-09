@@ -290,9 +290,8 @@ class LLMSummaryCompressor:
         )
         log_context_sanitize_stats(sanitize_stats)
 
-        # Generate summary. A single attempt is enough: on failure the caller
-        # falls back to truncation, so retrying (e.g. on an exhausted quota)
-        # would only hold up the reply.
+        # Generate summary with a single request, retrying once text-only if
+        # multimodal context fails and media blocks can be stripped.
         response = None
         status = "failed"
         error_code = None
