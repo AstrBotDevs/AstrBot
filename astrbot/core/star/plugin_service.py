@@ -10,7 +10,7 @@ from typing import Any
 
 from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 
-from .service_contract import read_service_methods
+from .service_contract import declared_service_id, read_service_methods
 from .star import StarMetadata
 
 _ServiceMethod = Callable[..., Awaitable[Any]]
@@ -86,6 +86,10 @@ class PluginServiceRegistry:
                 self._services.update(
                     (key, (owner, handle)) for key, handle in scope.pending.items()
                 )
+                owner.services = sorted(
+                    set(owner.services)
+                    | {key.rsplit(":", 1)[1] for key in scope.pending}
+                )
                 self._changed.set()
                 self._changed = asyncio.Event()
         finally:
@@ -105,12 +109,13 @@ class PluginServiceRegistry:
                 handle._methods = dict.fromkeys(handle._methods)
                 del self._services[key]
 
-    def provide(self, service_id: str, implementation: object) -> None:
+    def provide(self, service_id: str | type, implementation: object) -> None:
         """Register a declared service from the provider's initialize callback.
 
         Args:
-            service_id: Local service name or full ``author/plugin:service-name`` ID.
-            implementation: Object implementing the async methods in the stub.
+            service_id: Protocol decorated with ``@service_contract``, or a local
+                service ID or full ``author/plugin:service-name`` ID for a stub.
+            implementation: Object implementing the contract's async methods.
 
         Raises:
             RuntimeError: If called outside provider initialization or registered twice.
@@ -128,7 +133,13 @@ class PluginServiceRegistry:
 
         owner = scope.owner
         owner_id = owner.plugin_id
-        namespace, separator, name = service_id.rpartition(":")
+        if isinstance(service_id, str):
+            namespace, separator, name = service_id.rpartition(":")
+            protocol = None
+        else:
+            protocol = service_id
+            name = declared_service_id(protocol)
+            namespace, separator = "", ""
         if (
             owner_id != current_plugin_id.get()
             or (separator and namespace != owner_id)
@@ -139,7 +150,7 @@ class PluginServiceRegistry:
         if service_id in self._services or service_id in scope.pending:
             raise RuntimeError(f"Plugin service {service_id!r} is already registered")
 
-        if name not in owner.services:
+        if protocol is None and name not in owner.services:
             raise ValueError(f"Plugin {owner_id!r} does not declare service {name!r}")
         if not all(
             value
@@ -151,10 +162,22 @@ class PluginServiceRegistry:
         ):
             raise ValueError("Expected a plugin author and name without '/' or ':'")
 
+        if protocol is None:
+            contract_methods = dict.fromkeys(read_service_methods(scope.root, name))
+        else:
+            contract_methods = {
+                method: value
+                for method, value in vars(protocol).items()
+                if not method.startswith("_") and inspect.iscoroutinefunction(value)
+            }
         methods: dict[str, _ServiceMethod | None] = {}
-        for method in read_service_methods(scope.root, name):
+        for method, declaration in contract_methods.items():
             implementation_method = getattr(implementation, method, None)
-            if not inspect.iscoroutinefunction(implementation_method):
+            if not inspect.iscoroutinefunction(implementation_method) or (
+                declaration is not None
+                and getattr(implementation_method, "__func__", implementation_method)
+                is declaration
+            ):
                 raise ValueError(
                     f"Service {service_id!r} must implement async method {method!r}"
                 )
@@ -162,13 +185,13 @@ class PluginServiceRegistry:
         scope.pending[service_id] = _ServiceHandle(service_id, owner_id, methods)
 
     async def require(
-        self, plugin_id: str, service_name: str, *, timeout: float = 5
+        self, plugin_id: str, service_id: str, *, timeout: float = 5
     ) -> object:
         """Acquire a handle to a currently registered service or wait for it.
 
         Args:
             plugin_id: Provider plugin ID in the form ``author/plugin``.
-            service_name: Service name declared by that plugin.
+            service_id: Local service ID declared by that plugin.
             timeout: Acquisition deadline in seconds. Zero disables waiting.
 
         Returns:
@@ -181,12 +204,12 @@ class PluginServiceRegistry:
         """
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("Service timeout must be a finite, nonnegative number")
-        service_id = f"{plugin_id}:{service_name}"
-        unavailable = f"Plugin service {service_id!r} is unavailable"
+        qualified_id = f"{plugin_id}:{service_id}"
+        unavailable = f"Plugin service {qualified_id!r} is unavailable"
         try:
             async with asyncio.timeout(timeout):
                 while True:
-                    if registered := self._services.get(service_id):
+                    if registered := self._services.get(qualified_id):
                         return registered[1]
                     if (
                         scope := self._scope.get()
@@ -202,14 +225,14 @@ class PluginServiceRegistry:
                 f"{unavailable} after {timeout:g} seconds"
             ) from exc
 
-    def probe(self, plugin_id: str, service_name: str) -> bool:
+    def probe(self, plugin_id: str, service_id: str) -> bool:
         """Check current availability without waiting or invoking the provider.
 
         Args:
             plugin_id: Provider plugin ID in the form ``author/plugin``.
-            service_name: Service name declared by that plugin.
+            service_id: Local service ID declared by that plugin.
 
         Returns:
             Whether the requested service is registered.
         """
-        return f"{plugin_id}:{service_name}" in self._services
+        return f"{plugin_id}:{service_id}" in self._services

@@ -9,13 +9,14 @@ import tempfile
 import zipfile
 from pathlib import Path
 from types import ModuleType
-from typing import Any, cast
+from typing import Any, Protocol, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
 import yaml
 
+from astrbot.api.star import service_contract
 from astrbot.core import resource_settings
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.resource_settings import SETTINGS_SCOPE
@@ -464,13 +465,23 @@ async def resource_preferences(tmp_path, monkeypatch):
 @pytest.fixture
 def service_provider(tmp_path):
     provider = tmp_path / "service_test_provider"
-    contract = provider / "contract" / "echo"
-    contract.mkdir(parents=True)
+    provider.mkdir()
     (provider / "metadata.yaml").write_text(
         "name: service_test_provider\nauthor: AstrBot\nversion: 1.0.0\n"
         "desc: Service provider fixture\n",
         encoding="utf-8",
     )
+    (provider / "service_protocol.py").write_text(
+        "from typing import Protocol\n\n"
+        "from astrbot.api.star import service_contract\n\n\n"
+        '@service_contract("echo")\n'
+        "class EchoService(Protocol):\n"
+        "    # Return the text and its length.\n"
+        "    async def echo(self, *, text: str) -> str: ...\n",
+        encoding="utf-8",
+    )
+    contract = provider / "contract" / "echo"
+    contract.mkdir(parents=True)
     (contract / "__init__.pyi").write_text(
         "from typing import Protocol\n\n"
         "class EchoService(Protocol):\n"
@@ -479,13 +490,15 @@ def service_provider(tmp_path):
     )
     (provider / "main.py").write_text(
         "from astrbot.api.star import Star\n\n"
-        "class Provider(Star):\n"
+        "from .service_protocol import EchoService\n\n\n"
+        "class EchoServiceImpl(EchoService):\n"
         "    async def echo(self, *, text):\n"
         '        return f"{text} ({len(text)})"\n\n'
         "    async def internal_method(self):\n"
-        "        pass\n\n"
+        "        pass\n\n\n"
+        "class Provider(Star):\n"
         "    async def initialize(self):\n"
-        '        self.context.service.provide("echo", self)\n',
+        "        self.context.service.provide(EchoService, EchoServiceImpl())\n",
         encoding="utf-8",
     )
     return provider
@@ -504,6 +517,39 @@ def test_plugin_metadata_discovers_only_service_contracts(service_provider):
     metadata = PluginManager._load_plugin_metadata(str(service_provider))
 
     assert metadata.services == ["alpha-service", "echo"]
+
+
+@pytest.mark.asyncio
+async def test_service_protocol_registers_without_stub_and_requires_implementation(
+    service_provider,
+):
+    shutil.rmtree(service_provider / "contract")
+    owner = PluginManager._load_plugin_metadata(str(service_provider))
+    registry = PluginServiceRegistry()
+
+    @service_contract("echo")
+    class EchoService(Protocol):
+        async def echo(self, text: str) -> str: ...
+
+    class MissingEcho(EchoService):
+        pass
+
+    class Echo(EchoService):
+        async def echo(self, text: str) -> str:
+            return text
+
+    assert owner.services == []
+    with plugin_scope(owner.plugin_id), registry._lifecycle(owner, service_provider):
+        with pytest.raises(ValueError, match="must implement async method 'echo'"):
+            registry.provide(EchoService, MissingEcho())
+        with pytest.raises(ValueError, match="decorated with @service_contract"):
+            registry.provide(Echo, Echo())
+        registry.provide(EchoService, Echo())
+        assert not registry.probe(owner.plugin_id, "echo")
+
+    assert owner.services == ["echo"]
+    handle = await registry.require(owner.plugin_id, "echo", timeout=0)
+    assert await handle.echo("hello") == "hello"
 
 
 @pytest.mark.asyncio
@@ -639,10 +685,10 @@ async def test_service_provide_short_name_and_full_id_share_registration(
         with pytest.raises(RuntimeError, match="already registered"):
             registry.provide("echo", implementation)
 
-    assert registry.probe(plugin_id=owner.plugin_id, service_name="echo")
+    assert registry.probe(plugin_id=owner.plugin_id, service_id="echo")
     assert not registry.probe("other/provider", "echo")
     with pytest.raises(ServiceUnavailableError):
-        await registry.require("other/provider", "echo", timeout=0)
+        await registry.require(plugin_id="other/provider", service_id="echo", timeout=0)
 
 
 @pytest.mark.asyncio
