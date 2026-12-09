@@ -430,24 +430,7 @@ def migrate_config_on_load(config: dict[str, Any], config_path: Path) -> bool:
             ],
             "max_concurrent_agents": legacy_agents.get("max_concurrent_agents", 3),
             "task_timeout": legacy_agents.get("task_timeout", 600),
-            "remove_main_duplicate_tools": legacy_agents.get(
-                "remove_main_duplicate_tools", False
-            )
-            if isinstance(legacy_agents.get("remove_main_duplicate_tools"), bool)
-            else False,
         }
-        changed = True
-    elif (
-        agent.get("runtime") == "astrbot"
-        and isinstance(legacy_subagents, dict)
-        and isinstance(agent.get("config"), dict)
-        and isinstance(agent["config"].get("subagents"), dict)
-        and "remove_main_duplicate_tools" not in agent["config"]["subagents"]
-        and isinstance(legacy_subagents.get("remove_main_duplicate_tools"), bool)
-    ):
-        agent["config"]["subagents"]["remove_main_duplicate_tools"] = legacy_subagents[
-            "remove_main_duplicate_tools"
-        ]
         changed = True
     if "subagent_orchestrator" in config:
         config.pop("subagent_orchestrator")
@@ -484,13 +467,16 @@ def migrate_config_on_load(config: dict[str, Any], config_path: Path) -> bool:
     platforms = config.get("platform")
     if isinstance(platforms, list):
         for platform_config in platforms:
+            if not isinstance(platform_config, dict):
+                continue
             if (
-                isinstance(platform_config, dict)
-                and platform_config.get("type")
-                in {"qq_official", "qq_official_webhook"}
+                platform_config.get("type") in {"qq_official", "qq_official_webhook"}
                 and "use_markdown" in platform_config
             ):
                 platform_config.pop("use_markdown")
+                changed = True
+            if "logo_token" in platform_config:
+                platform_config.pop("logo_token")
                 changed = True
     return changed
 

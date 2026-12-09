@@ -21,10 +21,6 @@
             "task_timeout": {
               "description": "任务超时（秒）",
               "hint": "包含排队时间，默认 600 秒。"
-            },
-            "remove_main_duplicate_tools": {
-              "description": "主 Agent 去重子代理专属工具",
-              "hint": "开启后，已显式分配给启用中原生子代理的工具将从主 Agent 工具集中移除（子代理仍保留调用权限），避免主 Agent 绕过子代理直接执行同类工具。"
             }
           }
         }
@@ -406,7 +402,9 @@
           "none": "关闭"
         },
         "networkAlwaysOn": "始终开启",
+        "requiresIsolation": "需本地隔离",
         "windowsHostNetworkHint": "Windows 暂不支持在“整个环境”执行代码时单独禁网。切换到“工作区”后可关闭联网。",
+        "isolationUnavailableNetworkHint": "本地隔离不可用时，执行代码无法单独禁网。启用本地隔离后可在“工作区”中控制联网。",
         "runtimeUnknown": "运行环境信息不可用。",
         "memberWarning": "普通成员已获得联网或整个环境访问权限。",
         "executionInactive": "未生效",
@@ -418,6 +416,7 @@
           "sandbox": "本地隔离",
           "windowsUnavailable": "{backend} · 尚未就绪",
           "windowsSetupHint": "请保存配置并重启 AstrBot；如出现管理员授权提示，请允许以完成沙盒初始化。",
+          "isolationUnavailableNotice": "{reason}「工作区」的文件读写限制仍生效，但工作区代码执行与联网限制暂不可用。如需隔离执行，请配置本地隔离环境后重启 AstrBot，或改用第三方沙箱环境。",
           "errorDetails": "查看诊断详情",
           "unavailableHint": "沙箱启动失败，受限 Shell/Python 执行及工作区文件搜索会受到影响。请根据下方错误检查系统安全策略（如 Linux 的 AppArmor、用户命名空间限制）或容器限制，修复后重启 AstrBot 重新检测。",
           "dialog": {
@@ -496,10 +495,6 @@
             "fallback_max_tokens": {
               "description": "上下文窗口兜底值",
               "hint": "当 max_context_tokens 为 0 且模型不在内置元数据中时，使用此值作为上下文窗口大小。默认 128000。"
-            },
-            "image_retention_turns": {
-              "description": "历史图片保留轮数",
-              "hint": "仅在最近 N 轮对话中保留原始图片，更早轮次的历史图片会被替换为紧凑文本占位符以节省上下文 token。-1 表示禁用（保留全部历史图片）；0 或 1 仅保留当前轮图片。"
             }
           }
         }
@@ -1263,7 +1258,6 @@
           },
           "split_mode": {
             "description": "分段模式",
-            "hint": "用于分隔一段消息。默认情况下会根据句号、问号等标点符号分隔。如填写 `[。？！]` 将移除所有的句号、问号、感叹号。re.findall(r'<regex>', text)",
             "labels": [
               "正则表达式",
               "分段词列表"
@@ -1271,7 +1265,7 @@
           },
           "regex": {
             "description": "分段正则表达式",
-            "hint": "用于按正则规则识别分段点。建议使用能匹配分隔符的表达式。"
+            "hint": "用于匹配消息中的各个分段。例如，`[^。]+。?`按中文句号分段。"
           },
           "split_words": {
             "description": "分段词列表",
@@ -1279,7 +1273,7 @@
           },
           "content_cleanup_rule": {
             "description": "内容过滤正则表达式",
-            "hint": "移除分段后内容中的指定内容。如填写 `[。?!]` 将移除所有的句号、问号、感叹号。"
+            "hint": "用于移除每段中匹配的内容。例如，`。$`移除段末的中文句号。"
           }
         }
       }
@@ -1614,32 +1608,12 @@
       },
       "custom_extra_body": {
         "description": "自定义请求体参数",
-        "hint": "用于在请求时添加额外的参数，如 temperature, top_p, max_tokens, reasoning_effort 等。",
+        "hint": "用于在请求时添加提供商支持的额外参数。填写的键会直接作为顶层请求体参数（即 SDK 的 extra_body 内容）发送，请勿再套一层 extra_body。注意：OpenAI 兼容接口（含 Gemini_OpenAI_API）不支持 Gemini 原生安全过滤配置，如需完整的思考与安全过滤控制请使用 Google Gemini 原生提供商。",
         "template_schema": {
-          "temperature": {
-            "description": "温度参数",
-            "hint": "控制输出的随机性，范围通常为 0-2。值越高越随机。",
-            "name": "Temperature"
-          },
-          "top_p": {
-            "description": "Top-p 采样",
-            "hint": "核采样参数，范围通常为 0-1。控制模型考虑的概率质量。",
-            "name": "Top-p"
-          },
-          "max_tokens": {
-            "description": "最大词元（Tokens）数",
-            "hint": "生成的最大词元（Tokens）数。",
-            "name": "Max Tokens"
-          },
-          "max_output_tokens": {
-            "description": "最大输出词元（Tokens）数",
-            "hint": "生成的最大词元（Tokens）数。",
-            "name": "Max Output Tokens"
-          },
           "reasoning_effort": {
-            "description": "推理强度",
-            "hint": "控制推理模型的推理强度，支持的值取决于具体模型。",
-            "name": "Reasoning Effort"
+            "description": "思考强度",
+            "hint": "不同模型支持的思考强度不同，部分选项可能无效。",
+            "name": "思考强度"
           }
         }
       },
@@ -1853,10 +1827,6 @@
         "budget": {
           "description": "思考预算",
           "hint": "设置Gemini 2.5的推理词元预算。留空时使用模型默认值。参见 https://ai.google.dev/gemini-api/docs/thinking#set-budget"
-        },
-        "level": {
-          "description": "思考级别",
-          "hint": "参见 https://ai.google.dev/gemini-api/docs/thinking#thinking-levels"
         }
       },
       "anth_thinking_config": {
@@ -2078,7 +2048,7 @@
       },
       "max_context_tokens": {
         "description": "模型上下文窗口大小",
-        "hint": "模型最大上下文 Token 大小。如果为 0，则会自动从模型元数据填充（如有）。"
+        "hint": "最大允许的上下文 Token 数。需要小于或等于模型最长上下文。"
       },
       "dify_api_key": {
         "description": "API Key",

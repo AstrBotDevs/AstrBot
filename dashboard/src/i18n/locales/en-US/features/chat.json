@@ -72,6 +72,7 @@
   },
   "actions": {
     "scrollToBottom": "Scroll to bottom",
+    "resizeSidebar": "Resize sidebar",
     "copy": "Copy",
     "regenerate": "Regenerate",
     "retry": "Retry",

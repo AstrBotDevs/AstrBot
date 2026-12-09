@@ -61,7 +61,7 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
-from .star import star_map, star_registry
+from .star import PluginContributor, PluginFunding, star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
@@ -457,9 +457,10 @@ class PluginManager:
 
         if recovery_state.mode is ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER:
             try:
-                pip_installer.prefer_installed_dependencies(
-                    requirements_path=requirements_path
-                )
+                async with pip_installer.install_import_guard():
+                    pip_installer.prefer_installed_dependencies(
+                        requirements_path=requirements_path
+                    )
             except Exception as preload_exc:
                 logger.info(
                     f"Plugin {root_dir_name} could not preload installed "
@@ -467,19 +468,34 @@ class PluginManager:
                 )
 
         try:
-            return __import__(path, fromlist=[module_str])
+            async with pip_installer.install_import_guard():
+                module = __import__(path, fromlist=[module_str])
+            if (
+                recovery_state.install_plan is not None
+                and recovery_state.install_plan.missing_names
+            ):
+                logger.error(
+                    "Plugin %s loaded, but some dependencies declared in %s are "
+                    "missing or mismatched (%s) and were not automatically installed "
+                    "because importing did not raise ModuleNotFoundError.",
+                    root_dir_name,
+                    requirements_path,
+                    sorted(recovery_state.install_plan.missing_names),
+                )
+            return module
         except ModuleNotFoundError as import_exc:
             if recovery_state.mode in {
                 ImportDependencyRecoveryMode.PRELOAD_AND_RECOVER,
                 ImportDependencyRecoveryMode.RECOVER_ON_FAILURE,
             }:
-                recovered_module = self._try_import_from_installed_dependencies(
-                    path,
-                    module_str,
-                    root_dir_name,
-                    requirements_path,
-                    import_exc,
-                )
+                async with pip_installer.install_import_guard():
+                    recovered_module = self._try_import_from_installed_dependencies(
+                        path,
+                        module_str,
+                        root_dir_name,
+                        requirements_path,
+                        import_exc,
+                    )
                 if recovered_module is not None:
                     return recovered_module
             elif (
@@ -494,7 +510,8 @@ class PluginManager:
                 )
 
             await self._check_plugin_dept_update(target_plugin=root_dir_name)
-            return __import__(path, fromlist=[module_str])
+            async with pip_installer.install_import_guard():
+                return __import__(path, fromlist=[module_str])
 
     @staticmethod
     def _load_plugin_metadata(plugin_path: str, plugin_obj=None) -> StarMetadata | None:
@@ -541,12 +558,85 @@ class PluginManager:
             raw_views = metadata.get("views", metadata.get("pages", []))
             if not isinstance(raw_views, list):
                 raise ValueError("Plugin views must be a list of declarations.")
-            views = [ViewSpec.model_validate(view) for view in raw_views]
+            views = [
+                ViewSpec.model_validate(
+                    {"name": view} if isinstance(view, str) else view
+                )
+                for view in raw_views
+            ]
             if len({view.name for view in views}) != len(views):
                 raise ValueError("Plugin view names must be unique.")
+
+            contributors: list[PluginContributor] = []
+            raw_contributors = metadata.get("contributors")
+            if isinstance(raw_contributors, list):
+                for item in raw_contributors:
+                    if not isinstance(item, dict):
+                        continue
+                    name = item.get("name")
+                    if not isinstance(name, str) or not name.strip():
+                        continue
+                    contributor: PluginContributor = {"name": name.strip()}
+                    raw_contact = item.get("contact")
+                    if isinstance(raw_contact, dict):
+                        contact = {
+                            key: value.strip()
+                            for key, value in raw_contact.items()
+                            if key in ("email", "homepage")
+                            and isinstance(value, str)
+                            and value.strip()
+                        }
+                        if contact:
+                            contributor["contact"] = contact
+                    contributors.append(contributor)
+
+            raw_links = metadata.get("links")
+            links: dict[str, str | PluginFunding] = (
+                {
+                    key: url.strip()
+                    for key, url in raw_links.items()
+                    if isinstance(key, str)
+                    and key != "funding"
+                    and isinstance(url, str)
+                    and url.strip()
+                }
+                if isinstance(raw_links, dict)
+                else {}
+            )
+            raw_funding = (
+                raw_links.get("funding") if isinstance(raw_links, dict) else None
+            )
+            if isinstance(raw_funding, dict):
+                platforms = (
+                    "github",
+                    "afdian",
+                    "open_collective",
+                    "buy_me_a_coffee",
+                    "patreon",
+                    "ko_fi",
+                )
+                funding: PluginFunding = {
+                    key: url.strip()
+                    for key, url in raw_funding.items()
+                    if key in platforms and isinstance(url, str) and url.strip()
+                }
+                raw_custom = raw_funding.get("custom")
+                if isinstance(raw_custom, list):
+                    custom = [
+                        url.strip()
+                        for url in raw_custom
+                        if isinstance(url, str) and url.strip()
+                    ]
+                    if custom:
+                        funding["custom"] = custom
+                if funding:
+                    links["funding"] = funding
+
             metadata = StarMetadata(
                 name=metadata["name"],
                 author=metadata["author"],
+                contributors=contributors,
+                links=links,
                 desc=metadata["desc"],
                 short_desc=(
                     metadata["short_desc"]
@@ -684,9 +774,9 @@ class PluginManager:
 
     @staticmethod
     def _validate_astrbot_version_specifier(
-        version_spec: str | None,
+        version_spec: object,
     ) -> tuple[bool, str | None]:
-        if not version_spec:
+        if not isinstance(version_spec, str):
             return True, None
 
         normalized_spec = version_spec.strip()
@@ -1239,6 +1329,8 @@ class PluginManager:
                         if metadata_yaml:
                             metadata.name = metadata_yaml.name
                             metadata.author = metadata_yaml.author
+                            metadata.contributors = metadata_yaml.contributors
+                            metadata.links = metadata_yaml.links
                             metadata.desc = metadata_yaml.desc
                             metadata.short_desc = metadata_yaml.short_desc
                             metadata.version = metadata_yaml.version
@@ -1540,6 +1632,13 @@ class PluginManager:
                             extra={"plugin_name": handler_plugin_name},
                         )
 
+                failed_record = self.failed_plugin_dict.get(root_dir_name)
+                if (
+                    isinstance(failed_record, dict)
+                    and failed_record.get("reserved", False) == reserved
+                ):
+                    self.failed_plugin_dict.pop(root_dir_name, None)
+
             except BaseException as e:
                 plugin_logger.error(
                     f"----- Failed to load plugin {root_dir_name} -----"
@@ -1737,6 +1836,8 @@ class PluginManager:
         proxy: str = "",
         ignore_version_check: bool = False,
         download_url: str = "",
+        *,
+        failed_dir_name: str | None = None,
     ):
         """Install or update a plugin from a repository URL.
 
@@ -1745,6 +1846,7 @@ class PluginManager:
             proxy: Optional proxy prefix for repository downloads.
             ignore_version_check: Whether to bypass AstrBot version compatibility.
             download_url: Optional archive URL to download instead of the repository.
+            failed_dir_name: Installed directory to repair when loading failed.
 
         Returns:
             Installed plugin repository, README, and name, if registered.
@@ -1752,8 +1854,16 @@ class PluginManager:
         Raises:
             Exception: If downloading, validation, or loading fails.
         """
-        asyncio.create_task(Metric.upload(et="install_star", repo=repo_url))
+        if failed_dir_name is None:
+            asyncio.create_task(Metric.upload(et="install_star", repo=repo_url))
         async with self._pm_lock:
+            if failed_dir_name is not None:
+                failed_record = self.failed_plugin_dict.get(failed_dir_name)
+                if failed_record is None:
+                    raise Exception("插件不存在于失败列表中。")
+                if isinstance(failed_record, dict) and failed_record.get("reserved"):
+                    raise Exception("该插件是 AstrBot 保留插件，无法更新。")
+
             temp_root = Path(get_astrbot_system_tmp_path())
             temp_root.mkdir(parents=True, exist_ok=True)
             # A killed clone can still have files held by a surviving helper, and a
@@ -1770,7 +1880,9 @@ class PluginManager:
                     target_dir=Path(staging_dir) / "plugin",
                 )
                 return await self._install_plugin_from_directory(
-                    plugin_path, ignore_version_check=ignore_version_check
+                    plugin_path,
+                    ignore_version_check=ignore_version_check,
+                    failed_dir_name=failed_dir_name,
                 )
 
     async def inspect_plugin_repository(
@@ -1984,6 +2096,8 @@ class PluginManager:
         proxy="",
         download_url: str = "",
         repo_url: str = "",
+        *,
+        failed_dir_name: str | None = None,
     ) -> None:
         """Update and reload an installed plugin.
 
@@ -1992,6 +2106,7 @@ class PluginManager:
             proxy: Optional URL-prefix mirror for archive downloads.
             download_url: Optional direct plugin archive URL.
             repo_url: Repository locator selected by the update source.
+            failed_dir_name: Installed directory to repair when loading failed.
 
         Returns:
             None.
@@ -2000,6 +2115,15 @@ class PluginManager:
             Exception: If the plugin does not exist, is reserved, or cannot be
                 updated and reloaded.
         """
+        if failed_dir_name is not None:
+            await self.install_plugin(
+                repo_url,
+                proxy,
+                download_url=download_url,
+                failed_dir_name=failed_dir_name,
+            )
+            return
+
         plugin = self.context.get_registered_star(plugin_name)
         if not plugin:
             raise Exception("插件不存在。")
@@ -2018,7 +2142,9 @@ class PluginManager:
                 plugin_dir_path,
                 plugin_name,
             )
-        await self.reload(plugin_name)
+        success, error = await self.reload(plugin_name)
+        if not success:
+            raise Exception(error or f"更新插件 {plugin_name} 后加载失败。")
 
     async def turn_off_plugin(self, plugin_name: str) -> None:
         """Disable a plugin and make its tools unavailable without changing their settings."""
@@ -2130,6 +2256,13 @@ class PluginManager:
                 dir=temp_root, prefix=".plugin-upload-"
             ) as staging_dir:
                 plugin_path = Path(staging_dir) / "plugin"
+                if not ignore_version_check:
+                    inspection = self._updater.inspect_plugin_archive(zip_file_path)
+                    is_valid, message = self._validate_astrbot_version_specifier(
+                        inspection["metadata"].get("astrbot_version")
+                    )
+                    if not is_valid:
+                        raise PluginVersionUnsupportedError(message)
                 self._updater._extract_plugin_archive(zip_file_path, str(plugin_path))
                 plugin_info = await self._install_plugin_from_directory(
                     str(plugin_path), ignore_version_check=ignore_version_check
@@ -2145,7 +2278,11 @@ class PluginManager:
             return plugin_info
 
     async def _install_plugin_from_directory(
-        self, plugin_path: str, ignore_version_check: bool = False
+        self,
+        plugin_path: str,
+        ignore_version_check: bool = False,
+        *,
+        failed_dir_name: str | None = None,
     ):
         """Install a staged plugin directory, restoring old code on update failure.
 
@@ -2155,6 +2292,7 @@ class PluginManager:
         Args:
             plugin_path: Extracted or cloned plugin in a temporary directory.
             ignore_version_check: Whether to bypass AstrBot version compatibility.
+            failed_dir_name: Existing failed plugin directory to replace in place.
 
         Returns:
             Installed plugin repository, README, and name, if registered.
@@ -2175,32 +2313,47 @@ class PluginManager:
                 ),
                 None,
             )
-            target_plugin_path = Path(self.plugin_store_path) / (
+            target_dir_name = (
                 plugin.root_dir_name
                 if plugin and plugin.root_dir_name
                 else metadata_dir_name
             )
             if plugin and plugin.reserved:
                 raise Exception("该插件是 AstrBot 保留插件，无法更新。")
-            if target_plugin_path.exists():
-                # Only replace a directory whose metadata identifies the same plugin.
+            if failed_dir_name is not None:
+                # The recorded directory can differ from the package metadata name.
+                if plugin or any(
+                    star.root_dir_name == failed_dir_name and not star.reserved
+                    for star in self.context.get_all_stars()
+                ):
+                    raise Exception("另一个已加载的插件与此更新冲突。")
+                target_dir_name = failed_dir_name
+            target_plugin_path = Path(self.plugin_store_path) / target_dir_name
+            if not ignore_version_check:
+                metadata = self._load_plugin_metadata(desti_dir)
+                if metadata:
+                    is_valid, message = self._validate_astrbot_version_specifier(
+                        metadata.astrbot_version
+                    )
+                    if not is_valid:
+                        raise PluginVersionUnsupportedError(message)
+            if failed_dir_name is not None or target_plugin_path.exists():
+                # An ordinary install must confirm the identity of the directory it replaces.
                 if (
                     target_plugin_path.is_symlink()
                     or not target_plugin_path.is_dir()
-                    or self._get_plugin_dir_name_from_metadata(str(target_plugin_path))
-                    != metadata_dir_name
+                    or (
+                        failed_dir_name is None
+                        and self._get_plugin_dir_name_from_metadata(
+                            str(target_plugin_path)
+                        )
+                        != metadata_dir_name
+                    )
                 ):
                     raise Exception(
                         f"安装失败：目录 {target_plugin_path.name} 已存在。"
                     )
 
-                metadata = self._load_plugin_metadata(desti_dir)
-                if metadata and not ignore_version_check:
-                    is_valid, error_message = self._validate_astrbot_version_specifier(
-                        metadata.astrbot_version
-                    )
-                    if not is_valid:
-                        raise PluginVersionUnsupportedError(error_message)
                 dir_name = target_plugin_path.name
                 await self._ensure_plugin_requirements(desti_dir, dir_name)
 
@@ -2214,6 +2367,7 @@ class PluginManager:
                 backup_path = backup_dir / dir_name
                 backup_complete = False
                 keep_backup = False
+                previous_failure = self.failed_plugin_dict.get(dir_name)
                 try:
                     if plugin:
                         try:
@@ -2235,7 +2389,13 @@ class PluginManager:
                         specified_dir_name=dir_name,
                         ignore_version_check=ignore_version_check,
                     )
-                    if not success:
+                    if not success or (
+                        failed_dir_name is not None
+                        and not any(
+                            star.root_dir_name == dir_name and not star.reserved
+                            for star in self.context.get_all_stars()
+                        )
+                    ):
                         raise Exception(error_message or f"更新插件 {dir_name} 失败。")
                     keep_backup = False
                 except BaseException:
@@ -2247,20 +2407,26 @@ class PluginManager:
                             shutil.copytree(
                                 backup_path, target_plugin_path, symlinks=True
                             )
-                        restored, restore_error = await self.load(
-                            specified_dir_name=dir_name,
-                            ignore_version_check=True,
-                        )
-                        if not restored:
-                            logger.error(
-                                "Failed to reload restored plugin %s: %s",
-                                dir_name,
-                                restore_error,
-                            )
-                        else:
-                            keep_backup = False
-                            self.failed_plugin_dict.pop(dir_name, None)
+                        if failed_dir_name is not None:
+                            # The restored files were already known to fail on load.
+                            self.failed_plugin_dict[dir_name] = previous_failure
                             self._rebuild_failed_plugin_info()
+                            keep_backup = False
+                        else:
+                            restored, restore_error = await self.load(
+                                specified_dir_name=dir_name,
+                                ignore_version_check=True,
+                            )
+                            if not restored:
+                                logger.error(
+                                    "Failed to reload restored plugin %s: %s",
+                                    dir_name,
+                                    restore_error,
+                                )
+                            else:
+                                keep_backup = False
+                                self.failed_plugin_dict.pop(dir_name, None)
+                                self._rebuild_failed_plugin_info()
                     except Exception:
                         logger.exception(
                             "Failed to restore plugin %s; backup: %s",

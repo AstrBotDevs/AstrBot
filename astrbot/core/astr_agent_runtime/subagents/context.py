@@ -1,7 +1,5 @@
 """Main/worker ownership passed through the native AstrBot tool context."""
 
-from typing import Any
-
 from pydantic import Field
 from pydantic.dataclasses import dataclass
 
@@ -18,4 +16,3 @@ class SubAgentContext(AstrAgentContext):
     subagent_scope: AgentScope | None = None
     delegable_tools: ToolSet = Field(default_factory=ToolSet)
     is_subagent: bool = False
-    subagent_config_snapshots: dict[str, Any] = Field(default_factory=dict)

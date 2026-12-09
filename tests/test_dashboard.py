@@ -157,6 +157,8 @@ async def _wait_for_update_progress(
     test_client,
     authenticated_header: dict,
     progress_id: str,
+    *,
+    use_v1: bool = False,
 ) -> dict:
     """Wait until a dashboard update task reaches a terminal status.
 
@@ -164,15 +166,18 @@ async def _wait_for_update_progress(
         test_client: Quart/FastAPI adapter test client.
         authenticated_header: Headers for authenticated dashboard requests.
         progress_id: Update progress id to poll.
+        use_v1: Poll the current WebUI endpoint instead of its legacy fallback.
 
     Returns:
         The progress response payload.
     """
+    path = (
+        f"/api/v1/updates/progress/{progress_id}"
+        if use_v1
+        else f"/api/update/progress?id={progress_id}"
+    )
     for _ in range(100):
-        response = await test_client.get(
-            f"/api/update/progress?id={progress_id}",
-            headers=authenticated_header,
-        )
+        response = await test_client.get(path, headers=authenticated_header)
         data = await response.get_json()
         if data["data"].get("status") in {"success", "error"}:
             return data
@@ -1008,9 +1013,11 @@ async def test_auth_login_with_recovery_code_disables_totp(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("login_path", ["/api/auth/login", "/api/v1/auth/login"])
 async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
+    login_path: str,
 ):
     original_dashboard_config = copy.deepcopy(
         core_lifecycle_td.astrbot_config["dashboard"]
@@ -1026,7 +1033,7 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
             "recovery_code_hash": recovery_code_hash,
         }
         response = await test_client.post(
-            "/api/auth/login",
+            login_path,
             json={
                 "username": core_lifecycle_td.astrbot_config["dashboard"]["username"],
                 "password": _resolve_dashboard_password(core_lifecycle_td),
@@ -1036,19 +1043,21 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
         )
         data = await response.get_json()
         assert data["status"] == "ok"
-        set_cookie_headers = response.headers.getlist("Set-Cookie")
-        trusted_cookie_header = next(
-            (
-                value
-                for value in set_cookie_headers
-                if TOTP_TRUSTED_DEVICE_COOKIE_NAME in value
-            ),
-            "",
+        trusted_cookies = [
+            value
+            for value in response.headers.getlist("Set-Cookie")
+            if TOTP_TRUSTED_DEVICE_COOKIE_NAME in value
+        ]
+        paths = {value.split("Path=")[1].split(";")[0] for value in trusted_cookies}
+        assert len(trusted_cookies) == 3
+        assert paths == {"/api/auth/login", "/api/v1/auth/login", "/api/auth"}
+        live_cookies = [value for value in trusted_cookies if "Max-Age=0" not in value]
+        assert all("HttpOnly" in value for value in live_cookies)
+        _assert_cookie_samesite_strict(live_cookies[0])
+        assert any(
+            "Path=/api/auth;" in value and "Max-Age=0" in value
+            for value in trusted_cookies
         )
-        assert trusted_cookie_header
-        assert "HttpOnly" in trusted_cookie_header
-        _assert_cookie_samesite_strict(trusted_cookie_header)
-        assert "Path=/api/auth" in trusted_cookie_header
     finally:
         await _restore_dashboard_password_state(
             core_lifecycle_td,
@@ -1057,9 +1066,11 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("login_path", ["/api/auth/login", "/api/v1/auth/login"])
 async def test_auth_login_skips_totp_when_trusted_cookie_valid(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
+    login_path: str,
 ):
     original_dashboard_config = copy.deepcopy(
         core_lifecycle_td.astrbot_config["dashboard"]
@@ -1075,7 +1086,7 @@ async def test_auth_login_skips_totp_when_trusted_cookie_valid(
             "recovery_code_hash": recovery_code_hash,
         }
         first_login = await test_client.post(
-            "/api/auth/login",
+            login_path,
             json={
                 "username": core_lifecycle_td.astrbot_config["dashboard"]["username"],
                 "password": _resolve_dashboard_password(core_lifecycle_td),
@@ -1087,7 +1098,7 @@ async def test_auth_login_skips_totp_when_trusted_cookie_valid(
         assert first_data["status"] == "ok"
 
         second_login = await test_client.post(
-            "/api/auth/login",
+            login_path,
             json={
                 "username": core_lifecycle_td.astrbot_config["dashboard"]["username"],
                 "password": _resolve_dashboard_password(core_lifecycle_td),
@@ -2612,7 +2623,13 @@ async def test_plugins(
     assert response.status_code == 200
     data = await response.get_json()
     assert data["status"] == "ok"
-    assert data["data"] == market_plugins
+    assert data["data"] == {
+        "test/market-plugin": {
+            **market_plugins["test/market-plugin"],
+            "astrbot_version_supported": True,
+            "astrbot_support_message": None,
+        }
+    }
     get_online_plugins.assert_awaited_once_with(
         custom_registry=None, force_refresh=False
     )
@@ -2636,6 +2653,11 @@ async def test_plugins(
     # 设置 Mock
     monkeypatch.setattr(
         core_lifecycle_td.plugin_manager._updater, "install", mock_install
+    )
+    monkeypatch.setattr(
+        core_lifecycle_td.plugin_manager,
+        "inspect_plugin_repository",
+        AsyncMock(return_value={}),
     )
     monkeypatch.setattr(
         core_lifecycle_td.plugin_manager._updater, "update", mock_update
@@ -3206,6 +3228,38 @@ async def test_do_update_reports_updater_failure(
     )
     assert progress_data["data"]["status"] == "error"
     assert calls == ["update"]
+
+
+@pytest.mark.asyncio
+async def test_cli_update_guidance_in_polled_progress(
+    app: FastAPIAppAdapter,
+    authenticated_header: dict,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASTRBOT_CLI", "1")
+    update = AsyncMock(side_effect=RuntimeError("unexpected download"))
+    monkeypatch.setattr(core_lifecycle_td.astrbot_updater, "update", update)
+    client = app.test_client()
+    response = await client.post(
+        "/api/v1/updates/core",
+        headers=authenticated_header,
+        json={"version": "v4.30.2", "progress_id": "cli-progress"},
+    )
+    started = await response.get_json()
+    assert started["status"] == "ok"
+    polled = await _wait_for_update_progress(
+        client, authenticated_header, started["data"]["id"], use_v1=True
+    )
+    progress = polled["data"]
+    assert progress["status"] == "error"
+    assert progress.get("error_code") == "cli_update_required"
+    assert "uv tool upgrade astrbot" in progress["message"]
+    assert "python -m pip install --upgrade astrbot" in progress["message"]
+    assert "original Python environment" in progress["message"]
+    assert "https://docs.astrbot.app/en/deploy/update#package" in progress["message"]
+    assert progress["overall_percent"] == 0
+    update.assert_not_awaited()
 
 
 @pytest.mark.asyncio

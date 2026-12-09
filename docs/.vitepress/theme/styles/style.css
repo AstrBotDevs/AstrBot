@@ -44,6 +44,7 @@
  * -------------------------------------------------------------------------- */
 
 :root {
+  --vp-doc-emphasis-color: #000;
   --vp-c-default-1: var(--vp-c-gray-1);
   --vp-c-default-2: var(--vp-c-gray-2);
   --vp-c-default-3: var(--vp-c-gray-3);
@@ -71,6 +72,7 @@
 }
 
 .dark {
+  --vp-doc-emphasis-color: #dcdcdc;
   --vp-c-brand-1: #84c9ea;
   --vp-c-brand-2: #1e78ad;
   --vp-c-brand-3: #1565c0;
@@ -142,6 +144,7 @@
 
 :root {
   --vp-sidebar-bg-color: transparent;
+  --vp-docs-nav-padding: 24px;
   --vp-section-tabs-height: 44px;
 }
 
@@ -152,6 +155,12 @@
 
   .VPSidebar {
     background-color: var(--vp-c-bg-alt) !important;
+  }
+}
+
+@media (min-width: 960px) {
+  .VPSidebar {
+    padding-left: calc(max(0px, (100% - var(--vp-layout-max-width)) / 2) + 16px) !important;
   }
 }
 
@@ -194,6 +203,7 @@
 
 .VPSidebar .VPSidebarItem.level-0 > .item .text {
   font-weight: 600;
+  color: var(--vp-doc-emphasis-color) !important;
 }
 
 .VPSidebar .VPSidebarItem.level-0 > .items {
@@ -275,17 +285,17 @@
 
 .VPNavBarTitle .title > span {
   font-size: 26px;
-  color: var(--vp-c-text-1);
+  color: var(--vp-doc-emphasis-color);
 }
 
 @media (min-width: 960px) {
   .VPNavBar.has-sidebar .wrapper {
-    padding: 0 32px !important;
+    padding: 0 var(--vp-docs-nav-padding) !important;
     background-color: var(--vp-nav-bg-color) !important;
   }
 
   .VPNavBar.has-sidebar .container {
-    max-width: calc(var(--vp-layout-max-width) - 64px) !important;
+    max-width: calc(var(--vp-layout-max-width) - 2 * var(--vp-docs-nav-padding)) !important;
     justify-content: flex-start !important;
     gap: 24px !important;
     background-color: var(--vp-nav-bg-color) !important;
@@ -369,13 +379,51 @@
   border-left: none !important;
 }
 
+.VPDocAsideOutline .outline-title {
+  color: var(--vp-doc-emphasis-color);
+}
+
 @media (min-width: 1280px) {
+  .Layout {
+    --vp-sidebar-width: 240px;
+  }
+
+  .VPDoc.has-sidebar.has-aside {
+    padding-inline: 16px 24px;
+  }
+
+  .VPDoc.has-sidebar.has-aside > .container > .content {
+    padding-inline: 0 24px;
+  }
+
+  .VPDoc.has-sidebar.has-aside .content-container {
+    max-width: 800px;
+  }
+
+  .VPDoc.has-sidebar .aside:not(.left-aside) {
+    max-width: 216px;
+    padding-left: 24px;
+  }
+
+  .VPDoc.has-sidebar .aside:not(.left-aside) :is(.aside-container, .aside-curtain) {
+    width: 192px;
+  }
+
+  .VPDoc.has-sidebar .aside:not(.left-aside) :is(.outline-title, .outline-link) {
+    font-size: 13px;
+  }
+
+  .VPDoc.has-sidebar .aside:not(.left-aside) .VPDocOutlineItem.nested {
+    padding-inline-end: 0;
+  }
+
   .VPNavBar.has-sidebar .divider {
     display: none !important;
   }
 
   .VPSidebar {
     padding-top: calc(var(--vp-nav-height) + var(--vp-section-tabs-height)) !important;
+    padding-right: 24px !important;
   }
 
   .Layout.sidebar-scope-intro-deploy .VPSidebar .group,
