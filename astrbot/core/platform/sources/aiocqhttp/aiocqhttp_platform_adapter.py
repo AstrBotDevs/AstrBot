@@ -390,9 +390,11 @@ class AiocqhttpAdapter(Platform):
                         else:
                             abm.message.append(At(qq=str(m["data"]["qq"]), name=""))
                     except ActionFailed as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
+                        logger.error(f"获取 @ 用户信息失败: {e}，仅保留 @ 标记。")
+                        abm.message.append(At(qq=str(m["data"]["qq"]), name=""))
                     except BaseException as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
+                        logger.error(f"获取 @ 用户信息失败: {e}，仅保留 @ 标记。")
+                        abm.message.append(At(qq=str(m["data"]["qq"]), name=""))
 
                 message_str += "".join(at_parts)
             elif t == "mface":
