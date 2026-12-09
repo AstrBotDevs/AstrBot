@@ -49,29 +49,11 @@ from .qqofficial_message_event import QQOfficialMessageEvent
 
 DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS = 20_000
 _MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS = 1_000
+_MAX_QQOFFICIAL_REQUEST_TIMEOUT_MS = 3_600_000
 
 # remove logger handler
 for handler in logging.root.handlers[:]:
     logging.root.removeHandler(handler)
-
-
-def _request_timeout_seconds(platform_config: dict[str, Any]) -> float:
-    """Resolve the qq-botpy HTTP client timeout from the platform configuration.
-
-    Args:
-        platform_config: Platform configuration from the dashboard.
-
-    Returns:
-        Request timeout in seconds, never shorter than one second.
-    """
-    raw_timeout = platform_config.get(
-        "qqofficial_request_timeout_ms", DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
-    )
-    try:
-        timeout_ms = int(raw_timeout)
-    except (TypeError, ValueError):
-        timeout_ms = DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
-    return max(timeout_ms, _MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS) / 1000
 
 
 def _set_raw_message_fields(message: Any, data: dict[str, Any]) -> None:
@@ -375,10 +357,23 @@ class QQOfficialPlatformAdapter(Platform):
                 direct_message=guild_dm,
                 interaction=True,
             )
+        timeout_ms = platform_config.get(
+            "qqofficial_request_timeout_ms", DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
+        )
+        try:
+            timeout_ms = int(timeout_ms)
+        except (TypeError, ValueError, OverflowError):
+            timeout_ms = DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
+        # Clamp while still an int: converting or dividing a huge int raises
+        # OverflowError, so bound it before converting to seconds.
+        timeout_ms = min(
+            max(timeout_ms, _MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS),
+            _MAX_QQOFFICIAL_REQUEST_TIMEOUT_MS,
+        )
         self.client = botClient(
             intents=self.intents,
             bot_log=False,
-            timeout=_request_timeout_seconds(platform_config),
+            timeout=timeout_ms / 1000,
         )
 
         self.client.set_platform(self)

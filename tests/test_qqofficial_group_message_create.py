@@ -116,7 +116,10 @@ async def test_group_message_create_parser_is_registered_and_dispatches_group_me
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("timeout_ms", [None, 45_000, "60000", 10])
+@pytest.mark.parametrize(
+    "timeout_ms",
+    [None, 45_000, "60000", 10, 10**400, "not-a-number", float("inf")],
+)
 async def test_adapter_applies_configured_request_timeout(timeout_ms):
     config = {
         "id": "qq-official-timeout-test",
@@ -131,7 +134,14 @@ async def test_adapter_applies_configured_request_timeout(timeout_ms):
     adapter = QQOfficialPlatformAdapter(config, {}, asyncio.Queue())
     webhook_adapter = QQOfficialWebhookPlatformAdapter(config, {}, asyncio.Queue())
 
-    expected = 20.0 if timeout_ms is None else max(int(timeout_ms), 1_000) / 1000
+    if timeout_ms is None:
+        expected = 20.0
+    else:
+        try:
+            timeout_ms = int(timeout_ms)
+        except (TypeError, ValueError, OverflowError):
+            timeout_ms = 20_000
+        expected = min(max(timeout_ms, 1_000), 3_600_000) / 1000
     assert adapter.client.http.timeout == expected
     assert webhook_adapter.client.http.timeout == expected
 
