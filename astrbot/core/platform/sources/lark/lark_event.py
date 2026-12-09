@@ -2,7 +2,8 @@ import asyncio
 import json
 import os
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 
 import httpx
 import lark_oapi as lark
@@ -40,7 +41,7 @@ from astrbot.api.message_components import (
     Video,
 )
 from astrbot.api.message_components import Image as AstrBotImage
-from astrbot.api.platform import Group, MessageMember
+from astrbot.api.platform import Group, MessageMember, MessageType
 from astrbot.core.platform.button_interaction import encode_button_callback
 from astrbot.core.utils.media_utils import (
     MediaResolver,
@@ -70,6 +71,32 @@ async def _send_with_retry[RequestT, ResponseT](
     return await send(request)
 
 
+class LarkSendLocks:
+    """Share one lock per active conversation in a single adapter."""
+
+    def __init__(self) -> None:
+        self._locks: dict[tuple[str, str], tuple[asyncio.Lock, int]] = {}
+
+    @asynccontextmanager
+    async def for_destination(
+        self, id_type: str, receive_id: str
+    ) -> AsyncIterator[None]:
+        key = (id_type, receive_id)
+        entry = self._locks.get(key)
+        lock, users = entry if entry is not None else (asyncio.Lock(), 0)
+        # Count both the owner and queued sends so a waiter cannot lose its lock.
+        self._locks[key] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            _, users = self._locks[key]
+            if users == 1:
+                del self._locks[key]
+            else:
+                self._locks[key] = (lock, users - 1)
+
+
 class LarkMessageEvent(AstrMessageEvent):
     def __init__(
         self,
@@ -78,9 +105,22 @@ class LarkMessageEvent(AstrMessageEvent):
         platform_meta,
         session_id,
         bot: lark.Client,
+        send_locks: LarkSendLocks | None = None,
     ) -> None:
         super().__init__(message_str, message_obj, platform_meta, session_id)
         self.bot = bot
+        self._send_locks = send_locks
+
+    def _reply_send_lock(self) -> AbstractAsyncContextManager[None]:
+        if self._send_locks is None:
+            return nullcontext()
+        if self.message_obj.type == MessageType.GROUP_MESSAGE:
+            receive_id = self.get_group_id() or self.session_id
+            return self._send_locks.for_destination("chat_id", receive_id)
+        # The adapter routes proactive DMs by the same sender open_id, even
+        # when the actual send later has to fall back to a private chat ID.
+        receive_id = self.get_sender_id() or self.session_id
+        return self._send_locks.for_destination("open_id", receive_id)
 
     async def get_group(
         self,
@@ -866,12 +906,13 @@ class LarkMessageEvent(AstrMessageEvent):
 
     async def send(self, message: MessageChain) -> None:
         """发送消息链到飞书，然后交给父类做框架级发送/记录"""
-        await LarkMessageEvent.send_message_chain(
-            message,
-            self.bot,
-            reply_message_id=self.message_obj.message_id,
-            message_type=self.message_obj.type.value,
-        )
+        async with self._reply_send_lock():
+            await LarkMessageEvent.send_message_chain(
+                message,
+                self.bot,
+                reply_message_id=self.message_obj.message_id,
+                message_type=self.message_obj.type.value,
+            )
         await super().send(message)
 
     @staticmethod
@@ -1182,6 +1223,22 @@ class LarkMessageEvent(AstrMessageEvent):
             receive_id_type=receive_id_type,
         )
 
+    async def _publish_streaming_card(self) -> str | None:
+        # Only the initial IM send participates in ordering. Token updates edit
+        # the card in place, and a fallback must be able to acquire this lock again.
+        async with self._reply_send_lock():
+            card_id = await self._create_streaming_card()
+            if not card_id:
+                logger.warning("[Lark] 无法创建流式卡片，回退到非流式发送")
+                return None
+            if not await self._send_card_message(
+                card_id,
+                reply_message_id=self.message_obj.message_id,
+            ):
+                logger.error("[Lark] 发送流式卡片消息失败，回退到非流式发送")
+                return None
+            return card_id
+
     async def _update_streaming_text(
         self,
         card_id: str,
@@ -1377,22 +1434,8 @@ class LarkMessageEvent(AstrMessageEvent):
 
                         # Lazy card creation on first text token
                         if card_id is None:
-                            card_id = await self._create_streaming_card()
+                            card_id = await self._publish_streaming_card()
                             if not card_id:
-                                logger.warning(
-                                    "[Lark] 无法创建流式卡片，回退到非流式发送"
-                                )
-                                await _consume_rest_and_fallback(generator, delta)
-                                return
-
-                            sent = await self._send_card_message(
-                                card_id,
-                                reply_message_id=self.message_obj.message_id,
-                            )
-                            if not sent:
-                                logger.error(
-                                    "[Lark] 发送流式卡片消息失败，回退到非流式发送"
-                                )
                                 await _consume_rest_and_fallback(generator, delta)
                                 return
 

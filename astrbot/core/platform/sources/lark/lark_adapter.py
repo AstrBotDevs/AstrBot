@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import time
+from functools import cached_property
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -38,7 +39,7 @@ from astrbot.core.utils.webhook_utils import log_webhook_info
 
 from ...register import register_platform_adapter
 from .bot_info import request_lark_bot_info
-from .lark_event import LarkMessageEvent
+from .lark_event import LarkMessageEvent, LarkSendLocks
 from .lark_group_info import get_lark_group
 from .server import LarkWebhookServer
 
@@ -555,39 +556,44 @@ class LarkPlatformAdapter(Platform):
         self.event_id_timestamps[event_id] = time.time()
         return False
 
+    @cached_property
+    def _send_locks(self) -> LarkSendLocks:
+        return LarkSendLocks()
+
     async def send_by_session(
         self,
         session: MessageSesion,
         message_chain: MessageChain,
     ) -> None:
-        fallback_chat_id = None
+        receive_id = session.session_id
         if session.message_type == MessageType.GROUP_MESSAGE:
             id_type = "chat_id"
-            receive_id = session.session_id
             if "%" in receive_id:
                 receive_id = receive_id.split("%")[1]
         else:
             id_type = "open_id"
-            receive_id = session.session_id
-            try:
-                fallback_chat_id = await sp.get_async(
-                    "lark",
-                    f"{self.meta().id}:{self.appid}",
-                    f"private_chat:{receive_id}",
-                    None,
-                )
-            except Exception as exc:
-                logger.warning("[Lark] Failed to load private chat route: %s", exc)
 
-        # 复用 LarkMessageEvent 中的通用发送逻辑
-        await LarkMessageEvent.send_message_chain(
-            message_chain,
-            self.lark_api,
-            receive_id=receive_id,
-            receive_id_type=id_type,
-            message_type=session.message_type.value,
-            fallback_chat_id=fallback_chat_id,
-        )
+        async with self._send_locks.for_destination(id_type, receive_id):
+            fallback_chat_id = None
+            if id_type == "open_id":
+                try:
+                    fallback_chat_id = await sp.get_async(
+                        "lark",
+                        f"{self.meta().id}:{self.appid}",
+                        f"private_chat:{receive_id}",
+                        None,
+                    )
+                except Exception as exc:
+                    logger.warning("[Lark] Failed to load private chat route: %s", exc)
+
+            await LarkMessageEvent.send_message_chain(
+                message_chain,
+                self.lark_api,
+                receive_id=receive_id,
+                receive_id_type=id_type,
+                message_type=session.message_type.value,
+                fallback_chat_id=fallback_chat_id,
+            )
 
         await super().send_by_session(session, message_chain)
 
@@ -871,6 +877,7 @@ class LarkPlatformAdapter(Platform):
             platform_meta=self.meta(),
             session_id=message.session_id,
             bot=self.lark_api,
+            send_locks=self._send_locks,
         )
 
     async def handle_msg(
