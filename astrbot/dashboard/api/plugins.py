@@ -103,19 +103,19 @@ async def require_plugin_view_token(request: Request) -> str:
     return username
 
 
-def get_service(request: Request) -> PluginService:
+async def get_service(request: Request) -> PluginService:
     return request.app.state.services.plugins
 
 
-def get_page_service(request: Request) -> PluginPageService:
+async def get_page_service(request: Request) -> PluginPageService:
     return request.app.state.services.plugin_pages
 
 
-def get_config_display_service(request: Request) -> ConfigDisplayService:
+async def get_config_display_service(request: Request) -> ConfigDisplayService:
     return request.app.state.services.config_display
 
 
-def get_config_file_service(request: Request) -> ConfigFileService:
+async def get_config_file_service(request: Request) -> ConfigFileService:
     return request.app.state.services.config_files
 
 

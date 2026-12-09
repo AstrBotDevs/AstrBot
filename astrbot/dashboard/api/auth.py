@@ -205,7 +205,7 @@ async def require_scope(request: Request, scope: str) -> AuthContext:
     return AuthContext(username=username, scopes=["*"], via="jwt")
 
 
-def get_auth_service(request: Request) -> AuthService:
+async def get_auth_service(request: Request) -> AuthService:
     return request.app.state.services.auth
 
 
