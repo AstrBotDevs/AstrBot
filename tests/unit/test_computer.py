@@ -166,6 +166,101 @@ class TestSecurityRestrictions:
         for cmd in allowed_commands:
             assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
 
+    def test_is_safe_command_blocked_by_wrappers(self):
+        """Test a wrapped or renamed payload is still recognised."""
+        blocked_commands = [
+            # Wrappers hide the program behind their own options.
+            "env rm -rf /home",
+            "env -i rm -rf /home",
+            "nice -n 5 rm -rf /home",
+            "timeout 5 rm -rf /home",
+            "xargs rm -rf",
+            "busybox rm -rf /home",
+            "toybox rm -rf /home",
+            "nohup rm -rf /home",
+            # A leading assignment is not the program that runs.
+            "FOO=1 rm -rf /home",
+            "FOO=1 BAR=2 rm -rf /home",
+            # Suffix-less aliases of the same utilities.
+            "/usr/bin/killall python",
+            "/sbin/shutdown -h now",
+            "killall\tpython",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_blocked_by_single_ampersand(self):
+        """Test a payload chained with a single '&' is not treated as an argument."""
+        blocked_commands = [
+            "echo hi & rm -rf /home",
+            "true & rm -rf /home &",
+            "echo hi & shutdown -h now",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_blocked_by_shell_option_bundle(self):
+        """Test combined shell flags still expose the inline payload."""
+        blocked_commands = [
+            "bash -lc 'rm -rf /home'",
+            "bash -cl 'rm -rf /home'",
+            "sh -ec 'rm -rf /home'",
+            "zsh -ic 'rm -rf /home'",
+            "powershell -NoProfile -Command 'rm -rf /home'",
+            "cmd /c rd /s /q C:/Windows",
+            "cmd.exe /c del /f /s /q C:/logs",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_blocked_by_recursive_removal(self):
+        """Test a recursive removal is blocked even without --force."""
+        blocked_commands = [
+            "rm -r /home",
+            "rm -R /home",
+            "rm -fR /home",
+            "rm --recursive /home",
+            # GNU long options may be abbreviated to any unique prefix.
+            "rm --rec /home",
+            "rm --recurs /home",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_blocked_by_opaque_payload(self):
+        """Test payloads that cannot be inspected from their text are refused."""
+        blocked_commands = [
+            "echo $(rm -rf /home)",
+            "echo `rm -rf /home`",
+            "bash -c 'echo $(rm -rf /home)'",
+            "powershell -EncodedCommand ZQBjAGgAbwA=",
+            "powershell -enc ZQBjAGgAbwA=",
+            # An unbalanced quote means the analysis cannot be trusted.
+            "echo 'unterminated",
+        ]
+        for cmd in blocked_commands:
+            assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
+
+    def test_is_safe_command_allowed_for_quoted_text_and_arguments(self):
+        """Test commands whose dangerous-looking text is only data are allowed."""
+        allowed_commands = [
+            "echo 'rm -rf happens inside the sandbox'",
+            "echo 'shutdown is documented here'",
+            "grep -r 'rm -rf' docs/",
+            "grep -rn 'killall python' astrbot/",
+            "git log --grep='rm -rf'",
+            "ls | grep rm",
+            "which rm",
+            "rm file.txt",
+            "rm -f file.txt",
+            "kill -15 123",
+            "dd --help",
+            "python -c 'print(1)'",
+            "busybox ls",
+        ]
+        for cmd in allowed_commands:
+            assert _is_safe_command(cmd) is True, f"Command '{cmd}' should be allowed"
+
 
 class TestLocalShellComponent:
     """Tests for LocalShellComponent."""
