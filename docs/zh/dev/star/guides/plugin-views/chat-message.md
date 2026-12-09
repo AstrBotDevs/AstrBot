@@ -96,9 +96,15 @@ class ViewDemo(Star):
         )
 ```
 
-`name` 在插件内唯一。入口必须为 `views/<name>/index.html`；资源不能通过路径或符号链接逃出插件目录。
+`name` 在插件内唯一（须满足 `^[a-zA-Z0-9_-]+$`）。入口必须为 `views/<name>/index.html`（`chat_message` / `chat_workbench*` 不支持旧版 `pages/` 目录回退）；资源不能通过路径或符号链接逃出插件目录。
 
-每次提供 `name` 都创建一个新卡片；省略 `name` 只更新当前 UI 回调所属的卡片。普通事件不能省略 `name`。创建时必须提供非空 `text`，用于不支持卡片的平台及加载失败时的文字回退。
+每次提供 `name` 都创建一个新卡片；省略 `name` 只更新当前 UI 回调所属的卡片（**更新模式下禁止传入非空 `text` 或 `title`**，否则抛出 `ValueError`；普通事件和 `@filter.llm_tool` 不可省略 `name`）。创建时必须提供非空 `text`，用于不支持卡片的平台及加载失败时的文字回退。`data` 必须是 JSON 对象 `dict` 且不含 `NaN`/`Infinity`（`title` 上限 200 字符）。
+
+> [!WARNING]
+> **处理器所在模块与错误回传注意点**：
+> - `yield event.view_result(...)` 与 `@filter.ui_action` 处理器**必须定义在插件注册的主模块（`main.py`）中**，不可放在导入的子模块/Mixin 类里，否则会因模块归属校验失败报 `VIEW_UNAVAILABLE`。
+> - `@filter.ui_action` 内抛出异常时，框架会自动脱敏，不会把异常消息直接传给前端（`ValidationError` 映射为 `INVALID_INPUT`，其余异常统一映射为 `ACTION_FAILED`）。如需向卡片展示自定义业务错误，请把错误写入 `event.view_result(data=...)`，或在未抛异常的情况下设置 `event.set_extra("ui_action_error", {"code": "MY_ERROR", "message": "业务提示"})`。
+> - `chat_message` 卡片高度由 `ResizeObserver` 自动同步并钳制在 **`80px–1000px`** 之间（仅在调用 `bridge.ready()` 后启动）；请避免设置 `body { height: 100% }` 导致高度计算异常。
 
 本地工具也可以直接返回相同结果，不需要 `ToolResult` 或 `View` 包装：
 

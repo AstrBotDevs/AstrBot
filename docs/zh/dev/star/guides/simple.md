@@ -1,42 +1,70 @@
 # 最小实例
 
-插件模版中的 `main.py` 是一个最小的插件实例。
+一个标准的 AstrBot 插件至少包含 `metadata.yaml` 和 `main.py` 两个文件。在 `main.py` 中继承 `Star` 类即可被 AstrBot 自动识别（自 `v3.5.20` 起不再需要 `@register` 装饰器）。
+
+## 最小可运行 `main.py`
 
 ```python
-from astrbot.api.event import filter, AstrMessageEvent, MessageEventResult
+from astrbot.api import AstrBotConfig, logger
+from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
-from astrbot.api import logger  # 使用 astrbot 提供的 logger 接口
 
 
 class MyPlugin(Star):
-    def __init__(self, context: Context):
+    def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
+        self.config = config
 
-    # 注册指令的装饰器。指令名为 helloworld。注册成功后，发送 `/helloworld` 就会触发这个指令，并回复 `你好, {user_name}!`
+    async def initialize(self) -> None:
+        """插件激活时异步调用，适合初始化异步客户端或启动后台任务。"""
+        self.logger.info("MyPlugin initialized")
+
     @filter.command("helloworld")
     async def helloworld(self, event: AstrMessageEvent):
-        """这是一个 hello world 指令"""  # 这是 handler 的描述，将会被解析方便用户了解插件内容。非常建议填写。
+        """打招呼示例指令"""
         user_name = event.get_sender_name()
-        message_str = event.message_str  # 获取消息的纯文本内容
-        logger.info("触发hello world指令!")
-        yield event.plain_result(f"Hello, {user_name}!")  # 发送一条纯文本消息
+        logger.info("Triggered helloworld command")
+        yield event.plain_result(f"Hello, {user_name}!")
 
-    async def terminate(self):
-        """可选择实现 terminate 函数，当插件被卸载/停用时会调用。"""
+    async def terminate(self) -> None:
+        """插件停用、卸载或重载时异步调用，用于释放连接和取消后台任务。"""
+        self.logger.info("MyPlugin terminated")
 ```
 
-解释如下：
+## 核心对象与生命周期速查
 
-- 插件需要继承 `Star` 类。
-- `Context` 类用于插件与 AstrBot Core 交互，可以由此调用 AstrBot Core 提供的各种 API。
-- 具体的处理函数 `Handler` 在插件类中定义，如这里的 `helloworld` 函数。
-- `AstrMessageEvent` 是 AstrBot 的消息事件对象，存储了消息发送者、消息内容等信息。
-- `AstrBotMessage` 是 AstrBot 的消息对象，存储了消息平台下发的消息的具体内容。可以通过 `event.message_obj` 获取。
+| 概念 | 说明 |
+| --- | --- |
+| `Star` | 所有插件的父类；继承即自动注册，自带 `self.context`、`self.logger`、`self.name`、KV 存储与文转图方法 |
+| `Context` | 插件与 AstrBot Core 交互的上下文，可访问模型、Agent、对话、配置、平台适配器、Web API 等 |
+| `AstrMessageEvent` | 单条消息或交互事件对象，提供发送者、群号、消息链、回复构造与传播控制方法；原始平台消息在 `event.message_obj` |
+| `initialize()` / `terminate()` | 异步生命周期钩子。后台任务请在 `initialize()` 中使用 `asyncio.create_task()` 创建，并在 `terminate()` 中取消（不要再使用已废弃的 `context.register_task()` 或 `__del__()`） |
+| `self.logger` / `astrbot.api.logger` | 分插件隔离日志器（`>= v4.26.8`），可在 WebUI 单独调整该插件的日志级别。请勿直接 `from astrbot import logger` |
 
 > [!TIP]
->
-> `Handler` 一定需要在插件类中注册，前两个参数必须为 `self` 和 `event`。如果文件行数过长，可以将服务写在外部，然后在 `Handler` 中调用。
->
-> 插件类所在的文件名需要命名为 `main.py`。
+> - 所有事件处理函数（Handler）都必须定义在 `Star` 子类内，消息处理器前两个参数固定为 `(self, event: AstrMessageEvent)`。
+> - 插件入口文件必须命名为 `main.py`；业务代码较长时可拆到同目录其他 `.py` 模块并在 Handler 中调用。
+> - 如果插件根目录存在 `_conf_schema.json`，AstrBot 会在实例化时把 `AstrBotConfig` 作为第二个参数传入 `__init__(self, context, config)`。
 
-所有的处理函数都需写在插件类中。为了精简内容，在之后的章节中，我们可能会忽略插件类的定义。
+> [!WARNING]
+> **生命周期两个常见注意点**：
+> 1. **`terminate()` 必须直接定义在具体 `Star` 子类上**：框架通过 `star_cls_type.__dict__` 查找 `terminate`，从自定义基类/Mixin 继承的 `terminate()` 不会被调用；且不要同时定义 `__del__()`（`__del__` 优先级高于 `terminate`，共存时会跳过 `terminate()`）。
+> 2. **冷启动 vs 热重载的初始化顺序**：冷启动时 `Star.__init__()` 与 `Star.initialize()` **早于**模型 Provider 与消息平台初始化（此时 `context.get_all_providers()` 和 `context.platform_manager.get_insts()` 为空），而 `@filter.on_astrbot_loaded()` 在冷启动就绪后触发、**热重载时不会触发**。若初始化逻辑依赖模型或平台，请同时在两处做幂等处理，或延迟到消息处理器首次调用时获取：
+>
+> ```python
+> class MyPlugin(Star):
+>     async def initialize(self) -> None:
+>         if self.context.platform_manager.get_insts():
+>             await self._setup_after_boot()  # 热重载路径
+>
+>     @filter.on_astrbot_loaded()
+>     async def on_boot(self) -> None:
+>         await self._setup_after_boot()  # 冷启动路径（确保幂等）
+> ```
+
+## 下一步
+
+- 监听指令、过滤器与生命周期钩子：[接收消息事件](./listen-message-event.md)
+- 发送富媒体、主动推送与按钮：[发送消息](./send-message.md)
+- 添加 WebUI 配置面板：[插件配置](./plugin-config.md)
+- 查阅全部公开接口与引入版本：[插件 API 与版本速查](./api-reference.md)

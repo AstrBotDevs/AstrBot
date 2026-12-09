@@ -4,7 +4,7 @@ outline: deep
 
 # 开发一个平台适配器
 
-AstrBot 支持以插件的形式接入平台适配器，你可以自行接入 AstrBot 没有的平台。如飞书、钉钉甚至是哔哩哔哩私信、Minecraft。
+AstrBot 支持以插件的形式接入自定义平台适配器，你可以自行接入尚未内置的平台（如哔哩哔哩私信、Minecraft 或企业内部 IM）。
 
 我们以一个平台 `FakePlatform` 为例展开讲解。
 
@@ -53,7 +53,7 @@ class FakeClient:
 import asyncio
 
 # AstrBot v4.30.0 之前的导入方式：
-# from astrbot.core.platform.astr_message_event import MessageSesion as MessageSession
+# from astrbot.core.platform.message_session import MessageSesion as MessageSession
 from astrbot.api.platform import (
     Platform,
     AstrBotMessage,
@@ -69,36 +69,55 @@ from astrbot.api.message_components import (
     Image,
     Record,
 )  # 消息链中的组件，可以根据需要导入
-from astrbot import logger
+from astrbot.api import logger
 from .client import FakeClient
 from .fake_platform_event import FakePlatformEvent
 
 
-# 注册平台适配器。第一个参数为平台名，第二个为描述。第三个为默认配置。
+# 注册平台适配器。第一个参数为平台名，第二个为描述，第三个为默认配置模板（必填非空字典）。
+# 非流式平台务必在装饰器和下方 self.meta() 两处均设置 support_streaming_message=False！
 @register_platform_adapter(
     "fake",
     "fake 适配器",
     default_config_tmpl={"token": "your_token", "username": "bot_username"},
+    support_streaming_message=False,
 )
 class FakePlatformAdapter(Platform):
     def __init__(
         self, platform_config: dict, platform_settings: dict, event_queue: asyncio.Queue
     ) -> None:
-        super().__init__(event_queue)
-        self.config = platform_config  # 上面的默认配置，用户填写后会传到这里
+        super().__init__(platform_config, event_queue)
         self.settings = platform_settings  # platform_settings 平台设置。
 
     async def send_by_session(
         self, session: MessageSession, message_chain: MessageChain
     ):
-        # 必须实现
+        # 主动推送（context.send_message / Cron 定时任务）会调用此方法
+        for seg in message_chain.chain:
+            if isinstance(seg, Plain):
+                await self.client.send_text(to=session.session_id, message=seg.text)
+            elif isinstance(seg, Image):
+                img_path = await seg.convert_to_file_path()
+                await self.client.send_image(to=session.session_id, image_path=img_path)
         await super().send_by_session(session, message_chain)
 
     def meta(self) -> PlatformMetadata:
-        # 必须实现，直接像下面一样返回即可。
+        # 必须实现。注意 self.meta() 不会自动继承装饰器的 support_streaming_message / support_ui_interaction
         return PlatformMetadata(
-            "fake",
-            "fake 适配器",
+            name="fake",
+            description="fake 适配器",
+            id=self.config.get("id", "fake"),
+            support_streaming_message=False,
+        )
+
+    def create_event(self, message: AstrBotMessage) -> FakePlatformEvent:
+        # 必须为同步方法（def，不可 async def）；供 StarTools.create_event() 构造合成事件
+        return FakePlatformEvent(
+            message_str=message.message_str,
+            message_obj=message,
+            platform_meta=self.meta(),
+            session_id=message.session_id,
+            client=self.client,
         )
 
     async def run(self):
@@ -121,7 +140,7 @@ class FakePlatformAdapter(Platform):
         abm = AstrBotMessage()
         abm.type = (
             MessageType.GROUP_MESSAGE
-        )  # 还有 friend_message，对应私聊。具体平台具体分析。重要！
+        )  # 还有 MessageType.FRIEND_MESSAGE，对应私聊。具体平台具体分析。重要！
         abm.group_id = data["group_id"]  # 如果是私聊，这里可以不填
         abm.message_str = data["content"]  # 纯文本消息。重要！
         abm.sender = MessageMember(
@@ -132,20 +151,15 @@ class FakePlatformAdapter(Platform):
         ]  # 消息链。如果有其他类型的消息，直接 append 即可。重要！
         abm.raw_message = data  # 原始消息。
         abm.self_id = data["bot_id"]
-        abm.session_id = data["userid"]  # 会话 ID。重要！
+        # 群聊场景 session_id 应设为群 ID（私聊才设为发送者 ID），否则群内每个成员都会被隔离成独立会话
+        abm.session_id = data["group_id"] if abm.type == MessageType.GROUP_MESSAGE else data["userid"]
         abm.message_id = data["message_id"]  # 消息 ID。
 
         return abm
 
     async def handle_msg(self, message: AstrBotMessage):
         # 处理消息
-        message_event = FakePlatformEvent(
-            message_str=message.message_str,
-            message_obj=message,
-            platform_meta=self.meta(),
-            session_id=message.session_id,
-            client=self.client,
-        )
+        message_event = self.create_event(message)
         self.commit_event(message_event)  # 提交事件到事件队列。不要忘记！
 ```
 
@@ -184,6 +198,16 @@ class FakePlatformEvent(AstrMessageEvent):
                 )
 
         await super().send(message)  # 需要最后加上这一段，执行父类的 send 方法。
+
+    async def send_streaming(self, generator, use_fallback: bool = False):
+        # 基类 AstrMessageEvent.send_streaming() 是空操作！
+        # 即使平台不支持原生流式，也务必覆写此方法缓冲并发送，否则开启流式回复时 LLM 回复会被静默丢弃。
+        buffer = MessageChain()
+        async for chain in generator:
+            buffer.chain.extend(chain.chain)
+        if buffer.chain:
+            await self.send(buffer)
+        await super().send_streaming(generator, use_fallback)
 ```
 
 ## 媒体消息处理
@@ -250,6 +274,7 @@ from astrbot.api.star import Context, Star
 
 class MyPlugin(Star):
     def __init__(self, context: Context):
+        super().__init__(context)
         from .fake_platform_adapter import FakePlatformAdapter  # noqa
 ```
 
@@ -265,5 +290,79 @@ class MyPlugin(Star):
 
 ![image](https://files.astrbot.app/docs/source/images/plugin-platform-adapter/QQ_1738156166893.png)
 
+## 进阶选项与生命周期
 
-有任何疑问欢迎加群询问~
+`@register_platform_adapter` 还支持以下常用可选参数：
+
+- `adapter_display_name`：WebUI 中显示的友好名称。
+- `logo_path`：平台 Logo 路径（`>= v4.3.0`）。**注意：路径相对于定义该适配器类的 `.py` 文件所在目录解析，而非插件根目录**（若适配器位于 `adapters/my_adapter.py`，请使用相对 `adapters/` 的路径）。
+- `support_streaming_message`：是否支持原生流式输出（默认 `True`；非流式平台须在装饰器与 `self.meta()` **两处均设 `False`**，且事件类必须覆写 `send_streaming`）。
+- `i18n_resources` / `config_metadata`：自定义配置项表单与多语言资源（`>= v4.16.0`，见下方格式说明）。
+- `support_ui_interaction`：是否支持插件交互视图与 `@filter.ui_action` 回调（`>= v4.30.0`，须同时在 `self.meta()` 中设置，详见[消息交互组件](./star/guides/plugin-views/chat-message.md)）。
+
+`Platform` 子类可按需重写 `async def terminate(self)`（卸载/停用时释放连接）、**同步 `def create_event(self, message)`**（供 `StarTools.create_event` 构造事件，`>= v4.26.0`）以及 `async def webhook_callback(self, request)`（接入统一 Webhook 模式）。另注意 `MessageSession.platform_id` 为 `init=False` 只读字段，手动构造 `MessageSession` 时请传 `MessageSession(platform_name=<platform_id>, message_type=..., session_id=...)`。
+
+### 统一 Webhook 模式（`webhook_callback`）
+
+支持以 HTTP Webhook 接收第三方平台回调（免鉴权，支持 `GET` 与 `POST`）：
+
+- **回调地址**：`/api/platform/webhook/{webhook_uuid}` 与 `/api/v1/webhooks/platforms/{webhook_uuid}`。
+- **自定义适配器必须显式配置 Webhook 字段**：框架的自动生成 UUID 仅针对 8 个内置平台，自定义适配器必须在 `default_config_tmpl` 中包含 `"unified_webhook_mode": True` 与 `"webhook_uuid": ""`（供用户填写或自动初始化），否则所有回调都会返回 404。
+- **`request` 为 `DashboardRequest` 对象**（不是 FastAPI `Request` 或 `astrbot.api.web.request`）：
+  - 查询参数：`request.args.get("key", default=None)`（非 `query_params`）
+  - 请求体：`await request.get_data() -> bytes`、`await request.get_json(silent=True)`、`await request.form`、`await request.files`
+  - 元信息：`request.method`、`request.path`、`request.headers`、`request.cookies`、`request.content_type`、`request.remote_addr`
+- **返回值**：支持 `str`、`bytes`、`dict`、`list`、`(content, status_code)`、`(content, status_code, headers_dict)` 或 FastAPI `Response`。
+- **`run()` 必须保持存活**：Webhook 模式下让 `run()` 等待一个 `asyncio.Event`，在 `terminate()` 中 `set()` 退出。
+
+```python
+@register_platform_adapter(
+    "my_webhook",
+    "Webhook 平台示例",
+    default_config_tmpl={
+        "unified_webhook_mode": True,
+        "webhook_uuid": "replace-with-your-uuid",
+        "my_webhook_secret": "",
+    },
+    support_streaming_message=False,
+)
+class MyWebhookAdapter(Platform):
+    def __init__(self, platform_config, platform_settings, event_queue):
+        super().__init__(platform_config, event_queue)
+        self._shutdown = asyncio.Event()
+
+    async def run(self):
+        await self._shutdown.wait()
+
+    async def terminate(self):
+        self._shutdown.set()
+
+    async def webhook_callback(self, request):
+        if request.method == "GET":
+            return request.args.get("challenge", ""), 200
+        raw_body = await request.get_data()
+        payload = await request.get_json(silent=True) or {}
+        # 验签、转换为 AstrBotMessage 并调用 self.commit_event(...)
+        return {"ok": True}, 200
+```
+
+### 自定义配置表单与多语言（`config_metadata` & `i18n_resources`）
+
+- 必须提供非空的 `default_config_tmpl`，否则 `config_metadata` 与 `i18n_resources` 会被忽略。
+- `config_metadata` 会被合并进全局共享的平台字段表——**所有自定义配置键务必添加 `<adapter_name>_` 前缀**（如 `"my_webhook_secret"`），切勿使用 `"token"`、`"url"` 等通用键名，否则会覆盖其他内置适配器的配置项！
+- `i18n_resources` 为按 locale 分组的扁平字段映射 `{ "<locale>": { "<field_key>": { "description": "...", "hint": "...", "labels": [...] } } }`；提供 `i18n_resources` 后，所有在 `config_metadata` 中声明的文案属性都应在各 locale 中补齐，否则缺失项会直接显示原始翻译键。
+
+```python
+config_metadata = {
+    "my_webhook_secret": {
+        "type": "string",
+        "description": "签名密钥",
+        "hint": "用于校验 Webhook 回调签名",
+        "secret": True,
+    }
+}
+i18n_resources = {
+    "zh-CN": {"my_webhook_secret": {"description": "签名密钥", "hint": "用于校验 Webhook 回调签名"}},
+    "en-US": {"my_webhook_secret": {"description": "Signing Secret", "hint": "Used to verify webhook signatures"}},
+}
+```

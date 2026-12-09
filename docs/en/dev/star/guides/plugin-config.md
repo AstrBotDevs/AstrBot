@@ -270,7 +270,17 @@ Without `options`, a `list` opens an editor for adding or removing strings. The 
 
 ### File upload {#file}
 
-A `file` field stores a list of uploaded file paths. `file_types` lists allowed extensions. The screenshot shows the upload dialog.
+A `file` field stores a list of uploaded file paths (max `500 MiB` per file; same filename overwrites in place), and `file_types` lists allowed extensions. At runtime, `self.config["reference_files"]` holds **`list[str]` of POSIX paths relative to `StarTools.get_data_dir()`** (e.g. `["files/reference_files/doc.pdf"]`). Always join against `StarTools.get_data_dir()` before opening:
+
+```python
+from astrbot.api.star import StarTools
+
+data_dir = StarTools.get_data_dir()  # data/plugin_data/<metadata.name>
+for rel_path in self.config["reference_files"]:
+    full_path = data_dir / rel_path
+```
+
+The screenshot shows the upload dialog.
 
 ```json
 {
@@ -290,7 +300,7 @@ A `file` field stores a list of uploaded file paths. `file_types` lists allowed 
 
 ### Configuration group {#object}
 
-Define child fields in `object.items`. `collapsed: true` starts a group collapsed; click its title to expand it, as shown. The outermost configuration object cannot collapse.
+Define child fields in `object.items` (**`"items"` is required**—omitting it raises `KeyError` on load). `collapsed: true` starts a group collapsed; click its title to expand it, as shown. The outermost configuration object cannot collapse.
 
 ```json
 {
@@ -318,7 +328,7 @@ Define child fields in `object.items`. `collapsed: true` starts a group collapse
 
 ### Key-value editor {#dict}
 
-Use `dict` for editable key-value pairs. Optional `template_schema` provides types and defaults for common keys. The screenshot shows the open editor.
+Use `dict` for editable key-value pairs. Optional `template_schema` provides types and defaults for common keys (supports `string`, `int`/`float`/`number`, `bool`/`boolean`, and `options` select; clearing a field removes its key from the saved dict; user-added custom keys may store strings, numbers, booleans, or parsed JSON `dict`/`list` values). The screenshot shows the open editor.
 
 ```json
 {
@@ -343,7 +353,7 @@ Use `dict` for editable key-value pairs. Optional `template_schema` provides typ
 
 ### Template list {#template-list}
 
-`templates` defines repeatable structures, and `display_item` selects a summary field. The screenshot shows an added, expanded entry. Saved entries include a `__template_key` identifier.
+`templates` defines repeatable structures, and `display_item` selects a summary field (only works when the target field has `type: "string"`, including dot-paths into a 1-level nested `object`). At most one level of nested `object` is rendered inside a template, and newly added fields are not automatically backfilled into existing saved entries on load (use `entry.get(...)`). The screenshot shows an added, expanded entry. Saved entries include a `__template_key` identifier.
 
 ```json
 {
@@ -391,7 +401,7 @@ Example of the saved `rules` value:
 
 ### Model selectors {#provider}
 
-Each single-select field lists configured providers of one type and saves the selected provider instance ID. In addition to the chat and speech selectors shown below, `_special` accepts:
+Each single-select field lists configured providers of one type and saves the selected provider instance ID (for multi-select chat models, use `select_providers` with `type: "list"`). In addition to the chat and speech selectors shown below, `_special` accepts:
 
 - `select_provider_embedding`: embedding models
 - `select_provider_rerank`: reranking models
@@ -404,6 +414,12 @@ Each single-select field lists configured providers of one type and saves the se
     "description": "Chat model",
     "default": "",
     "_special": "select_provider"
+  },
+  "chat_models": {
+    "type": "list",
+    "description": "Multiple chat models",
+    "default": [],
+    "_special": "select_providers"
   },
   "stt_model": {
     "type": "string",
@@ -443,7 +459,7 @@ Choose an existing persona and save its ID. The screenshot uses demo personas.
 
 ### Knowledge-base selector {#knowledge}
 
-Knowledge bases support multiple selections; use `type: "list"`. The screenshot uses demo knowledge bases.
+Knowledge bases support multiple selections; use `type: "list"`. The saved value is a **`list[str]` of knowledge base names (`kb_name`, not `kb_id`)**—pass it directly to `context.kb_manager.retrieve(..., kb_names=self.config["knowledge_bases"])` or `get_kb_by_name()`. The screenshot uses demo knowledge bases.
 
 ```json
 {
@@ -494,25 +510,38 @@ Save a list of complete UMOs. For a single selection, use `type: "string"` and `
 
 ## Common fields
 
-Every field requires a `type`. Add these optional properties as needed:
+Every field requires a `type` (`int`, `float`, `bool`, `string`, `text`, `list`, `object`, `dict`, `template_list`, or `file`). Add these optional properties as needed:
 
-| Property | Purpose |
-| --- | --- |
-| `description` | Label displayed in the form |
-| `default` | Value used when the field is not configured; must match `type` |
-| `hint` | Additional guidance for the field |
-| `obvious_hint` | Set to `true` to display `hint` directly |
-| `invisible` | Set to `true` to hide the field in the WebUI |
+| Property | Min version | Purpose |
+| --- | --- | --- |
+| `description` | `v3.4.15` | Label displayed in the form |
+| `default` | `v3.4.15` | Value used when the field is not configured; must match `type` |
+| `hint` | `v3.4.15` | Additional guidance for the field |
+| `obvious_hint` | `v3.4.15` | Set to `true` to highlight `hint` with a `‼️` prefix |
+| `invisible` | `v3.4.15` | Set to `true` to hide the field in the WebUI |
+| `condition` | `v4.0.0` | Conditional visibility map, e.g. `{"enabled": true}` — shown only when all referenced sibling keys strictly match (inside nested `object` or `template_list`, only keys in the current scope are visible, not outer/root keys) |
+| `collapsed` | `v4.30.0` | For `object` groups; set to `true` to collapse the group by default |
+
+> [!TIP]
+> Minimum AstrBot versions for newer controls: `editor_mode` (`>= v3.5.10`), `_special` / `condition` (`>= v4.0.0`), `slider` (`>= v4.9.2`), `template_list` (`>= v4.10.4`), `file` (`>= v4.13.0`), `dict` (`>= v4.26.8`, user-added key preservation since `v4.28.0`), `secret` (`>= v4.28.0`), `subtitles` (`>= v4.29.1`), and `collapsed` (`>= v4.30.0`). Set `astrbot_version` in `metadata.yaml` accordingly.
 
 `description`, `hint`, and option `labels` and `subtitles` support [plugin localization](./plugin-i18n.md).
 
 ## Saving and updating
 
-Read and modify `AstrBotConfig` like a dictionary. To persist changes from your plugin, call `save_config()`:
+Read and modify `AstrBotConfig` like a dictionary. To persist changes from your plugin, call `save_config()` (or the non-blocking `await save_config_async()` in async handlers, `>= v4.26.7`):
 
 ```python
 self.config["greeting"] = "Welcome back!"
 self.config.save_config()
+# Or in async handlers:
+# await self.config.save_config_async()
 ```
 
 Configuration is stored in `data/config/<plugin_directory_name>_config.json`. After updating `_conf_schema.json`, reload the plugin. AstrBot fills in defaults for new fields and removes fields that are no longer in the schema.
+
+> [!WARNING]
+> **`AstrBotConfig` Runtime Caveats**:
+> - If a plugin has **no** `_conf_schema.json`, AstrBot instantiates `Star` without a `config` argument; declare `def __init__(self, context: Context, config: AstrBotConfig | None = None)`.
+> - `save_config(replace_config=...)` and `save_config_async(replace_config=...)` merge via `dict.update()` rather than replacing the whole dict; storing `None` causes the next load's integrity check to reset that key to its schema default.
+> - Saving from the WebUI automatically hot-reloads the plugin, whereas calling `save_config()` in Python does not reload it.

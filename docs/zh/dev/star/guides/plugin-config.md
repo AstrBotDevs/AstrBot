@@ -270,7 +270,17 @@ class GreetingPlugin(Star):
 
 ### 文件上传 {#file}
 
-`file` 保存上传文件的路径列表，`file_types` 指定允许的扩展名。截图展示打开后的上传窗口。
+`file` 保存上传文件的路径列表（单文件上限 `500 MiB`，同名覆盖），`file_types` 指定允许的扩展名。运行时 `self.config["reference_files"]` 中存储的是**相对于 `StarTools.get_data_dir()` 的 POSIX 路径列表**（如 `["files/reference_files/doc.pdf"]`），读取文件时必须先与插件数据目录拼接：
+
+```python
+from astrbot.api.star import StarTools
+
+data_dir = StarTools.get_data_dir()  # data/plugin_data/<metadata.name>
+for rel_path in self.config["reference_files"]:
+    full_path = data_dir / rel_path
+```
+
+截图展示打开后的上传窗口。
 
 ```json
 {
@@ -290,7 +300,7 @@ class GreetingPlugin(Star):
 
 ### 配置分组 {#object}
 
-`object.items` 定义子字段。`collapsed: true` 让分组默认收起，点击标题可展开；截图为展开状态。最外层配置对象不能折叠。
+`object.items` 定义子字段（**`items` 为必填键**，省略会在加载配置时抛 `KeyError`）。`collapsed: true` 让分组默认收起，点击标题可展开；截图为展开状态。最外层配置对象不能折叠。
 
 ```json
 {
@@ -318,7 +328,7 @@ class GreetingPlugin(Star):
 
 ### 键值对编辑器 {#dict}
 
-`dict` 允许用户添加键值对；可选的 `template_schema` 为常用键提供类型与默认值。截图展示打开后的编辑器。
+`dict` 允许用户添加键值对；可选的 `template_schema` 为常用键提供类型与默认值（支持 `string`、`int`/`float`/`number`、`bool`/`boolean` 与 `options` 下拉；清空字段值会从保存的字典中移除该键；用户手动新增的自定义键可能保存字符串、数字、布尔值或解析后的 JSON `dict`/`list`）。截图展示打开后的编辑器。
 
 ```json
 {
@@ -343,7 +353,7 @@ class GreetingPlugin(Star):
 
 ### 模板列表 {#template-list}
 
-`templates` 定义可重复添加的结构，`display_item` 指定列表摘要字段。截图展示添加一条模板并展开后的状态；保存的条目会带有 `__template_key` 标识。
+`templates` 定义可重复添加的结构，`display_item` 指定列表摘要字段（仅支持 `type: "string"` 字段，支持指向单层嵌套 `object` 的点路径）。模板内最多渲染 1 层嵌套 `object`；插件升级后新增的模板字段不会在加载旧配置时自动回填到已有条目，读取条目时建议使用 `entry.get(...)`。截图展示添加一条模板并展开后的状态；保存的条目会带有 `__template_key` 标识。
 
 ```json
 {
@@ -391,7 +401,7 @@ class GreetingPlugin(Star):
 
 ### 模型选择器 {#provider}
 
-单选菜单按类型列出已配置的提供商，字段保存所选提供商实例的 ID。除了下例中的对话、语音识别和语音合成，`_special` 还支持：
+单选菜单按类型列出已配置的提供商，字段保存所选提供商实例的 ID（多选对话模型可使用 `select_providers` 配合 `type: "list"`）。除了下例中的对话、语音识别和语音合成，`_special` 还支持：
 
 - `select_provider_embedding`：嵌入
 - `select_provider_rerank`：重排序
@@ -404,6 +414,12 @@ class GreetingPlugin(Star):
     "description": "对话模型",
     "default": "",
     "_special": "select_provider"
+  },
+  "chat_models": {
+    "type": "list",
+    "description": "多个对话模型",
+    "default": [],
+    "_special": "select_providers"
   },
   "stt_model": {
     "type": "string",
@@ -443,7 +459,7 @@ class GreetingPlugin(Star):
 
 ### 知识库选择器 {#knowledge}
 
-知识库支持多选，应使用 `type: "list"`。截图中的知识库为演示数据。
+知识库支持多选，应使用 `type: "list"`。字段保存的是**知识库名称列表（`kb_name`，而非 `kb_id`）**，可直接传给 `context.kb_manager.retrieve(..., kb_names=self.config["knowledge_bases"])` 或 `get_kb_by_name()`。截图中的知识库为演示数据。
 
 ```json
 {
@@ -494,25 +510,38 @@ class GreetingPlugin(Star):
 
 ## 通用字段
 
-每个配置项都必须指定 `type`。以下字段可按需添加：
+每个配置项都必须指定 `type`（支持：`int`、`float`、`bool`、`string`、`text`、`list`、`object`、`dict`、`template_list`、`file`）。以下字段可按需添加：
 
-| 字段 | 用途 |
-| --- | --- |
-| `description` | 在表单中显示的名称 |
-| `default` | 未配置时使用的默认值，类型应与 `type` 一致 |
-| `hint` | 配置项的补充说明 |
-| `obvious_hint` | 设为 `true` 时直接显示 `hint` |
-| `invisible` | 设为 `true` 时不在 WebUI 中显示 |
+| 字段 | 最低版本 | 用途 |
+| --- | --- | --- |
+| `description` | `v3.4.15` | 在表单中显示的名称 |
+| `default` | `v3.4.15` | 未配置时使用的默认值，类型应与 `type` 一致 |
+| `hint` | `v3.4.15` | 配置项的补充说明 |
+| `obvious_hint` | `v3.4.15` | 设为 `true` 时在 `hint` 前添加 `‼️` 高亮提示 |
+| `invisible` | `v3.4.15` | 设为 `true` 时不在 WebUI 中显示 |
+| `condition` | `v4.0.0` | 条件显示字典，例如 `{"enabled": true}`，仅当同层所有对应键严格相等时显示（在嵌套 `object` 或 `template_list` 中只能引用当前层字段，不可跨层引用根字段） |
+| `collapsed` | `v4.30.0` | 用于 `object` 分组，设为 `true` 时默认折叠收起 |
+
+> [!TIP]
+> 较新控件的最低 AstrBot 版本：`editor_mode`（`>= v3.5.10`）、`_special` / `condition`（`>= v4.0.0`）、`slider`（`>= v4.9.2`）、`template_list`（`>= v4.10.4`）、`file`（`>= v4.13.0`）、`dict`（`>= v4.26.8`，动态键保留自 `v4.28.0`）、`secret` 掩码（`>= v4.28.0`）、`subtitles`（`>= v4.29.1`）、`collapsed`（`>= v4.30.0`）。请在 `metadata.yaml` 的 `astrbot_version` 中声明相应下限。
 
 `description`、`hint` 和选项的 `labels`、`subtitles` 支持[插件国际化](./plugin-i18n.md)。
 
 ## 保存与更新
 
-`AstrBotConfig` 可像字典一样读取和修改。需要从插件中保存修改时，调用 `save_config()`：
+`AstrBotConfig` 可像字典一样读取和修改。需要从插件中保存修改时，调用 `save_config()`（异步处理器中推荐使用非阻塞的 `await save_config_async()`，`>= v4.26.7`）：
 
 ```python
 self.config["greeting"] = "欢迎回来！"
 self.config.save_config()
+# 或在异步方法中：
+# await self.config.save_config_async()
 ```
 
 配置文件保存在 `data/config/<插件目录名>_config.json`。更新 `_conf_schema.json` 后重载插件，AstrBot 会为新增配置项补充默认值，并移除 Schema 中已删除的配置项。
+
+> [!WARNING]
+> **`AstrBotConfig` 运行时注意点**：
+> - 若插件根目录**没有** `_conf_schema.json`，AstrBot 实例化时不会传入 `config` 参数，建议构造函数写成 `def __init__(self, context: Context, config: AstrBotConfig | None = None)`。
+> - `save_config(replace_config=...)` / `save_config_async(replace_config=...)` 内部执行 `dict.update()` 合并而非整份替换；若将某配置项写为 `None`，下次加载时完整性校验会将其重置为 schema 默认值。
+> - 在 WebUI 中保存配置会自动热重载插件，而 Python 中调用 `save_config()` 不会触发重载。

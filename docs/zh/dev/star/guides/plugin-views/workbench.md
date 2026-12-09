@@ -88,14 +88,19 @@ views:
 
 交互能力取决于打开方式。消息或工具创建的实例带有 `context.view`，可以使用 `view.subscribe/action`；打开本身不触发 action，纯预览不需要声明 `actions`。从「＋」打开的实例没有消息快照，使用插件 Web API、文件传输和 SSE，并收到当前 `sessionId`。同一个页面可检查 `context.view`，分别处理这两种模式。
 
-`sessionId` 在未打开会话时为 `null`。切换会话会恢复对应会话的页面和 context：
+`sessionId` 在未打开会话时为 `null`。切换会话会恢复对应会话的页面和 context。
+
+> [!WARNING]
+> **常驻工作台请务必通过 `onContext()` 获取 `sessionId` 并调用 `bridge.chat.*`**：由于脚本内联初始化上下文的缘故，`await bridge.ready()` 可能在父页面 `postMessage` 到达之前提前以 `target: "plugin_page"` 且 `sessionId: undefined` 解析。请等待 `onContext()` 收到 `ctx.target === "chat_workbench_with_launcher"` 后再读取 `ctx.sessionId` 或调用 `bridge.chat.fill()` / `send()`：
 
 ```javascript
 const bridge = window.AstrBotPluginView;
 await bridge.ready();
-bridge.onContext(({ sessionId }) => {
-  // Fetch session-specific aggregates from your authenticated plugin API.
-  if (sessionId) bridge.apiGet("usage", { session_id: sessionId });
+bridge.onContext((ctx) => {
+  if (ctx.target !== "chat_workbench_with_launcher") return;
+  if (ctx.sessionId) {
+    bridge.apiGet("usage", { session_id: ctx.sessionId });
+  }
 });
 ```
 

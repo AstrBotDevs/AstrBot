@@ -12,6 +12,8 @@ You can publish your plugin by visiting the [AstrBot Plugin Publish Page](https:
 The plugin zip package submitted to the marketplace **must not exceed 16MB**.
 
 If it exceeds this limit, the CI/CD pipeline will automatically reject the submission.
+:::
+
 ::: details To ensure your plugin passes review and publication smoothly, we recommend the following:
 
 - **Compress static assets**: Compress images, audio, and other resource files in your plugin to reduce their size.

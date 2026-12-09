@@ -1,5 +1,8 @@
 # 插件国际化
 
+> [!TIP]
+> 版本要求：`.astrbot-plugin/i18n/` 目录自 `v4.24.2` 起支持；`await self.context.get_locale()` 与 `views.<name>` 翻译覆盖自 `v4.30.0` 起支持。
+
 插件可以在自己的目录下提供 `.astrbot-plugin/i18n/*.json`，让 WebUI 根据当前语言显示插件名称、描述和配置项文案。
 
 ## 消息回复语言
@@ -26,9 +29,9 @@ your_plugin/
       en-US.json
 ```
 
-语言文件名使用 WebUI 的 locale，例如 `zh-CN.json`、`en-US.json`。文件内容必须是 JSON object。
+语言文件名必须严格精确匹配（区分大小写）WebUI 支持的 4 个 locale：`zh-CN.json`、`en-US.json`、`ja-JP.json`、`ru-RU.json`（如 `zh_CN.json` 或 `en.json` 不会生效）。文件内容必须是 JSON object。
 
-当当前语言没有对应翻译、某个字段缺失，或语言文件不存在时，AstrBot 会回退到默认文案：
+当当前语言没有对应翻译、某个字段缺失，或语言文件不存在时，AstrBot 会回退到默认文案（注意：`metadata` 与 `config` **不会**跨语言回退到 `zh-CN`/`en-US`，而是直接回退到原始元数据/Schema）：
 
 - 插件名称、卡片短描述和描述回退到 `metadata.yaml` 中的 `display_name`、`short_desc`、`desc`。
 - 配置项文案回退到 `_conf_schema.json` 中的 `description`、`hint`、`labels`、`subtitles`。
@@ -206,4 +209,7 @@ bridge.onContext(render);
 
 ## 约束
 
-插件国际化只读取 `.astrbot-plugin/i18n` 目录。语言文件必须使用嵌套 JSON 结构，不支持点号扁平 key。
+- 插件国际化只读取 `.astrbot-plugin/i18n` 目录（单文件上限 `1 MB`，文件名不含扩展名长度上限 `32` 字符）。
+- 语言文件必须使用嵌套 JSON 结构，不支持点号扁平 key。
+- `dict` 类型的 `template_schema` 翻译路径为 `config.<dict_key>.template_schema.<template_key>.name`（注意用 **`.name`** 而非 `.description`）和 `.hint`。
+- 嵌套 `object` 内的子字段请避免命名为 `description` 或 `hint`，否则会与父分组自身的翻译键冲突。

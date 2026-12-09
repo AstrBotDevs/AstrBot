@@ -2,7 +2,7 @@
 
 通过 `ctx.agent.run_turn()` 调用现有会话的 Agent，或通过 `tool_loop_agent()` 自行组合模型、提示词和工具。以下示例用于插件的异步方法。
 
-## 调用现有会话的 Agent {#run-session-agent}
+## 调用现有会话的 Agent（`>= v4.30.0`） {#run-session-agent}
 
 通过 `self.context.agent.run_turn()` 向会话提交程序触发的输入。使用内置 runtime 时，会沿用该会话的人格、历史、工具、skills 和 Agent hooks，无需自行构造消息事件或 runner。
 
@@ -21,6 +21,11 @@ result = await run.result()
 用 `conversation_id=cid` 指定一段属于该 `umo` 的已有对话。省略时使用当前对话。
 
 停止执行请使用 `await run.cancel()`。取消结果等待者不会停止 turn。
+
+> [!NOTE]
+> **输入校验约束**：
+> - `input_message` 不可为空列表；`PlainInput(text=...)` 会去除首尾空白并禁止空串；`ImageInput` / `FileInput` 必须严格二选一地传入非空 `path` 或 `url`（`FileInput.text` 用作附件文件名）。
+> - `umo` 中的 `platform_id` 必须对应当前已加载的平台适配器，否则会抛出 `ValueError`。
 
 ### 向 hooks 传递 metadata
 
@@ -86,6 +91,9 @@ if result.status == TurnStatus.COMPLETED:
 
 这些事件已包含最终回复，无需再次发送 `result.text`。只需要最终回复时，可筛选 `output.source == "reply"`。`output.ready` 表示内容就绪，不代表平台投递成功。
 
+> [!TIP]
+> 构造发送消息链时请始终传入 `OutputReady.content`（已自动剔除 `ReasoningOutput`），不要把 `result.content` 直接传给 `chain_from_content()`——`chain_from_content()` 会把 `ReasoningOutput` 转成普通文本发送给用户，且遇到非 `astrbot.platform` 命名空间的 `ExtensionOutput` 会抛出 `ValueError`。
+
 ### 继续对话与追加输入
 
 ```py
@@ -102,7 +110,7 @@ if receipt is not None:
     consumed = await receipt
 ```
 
-`follow_up()` 在原 runtime 和 conversation 中排队开始下一轮。`steer()` 向活跃 turn 追加输入：被拒绝时返回 `None`，接收时返回 `InputReceipt`，等待回执得到的布尔值表示输入是否已消费并保存。被拒绝的输入不会自动排队。目前 steer 中的图片、文件以文本引用传递。
+`follow_up()` 在原 runtime 和 conversation 中排队开始下一轮。`steer()` 向活跃 turn 追加输入：当 turn 仍在排队中（尚未成为活跃 turn）或权限/参数与原 turn 不一致时返回 `None`，接收时返回 `InputReceipt`，等待回执得到的布尔值表示输入是否已消费并保存。被拒绝的输入不会自动排队。目前 steer 中的图片、文件以文本引用传递。
 
 在原生 runtime 中，steer 会中断正在进行的模型生成，并在同一 turn 内带上补充消息重新请求模型。如果一批工具已在执行，runner 会等工具结果返回，再将 steer 加入下一次模型请求。如果 steer 改变了做法且任务还需继续，临时提示会请模型先用一两句可见文字说明接下来怎么调整。
 
@@ -119,19 +127,26 @@ Core 根据 `source_event` 或当前活跃的同 UMO 事件解析权限。没有
 `run.events()` 产生有类型的 `RuntimeEvent` 对象，通过 `event.type` 读取事件名称、`event.payload` 读取数据。多个读者可独立重放事件，读取本身不会发送消息。
 
 ```py
-from astrbot.api.agents import MessageCompleted, TextDelta
+from astrbot.api.agents import MessageCompleted, OutputReady, TextDelta
 
 async for event in run.events():
     payload = event.payload
     if isinstance(payload, TextDelta):
+        # 仅在支持流式的自定义 runtime 中产生增量文本
         print(payload.text, end="")
     elif isinstance(payload, MessageCompleted):
-        # Replace earlier deltas for this message_id with the complete content.
+        # 内置 astrbot runtime 通过 context.agent.run_turn() 调用时固定以非流式运行，
+        # 请优先消费 MessageCompleted / OutputReady 或最终 result.text
         print(payload.message_id, payload.content)
+    elif isinstance(payload, OutputReady):
+        print(payload.source, payload.content)
 
 result = await run.result()
 print(result.status, result.text)
 ```
+
+> [!WARNING]
+> `context.agent.run_turn()` 内部对内置 `astrbot` 运行时固定传入 `streaming=False`，因此**不会产生 `TextDelta` 与 `ReasoningDelta` 事件**。监听事件流时务必处理 `MessageCompleted`、`OutputReady` 或直接读取 `await run.result()` 的 `result.text`。
 
 | 事件 | 用途 |
 | --- | --- |
@@ -147,7 +162,7 @@ print(result.status, result.text)
 
 接口迁移：`event.data` 改为 `event.payload`，`result.chain` 改为 `result.content`。`streaming_delta` / `llm_result` 改用 `text.delta`、`reasoning.delta` / `message.completed`，`agent_stats` 改用 `usage.updated`。从最终结果读取状态、错误和执行指标。
 
-## 构建自定义 Agent {#build-agent}
+## 构建自定义 Agent（`>= v4.5.7`） {#build-agent}
 
 > [!TIP]
 > 本节及下文的多 Agent 编排示例适用于由插件自行配置模型、提示词、上下文和工具，构建 Agent 执行流程。若要在已有会话中触发任务，并沿用会话的人格、历史和工具配置，请使用[调用现有会话的 Agent](#run-session-agent)的方式。
@@ -166,12 +181,91 @@ llm_resp = await self.context.tool_loop_agent(
     prompt="搜索一下 bilibili 上关于 AstrBot 的相关视频。",
     tools=ToolSet([BilibiliTool()]),
     max_steps=30,  # Agent 最大执行步骤
-    tool_call_timeout=60,  # 工具调用超时时间
+    tool_call_timeout=120,  # 工具调用超时时间
 )
 # print(llm_resp.completion_text) # 获取返回的文本
 ```
 
 `tool_loop_agent()` 方法会自动处理工具调用和大模型请求的循环，直到大模型不再调用工具或者达到最大步骤数为止。
+
+> [!WARNING]
+> **`tool_loop_agent()` 注意事项**：
+> - `tool_loop_agent()` 的 `**kwargs` **不会透传给底层大模型**（传入 `temperature` / `max_tokens` 会被静默忽略，仅透传给 `ToolLoopAgentRunner.reset()` 的控制项如 `fallback_providers` / `request_max_retries` / `max_context_tokens`）。
+> - 默认使用空的 `BaseAgentRunHooks()`，因此**不会触发** `@filter.on_llm_request`、`@filter.on_llm_response`、`@filter.on_using_llm_tool`、`@filter.on_agent_begin` 或 `@filter.on_agent_done` 钩子。
+> - 如需实现多智能体委派，请采用下方 `agent-as-tool`（`FunctionTool` + `tool_loop_agent`）模式；不要使用 `v4.30.4` 中已失效的 `@astrbot.api.agent`。
+
+### 自定义 `AgentRuntime`（`>= v4.30.0`） {#custom-runtime}
+
+通过 `self.context.agent.register_runtime(name, runtime)` 可注册第三方 Agent 运行时，并在会话配置的 `config["agent"]["runtime"]` 中启用。实现时注意以下三点：
+
+- `AgentInput` 需从 `astrbot.core.agent.runtime` 导入（未在 `astrbot.api.agents` 导出）。
+- **`AgentSession.run_turn()` 会自动发射 `TurnStarted`、`OutputReady(source="reply")` 和 `TurnFinished`**——在 `execute_turn()` 中**严禁手动调用 `turn.emit(TurnFinished(...))`**（否则收尾时抛 `RuntimeError`），也不要重复发射 `OutputReady(source="reply")`。
+- 目前无 `unregister_runtime` 接口，重名注册会抛 `ValueError`，热重载时请做好异常捕获。
+
+```python
+from astrbot.api.agents import (
+    AgentRuntime,
+    AgentSession,
+    AgentTurn,
+    MessageCompleted,
+    PlainInput,
+    PlainOutput,
+    TurnResult,
+    TurnStatus,
+)
+from astrbot.core.agent.runtime import AgentInput
+
+
+class EchoSession(AgentSession):
+    def __init__(self, session_id: str, umo: str, *, runtime_name: str) -> None:
+        super().__init__(session_id, umo, runtime_name=runtime_name)
+        self._history: list[dict] = []
+
+    async def execute_turn(self, turn: AgentTurn) -> TurnResult:
+        text = "".join(
+            p.text for p in (turn.input.content or []) if isinstance(p, PlainInput)
+        )
+        reply = PlainOutput(text=f"Echo: {text}")
+        self._history.extend(
+            [{"role": "user", "content": text}, {"role": "assistant", "content": reply.text}]
+        )
+        # 可发射进度事件；切勿手动发射 TurnStarted / OutputReady(source="reply") / TurnFinished
+        turn.emit(MessageCompleted(message_id=turn.id, content=(reply,)))
+        return TurnResult(status=TurnStatus.COMPLETED, content=(reply,))
+
+    async def history(self) -> list[dict]:
+        return list(self._history)
+
+
+class EchoRuntime(AgentRuntime):
+    def __init__(self) -> None:
+        self._sessions: dict[str, EchoSession] = {}
+
+    async def open_session(
+        self,
+        umo: str,
+        *,
+        session_id: str | None = None,
+        options: dict | None = None,
+        input: AgentInput | None = None,
+    ) -> AgentSession:
+        sid = session_id or umo
+        if sid not in self._sessions or self._sessions[sid].closed:
+            self._sessions[sid] = EchoSession(sid, umo, runtime_name="echo")
+        return self._sessions[sid]
+
+    async def close(self) -> None:
+        for session in list(self._sessions.values()):
+            await session.close()
+        self._sessions.clear()
+
+
+# 在 Star.initialize() 中注册（捕获热重载时的重名 ValueError）
+try:
+    self.context.agent.register_runtime("echo", EchoRuntime())
+except ValueError:
+    pass
+```
 
 ### 示例：多 Agent 编排 {#multi-agent}
 

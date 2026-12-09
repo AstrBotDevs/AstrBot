@@ -88,14 +88,19 @@ Create the entry file and reload the plugin. Click **+** in the ChatUI workbench
 
 Capabilities depend on how the view opens. Message/tool-created instances receive `context.view` and can use `view.subscribe/action`; opening a view does not invoke an action, and previews do not need `actions`. Launcher-opened instances have no message snapshot and use plugin Web APIs, file transfers, and SSE, with the current `sessionId`. A shared page can check `context.view` to handle both modes.
 
-`sessionId` is `null` without an active session. Switching sessions restores that session's pages and context:
+`sessionId` is `null` without an active session. Switching sessions restores that session's pages and context.
+
+> [!WARNING]
+> **Always subscribe to `onContext()` in resident workbenches**: because the bridge SDK bootstraps an inline initial context before the parent frame's `postMessage` arrives, `await bridge.ready()` can resolve early with `target: "plugin_page"` and `sessionId: undefined`. Wait for `onContext()` with `ctx.target === "chat_workbench_with_launcher"` before reading `ctx.sessionId` or calling `bridge.chat.fill()` / `send()`:
 
 ```javascript
 const bridge = window.AstrBotPluginView;
 await bridge.ready();
-bridge.onContext(({ sessionId }) => {
-  // Fetch session-specific aggregates from your authenticated plugin API.
-  if (sessionId) bridge.apiGet("usage", { session_id: sessionId });
+bridge.onContext((ctx) => {
+  if (ctx.target !== "chat_workbench_with_launcher") return;
+  if (ctx.sessionId) {
+    bridge.apiGet("usage", { session_id: ctx.sessionId });
+  }
 });
 ```
 

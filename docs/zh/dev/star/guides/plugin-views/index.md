@@ -2,12 +2,12 @@
 
 在插件中提供 HTML 界面，并通过 Bridge 与 AstrBot 通信。根据界面的使用位置选择 metadata 中的 `target`：
 
-| 界面 | `target` | 适用场景 | 打开方式 |
-| --- | --- | --- | --- |
-| [独立插件页面](./plugin-page.md) | `plugin_page` | 设置、管理面板、日志 | WebUI 插件入口 |
-| [消息交互组件](./chat-message.md) | `chat_message` | 结果列表、选择器、确认表单 | 命令、消息处理器或工具返回 `event.view_result()` |
-| [工作台页面](./workbench.md) | `chat_workbench` | 文件预览、笔记、会话分析 | `event.view_result()` |
-| [双入口工作台](./workbench.md#注册常驻页面) | `chat_workbench_with_launcher` | 笔记、会话分析 | `event.view_result()` 或工作台「＋」入口 |
+| 界面 | `target` | 最低版本 | 适用场景 | 打开方式 |
+| --- | --- | --- | --- | --- |
+| [独立插件页面](./plugin-page.md) | `plugin_page` | `v4.24.2` | 设置、管理面板、日志 | WebUI 插件入口 |
+| [消息交互组件](./chat-message.md) | `chat_message` | `v4.30.0` | 结果列表、选择器、确认表单 | 命令、消息处理器或工具返回 `event.view_result()` |
+| [工作台页面](./workbench.md) | `chat_workbench` | `v4.30.0` | 文件预览、笔记、会话分析 | `event.view_result()` |
+| [双入口工作台](./workbench.md#注册常驻页面) | `chat_workbench_with_launcher` | `v4.30.0` | 笔记、会话分析 | `event.view_result()` 或工作台「＋」入口 |
 
 ## 注册视图
 

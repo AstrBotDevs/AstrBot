@@ -263,6 +263,7 @@ export default defineConfig({
                 items: [
                   { text: "🌠 从这里开始", link: "/plugin-new" },
                   { text: "最小实例", link: "/guides/simple" },
+                  { text: "API 与版本速查", link: "/guides/api-reference" },
                   { text: "接收消息事件", link: "/guides/listen-message-event" },
                   { text: "发送消息", link: "/guides/send-message" },
                   { text: "插件配置", link: "/guides/plugin-config" },
@@ -296,7 +297,7 @@ export default defineConfig({
                   { text: "存储", link: "/guides/storage" },
                   { text: "文转图", link: "/guides/html-to-pic" },
                   { text: "会话控制器", link: "/guides/session-control" },
-                  { text: "杂项", link: "/guides/other" },
+                  { text: "其他核心接口", link: "/guides/other" },
                   { text: "发布插件", link: "/plugin-publish" },
                 ],
               },
@@ -569,6 +570,7 @@ export default defineConfig({
                 items: [
                   { text: "🌠 Getting Started", link: "/plugin-new" },
                   { text: "Minimal Example", link: "/guides/simple" },
+                  { text: "API & Version Reference", link: "/guides/api-reference" },
                   { text: "Listen to Message Events", link: "/guides/listen-message-event" },
                   { text: "Send Messages", link: "/guides/send-message" },
                   { text: "Plugin Configuration", link: "/guides/plugin-config" },
@@ -602,6 +604,7 @@ export default defineConfig({
                   { text: "Storage", link: "/guides/storage" },
                   { text: "HTML to Image", link: "/guides/html-to-pic" },
                   { text: "Session Control", link: "/guides/session-control" },
+                  { text: "Other Core APIs", link: "/guides/other" },
                   { text: "Publish Plugin", link: "/plugin-publish" },
                 ],
               },

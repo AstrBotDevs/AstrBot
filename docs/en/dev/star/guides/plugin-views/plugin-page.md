@@ -25,7 +25,7 @@ astrbot_plugin_view_demo/
       └─ index.html
 ```
 
-Use simple directory names for `view_name`, such as `settings` or `bridge-demo`. Do not use an empty name, `.`, `..`, a name starting with `.`, or a name containing `/` or `\`.
+`view_name` must match `^[a-zA-Z0-9_-]+$` (such as `settings` or `bridge-demo`; dots, spaces, slashes, and non-ASCII characters are rejected). `views` items forbid extra unknown fields (`extra="forbid"`), and declaring a `target: plugin_page` view whose `views/<view_name>/index.html` (or legacy `pages/<view_name>/index.html`) is missing **aborts loading the entire plugin**.
 
 Users open views from the plugin detail page in the WebUI.
 
@@ -47,7 +47,7 @@ views:
 
 `name` matches the directory under `views/`. The WebUI sidebar uses the [translated view title](./bridge.md#view-metadata-and-internationalization) first, then `views[].title`. Without either title, the sidebar shows the directory name, such as `bridge-demo`, including for an auto-discovered page. `display_name` sets the display name of the plugin itself.
 
-The optional `icon` is a PNG, WebP, or SVG path relative to the plugin root. Bundle the file with your plugin, for example alongside the view's `index.html`. Multiple views can share an icon. The sidebar uses the view icon first and falls back to the plugin's root `logo.png` and then to the default puzzle icon if an image is missing or fails to load. When grouped by plugin, the group header uses the plugin logo with the puzzle as a fallback. Use self-contained SVG images.
+The optional `icon` (**effective for `target: plugin_page` only**; ignored on `chat_message` and `chat_workbench*`) is a `.png`, `.webp`, or `.svg` path relative to the plugin root (`.jpg`/`.ico`, `:`, and symlink escapes are rejected). Bundle the file with your plugin, for example alongside the view's `index.html`. Multiple views can share an icon. The sidebar uses the view icon first and falls back to the plugin's root `logo.png` and then to the default puzzle icon if an image is missing or fails to load. When grouped by plugin, the group header uses the plugin logo with the puzzle as a fallback. Use self-contained SVG images.
 
 `main.py`:
 

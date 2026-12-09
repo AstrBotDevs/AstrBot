@@ -9,7 +9,25 @@ Welcome to the AstrBot Plugin Development Guide! This section will guide you thr
 1. Some experience with Python programming.
 2. Some experience with Git and GitHub.
 
+## Quick Navigation
+
+| Goal | Guide |
+| --- | --- |
+| Build your first plugin, learn `Star` lifecycle & logging | [Minimal Example](./guides/simple.md) |
+| Look up public API signatures, introduced versions (`astrbot_version`) & deprecations | [Plugin API & Version Reference](./guides/api-reference.md) |
+| Commands, command groups, regex/permission/custom filters, Agent/tool/lifecycle hooks | [Listen to Message Events](./guides/listen-message-event.md) |
+| Passive replies, proactive sends, rich media, streaming & portable buttons | [Send Messages](./guides/send-message.md) |
+| Define WebUI config forms & plugin localization | [Plugin Configuration](./guides/plugin-config.md) · [Plugin Internationalization](./guides/plugin-i18n.md) |
+| Chat/decision models, Agent runtime, tools, skills, conversations & personas | [AI Development Guide](./guides/ai.md) · [Plugin Skills](./guides/ai/skill.md) |
+| KV storage, plugin data dir, HTML-to-image, multi-turn waits & plugin services | [Storage](./guides/storage.md) · [HTML to Image](./guides/html-to-pic.md) · [Session Control](./guides/session-control.md) · [Plugin Services](./guides/plugin-services.md) |
+| Session configs, knowledge bases, cron jobs, group history, `StarTools` & low-level platform access | [Other Core APIs & Utilities](./guides/other.md) |
+| Standalone plugin pages, ChatUI interactive cards, workbench & custom HTTP APIs | [Plugin Views](./guides/plugin-views/index.md) |
+| Integrate a custom messaging platform / publish to the marketplace | [Platform Adapter Integration](../plugin-platform-adapter.md) · [Publish Plugin](./plugin-publish.md) |
+
 ## Environment Setup
+
+> [!NOTE]
+> Starting in AstrBot `v4.30.0`, **Python `>= 3.12`** is required.
 
 ### Obtain the Plugin Template
 
@@ -90,7 +108,7 @@ desc: Look up the weather and return a three-day forecast.
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `name` | Yes | Plugin package name. Use lowercase letters and underscores, and start the name with `astrbot_plugin_`. |
+| `name` | Yes | Plugin package name. **Must be a valid non-keyword Python identifier (no `-` or spaces)**. Use lowercase letters and underscores, starting with `astrbot_plugin_`. |
 | `author` | Yes | Author or organization identifier. Together, `author` and `name` form the plugin ID (`author/name`, for example `your-name/astrbot_plugin_example`). Keep it stable after publishing. |
 | `version` | Yes | Plugin version. Follow semantic versioning and quote the value so YAML reads it as a string. |
 | `desc` | Yes | Plugin description. Supports Markdown. Use YAML's `\|` for multiple lines. |
@@ -164,6 +182,8 @@ If you only want to declare a minimum version, use:
 If the current AstrBot version does not satisfy this range, the plugin will be blocked from loading with a compatibility error.
 In the WebUI installation flow, you can choose to "Ignore Warning and Install" to bypass this check.
 
+Not sure which version introduced a specific API? Check the [Plugin API & Version Reference](./guides/api-reference.md).
+
 #### Recommended Marketplace Categories
 
 Set the optional `category` field in the `metadata.yaml` file at the root of your plugin. Choose one category ID that fits your plugin's main purpose. For example, a general-purpose utility plugin can use the following value.
@@ -213,6 +233,10 @@ dependencies:
 ```
 
 Install and enable the required plugins before loading the consumer. AstrBot initializes providers first and rejects a consumer when a requirement is missing, disabled, incompatible, or part of a dependency cycle. Disable active consumers before disabling or uninstalling their provider or replacing it with an incompatible release.
+
+> [!NOTE]
+> - `dependencies` keys are normalized to lowercase internally, and the provider's `metadata.yaml` `version` must be a valid PEP 440 version string (e.g. `"1.2.0"`).
+> - Unlike `astrbot_version`, `dependencies` specifiers exclude prereleases (such as `1.0.0a1` / `1.0.0rc1`) by default unless explicitly matched in the range.
 
 ### Declare Third-Party Python Dependencies
 

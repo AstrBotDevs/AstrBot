@@ -86,24 +86,29 @@ async def handle_empty_mention(self, event: AstrMessageEvent):
         finally:
             event.stop_event()
     except Exception as e:
-        logger.error("handle_empty_mention error: " + str(e))
+        self.logger.error("handle_empty_mention error: %s", e)
 ```
 
 当激活会话控制器后，该发送人之后发送的消息会首先经过上面你定义的 `empty_mention_waiter` 函数处理，直到会话控制器被停止或者超时。
+
+> [!WARNING]
+> **装饰器与返回值注意点**：
+> - `@session_waiter` 只能装饰 **2 参数** 异步函数 `(controller, event)`（通常作为 handler 内部闭包定义）；**不能直接装饰带 `self` 的类方法**，否则 `self` 会被误当成 `event` 传入。
+> - `await waiter_fn(event)` 会忽略多余参数且**恒返回 `None`**；如需把多轮收集的结果传回外层 handler，请写入外层闭包变量（`nonlocal` 或可变容器）。
 
 ## SessionController
 
 用于开发者控制这个会话是否应该结束，并且可以拿到历史消息链。
 
-- keep(): 保持这个会话
-  - timeout (float): 必填。会话超时时间。
-  - reset_timeout (bool): 设置为 True 时, 代表重置超时时间, timeout 必须 > 0, 如果 <= 0 则立即结束会话。设置为 False 时, 代表继续维持原来的超时时间, 新 timeout = 原来剩余的 timeout + timeout (可以 < 0)
-- stop(): 结束这个会话
-- get_history_chains() -> List[List[Comp.BaseMessageComponent]]: 获取历史消息链
+- `keep(timeout: float = 0, reset_timeout: bool = False)`：保持这个会话。
+  - `timeout`（`float`，默认 `0`）：续期时长（秒）。**如果只写 `controller.keep(reset_timeout=True)` 而不传 `timeout > 0`，会话会立刻结束**。
+  - `reset_timeout`（`bool`）：为 `True` 时将超时重置为 `timeout`（须 `> 0`，否则立即停止）；为 `False` 时在剩余超时基础上累加 `timeout`（可为负）。
+- `stop(error: Exception | None = None)`：结束这个会话；若传入 `error`，外层 `await waiter_fn(event)` 会重抛该异常（回调内未捕获的异常同样会结束会话并向外抛出）。
+- `get_history_chains() -> list[list[Comp.BaseMessageComponent]]`：获取历史消息链。
 
 ## 自定义会话 ID 算子
 
-默认情况下，AstrBot 会话控制器会将基于 `sender_id` （发送人的 ID）作为识别不同会话的标识，如果想将一整个群作为一个会话，则需要自定义会话 ID 算子。
+默认情况下（`DefaultSessionFilter`），会话控制器以 **`event.unified_msg_origin`** 作为会话标识。如果希望自定义归组规则——例如在开启「隔离对话」的情况下仍将整个群视为同一会话，或按 `sender_id` 单独区分群内每个用户——可以继承 `SessionFilter` 并传入 `session_filter`：
 
 ```py
 import astrbot.api.message_components as Comp
@@ -118,18 +123,23 @@ from astrbot.api.util import (
 
 # 沿用上面的 handler
 # ...
-class CustomFilter(SessionFilter):
+class GroupSessionFilter(SessionFilter):
     def filter(self, event: AstrMessageEvent) -> str:
-        return (
-            event.get_group_id() if event.get_group_id() else event.unified_msg_origin
-        )
+        gid = event.get_group_id()
+        if gid:
+            # 务必包含 platform_id，避免不同消息平台间的群号撞键
+            return f"{event.get_platform_id()}:group:{gid}"
+        return event.unified_msg_origin
 
 
 await empty_mention_waiter(
-    event, session_filter=CustomFilter()
+    event, session_filter=GroupSessionFilter()
 )  # 这里传入 session_filter
 # ...
 ```
+
+> [!WARNING]
+> 会话等待表（`USER_SESSIONS`）是**跨所有插件与所有平台共享的全局字典**。同一会话键若被启动第二个等待器，会静默覆盖前者（导致前者一直阻塞到超时）。自定义 `SessionFilter.filter()` 时务必包含 `event.get_platform_id()`，且切勿返回空字符串 `""`。
 
 这样之后，当群内一个用户发送消息后，会话控制器会将这个群作为一个会话，群内其他用户发送的消息也会被认为是同一个会话。
 

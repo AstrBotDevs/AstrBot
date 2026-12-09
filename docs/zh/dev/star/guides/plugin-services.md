@@ -146,10 +146,17 @@ dependencies:
 
 ### 处理服务不可用
 
-- `require()` 默认等待最多 5 秒。传入 `timeout=0` 可立即尝试获取句柄。服务不可用时会抛出 `astrbot.api.star.ServiceUnavailableError`。
+- `require()` 默认等待最多 5 秒（`timeout` 为仅关键字参数且必须为有限非负数，传负数或 `inf`/`NaN` 抛 `ValueError`）。传入 `timeout=0` 可立即尝试获取句柄。服务不可用时会抛出 `astrbot.api.star.ServiceUnavailableError`。
 - `probe(plugin_id, service_id)` 立即返回服务当前是否已注册。探测成功后，提供方仍可能在实际调用前卸载。
-- 在插件生命周期回调中，`require()` 遇到尚未注册的服务会立即抛出 `ServiceUnavailableError`。需要等待服务时，在事件处理函数中获取句柄。
-- 提供方卸载或重载时，旧句柄失效。重新调用 `require()` 获取新的句柄。
+- 在以下 4 个插件生命周期回调中，`require()` 不会等待，遇到尚未注册的服务会立即抛出 `ServiceUnavailableError`：`Star.initialize()`、`Star.terminate()`、`@filter.on_plugin_loaded()`、`@filter.on_plugin_unloaded()`。需要等待服务时，请在事件处理函数中获取句柄。
+- 提供方卸载或重载时，旧句柄（只暴露契约方法的代理对象）立即失效，即使调用先前缓存的绑定方法也会抛出 `ServiceUnavailableError`。请重新调用 `require()` 获取新句柄。
+
+> [!WARNING]
+> **契约与生命周期校验要点**：
+> - `@service_contract` 装饰的类必须**直接继承 `typing.Protocol`**（不可继承其他 Protocol），且所有公开成员均须为 `async def`（不得声明公开同步方法、属性或公开类型标注属性，否则抛 `ValueError`）。
+> - `context.service.provide()` 与 `context.service.attach()` **只能在 `Star.initialize()` 执行期间同步调用**；在 `__init__()`、事件处理器或 `initialize()` 中启动的 `asyncio.create_task()` 内调用都会抛出 `RuntimeError`。
+> - `@requires_services` 中 `ServiceRequirement.plugin_id` 必须全小写、`field` 不能以 `__` 开头；如果组件使用 `__slots__`，须包含所有注入字段名；`on_services_ready()` / `on_services_lost()` 必须是 `async def`。
+> - 服务丢失时，框架会对注入字段执行 `delattr(component, field)`（而非赋值为 `None`）；建议在组件类上为注入字段提供类属性默认值（如 `_echo: "EchoService | None" = None`），避免访问 `self._echo` 时抛出 `AttributeError`。
 
 ### 类型提示和代码补全
 
