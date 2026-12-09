@@ -209,7 +209,7 @@ If your plugin requires another AstrBot plugin, declare it in `metadata.yaml` un
 
 ```yaml
 dependencies:
-  author/provider: ">=1,<2"
+  zhangsan/astrbot_plugin_foo: ">=1,<2"
 ```
 
 Install and enable the required plugins before loading the consumer. AstrBot initializes providers first and rejects a consumer when a requirement is missing, disabled, incompatible, or part of a dependency cycle. Disable active consumers before disabling or uninstalling their provider or replacing it with an incompatible release.
