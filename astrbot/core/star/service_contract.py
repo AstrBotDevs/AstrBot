@@ -1,8 +1,78 @@
 import ast
+import inspect
 import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 _SERVICE_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+_SERVICE_ID_ATTR = "__astrbot_service_id__"
+
+
+def service_contract[Contract](
+    service_id: str,
+) -> Callable[[type[Contract]], type[Contract]]:
+    """Declare the local service ID for a protocol.
+
+    Args:
+        service_id: Local service ID in lowercase kebab case.
+
+    Returns:
+        A decorator that marks the protocol and returns it unchanged.
+
+    Raises:
+        ValueError: If the ID or protocol declaration is invalid.
+    """
+    if not _SERVICE_NAME.fullmatch(service_id):
+        raise ValueError(
+            f"Invalid service name: {service_id!r}. Use lowercase kebab case."
+        )
+
+    def decorate(contract: type[Contract]) -> type[Contract]:
+        if Protocol not in contract.__bases__ or _SERVICE_ID_ATTR in vars(contract):
+            raise ValueError(
+                "Declare a service on a class inheriting directly from Protocol"
+            )
+        methods = [
+            method
+            for name, method in vars(contract).items()
+            if not name.startswith("_")
+        ]
+        if (
+            not methods
+            or any(not inspect.iscoroutinefunction(method) for method in methods)
+            or any(
+                not name.startswith("_")
+                for name in getattr(contract, "__annotations__", {})
+            )
+        ):
+            raise ValueError(
+                "A service protocol must declare only public async methods"
+            )
+        setattr(contract, _SERVICE_ID_ATTR, service_id)
+        return contract
+
+    return decorate
+
+
+def declared_service_id(contract: type) -> str:
+    """Read the ID declared on a service protocol.
+
+    Args:
+        contract: The decorated protocol class, such as `EchoService`.
+
+    Returns:
+        The local service ID.
+
+    Raises:
+        ValueError: If the class has no service declaration of its own.
+    """
+    service_id = vars(contract).get(_SERVICE_ID_ATTR)
+    if not isinstance(service_id, str):
+        raise ValueError(
+            "Pass the protocol decorated with @service_contract to provide()"
+        )
+    return service_id
 
 
 def discover_service_names(root: Path) -> list[str]:

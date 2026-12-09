@@ -266,6 +266,7 @@ export default defineConfig({
                   { text: "接收消息事件", link: "/guides/listen-message-event" },
                   { text: "发送消息", link: "/guides/send-message" },
                   { text: "插件配置", link: "/guides/plugin-config" },
+                  { text: "插件间服务调用", link: "/guides/plugin-services" },
                   {
                     text: "插件可视化视图",
                     collapsed: true,
@@ -571,6 +572,7 @@ export default defineConfig({
                   { text: "Listen to Message Events", link: "/guides/listen-message-event" },
                   { text: "Send Messages", link: "/guides/send-message" },
                   { text: "Plugin Configuration", link: "/guides/plugin-config" },
+                  { text: "Inter-plugin Service Calls", link: "/guides/plugin-services" },
                   {
                     text: "Plugin Views",
                     collapsed: true,

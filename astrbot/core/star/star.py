@@ -91,7 +91,7 @@ class StarMetadata:
     links: dict[str, str | PluginFunding] = field(default_factory=dict)
 
     services: list[str] = field(default_factory=list)
-    """Service names discovered from the plugin's contract directory."""
+    """Service names discovered from stubs or published during initialization."""
 
     @property
     def plugin_id(self) -> str:
