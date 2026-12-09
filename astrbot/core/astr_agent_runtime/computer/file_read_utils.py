@@ -712,8 +712,138 @@ async def _read_local_supported_document_result(
     return combined_output
 
 
-async def read_file_tool_result(
+async def read_file_bytes_tool_result(
+    data: bytes,
+    *,
+    filename: str,
+    offset: int | None,
+    limit: int | None,
+) -> ToolExecResult:
+    """Render in-memory file bytes through the same probe and read limits as FileReadTool.
+
+    Args:
+        data: Raw bytes retrieved from a read-only skill resolver.
+        filename: Logical filename used for document/type hints.
+        offset: Optional 0-based starting line index.
+        limit: Optional maximum number of lines to return.
+
+    Returns:
+        Text output, an image ``CallToolResult``, or an error message string.
+    """
+    _ = filename
+    sample = data[:_FILE_SNIFF_BYTES]
+    probe = _probe_file(sample, size_bytes=len(data))
+
+    if probe.kind == "binary":
+        return "Error reading file: binary files are not supported by this tool."
+
+    if probe.kind == "image":
+        compressed_payload = await _compress_image_bytes_to_base64(data)
+        compressed_base64_data = str(compressed_payload.get("base64", "") or "")
+        if not compressed_base64_data:
+            return "Error reading file: compressed image payload is empty."
+        return mcp.types.CallToolResult(
+            content=[
+                mcp.types.ImageContent(
+                    type="image",
+                    data=compressed_base64_data,
+                    mimeType=str(
+                        compressed_payload.get("mime_type", "") or "image/jpeg"
+                    ),
+                )
+            ]
+        )
+
+    if offset is None and limit is None:
+        if validation_error := _validate_full_text_read_request(probe):
+            return validation_error
+
+    encoding = probe.encoding or "utf-8"
+    decoded = data.decode(encoding, errors="replace").replace("\r\n", "\n")
+    content = _slice_text_by_lines(decoded, offset=offset, limit=limit)
+    if not content:
+        return "No content found at the requested line offset."
+    if validation_error := _validate_text_output(content):
+        return validation_error
+    return content
+
+
+async def resolve_sandbox_skill_file_path(
     booter: ComputerBooter,
+    *,
+    skill_root: str,
+    relative_path: str,
+) -> str:
+    """Resolve and verify a read-only file inside a sandbox skill root.
+
+    Rejects path traversal, symlinks escaping the skill directory, and directories.
+
+    Args:
+        booter: Target sandbox booter instance.
+        skill_root: Authoritative sandbox directory for the cataloged skill.
+        relative_path: Validated relative POSIX path within the skill.
+
+    Returns:
+        Canonical resolved POSIX path inside the sandbox.
+
+    Raises:
+        FileNotFoundError: If the skill root or file does not exist.
+        IsADirectoryError: If the target path is a directory.
+        PermissionError: If a symlink or path escapes the skill root.
+        RuntimeError: If sandbox execution fails unexpectedly.
+    """
+    script = f"""
+import json
+from pathlib import Path
+
+root_raw = Path({skill_root!r})
+rel = {relative_path!r}
+if not root_raw.exists():
+    print(json.dumps({{"error_kind": "not_found", "message": f"Skill root not found: {{root_raw}}"}}))
+    raise SystemExit(0)
+root = root_raw.resolve(strict=True)
+candidate = root / Path(rel)
+if rel == "SKILL.md" and not candidate.exists() and (root / "skill.md").is_file():
+    candidate = root / "skill.md"
+if not candidate.exists() and not candidate.is_symlink():
+    print(json.dumps({{"error_kind": "not_found", "message": f"Skill file not found: {{rel}}"}}))
+    raise SystemExit(0)
+try:
+    resolved = candidate.resolve(strict=True)
+except OSError as exc:
+    print(json.dumps({{"error_kind": "not_found", "message": str(exc)}}))
+    raise SystemExit(0)
+if not resolved.is_relative_to(root):
+    print(json.dumps({{"error_kind": "permission", "message": f"Access denied: symlink or path escapes skill root: {{rel}}"}}))
+    raise SystemExit(0)
+if resolved.is_dir():
+    print(json.dumps({{"error_kind": "is_dir", "message": f"Skill URI points to a directory: {{rel}}"}}))
+    raise SystemExit(0)
+if not resolved.is_file():
+    print(json.dumps({{"error_kind": "permission", "message": f"Skill URI is not a regular file: {{rel}}"}}))
+    raise SystemExit(0)
+print(json.dumps({{"path": resolved.as_posix()}}))
+""".strip()
+    payload = await _exec_python_json(
+        booter,
+        script,
+        action="sandbox skill path resolve",
+    )
+    error_kind = payload.get("error_kind")
+    if error_kind == "not_found":
+        raise FileNotFoundError(str(payload.get("message") or relative_path))
+    if error_kind == "is_dir":
+        raise IsADirectoryError(str(payload.get("message") or relative_path))
+    if error_kind == "permission":
+        raise PermissionError(str(payload.get("message") or relative_path))
+    resolved_path = str(payload.get("path", "") or "").strip()
+    if not resolved_path:
+        raise RuntimeError("sandbox skill path resolve failed: missing resolved path")
+    return resolved_path
+
+
+async def read_file_tool_result(
+    booter: ComputerBooter | None,
     *,
     local_mode: bool,
     path: str,
@@ -725,6 +855,8 @@ async def read_file_tool_result(
     if local_mode:
         probe_payload = await _probe_local_file(path, local_file_descriptor)
     else:
+        if booter is None:
+            raise RuntimeError("Sandbox booter is required for non-local file reads.")
         probe_payload = await _exec_python_json(
             booter,
             _build_probe_script(path),
@@ -765,6 +897,10 @@ async def read_file_tool_result(
                 local_file_descriptor,
             )
         else:
+            if booter is None:
+                raise RuntimeError(
+                    "Sandbox booter is required for non-local file reads."
+                )
             image_payload = await _exec_python_json(
                 booter,
                 _build_image_read_script(path),
@@ -803,6 +939,8 @@ async def read_file_tool_result(
             file_descriptor=local_file_descriptor,
         )
     else:
+        if booter is None:
+            raise RuntimeError("Sandbox booter is required for non-local file reads.")
         text_payload = await _exec_python_json(
             booter,
             _build_text_read_script(

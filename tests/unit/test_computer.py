@@ -679,7 +679,9 @@ class TestShipyardBooter:
     @pytest.mark.asyncio
     async def test_shipyard_booter_init(self):
         """Test ShipyardBooter initialization."""
-        with patch("astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardClient"):
+        with patch(
+            "astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardClient"
+        ):
             from astrbot.core.astr_agent_runtime.computer.booters.shipyard import (
                 ShipyardBooter,
             )
@@ -1036,96 +1038,58 @@ class TestComputerClient:
 
 
 class TestSyncSkillsToSandbox:
-    """Tests for _sync_skills_to_sandbox function."""
+    """Tests for boot-time read-only preset discovery via _sync_skills_to_sandbox."""
 
     @pytest.mark.asyncio
-    async def test_sync_skills_no_skills_dir(self):
-        """Test sync does nothing when skills directory doesn't exist."""
+    async def test_sync_skills_does_not_upload_when_sandbox_has_no_presets(self):
+        """Boot discovery scans presets read-only and never uploads host skills."""
         from astrbot.core.astr_agent_runtime.computer import computer_client
 
         mock_booter = MagicMock()
-        mock_booter.shell.exec = AsyncMock()
+        mock_booter.shell.exec = AsyncMock(
+            return_value={
+                "exit_code": 0,
+                "stdout": '{"managed_skills":[],"skills":[]}',
+            }
+        )
         mock_booter.upload_file = AsyncMock(return_value={"success": True})
 
-        with (
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
-                return_value="/nonexistent/path",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.path.isdir",
-                return_value=False,
-            ),
-        ):
-            await computer_client._sync_skills_to_sandbox(mock_booter)
-            mock_booter.upload_file.assert_not_called()
+        presets = await computer_client._sync_skills_to_sandbox(mock_booter)
+        assert presets == ()
+        mock_booter.upload_file.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_sync_skills_empty_dir(self):
-        """Test sync does nothing when skills directory is empty."""
+    async def test_sync_skills_returns_empty_presets_on_empty_scan_output(self):
+        """Boot discovery degrades gracefully without uploading when scan output is empty."""
         from astrbot.core.astr_agent_runtime.computer import computer_client
 
         mock_booter = MagicMock()
-        mock_booter.shell.exec = AsyncMock()
+        mock_booter.shell.exec = AsyncMock(return_value={"exit_code": 0, "stdout": ""})
         mock_booter.upload_file = AsyncMock(return_value={"success": True})
 
-        with (
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
-                return_value="/tmp/empty",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.path.isdir",
-                return_value=True,
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.Path.iterdir",
-                return_value=iter([]),
-            ),
-        ):
-            await computer_client._sync_skills_to_sandbox(mock_booter)
-            mock_booter.upload_file.assert_not_called()
+        presets = await computer_client._sync_skills_to_sandbox(mock_booter)
+        assert presets == ()
+        mock_booter.upload_file.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_sync_skills_success(self):
-        """Test successful skills sync."""
+    async def test_sync_skills_discovers_native_presets_without_upload(self):
+        """Boot discovery returns native sandbox presets and never uploads host bundles."""
         from astrbot.core.astr_agent_runtime.computer import computer_client
 
         mock_booter = MagicMock()
-        mock_booter.shell.exec = AsyncMock(return_value={"exit_code": 0})
+        mock_booter.shell.exec = AsyncMock(
+            return_value={
+                "exit_code": 0,
+                "stdout": (
+                    '{"managed_skills":[],"skills":['
+                    '{"name":"browser","description":"Built-in browser","path":"/workspace/skills/browser/SKILL.md"}'
+                    "]}"
+                ),
+            }
+        )
         mock_booter.upload_file = AsyncMock(return_value={"success": True})
 
-        mock_skill_file = MagicMock()
-        mock_skill_file.name = "skill.py"
-        mock_skill_file.__str__ = lambda: "/tmp/skills/skill.py"
-
-        with (
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
-                return_value="/tmp/skills",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.path.isdir",
-                return_value=True,
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.Path.iterdir",
-                return_value=iter([mock_skill_file]),
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
-                return_value="/tmp",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.shutil.make_archive",
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.path.exists",
-                return_value=True,
-            ),
-            patch(
-                "astrbot.core.astr_agent_runtime.computer.computer_client.os.remove",
-            ),
-        ):
-            # Should not raise
-            await computer_client._sync_skills_to_sandbox(mock_booter)
+        presets = await computer_client._sync_skills_to_sandbox(mock_booter)
+        assert len(presets) == 1
+        assert presets[0].name == "browser"
+        mock_booter.upload_file.assert_not_called()

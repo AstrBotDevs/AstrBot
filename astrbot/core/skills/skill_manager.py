@@ -4,15 +4,16 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import tempfile
 import uuid
 import zipfile
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 import yaml
@@ -23,6 +24,16 @@ from astrbot.core.resource_settings import (
     SETTINGS_SCOPE,
     ResourceRef,
 )
+from astrbot.core.skills.skill_uri import (
+    SkillCatalog,
+    SkillCatalogEntry,
+    build_skill_root_uri,
+    build_skill_uri,
+    normalize_plugin_uri_id,
+    remote_skill_resolvers,
+    skill_info_to_catalog_entry,
+    workspace_registry,
+)
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_builtin_plugin_path,
     get_astrbot_data_path,
@@ -30,6 +41,11 @@ from astrbot.core.utils.astrbot_path import (
     get_astrbot_skills_path,
     get_astrbot_temp_path,
 )
+
+if TYPE_CHECKING:
+    from astrbot.core.astr_agent_runtime.computer.sandbox_registry import (
+        SandboxInstance,
+    )
 
 SKILLS_CONFIG_FILENAME = "skills.json"
 SANDBOX_SKILLS_CACHE_FILENAME = "sandbox_skills_cache.json"
@@ -155,6 +171,10 @@ class SkillInfo:
     readonly: bool = False
     preset: bool = False
     plugin_id: str | None = None
+    uri: str = ""
+    entry_uri: str = ""
+    source_id: str | None = None
+    lifetime: str = "persistent"
 
     @property
     def resource_ref(self) -> ResourceRef:
@@ -162,13 +182,13 @@ class SkillInfo:
             return ResourceRef(
                 "skill", "plugin", self.plugin_id or self.plugin_name, self.name
             )
-        if self.source_type in {"sandbox_only", "workspace"}:
-            return ResourceRef(
-                "skill",
-                "sandbox" if self.source_type == "sandbox_only" else "workspace",
-                None,
-                self.name,
+        if self.source_type in {"sandbox_only", "sandbox", "workspace", "remote"}:
+            source = (
+                "sandbox"
+                if self.source_type in {"sandbox_only", "sandbox"}
+                else self.source_type
             )
+            return ResourceRef("skill", source, self.source_id, self.name)
         return ResourceRef("skill", "local", None, self.name)
 
 
@@ -210,36 +230,7 @@ def _parse_frontmatter_description(text: str) -> str:
     return description.strip()
 
 
-# Regex for sanitizing paths used in prompt examples — only allow
-# safe path characters to prevent prompt injection via crafted skill paths.
-_SAFE_PATH_RE = re.compile(r"[^\w./ ,()'\-]", re.UNICODE)
-_WINDOWS_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:(?:/|\\)")
-_WINDOWS_UNC_PATH_RE = re.compile(r"^(//|\\\\)[^/\\]+[/\\][^/\\]+")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1F\x7F]")
-
-
-def _is_windows_prompt_path(path: str) -> bool:
-    if os.name != "nt":
-        return False
-    return bool(_WINDOWS_DRIVE_PATH_RE.match(path) or _WINDOWS_UNC_PATH_RE.match(path))
-
-
-def _sanitize_prompt_path_for_prompt(path: str) -> str:
-    if not path:
-        return ""
-
-    if _WINDOWS_DRIVE_PATH_RE.match(path) or _WINDOWS_UNC_PATH_RE.match(path):
-        path = path.replace("\\", "/")
-
-    drive_prefix = ""
-    if _WINDOWS_DRIVE_PATH_RE.match(path):
-        drive_prefix = path[:2]
-        path = path[2:]
-
-    path = path.replace("`", "")
-    path = _CONTROL_CHARS_RE.sub("", path)
-    sanitized = _SAFE_PATH_RE.sub("", path)
-    return f"{drive_prefix}{sanitized}"
 
 
 def _sanitize_prompt_description(description: str) -> str:
@@ -255,96 +246,122 @@ def _sanitize_skill_display_name(name: str) -> str:
     return "<invalid_skill_name>"
 
 
-def _build_skill_read_command_example(path: str) -> str:
-    if path == "<skills_root>/<skill_name>/SKILL.md":
-        return f"cat {path}"
-    if _is_windows_prompt_path(path):
-        # Prompt examples always use forward slashes regardless of the host
-        # OS (os.path.normpath would emit backslashes on Windows).
-        command = "type"
-        path_arg = '"' + path.replace("\\", "/") + '"'
+def _resolve_prompt_entry_uri(skill: SkillInfo | SkillCatalogEntry) -> str:
+    if skill.entry_uri:
+        candidate = skill.entry_uri
     else:
-        command = "cat"
-        path_arg = shlex.quote(path)
-    return f"{command} {path_arg}"
+        safe_name = (
+            skill.name
+            if _SKILL_NAME_RE.fullmatch(skill.name) and skill.name not in {".", ".."}
+            else "invalid-skill"
+        )
+        if skill.source_type == "plugin":
+            raw_id = (
+                skill.source_id
+                or skill.plugin_id
+                or skill.plugin_name
+                or skill.source_label
+                or "plugin"
+            )
+            candidate = build_skill_uri(
+                "plugin",
+                safe_name,
+                "SKILL.md",
+                source_id=normalize_plugin_uri_id(raw_id),
+            )
+        elif skill.source_type == "workspace":
+            candidate = build_skill_uri(
+                "workspace",
+                safe_name,
+                "SKILL.md",
+                source_id=skill.source_id or "ws-session",
+            )
+        elif skill.source_type in {"sandbox_only", "sandbox"}:
+            candidate = build_skill_uri(
+                "sandbox",
+                safe_name,
+                "SKILL.md",
+                source_id=skill.source_id or "sbx-default",
+            )
+        elif skill.source_type == "remote":
+            candidate = build_skill_uri(
+                "remote",
+                safe_name,
+                "SKILL.md",
+                source_id=skill.source_id or "remote",
+            )
+        else:
+            candidate = build_skill_uri("data", safe_name, "SKILL.md")
+    sanitized = _CONTROL_CHARS_RE.sub("", candidate.replace("`", ""))
+    return sanitized
 
 
-def build_skills_prompt(skills: list[SkillInfo]) -> str:
-    """Build the skills section of the system prompt.
+def build_skills_prompt(skills: Sequence[SkillInfo | SkillCatalogEntry]) -> str:
+    """Build the skills section of the system prompt using ``astrbot://skill/...`` URIs.
 
     Args:
-        skills: Available skills, which may share a name across sources.
+        skills: Available skills or catalog entries, which may share a name across sources.
 
     Returns:
-        The skill inventory with file paths and source labels for shared names.
+        The skill inventory with canonical entry URIs and on-demand read/upload rules.
     """
     skills_lines: list[str] = []
-    example_path = ""
+    example_uri = ""
     name_counts = Counter(skill.name for skill in skills)
     for skill in skills:
         display_name = _sanitize_skill_display_name(skill.name)
         if name_counts[skill.name] > 1:
             ref = skill.resource_ref
-            source = quote(ref.source_id or ref.source, safe="/")
+            if ref is not None:
+                source = quote(ref.source_id or ref.source, safe="/")
+            else:
+                source = quote(skill.source_id or skill.source_type, safe="/")
             display_name += f" ({source})"
 
         description = skill.description or "No description"
-        if skill.source_type in {"sandbox_only", "workspace"}:
+        if skill.source_type in {"sandbox_only", "sandbox", "workspace", "remote"}:
             description = _sanitize_prompt_description(description)
             if not description:
                 description = "Read SKILL.md for details."
 
-        if skill.source_type == "sandbox_only":
-            # Prefer the actual path from sandbox cache if available
-            rendered_path = _sanitize_prompt_path_for_prompt(skill.path)
-            if not rendered_path:
-                rendered_path = _default_sandbox_skill_path(skill.name)
-        else:
-            rendered_path = _sanitize_prompt_path_for_prompt(skill.path)
-            if not rendered_path:
-                rendered_path = "<skills_root>/<skill_name>/SKILL.md"
-
+        rendered_uri = _resolve_prompt_entry_uri(skill)
         skills_lines.append(
-            f"- **{display_name}**: {description}\n  File: `{rendered_path}`"
+            f"- **{display_name}**: {description}\n  URI: `{rendered_uri}`"
         )
-        if not example_path:
-            example_path = rendered_path
+        if not example_uri:
+            example_uri = rendered_uri
     skills_block = "\n".join(skills_lines)
-    # Sanitize example_path — it may originate from sandbox cache (untrusted)
-    if example_path == "<skills_root>/<skill_name>/SKILL.md":
-        example_path = "<skills_root>/<skill_name>/SKILL.md"
-    else:
-        example_path = _sanitize_prompt_path_for_prompt(example_path)
-        example_path = example_path or "<skills_root>/<skill_name>/SKILL.md"
-    example_command = _build_skill_read_command_example(example_path)
+    example_uri = example_uri or "astrbot://skill/data/<skill-id>/SKILL.md"
 
     return (
         "## Skills\n\n"
-        "You have specialized skills — reusable instruction bundles stored "
-        "in `SKILL.md` files. Each skill has a **name** and a **description** "
-        "that tells you what it does and when to use it.\n\n"
+        "You have specialized skills — reusable instruction bundles addressed "
+        "by `astrbot://skill/...` virtual resource URIs. Each skill has a **name**, "
+        "a **description**, and an entry `SKILL.md` URI.\n\n"
         "### Available skills\n\n"
         f"{skills_block}\n\n"
         "### Skill rules\n\n"
         "1. **Discovery** — The list above is the complete skill inventory "
         "for this session. Full instructions are in the referenced "
-        "`SKILL.md` file.\n"
+        "`SKILL.md` URI.\n"
         "2. **When to trigger** — Use a skill if the user names it "
         "explicitly, or if the task clearly matches the skill's description. "
         "*Never silently skip a matching skill* — either use it or briefly "
         "explain why you chose not to.\n"
         "3. **Mandatory grounding** — Before executing any skill you MUST "
-        "first read its `SKILL.md` in full using the **absolute path** "
-        "shown above. Use an available, permitted file-reading tool first, "
-        "or an available, permitted shell command compatible with the "
-        f"current runtime shell (e.g. `{example_command}`). "
+        "first read its `SKILL.md` in full using `astrbot_file_read_tool` with "
+        f'the exact `astrbot://skill/...` URI shown above (e.g. `astrbot_file_read_tool(path="{example_uri}")`). '
+        "Reading a skill URI never copies or uploads files. "
         "Never rely on memory or assumptions about a skill's content.\n"
         "4. **Progressive disclosure** — Load only what is directly "
         "referenced from `SKILL.md`:\n"
-        "   - If `scripts/` exist, prefer running or patching them over "
-        "rewriting code from scratch.\n"
-        "   - If `assets/` or templates exist, reuse them.\n"
-        "   - Do NOT bulk-load every file in the skill directory.\n"
+        "   - Read referenced files using `astrbot_file_read_tool` with their "
+        "`astrbot://skill/.../<relative-path>` URI.\n"
+        "   - If a script or asset must execute inside a sandbox, explicitly "
+        'upload only that single file with `astrbot_upload_file(local_path="astrbot://skill/...")` '
+        "(optionally passing `sandbox_id` to target a specific sandbox) and run "
+        "the returned sandbox path.\n"
+        "   - Do NOT bulk-load or recursively copy every file in the skill directory.\n"
         "5. **Coordination** — When multiple skills apply, pick the minimal "
         "set needed. Announce which skill(s) you are using and why "
         "(one short line). Prefer `astrbot_*` tools when running skill "
@@ -458,15 +475,20 @@ class SkillManager:
         return None
 
     def list_workspace_skills(
-        self, workspace_root: str | Path | None
+        self,
+        workspace_root: str | Path | None,
+        *,
+        workspace_id: str | None = None,
     ) -> list[SkillInfo]:
         """List request-scoped skills from a session workspace.
 
         Args:
             workspace_root: The current session workspace directory.
+            workspace_id: Optional opaque workspace ID; auto-assigned when omitted.
 
         Returns:
-            Skills discovered under ``<workspace_root>/skills``.
+            Skills discovered under ``<workspace_root>/skills`` with opaque
+            ``astrbot://skill/workspace/<workspace-id>/...`` URIs.
         """
         if not workspace_root:
             return []
@@ -487,6 +509,9 @@ class SkillManager:
         except OSError:
             return []
 
+        resolved_workspace_id = workspace_id or workspace_registry.get_or_register(
+            resolved_workspace_root
+        )
         skills: list[SkillInfo] = []
         for skill_dir in skill_dirs:
             if not skill_dir.is_dir():
@@ -519,6 +544,12 @@ class SkillManager:
             except (OSError, UnicodeError):
                 description = ""
 
+            root_uri = build_skill_root_uri(
+                "workspace", skill_name, source_id=resolved_workspace_id
+            )
+            entry_uri = build_skill_uri(
+                "workspace", skill_name, "SKILL.md", source_id=resolved_workspace_id
+            )
             skills.append(
                 SkillInfo(
                     name=skill_name,
@@ -529,6 +560,10 @@ class SkillManager:
                     source_label="workspace",
                     local_exists=True,
                     readonly=True,
+                    uri=root_uri,
+                    entry_uri=entry_uri,
+                    source_id=resolved_workspace_id,
+                    lifetime="session",
                 )
             )
 
@@ -603,14 +638,19 @@ class SkillManager:
         self._save_sandbox_skills_cache(cache)
 
     def get_sandbox_skills_cache_status(self) -> dict[str, object]:
-        cache = self._load_sandbox_skills_cache()
-        skills = cache.get("skills", [])
-        count = len(skills) if isinstance(skills, list) else 0
+        """Return live per-instance sandbox preset discovery status."""
+        from astrbot.core.astr_agent_runtime.computer.sandbox_registry import (
+            sandbox_registry,
+        )
+
+        active_instances = sandbox_registry.list_all_active()
+        preset_count = sum(len(inst.preset_skills) for inst in active_instances)
         return {
-            "exists": os.path.exists(self.sandbox_skills_cache_path),
-            "ready": count > 0,
-            "count": count,
-            "updated_at": cache.get("updated_at"),
+            "exists": bool(active_instances),
+            "ready": bool(active_instances),
+            "count": preset_count,
+            "active_sandboxes": len(active_instances),
+            "updated_at": None,
         }
 
     def list_skills(
@@ -620,15 +660,21 @@ class SkillManager:
         runtime: str = "local",
         show_sandbox_path: bool = True,
         include_same_names: bool = False,
+        session_id: str | None = None,
+        sandbox_instances: Sequence[SandboxInstance] | None = None,
     ) -> list[SkillInfo]:
-        """List all skills.
+        """List skills with authoritative source attribution and canonical URIs.
 
-        show_sandbox_path: If True and runtime is "sandbox",
-            return the path as it would appear in the sandbox environment,
-            otherwise return the local filesystem path.
+        Global ``sandbox_skills_cache.json`` is never consulted for source
+        resolution; sandbox presets come exclusively from active per-instance
+        sandbox catalogs.
         """
+        from astrbot.core.astr_agent_runtime.computer.sandbox_registry import (
+            sandbox_registry,
+        )
         from astrbot.core.star.star import star_registry
 
+        _ = show_sandbox_path
         skill_configs = self._legacy_switches()
         scoped = {
             row.key: row.value["val"] for row in sp.range_get(SETTINGS_SCOPE, "global")
@@ -638,33 +684,8 @@ class SkillManager:
             for entry in star_registry
             if entry.root_dir_name
         }
-        skills_by_name: dict[str, SkillInfo] = {}
+        skills_by_key: dict[str, SkillInfo] = {}
 
-        sandbox_cached_paths: dict[tuple[str, str], str] = {}
-        sandbox_cached_descriptions: dict[str, str] = {}
-        cache_for_paths = self._load_sandbox_skills_cache()
-        for item in cache_for_paths.get("skills", []):
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("name", "") or "").strip()
-            if not _is_valid_skill_name(name) or not _SKILL_NAME_RE.fullmatch(name):
-                continue
-            plugin_dir = item.get("plugin_dir", "")
-            if not isinstance(plugin_dir, str) or (
-                plugin_dir and not re.fullmatch(r"[0-9a-f]{64}", plugin_dir)
-            ):
-                continue
-            sandbox_cached_paths[(plugin_dir, name)] = (
-                _normalize_cached_sandbox_skill_path(
-                    name, str(item.get("path", "") or ""), plugin_dir
-                )
-            )
-            if not plugin_dir:
-                sandbox_cached_descriptions[name] = str(
-                    item.get("description", "") or ""
-                )
-
-        claimed_sandbox_names: set[str] = set()
         try:
             local_skill_dirs = sorted(Path(self.skills_root).iterdir())
         except OSError as exc:
@@ -686,7 +707,6 @@ class SkillManager:
             except OSError as exc:
                 logger.warning(f"Skip unreadable skill directory {entry}: {exc}")
                 continue
-            claimed_sandbox_names.add(skill_name)
             ref = ResourceRef("skill", "local", None, skill_name)
             active = scoped.get(ref.key, {}).get(
                 "enabled", skill_configs.get(skill_name, {}).get("active", True)
@@ -699,27 +719,29 @@ class SkillManager:
                 description = _parse_frontmatter_description(content)
             except Exception:
                 description = ""
-            sandbox_exists = (
-                runtime == "sandbox" and skill_name in sandbox_cached_descriptions
+            path_str = str(skill_md).replace("\\", "/")
+            root_uri = (
+                build_skill_root_uri("data", skill_name)
+                if _SKILL_NAME_RE.fullmatch(skill_name)
+                else ""
             )
-            source_type = "both" if sandbox_exists else "local_only"
-            source_label = "synced" if sandbox_exists else "local"
-            if runtime == "sandbox" and show_sandbox_path:
-                path_str = sandbox_cached_paths.get(
-                    ("", skill_name)
-                ) or _default_sandbox_skill_path(skill_name)
-            else:
-                path_str = str(skill_md)
-            path_str = path_str.replace("\\", "/")
-            skills_by_name[ref.key if include_same_names else skill_name] = SkillInfo(
+            entry_uri = (
+                build_skill_uri("data", skill_name, "SKILL.md") if root_uri else ""
+            )
+            dedupe_key = (root_uri or ref.key) if include_same_names else skill_name
+            skills_by_key[dedupe_key] = SkillInfo(
                 name=skill_name,
                 description=description,
                 path=path_str,
                 active=active,
-                source_type=source_type,
-                source_label=source_label,
+                source_type="local_only",
+                source_label="local",
                 local_exists=True,
-                sandbox_exists=sandbox_exists,
+                sandbox_exists=False,
+                uri=root_uri,
+                entry_uri=entry_uri,
+                source_id=None,
+                lifetime="persistent",
             )
 
         for (
@@ -728,10 +750,18 @@ class SkillManager:
             skill_dir,
             preset,
         ) in self._iter_plugin_skill_dirs():
-            ref = ResourceRef(
-                "skill", "plugin", plugins.get(plugin_name, plugin_name), skill_name
+            resolved_plugin_id = plugins.get(plugin_name)
+            stable_plugin_id = resolved_plugin_id or plugin_name
+            plugin_uri_id = normalize_plugin_uri_id(stable_plugin_id)
+            root_uri = build_skill_root_uri(
+                "plugin", skill_name, source_id=plugin_uri_id
             )
-            if (ref.key if include_same_names else skill_name) in skills_by_name:
+            entry_uri = build_skill_uri(
+                "plugin", skill_name, "SKILL.md", source_id=plugin_uri_id
+            )
+            ref = ResourceRef("skill", "plugin", stable_plugin_id, skill_name)
+            dedupe_key = root_uri if include_same_names else skill_name
+            if dedupe_key in skills_by_key:
                 continue
             try:
                 skill_md = _normalize_skill_markdown_path(
@@ -744,9 +774,6 @@ class SkillManager:
                 continue
             if skill_md is None:
                 continue
-            if cache_for_paths["version"] == 1:
-                # A flat cache can still contain copies uploaded by old sync code.
-                claimed_sandbox_names.add(skill_name)
             active = scoped.get(ref.key, {}).get(
                 "enabled", skill_configs.get(skill_name, {}).get("active", True)
             )
@@ -758,57 +785,136 @@ class SkillManager:
                 description = _parse_frontmatter_description(content)
             except Exception:
                 description = ""
-            sandbox_dir = sandbox_skill_directory(skill_name, ref.source_id)
-            cached_path = sandbox_cached_paths.get(
-                (sandbox_dir.parent.name, skill_name)
-            )
-            sandbox_exists = runtime == "sandbox" and cached_path is not None
-            if runtime == "sandbox" and show_sandbox_path:
-                path_str = cached_path or _default_sandbox_skill_path(sandbox_dir)
-            else:
-                path_str = str(skill_md)
-            skills_by_name[ref.key if include_same_names else skill_name] = SkillInfo(
+            skills_by_key[dedupe_key] = SkillInfo(
                 name=skill_name,
                 description=description,
-                path=path_str.replace("\\", "/"),
+                path=str(skill_md).replace("\\", "/"),
                 active=active,
                 source_type="plugin",
                 source_label=plugin_name,
                 local_exists=True,
-                sandbox_exists=sandbox_exists,
+                sandbox_exists=False,
                 plugin_name=plugin_name,
-                plugin_id=plugins.get(plugin_name),
+                plugin_id=resolved_plugin_id,
                 readonly=True,
                 preset=preset,
+                uri=root_uri,
+                entry_uri=entry_uri,
+                source_id=plugin_uri_id,
+                lifetime="persistent",
             )
 
         if runtime == "sandbox":
-            for skill_name, description in sandbox_cached_descriptions.items():
-                if skill_name in claimed_sandbox_names or (
-                    not include_same_names and skill_name in skills_by_name
-                ):
-                    continue
-                ref = ResourceRef("skill", "sandbox", None, skill_name)
-                # For sandbox_only skills, show_sandbox_path is implicitly True
-                # since there is no local path to show. Always prefer the
-                # actual path from sandbox cache.
-                path_str = sandbox_cached_paths[("", skill_name)]
-                skills_by_name[ref.key if include_same_names else skill_name] = (
-                    SkillInfo(
-                        name=skill_name,
-                        description=description,
-                        path=path_str.replace("\\", "/"),
+            if sandbox_instances is not None:
+                instances = [inst for inst in sandbox_instances if inst.active]
+            elif session_id is not None:
+                instances = sandbox_registry.list_for_session(session_id)
+            else:
+                instances = sandbox_registry.list_all_active()
+
+            for instance in instances:
+                for preset_skill in instance.preset_skills:
+                    if not _is_valid_skill_name(
+                        preset_skill.name
+                    ) or not _SKILL_NAME_RE.fullmatch(preset_skill.name):
+                        continue
+                    root_uri = build_skill_root_uri(
+                        "sandbox",
+                        preset_skill.name,
+                        source_id=instance.sandbox_id,
+                    )
+                    entry_uri = build_skill_uri(
+                        "sandbox",
+                        preset_skill.name,
+                        "SKILL.md",
+                        source_id=instance.sandbox_id,
+                    )
+                    dedupe_key = root_uri if include_same_names else preset_skill.name
+                    if dedupe_key in skills_by_key:
+                        continue
+                    skills_by_key[dedupe_key] = SkillInfo(
+                        name=preset_skill.name,
+                        description=preset_skill.description,
+                        path=preset_skill.sandbox_path.replace("\\", "/"),
                         active=True,
                         source_type="sandbox_only",
-                        source_label="sandbox_preset",
+                        source_label=f"sandbox:{instance.sandbox_id}",
                         local_exists=False,
                         sandbox_exists=True,
+                        readonly=True,
+                        uri=root_uri,
+                        entry_uri=entry_uri,
+                        source_id=instance.sandbox_id,
+                        lifetime="sandbox",
                     )
-                )
 
-        return sorted(skills_by_name.values(), key=lambda skill: skill.name)
+        return sorted(skills_by_key.values(), key=lambda skill: (skill.name, skill.uri))
+
+    async def build_catalog_async(
+        self,
+        *,
+        skills: Sequence[SkillInfo],
+        workspace_root: str | Path | None = None,
+        workspace_id: str | None = None,
+        include_remote: bool = True,
+    ) -> SkillCatalog:
+        """Build an immutable ``SkillCatalog`` binding every URI to its source resolver."""
+        entries: list[SkillCatalogEntry] = [
+            skill_info_to_catalog_entry(skill) for skill in skills
+        ]
+        if workspace_root is not None:
+            for ws_skill in self.list_workspace_skills(
+                workspace_root, workspace_id=workspace_id
+            ):
+                entries.append(skill_info_to_catalog_entry(ws_skill))
+        if include_remote:
+            for provider_id, resolver in remote_skill_resolvers.items():
+                try:
+                    descriptors = await resolver.list_skills()
+                except Exception as exc:
+                    logger.warning(
+                        "[Skills] Failed to list remote skills from provider %s: %s",
+                        provider_id,
+                        exc,
+                    )
+                    continue
+                for desc in descriptors:
+                    if not _is_valid_skill_name(
+                        desc.skill_id
+                    ) or not _SKILL_NAME_RE.fullmatch(desc.skill_id):
+                        continue
+                    root_uri = build_skill_root_uri(
+                        "remote", desc.skill_id, source_id=provider_id
+                    )
+                    entry_uri = build_skill_uri(
+                        "remote",
+                        desc.skill_id,
+                        desc.entry_relative_path or "SKILL.md",
+                        source_id=provider_id,
+                    )
+                    entries.append(
+                        SkillCatalogEntry(
+                            uri=root_uri,
+                            entry_uri=entry_uri,
+                            name=desc.skill_id,
+                            description=desc.description,
+                            source_type="remote",
+                            source_id=provider_id,
+                            source_label=f"remote:{provider_id}",
+                            readonly=desc.readonly,
+                            lifetime="remote",
+                            remote_resolver=resolver,
+                            resource_ref=ResourceRef(
+                                "skill", "remote", provider_id, desc.skill_id
+                            ),
+                            active=True,
+                        )
+                    )
+        deduped = {entry.uri: entry for entry in entries}
+        return SkillCatalog(deduped.values())
 
     def is_sandbox_only_skill(self, name: str) -> bool:
+        """Return True only when ``name`` exists solely as a live sandbox preset."""
         if not _is_valid_skill_name(name):
             return False
         skills_root = Path(self.skills_root)
@@ -822,16 +928,15 @@ class SkillManager:
             and _normalize_skill_markdown_path(skill_dir, rename_legacy=False)
             is not None
         )
-        if skill_md_exists:
+        if skill_md_exists or self.is_plugin_skill(name):
             return False
-        cache = self._load_sandbox_skills_cache()
-        skills = cache.get("skills", [])
-        if not isinstance(skills, list):
-            return False
-        for item in skills:
-            if not isinstance(item, dict):
-                continue
-            if not item.get("plugin_dir") and str(item.get("name", "")).strip() == name:
+
+        from astrbot.core.astr_agent_runtime.computer.sandbox_registry import (
+            sandbox_registry,
+        )
+
+        for instance in sandbox_registry.list_all_active():
+            if any(preset.name == name for preset in instance.preset_skills):
                 return True
         return False
 

@@ -11,6 +11,7 @@ from astrbot.core.agent.runtime import (
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.skills.skill_manager import SkillInfo
+from astrbot.core.skills.skill_uri import SkillCatalog
 from astrbot.core.star.context import Context
 
 
@@ -30,6 +31,8 @@ class AstrAgentContext:
     """Core-authorized plugin tools, separate from native runtime capabilities."""
     plugin_skills: list[SkillInfo] | None = None
     """Core-authorized plugin skills available for delegation."""
+    skill_catalog: SkillCatalog | None = None
+    """Request-scoped filtered skill catalog authorizing Skill URI access."""
     agent_session: AgentSessionRef | None = None
     """The current agent's runtime address, retained when it delegates work."""
     _runtime: AgentRuntime | None = None

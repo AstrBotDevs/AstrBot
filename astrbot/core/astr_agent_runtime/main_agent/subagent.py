@@ -179,6 +179,7 @@ async def begin_main_agent(
         permissions=original.permissions,
         plugin_tools=original.plugin_tools,
         plugin_skills=original.plugin_skills,
+        skill_catalog=original.skill_catalog,
         agent_session=original.agent_session,
         _runtime=runtime,
         subagent_scope=scope,

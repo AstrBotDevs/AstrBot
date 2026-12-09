@@ -53,6 +53,12 @@ from astrbot.core.astr_agent_runtime.computer.local_file_security import (
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
 from astrbot.core.message.components import File, Image
+from astrbot.core.skills.skill_resource_io import (
+    read_skill_uri_resource,
+    resolve_target_sandbox,
+    upload_skill_uri_resource,
+)
+from astrbot.core.skills.skill_uri import is_skill_uri
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_builtin_plugin_path,
     get_astrbot_plugin_path,
@@ -331,7 +337,10 @@ class FileReadTool(FunctionTool):
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path of the file to read. If relative, will be in workspace root.",
+                    "description": (
+                        "Path of the file to read, or a Skill resource URI "
+                        "(`astrbot://skill/...`). If relative, will be in workspace root."
+                    ),
                 },
                 "offset": {
                     "type": "integer",
@@ -369,6 +378,25 @@ class FileReadTool(FunctionTool):
         permission_error = check_local_file_permission(context)
         if permission_error:
             return permission_error
+        if is_skill_uri(path):
+            try:
+                offset, limit = self._validate_read_window(offset, limit)
+                return await read_skill_uri_resource(
+                    context,
+                    path,
+                    offset=offset,
+                    limit=limit,
+                )
+            except IsADirectoryError:
+                return (
+                    f"Error: '{path.strip()}' is a directory, not a file. "
+                    "Pass a Skill file URI pointing to a specific file."
+                )
+            except (PermissionError, ValueError, FileNotFoundError) as exc:
+                return f"Error: {exc}"
+            except Exception as exc:
+                logger.error(f"Error reading skill URI {path}: {exc}")
+                return f"Error reading file: {exc}"
         local_env = is_local_runtime(context)
         restricted = _is_restricted_env(context)
         current_workspace_root = (
@@ -471,6 +499,11 @@ class FileWriteTool(FunctionTool):
         permission_error = check_local_file_permission(context)
         if permission_error:
             return permission_error
+        if is_skill_uri(path):
+            return (
+                "Error: Skill URIs (`astrbot://...`) are read-only virtual "
+                "resources and cannot be modified."
+            )
         local_env = is_local_runtime(context)
         restricted = _is_restricted_env(context)
         current_workspace_root = (
@@ -588,6 +621,11 @@ class FileEditTool(FunctionTool):
         permission_error = check_local_file_permission(context)
         if permission_error:
             return permission_error
+        if is_skill_uri(path):
+            return (
+                "Error: Skill URIs (`astrbot://...`) are read-only virtual "
+                "resources and cannot be modified."
+            )
         local_env = is_local_runtime(context)
         restricted = _is_restricted_env(context)
         current_workspace_root = (
@@ -956,10 +994,10 @@ class GrepTool(FunctionTool):
 class FileUploadTool(FunctionTool):
     name: str = "astrbot_upload_file"
     description: str = (
-        "Transfer a file FROM the host machine INTO the sandbox so that sandbox "
-        "code can access it. Use this when the user sends/attaches a file and you "
-        "need to process it inside the sandbox. The local_path must point to an "
-        "existing file on the host filesystem."
+        "Transfer a single file INTO a sandbox so that sandbox code can access it. "
+        "Accepts either a host filesystem path (admin-only) or an authorized Skill "
+        "file URI (`astrbot://skill/...`) to upload an individual skill script or "
+        "asset on demand."
     )
     parameters: dict = field(
         default_factory=lambda: {
@@ -967,12 +1005,18 @@ class FileUploadTool(FunctionTool):
             "properties": {
                 "local_path": {
                     "type": "string",
-                    "description": "Absolute path to the file on the host filesystem that will be copied into the sandbox.",
+                    "description": (
+                        "Absolute path to a host file, or a single Skill file URI "
+                        "(`astrbot://skill/...`) to upload into the sandbox."
+                    ),
                 },
-                # "remote_path": {
-                #     "type": "string",
-                #     "description": "The filename to use in the sandbox. If not provided, file will be saved to the working directory with the same name as the local file.",
-                # },
+                "sandbox_id": {
+                    "type": "string",
+                    "description": (
+                        "Optional target sandbox instance ID. Omit to use the "
+                        "session's default sandbox."
+                    ),
+                },
             },
             "required": ["local_path"],
         }
@@ -982,14 +1026,35 @@ class FileUploadTool(FunctionTool):
         self,
         context: ContextWrapper[AstrAgentContext],
         local_path: str,
+        sandbox_id: str | None = None,
     ) -> str | None:
+        if is_skill_uri(local_path):
+            try:
+                return await upload_skill_uri_resource(
+                    context,
+                    local_path,
+                    sandbox_id=sandbox_id,
+                    booter_getter=get_booter,
+                )
+            except IsADirectoryError:
+                return (
+                    f"Error: '{local_path.strip()}' is a directory. "
+                    "Only a single Skill file URI can be uploaded at a time."
+                )
+            except (PermissionError, ValueError, FileNotFoundError) as exc:
+                return f"Error: {exc}"
+            except Exception as exc:
+                logger.error(f"Error uploading skill URI {local_path}: {exc}")
+                return f"Error uploading file: {exc}"
+
         if permission_error := check_admin_permission(context, "File upload/download"):
             return permission_error
-        sb = await get_booter(
-            context.context.context,
-            context.context.event.unified_msg_origin,
-        )
         try:
+            sb, _ = await resolve_target_sandbox(
+                context,
+                sandbox_id=sandbox_id,
+                booter_getter=get_booter,
+            )
             # Check if file exists
             if not os.path.exists(local_path):
                 return f"Error: File does not exist: {local_path}"
@@ -1001,7 +1066,7 @@ class FileUploadTool(FunctionTool):
             remote_path = os.path.basename(local_path)
 
             # Upload file to sandbox
-            result = await sb.upload_file(local_path, remote_path)
+            result = await cast(Any, sb).upload_file(local_path, remote_path)
             logger.debug(f"Upload result: {result}")
             success = result.get("success", False)
 
@@ -1012,6 +1077,8 @@ class FileUploadTool(FunctionTool):
             logger.info(f"File {local_path} uploaded to sandbox at {file_path}")
 
             return f"File uploaded successfully to {file_path}"
+        except (PermissionError, ValueError) as exc:
+            return f"Error: {exc}"
         except Exception as e:
             logger.error(f"Error uploading file {local_path}: {e}")
             return f"Error uploading file: {str(e)}"
