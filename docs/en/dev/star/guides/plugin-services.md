@@ -140,8 +140,7 @@ dependencies:
   team-alpha/image-tools: ">=1.2,<2"
 ```
 
-- Set the **lower bound** to the earliest compatible plugin release that provides the required contract. This example assumes the required contract was introduced in `1.2`.
-- Set the **upper bound** below the next major version in most cases. This example uses `<2` to allow compatible `1.x` releases. Widen the range after verifying compatibility with the next major version.
+The version range depends on the consumer’s actual compatibility. For example, `>=1.2,<2` is a suggested starting point if the required contract first appeared in `1.2` and you have verified compatibility only with `1.x`. You can declare a wider range if you have verified compatibility with other major versions.
 
 With this declaration, AstrBot checks that the provider is enabled and satisfies the version range before loading the consumer. Features that can operate with reduced functionality can look up the service on demand and handle its absence.
 
