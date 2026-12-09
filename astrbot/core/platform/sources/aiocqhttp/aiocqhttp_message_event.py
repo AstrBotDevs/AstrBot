@@ -137,6 +137,18 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
                 **routing_params,
             )
         elif not is_group and isinstance(session_id_int, int):
+            # Only a real incoming temporary private event supplies a source group.
+            if (
+                isinstance(event, Event)
+                and event.get("message_type") == "private"
+                and event.get("sub_type") == "group"
+            ):
+                sender = event.get("sender")
+                source_group_id = (
+                    sender.get("group_id") if isinstance(sender, dict) else None
+                )
+                if type(source_group_id) is int and source_group_id > 0:
+                    routing_params["group_id"] = source_group_id
             await bot.send_private_msg(
                 user_id=session_id_int,
                 message=messages,
