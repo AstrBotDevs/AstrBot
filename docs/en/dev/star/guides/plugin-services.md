@@ -31,6 +31,8 @@ class EchoService(Protocol):
         ...
 ```
 
+Keep published service contracts stable. Within a plugin major version, preserve existing service IDs and keep existing calls compatible. For breaking changes such as removing a method, adding a required parameter, or changing a return structure in an incompatible way, **increment the provider plugin’s major version** and include migration instructions in the release notes.
+
 ### Register the implementation
 
 Define a standalone `EchoServiceImpl` class that inherits from `EchoService`. Pass the protocol class and an implementation instance as a tuple to `provide()` in the plugin's `initialize()` method. The registry reads the ID from the protocol and publishes the service after `initialize()` returns successfully.
@@ -128,6 +130,19 @@ async def echo_from_provider(ctx: Context, text: str) -> str:
     )
     return await service.echo(text)
 ```
+
+### Declare a provider plugin dependency (optional)
+
+If the consumer needs a provider to function, declare an [AstrBot plugin dependency](../plugin-new.md#declare-astrbot-plugin-dependencies) in the consumer’s `metadata.yaml`. Use the provider’s plugin ID as the key and a quoted PEP 440 version range as the value.
+
+```yaml
+dependencies:
+  team-alpha/image-tools: ">=1.2,<2"
+```
+
+The version range depends on the consumer’s actual compatibility. For example, `>=1.2,<2` is a suggested starting point if the required contract first appeared in `1.2` and you have verified compatibility only with `1.x`. You can declare a wider range if you have verified compatibility with other major versions.
+
+With this declaration, AstrBot checks that the provider is enabled and satisfies the version range before loading the consumer. Features that can operate with reduced functionality can look up the service on demand and handle its absence.
 
 ### Handle unavailable services
 

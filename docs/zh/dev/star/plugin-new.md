@@ -207,6 +207,17 @@ AstrBot 采用在运行时注入插件的机制。因此，在调试插件时，
 
 如果插件加载失败，在 `已安装` 页面找到标记为 `加载失败` 的插件卡片。修复后点击卡片上的刷新图标重载插件。
 
+### 声明 AstrBot 插件依赖
+
+如果插件依赖另一个 AstrBot 插件，在 `metadata.yaml` 的 `dependencies` 下声明。键使用提供方元数据中的 `author/name`，值使用加引号的 PEP 440 版本范围。
+
+```yaml
+dependencies:
+  zhangsan/astrbot_plugin_foo: ">=1,<2"
+```
+
+加载消费方之前，先安装并启用它依赖的插件。AstrBot 会先初始化提供方，遇到依赖缺失、被禁用、版本不兼容或存在循环时，会拒绝加载消费方。要禁用、卸载提供方或将它替换为不兼容的版本，先禁用正在运行的消费方。
+
 ### 声明第三方 Python 依赖
 
 如果插件使用第三方 Python 库，请在插件根目录的 `requirements.txt` 中声明依赖。AstrBot 会通过 pip 安装这些依赖。

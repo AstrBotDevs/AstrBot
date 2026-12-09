@@ -203,6 +203,17 @@ After modifying the plugin code, open `Extensions → Plugins` in the AstrBot We
 
 If the plugin fails to load, find its card marked `Failed to load` under `Installed`. After fixing the issue, click the refresh icon on the card to reload it.
 
+### Declare AstrBot Plugin Dependencies
+
+If your plugin requires another AstrBot plugin, declare it in `metadata.yaml` under `dependencies`. Use the provider's `author/name` from its own metadata and a quoted PEP 440 version range.
+
+```yaml
+dependencies:
+  zhangsan/astrbot_plugin_foo: ">=1,<2"
+```
+
+Install and enable the required plugins before loading the consumer. AstrBot initializes providers first and rejects a consumer when a requirement is missing, disabled, incompatible, or part of a dependency cycle. Disable active consumers before disabling or uninstalling their provider or replacing it with an incompatible release.
+
 ### Declare Third-Party Python Dependencies
 
 If your plugin uses third-party Python libraries, list them in `requirements.txt` in the plugin root. AstrBot installs them with pip.
