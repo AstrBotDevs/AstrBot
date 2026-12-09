@@ -292,6 +292,11 @@ class DiscordPlatformAdapter(Platform):
                     message_chain.append(
                         File(name=attachment.filename, url=attachment.url),
                     )
+        for sticker in getattr(message, "stickers", None) or []:
+            # Lottie stickers are JSON animations, not images a model can read.
+            if sticker.format is discord.StickerFormatType.lottie:
+                continue
+            message_chain.append(Image(file=sticker.url))
         abm.message = message_chain
         abm.raw_message = message
         abm.self_id = cast(str, self.bot_self_id)
