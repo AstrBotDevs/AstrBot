@@ -48,11 +48,12 @@ async def test_download_file_keeps_encoded_url_byte_for_byte(raw_path_server, tm
         # Not fully encoded yet: aiohttp must still quote these.
         ("https://a.example/a b%20c.png", False),
         ("https://a.example/100%.png", False),
+        ("https://a.example/x/%3Fa?list[]=1", False),
     ],
-    ids=["encoded", "needs_quoting", "bare_percent"],
+    ids=["encoded", "needs_quoting", "bare_percent", "raw_brackets"],
 )
-def test_request_url_only_freezes_fully_encoded_urls(url, keeps_encoding):
-    result = io._request_url(url)
+def test_preserve_encoded_url_only_freezes_fully_encoded_urls(url, keeps_encoding):
+    result = io.preserve_encoded_url(url)
 
     assert (result is not url) is keeps_encoding
     assert str(result) == url

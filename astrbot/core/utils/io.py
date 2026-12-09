@@ -112,13 +112,13 @@ def save_temp_img(img: Image.Image | bytes) -> str:
     return p
 
 
-# Only unreserved/reserved URI characters and complete percent-escapes.
-_ENCODED_URL_RE = re.compile(
-    r"(?:[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+"
-)
+# URI characters that may appear unescaped in a path or query, and complete
+# percent-escapes. Brackets are left out: outside an IPv6 host they must be
+# escaped, so a URL containing them still needs quoting by aiohttp.
+_ENCODED_URL_RE = re.compile(r"(?:[A-Za-z0-9\-._~:/?#@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+")
 
 
-def _request_url(url: str) -> str | URL:
+def preserve_encoded_url(url: str) -> str | URL:
     """Return the URL to request, keeping an already-encoded URL byte for byte.
 
     aiohttp normalises ``str`` URLs and decodes escapes such as ``%3D`` and
@@ -155,7 +155,7 @@ async def download_image_by_url(
                         f.write(await resp.read())
                     return path
             else:
-                async with session.get(_request_url(url)) as resp:
+                async with session.get(preserve_encoded_url(url)) as resp:
                     if not path:
                         return save_temp_img(await resp.read())
                     with open(path, "wb") as f:
@@ -181,7 +181,9 @@ async def download_image_by_url(
                         f.write(await resp.read())
                     return path
             else:
-                async with session.get(_request_url(url), ssl=ssl_context) as resp:
+                async with session.get(
+                    preserve_encoded_url(url), ssl=ssl_context
+                ) as resp:
                     if not path:
                         return save_temp_img(await resp.read())
                     with open(path, "wb") as f:
@@ -324,7 +326,7 @@ async def download_file(
             trust_env=True,
             connector=connector,
         ) as session:
-            async with session.get(_request_url(url), timeout=1800) as resp:
+            async with session.get(preserve_encoded_url(url), timeout=1800) as resp:
                 _raise_for_download_status(resp, url)
                 with open(path, "wb") as f:
                     await _download_response_to_file(
@@ -353,7 +355,7 @@ async def download_file(
         ssl_context.verify_mode = ssl.CERT_NONE
         async with aiohttp.ClientSession() as session:
             async with session.get(
-                _request_url(url), ssl=ssl_context, timeout=120
+                preserve_encoded_url(url), ssl=ssl_context, timeout=120
             ) as resp:
                 _raise_for_download_status(resp, url)
                 with open(path, "wb") as f:
