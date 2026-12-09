@@ -50,14 +50,12 @@ def test_command_filter_parses_bool_params_without_default():
     )
     params = command_filter.handler_params
 
-    assert command_filter.validate_and_convert_params(["false", "no"], params) == {
-        "enabled": False,
-        "notify": False,
-    }
-    assert command_filter.validate_and_convert_params(["0", "true"], params) == {
-        "enabled": False,
-        "notify": True,
-    }
+    result = command_filter.validate_and_convert_params(["false", "no"], params)
+    assert result == {"enabled": False, "notify": False}
+    assert all(isinstance(value, bool) for value in result.values())
+    result = command_filter.validate_and_convert_params(["0", "true"], params)
+    assert result == {"enabled": False, "notify": True}
+    assert all(isinstance(value, bool) for value in result.values())
     with pytest.raises(ValueError, match="参数 enabled 类型错误"):
         command_filter.validate_and_convert_params(["maybe", "true"], params)
     with pytest.raises(ValueError, match="参数 notify 类型错误"):
