@@ -1,12 +1,83 @@
-import ast
 import inspect
+import keyword
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 _SERVICE_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _SERVICE_ID_ATTR = "__astrbot_service_id__"
+_REQUIREMENTS_ATTR = "__astrbot_service_requirements__"
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceRequirement:
+    """A required service and the component field that receives its handle."""
+
+    field: str
+    plugin_id: str
+    service_id: str
+
+
+def requires_services[Component](
+    requirements: Sequence[ServiceRequirement],
+) -> Callable[[type[Component]], type[Component]]:
+    """Declare the services required by a component attached during initialization.
+
+    Args:
+        requirements: Services to inject together into distinct component fields.
+
+    Returns:
+        A decorator that records the requirements on the component class.
+
+    Raises:
+        ValueError: If a field, plugin ID, or service ID is invalid or a field repeats.
+    """
+    declared = tuple(requirements)
+    if not declared:
+        raise ValueError("Declare at least one service requirement")
+    for requirement in declared:
+        if (
+            not requirement.field.isidentifier()
+            or keyword.iskeyword(requirement.field)
+            or requirement.field.startswith("__")
+        ):
+            raise ValueError(f"Invalid service field: {requirement.field!r}")
+        author, separator, plugin = requirement.plugin_id.partition("/")
+        if not separator or not all(
+            part
+            and part.isprintable()
+            and part == part.strip()
+            and "/" not in part
+            and ":" not in part
+            and part == part.lower()
+            for part in (author, plugin)
+        ):
+            raise ValueError(f"Invalid plugin ID: {requirement.plugin_id!r}")
+        if not _SERVICE_NAME.fullmatch(requirement.service_id):
+            raise ValueError(f"Invalid service name: {requirement.service_id!r}")
+
+    def decorate(component: type[Component]) -> type[Component]:
+        combined = (*component_requirements(component), *declared)
+        if len({requirement.field for requirement in combined}) != len(combined):
+            raise ValueError("Each required service must use a distinct field")
+        setattr(component, _REQUIREMENTS_ATTR, combined)
+        return component
+
+    return decorate
+
+
+def component_requirements(component: type) -> tuple[ServiceRequirement, ...]:
+    """Read the requirements declared on a component class.
+
+    Args:
+        component: The component class to inspect.
+
+    Returns:
+        The declared requirements, or an empty tuple.
+    """
+    return getattr(component, _REQUIREMENTS_ATTR, ())
 
 
 def service_contract[Contract](
@@ -89,51 +160,3 @@ def discover_service_names(root: Path) -> list[str]:
         for stub in (root / "contract").glob("*/__init__.pyi")
         if _SERVICE_NAME.fullmatch(stub.parent.name) and stub.is_file()
     )
-
-
-def read_service_methods(root: Path, name: str) -> tuple[str, ...]:
-    """Read a declared service contract without importing plugin code.
-
-    Args:
-        root: Provider plugin project directory.
-        name: Name of the service to read.
-
-    Returns:
-        The service's public async method names.
-
-    Raises:
-        ValueError: If the service name or stub contents are invalid.
-        OSError: If the stub cannot be read.
-    """
-    if not _SERVICE_NAME.fullmatch(name):
-        raise ValueError(f"Invalid service name: {name!r}. Use lowercase kebab case.")
-
-    stub_path = root / "contract" / name / "__init__.pyi"
-    stub = stub_path.read_text(encoding="utf-8-sig")
-    try:
-        module = ast.parse(stub, filename=str(stub_path))
-    except SyntaxError as exc:
-        raise ValueError(f"Invalid type stub {stub_path}: {exc.msg}") from exc
-    protocols = [
-        node
-        for node in module.body
-        if isinstance(node, ast.ClassDef)
-        and len(node.bases) == 1
-        and ast.unparse(node.bases[0]) in {"Protocol", "typing.Protocol"}
-    ]
-    if len(protocols) != 1:
-        raise ValueError(
-            f"{stub_path} must declare one class inheriting typing.Protocol"
-        )
-    methods = []
-    for node in protocols[0].body:
-        if isinstance(node, ast.AsyncFunctionDef) and not node.name.startswith("_"):
-            if node.name not in methods:
-                methods.append(node.name)
-        elif isinstance(node, (ast.FunctionDef, ast.Assign, ast.AnnAssign)):
-            raise ValueError(
-                f"{stub_path} may only expose async methods in its Protocol"
-            )
-    if not methods:
-        raise ValueError(f"{stub_path} must declare at least one public async method")
-    return tuple(methods)

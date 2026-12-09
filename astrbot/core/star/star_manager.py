@@ -1612,9 +1612,7 @@ class PluginManager:
                 if hasattr(metadata.star_cls, "initialize") and metadata.star_cls:
                     with (
                         plugin_scope(metadata.plugin_id),
-                        self.context.service._lifecycle(
-                            metadata, Path(plugin_dir_path)
-                        ),
+                        self.context.service._lifecycle(metadata),
                     ):
                         await metadata.star_cls.initialize()
 
