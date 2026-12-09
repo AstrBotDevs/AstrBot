@@ -213,6 +213,60 @@ AstrBot 采用在运行时注入插件的机制。因此，在调试插件时，
 
 > `requirements.txt` 的完整格式可以参考 [pip 官方文档](https://pip.pypa.io/en/stable/reference/requirements-file-format/)。
 
+## 插件服务 {#plugin-services}
+
+插件可以通过 `ctx.service` 向其他插件开放异步方法。
+
+### 提供服务
+
+在插件根目录创建 `contract/<service_name>/__init__.pyi`，并随插件一起发布。AstrBot 会在加载和重载插件时扫描这个目录，把服务名存入 `StarMetadata.services`。
+
+服务名以小写英文字母开头，可以包含小写英文字母和数字，各段之间可以用一个连字符分隔。`echo`、`echo-me` 和 `echo-2` 都是合法名字。AstrBot 会跳过 `Echo`、`echo_me`、`echo--me` 等不符合规则的目录。如果传给 `provide()` 的服务名不在 `StarMetadata.services` 里，会抛出 `ValueError`。如果异常从 `initialize()` 抛出，插件加载失败，该插件在本次初始化中注册的服务也不会发布。
+
+在 `contract/echo-me/__init__.pyi` 中只定义一个 `Protocol`，声明至少一个公开的 `async def` 方法。
+
+```python
+from typing import Protocol
+
+class EchoService(Protocol):
+    async def echo(self, text: str) -> str: ...
+```
+
+在 `initialize()` 中注册实现了这些方法的对象。AstrBot 将服务归到当前插件名下，初始化成功后才发布服务。
+
+```python
+from astrbot.api.star import Star
+
+class EchoProvider(Star):
+    async def initialize(self) -> None:
+        self.context.service.provide("echo-me", self)
+
+    async def echo(self, text: str) -> str:
+        return text
+```
+
+### 调用服务
+
+从提供方的 `metadata.yaml` 读取 `author` 和 `name`，转成小写后拼成 `author/name`。调用时分别传入插件 ID 和服务目录名。比如提供方声明了 `author: Team-Alpha` 和 `name: image-tools`，就用 `await ctx.service.require("team-alpha/image-tools", "echo-me")`。
+
+如果需要编辑器补全，把提供方的存根复制到类型检查器的搜索路径。例如在 Pyright 项目中放到 `typings/echo_contract/__init__.pyi`，然后在 `TYPE_CHECKING` 下导入类型，用 `cast()` 标注服务句柄。行内注释用于关闭 Pyright 对该纯存根导入的源码缺失提示。
+
+```python
+from typing import TYPE_CHECKING, cast
+
+from astrbot.api.star import Context
+
+if TYPE_CHECKING:
+    from echo_contract import EchoService  # pyright: ignore[reportMissingModuleSource]
+
+async def echo_from_provider(ctx: Context, text: str) -> str:
+    handle = await ctx.service.require("team-alpha/image-tools", "echo-me")
+    service = cast("EchoService", handle)
+    return await service.echo(text)
+```
+
+`ctx.service.probe("team-alpha/image-tools", "echo-me")` 检查服务此刻是否已注册。`require()` 默认最多等 5 秒，传 `timeout=0` 可立即检查。如果服务不可用，等待超时后会抛出 `astrbot.api.star.ServiceUnavailableError`，在插件生命周期回调中则会立即抛出。提供方重载后，AstrBot 会撤销旧句柄，需要再次调用 `require()` 获取新句柄。
+
 ## 开发原则
 
 感谢您为 AstrBot 生态做出贡献，开发插件请遵守以下原则，这也是良好的编程习惯。
