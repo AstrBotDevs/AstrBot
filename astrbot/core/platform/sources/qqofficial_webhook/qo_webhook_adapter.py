@@ -15,9 +15,9 @@ from astrbot.core.utils.webhook_utils import log_webhook_info
 
 from ...register import register_platform_adapter
 from ..qqofficial.qqofficial_platform_adapter import (
-    DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS,
     _MAX_QQOFFICIAL_REQUEST_TIMEOUT_MS,
     _MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS,
+    DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS,
     QQOfficialPlatformAdapter,
     _ensure_group_message_create_parser,
     _handle_interaction_create,
