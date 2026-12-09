@@ -26,3 +26,5 @@ jobs:
       - uses: actions/labeler@v7
         with:
           sync-labels: true
+
+# labeler smoke test

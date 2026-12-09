@@ -1834,3 +1834,6 @@ class ProviderOpenAIOfficial(Provider):
     async def terminate(self):
         if self.client:
             await self.client.close()
+
+
+# labeler smoke test
