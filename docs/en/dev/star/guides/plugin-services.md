@@ -2,26 +2,9 @@
 
 Call async methods provided by another plugin in the same AstrBot instance through `ctx.service`. This guide uses an `echo-me` service that returns its input text.
 
-## Call an existing service
-
-Install and enable the provider. In an async event handler, acquire a service handle and call one of its methods. Use your plugin's `self.context` as `ctx`.
-
-```python
-echo = await ctx.service.require(
-    plugin_id="team-alpha/image-tools",
-    service_id="echo-me",
-)
-result = await echo.echo("hello")  # "hello"
-```
-
-| Argument | Where to find it |
-| --- | --- |
-| `plugin_id` | Lowercase `author` and `name` from the provider's `metadata.yaml`, then join them as `author/name`. |
-| `service_id` | The ID in the provider's `@service_contract(...)` declaration, such as `echo-me`. |
-
 ## Provide a service
 
-### 1. Define the contract
+### Define the contract
 
 Define the service contract in `service_protocol.py` in the plugin root. Declare its ID with `@service_contract(...)` and define at least one public async method on the `Protocol`.
 
@@ -48,9 +31,9 @@ class EchoService(Protocol):
         ...
 ```
 
-### 2. Register the implementation
+### Register the implementation
 
-Define a standalone `EchoServiceImpl` class that inherits from `EchoService`. Pass the protocol class and an implementation instance to `provide()` in the plugin's `initialize()` method. The registry reads the ID from the protocol and publishes the service after `initialize()` returns successfully.
+Define a standalone `EchoServiceImpl` class that inherits from `EchoService`. Pass the protocol class and an implementation instance as a tuple to `provide()` in the plugin's `initialize()` method. The registry reads the ID from the protocol and publishes the service after `initialize()` returns successfully.
 
 ```python
 from astrbot.api.star import Star
@@ -65,37 +48,66 @@ class EchoServiceImpl(EchoService):
 
 class EchoProvider(Star):
     async def initialize(self) -> None:
-        self.context.service.provide(EchoService, EchoServiceImpl())
+        self.context.service.provide((EchoService, EchoServiceImpl()))
 ```
 
-To use the call shown above, set `author` to `Team-Alpha` and `name` to `image-tools` in the provider's `metadata.yaml`. Load the plugin, then acquire the service using `team-alpha/image-tools` and `echo-me`.
+The example provider uses `author: Team-Alpha` and `name: image-tools` in `metadata.yaml`.
 
-At runtime, use `probe()` to check whether a service has been published to the registry or `require()` to acquire a handle.
+Pass multiple tuples to register multiple services in one call. The registry validates the entire batch before staging it. For an existing list of tuples, use `provide(*registrations)`.
 
-## Handle unavailable services
+## Call a service
 
-- `require()` waits up to five seconds by default. Pass `timeout=0` to try immediately. An unavailable service raises `astrbot.api.star.ServiceUnavailableError`.
-- `probe(plugin_id, service_id)` returns immediately and reports whether the service is currently registered. The provider can still unload before the call.
-- In plugin lifecycle callbacks, `require()` immediately raises `ServiceUnavailableError` if the service is unavailable. Acquire the handle in an event handler if you need to wait for the service.
-- Unloading or reloading the provider invalidates existing handles. Call `require()` again to get a new handle.
+### Choose how to call a service
 
-## Add type hints
+Install and enable the provider. Use `attach()` for a component with a long-lived dependency and `require()` for an on-demand call. Both use a plugin ID and a service ID to find the provider.
 
-The provider can include a type stub at `contract/echo-me/__init__.pyi` with the protocol's method signatures and docstrings.
+| Argument | Where to find it |
+| --- | --- |
+| `plugin_id` | Lowercase `author` and `name` from the provider's `metadata.yaml`, then join them as `author/name`. |
+| `service_id` | The ID in the provider's `@service_contract(...)` declaration, such as `echo-me`. |
+
+#### Bind a component
+
+Declare the dependency with `@requires_services([...])`, then attach the component in `Star.initialize()`. This example uses the [Echo type stub](#type-hints-and-code-completion).
 
 ```python
-from typing import Protocol
+from typing import TYPE_CHECKING
+
+from astrbot.api.star import ServiceRequirement, Star, requires_services
+
+if TYPE_CHECKING:
+    from echo_contract import EchoService  # pyright: ignore[reportMissingModuleSource]
 
 
-class EchoService(Protocol):
-    """A text round-trip service for checking plugin connectivity."""
+@requires_services([
+    ServiceRequirement("_echo", "team-alpha/image-tools", "echo-me"),
+])
+class EchoConsumer:
+    _echo: "EchoService"
+    reply: str | None = None
 
-    async def echo(self, text: str) -> str:
-        """Return the supplied text unchanged."""
-        ...
+    async def on_services_ready(self) -> None:
+        self.reply = await self._echo.echo("hello")
+
+    async def on_services_lost(self) -> None:
+        self.reply = None
+
+
+class EchoPlugin(Star):
+    async def initialize(self) -> None:
+        self.consumer = EchoConsumer()
+        self.context.service.attach(self.consumer)
 ```
 
-The consumer can place the stub on its type checker's search path, such as `typings/echo_contract/__init__.pyi` for Pyright. Import the type under `TYPE_CHECKING` and cast the service handle.
+`attach()` records the component. Binding starts after `initialize()` returns successfully. A plugin can attach several instances. Attaching the same instance twice records it once.
+
+- Each dependency uses one field. After injecting all fields, AstrBot calls the optional async hook `on_services_ready()`.
+- When any dependency becomes unavailable, AstrBot clears the fields and calls the optional async hook `on_services_lost()`. When services return, AstrBot injects fresh handles and calls the ready hook again.
+- Unloading the consumer plugin detaches its components. Use the ready hook to start background work and the lost hook to stop it.
+
+#### Call a service on demand
+
+For event-driven calls such as an image generation command, acquire the handle on demand with `require()`. Use your plugin's `self.context` as `ctx`. The cast gives the editor a contract for completion and type checking.
 
 ```python
 from typing import TYPE_CHECKING, cast
@@ -117,6 +129,30 @@ async def echo_from_provider(ctx: Context, text: str) -> str:
     return await service.echo(text)
 ```
 
+### Handle unavailable services
+
+- `require()` waits up to five seconds by default. Pass `timeout=0` to try immediately. An unavailable service raises `astrbot.api.star.ServiceUnavailableError`.
+- `probe(plugin_id, service_id)` returns immediately and reports whether the service is currently registered. The provider can still unload before the call.
+- In plugin lifecycle callbacks, `require()` immediately raises `ServiceUnavailableError` if the service is unavailable. Acquire the handle in an event handler if you need to wait for the service.
+- Unloading or reloading the provider invalidates existing handles. Call `require()` again to get a new handle.
+
+### Type hints and code completion
+
+The provider can include a type stub at `contract/echo-me/__init__.pyi` with the protocol's method signatures and docstrings.
+
+```python
+from typing import Protocol
+
+
+class EchoService(Protocol):
+    """A text round-trip service for checking plugin connectivity."""
+
+    async def echo(self, text: str) -> str:
+        """Return the supplied text unchanged."""
+        ...
+```
+
+The consumer can place the stub on its type checker's search path, such as `typings/echo_contract/__init__.pyi` for Pyright. Import the protocol under `TYPE_CHECKING` to annotate an injected field or cast the result of `require()`.
 
 ## Practice
 
@@ -124,19 +160,29 @@ async def echo_from_provider(ctx: Context, text: str) -> str:
 
 Suppose an enabled image generation plugin exposes a `text-to-image` service. Its `generate(prompt: str) -> str` method takes a prompt and returns an image URL. The consumer's `/draw` command passes the full prompt to the service and sends the resulting image to the current conversation. Use the plugin ID, service ID, and method name from your provider's contract.
 
+Place the provider's protocol stub at `typings/image_contract/__init__.pyi`. This example uses `TextToImageService` as the name of the image service protocol.
+
 ```python
+from typing import TYPE_CHECKING, cast
+
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import ServiceUnavailableError, Star
 from astrbot.core.star.filter.command import GreedyStr
+
+if TYPE_CHECKING:
+    from image_contract import TextToImageService  # pyright: ignore[reportMissingModuleSource]
 
 
 class ImageCommand(Star):
     @filter.command("draw")
     async def draw(self, event: AstrMessageEvent, prompt: GreedyStr):
         try:
-            service = await self.context.service.require(
-                plugin_id="team-alpha/image-generator",
-                service_id="text-to-image",
+            service = cast(
+                "TextToImageService",
+                await self.context.service.require(
+                    plugin_id="team-alpha/image-generator",
+                    service_id="text-to-image",
+                ),
             )
             image_url = await service.generate(str(prompt))
         except ServiceUnavailableError:
@@ -175,11 +221,18 @@ class FeedRegistry(Protocol):
 
 Implement and register the service in `main.py`. On each refresh, A reacquires each registered service handle and skips unavailable sources.
 
+Place the adapter protocol stub at `typings/rss_source_contract/__init__.pyi` in A.
+
 ```python
+from typing import TYPE_CHECKING, cast
+
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import ServiceUnavailableError, Star
 
 from .service_protocol import FeedRegistry
+
+if TYPE_CHECKING:
+    from rss_source_contract import FeedSource  # pyright: ignore[reportMissingModuleSource]
 
 
 class FeedRegistryImpl(FeedRegistry):
@@ -193,15 +246,18 @@ class FeedRegistryImpl(FeedRegistry):
 class RSSHub(Star):
     async def initialize(self) -> None:
         self.registry = FeedRegistryImpl()
-        self.context.service.provide(FeedRegistry, self.registry)
+        self.context.service.provide((FeedRegistry, self.registry))
 
     @filter.command("list_feed_entries")
     async def list_feed_entries(self, event: AstrMessageEvent):
         lines = []
         for plugin_id, service_id in sorted(self.registry.sources):
             try:
-                source = await self.context.service.require(
-                    plugin_id=plugin_id, service_id=service_id, timeout=0
+                source = cast(
+                    "FeedSource",
+                    await self.context.service.require(
+                        plugin_id=plugin_id, service_id=service_id, timeout=0
+                    ),
                 )
                 entries = await source.fetch_entries()
             except ServiceUnavailableError:
@@ -236,17 +292,20 @@ class FeedSource(Protocol):
         ...
 ```
 
-In `main.py`, publish the adapter service and register it through A's registration service.
+In `main.py`, publish the adapter service and attach its registration component. Place A's registry protocol stub at `typings/rss_registry_contract/__init__.pyi` in B.
 
 ```python
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
 import aiohttp
 
-from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.star import Star
+from astrbot.api.star import ServiceRequirement, Star, requires_services
 
 from .service_protocol import FeedSource
+
+if TYPE_CHECKING:
+    from rss_registry_contract import FeedRegistry  # pyright: ignore[reportMissingModuleSource]
 
 FEED_URL = "https://github.com/AstrBotDevs/AstrBot/releases.atom"
 ATOM = {"a": "http://www.w3.org/2005/Atom"}
@@ -270,21 +329,24 @@ class GitHubReleaseSource(FeedSource):
         return entries
 
 
-class GitHubReleases(Star):
-    async def initialize(self) -> None:
-        self.context.service.provide(FeedSource, GitHubReleaseSource())
+@requires_services([
+    ServiceRequirement("_registry", "team-alpha/rss-hub", "source-registry"),
+])
+class GitHubFeedRegistration:
+    _registry: "FeedRegistry"
 
-    @filter.command("register_github_feed")
-    async def register_github_feed(self, event: AstrMessageEvent):
-        registry = await self.context.service.require(
-            plugin_id="team-alpha/rss-hub", service_id="source-registry"
-        )
-        await registry.register(
+    async def on_services_ready(self) -> None:
+        await self._registry.register(
             plugin_id="team-beta/github-releases", service_id="release-feed"
         )
-        yield event.plain_result("GitHub Releases feed registered.")
+
+
+class GitHubReleases(Star):
+    async def initialize(self) -> None:
+        self.context.service.provide((FeedSource, GitHubReleaseSource()))
+        self.context.service.attach(GitHubFeedRegistration())
 ```
 
-After both plugins load, run `/register_github_feed` followed by `/list_feed_entries`. Registering the same ID pair twice leaves one entry. Register again after reloading A. When B reloads with the same IDs, A gets a fresh handle on the next refresh.
+Once both plugins load, B automatically registers when the registry is ready. Run `/list_feed_entries` to view the feed. When A reloads, B binds to the new registry and registers again. When B reloads with the same IDs, A gets a fresh handle on the next refresh.
 
 Other RSS, Atom, or platform API adapters can implement the same `FeedSource` protocol and register with their own plugin ID and service ID.

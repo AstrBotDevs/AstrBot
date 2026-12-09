@@ -2,26 +2,9 @@
 
 通过 `ctx.service` 调用同一个 AstrBot 实例中其他插件提供的异步方法。以下示例使用一个原样返回文本的 `echo-me` 服务。
 
-## 调用已有服务
-
-安装并启用服务提供方后，在插件的异步事件处理函数中获取服务句柄，再调用它的方法。下例中的 `ctx` 是插件的 `self.context`。
-
-```python
-echo = await ctx.service.require(
-    plugin_id="team-alpha/image-tools",
-    service_id="echo-me",
-)
-result = await echo.echo("hello")  # "hello"
-```
-
-| 参数 | 在哪里找 |
-| --- | --- |
-| `plugin_id` | 提供方 `metadata.yaml` 中的 `author` 和 `name`，转成小写后拼成 `author/name`。 |
-| `service_id` | 提供方 `@service_contract(...)` 声明的 ID，例如 `echo-me`。 |
-
 ## 提供服务
 
-### 1. 定义契约
+### 定义契约
 
 在插件根目录的 `service_protocol.py` 中定义服务契约。用 `@service_contract(...)` 声明服务 ID，并在 `Protocol` 中声明至少一个公开的异步方法。
 
@@ -48,9 +31,9 @@ class EchoService(Protocol):
         ...
 ```
 
-### 2. 注册实现
+### 注册实现
 
-编写独立的 `EchoServiceImpl` 类继承 `EchoService`。在插件的 `initialize()` 中把协议类和实现实例传给 `provide()`，注册表会从协议中读取服务 ID。服务会在 `initialize()` 成功返回后发布。
+编写独立的 `EchoServiceImpl` 类继承 `EchoService`。在插件的 `initialize()` 中将协议类和实现实例配成元组传给 `provide()`，注册表会从协议中读取服务 ID。服务会在 `initialize()` 成功返回后发布。
 
 ```python
 from astrbot.api.star import Star
@@ -65,37 +48,66 @@ class EchoServiceImpl(EchoService):
 
 class EchoProvider(Star):
     async def initialize(self) -> None:
-        self.context.service.provide(EchoService, EchoServiceImpl())
+        self.context.service.provide((EchoService, EchoServiceImpl()))
 ```
 
-要使用上面的调用示例，在提供方的 `metadata.yaml` 中将 `author` 设为 `Team-Alpha`，将 `name` 设为 `image-tools`。加载插件后，使用 `team-alpha/image-tools` 和 `echo-me` 获取服务。
+示例提供方的 `metadata.yaml` 使用 `author: Team-Alpha` 和 `name: image-tools`。
 
-运行时以注册表为准，用 `probe()` 检查服务是否已发布，或用 `require()` 获取服务句柄。
+传多个元组可一次登记多个服务。注册表先校验这一批的全部条目，再统一登记。已有元组列表时，可用 `provide(*registrations)` 展开。
 
-## 处理服务不可用
+## 调用服务
 
-- `require()` 默认等待最多 5 秒。传入 `timeout=0` 可立即尝试获取句柄。服务不可用时会抛出 `astrbot.api.star.ServiceUnavailableError`。
-- `probe(plugin_id, service_id)` 立即返回服务当前是否已注册。探测成功后，提供方仍可能在实际调用前卸载。
-- 在插件生命周期回调中，`require()` 遇到尚未注册的服务会立即抛出 `ServiceUnavailableError`。需要等待服务时，在事件处理函数中获取句柄。
-- 提供方卸载或重载时，旧句柄失效。重新调用 `require()` 获取新的句柄。
+### 调用方式
 
-## 添加类型提示
+安装并启用服务提供方。常驻组件用 `attach()` 绑定依赖，指令等临时调用用 `require()` 获取句柄。两种方式都用插件 ID 和服务 ID 找到提供方。
 
-提供方可以通过 `contract/echo-me/__init__.pyi` 附带类型存根。存根保留协议的方法签名和文档字符串。
+| 参数 | 在哪里找 |
+| --- | --- |
+| `plugin_id` | 提供方 `metadata.yaml` 中的 `author` 和 `name`，转成小写后拼成 `author/name`。 |
+| `service_id` | 提供方 `@service_contract(...)` 声明的 ID，例如 `echo-me`。 |
+
+#### 绑定组件依赖
+
+在 `@requires_services([...])` 中声明依赖，再在 `Star.initialize()` 里挂载组件。示例使用 [Echo 类型存根](#类型提示和代码补全)。
 
 ```python
-from typing import Protocol
+from typing import TYPE_CHECKING
+
+from astrbot.api.star import ServiceRequirement, Star, requires_services
+
+if TYPE_CHECKING:
+    from echo_contract import EchoService  # pyright: ignore[reportMissingModuleSource]
 
 
-class EchoService(Protocol):
-    """A text round-trip service for checking plugin connectivity."""
+@requires_services([
+    ServiceRequirement("_echo", "team-alpha/image-tools", "echo-me"),
+])
+class EchoConsumer:
+    _echo: "EchoService"
+    reply: str | None = None
 
-    async def echo(self, text: str) -> str:
-        """Return the supplied text unchanged."""
-        ...
+    async def on_services_ready(self) -> None:
+        self.reply = await self._echo.echo("hello")
+
+    async def on_services_lost(self) -> None:
+        self.reply = None
+
+
+class EchoPlugin(Star):
+    async def initialize(self) -> None:
+        self.consumer = EchoConsumer()
+        self.context.service.attach(self.consumer)
 ```
 
-消费方可将存根放到类型检查器的搜索路径，例如 Pyright 使用的 `typings/echo_contract/__init__.pyi`。在 `TYPE_CHECKING` 中导入类型，再用 `cast()` 标注服务句柄。
+`attach()` 只登记组件，等 `initialize()` 成功返回后，框架才开始绑定。同一个插件可以挂载多个实例，同一实例重复挂载只登记一次。
+
+- 每项依赖对应一个字段。所有字段注入后，框架调用可选的异步钩子 `on_services_ready()`。
+- 任一依赖下线时，框架清除注入字段并调用可选的异步钩子 `on_services_lost()`。服务恢复后，框架注入新句柄并再次调用就绪钩子。
+- 消费插件卸载时，框架解除挂载。后台任务可以在就绪钩子里启动，在失效钩子里停止。
+
+#### 按需调用
+
+生图指令等按事件触发的功能，可以在处理函数里通过 `require()` 按需获取句柄。下例中的 `ctx` 是插件的 `self.context`，`cast()` 用于提供方法补全和类型检查。
 
 ```python
 from typing import TYPE_CHECKING, cast
@@ -117,6 +129,30 @@ async def echo_from_provider(ctx: Context, text: str) -> str:
     return await service.echo(text)
 ```
 
+### 处理服务不可用
+
+- `require()` 默认等待最多 5 秒。传入 `timeout=0` 可立即尝试获取句柄。服务不可用时会抛出 `astrbot.api.star.ServiceUnavailableError`。
+- `probe(plugin_id, service_id)` 立即返回服务当前是否已注册。探测成功后，提供方仍可能在实际调用前卸载。
+- 在插件生命周期回调中，`require()` 遇到尚未注册的服务会立即抛出 `ServiceUnavailableError`。需要等待服务时，在事件处理函数中获取句柄。
+- 提供方卸载或重载时，旧句柄失效。重新调用 `require()` 获取新的句柄。
+
+### 类型提示和代码补全
+
+提供方可以通过 `contract/echo-me/__init__.pyi` 附带类型存根。存根保留协议的方法签名和文档字符串。
+
+```python
+from typing import Protocol
+
+
+class EchoService(Protocol):
+    """A text round-trip service for checking plugin connectivity."""
+
+    async def echo(self, text: str) -> str:
+        """Return the supplied text unchanged."""
+        ...
+```
+
+消费方可将存根放到类型检查器的搜索路径，例如 Pyright 使用的 `typings/echo_contract/__init__.pyi`。在 `TYPE_CHECKING` 中导入协议，用它标注注入字段或转换 `require()` 返回的句柄。
 
 ## 实践
 
@@ -124,19 +160,29 @@ async def echo_from_provider(ctx: Context, text: str) -> str:
 
 假设已启用的生图插件提供 `text-to-image` 服务，契约中的 `generate(prompt: str) -> str` 接收提示词并返回图片 URL。消费方的 `/draw` 指令把整段提示词传给该服务，再把返回的图片发到当前会话。使用时，将示例中的插件 ID、服务 ID 和方法名替换为提供方契约中实际采用的值。
 
+将提供方的协议存根放到 `typings/image_contract/__init__.pyi`，这里用 `TextToImageService` 表示生图协议。
+
 ```python
+from typing import TYPE_CHECKING, cast
+
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import ServiceUnavailableError, Star
 from astrbot.core.star.filter.command import GreedyStr
+
+if TYPE_CHECKING:
+    from image_contract import TextToImageService  # pyright: ignore[reportMissingModuleSource]
 
 
 class ImageCommand(Star):
     @filter.command("draw")
     async def draw(self, event: AstrMessageEvent, prompt: GreedyStr):
         try:
-            service = await self.context.service.require(
-                plugin_id="team-alpha/image-generator",
-                service_id="text-to-image",
+            service = cast(
+                "TextToImageService",
+                await self.context.service.require(
+                    plugin_id="team-alpha/image-generator",
+                    service_id="text-to-image",
+                ),
             )
             image_url = await service.generate(str(prompt))
         except ServiceUnavailableError:
@@ -175,11 +221,18 @@ class FeedRegistry(Protocol):
 
 在 `main.py` 中实现并注册登记服务。每次执行刷新指令时，A 按登记的 ID 重新获取句柄，跳过当前不可用的源。
 
+将适配器协议存根放到 A 的 `typings/rss_source_contract/__init__.pyi`。
+
 ```python
+from typing import TYPE_CHECKING, cast
+
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import ServiceUnavailableError, Star
 
 from .service_protocol import FeedRegistry
+
+if TYPE_CHECKING:
+    from rss_source_contract import FeedSource  # pyright: ignore[reportMissingModuleSource]
 
 
 class FeedRegistryImpl(FeedRegistry):
@@ -193,15 +246,18 @@ class FeedRegistryImpl(FeedRegistry):
 class RSSHub(Star):
     async def initialize(self) -> None:
         self.registry = FeedRegistryImpl()
-        self.context.service.provide(FeedRegistry, self.registry)
+        self.context.service.provide((FeedRegistry, self.registry))
 
     @filter.command("list_feed_entries")
     async def list_feed_entries(self, event: AstrMessageEvent):
         lines = []
         for plugin_id, service_id in sorted(self.registry.sources):
             try:
-                source = await self.context.service.require(
-                    plugin_id=plugin_id, service_id=service_id, timeout=0
+                source = cast(
+                    "FeedSource",
+                    await self.context.service.require(
+                        plugin_id=plugin_id, service_id=service_id, timeout=0
+                    ),
                 )
                 entries = await source.fetch_entries()
             except ServiceUnavailableError:
@@ -236,17 +292,20 @@ class FeedSource(Protocol):
         ...
 ```
 
-在 `main.py` 中发布适配器服务，再通过 A 的登记服务注册它。
+在 `main.py` 中发布适配器服务，挂载登记组件。将 A 的登记服务协议存根放到 B 的 `typings/rss_registry_contract/__init__.pyi`。
 
 ```python
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
 import aiohttp
 
-from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.star import Star
+from astrbot.api.star import ServiceRequirement, Star, requires_services
 
 from .service_protocol import FeedSource
+
+if TYPE_CHECKING:
+    from rss_registry_contract import FeedRegistry  # pyright: ignore[reportMissingModuleSource]
 
 FEED_URL = "https://github.com/AstrBotDevs/AstrBot/releases.atom"
 ATOM = {"a": "http://www.w3.org/2005/Atom"}
@@ -270,21 +329,24 @@ class GitHubReleaseSource(FeedSource):
         return entries
 
 
-class GitHubReleases(Star):
-    async def initialize(self) -> None:
-        self.context.service.provide(FeedSource, GitHubReleaseSource())
+@requires_services([
+    ServiceRequirement("_registry", "team-alpha/rss-hub", "source-registry"),
+])
+class GitHubFeedRegistration:
+    _registry: "FeedRegistry"
 
-    @filter.command("register_github_feed")
-    async def register_github_feed(self, event: AstrMessageEvent):
-        registry = await self.context.service.require(
-            plugin_id="team-alpha/rss-hub", service_id="source-registry"
-        )
-        await registry.register(
+    async def on_services_ready(self) -> None:
+        await self._registry.register(
             plugin_id="team-beta/github-releases", service_id="release-feed"
         )
-        yield event.plain_result("GitHub Releases feed registered.")
+
+
+class GitHubReleases(Star):
+    async def initialize(self) -> None:
+        self.context.service.provide((FeedSource, GitHubReleaseSource()))
+        self.context.service.attach(GitHubFeedRegistration())
 ```
 
-两个插件加载后，先执行 `/register_github_feed`，再执行 `/list_feed_entries`。重复登记同一对 ID 只保留一条记录。A 重载后需要重新登记，B 使用相同 ID 重载后，下一次刷新会获取新的句柄。
+两个插件加载后，B 在登记服务就绪时自动登记。执行 `/list_feed_entries` 查看条目。A 重载时，B 绑定新的登记服务并重新登记。B 使用相同 ID 重载时，A 在下次刷新时获取新的句柄。
 
 其他 RSS、Atom 或平台 API 适配器也可以实现同一个 `FeedSource` 协议，再用各自的插件 ID 和服务 ID 接入。

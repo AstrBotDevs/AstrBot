@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 import yaml
 
-from astrbot.api.star import service_contract
+from astrbot.api.star import ServiceRequirement, requires_services, service_contract
 from astrbot.core import resource_settings
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.resource_settings import SETTINGS_SCOPE
@@ -25,6 +25,7 @@ from astrbot.core.star.plugin_service import (
     PluginServiceRegistry,
     ServiceUnavailableError,
 )
+from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.core.star.star_manager import (
     PluginDependencyInstallError,
@@ -473,7 +474,7 @@ def service_provider(tmp_path):
     )
     (provider / "service_protocol.py").write_text(
         "from typing import Protocol\n\n"
-        "from astrbot.api.star import service_contract\n\n\n"
+        "from astrbot.api.star import ServiceRequirement, requires_services, service_contract\n\n\n"
         '@service_contract("echo")\n'
         "class EchoService(Protocol):\n"
         "    # Return the text and its length.\n"
@@ -498,7 +499,7 @@ def service_provider(tmp_path):
         "        pass\n\n\n"
         "class Provider(Star):\n"
         "    async def initialize(self):\n"
-        "        self.context.service.provide(EchoService, EchoServiceImpl())\n",
+        "        self.context.service.provide((EchoService, EchoServiceImpl()))\n",
         encoding="utf-8",
     )
     return provider
@@ -539,12 +540,12 @@ async def test_service_protocol_registers_without_stub_and_requires_implementati
             return text
 
     assert owner.services == []
-    with plugin_scope(owner.plugin_id), registry._lifecycle(owner, service_provider):
+    with plugin_scope(owner.plugin_id), registry._lifecycle(owner):
         with pytest.raises(ValueError, match="must implement async method 'echo'"):
-            registry.provide(EchoService, MissingEcho())
+            registry.provide((EchoService, MissingEcho()))
         with pytest.raises(ValueError, match="decorated with @service_contract"):
-            registry.provide(Echo, Echo())
-        registry.provide(EchoService, Echo())
+            registry.provide((Echo, Echo()))
+        registry.provide((EchoService, Echo()))
         assert not registry.probe(owner.plugin_id, "echo")
 
     assert owner.services == ["echo"]
@@ -574,10 +575,22 @@ async def test_plugin_services_call_and_reload(
         encoding="utf-8",
     )
     (consumer_path / "main.py").write_text(
+        "import asyncio\n\n"
         "from astrbot.api.event import filter\n"
-        "from astrbot.api.star import Star\n"
+        "from astrbot.api.star import ServiceRequirement, Star, requires_services\n"
         "from astrbot.core.star.filter.command import GreedyStr\n\n"
+        f'@requires_services([ServiceRequirement("_echo", {plugin_id!r}, "echo")])\n'
+        "class BoundConsumer:\n"
+        "    def __init__(self):\n"
+        "        self.events = asyncio.Queue()\n\n"
+        "    async def on_services_ready(self):\n"
+        "        self.events.put_nowait(await self._echo.echo(text='bound'))\n\n"
+        "    async def on_services_lost(self):\n"
+        "        self.events.put_nowait('lost')\n\n"
         "class Consumer(Star):\n"
+        "    async def initialize(self):\n"
+        "        self.bound_consumer = BoundConsumer()\n"
+        "        self.context.service.attach(self.bound_consumer)\n\n"
         '    @filter.command("service_echo")\n'
         "    async def service_echo(self, event, text: GreedyStr):\n"
         f"        service = await self.context.service.require({plugin_id!r}, 'echo')\n"
@@ -608,7 +621,10 @@ async def test_plugin_services_call_and_reload(
         assert await plugin_manager_pm.load(specified_dir_name=provider) == (True, None)
         first = await waiting
         assert mock_context.get_registered_star(provider).services == ["echo"]
-        assert mock_context.get_registered_star(consumer).services == []
+        consumer_metadata = mock_context.get_registered_star(consumer)
+        assert consumer_metadata.services == []
+        binding_events = consumer_metadata.star_cls.bound_consumer.events
+        assert await asyncio.wait_for(binding_events.get(), 1) == "bound (5)"
         assert registry.probe(plugin_id, "echo")
         assert not hasattr(first, "internal_method")
         cached_echo = first.echo
@@ -637,6 +653,8 @@ async def test_plugin_services_call_and_reload(
         assert second is not first
         with pytest.raises(ServiceUnavailableError, match="unloaded"):
             await cached_echo(text="old")
+        assert await asyncio.wait_for(binding_events.get(), 1) == "lost"
+        assert await asyncio.wait_for(binding_events.get(), 1) == "bound (5)"
         assert not hasattr(first, "internal_method")
         event.send.reset_mock()
         await handler(event, text="reloaded")
@@ -658,6 +676,8 @@ async def test_plugin_services_call_and_reload(
         assert not success
         assert "provider initialization failed" in error
         assert not registry.probe(plugin_id, "echo")
+        await plugin_manager_pm.turn_off_plugin(consumer)
+        await registry._drain_components()
     finally:
         for key in list(sys.modules):
             if key.startswith(
@@ -668,27 +688,119 @@ async def test_plugin_services_call_and_reload(
 
 
 @pytest.mark.asyncio
-async def test_service_provide_short_name_and_full_id_share_registration(
-    service_provider,
-):
+async def test_service_provide_batch_validates_before_staging():
     registry = PluginServiceRegistry()
-    owner = PluginManager._load_plugin_metadata(str(service_provider))
-    (service_provider / "metadata.yaml").unlink()
-    service_id = f"{owner.plugin_id}:echo"
-    implementation = Mock(echo=AsyncMock())
-    with plugin_scope(owner.plugin_id), registry._lifecycle(owner, service_provider):
-        with pytest.raises(ValueError, match="must belong to"):
-            registry.provide("other/provider:echo", implementation)
-        with pytest.raises(ValueError, match="does not declare service 'missing'"):
-            registry.provide("missing", implementation)
-        registry.provide(service_id, implementation)
-        with pytest.raises(RuntimeError, match="already registered"):
-            registry.provide("echo", implementation)
+    owner = StarMetadata(author="Example", name="provider")
 
-    assert registry.probe(plugin_id=owner.plugin_id, service_id="echo")
-    assert not registry.probe("other/provider", "echo")
-    with pytest.raises(ServiceUnavailableError):
-        await registry.require(plugin_id="other/provider", service_id="echo", timeout=0)
+    @service_contract("echo")
+    class EchoService(Protocol):
+        async def echo(self, text: str) -> str: ...
+
+    @service_contract("health")
+    class HealthService(Protocol):
+        async def check(self) -> bool: ...
+
+    echo = (EchoService, Mock(echo=AsyncMock(return_value="hello")))
+    health = (HealthService, Mock(check=AsyncMock(return_value=True)))
+    with registry._lifecycle(owner), plugin_scope("example/other"):
+        with pytest.raises(ValueError, match="may register services"):
+            registry.provide(echo)
+
+    with registry._lifecycle(owner), plugin_scope(owner.plugin_id):
+        with pytest.raises(ValueError, match="must implement async method 'check'"):
+            registry.provide(echo, (HealthService, object()))
+        with pytest.raises(RuntimeError, match="already registered"):
+            registry.provide(echo, echo)
+        registry.provide(echo, health)
+        with pytest.raises(RuntimeError, match="already registered"):
+            registry.provide(health)
+        assert not registry.probe(owner.plugin_id, "echo")
+
+    assert owner.services == ["echo", "health"]
+    handle = await registry.require(owner.plugin_id, "health", timeout=0)
+    assert await handle.check() is True
+
+
+@pytest.mark.asyncio
+async def test_service_components_wait_rebind_and_detach():
+    registry = PluginServiceRegistry()
+    source = StarMetadata(author="Example", name="source")
+    store = StarMetadata(author="Example", name="store")
+    consumer = StarMetadata(author="Example", name="consumer")
+
+    @service_contract("feed")
+    class Feed(Protocol):
+        async def read(self) -> str: ...
+
+    @service_contract("entries")
+    class Store(Protocol):
+        async def count(self) -> int: ...
+
+    @requires_services([
+        ServiceRequirement("_feed", "example/source", "feed"),
+        ServiceRequirement("_store", "example/store", "entries"),
+    ])
+    class Consumer:
+        _feed: Feed
+        _store: Store
+
+        def __init__(self):
+            self.events = asyncio.Queue()
+
+        async def on_services_ready(self):
+            self.worker = asyncio.create_task(asyncio.Event().wait())
+            self.events.put_nowait(("ready", await self._feed.read(), await self._store.count()))
+
+        async def on_services_lost(self):
+            assert not hasattr(self, "_feed") and not hasattr(self, "_store")
+            self.worker.cancel()
+            self.events.put_nowait(("lost",))
+            await self.worker
+
+    component = Consumer()
+    second = Consumer()
+    failed = Consumer()
+    with pytest.raises(RuntimeError, match="init failed"):
+        with registry._lifecycle(consumer), plugin_scope(consumer.plugin_id):
+            registry.attach(failed)
+            raise RuntimeError("init failed")
+
+    with registry._lifecycle(consumer), plugin_scope(consumer.plugin_id):
+        registry.attach(component)
+        registry.attach(component)
+        registry.attach(second)
+
+    with registry._lifecycle(source), plugin_scope(source.plugin_id):
+        registry.provide((Feed, Mock(read=AsyncMock(return_value="old"))))
+    await asyncio.sleep(0)
+    assert component.events.empty()
+    assert not hasattr(component, "_feed")
+
+    with registry._lifecycle(store), plugin_scope(store.plugin_id):
+        registry.provide((Store, Mock(count=AsyncMock(return_value=3))))
+    for instance in (component, second):
+        assert await asyncio.wait_for(instance.events.get(), 1) == ("ready", "old", 3)
+    assert failed.events.empty()
+    old_handle = await registry.require(source.plugin_id, "feed")
+
+    registry._remove(source)
+    replacement = StarMetadata(author="Example", name="source")
+    with registry._lifecycle(replacement), plugin_scope(replacement.plugin_id):
+        registry.provide((Feed, Mock(read=AsyncMock(return_value="new"))))
+    with pytest.raises(ServiceUnavailableError, match="unloaded"):
+        await old_handle.read()
+    for instance in (component, second):
+        assert await asyncio.wait_for(instance.events.get(), 1) == ("lost",)
+        assert await asyncio.wait_for(instance.events.get(), 1) == ("ready", "new", 3)
+
+    registry._remove(consumer)
+    await registry._drain_components()
+    for instance in (component, second):
+        assert instance.events.get_nowait() == ("lost",)
+        assert instance.events.empty()
+    registry._remove(replacement)
+    await asyncio.sleep(0)
+    assert component.events.empty()
 
 
 @pytest.mark.asyncio
