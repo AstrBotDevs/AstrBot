@@ -59,7 +59,7 @@ importers:
         version: 1.1.7
       markstream-vue:
         specifier: 2.0.26
-        version: 2.0.26(katex@0.16.28)(mermaid@11.12.2)(stream-diffs@0.0.6(@shikijs/themes@3.23.0)(vue@3.3.4))(vue-i18n@11.2.8(vue@3.3.4))(vue@3.3.4)
+        version: 2.0.26(katex@0.16.28)(mermaid@11.12.2)(stream-diffs@0.0.7(@shikijs/themes@3.23.0)(vue@3.3.4))(vue-i18n@11.2.8(vue@3.3.4))(vue@3.3.4)
       mermaid:
         specifier: ^11.12.2
         version: 11.12.2
@@ -76,8 +76,8 @@ importers:
         specifier: ^3.23.0
         version: 3.23.0
       stream-diffs:
-        specifier: 0.0.6
-        version: 0.0.6(@shikijs/themes@3.23.0)(vue@3.3.4)
+        specifier: 0.0.7
+        version: 0.0.7(@shikijs/themes@3.23.0)(vue@3.3.4)
       vee-validate:
         specifier: 4.11.3
         version: 4.11.3(vue@3.3.4)
@@ -508,8 +508,8 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@pierre/diffs@1.7.2':
-    resolution: {integrity: sha512-zMYTBWK4srIYKoKMTSwCVWxbgpJT8UXJ2v5ONTXBbzDSDYpOCpgqfoyQexDWo6FH9RDicZvkeZwIbiTrBBSJ2Q==}
+  '@pierre/diffs@1.7.3':
+    resolution: {integrity: sha512-hWrOIKrfivPdzGsimfV5aCNXvaIH6OkI9LKUbSKEf9jNCb89zL5OI2NOOEEaHnZH2CzwtlEXgjPs1QGn4Oy3fQ==}
     peerDependencies:
       react: ^18.3.1 || ^19.0.0
       react-dom: ^18.3.1 || ^19.0.0
@@ -519,8 +519,8 @@ packages:
       react-dom:
         optional: true
 
-  '@pierre/highlights@0.6.0':
-    resolution: {integrity: sha512-5RhenEkZxlcsw2hrDaYlGyT6ERfQgHSvZxRg/ByZ11SVkoWuAwDMozL7HxUfUnOVyShD5WKMxqiakg8S/8Fi7A==}
+  '@pierre/highlights@0.7.0':
+    resolution: {integrity: sha512-ALiK8nPxIRwgJbQonY4xNxIpakVidT9WYsYZ55JQVlI9jGGdpWB/tvllzseU1TMQTxfmJhOT2UISFz2agL2fEw==}
 
   '@pierre/patches@0.0.1':
     resolution: {integrity: sha512-NycJQVQNuqmBdr7u1LsUcmkiIz1fRm9xhWZyRbm21oJYd0MVVCa45t9Lsuj5IKrTMBonxOuh4LMv+R3BpL4bmQ==}
@@ -2778,8 +2778,9 @@ packages:
   space-separated-tokens@2.0.2:
     resolution: {integrity: sha512-PEGlAwrG8yXGXRjW32fGbg66JAlOAwbObuqVoJpv/mRgoWDQfgH1wDPvtzWyUSNAXBGSk8h755YDbbcEy3SH2Q==}
 
-  stream-diffs@0.0.6:
-    resolution: {integrity: sha512-xPbefFgp7feiAt4QGjWr+DoHowkNEHWwgE6F02lNtHw5O7pNdJh4Fq3UU4bBeMkmD9OHoddrzhC+ApLKOZQXXw==}
+  stream-diffs@0.0.7:
+    resolution: {integrity: sha512-f+/GRyZ/Gko7Y8MQyXBd+QQGItdJEg3N98qH+/ypctcGyQc/BmTKkOOGiyOzLCwTIRlLr14BcoecUOLoS+AQHQ==}
+    engines: {node: '>=20.19.0'}
     peerDependencies:
       vue: ^3.3.0
     peerDependenciesMeta:
@@ -3522,9 +3523,9 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.1
 
-  '@pierre/diffs@1.7.2(@shikijs/themes@3.23.0)':
+  '@pierre/diffs@1.7.3(@shikijs/themes@3.23.0)':
     dependencies:
-      '@pierre/highlights': 0.6.0
+      '@pierre/highlights': 0.7.0
       '@pierre/patches': 0.0.1
       '@pierre/theme': 2.1.0
       '@pierre/theming': 1.0.2(@pierre/theme@2.1.0)(@shikijs/themes@3.23.0)(shiki@3.23.0)
@@ -3535,7 +3536,7 @@ snapshots:
     transitivePeerDependencies:
       - '@shikijs/themes'
 
-  '@pierre/highlights@0.6.0': {}
+  '@pierre/highlights@0.7.0': {}
 
   '@pierre/patches@0.0.1': {}
 
@@ -5378,7 +5379,7 @@ snapshots:
 
   markstream-core@2.0.26: {}
 
-  markstream-vue@2.0.26(katex@0.16.28)(mermaid@11.12.2)(stream-diffs@0.0.6(@shikijs/themes@3.23.0)(vue@3.3.4))(vue-i18n@11.2.8(vue@3.3.4))(vue@3.3.4):
+  markstream-vue@2.0.26(katex@0.16.28)(mermaid@11.12.2)(stream-diffs@0.0.7(@shikijs/themes@3.23.0)(vue@3.3.4))(vue-i18n@11.2.8(vue@3.3.4))(vue@3.3.4):
     dependencies:
       '@chenglou/pretext': 1.0.0
       '@floating-ui/dom': 1.8.0
@@ -5388,7 +5389,7 @@ snapshots:
     optionalDependencies:
       katex: 0.16.28
       mermaid: 11.12.2
-      stream-diffs: 0.0.6(@shikijs/themes@3.23.0)(vue@3.3.4)
+      stream-diffs: 0.0.7(@shikijs/themes@3.23.0)(vue@3.3.4)
       vue-i18n: 11.2.8(vue@3.3.4)
 
   math-intrinsics@1.1.0: {}
@@ -5944,9 +5945,9 @@ snapshots:
 
   space-separated-tokens@2.0.2: {}
 
-  stream-diffs@0.0.6(@shikijs/themes@3.23.0)(vue@3.3.4):
+  stream-diffs@0.0.7(@shikijs/themes@3.23.0)(vue@3.3.4):
     dependencies:
-      '@pierre/diffs': 1.7.2(@shikijs/themes@3.23.0)
+      '@pierre/diffs': 1.7.3(@shikijs/themes@3.23.0)
     optionalDependencies:
       vue: 3.3.4
     transitivePeerDependencies:
