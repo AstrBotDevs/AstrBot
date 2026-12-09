@@ -19,6 +19,7 @@ astrbot_plugin_view_demo/
 └─ views/
    ├─ bridge-demo/
    │  ├─ index.html
+   │  ├─ icon.svg
    │  └─ app.js
    └─ settings/
       └─ index.html
@@ -41,9 +42,12 @@ views:
   - name: bridge-demo
     target: plugin_page
     title: Bridge Demo
+    icon: views/bridge-demo/icon.svg
 ```
 
 `name` 对应 `views/` 下的目录名。WebUI 侧栏会优先使用[本地化视图标题](./bridge.md#视图元数据与国际化)，其次使用 `views[].title`。两者都没有时，即使页面仍可自动发现，侧栏也会显示目录名，例如 `bridge-demo`。插件的 `display_name` 是插件本身的展示名。
+
+`icon` 可省略。它是相对于插件根目录的 PNG、WebP 或 SVG 文件路径。图标应随插件一起发布，例如放在视图的 `index.html` 旁边。多个视图可以引用同一张图。侧栏会优先显示页面图标，缺失或加载失败时依次回退到插件根目录的 `logo.png` 和默认拼图。按插件分组时，组标题使用插件 Logo，缺失或加载失败时显示默认拼图。SVG 请使用自包含的图片资源。
 
 `main.py`：
 

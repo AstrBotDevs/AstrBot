@@ -23,6 +23,7 @@ from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
+from astrbot.core.message.interactive_ui import ViewSpec
 from astrbot.core.resource_settings import ResourceRef
 from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.star import StarMetadata, star_registry
@@ -1937,6 +1938,83 @@ async def test_plugin_get_excludes_scanned_pages(
     assert "pages" in plugin
     assert isinstance(plugin["pages"], list)
     assert PLUGIN_PAGE_DEMO_PAGE_NAME in plugin["pages"]
+    assert "icon_url" not in plugin["views"][0]
+
+
+@pytest.mark.asyncio
+async def test_plugin_view_list_issues_a_scoped_icon_url(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+):
+    pages = PluginPageService(core_lifecycle_td.plugin_manager)
+    root = pages.get_plugin_root_dir(registered_plugin_page)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"/>'
+    (root / "icons").mkdir()
+    (root / "icons" / "dashboard.svg").write_bytes(svg)
+    registered_plugin_page.views = [
+        ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon="icons/dashboard.svg"),
+    ]
+
+    client = app.test_client()
+    listing = await client.get("/api/v1/plugins", headers=authenticated_header)
+    assert listing.status_code == 200
+    plugin = next(
+        item
+        for item in (await listing.get_json())["data"]
+        if item["name"] == PLUGIN_PAGE_DEMO_NAME
+    )
+    icon_url = plugin["views"][0]["icon_url"]
+    assert "dashboard.svg" not in icon_url
+    response = await client.get(icon_url)
+    assert response.status_code == 200
+    assert await response.get_data() == svg
+    assert response.headers["content-type"] == "image/svg+xml"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in response.headers["content-security-policy"]
+
+    other_page = icon_url.replace(f"/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}/", "/views/other/")
+    assert (await client.get(other_page)).status_code == 401
+    asset_url = icon_url.replace("/icon/", "/_t/") + "/app.js"
+    assert (await client.get(asset_url)).status_code == 401
+    registered_plugin_page.activated = False
+    assert (await client.get(icon_url)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "icon_path",
+    ["missing.svg", "../outside.svg", "C:/outside.svg", "pages/bridge-demo/app.js", "linked.svg"],
+)
+@pytest.mark.asyncio
+async def test_plugin_view_icon_rejects_unavailable_files(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+    icon_path: str,
+):
+    if icon_path == "linked.svg":
+        service = PluginPageService(core_lifecycle_td.plugin_manager)
+        root = service.get_plugin_root_dir(registered_plugin_page)
+        outside = root.parent / "outside.svg"
+        outside.write_text("<svg/>", encoding="utf-8")
+        try:
+            (root / icon_path).symlink_to(outside)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("symlink creation is not permitted on this platform")
+            raise
+
+    registered_plugin_page.views = [ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon=icon_path)]
+    client = app.test_client()
+    view = await client.get(
+        f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}",
+        headers=authenticated_header,
+    )
+    assert view.status_code == 200
+    icon_url = (await view.get_json())["data"]["icon_url"]
+    assert (await client.get(icon_url)).status_code == 404
 
 
 @pytest.mark.asyncio

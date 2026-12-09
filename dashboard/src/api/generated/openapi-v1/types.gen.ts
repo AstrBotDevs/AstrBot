@@ -344,6 +344,19 @@ export type InstalledPlugin = {
      * The load error for a failed plugin.
      */
     error?: string;
+    /**
+     * The plugin's standalone views.
+     */
+    views?: Array<{
+        name: string;
+        title?: string;
+        description?: string;
+        /**
+         * Signed WebUI image URL for this view. Clients can use it directly as an image source.
+         */
+        icon_url?: string;
+        [key: string]: unknown | string;
+    }>;
     [key: string]: unknown | string | boolean;
 };
 

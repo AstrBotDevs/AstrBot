@@ -8132,6 +8132,32 @@
           "error": {
             "type": "string",
             "description": "The load error for a failed plugin."
+          },
+          "views": {
+            "type": "array",
+            "description": "The plugin's standalone views.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "icon_url": {
+                  "type": "string",
+                  "description": "Signed WebUI image URL for this view. Clients can use it directly as an image source."
+                }
+              },
+              "additionalProperties": true
+            }
           }
         },
         "additionalProperties": true
