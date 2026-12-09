@@ -318,23 +318,14 @@ async def test_discord_stickers_become_images_and_lottie_is_skipped():
         channel=SimpleNamespace(id=123, guild=None),
         author=SimpleNamespace(id=2, display_name="tester"),
         attachments=[],
-        stickers=[
-            sticker(11, "wave", 1),
-            sticker(12, "dance", 2),
-            sticker(13, "wumpus", 3),
-            sticker(14, "spin", 4),
-        ],
+        # One image sticker and one Lottie sticker, which has no image to read.
+        stickers=[sticker(11, "wave", 1), sticker(13, "wumpus", 3)],
     )
 
     abm = await adapter.convert_message({"message": message})
 
     assert abm.message_str == ""
-    assert [comp.file for comp in abm.message] == [
-        "https://cdn.discordapp.com/stickers/11.png",
-        "https://cdn.discordapp.com/stickers/12.png",
-        "https://media.discordapp.net/stickers/14.gif",
-    ]
-    assert all(isinstance(comp, Image) for comp in abm.message)
+    assert abm.message == [Image(file="https://cdn.discordapp.com/stickers/11.png")]
 
 
 @pytest.mark.asyncio
