@@ -223,6 +223,11 @@ class TestSecurityRestrictions:
             # GNU long options may be abbreviated to any unique prefix.
             "rm --rec /home",
             "rm --recurs /home",
+            # PowerShell parameters are case-insensitive and unrelated to POSIX flags.
+            "rm -Recurse -Force C:/some-dir",
+            "rm -recurse C:/some-dir",
+            # A line continuation must not hide the flags from the check.
+            "rm -r\\\n-f /home",
         ]
         for cmd in blocked_commands:
             assert _is_safe_command(cmd) is False, f"Command '{cmd}' should be blocked"
@@ -253,6 +258,9 @@ class TestSecurityRestrictions:
             "which rm",
             "rm file.txt",
             "rm -f file.txt",
+            # Everything after "--" is a file name, even if it looks like a flag.
+            "rm -- -r",
+            "rm -f -- -rf",
             "kill -15 123",
             "dd --help",
             "python -c 'print(1)'",

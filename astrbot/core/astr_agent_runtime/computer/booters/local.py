@@ -271,16 +271,20 @@ def _is_safe_argv(argv: list[str]) -> bool:
 
     if name == "rm":
         # Any recursive removal, however the short flags are grouped and however
-        # the long option is abbreviated.
+        # the long option is abbreviated. Everything after "--" is a filename,
+        # so a file literally called "-r" does not count as a flag.
+        options: list[str] = []
+        for flag in flags:
+            if flag == "--":
+                break
+            options.append(flag)
         short_flags = "".join(
-            flag[1:]
-            for flag in flags
-            if flag.startswith("-") and not flag.startswith("--")
+            flag[1:] for flag in options if flag.startswith("-") and flag[1:2] != "-"
         )
         recursive = "r" in short_flags or "R" in short_flags
         recursive = recursive or any(
-            _abbreviates(flag[2:], "recursive")
-            for flag in flags
+            _abbreviates(flag[2:].casefold(), "recursive")
+            for flag in options
             if flag.startswith("--")
         )
         if recursive:
