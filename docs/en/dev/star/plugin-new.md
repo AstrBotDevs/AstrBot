@@ -209,10 +209,6 @@ If your plugin uses third-party Python libraries, list them in `requirements.txt
 
 > For the complete format of `requirements.txt`, please refer to the [pip official documentation](https://pip.pypa.io/en/stable/reference/requirements-file-format/).
 
-## Inter-plugin service calls {#plugin-services}
-
-Plugins can share async capabilities through `ctx.service`. See [Inter-plugin service calls](./guides/plugin-services.md) for naming rules, type stubs, and lookup.
-
 ## Development Principles
 
 Thank you for contributing to the AstrBot ecosystem. Please follow these principles when developing plugins, which are also good programming practices:

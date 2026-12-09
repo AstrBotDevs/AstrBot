@@ -213,10 +213,6 @@ AstrBot 采用在运行时注入插件的机制。因此，在调试插件时，
 
 > `requirements.txt` 的完整格式可以参考 [pip 官方文档](https://pip.pypa.io/en/stable/reference/requirements-file-format/)。
 
-## 插件间服务调用 {#plugin-services}
-
-插件可以通过 `ctx.service` 共享异步能力。命名规则、类型存根和调用方式见[插件间服务调用](./guides/plugin-services.md)。
-
 ## 开发原则
 
 感谢您为 AstrBot 生态做出贡献，开发插件请遵守以下原则，这也是良好的编程习惯。
