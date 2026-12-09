@@ -30,17 +30,20 @@ jobs:
           pr_api="repos/$GH_REPO/pulls/$PR_NUMBER"
           issue_api="repos/$GH_REPO/issues/$PR_NUMBER"
           head_sha=$(gh api "$pr_api" --jq '.head.sha')
+          base_sha=$(gh api "$pr_api" --jq '.base.sha')
           changed_files=$(gh api "$pr_api" --jq '.changed_files')
 
-          # The files endpoint stops at 3000 entries, so the paginated count is
-          # only a lower bound; fall back to the totals GitHub reports.
+          # The files endpoint stops at 3000 entries, so on a truncated list the
+          # filtered total is a lower bound. Do not fall back to the unfiltered
+          # .additions + .deletions: it still counts lockfiles and generated
+          # files, which would over-state the size.
           stats=$(gh api --paginate "$pr_api/files" \
             --jq '[(length), ([.[] | select(.filename | test("^(uv\\.lock|dashboard/pnpm-lock\\.yaml)$|^dashboard/src/api/generated/") | not) | .additions + .deletions] | add // 0)] | @tsv')
           files_count=$(echo "$stats" | awk '{ s += $1 } END { print s + 0 }')
           total=$(echo "$stats" | awk '{ s += $2 } END { print s + 0 }')
 
           if [ "$files_count" -lt "$changed_files" ]; then
-            total=$(gh api "$pr_api" --jq '.additions + .deletions')
+            echo "::warning::only $files_count of $changed_files changed files were countable (files API stops at 3000); $total filtered changed lines is a lower bound"
           fi
 
           if   [ "$total" -lt 10 ];   then label=size:XS
@@ -53,14 +56,22 @@ jobs:
 
           echo "changed lines: $total -> $label"
 
-          # A newer run may have moved the head while this one was counting.
-          if [ "$(gh api "$pr_api" --jq '.head.sha')" != "$head_sha" ]; then
-            echo "PR head moved, skipping"
+          # A newer run may have moved the head or the base while this one was counting.
+          if [ "$(gh api "$pr_api" --jq '.head.sha')" != "$head_sha" ] \
+            || [ "$(gh api "$pr_api" --jq '.base.sha')" != "$base_sha" ]; then
+            echo "PR head or base moved, skipping"
             exit 0
           fi
 
+          # Add the new label before deleting the stale ones. The delete loop
+          # excludes "$label" via grep -Fxv, so this ordering keeps a size label
+          # on the PR at every point instead of leaving it briefly unlabelled.
+          if ! gh api --paginate "$issue_api/labels" --jq '.[].name' | grep -Fxq "$label"; then
+            gh api -X POST "$issue_api/labels" -f "labels[]=$label" > /dev/null
+          fi
+
           for _ in 1 2 3; do
-            stale=$(gh api "$issue_api/labels" --jq '.[].name' \
+            stale=$(gh api --paginate "$issue_api/labels" --jq '.[].name' \
               | grep '^size:' | grep -Fxv "$label" || true)
             [ -z "$stale" ] && break
             for old in $stale; do
@@ -68,13 +79,9 @@ jobs:
             done
           done
 
-          remaining=$(gh api "$issue_api/labels" --jq '.[].name' \
+          remaining=$(gh api --paginate "$issue_api/labels" --jq '.[].name' \
             | grep '^size:' | grep -Fxv "$label" || true)
           if [ -n "$remaining" ]; then
             echo "could not remove stale size labels: $remaining"
             exit 1
-          fi
-
-          if ! gh api "$issue_api/labels" --jq '.[].name' | grep -Fxq "$label"; then
-            gh api -X POST "$issue_api/labels" -f "labels[]=$label" > /dev/null
           fi

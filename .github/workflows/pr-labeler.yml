@@ -18,6 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Do not sync-delete labels. labeler.yml defines bug/enhancement via
+      # head-branch, so sync would drop labels this run did not match (e.g. a
+      # Dosu/manual bug label on a chore/* branch); size:* comes from pr-size.yml
+      # and would be at risk as well.
       - uses: actions/labeler@v7
         with:
-          sync-labels: true
+          sync-labels: false

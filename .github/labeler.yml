@@ -3,7 +3,7 @@ documentation:
       - changed-files:
           - any-glob-to-any-file:
               - 'docs/**'
-              - '*.md'
+              - '**/*.md'
       - head-branch:
           - '^docs?[/-]'
 
@@ -81,8 +81,14 @@ feature:plugin:
           - 'astrbot/dashboard/services/plugin_page_service.py'
           - 'dashboard/src/views/ExtensionPage.vue'
           - 'dashboard/src/views/Plugin*.vue'
+          - 'dashboard/src/views/PluginViewPage.vue'
           - 'dashboard/src/views/extension/**'
+          - 'dashboard/src/components/extension/**'
           - 'dashboard/src/components/plugins/**'
+          - 'dashboard/src/composables/usePluginSidebarItems.ts'
+          - 'dashboard/src/utils/pluginConfigDefaults.mjs'
+          - 'dashboard/src/utils/pluginI18n.js'
+          - 'dashboard/src/utils/pluginSearch.js'
 
 feature:knowledge-base:
   - changed-files:
@@ -91,6 +97,8 @@ feature:knowledge-base:
           - 'astrbot/dashboard/api/knowledge_bases.py'
           - 'astrbot/dashboard/services/knowledge_base_service.py'
           - 'dashboard/src/views/knowledge-base/**'
+          - 'dashboard/src/views/alkaid/**'
+          - 'dashboard/src/components/shared/KnowledgeBaseSelector.vue'
 
 feature:persona:
   - changed-files:
@@ -101,6 +109,8 @@ feature:persona:
           - 'astrbot/dashboard/services/persona_service.py'
           - 'dashboard/src/views/PersonaPage.vue'
           - 'dashboard/src/views/persona/**'
+          - 'dashboard/src/components/shared/Persona*.vue'
+          - 'dashboard/src/stores/personaStore.ts'
 
 feature:updater:
   - changed-files:
