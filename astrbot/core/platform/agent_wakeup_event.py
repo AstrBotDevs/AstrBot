@@ -117,6 +117,9 @@ class AgentWakeupEvent(AstrMessageEvent):
 
         The default implementation sends the emoji as a message, which marks
         the event as having sent and makes ProcessStage skip the agent turn.
+
+        Args:
+            emoji: Emoji the pre-ack path asked to react with.
         """
         return
 
