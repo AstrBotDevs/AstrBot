@@ -2,7 +2,9 @@ import asyncio
 import json
 import os
 import uuid
+from collections.abc import Awaitable, Callable
 
+import httpx
 import lark_oapi as lark
 from lark_oapi.api.cardkit.v1 import (
     ContentCardElementRequest,
@@ -48,6 +50,23 @@ from astrbot.core.utils.media_utils import (
 )
 
 from .lark_group_info import get_lark_group
+
+
+async def _send_with_retry[RequestT, ResponseT](
+    send: Callable[[RequestT], Awaitable[ResponseT]], request: RequestT
+) -> ResponseT:
+    """Retry only connection failures, preserving the prepared message and UUID."""
+    for delay in (0.5, 1.5):
+        try:
+            return await send(request)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            logger.warning(
+                "[Lark] Message connection failed (%s), retrying in %.1fs",
+                type(exc).__name__,
+                delay,
+            )
+            await asyncio.sleep(delay)
+    return await send(request)
 
 
 class LarkMessageEvent(AstrMessageEvent):
@@ -163,7 +182,7 @@ class LarkMessageEvent(AstrMessageEvent):
         receive_id_type: str | None = None,
         fallback_chat_id: str | None = None,
     ) -> bool:
-        """Send one IM message, retrying rejected private sends by chat ID once.
+        """Send one IM message with connection retries and private chat fallback.
 
         Args:
             lark_client: Lark API client.
@@ -201,7 +220,7 @@ class LarkMessageEvent(AstrMessageEvent):
                 )
                 .build()
             )
-            response = await lark_client.im.v1.message.areply(request)
+            response = await _send_with_retry(lark_client.im.v1.message.areply, request)
         else:
             from lark_oapi.api.im.v1 import (
                 CreateMessageRequest,
@@ -226,7 +245,9 @@ class LarkMessageEvent(AstrMessageEvent):
                 )
                 .build()
             )
-            response = await lark_client.im.v1.message.acreate(request)
+            response = await _send_with_retry(
+                lark_client.im.v1.message.acreate, request
+            )
             if (
                 not response.success()
                 and receive_id_type == "open_id"
@@ -251,7 +272,9 @@ class LarkMessageEvent(AstrMessageEvent):
                     )
                     .build()
                 )
-                response = await lark_client.im.v1.message.acreate(fallback_request)
+                response = await _send_with_retry(
+                    lark_client.im.v1.message.acreate, fallback_request
+                )
 
         if not response.success():
             if not reply_message_id:
