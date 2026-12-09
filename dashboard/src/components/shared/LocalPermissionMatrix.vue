@@ -110,7 +110,7 @@
               </v-tooltip>
               <v-checkbox-btn
                 v-else
-                :model-value="policy(role, false).allow_network"
+                :model-value="policy(role).allow_network"
                 :disabled="permissionLocks[role].network"
                 :aria-label="`${tm(`roles.${role}`)} · ${tm('network')}`"
                 color="primary"
