@@ -25,7 +25,7 @@ result = await echo.echo("hello")  # "hello"
 
 Define the service contract in `service_protocol.py` in the plugin root. Declare its ID with `@service_contract(...)` and define at least one public async method on the `Protocol`.
 
-**Add a comment to each public contract method in the stub.** Explain what the method does, what its parameters mean, and what callers can expect it to return. Document exceptions callers should handle and side effects they should account for.
+**Write docstrings for the protocol class and all public contract methods.** Describe the service on the class and explain each method’s behavior, parameters, and return value. Document exceptions and side effects callers should account for. Keep these docstrings in any type stub you publish.
 
 **Contract method arguments and return values must be serializable.** Prefer JSON-compatible data such as strings, numbers, booleans, `None`, lists, and dicts with string keys. Convert complex objects to plain data first. Register callbacks by plugin ID and service ID. Functions, bound methods, and service handles cannot be passed as contract data.
 
@@ -41,8 +41,11 @@ from astrbot.api.star import service_contract
 
 @service_contract("echo-me")
 class EchoService(Protocol):
-    # Return the supplied text unchanged.
-    async def echo(self, text: str) -> str: ...
+    """A text round-trip service for checking plugin connectivity."""
+
+    async def echo(self, text: str) -> str:
+        """Return the supplied text unchanged."""
+        ...
 ```
 
 ### 2. Register the implementation
@@ -78,15 +81,18 @@ At runtime, use `probe()` to check whether a service has been published to the r
 
 ## Add type hints
 
-The provider can include a type stub at `contract/echo-me/__init__.pyi` with the protocol's method signatures and comments.
+The provider can include a type stub at `contract/echo-me/__init__.pyi` with the protocol's method signatures and docstrings.
 
 ```python
 from typing import Protocol
 
 
 class EchoService(Protocol):
-    # Return the supplied text unchanged.
-    async def echo(self, text: str) -> str: ...
+    """A text round-trip service for checking plugin connectivity."""
+
+    async def echo(self, text: str) -> str:
+        """Return the supplied text unchanged."""
+        ...
 ```
 
 The consumer can place the stub on its type checker's search path, such as `typings/echo_contract/__init__.pyi` for Pyright. Import the type under `TYPE_CHECKING` and cast the service handle.
@@ -155,9 +161,16 @@ from astrbot.api.star import service_contract
 
 @service_contract("source-registry")
 class FeedRegistry(Protocol):
-    # Register a feed by provider plugin ID and local service ID.
-    # Registering the same pair again leaves a single entry.
-    async def register(self, plugin_id: str, service_id: str) -> None: ...
+    """Register feed adapters with the RSS hub."""
+
+    async def register(self, plugin_id: str, service_id: str) -> None:
+        """Register a feed adapter. Repeated registrations of the same pair are ignored.
+
+        Args:
+            plugin_id: Adapter plugin ID in the form `author/plugin`.
+            service_id: Local service ID of the adapter's feed service.
+        """
+        ...
 ```
 
 Implement and register the service in `main.py`. On each refresh, A reacquires each registered service handle and skips unavailable sources.
@@ -212,8 +225,15 @@ from astrbot.api.star import service_contract
 
 @service_contract("release-feed")
 class FeedSource(Protocol):
-    # Return feed entries with "title" and "url" fields, or an empty list.
-    async def fetch_entries(self) -> list[dict[str, str]]: ...
+    """Supply feed entries in the format used by the RSS hub."""
+
+    async def fetch_entries(self) -> list[dict[str, str]]:
+        """Fetch the entries available from this source.
+
+        Returns:
+            Entries with string `title` and `url` fields, or an empty list.
+        """
+        ...
 ```
 
 In `main.py`, publish the adapter service and register it through A's registration service.

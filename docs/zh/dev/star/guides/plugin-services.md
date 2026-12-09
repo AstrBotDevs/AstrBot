@@ -25,7 +25,7 @@ result = await echo.echo("hello")  # "hello"
 
 在插件根目录的 `service_protocol.py` 中定义服务契约。用 `@service_contract(...)` 声明服务 ID，并在 `Protocol` 中声明至少一个公开的异步方法。
 
-**存根中的每个公开契约方法都要写注释。** 说明方法的用途、参数含义和返回值约定。调用方需要处理的异常或留意的副作用也应注明。
+**协议类及其所有公开方法都要写文档字符串（docstring）。** 在类上说明服务用途，在方法上说明行为、参数含义和返回值约定。调用方需要处理的异常或留意的副作用也应注明。发布类型存根时，在存根里保留这些文档字符串。
 
 **契约方法的参数和返回值都必须可序列化。** 建议使用可用 JSON 表示的数据，例如字符串、数值、布尔值、`None`、列表和键为字符串的字典。复杂对象应先转换为普通数据。回调使用插件 ID 和服务 ID 登记，函数、绑定方法和服务句柄不能作为契约数据传递。
 
@@ -41,8 +41,11 @@ from astrbot.api.star import service_contract
 
 @service_contract("echo-me")
 class EchoService(Protocol):
-    # Return the supplied text unchanged.
-    async def echo(self, text: str) -> str: ...
+    """A text round-trip service for checking plugin connectivity."""
+
+    async def echo(self, text: str) -> str:
+        """Return the supplied text unchanged."""
+        ...
 ```
 
 ### 2. 注册实现
@@ -78,15 +81,18 @@ class EchoProvider(Star):
 
 ## 添加类型提示
 
-提供方可以通过 `contract/echo-me/__init__.pyi` 附带类型存根。将协议的方法签名和注释写入存根。
+提供方可以通过 `contract/echo-me/__init__.pyi` 附带类型存根。存根保留协议的方法签名和文档字符串。
 
 ```python
 from typing import Protocol
 
 
 class EchoService(Protocol):
-    # Return the supplied text unchanged.
-    async def echo(self, text: str) -> str: ...
+    """A text round-trip service for checking plugin connectivity."""
+
+    async def echo(self, text: str) -> str:
+        """Return the supplied text unchanged."""
+        ...
 ```
 
 消费方可将存根放到类型检查器的搜索路径，例如 Pyright 使用的 `typings/echo_contract/__init__.pyi`。在 `TYPE_CHECKING` 中导入类型，再用 `cast()` 标注服务句柄。
@@ -155,9 +161,16 @@ from astrbot.api.star import service_contract
 
 @service_contract("source-registry")
 class FeedRegistry(Protocol):
-    # Register a feed by provider plugin ID and local service ID.
-    # Registering the same pair again leaves a single entry.
-    async def register(self, plugin_id: str, service_id: str) -> None: ...
+    """Register feed adapters with the RSS hub."""
+
+    async def register(self, plugin_id: str, service_id: str) -> None:
+        """Register a feed adapter. Repeated registrations of the same pair are ignored.
+
+        Args:
+            plugin_id: Adapter plugin ID in the form `author/plugin`.
+            service_id: Local service ID of the adapter's feed service.
+        """
+        ...
 ```
 
 在 `main.py` 中实现并注册登记服务。每次执行刷新指令时，A 按登记的 ID 重新获取句柄，跳过当前不可用的源。
@@ -212,8 +225,15 @@ from astrbot.api.star import service_contract
 
 @service_contract("release-feed")
 class FeedSource(Protocol):
-    # Return feed entries with "title" and "url" fields, or an empty list.
-    async def fetch_entries(self) -> list[dict[str, str]]: ...
+    """Supply feed entries in the format used by the RSS hub."""
+
+    async def fetch_entries(self) -> list[dict[str, str]]:
+        """Fetch the entries available from this source.
+
+        Returns:
+            Entries with string `title` and `url` fields, or an empty list.
+        """
+        ...
 ```
 
 在 `main.py` 中发布适配器服务，再通过 A 的登记服务注册它。
