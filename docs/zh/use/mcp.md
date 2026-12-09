@@ -82,6 +82,26 @@ docker exec astrbot python -m pip install uv
 
 无需认证时，可以删除 `headers` 或改为 `{}`。使用 SSE 的服务器应把 `transport` 改为 `sse`，并填写它提供的 SSE 地址。
 
+### 完整示例：Floo
+
+[Floo](https://getfloo.com/docs/guides/mcp) 是一个用 Agent 构建并运行生产级 Web 应用的平台，提供托管、Postgres、面向用户和 Agent 的登录、定时任务和文件存储，全部通过 MCP 管理。它的 MCP 服务器是远程服务，无需本地安装。
+
+添加时，新建名为 `floo` 的服务器，选择 **HTTP / SSE**，填写下面的地址，选择 **Bearer Token**，并直接填写你的 Floo API 密钥（即 `FLOO_KEY` 的值）。在支持 OAuth 的客户端中，Floo 也支持 OAuth 登录。然后点击**测试连接**并**保存**。也可以通过**高级设置 → 导入 JSON** 粘贴同样的配置：
+
+```json
+{
+  "transport": "streamable_http",
+  "url": "https://api.getfloo.com/mcp",
+  "headers": {
+    "Authorization": "Bearer YOUR_FLOO_KEY"
+  },
+  "timeout": 30,
+  "sse_read_timeout": 300
+}
+```
+
+请把 `YOUR_FLOO_KEY` 替换为你自己的 Floo API 密钥，不要与他人分享。连接成功后，Agent 可以使用 `list_orgs`、`list_apps`、`create_app`、`plan_deploy`、`list_deploys`、`get_logs`、`set_env_var` 等 Floo 工具，例如：「把这个应用部署到 Floo，并给我看最近一次部署的日志。」
+
 ### stdio 示例：论文检索 {#一个例子}
 
 以 [arxiv-mcp-server](https://github.com/blazickjp/arxiv-mcp-server) 为例，其服务说明使用 uv 启动：

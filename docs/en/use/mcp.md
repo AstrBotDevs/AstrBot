@@ -82,6 +82,26 @@ This illustrates the configuration format. `example.com` is a placeholder and ca
 
 If authentication is unnecessary, remove `headers` or set it to `{}`. For an SSE server, change `transport` to `sse` and enter its SSE endpoint.
 
+### Worked Example: Floo
+
+[Floo](https://getfloo.com/docs/guides/mcp) is a platform for building and running production web apps with your agent: hosting, Postgres, sign-in for people and agents, scheduled jobs, and storage, managed through MCP. Its MCP server is remote, so no local installation is required.
+
+To add it, create a server named `floo`, choose **HTTP / SSE**, enter the URL below, choose **Bearer Token**, and enter just your Floo API key (the value of `FLOO_KEY`). Floo also supports OAuth sign-in where your client offers it. Then click **Test Connection** and **Save**. The same configuration can be pasted through **Advanced Settings → Import JSON**:
+
+```json
+{
+  "transport": "streamable_http",
+  "url": "https://api.getfloo.com/mcp",
+  "headers": {
+    "Authorization": "Bearer YOUR_FLOO_KEY"
+  },
+  "timeout": 30,
+  "sse_read_timeout": 300
+}
+```
+
+Replace `YOUR_FLOO_KEY` with your own Floo API key and do not share it. Once connected, the Agent can use Floo tools such as `list_orgs`, `list_apps`, `create_app`, `plan_deploy`, `list_deploys`, `get_logs`, and `set_env_var`, for example: "Deploy this app on Floo and show me the latest deploy logs."
+
 ### stdio Example: Search Papers {#an-example}
 
 [arxiv-mcp-server](https://github.com/blazickjp/arxiv-mcp-server) documents a uv-based launch configuration:
