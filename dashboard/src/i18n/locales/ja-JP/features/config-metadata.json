@@ -478,7 +478,9 @@
           "none": "無効"
         },
         "networkAlwaysOn": "常に有効",
+        "requiresIsolation": "隔離が必要",
         "windowsHostNetworkHint": "Windows では「環境全体」でコードを実行する場合、通信だけを無効にはできません。「ワークスペース」に切り替えると無効にできます。",
+        "isolationUnavailableNetworkHint": "ローカル隔離が利用できない場合、コード実行時の通信だけを無効にはできません。ローカル隔離を有効にすると「ワークスペース」で制御できます。",
         "runtimeUnknown": "実行環境の情報を取得できません。",
         "memberWarning": "一般メンバーにネットワーク接続または環境全体へのアクセスが許可されています。",
         "executionInactive": "未適用",
@@ -490,6 +492,7 @@
           "sandbox": "ローカル隔離",
           "windowsUnavailable": "{backend} · 準備未完了",
           "windowsSetupHint": "設定を保存して AstrBot を再起動してください。管理者の承認を求められた場合は、サンドボックスの初期化を許可してください。",
+          "isolationUnavailableNotice": "{reason}「ワークスペース」のファイル読み書き制限は有効なままですが、ワークスペースでのコード実行とネットワーク制限は利用できません。隔離実行が必要な場合は、ローカル隔離を設定して AstrBot を再起動するか、サードパーティのサンドボックス環境を使用してください。",
           "errorDetails": "診断の詳細を表示",
           "unavailableHint": "サンドボックスの起動に失敗したため、制限付きの Shell/Python 実行とワークスペース内のファイル検索に影響があります。以下のエラーを参考に、システムのセキュリティポリシー（Linux の AppArmor やユーザー名前空間の制限など）またはコンテナの制限を確認し、修正後に AstrBot を再起動して再検査してください。",
           "dialog": {
