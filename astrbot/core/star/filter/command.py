@@ -28,6 +28,16 @@ def unwrap_optional(annotation) -> tuple:
     return ()
 
 
+def _parse_bool_param(value: Any, name: str, locale: str) -> bool:
+    """Parse true/yes/1 and false/no/0 case-insensitively; reject other words."""
+    lower_value = str(value).lower()
+    if lower_value in ["true", "yes", "1"]:
+        return True
+    if lower_value in ["false", "no", "0"]:
+        return False
+    raise ValueError(translate("invalid_boolean_param", locale, name=name))
+
+
 # 标准指令受到 wake_prefix 的制约。
 class CommandFilter(HandlerFilter):
     """标准指令过滤器"""
@@ -154,17 +164,9 @@ class CommandFilter(HandlerFilter):
                         result[param_name] = params[i]
                     elif isinstance(param_type_or_default_val, bool):
                         # 处理布尔类型
-                        lower_param = str(params[i]).lower()
-                        if lower_param in ["true", "yes", "1"]:
-                            result[param_name] = True
-                        elif lower_param in ["false", "no", "0"]:
-                            result[param_name] = False
-                        else:
-                            raise ValueError(
-                                translate(
-                                    "invalid_boolean_param", locale, name=param_name
-                                ),
-                            )
+                        result[param_name] = _parse_bool_param(
+                            params[i], param_name, locale
+                        )
                     elif isinstance(param_type_or_default_val, int):
                         result[param_name] = int(params[i])
                     elif isinstance(param_type_or_default_val, float):
@@ -175,13 +177,21 @@ class CommandFilter(HandlerFilter):
                             # 注解是联合类型
                             # NOTE: 目前没有处理联合类型嵌套相关的注解写法
                             nn_types = unwrap_optional(param_type_or_default_val)
-                            if len(nn_types) == 1:
+                            if nn_types == (bool,):
+                                result[param_name] = _parse_bool_param(
+                                    params[i], param_name, locale
+                                )
+                            elif len(nn_types) == 1:
                                 # 只有一个非 NoneType 类型
                                 result[param_name] = nn_types[0](params[i])
                             else:
                                 # 没有或者有多个非 NoneType 类型，这里我们暂时直接赋值为原始值。
                                 # NOTE: 目前还没有做类型校验
                                 result[param_name] = params[i]
+                        elif param_type_or_default_val is bool:
+                            result[param_name] = _parse_bool_param(
+                                params[i], param_name, locale
+                            )
                         else:
                             result[param_name] = param_type_or_default_val(params[i])
                 except ValueError:

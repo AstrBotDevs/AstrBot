@@ -37,3 +37,28 @@ def test_command_filter_rejects_missing_postponed_required_param():
 
     with pytest.raises(ValueError, match="必要参数缺失"):
         command_filter.validate_and_convert_params([], command_filter.handler_params)
+
+
+async def bool_params_handler(self, event, enabled: bool, notify: bool | None) -> None:
+    pass
+
+
+def test_command_filter_parses_bool_params_without_default():
+    command_filter = CommandFilter(
+        "probe",
+        handler_md=SimpleNamespace(handler=bool_params_handler),
+    )
+    params = command_filter.handler_params
+
+    assert command_filter.validate_and_convert_params(["false", "no"], params) == {
+        "enabled": False,
+        "notify": False,
+    }
+    assert command_filter.validate_and_convert_params(["0", "true"], params) == {
+        "enabled": False,
+        "notify": True,
+    }
+    with pytest.raises(ValueError, match="参数 enabled 类型错误"):
+        command_filter.validate_and_convert_params(["maybe", "true"], params)
+    with pytest.raises(ValueError, match="参数 notify 类型错误"):
+        command_filter.validate_and_convert_params(["true", "maybe"], params)
