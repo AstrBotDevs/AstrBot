@@ -12,6 +12,7 @@ from fastapi.responses import PlainTextResponse, Response
 from astrbot.api.web import PluginRequest, bind_request_context
 from astrbot.core import logger
 from astrbot.core.log import LogManager
+from astrbot.core.star.star_manager import PluginDependencyError
 from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
 from astrbot.dashboard.asgi_runtime import (
     DashboardRequestState,
@@ -50,7 +51,6 @@ from astrbot.dashboard.services.plugin_service import (
     PLUGIN_OPERATION_FAILED_MESSAGE,
     PluginService,
     PluginServiceError,
-    PluginServiceWarning,
 )
 
 from .auth import AuthContext, ScopeDependency, require_dashboard_user
@@ -104,19 +104,19 @@ async def require_plugin_view_token(request: Request) -> str:
     return username
 
 
-def get_service(request: Request) -> PluginService:
+async def get_service(request: Request) -> PluginService:
     return request.app.state.services.plugins
 
 
-def get_page_service(request: Request) -> PluginPageService:
+async def get_page_service(request: Request) -> PluginPageService:
     return request.app.state.services.plugin_pages
 
 
-def get_config_display_service(request: Request) -> ConfigDisplayService:
+async def get_config_display_service(request: Request) -> ConfigDisplayService:
     return request.app.state.services.config_display
 
 
-def get_config_file_service(request: Request) -> ConfigFileService:
+async def get_config_file_service(request: Request) -> ConfigFileService:
     return request.app.state.services.config_files
 
 
@@ -158,14 +158,10 @@ async def _run_service(operation, *, log_label: str | None = None):
     try:
         result = await run_maybe_async(operation)
         return _service_ok(result)
-    except PluginServiceWarning as exc:
-        return {
-            "status": "warning",
-            "message": exc.public_message,
-            "data": exc.data,
-        }
     except PluginServiceError as exc:
         return {"status": "error", "message": exc.public_message, "data": {}}
+    except PluginDependencyError as exc:
+        return {"status": "error", "message": str(exc), "data": {}}
     except Exception:
         if log_label:
             logger.error("%s failed", log_label, exc_info=True)
@@ -387,14 +383,11 @@ async def _install_plugin_upload(
     log_label: str,
 ):
     async def operation():
-        form, files = await multipart_parts(request)
+        _, files = await multipart_parts(request)
         upload_file = files.get("file")
         if upload_file is None:
             raise PluginServiceError("缺少插件文件")
-        return await service.install_plugin_upload_from_dashboard_form(
-            upload_file=upload_file,
-            ignore_version_check=form.get("ignore_version_check", "false"),
-        )
+        return await service.install_plugin_upload(upload_file=upload_file)
 
     return await _run_service(operation, log_label=log_label)
 
@@ -544,7 +537,6 @@ async def install_plugin_from_repository(
     install_payload = {
         "url": repository,
         "proxy": body.get("proxy"),
-        "ignore_version_check": body.get("ignore_version_check", False),
         "repository_transport": repository_transport,
         **{
             key: body[key]
@@ -579,7 +571,6 @@ async def install_plugin_from_url(
                 "url": url or download_url,
                 "download_url": download_url,
                 "proxy": body.get("proxy"),
-                "ignore_version_check": body.get("ignore_version_check", False),
                 **{
                     key: body[key]
                     for key in (

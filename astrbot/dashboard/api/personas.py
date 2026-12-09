@@ -28,7 +28,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> PersonaService:
+async def get_service(request: Request) -> PersonaService:
     return request.app.state.services.personas
 
 

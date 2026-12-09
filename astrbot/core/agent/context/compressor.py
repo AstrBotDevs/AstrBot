@@ -290,29 +290,43 @@ class LLMSummaryCompressor:
         )
         log_context_sanitize_stats(sanitize_stats)
 
-        # Generate summary. A single attempt is enough: on failure the caller
-        # falls back to truncation, so retrying (e.g. on an exhausted quota)
-        # would only hold up the reply.
+        # Generate summary with a single request, retrying once text-only if
+        # multimodal context fails and media blocks can be stripped.
         response = None
         status = "failed"
         error_code = None
         event_id = new_event_id()
         try:
-            response = await self.provider.text_chat(
-                contexts=sanitized_summary_contexts,
-                request_max_retries=1,
-            )
-            status = "failed" if response.role == "err" else "completed"
-            summary_content = (response.completion_text or "").strip()
+            attempts = [sanitized_summary_contexts]
+            for idx, attempt_contexts in enumerate(attempts):
+                try:
+                    response = await self.provider.text_chat(
+                        contexts=attempt_contexts,
+                        request_max_retries=1,
+                    )
+                    error_code = None
+                    status = "failed" if response.role == "err" else "completed"
+                    summary_content = (response.completion_text or "").strip()
+                    if status == "completed":
+                        break
+                except asyncio.CancelledError:
+                    response, status = None, "cancelled"
+                    raise
+                except Exception as e:
+                    response, error_code = None, type(e).__name__
+                    logger.error(f"LLM context compression returned an error: {e}")
+
+                if idx == 0:
+                    text_only, stats = sanitize_contexts_by_modalities(
+                        sanitized_summary_contexts, ["text", "tool_use"]
+                    )
+                    if stats.fixed_image_blocks or stats.fixed_audio_blocks:
+                        logger.warning(
+                            "LLM context compression failed with media; retrying text-only."
+                        )
+                        attempts.append(text_only)
             if status == "failed":
                 return messages
-        except asyncio.CancelledError:
-            status = "cancelled"
-            raise
-        except Exception as e:
-            error_code = type(e).__name__
-            logger.error(f"LLM context compression returned an error: {e}")
-            return messages
         finally:
             if self.request_event_emitter:
                 payload = {

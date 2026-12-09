@@ -174,10 +174,7 @@ class SQLiteDatabase(BaseDatabase):
             )
             await conn.execute(text("PRAGMA journal_mode=WAL"))
             await conn.execute(text("PRAGMA optimize"))
-            # 确保 personas 表有 folder_id、sort_order、skills 列（前向兼容）
-            await self._ensure_persona_folder_columns(conn)
-            await self._ensure_persona_skills_column(conn)
-            await self._ensure_persona_custom_error_message_column(conn)
+            await self._ensure_persona_columns(conn)
             await self._ensure_platform_message_history_event_columns(conn)
             await self._ensure_chatui_project_workspace_columns(conn)
             # The table-level unique constraint already provides an index for UMO
@@ -187,47 +184,25 @@ class SQLiteDatabase(BaseDatabase):
         await migrate_conversations(self.conversation_store)
         self.inited = True
 
-    async def _ensure_persona_folder_columns(self, conn) -> None:
-        """确保 personas 表有 folder_id 和 sort_order 列。
+    async def _ensure_persona_columns(self, conn) -> None:
+        """Ensure legacy personas tables have all expected forward-compatible columns.
 
-        这是为了支持旧版数据库的平滑升级。新版数据库通过 SQLModel
-        的 metadata.create_all 自动创建这些列。
+        Args:
+            conn: Initialization transaction.
         """
         result = await conn.execute(text("PRAGMA table_info(personas)"))
         columns = {row[1] for row in result.fetchall()}
 
-        if "folder_id" not in columns:
-            await conn.execute(
-                text(
-                    "ALTER TABLE personas ADD COLUMN folder_id VARCHAR(36) DEFAULT NULL"
+        for column, ddl in (
+            ("folder_id", "VARCHAR(36) DEFAULT NULL"),
+            ("sort_order", "INTEGER DEFAULT 0"),
+            ("skills", "JSON"),
+            ("custom_error_message", "TEXT"),
+        ):
+            if column not in columns:
+                await conn.execute(
+                    text(f"ALTER TABLE personas ADD COLUMN {column} {ddl}")
                 )
-            )
-        if "sort_order" not in columns:
-            await conn.execute(
-                text("ALTER TABLE personas ADD COLUMN sort_order INTEGER DEFAULT 0")
-            )
-
-    async def _ensure_persona_skills_column(self, conn) -> None:
-        """确保 personas 表有 skills 列。
-
-        这是为了支持旧版数据库的平滑升级。新版数据库通过 SQLModel
-        的 metadata.create_all 自动创建这些列。
-        """
-        result = await conn.execute(text("PRAGMA table_info(personas)"))
-        columns = {row[1] for row in result.fetchall()}
-
-        if "skills" not in columns:
-            await conn.execute(text("ALTER TABLE personas ADD COLUMN skills JSON"))
-
-    async def _ensure_persona_custom_error_message_column(self, conn) -> None:
-        """确保 personas 表有 custom_error_message 列。"""
-        result = await conn.execute(text("PRAGMA table_info(personas)"))
-        columns = {row[1] for row in result.fetchall()}
-
-        if "custom_error_message" not in columns:
-            await conn.execute(
-                text("ALTER TABLE personas ADD COLUMN custom_error_message TEXT")
-            )
 
     async def _ensure_platform_message_history_event_columns(self, conn) -> None:
         """Migrate WebChat associations from legacy markers to event identities.
@@ -235,6 +210,7 @@ class SQLiteDatabase(BaseDatabase):
         Args:
             conn: Initialization transaction.
         """
+        table_columns: dict[str, set[str]] = {}
         for table, old, new in (
             ("platform_message_history", "llm_checkpoint_id", "turn_id"),
             ("webchat_threads", "base_checkpoint_id", "base_event_id"),
@@ -245,6 +221,7 @@ class SQLiteDatabase(BaseDatabase):
                     await conn.execute(text(f"PRAGMA table_info({table})"))
                 ).all()
             }
+            table_columns[table] = columns
             if old in columns and new not in columns:
                 await conn.execute(
                     text(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
@@ -253,19 +230,14 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.execute(
                     text(f"ALTER TABLE {table} ADD COLUMN {new} VARCHAR")
                 )
-        columns = {
-            row[1]
-            for row in (
-                await conn.execute(text("PRAGMA table_info(platform_message_history)"))
-            ).all()
-        }
-        if "is_active" not in columns:
+        pmh_columns = table_columns["platform_message_history"]
+        if "is_active" not in pmh_columns:
             await conn.execute(
                 text(
                     "ALTER TABLE platform_message_history ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"
                 )
             )
-        if "context_event_id" not in columns:
+        if "context_event_id" not in pmh_columns:
             await conn.execute(
                 text(
                     "ALTER TABLE platform_message_history ADD COLUMN context_event_id VARCHAR"

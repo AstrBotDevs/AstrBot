@@ -386,7 +386,9 @@
           "none": "Disabled"
         },
         "networkAlwaysOn": "Always on",
+        "requiresIsolation": "Requires isolation",
         "windowsHostNetworkHint": "Windows cannot disable networking while executing code with entire-environment access. Switch to workspace access to disable networking.",
+        "isolationUnavailableNetworkHint": "Network access cannot be disabled during code execution while local isolation is unavailable. Enable local isolation to control networking in Workspace scope.",
         "runtimeUnknown": "Runtime information is unavailable.",
         "memberWarning": "Members have network access or file access across the entire environment.",
         "executionInactive": "Inactive",
@@ -398,6 +400,7 @@
           "sandbox": "Local isolation",
           "windowsUnavailable": "{backend} · Not ready",
           "windowsSetupHint": "Save the configuration and restart AstrBot. If prompted for administrator approval, allow it to initialize the sandbox.",
+          "isolationUnavailableNotice": "{reason} Workspace file access restrictions remain active, while workspace code execution and network restrictions are unavailable. For isolated execution, configure local isolation and restart AstrBot, or use a third-party sandbox.",
           "errorDetails": "View diagnostic details",
           "unavailableHint": "Sandbox startup failed, affecting restricted Shell/Python execution and workspace file search. Use the error below to check system security policies (such as Linux AppArmor and user namespace restrictions) or container restrictions, then restart AstrBot to check again.",
           "dialog": {
@@ -1234,7 +1237,6 @@
           },
           "split_mode": {
             "description": "Split Mode",
-            "hint": "Used to segment a message. By default, it will be separated by punctuation marks like period, question mark, etc. For example, filling `[。？！]` will remove all periods, question marks, and exclamation marks. re.findall(r'<regex>', text)",
             "labels": [
               "Regex",
               "Words List"
@@ -1242,7 +1244,7 @@
           },
           "regex": {
             "description": "Segmentation Regular Expression",
-            "hint": "Used to identify split points with a regular expression. Prefer patterns that match separators."
+            "hint": "Matches the segments of a message. For example, `[^。]+。?` splits at Chinese full stops."
           },
           "split_words": {
             "description": "Split Word List",
@@ -1250,7 +1252,7 @@
           },
           "content_cleanup_rule": {
             "description": "Content Filtering Regular Expression",
-            "hint": "Remove specified content from segmented content. For example, `[。?!]` will remove all periods, question marks, and exclamation marks."
+            "hint": "Removes matching text from each segment. For example, `。$` removes a trailing Chinese full stop."
           }
         }
       }
@@ -1585,31 +1587,11 @@
       },
       "custom_extra_body": {
         "description": "Custom request body parameters",
-        "hint": "Add extra parameters to requests, such as temperature, top_p, max_tokens, etc.",
+        "hint": "Add extra request parameters supported by the provider (sent directly as top-level SDK extra_body keys; do not wrap them inside another extra_body object). Note: OpenAI-compatible endpoints (including Gemini_OpenAI_API) do not support native Gemini safety_settings; use the native Google Gemini provider for full thinking and safety controls.",
         "template_schema": {
-          "temperature": {
-            "description": "Temperature",
-            "hint": "Controls randomness, typically 0-2. Higher is more random.",
-            "name": "Temperature"
-          },
-          "top_p": {
-            "description": "Top-p sampling",
-            "hint": "Nucleus sampling parameter, usually 0-1. Controls probability mass considered.",
-            "name": "Top-p"
-          },
-          "max_tokens": {
-            "description": "Max tokens",
-            "hint": "Maximum number of generated tokens.",
-            "name": "Max Tokens"
-          },
-          "max_output_tokens": {
-            "description": "Max output tokens",
-            "hint": "Maximum number of generated tokens.",
-            "name": "Max Output Tokens"
-          },
           "reasoning_effort": {
             "description": "Reasoning effort",
-            "hint": "Controls the effort used by reasoning models. Supported values depend on the model.",
+            "hint": "Supported effort levels vary by model, and some options may have no effect.",
             "name": "Reasoning Effort"
           }
         }
@@ -1824,10 +1806,6 @@
         "budget": {
           "description": "Thinking Budget",
           "hint": "Thinking token budget for Gemini 2.5. Leave blank to use the model default. See https://ai.google.dev/gemini-api/docs/thinking#set-budget"
-        },
-        "level": {
-          "description": "Thinking Level",
-          "hint": "See https://ai.google.dev/gemini-api/docs/thinking#thinking-levels"
         }
       },
       "anth_thinking_config": {
@@ -2049,7 +2027,7 @@
       },
       "max_context_tokens": {
         "description": "Model context window size",
-        "hint": "Maximum context tokens. If 0, it auto-fills from model metadata (if available); you can also edit manually."
+        "hint": "Maximum number of context tokens allowed. Must not exceed the model's maximum context length."
       },
       "dify_api_key": {
         "description": "API Key",
