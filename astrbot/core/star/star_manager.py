@@ -1374,8 +1374,20 @@ class PluginManager:
 
                 try:
                     self._validate_importable_name(name)
-                    plugin_dir = Path(self.plugin_store_path).resolve() / name
-                    if not plugin_dir.is_dir() or plugin_dir.resolve() != plugin_dir:
+                    store = Path(self.plugin_store_path).resolve()
+                    plugin_dir = next(
+                        (
+                            directory
+                            for directory in store.iterdir()
+                            if directory.name == name
+                        ),
+                        None,
+                    )
+                    if (
+                        plugin_dir is None
+                        or not plugin_dir.is_dir()
+                        or plugin_dir.resolve() != plugin_dir
+                    ):
                         return False, f"Plugin {name} was not found in data/plugins."
                     metadata = self._load_plugin_metadata(str(plugin_dir))
                 except Exception as exc:
@@ -1386,10 +1398,12 @@ class PluginManager:
                         f"Metadata name must match the plugin directory {name}.",
                     )
 
-                entry = "main" if (plugin_dir / "main.py").is_file() else name
+                entry = (
+                    "main" if (plugin_dir / "main.py").is_file() else plugin_dir.name
+                )
                 if not (plugin_dir / f"{entry}.py").is_file():
                     return False, f"Plugin {name} has no Python entry point."
-                module_path = f"data.plugins.{name}.{entry}"
+                module_path = f"data.plugins.{plugin_dir.name}.{entry}"
                 success, error = await self.load(module_path)
                 if success and module_path not in star_map:
                     return False, f"Plugin {name} did not register a Star."

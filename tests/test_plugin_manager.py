@@ -1670,17 +1670,19 @@ async def test_reload_star_only_loads_the_named_star(plugin_manager_pm, monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("use_named_entry", [False, True])
 async def test_reload_star_loads_a_new_plugin_from_its_matching_directory(
-    plugin_manager_pm, resource_preferences, monkeypatch, tmp_path
+    plugin_manager_pm, resource_preferences, monkeypatch, tmp_path, use_named_entry
 ):
     manager = plugin_manager_pm
     context = Context.__new__(Context)
     context._star_manager = manager
     store = Path(manager.plugin_store_path)
     name = "reload_star_test_plugin"
+    entry = name if use_named_entry else "main"
     plugin = store / name
     plugin.mkdir()
-    (plugin / "main.py").write_text(
+    (plugin / f"{entry}.py").write_text(
         "from astrbot.api.star import Star\nclass NewPlugin(Star):\n    pass\n",
         encoding="utf-8",
     )
@@ -1696,7 +1698,7 @@ async def test_reload_star_loads_a_new_plugin_from_its_matching_directory(
     try:
         assert context.get_registered_star(name) is None
         assert (await context.reload_star(name))[0] is False
-        assert f"data.plugins.{name}.main" not in sys.modules
+        assert f"data.plugins.{name}.{entry}" not in sys.modules
 
         metadata.write_text(f"name: {name}\n{manifest}", encoding="utf-8")
         assert await context.reload_star(name) == (True, None)
