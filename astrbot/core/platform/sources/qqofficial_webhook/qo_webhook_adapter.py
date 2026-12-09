@@ -18,6 +18,7 @@ from ..qqofficial.qqofficial_platform_adapter import (
     QQOfficialPlatformAdapter,
     _ensure_group_message_create_parser,
     _handle_interaction_create,
+    _request_timeout_seconds,
 )
 from .qo_webhook_event import QQOfficialWebhookMessageEvent
 from .qo_webhook_server import QQOfficialWebhook
@@ -120,7 +121,7 @@ class QQOfficialWebhookPlatformAdapter(Platform):
         self.client = botClient(
             intents=intents,  # 已经无用
             bot_log=False,
-            timeout=20,
+            timeout=_request_timeout_seconds(platform_config),
         )
         self.client.set_platform(self)
         _ensure_group_message_create_parser()

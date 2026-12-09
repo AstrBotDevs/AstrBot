@@ -116,6 +116,27 @@ async def test_group_message_create_parser_is_registered_and_dispatches_group_me
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("timeout_ms", [None, 45_000, "60000", 10])
+async def test_adapter_applies_configured_request_timeout(timeout_ms):
+    config = {
+        "id": "qq-official-timeout-test",
+        "appid": "123",
+        "secret": "secret",
+        "enable_group_c2c": True,
+        "enable_guild_direct_message": False,
+    }
+    if timeout_ms is not None:
+        config["qqofficial_request_timeout_ms"] = timeout_ms
+
+    adapter = QQOfficialPlatformAdapter(config, {}, asyncio.Queue())
+    webhook_adapter = QQOfficialWebhookPlatformAdapter(config, {}, asyncio.Queue())
+
+    expected = 20.0 if timeout_ms is None else max(int(timeout_ms), 1_000) / 1000
+    assert adapter.client.http.timeout == expected
+    assert webhook_adapter.client.http.timeout == expected
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("content", ["plain group message", ""])
 async def test_parse_group_message_create_plain_message_has_no_at_component(content):
     _, message = _dispatch_group_message(

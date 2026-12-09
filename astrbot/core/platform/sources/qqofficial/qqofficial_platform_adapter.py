@@ -47,9 +47,31 @@ from ...register import register_platform_adapter
 from .qqofficial_group_info import get_qq_group
 from .qqofficial_message_event import QQOfficialMessageEvent
 
+DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS = 20_000
+_MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS = 1_000
+
 # remove logger handler
 for handler in logging.root.handlers[:]:
     logging.root.removeHandler(handler)
+
+
+def _request_timeout_seconds(platform_config: dict[str, Any]) -> float:
+    """Resolve the qq-botpy HTTP client timeout from the platform configuration.
+
+    Args:
+        platform_config: Platform configuration from the dashboard.
+
+    Returns:
+        Request timeout in seconds, never shorter than one second.
+    """
+    raw_timeout = platform_config.get(
+        "qqofficial_request_timeout_ms", DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
+    )
+    try:
+        timeout_ms = int(raw_timeout)
+    except (TypeError, ValueError):
+        timeout_ms = DEFAULT_QQOFFICIAL_REQUEST_TIMEOUT_MS
+    return max(timeout_ms, _MIN_QQOFFICIAL_REQUEST_TIMEOUT_MS) / 1000
 
 
 def _set_raw_message_fields(message: Any, data: dict[str, Any]) -> None:
@@ -356,7 +378,7 @@ class QQOfficialPlatformAdapter(Platform):
         self.client = botClient(
             intents=self.intents,
             bot_log=False,
-            timeout=20,
+            timeout=_request_timeout_seconds(platform_config),
         )
 
         self.client.set_platform(self)
