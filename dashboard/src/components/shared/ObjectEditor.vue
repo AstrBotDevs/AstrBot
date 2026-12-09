@@ -36,7 +36,7 @@
               />
               <v-select
                 v-else-if="template.options"
-                :model-value="isInlineTemplateSet(templateKey) ? getInlineTemplateValue(templateKey) : template.default ?? null"
+                :model-value="modelValue && Object.hasOwn(modelValue, templateKey) ? getInlineTemplateValue(templateKey) : template.default ?? null"
                 :items="template.options"
                 :aria-label="getTemplateTitle(template, templateKey)"
                 @update:model-value="updateInlineTemplateValue(templateKey, $event)"
@@ -103,7 +103,7 @@
               <div class="object-editor-value">
                 <v-select
                   v-if="template.options"
-                  :model-value="isInlineTemplateSet(templateKey) ? getInlineTemplateValue(templateKey) : template.default ?? null"
+                  :model-value="modelValue && Object.hasOwn(modelValue, templateKey) ? getInlineTemplateValue(templateKey) : template.default ?? null"
                   :items="template.options"
                   :aria-label="getTemplateTitle(template, templateKey)"
                   @update:model-value="updateInlineTemplateValue(templateKey, $event)"
@@ -183,7 +183,7 @@
         {{ resolveDialogTitle }}
       </v-card-title>
 
-      <v-form ref="dialogForm" @submit.prevent="confirmDialog">
+      <v-form ref="dialogForm" @submit.prevent>
         <v-card-text class="pa-4" style="max-height: 400px; overflow-y: auto;">
           <!-- Template schema fields -->
           <div v-if="Object.keys(dialogTemplates).length" class="mt-4">
@@ -349,7 +349,6 @@
                 density="compact"
                 variant="outlined"
                 hide-details
-                @keyup.enter="addKeyValuePair"
               />
             </template>
             <template #default>
@@ -533,10 +532,6 @@ function createPair({ key, value, type, slider, template, jsonError = '', _origi
     jsonError,
     _originalKey
   }
-}
-
-function isInlineTemplateSet(templateKey) {
-  return Boolean(props.modelValue && Object.hasOwn(props.modelValue, templateKey))
 }
 
 function getInlineTemplateValue(templateKey) {
