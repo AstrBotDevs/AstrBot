@@ -1053,7 +1053,9 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
         assert trusted_cookie_header
         assert "HttpOnly" in trusted_cookie_header
         _assert_cookie_samesite_strict(trusted_cookie_header)
-        assert "Path=/api/auth" in trusted_cookie_header
+        assert "Path=/api;" in trusted_cookie_header or trusted_cookie_header.endswith(
+            "Path=/api"
+        )
     finally:
         await _restore_dashboard_password_state(
             core_lifecycle_td,
