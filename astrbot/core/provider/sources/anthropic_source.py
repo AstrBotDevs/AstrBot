@@ -403,13 +403,10 @@ class ProviderAnthropic(Provider):
 
     @staticmethod
     def _sanitize_assistant_messages(payloads: dict) -> None:
-        """Remove orphaned tool results from Anthropic messages.
+        """Remove empty user messages, orphaned tool results, and unmatched tool_use blocks.
 
         Args:
             payloads: Anthropic request payload containing a messages list.
-
-        Returns:
-            None. The messages list is updated in place on ``payloads``.
         """
         messages = payloads.get("messages")
         if not isinstance(messages, list):
@@ -432,18 +429,31 @@ class ProviderAnthropic(Provider):
                     for block in content:
                         if isinstance(block, dict) and block.get("type") == "tool_use":
                             tool_use_id = block.get("id")
-                            if tool_use_id:
+                            if isinstance(tool_use_id, str) and tool_use_id:
                                 pending_tool_use_ids.add(tool_use_id)
                 sanitized.append(msg)
+                continue
+
+            if role == "user" and content == "":
+                pending_tool_use_ids = set()
                 continue
 
             if role == "user" and isinstance(content, list):
                 tool_results: list[Any] = []
                 other_blocks: list[Any] = []
                 for block in content:
+                    if (
+                        isinstance(block, dict)
+                        and block.get("type") == "text"
+                        and block.get("text") == ""
+                    ):
+                        continue
                     if isinstance(block, dict) and block.get("type") == "tool_result":
                         tool_use_id = block.get("tool_use_id")
-                        if tool_use_id in pending_tool_use_ids:
+                        if (
+                            isinstance(tool_use_id, str)
+                            and tool_use_id in pending_tool_use_ids
+                        ):
                             tool_results.append(block)
                             pending_tool_use_ids.remove(tool_use_id)
                         continue
@@ -458,8 +468,44 @@ class ProviderAnthropic(Provider):
             sanitized.append(msg)
             pending_tool_use_ids = set()
 
+        cleaned: list[Any] = []
+        for idx, msg in enumerate(sanitized):
+            if (
+                isinstance(msg, dict)
+                and msg.get("role") == "assistant"
+                and isinstance(msg.get("content"), list)
+            ):
+                nxt = sanitized[idx + 1] if idx + 1 < len(sanitized) else None
+                matched = (
+                    {
+                        b["tool_use_id"]
+                        for b in nxt["content"]
+                        if isinstance(b, dict) and b.get("type") == "tool_result"
+                    }
+                    if isinstance(nxt, dict)
+                    and nxt.get("role") == "user"
+                    and isinstance(nxt.get("content"), list)
+                    else set()
+                )
+                blocks, seen = [], set()
+                for b in msg["content"]:
+                    if isinstance(b, dict) and b.get("type") == "tool_use":
+                        tid = b.get("id")
+                        if (
+                            not isinstance(tid, str)
+                            or tid not in matched
+                            or tid in seen
+                        ):
+                            continue
+                        seen.add(tid)
+                    blocks.append(b)
+                if not blocks:
+                    continue
+                msg = {**msg, "content": blocks}
+            cleaned.append(msg)
+
         payloads["messages"] = ProviderAnthropic._merge_consecutive_anthropic_messages(
-            sanitized
+            cleaned
         )
 
     def _extract_usage(self, usage: Usage | None) -> TokenUsage:
