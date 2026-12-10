@@ -8,7 +8,7 @@ Sign in to [OpenRouter](https://openrouter.ai/) and create an API Key in your Ke
 
 ## Speech-to-Text (OpenRouter STT)
 
-1. Open the AstrBot WebUI and go to **Providers → Speech-to-Text → Add**.
+1. Open the AstrBot WebUI and go to **Providers → Speech to Text → Add**.
 2. Select **OpenRouter STT(API)**.
 3. Fill in the settings, save, and enable the provider:
 
@@ -21,7 +21,7 @@ Sign in to [OpenRouter](https://openrouter.ai/) and create an API Key in your Ke
 
 ## Text-to-Speech (OpenRouter TTS)
 
-1. Open the AstrBot WebUI and go to **Providers → Text-to-Speech → Add**.
+1. Open the AstrBot WebUI and go to **Providers → Text to Speech → Add**.
 2. Select **OpenRouter TTS(API)**.
 3. Fill in the settings, save, and enable the provider:
 
