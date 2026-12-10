@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from typing import TYPE_CHECKING
 
 from astrbot.core import logger
@@ -64,8 +65,10 @@ async def run_third_party_agent(
     运行第三方 agent runner 并转换响应格式
     类似于 run_agent 函数，但专门处理第三方 agent runner
     """
+    steps = None
     try:
-        async for resp in runner.step_until_done(max_step=128):  # type: ignore[misc]
+        steps = runner.step_until_done(max_step=128)  # type: ignore[misc]
+        async for resp in steps:
             if resp.type == "streaming_delta":
                 if stream_to_general:
                     continue
@@ -85,6 +88,12 @@ async def run_third_party_agent(
                 f"Error Message: {str(e)}"
             )
         yield MessageChain().message(err_msg), True
+    finally:
+        aclose = getattr(steps, "aclose", None)
+        if callable(aclose):
+            close_result = aclose()
+            if inspect.isawaitable(close_result):
+                await close_result
 
 
 class _RunnerResultAggregator:
@@ -200,14 +209,17 @@ class ThirdPartyAgentSubStage(Stage):
         mark_stream_consumed: Callable[[], None],
     ) -> AsyncGenerator[None, None]:
         aggregator = _RunnerResultAggregator()
+        local_stream_consumed = False
 
         async def _stream_runner_chain() -> AsyncGenerator[MessageChain, None]:
+            nonlocal local_stream_consumed
             responses = run_third_party_agent(
                 runner,
                 stream_to_general=False,
                 custom_error_message=custom_error_message,
             )
             try:
+                local_stream_consumed = True
                 mark_stream_consumed()
                 async for chain, is_error in responses:
                     aggregator.add_chunk(chain, is_error)
@@ -221,12 +233,27 @@ class ThirdPartyAgentSubStage(Stage):
                 finally:
                     await close_runner_once()
 
+        stream = _stream_runner_chain()
         event.set_result(
             MessageEventResult()
             .set_result_content_type(ResultContentType.STREAMING_RESULT)
-            .set_async_stream(_stream_runner_chain()),
+            .set_async_stream(stream),
         )
-        yield
+        try:
+            yield
+        except BaseException:
+            try:
+                await stream.aclose()
+            finally:
+                if not local_stream_consumed:
+                    await close_runner_once()
+            raise
+
+        if (
+            not local_stream_consumed
+            and inspect.getasyncgenstate(stream) == inspect.AGEN_CLOSED
+        ):
+            await close_runner_once()
 
         if runner.done():
             final_chain, is_runner_error = aggregator.finalize(
@@ -249,15 +276,18 @@ class ThirdPartyAgentSubStage(Stage):
         custom_error_message: str | None,
     ) -> AsyncGenerator[None, None]:
         aggregator = _RunnerResultAggregator()
-        async for chain, is_error in run_third_party_agent(
-            runner,
-            stream_to_general=stream_to_general,
-            custom_error_message=custom_error_message,
-        ):
-            aggregator.add_chunk(chain, is_error)
-            if is_error:
-                event.set_extra(THIRD_PARTY_RUNNER_ERROR_EXTRA_KEY, True)
-            yield
+        async with aclosing(
+            run_third_party_agent(
+                runner,
+                stream_to_general=stream_to_general,
+                custom_error_message=custom_error_message,
+            )
+        ) as responses:
+            async for chain, is_error in responses:
+                aggregator.add_chunk(chain, is_error)
+                if is_error:
+                    event.set_extra(THIRD_PARTY_RUNNER_ERROR_EXTRA_KEY, True)
+                yield
 
         final_chain, is_runner_error = aggregator.finalize(runner.get_final_llm_resp())
         event.set_extra(THIRD_PARTY_RUNNER_ERROR_EXTRA_KEY, is_runner_error)
@@ -421,6 +451,7 @@ class ThirdPartyAgentSubStage(Stage):
             if stream_watchdog_task and not stream_watchdog_task.done():
                 stream_watchdog_task.cancel()
 
+        aborted = False
         active_event_registry.register_agent_stop_callback(event, event.stop_event)
         try:
             if active_event_registry.get_background_stop_signal(event).is_set():
@@ -453,33 +484,44 @@ class ThirdPartyAgentSubStage(Stage):
                     is_stream_consumed=lambda: stream_consumed,
                     close_runner_once=close_runner_once,
                 )
-                async for _ in self._handle_streaming_response(
-                    runner=runner,
-                    event=event,
-                    custom_error_message=custom_error_message,
-                    close_runner_once=close_runner_once,
-                    mark_stream_consumed=mark_stream_consumed,
-                ):
-                    yield
+                async with aclosing(
+                    self._handle_streaming_response(
+                        runner=runner,
+                        event=event,
+                        custom_error_message=custom_error_message,
+                        close_runner_once=close_runner_once,
+                        mark_stream_consumed=mark_stream_consumed,
+                    )
+                ) as responses:
+                    async for _ in responses:
+                        yield
             else:
-                async for _ in self._handle_non_streaming_response(
-                    runner=runner,
-                    event=event,
-                    stream_to_general=stream_to_general,
-                    custom_error_message=custom_error_message,
-                ):
-                    yield
+                async with aclosing(
+                    self._handle_non_streaming_response(
+                        runner=runner,
+                        event=event,
+                        stream_to_general=stream_to_general,
+                        custom_error_message=custom_error_message,
+                    )
+                ) as responses:
+                    async for _ in responses:
+                        yield
+        except BaseException:
+            aborted = True
+            raise
         finally:
             active_event_registry.unregister_agent_stop_callback(
                 event, event.stop_event
             )
+            if aborted and not stream_consumed:
+                await close_runner_once()
             if (
                 stream_watchdog_task
                 and not stream_watchdog_task.done()
-                and (stream_consumed or runner_closed)
+                and (aborted or stream_consumed or runner_closed)
             ):
                 stream_watchdog_task.cancel()
-            if not streaming_used:
+            if not streaming_used or stream_watchdog_task is None:
                 await close_runner_once()
 
         asyncio.create_task(
