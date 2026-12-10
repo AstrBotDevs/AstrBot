@@ -280,8 +280,12 @@ async def test_openrouter_tts_auto_format_and_pcm_wav_wrap(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content_type", "expected_rate"),
+    [("audio/pcm", 24000), ("audio/pcm; rate=48000", 48000)],
+)
 async def test_openrouter_tts_streams_pcm_when_catalog_is_unavailable(
-    tmp_path, monkeypatch, server_factory
+    tmp_path, monkeypatch, server_factory, content_type, expected_rate
 ):
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
     pcm = b"\x01\x00" * 96000
@@ -290,7 +294,7 @@ async def test_openrouter_tts_streams_pcm_when_catalog_is_unavailable(
         if request.method == "GET":
             return web.Response(status=404)
         assert (await request.json())["response_format"] == "pcm"
-        return web.Response(body=pcm, content_type="audio/pcm")
+        return web.Response(body=pcm, headers={"Content-Type": content_type})
 
     provider = ProviderOpenRouterTTS(
         {
@@ -303,7 +307,7 @@ async def test_openrouter_tts_streams_pcm_when_catalog_is_unavailable(
     )
     try:
         with wave.open(await provider.get_audio("hello"), "rb") as wav:
-            assert wav.getframerate() == 24000
+            assert wav.getframerate() == expected_rate
             assert wav.readframes(wav.getnframes()) == pcm
     finally:
         await provider.terminate()

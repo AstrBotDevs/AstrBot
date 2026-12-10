@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 import httpx
 import openai
+from aiohttp.helpers import parse_mimetype
 from openai import NOT_GIVEN, AsyncOpenAI
 
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
@@ -181,12 +182,15 @@ class ProviderOpenRouterTTS(ProviderOpenAITTSAPI):
 
                 with ExitStack() as files:
                     if fmt == "pcm":
+                        mime = parse_mimetype(response.headers.get("Content-Type", ""))
+                        default_rate = (
+                            44100 if self.model_name.startswith("heygen/") else 24000
+                        )
+                        sample_rate = int(mime.parameters.get("rate", default_rate))
                         wav = files.enter_context(wave.open(str(output_path), "wb"))
                         wav.setnchannels(_PCM_CHANNELS)
                         wav.setsampwidth(_PCM_SAMPLE_WIDTH)
-                        wav.setframerate(
-                            44100 if self.model_name.startswith("heygen/") else 24000
-                        )
+                        wav.setframerate(sample_rate)
                         write = wav.writeframesraw
                     else:
                         write = files.enter_context(output_path.open("wb")).write
