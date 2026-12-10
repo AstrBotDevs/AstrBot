@@ -344,6 +344,12 @@ async def test(self, event: AstrMessageEvent):
 - `cancel_subagent(agent_id)` 仅允许当前消息发送者取消自己通过插件 API 发起的任务，并保留任务记录。
   同一会话的其他成员仍可列出任务和读取结果，但不能取消。
 
+四个方法使用相同的公开任务字段：`agent_id`、`name`、`runtime`、`sender`、
+`turn_id`、`state`、`task`、`created_at`、`started_at`、
+`finished_at`、`completed_steps`、`updated_at`。列表返回这些快照组成的列表。
+读取和取消还返回 `result`、`error`；取消额外返回 `cancel_requested`。
+不会返回内部路由标识或投递对账标记。
+
 后台任务只接受文本，不开放工具和技能，沿用原生任务队列和并发限制，结束后也不会主动唤醒主会话。
 每个统一消息来源（UMO）最多可排队 32 个插件提交的任务，不计已开始或已结束的任务。
 队列满时抛出以 `queue_full` 开头的 `RuntimeError`，不创建任务。

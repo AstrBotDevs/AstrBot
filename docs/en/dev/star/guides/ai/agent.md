@@ -349,6 +349,12 @@ conversation; there is no target conversation or caller override.
   the same conversation can still list the task and read its result but
   cannot cancel it.
 
+All four methods use the same public task fields: `agent_id`, `name`, `runtime`, `sender`,
+`turn_id`, `state`, `task`, `created_at`, `started_at`,
+`finished_at`, `completed_steps`, `updated_at`. Listing returns a list of these
+snapshots. Reading or cancelling also includes `result` and `error`; cancelling
+adds `cancel_requested`. Internal routing IDs and delivery receipts are not returned.
+
 These text-only tasks reuse the native worker queue and concurrency limits.
 Each unified message origin (UMO) can have up to 32 queued plugin submissions,
 excluding tasks that have started or ended. A full queue raises

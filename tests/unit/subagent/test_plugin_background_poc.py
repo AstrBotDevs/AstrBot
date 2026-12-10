@@ -1,6 +1,7 @@
 """Integration coverage for the plugin-facing native background task API."""
 
 import asyncio
+import json
 from contextvars import ContextVar
 from copy import copy
 from dataclasses import replace
@@ -123,14 +124,18 @@ async def test_plugin_controls_two_native_workers_without_main_model(
         third = await plugin.submit("Wait for one free worker slot")
         for _ in range(2):
             await asyncio.wait_for(started.get(), 3)
-        states = {x["agent_id"]: x["state"] for x in await plugin.tasks()}
+        listed = await plugin.tasks()
+        assert isinstance(listed, list)
+        states = {x["agent_id"]: x["state"] for x in listed}
         assert states == {
             first["agent_id"]: "running",
             second["agent_id"]: "running",
             third["agent_id"]: "pending",
         }
-        assert await plugin.cancel(third["agent_id"])
-        assert await plugin.cancel(first["agent_id"])
+        cancelled_pending = await plugin.cancel(third["agent_id"])
+        cancelled_running = await plugin.cancel(first["agent_id"])
+        assert cancelled_pending["cancel_requested"] is True
+        assert cancelled_running["cancel_requested"] is True
         assert not ev.is_stopped()
         assert ev.get_extra("agent_stop_requested") is None
         assert AgentPermissions.from_event(ev).role.value == "member"
@@ -152,6 +157,34 @@ async def test_plugin_controls_two_native_workers_without_main_model(
         assert result["result"] == "worker output"
         cancelled = await env.context.agent.get_subagent_result(first["agent_id"])
         assert cancelled["state"] == "cancelled"
+    public_fields = {
+        "agent_id",
+        "name",
+        "runtime",
+        "sender",
+        "turn_id",
+        "state",
+        "task",
+        "created_at",
+        "started_at",
+        "finished_at",
+        "completed_steps",
+        "updated_at",
+    }
+    assert set(first) == public_fields
+    assert all(set(item) == public_fields for item in listed)
+    assert set(result) == public_fields | {"result", "error"}
+    assert set(cancelled_pending) == public_fields | {
+        "result",
+        "error",
+        "cancel_requested",
+    }
+    internal_fields = {"conversation_id", "owner_conversation_id", "session", "receipt"}
+    for snapshot in (first, *listed, result, cancelled_pending, cancelled_running):
+        assert internal_fields.isdisjoint(snapshot)
+    for payload in (first, listed, result, cancelled_pending, cancelled_running):
+        assert "[subagent-result:" not in json.dumps(payload)
+    assert record.describe(result=True)["receipt"].startswith("[subagent-result:")
     main.assert_not_awaited()
     assert env.provider.text_chat.await_count == 2
     assert env.service._callers[env.scope] is owner

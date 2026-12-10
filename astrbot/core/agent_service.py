@@ -253,6 +253,30 @@ class _PluginBackgroundEvent(AgentWakeupEvent):
         await generator.aclose()
 
 
+_PLUGIN_SUBAGENT_FIELDS = (
+    "agent_id",
+    "name",
+    "runtime",
+    "sender",
+    "turn_id",
+    "state",
+    "task",
+    "created_at",
+    "started_at",
+    "finished_at",
+    "completed_steps",
+    "updated_at",
+    "result",
+    "error",
+    "cancel_requested",
+)
+
+
+def _plugin_subagent_snapshot(snapshot: dict) -> dict:
+    """Project a task snapshot onto the public plugin SDK contract."""
+    return {key: snapshot[key] for key in _PLUGIN_SUBAGENT_FIELDS if key in snapshot}
+
+
 class AgentService:
     """Core integration shared by programmatic agent callers."""
 
@@ -473,11 +497,12 @@ class AgentService:
         persona_id = source.get_extra("_trace_persona_id")
         if isinstance(persona_id, str):
             event.set_extra("_trace_persona_id", persona_id)
-        return await runtime.spawn_agent(
+        snapshot = await runtime.spawn_agent(
             replace(caller, event=event, permissions=permissions),
             [{"type": "plain", "text": text}],
             name=name,
         )
+        return _plugin_subagent_snapshot(snapshot)
 
     async def list_subagents(self) -> list[dict]:
         """List tasks in the current native conversation.
@@ -492,7 +517,10 @@ class AgentService:
             RuntimeError: If the agent service is closed.
         """
         runtime, caller = await self._background_caller()
-        return runtime.subagents.list(caller)
+        return [
+            _plugin_subagent_snapshot(snapshot)
+            for snapshot in runtime.subagents.list(caller)
+        ]
 
     async def get_subagent_result(self, agent_id: str) -> dict:
         """Read task state and result without acknowledging delivery.
@@ -512,7 +540,9 @@ class AgentService:
             RuntimeError: If the agent service is closed.
         """
         runtime, caller = await self._background_caller()
-        return runtime.subagents.inspect_result(caller, agent_id)
+        return _plugin_subagent_snapshot(
+            runtime.subagents.inspect_result(caller, agent_id)
+        )
 
     async def cancel_subagent(self, agent_id: str) -> dict:
         """Cancel a plugin task started by the current sender without deleting it.
@@ -534,7 +564,8 @@ class AgentService:
             RuntimeError: If the agent service is closed.
         """
         runtime, caller = await self._background_caller()
-        return await runtime.subagents.cancel(caller, agent_id)
+        snapshot = await runtime.subagents.cancel(caller, agent_id)
+        return _plugin_subagent_snapshot(snapshot)
 
     async def run_turn(
         self,
