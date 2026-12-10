@@ -576,7 +576,7 @@ class ShipyardNeoBooter(ComputerBooter):
                         "profile": profile,
                     },
                 )
-            except Exception:
+            except BaseException:
                 await client.cargos.delete(cargo_id)
                 raise
             sandbox = await client.create_sandbox(
@@ -600,7 +600,13 @@ class ShipyardNeoBooter(ComputerBooter):
 
     async def get_workspace_status(self, session_id: str) -> dict[str, Any]:
         saved = await sp.session_get(session_id, NEO_WORKSPACE_PREF_KEY)
-        saved_dict = saved if isinstance(saved, dict) else {}
+        endpoint = (self._endpoint_url or "").strip().rstrip("/")
+        saved_dict = (
+            saved
+            if isinstance(saved, dict)
+            and (self.is_auto_mode or saved.get("endpoint") == endpoint)
+            else {}
+        )
         return {
             "profile": (
                 getattr(self._sandbox, "profile", None)

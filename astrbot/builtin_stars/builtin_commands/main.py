@@ -92,7 +92,6 @@ class Main(star.Star):
         """Unset session variable"""
         await self.setunset_c.unset_variable(event, key)
 
-    @filter.permission_type(filter.PermissionType.SHARED_GROUP_ADMIN)
     @filter.command("sandbox")
     async def sandbox(self, event: AstrMessageEvent, action: GreedyStr) -> None:
         """Inspect or reset the current session's sandbox workspace"""
