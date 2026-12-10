@@ -40,7 +40,6 @@ const props = defineProps({
   recordingBusy: { type: Boolean, default: false },
 });
 const emit = defineEmits(["toggle-recording"]);
-const maxItems = 300;
 const events = ref([]);
 const selectedSpanId = ref(null);
 const searchText = ref("");
@@ -58,15 +57,9 @@ const storageWarning = ref(false);
 let metadataLoaded = false;
 let historyRequest = 0;
 let detailRequest = 0;
-let detailRetryTimer = null;
-let detailRetryAttempts = 0;
 let queryTimer = null;
 let liveRefreshTimer = null;
-let liveRefreshTimerDelay = 0;
 let pendingLiveRefresh = false;
-let liveRefreshFollowUps = 0;
-let liveRefreshDeadline = 0;
-const liveRefreshWindowMs = 5 * 60 * 1000;
 let historyRetryDelay = 0;
 const clockNow = ref(Date.now() / 1000);
 const durationTimer = ref(null);
@@ -99,15 +92,6 @@ const baseRetryDelay = 1000;
 const maxRetryDelay = 30000;
 let hasOpenedStream = false;
 const eventIndex = new Map();
-// SSE traces stay listed until the asynchronous history write exposes them.
-const liveTraceIds = new Set();
-// Unconfirmed live traces evicted from the in-memory page; counted until the next fetch.
-const evictedLiveTraceIds = new Set();
-// Snapshots the storage queue rejected; they may still emit and be retried.
-const rejectedTraceIds = new Set();
-// Traces evicted from page one that may still emit span updates.
-const retiredTraceIds = new Map();
-const retiredTraceTtlMs = 30 * 60 * 1000;
 const umoNames = ref({});
 const plugins = ref({});
 const failedPluginLogos = reactive(new Set());
@@ -555,7 +539,7 @@ function normalizeTracePayload(payload) {
   return { meta, records };
 }
 
-function processNewTraces(newTraces, display = true) {
+function processNewTraces(newTraces) {
   if (!Array.isArray(newTraces)) return;
   for (const packet of newTraces) {
     const normalized = packet?.trace ? normalizeTracePayload(packet) : null;
@@ -574,9 +558,8 @@ function processNewTraces(newTraces, display = true) {
         status: "running", completed: false, records: [],
       });
       eventIndex.set(trace.span_id, event);
+      events.value.unshift(event);
     }
-    // display=false keeps hidden live traces out of the current page.
-    if (display && !events.value.includes(event)) events.value.unshift(event);
     if (normalized) {
       if (!event.model_updated_ns || trace.model_updated_ns.padStart(20, "0") >= event.model_updated_ns.padStart(20, "0")) {
         Object.assign(event, trace);
@@ -614,33 +597,9 @@ function processNewTraces(newTraces, display = true) {
     event.records.sort((a, b) => (a.time || 0) - (b.time || 0));
   }
   events.value.sort((a, b) => b.first_time - a.first_time);
-  if (events.value.length > maxItems) {
-    const removed = events.value.splice(maxItems);
-    removed.forEach((event) => {
-      eventIndex.delete(event.span_id);
-      liveTraceIds.delete(event.span_id);
-      retireTrace(event);
-    });
-  }
 }
 
-function pruneRetiredTraces() {
-  const cutoff = Date.now() - retiredTraceTtlMs;
-  for (const [traceId, retiredAt] of retiredTraceIds) {
-    if (retiredAt > cutoff) break;
-    retiredTraceIds.delete(traceId);
-  }
-}
-
-function retireTrace(event) {
-  // Keep evicted IDs so late SSE packets are not mistaken for new traces.
-  rejectedTraceIds.delete(event.span_id);
-  retiredTraceIds.delete(event.span_id);
-  retiredTraceIds.set(event.span_id, Date.now());
-  pruneRetiredTraces();
-}
-
-async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNew = false, live = false) {
+async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNew = false) {
   const request = ++historyRequest;
   historyBusy.value = true;
   historyError.value = "";
@@ -680,62 +639,17 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
     const isDefaultFirstPage = (data.page || historyPage.value) === 1
       && !hasActiveServerFilters.value;
     const serverTraceIds = new Set(traces.map((trace) => trace.trace_id));
-    for (const traceId of serverTraceIds) {
-      liveTraceIds.delete(traceId);
-      evictedLiveTraceIds.delete(traceId);
-      rejectedTraceIds.delete(traceId);
-      retiredTraceIds.delete(traceId);
-    }
-    // The server total reconciles prior evictions; pending writes are picked
-    // up by the deferred history refreshes.
-    evictedLiveTraceIds.clear();
-    if (isDefaultFirstPage) {
-      // The writer commits asynchronously: keep SSE traces the server does not
-      // expose yet, but drop ones that no longer fit page one.
-      const oldest = traces.at(-1);
-      const cutoff = traces.length >= pageSize.value && oldest
-        ? Number(oldest.start_time_unix_nano) / 1e9
-        : -Infinity;
-      for (const traceId of liveTraceIds) {
-        const event = eventIndex.get(traceId);
-        if (!event || event.first_time < cutoff) {
-          if (event) evictedLiveTraceIds.add(traceId);
-          liveTraceIds.delete(traceId);
-        }
-      }
-    }
-    const keep = new Set([
-      ...serverTraceIds,
-      ...(isDefaultFirstPage ? liveTraceIds : []),
-    ]);
     const newTraceIds = traces
       .map((trace) => trace.trace_id)
       .filter((traceId) => traceId && !eventIndex.has(traceId));
     processNewTraces(traces.map((trace) => ({ trace })));
-    events.value = [...keep]
+    events.value = [...serverTraceIds]
       .map((traceId) => eventIndex.get(traceId))
       .filter(Boolean)
       .sort((a, b) => b.first_time - a.first_time);
-    if (isDefaultFirstPage) {
-      for (const event of events.value.splice(pageSize.value)) {
-        if (liveTraceIds.delete(event.span_id)) evictedLiveTraceIds.add(event.span_id);
-        eventIndex.delete(event.span_id);
-        retireTrace(event);
-      }
-    }
-    for (const traceId of liveTraceIds) {
-      if (!eventIndex.has(traceId)) liveTraceIds.delete(traceId);
-    }
-    // Unconfirmed live traces stay indexed while another page hides them so a
-    // return to the unfiltered first page can restore them.
-    const indexedIds = new Set([...keep, ...liveTraceIds]);
+    const indexedIds = new Set(serverTraceIds);
     if (selectedSpanId.value) indexedIds.add(selectedSpanId.value);
-    for (const [id, event] of eventIndex) {
-      if (indexedIds.has(id)) continue;
-      eventIndex.delete(id);
-      rejectedTraceIds.delete(id);
-      retireTrace(event);
-    }
+    for (const id of eventIndex.keys()) if (!indexedIds.has(id)) eventIndex.delete(id);
     if (animateNew && isDefaultFirstPage) {
       const animatedTraceIds = [];
       for (const traceId of newTraceIds) {
@@ -750,8 +664,7 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
       }
       animateTraceListInsertion(animatedTraceIds);
     }
-    totalRecords.value = (data.total || 0) + (isDefaultFirstPage ? liveTraceIds.size : 0);
-    evictedLiveTraceIds.clear();
+    totalRecords.value = data.total || 0;
     historyPage.value = data.page || historyPage.value;
     storageWarning.value = Boolean(data.storage?.error || data.storage?.dropped);
     if (reset && selectedSpanId.value) loadTraceDetail(selectedSpanId.value);
@@ -763,13 +676,10 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
       historyBusy.value = false;
       loading.value = false;
       if (historyError.value) {
-        // Keep retrying a failed history load with capped backoff.
         historyRetryDelay = Math.min(Math.max(historyRetryDelay * 2, 1000), maxRetryDelay);
-        liveRefreshFollowUps = 0;
         if (liveRefreshTimer) {
           clearTimeout(liveRefreshTimer);
           liveRefreshTimer = null;
-          liveRefreshTimerDelay = 0;
         }
         pendingLiveRefresh = false;
         scheduleLiveRefresh(historyRetryDelay);
@@ -778,27 +688,13 @@ async function fetchTraceHistory(reset = true, reloadMetadata = false, animateNe
         if (pendingLiveRefresh) {
           pendingLiveRefresh = false;
           scheduleLiveRefresh(0);
-        } else if (live && Date.now() < liveRefreshDeadline) {
-          // Keep reconciling at a capped rate while writes may still be queued.
-          scheduleLiveRefresh(Math.min(800 * 2 ** liveRefreshFollowUps, 30000));
-          liveRefreshFollowUps += 1;
         }
       }
     }
   }
 }
 
-async function loadTraceDetail(traceId, resetRetries = false) {
-  if (resetRetries) {
-    detailRetryAttempts = 0;
-    detailError.value = "";
-    if (detailRetryTimer) {
-      clearTimeout(detailRetryTimer);
-      detailRetryTimer = null;
-    }
-  } else if (detailRetryTimer || detailBusy.value) {
-    return;
-  }
+async function loadTraceDetail(traceId) {
   const request = ++detailRequest;
   detailBusy.value = true;
   detailError.value = "";
@@ -806,20 +702,10 @@ async function loadTraceDetail(traceId, resetRetries = false) {
     const response = await traceApi.detail(traceId);
     if (request !== detailRequest || selectedSpanId.value !== traceId) return;
     if (response.data?.status !== "ok") throw new Error("Trace detail request failed");
-    processNewTraces([response.data.data], false);
-    detailRetryAttempts = 0;
+    processNewTraces([response.data.data]);
   } catch (error) {
     if (request === detailRequest && selectedSpanId.value === traceId) {
-      // The trace may still be in the asynchronous write queue; retry briefly.
-      if (detailRetryAttempts < 4) {
-        detailRetryAttempts += 1;
-        detailRetryTimer = setTimeout(() => {
-          detailRetryTimer = null;
-          if (selectedSpanId.value === traceId) loadTraceDetail(traceId);
-        }, 500 * 2 ** (detailRetryAttempts - 1));
-      } else {
-        detailError.value = tm("history.detailFailed");
-      }
+      detailError.value = tm("history.detailFailed");
     }
     console.error("Failed to fetch trace details:", error);
   } finally {
@@ -835,22 +721,16 @@ watch([searchText, selectedFilters], () => {
   queryTimer = setTimeout(() => fetchTraceHistory(), 250);
 }, { deep: true });
 
-function scheduleLiveRefresh(delay = 400) {
-  const wait = Math.max(delay, historyRetryDelay);
-  if (liveRefreshTimer) {
-    if (wait >= liveRefreshTimerDelay) return;
-    clearTimeout(liveRefreshTimer);
-  }
-  liveRefreshTimerDelay = wait;
+function scheduleLiveRefresh(delay = 500) {
+  if (liveRefreshTimer) return;
   liveRefreshTimer = setTimeout(() => {
     liveRefreshTimer = null;
-    liveRefreshTimerDelay = 0;
     if (historyBusy.value) {
       pendingLiveRefresh = true;
       return;
     }
-    fetchTraceHistory(true, false, false, true);
-  }, wait);
+    fetchTraceHistory();
+  }, Math.max(delay, historyRetryDelay));
 }
 
 function connectSSE() {
@@ -872,104 +752,17 @@ function connectSSE() {
     retryAttempts.value = 0;
     hasOpenedStream = true;
     if (shouldReconcile) {
-      liveRefreshFollowUps = 0;
-      liveRefreshDeadline = Date.now() + liveRefreshWindowMs;
-      fetchTraceHistory(true, false, false, true);
+      fetchTraceHistory();
+      scheduleLiveRefresh(1000);
     }
   };
   source.onmessage = (event) => {
     if (event.lastEventId) lastEventId.value = event.lastEventId;
     try {
       const payload = JSON.parse(event.data);
-      if (payload?.type === "trace") {
-        const traceId = payload.trace?.trace_id || payload.span?.trace_id || payload.span_id;
-        pruneRetiredTraces();
-        const wasKnown = eventIndex.has(traceId);
-        const wasRetired = !wasKnown && retiredTraceIds.has(traceId);
-        // Page one absorbs new traces locally; later pages refetch because their boundaries shift.
-        const canInsertLive = historyPage.value === 1
-          && !hasActiveServerFilters.value;
-        if (wasRetired) {
-          if (payload.trace?.state && payload.trace.state !== "running") {
-            retiredTraceIds.delete(traceId);
-            // A finished/error trace can now enter filtered results or total counts.
-            liveRefreshFollowUps = 0;
-            liveRefreshDeadline = Date.now() + liveRefreshWindowMs;
-            scheduleLiveRefresh();
-          }
-        } else if (wasKnown || canInsertLive) {
-          const knownEvent = eventIndex.get(traceId);
-          // Hidden live traces stay out of events until page one can show them.
-          processNewTraces([payload], canInsertLive || Boolean(knownEvent && events.value.includes(knownEvent)));
-          if (!wasKnown && eventIndex.has(traceId)) {
-            if (payload.storage_accepted !== false) {
-              liveTraceIds.add(traceId);
-              totalRecords.value += 1;
-            }
-            enteringTraceIds.add(traceId);
-            const timer = setTimeout(() => {
-              enteringTraceIds.delete(traceId);
-              traceEnterTimers.delete(traceId);
-            }, 300);
-            traceEnterTimers.set(traceId, timer);
-            animateTraceListInsertion([traceId]);
-            const overflow = events.value.splice(pageSize.value);
-            for (const event of overflow) {
-              if (liveTraceIds.delete(event.span_id)) evictedLiveTraceIds.add(event.span_id);
-              eventIndex.delete(event.span_id);
-              retireTrace(event);
-            }
-            if (overflow.some((event) => event.span_id === selectedSpanId.value)) {
-              selectedSpanId.value = null;
-            }
-          }
-        } else {
-          // Track unconfirmed traces even while another page or filter hides them,
-          // but only the newest page's worth can return on the first page.
-          processNewTraces([payload], false);
-          if (eventIndex.has(traceId) && payload.storage_accepted !== false) liveTraceIds.add(traceId);
-          if (liveTraceIds.size > pageSize.value) {
-            const excess = [...liveTraceIds]
-              .map((id) => [id, eventIndex.get(id)])
-              .sort((a, b) => (a[1]?.first_time ?? 0) - (b[1]?.first_time ?? 0))
-              .slice(0, liveTraceIds.size - pageSize.value);
-            for (const [id, event] of excess) {
-              liveTraceIds.delete(id);
-              eventIndex.delete(id);
-              if (event) retireTrace(event);
-            }
-          }
-        }
-        const liveEvent = eventIndex.get(traceId);
-        const isDisplayedLive = Boolean(liveEvent && events.value.includes(liveEvent));
-        if (payload.storage_accepted === false) {
-          const wasLive = liveTraceIds.delete(traceId);
-          if (wasLive) {
-            if (isDisplayedLive) totalRecords.value = Math.max(0, totalRecords.value - 1);
-          } else if (evictedLiveTraceIds.delete(traceId) && canInsertLive) {
-            totalRecords.value = Math.max(0, totalRecords.value - 1);
-          }
-          if (!wasRetired && (wasLive || rejectedTraceIds.has(traceId) || !wasKnown)) {
-            rejectedTraceIds.add(traceId);
-          }
-          storageWarning.value = true;
-        } else if (rejectedTraceIds.delete(traceId)) {
-          if (wasKnown && liveEvent && !liveTraceIds.has(traceId)) {
-            liveTraceIds.add(traceId);
-            if (isDisplayedLive) totalRecords.value += 1;
-          }
-        }
-        if (!wasKnown && !wasRetired && !canInsertLive) {
-          liveRefreshFollowUps = 0;
-          liveRefreshDeadline = Date.now() + liveRefreshWindowMs;
-          scheduleLiveRefresh();
-        }
-        if (!canInsertLive && payload.trace?.state && payload.trace.state !== "running" && liveTraceIds.has(traceId)) {
-          liveRefreshFollowUps = 0;
-          liveRefreshDeadline = Date.now() + liveRefreshWindowMs;
-          scheduleLiveRefresh();
-        }
-      }
+      if (payload?.type !== "trace") return;
+      if (payload.storage_accepted === false) storageWarning.value = true;
+      scheduleLiveRefresh();
     } catch (error) {
       console.error("Failed to parse trace payload:", error);
     }
@@ -992,14 +785,6 @@ function connectSSE() {
 
 function selectEvent(spanId) {
   const previousSpanId = selectedSpanId.value;
-  if (detailRetryTimer) {
-    clearTimeout(detailRetryTimer);
-    detailRetryTimer = null;
-  }
-  if (spanId) {
-    detailRetryAttempts = 0;
-    detailError.value = "";
-  }
   if (spanId && !previousSpanId && detailOverlay.value) {
     const activeElement = document.activeElement;
     const selectedRow = document.querySelector(`[data-trace-id="${spanId}"]`);
@@ -1302,7 +1087,6 @@ onBeforeUnmount(() => {
   detailRequest++;
   if (queryTimer) clearTimeout(queryTimer);
   if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
-  if (detailRetryTimer) clearTimeout(detailRetryTimer);
   if (durationTimer.value) clearInterval(durationTimer.value);
   eventSource.value?.close();
   if (retryTimer.value) clearTimeout(retryTimer.value);
