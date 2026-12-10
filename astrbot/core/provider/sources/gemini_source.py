@@ -1,12 +1,15 @@
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import random
 import re
+import time
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
 from typing import Literal, cast
+from urllib.parse import urlparse
 
 import httpx
 from google import genai
@@ -34,6 +37,7 @@ from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
 from .gemini_api_common import gemini_api_version
+from .gemini_usage_backfill import wrap_httpx_client_for_usage_backfill
 from .request_retry import retry_provider_request
 
 GEMINI_3_FALLBACK_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
@@ -68,6 +72,36 @@ _GEMINI_25_THINKING_MODEL_RE = re.compile(
     r"gemini-2\.5-(?:flash-lite|flash|pro)"
     r"(?:-preview|-exp)?(?:-\d{2,3}|-\d{2}-\d{2,4})?$"
 )
+
+_MEDIA_RESOLUTION_MAPPING: dict[str, str] = {
+    "low": "MEDIA_RESOLUTION_LOW",
+    "medium": "MEDIA_RESOLUTION_MEDIUM",
+    "high": "MEDIA_RESOLUTION_HIGH",
+    "media_resolution_low": "MEDIA_RESOLUTION_LOW",
+    "media_resolution_medium": "MEDIA_RESOLUTION_MEDIUM",
+    "media_resolution_high": "MEDIA_RESOLUTION_HIGH",
+}
+
+
+def _is_official_google_api_base(api_base: str | None) -> bool:
+    """Return whether ``api_base`` targets an official Google Gemini/Vertex host.
+
+    An empty or unset ``api_base`` defaults to the SDK's official Google endpoint.
+    """
+    raw = (api_base or "").strip()
+    if not raw:
+        return True
+    candidate = raw if "://" in raw else f"https://{raw}"
+    try:
+        hostname = (urlparse(candidate).hostname or "").strip().lower().rstrip(".")
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    return hostname in {
+        "generativelanguage.googleapis.com",
+        "aiplatform.googleapis.com",
+    } or hostname.endswith(".googleapis.com")
 
 
 def _normalize_gemini_model_name(model: str) -> str:
@@ -114,6 +148,13 @@ class ProviderGoogleGenAI(Provider):
         "BLOCK_MEDIUM_AND_ABOVE": types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
         "BLOCK_LOW_AND_ABOVE": types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
     }
+
+    _EXPLICIT_CACHE_DEFAULT_TTL_SECONDS = 1800
+    _EXPLICIT_CACHE_MIN_TTL_SECONDS = 60
+    _EXPLICIT_CACHE_REFRESH_MARGIN_SECONDS = 60.0
+    _EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS = 1800.0
+    _EXPLICIT_CACHE_MIN_EST_TOKENS = 4096
+    _EXPLICIT_CACHE_MAX_ENTRIES = 16
 
     def __init__(
         self,
@@ -162,7 +203,9 @@ class ProviderGoogleGenAI(Provider):
         # API key rotation rebuilds the SDK client, but its transport settings
         # remain unchanged and the existing connection pool can be reused.
         if self._http_client is None:
-            self._http_client = httpx.AsyncClient(**async_client_kwargs)
+            self._http_client = wrap_httpx_client_for_usage_backfill(
+                httpx.AsyncClient(**async_client_kwargs)
+            )
         http_options.httpx_async_client = self._http_client
 
         self.client = genai.Client(
@@ -223,6 +266,260 @@ class ProviderGoogleGenAI(Provider):
 
         raise e
 
+    @staticmethod
+    def _extract_system_instruction(messages: list[dict]) -> str | None:
+        """Merge all leading ``role == 'system'`` messages into one instruction.
+
+        Falls back to the first non-empty ``role == 'system'`` message if none
+        appear at the head of ``messages``.
+        """
+
+        def _extract_text(content: object) -> str:
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                chunks = [
+                    str(item.get("text"))
+                    for item in content
+                    if isinstance(item, dict)
+                    and item.get("type") == "text"
+                    and item.get("text")
+                ]
+                return "\n".join(chunks)
+            return ""
+
+        parts: list[str] = []
+        for msg in messages:
+            if msg.get("role") != "system":
+                break
+            text = _extract_text(msg.get("content"))
+            if text:
+                parts.append(text)
+        if not parts:
+            for msg in messages:
+                if msg.get("role") == "system":
+                    text = _extract_text(msg.get("content"))
+                    if text:
+                        parts.append(text)
+                        break
+        if not parts:
+            return None
+        return "\n\n".join(parts)
+
+    def _get_explicit_cache_state(
+        self,
+    ) -> tuple[
+        dict[tuple[str, str], tuple[str, float]],
+        dict[tuple[str, str], float],
+        asyncio.Lock,
+    ]:
+        entries = getattr(self, "_explicit_cache_entries", None)
+        if entries is None:
+            entries = {}
+            self._explicit_cache_entries = entries
+        neg_until = getattr(self, "_explicit_cache_negative_until", None)
+        if neg_until is None:
+            neg_until = {}
+            self._explicit_cache_negative_until = neg_until
+        lock = getattr(self, "_explicit_cache_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._explicit_cache_lock = lock
+        return entries, neg_until, lock
+
+    def _explicit_cache_mode(self) -> Literal["off", "auto", "on"]:
+        raw = self.provider_config.get("gm_explicit_cache_enabled", "off")
+        if isinstance(raw, bool):
+            return "on" if raw else "off"
+        if isinstance(raw, str):
+            norm = raw.strip().lower()
+            if norm in {"on", "true", "1", "yes"}:
+                return "on"
+            if norm == "auto":
+                return "auto"
+        return "off"
+
+    def _explicit_cache_ttl_seconds(self) -> int:
+        raw = self.provider_config.get(
+            "gm_explicit_cache_ttl", self._EXPLICIT_CACHE_DEFAULT_TTL_SECONDS
+        )
+        try:
+            ttl = int(raw)
+        except (TypeError, ValueError):
+            ttl = self._EXPLICIT_CACHE_DEFAULT_TTL_SECONDS
+        return max(self._EXPLICIT_CACHE_MIN_TTL_SECONDS, ttl)
+
+    def _use_native_tool_images(self, model: str) -> bool:
+        """Decide whether tool-returned images use Gemini 3+ ``FunctionResponse.parts``.
+
+        Many third-party Gemini-compatible relays forward only
+        ``functionResponse.response`` and silently drop ``functionResponse.parts``.
+        In ``auto`` mode (default), native ``FunctionResponse.parts`` is enabled
+        only for Gemini 3+ models on official Google API hosts; custom proxy
+        endpoints emit universal ``UserContent`` ``Part.from_bytes`` blocks instead.
+        """
+        version = re.match(r"gemini-(\d+)(?:[.-]|$)", model)
+        if version is None or int(version[1]) < 3:
+            return False
+        cfg = getattr(self, "provider_config", None)
+        raw_mode = (
+            cfg.get("gm_native_tool_images", "auto")
+            if isinstance(cfg, dict)
+            else "auto"
+        )
+        if isinstance(raw_mode, bool):
+            mode = "on" if raw_mode else "off"
+        elif isinstance(raw_mode, str):
+            norm = raw_mode.strip().lower()
+            if norm in {"on", "true", "1", "yes"}:
+                mode = "on"
+            elif norm in {"off", "false", "0", "no"}:
+                mode = "off"
+            else:
+                mode = "auto"
+        else:
+            mode = "auto"
+        if mode == "on":
+            return True
+        if mode == "off":
+            return False
+        api_base = getattr(self, "api_base", None)
+        if api_base is None and isinstance(cfg, dict):
+            api_base = cfg.get("api_base")
+        return _is_official_google_api_base(api_base)
+
+    async def _resolve_explicit_cache(
+        self,
+        client,
+        model: str,
+        system_instruction: str | None,
+        tool_list: list[types.Tool] | None,
+        tool_config: types.ToolConfig | None,
+    ) -> tuple[str | None, tuple[str, str] | None]:
+        """Resolve or create a Gemini Explicit Context Cache handle for the prefix.
+
+        Returns ``(cached_content_name, cache_key)`` or ``(None, None)`` when
+        explicit caching is disabled, the prefix is below the minimum token
+        threshold, or the endpoint is negatively cached after a prior failure.
+        """
+        mode = self._explicit_cache_mode()
+        if mode == "off" or client is None or not hasattr(client, "caches"):
+            return None, None
+        if not system_instruction and not tool_list:
+            return None, None
+
+        prefix_payload = {
+            "system_instruction": system_instruction or "",
+            "tools": [
+                t.model_dump(exclude_none=True, mode="json") for t in (tool_list or [])
+            ],
+            "tool_config": (
+                tool_config.model_dump(exclude_none=True, mode="json")
+                if tool_config is not None
+                else None
+            ),
+        }
+        canonical_json = json.dumps(
+            prefix_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        est_tokens = len(canonical_json.encode("utf-8")) // 4
+        raw_min = self.provider_config.get(
+            "gm_explicit_cache_min_tokens", self._EXPLICIT_CACHE_MIN_EST_TOKENS
+        )
+        try:
+            min_tokens = max(0, int(raw_min))
+        except (TypeError, ValueError):
+            min_tokens = self._EXPLICIT_CACHE_MIN_EST_TOKENS
+        if est_tokens < min_tokens:
+            return None, None
+
+        prefix_hash = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
+        cache_key = (model, prefix_hash)
+        neg_key = (getattr(self, "api_base", None) or "", model)
+        entries, neg_until, lock = self._get_explicit_cache_state()
+
+        now = time.monotonic()
+        if now < neg_until.get(neg_key, 0.0):
+            return None, None
+        existing = entries.get(cache_key)
+        if (
+            existing is not None
+            and now < existing[1] - self._EXPLICIT_CACHE_REFRESH_MARGIN_SECONDS
+        ):
+            return existing[0], cache_key
+
+        async with lock:
+            now = time.monotonic()
+            if now < neg_until.get(neg_key, 0.0):
+                return None, None
+            existing = entries.get(cache_key)
+            if (
+                existing is not None
+                and now < existing[1] - self._EXPLICIT_CACHE_REFRESH_MARGIN_SECONDS
+            ):
+                return existing[0], cache_key
+
+            ttl_seconds = self._explicit_cache_ttl_seconds()
+            try:
+                created = await client.caches.create(
+                    model=model,
+                    config=types.CreateCachedContentConfig(
+                        system_instruction=system_instruction,
+                        tools=cast(types.ToolListUnion | None, tool_list),
+                        tool_config=tool_config,
+                        ttl=f"{ttl_seconds}s",
+                    ),
+                )
+            except Exception as exc:
+                neg_until[neg_key] = (
+                    time.monotonic() + self._EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS
+                )
+                log_fn = logger.info if mode == "auto" else logger.warning
+                log_fn(
+                    "Gemini explicit context cache unavailable for %s (%s); "
+                    "falling back to implicit caching for 30 minutes.",
+                    model,
+                    exc,
+                )
+                return None, None
+
+            cache_name = getattr(created, "name", None)
+            if not isinstance(cache_name, str) or not cache_name:
+                return None, None
+
+            if (
+                len(entries) >= self._EXPLICIT_CACHE_MAX_ENTRIES
+                and cache_key not in entries
+            ):
+                oldest_key = min(entries, key=lambda k: entries[k][1])
+                entries.pop(oldest_key, None)
+            entries[cache_key] = (cache_name, time.monotonic() + ttl_seconds)
+            return cache_name, cache_key
+
+    def _invalidate_explicit_cache(
+        self,
+        cache_key: tuple[str, str] | None,
+        model: str,
+        *,
+        mark_negative: bool = False,
+    ) -> None:
+        entries, neg_until, _ = self._get_explicit_cache_state()
+        if cache_key is not None:
+            entries.pop(cache_key, None)
+        if mark_negative:
+            neg_key = (getattr(self, "api_base", None) or "", model)
+            neg_until[neg_key] = (
+                time.monotonic() + self._EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS
+            )
+
+    @staticmethod
+    def _is_cached_content_error(e: APIError) -> bool:
+        msg = (e.message or "").lower()
+        return e.code == 404 or any(
+            token in msg
+            for token in ("cachedcontent", "cached_content", "cached content")
+        )
+
     async def _prepare_query_config(
         self,
         payloads: dict,
@@ -231,6 +528,9 @@ class ProviderGoogleGenAI(Provider):
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
         conversation_id: str | None = None,
+        *,
+        explicit_cache_client=None,
+        explicit_cache_key_out: list[tuple[str, str]] | None = None,
     ) -> types.GenerateContentConfig:
         """Build the shared generation config for regular and streaming requests.
 
@@ -333,6 +633,8 @@ class ProviderGoogleGenAI(Provider):
             raise ValueError("Gemini custom_extra_body must be a JSON object.")
 
         thinking_config = None
+        req_reasoning_effort = payloads.get("reasoning_effort")
+        req_thinking_budget = payloads.get("thinking_budget")
         if model_name in [
             "gemini-2.5-pro",
             "gemini-2.5-pro-preview",
@@ -345,13 +647,28 @@ class ProviderGoogleGenAI(Provider):
         ] or bool(_GEMINI_25_THINKING_MODEL_RE.fullmatch(model_name)):
             # The thinkingBudget parameter, introduced with the Gemini 2.5 series
             thinking_settings = self.provider_config.get("gm_thinking_config") or {}
-            thinking_budget = thinking_settings.get("budget")
+            thinking_budget = (
+                req_thinking_budget
+                if req_thinking_budget not in (None, "")
+                else thinking_settings.get("budget")
+            )
+            if (
+                req_thinking_budget in (None, "")
+                and isinstance(req_reasoning_effort, str)
+                and req_reasoning_effort.strip().upper() in {"OFF", "NONE"}
+            ):
+                thinking_budget = 0
             if thinking_budget not in (None, ""):
                 thinking_config = types.ThinkingConfig(
-                    thinking_budget=thinking_budget,
+                    thinking_budget=int(thinking_budget),
                 )
         elif is_gemini_3 or is_gemini_4:
-            thinking_level = extra_body.get("reasoning_effort")
+            from_request = req_reasoning_effort is not None
+            thinking_level = (
+                req_reasoning_effort
+                if from_request
+                else extra_body.get("reasoning_effort")
+            )
             model_levels, fallback_levels = (
                 (GEMINI_4_THINKING_LEVELS, GEMINI_4_FALLBACK_THINKING_LEVELS)
                 if is_gemini_4
@@ -372,12 +689,22 @@ class ProviderGoogleGenAI(Provider):
                     thinking_config = types.ThinkingConfig(
                         thinking_level=types.ThinkingLevel(thinking_level)
                     )
+                elif from_request and thinking_level in {"OFF", "NONE", "MINIMAL"}:
+                    thinking_config = types.ThinkingConfig(
+                        thinking_level=types.ThinkingLevel(allowed_levels[0])
+                    )
                 else:
                     logger.warning(
                         "Invalid thinking level %s for %s, using model default",
                         thinking_level,
                         model_name,
                     )
+            elif (
+                req_thinking_budget not in (None, "") and int(req_thinking_budget) == 0
+            ):
+                thinking_config = types.ThinkingConfig(
+                    thinking_level=types.ThinkingLevel(allowed_levels[0])
+                )
 
         sdk_fields = types.GenerateContentConfig.model_fields
         legacy_aliases = {"max_output_tokens": "max_tokens", "stop_sequences": "stop"}
@@ -396,23 +723,70 @@ class ProviderGoogleGenAI(Provider):
                 else:
                     continue
                 break
-        # Remove the AstrBot setting after preparing the SDK thinking config.
+        # Remove AstrBot-specific thinking override keys after preparing SDK config.
         generation_config.pop("reasoning_effort", None)
+        generation_config.pop("thinking_budget", None)
+
+        if "media_resolution" in sdk_fields and not generation_config.get(
+            "media_resolution"
+        ):
+            raw_res = (
+                self.provider_config.get("gm_media_resolution")
+                if isinstance(self.provider_config, dict)
+                else None
+            )
+            if isinstance(raw_res, str) and (norm_res := raw_res.strip().lower()):
+                enum_name = _MEDIA_RESOLUTION_MAPPING.get(norm_res)
+                enum_cls = getattr(types, "MediaResolution", None)
+                enum_val = (
+                    getattr(enum_cls, enum_name, None)
+                    if enum_name and enum_cls is not None
+                    else None
+                )
+                if enum_val is not None:
+                    generation_config["media_resolution"] = enum_val
+                else:
+                    logger.warning(
+                        "Invalid gm_media_resolution %r; using model default.",
+                        raw_res,
+                    )
+
+        cached_content_name: str | None = None
+        if explicit_cache_client is not None and not generation_config.get(
+            "cached_content"
+        ):
+            cached_content_name, cache_key = await self._resolve_explicit_cache(
+                explicit_cache_client,
+                model,
+                system_instruction,
+                tool_list,
+                tool_config,
+            )
+            if cached_content_name is not None:
+                generation_config["cached_content"] = cached_content_name
+                if explicit_cache_key_out is not None and cache_key is not None:
+                    explicit_cache_key_out.append(cache_key)
 
         # The adapter owns transport settings and expects a parsed SDK response.
         if "should_return_http_response" in sdk_fields:
             generation_config["should_return_http_response"] = None
         conversation_headers = build_conversation_headers(conversation_id)
+        # Gemini forbids sending system_instruction/tools alongside cached_content.
+        using_explicit_cache = bool(generation_config.get("cached_content"))
         generation_config.update(
             http_options=(
                 types.HttpOptions(headers=conversation_headers)
                 if conversation_headers
                 else None
             ),
-            system_instruction=system_instruction,
+            system_instruction=None if using_explicit_cache else system_instruction,
             response_modalities=modalities,
-            tools=cast(types.ToolListUnion | None, tool_list),
-            tool_config=tool_config,
+            tools=(
+                None
+                if using_explicit_cache
+                else cast(types.ToolListUnion | None, tool_list)
+            ),
+            tool_config=None if using_explicit_cache else tool_config,
             safety_settings=self.safety_settings if self.safety_settings else None,
             thinking_config=thinking_config,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(
@@ -487,9 +861,9 @@ class ProviderGoogleGenAI(Provider):
             else:
                 contents.append(content_cls(parts=part))
 
-        model = _normalize_gemini_model_name(payloads.get("model", ""))
-        version = re.match(r"gemini-(\d+)(?:[.-]|$)", model)
-        native_tool_images = version is not None and int(version[1]) >= 3
+        raw_model = payloads.get("model") or getattr(self, "model_name", "") or ""
+        model = _normalize_gemini_model_name(raw_model)
+        native_tool_images = self._use_native_tool_images(model)
         # Parallel calls to the same tool may lack distinct call IDs. The runner
         # records the producing response's position when it reads each image.
         tool_responses: dict[int, types.FunctionResponse] = {}
@@ -702,7 +1076,7 @@ class ProviderGoogleGenAI(Provider):
         as output, so add `thoughts_token_count` to the output.
         """
         prompt_tokens = usage_metadata.prompt_token_count or 0
-        cached = usage_metadata.cached_content_token_count or 0
+        cached = min(usage_metadata.cached_content_token_count or 0, prompt_tokens)
         return TokenUsage(
             input_other=prompt_tokens
             - cached
@@ -711,6 +1085,34 @@ class ProviderGoogleGenAI(Provider):
             output=(usage_metadata.candidates_token_count or 0)
             + (getattr(usage_metadata, "thoughts_token_count", None) or 0),
         )
+
+    @staticmethod
+    def _merge_usage_metadata(
+        prev: types.GenerateContentResponseUsageMetadata | None,
+        curr: types.GenerateContentResponseUsageMetadata,
+    ) -> types.GenerateContentResponseUsageMetadata:
+        """Monotonically merge cumulative usage fields across streaming chunks."""
+        if prev is None:
+            return curr
+        merged: dict[str, int] = {}
+        for field in (
+            "prompt_token_count",
+            "cached_content_token_count",
+            "tool_use_prompt_token_count",
+            "candidates_token_count",
+            "thoughts_token_count",
+            "total_token_count",
+        ):
+            prev_val = getattr(prev, field, None)
+            curr_val = getattr(curr, field, None)
+            p = prev_val if isinstance(prev_val, int) and prev_val > 0 else 0
+            c = curr_val if isinstance(curr_val, int) and curr_val > 0 else 0
+            best = max(p, c)
+            if best > 0:
+                merged[field] = best
+        if not merged:
+            return curr
+        return curr.model_copy(update=merged)
 
     @staticmethod
     def _ensure_usable_response(
@@ -873,10 +1275,7 @@ class ProviderGoogleGenAI(Provider):
         client = client if client is not None else self.client
         if client is None:
             raise RuntimeError("Gemini client is closed.")
-        system_instruction = next(
-            (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
-            None,
-        )
+        system_instruction = self._extract_system_instruction(payloads["messages"])
 
         model = payloads.get("model", self.get_model())
 
@@ -886,9 +1285,12 @@ class ProviderGoogleGenAI(Provider):
 
         conversation = await self._prepare_conversation(payloads)
         recitation_retries = 0
+        use_explicit_cache = self._explicit_cache_mode() != "off"
 
         result: types.GenerateContentResponse | None = None
         while True:
+            cache_key_holder: list[tuple[str, str]] = []
+            config: types.GenerateContentConfig | None = None
             try:
                 config = await self._prepare_query_config(
                     payloads,
@@ -897,6 +1299,8 @@ class ProviderGoogleGenAI(Provider):
                     system_instruction,
                     modalities,
                     conversation_id,
+                    explicit_cache_client=client if use_explicit_cache else None,
+                    explicit_cache_key_out=cache_key_holder,
                 )
                 async with chat_request(
                     self,
@@ -937,6 +1341,23 @@ class ProviderGoogleGenAI(Provider):
             except APIError as e:
                 if e.message is None:
                     e.message = ""
+                if (
+                    config is not None
+                    and config.cached_content
+                    and self._is_cached_content_error(e)
+                ):
+                    logger.info(
+                        "Gemini explicit cache %s rejected (%s); retrying inline.",
+                        config.cached_content,
+                        e.message or e.code,
+                    )
+                    self._invalidate_explicit_cache(
+                        cache_key_holder[0] if cache_key_holder else None,
+                        model,
+                        mark_negative=e.code != 404,
+                    )
+                    use_explicit_cache = False
+                    continue
                 if "Developer instruction is not enabled" in e.message:
                     logger.warning(
                         f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
@@ -989,10 +1410,7 @@ class ProviderGoogleGenAI(Provider):
         client = client if client is not None else self.client
         if client is None:
             raise RuntimeError("Gemini client is closed.")
-        system_instruction = next(
-            (msg["content"] for msg in payloads["messages"] if msg["role"] == "system"),
-            None,
-        )
+        system_instruction = self._extract_system_instruction(payloads["messages"])
         model = payloads.get("model", self.get_model())
         conversation = await self._prepare_conversation(payloads)
 
@@ -1002,12 +1420,16 @@ class ProviderGoogleGenAI(Provider):
         final_response = None
         tool_response = None
         context_token_usage = None
+        merged_usage_metadata: types.GenerateContentResponseUsageMetadata | None = None
         finished = False
         # Buffer server-side tool parts until a custom tool call is emitted.
         pending_server_side_parts: list[dict] = []
+        use_explicit_cache = self._explicit_cache_mode() != "off"
 
         async with AsyncExitStack() as request_stack:
             while True:
+                cache_key_holder: list[tuple[str, str]] = []
+                config: types.GenerateContentConfig | None = None
                 try:
                     config = await self._prepare_query_config(
                         payloads,
@@ -1015,6 +1437,8 @@ class ProviderGoogleGenAI(Provider):
                         payloads.get("tool_choice", "auto"),
                         system_instruction,
                         conversation_id=conversation_id,
+                        explicit_cache_client=client if use_explicit_cache else None,
+                        explicit_cache_key_out=cache_key_holder,
                     )
                     result, request = await request_stack.enter_async_context(
                         chat_request(
@@ -1035,6 +1459,23 @@ class ProviderGoogleGenAI(Provider):
                 except APIError as e:
                     if e.message is None:
                         e.message = ""
+                    if (
+                        config is not None
+                        and config.cached_content
+                        and self._is_cached_content_error(e)
+                    ):
+                        logger.info(
+                            "Gemini explicit cache %s rejected (%s); retrying inline.",
+                            config.cached_content,
+                            e.message or e.code,
+                        )
+                        self._invalidate_explicit_cache(
+                            cache_key_holder[0] if cache_key_holder else None,
+                            model,
+                            mark_negative=e.code != 404,
+                        )
+                        use_explicit_cache = False
+                        continue
                     if "Developer instruction is not enabled" in e.message:
                         logger.warning(
                             f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
@@ -1051,9 +1492,12 @@ class ProviderGoogleGenAI(Provider):
 
             async for chunk in result:
                 if chunk.usage_metadata is not None:
-                    request.usage = self._extract_usage(chunk.usage_metadata)
+                    merged_usage_metadata = self._merge_usage_metadata(
+                        merged_usage_metadata, chunk.usage_metadata
+                    )
+                    request.usage = self._extract_usage(merged_usage_metadata)
                     context_token_usage = request.usage.total - (
-                        chunk.usage_metadata.thoughts_token_count or 0
+                        merged_usage_metadata.thoughts_token_count or 0
                     )
                 # Some endpoints send their final usage in a metadata-only frame.
                 if finished:
@@ -1191,6 +1635,8 @@ class ProviderGoogleGenAI(Provider):
         extra_user_content_parts=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        reasoning_effort: str | None = None,
+        thinking_budget: int | None = None,
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
@@ -1225,6 +1671,10 @@ class ProviderGoogleGenAI(Provider):
         model = model or self.get_model()
 
         payloads = {"messages": context_query, "model": model}
+        if reasoning_effort is not None:
+            payloads["reasoning_effort"] = reasoning_effort
+        if thinking_budget is not None:
+            payloads["thinking_budget"] = thinking_budget
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
@@ -1267,6 +1717,8 @@ class ProviderGoogleGenAI(Provider):
         model=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        reasoning_effort: str | None = None,
+        thinking_budget: int | None = None,
         *,
         extra_user_content_parts=None,
         **kwargs,
@@ -1303,6 +1755,10 @@ class ProviderGoogleGenAI(Provider):
         model = model or self.get_model()
 
         payloads = {"messages": context_query, "model": model}
+        if reasoning_effort is not None:
+            payloads["reasoning_effort"] = reasoning_effort
+        if thinking_budget is not None:
+            payloads["thinking_budget"] = thinking_budget
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
@@ -1501,3 +1957,7 @@ class ProviderGoogleGenAI(Provider):
 
         await self._close_httpx_client(self._http_client)
         self._http_client = None
+        if hasattr(self, "_explicit_cache_entries"):
+            self._explicit_cache_entries.clear()
+        if hasattr(self, "_explicit_cache_negative_until"):
+            self._explicit_cache_negative_until.clear()

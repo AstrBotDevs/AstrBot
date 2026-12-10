@@ -1812,6 +1812,47 @@
           "hint": "Thinking token budget for Gemini 2.5. Leave blank to use the model default. See https://ai.google.dev/gemini-api/docs/thinking#set-budget"
         }
       },
+      "gm_explicit_cache_enabled": {
+        "description": "Enable Gemini Explicit Context Caching",
+        "hint": "Creates a Gemini CachedContent resource for static system prompts and tool definitions (>= 4096 estimated tokens) to cut repeated input token costs across turns; automatically falls back to implicit caching for 30 minutes if the relay does not support cachedContents.",
+        "labels": [
+          "Off (implicit caching only)",
+          "Auto (30m fallback when unsupported)",
+          "On"
+        ]
+      },
+      "gm_explicit_cache_ttl": {
+        "description": "Gemini Explicit Cache TTL (seconds)",
+        "hint": "Time-to-live in seconds for Gemini explicit context caches. Default 1800 (30 minutes), minimum 60 seconds."
+      },
+      "gm_native_tool_images": {
+        "description": "Tool-Returned Image Transport",
+        "hint": "Controls how Gemini 3+ models receive images returned by tools. In auto mode, native FunctionResponse.parts is used only for empty or official Google API endpoints (googleapis.com); custom third-party proxy endpoints automatically use universal UserContent image parts so relays do not silently drop image pixels.",
+        "labels": [
+          "Auto (native on Google endpoints, universal on proxies)",
+          "Always native (FunctionResponse.parts)",
+          "Always universal (UserContent image parts)"
+        ]
+      },
+      "gm_media_resolution": {
+        "description": "Media Vision Resolution",
+        "hint": "Optional Gemini media_resolution parameter. Leave empty to use the model default; set to high for dense text or detailed screenshots (uses more image tokens).",
+        "labels": [
+          "Default (model default)",
+          "Low (fewer tokens)",
+          "Medium",
+          "High (recommended for text/screenshots)"
+        ]
+      },
+      "enable_prompt_cache_key": {
+        "description": "Enable Prompt Cache Routing Key",
+        "hint": "Attaches a session-scoped prompt_cache_key so multi-node relays or OpenAI-compatible gateways route requests from the same conversation to the same cache node. When set to auto, only official OpenAI endpoints receive it.",
+        "labels": [
+          "Auto (official OpenAI endpoints only)",
+          "On (recommended for multi-node relays)",
+          "Off"
+        ]
+      },
       "anth_thinking_config": {
         "description": "Thinking Config",
         "type": {

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import inspect
 import json
 import random
@@ -7,6 +8,7 @@ from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import httpx
 from openai import AsyncAzureOpenAI, AsyncOpenAI
@@ -53,6 +55,7 @@ from .request_retry import retry_provider_request
 )
 class ProviderOpenAIOfficial(Provider):
     _ERROR_TEXT_CANDIDATE_MAX_CHARS = 4096
+    _OFFICIAL_OPENAI_HOSTS = frozenset({"api.openai.com"})
     _EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS = (
         "should be non-empty for object type",
         "must be non-empty for object type",
@@ -605,6 +608,58 @@ class ProviderOpenAIOfficial(Provider):
                 provider_id,
             )
 
+    def _apply_prompt_cache_key(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        conversation_id: str | None,
+        persona_id: str | None = None,
+    ) -> None:
+        """Attach a deterministic session-scoped prompt_cache_key when enabled."""
+        if "prompt_cache_key" in payloads or "prompt_cache_key" in extra_body:
+            return
+        explicit = self.provider_config.get("enable_prompt_cache_key")
+        if explicit is not None and explicit != "":
+            if isinstance(explicit, str):
+                norm = explicit.strip().lower()
+                if norm == "auto":
+                    explicit = None
+                else:
+                    should_emit = norm in {"1", "true", "yes", "on"}
+            else:
+                should_emit = bool(explicit)
+        if explicit is None or explicit == "":
+            if self.provider_config.get("api_version"):
+                should_emit = False
+            else:
+                api_base = str(self.provider_config.get("api_base") or "").strip()
+                if not api_base:
+                    client_base_url = getattr(
+                        getattr(self, "client", None), "base_url", None
+                    )
+                    api_base = (
+                        str(client_base_url).strip()
+                        if client_base_url is not None
+                        else ""
+                    )
+                if not api_base:
+                    should_emit = True
+                else:
+                    parsed = urlparse(api_base)
+                    should_emit = parsed.scheme in {"https", "http"} and (
+                        (parsed.hostname or "").lower() in self._OFFICIAL_OPENAI_HOSTS
+                    )
+        if not should_emit or not isinstance(conversation_id, str):
+            return
+        cleaned_cid = conversation_id.strip()
+        if not cleaned_cid:
+            return
+        persona_token = persona_id.strip() if isinstance(persona_id, str) else ""
+        raw = f"{cleaned_cid}:{persona_token}"
+        extra_body["prompt_cache_key"] = hashlib.sha256(
+            raw.encode("utf-8")
+        ).hexdigest()[:32]
+
     def _apply_provider_specific_request_overrides(
         self,
         extra_body: dict[str, Any],
@@ -848,8 +903,12 @@ class ProviderOpenAIOfficial(Provider):
                 payloads["tools"] = tool_list
                 payloads["tool_choice"] = payloads.get("tool_choice", "auto")
 
-        # 不在默认参数中的参数放在 extra_body 中
+        # 读取并合并 custom_extra_body 配置；请求级参数优先覆盖默认配置
         extra_body = {}
+        custom_extra_body = self.provider_config.get("custom_extra_body", {})
+        if isinstance(custom_extra_body, dict):
+            extra_body.update(custom_extra_body)
+
         to_del = []
         for key in payloads:
             if key not in self.default_params:
@@ -857,12 +916,8 @@ class ProviderOpenAIOfficial(Provider):
                 to_del.append(key)
         for key in to_del:
             del payloads[key]
-
-        # 读取并合并 custom_extra_body 配置
-        custom_extra_body = self.provider_config.get("custom_extra_body", {})
-        if isinstance(custom_extra_body, dict):
-            extra_body.update(custom_extra_body)
         self._apply_provider_specific_request_overrides(extra_body)
+        self._apply_prompt_cache_key(payloads, extra_body, conversation_id)
 
         self._sanitize_assistant_messages(payloads)
 
@@ -926,6 +981,7 @@ class ProviderOpenAIOfficial(Provider):
         for key in to_del:
             del payloads[key]
         self._apply_provider_specific_request_overrides(extra_body)
+        self._apply_prompt_cache_key(payloads, extra_body, conversation_id)
 
         self._sanitize_assistant_messages(payloads)
 
@@ -1369,6 +1425,9 @@ class ProviderOpenAIOfficial(Provider):
         model = model or self.get_model()
 
         payloads = {"messages": context_query, "model": model}
+        reasoning_effort = kwargs.get("reasoning_effort")
+        if reasoning_effort is not None:
+            payloads["reasoning_effort"] = reasoning_effort
 
         self._finally_convert_payload(payloads)
 
@@ -1572,9 +1631,12 @@ class ProviderOpenAIOfficial(Provider):
         extra_user_content_parts=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        reasoning_effort: str | None = None,
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
+        if reasoning_effort is not None:
+            kwargs["reasoning_effort"] = reasoning_effort
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
             image_urls,
@@ -1654,10 +1716,13 @@ class ProviderOpenAIOfficial(Provider):
         model=None,
         tool_choice: Literal["auto", "required"] = "auto",
         request_max_retries: int | None = None,
+        reasoning_effort: str | None = None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式对话，与服务商交互并逐步返回结果"""
         conversation_id = kwargs.pop("conversation_id", None)
+        if reasoning_effort is not None:
+            kwargs["reasoning_effort"] = reasoning_effort
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
             image_urls,
