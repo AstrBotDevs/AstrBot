@@ -455,7 +455,7 @@ const updateDialogPluginLogo = computed(() => {
     max-width="900"
     scrollable
   >
-    <v-card>
+    <v-card class="dialog-compact">
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
         configDialogTitle
       }}</v-card-title>

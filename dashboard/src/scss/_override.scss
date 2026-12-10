@@ -132,6 +132,14 @@ pre, code, .markdown pre, .markdown code, .release-notes pre, .release-notes cod
         padding: 16px 24px 24px !important;
       }
     }
+
+    > .v-card.dialog-compact > .v-card-text {
+      padding-bottom: 0 !important;
+    }
+
+    > .v-card.dialog-compact > .v-card-actions {
+      padding: 16px 24px !important;
+    }
   }
 
   .v-card-actions .v-btn,
