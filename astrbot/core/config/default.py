@@ -3817,6 +3817,7 @@ CONFIG_METADATA_3 = {
                     "kb_dense_weight": {
                         "description": "稠密检索权重",
                         "type": "float",
+                        "slider": {"min": 0, "max": 1, "step": 0.05},
                         "hint": "稠密与稀疏检索结果的融合权重，取值 0~1，默认 0.9。知识库以精确专名（人名、技能名、型号）为主时，可调低至 0.4~0.5 以提升关键词精确命中率。",
                     },
                     "kb_final_top_k": {

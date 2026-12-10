@@ -183,6 +183,10 @@
         "description": "Fusion Search Results Count",
         "hint": "Number of results returned after fusing search results from multiple knowledge bases"
       },
+      "kb_dense_weight": {
+        "description": "Dense Retrieval Weight",
+        "hint": "Fusion weight between dense and sparse (BM25) retrieval results, from 0 to 1 (default 0.9). Lowering to 0.4–0.5 improves exact keyword recall for corpora rich in proper nouns."
+      },
       "kb_final_top_k": {
         "description": "Final Results Count",
         "hint": "Number of results retrieved from the knowledge base. Higher values may provide more relevant information but could also introduce noise. Adjust based on actual needs"
