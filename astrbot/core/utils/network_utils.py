@@ -2,6 +2,7 @@
 
 import ssl
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -88,12 +89,30 @@ def log_connection_failure(
         )
 
 
+def _redact_proxy_url(proxy: str) -> str:
+    """Strip userinfo from a proxy URL before it reaches logs."""
+    try:
+        parts = urlsplit(proxy)
+    except ValueError:
+        return "***"
+    if parts.username is None and parts.password is None:
+        return proxy
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    port = f":{parts.port}" if parts.port is not None else ""
+    return urlunsplit(
+        (parts.scheme, f"***@{host}{port}", parts.path, parts.query, parts.fragment)
+    )
+
+
 def create_proxy_client(
     provider_label: str,
     proxy: str | None = None,
     headers: dict[str, str] | None = None,
     verify: ssl.SSLContext | str | bool | None = None,
     httpx_module: Any = httpx,
+    follow_redirects: bool = False,
 ) -> httpx.AsyncClient:
     """Create an httpx AsyncClient with proxy configuration if provided.
 
@@ -113,14 +132,23 @@ def create_proxy_client(
         httpx_module: Optional httpx module to construct AsyncClient from. This is
             useful when a provider SDK performs isinstance checks against its own
             httpx import.
+        follow_redirects: Whether the client follows 3xx responses. Defaults to
+            False to keep existing callers unchanged.
 
     Returns:
         An httpx.AsyncClient created with the hybrid SSL context (system store + certifi); the proxy is applied only if one is provided.
     """
     resolved_verify = _SYSTEM_SSL_CTX if verify is None else verify
     if proxy:
-        logger.info(f"[{provider_label}] Using proxy: {proxy}")
+        logger.info(f"[{provider_label}] Using proxy: {_redact_proxy_url(proxy)}")
         return httpx_module.AsyncClient(
-            proxy=proxy, verify=resolved_verify, headers=headers
+            proxy=proxy,
+            verify=resolved_verify,
+            headers=headers,
+            follow_redirects=follow_redirects,
         )
-    return httpx_module.AsyncClient(verify=resolved_verify, headers=headers)
+    return httpx_module.AsyncClient(
+        verify=resolved_verify,
+        headers=headers,
+        follow_redirects=follow_redirects,
+    )
