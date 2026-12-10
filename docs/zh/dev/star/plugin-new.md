@@ -86,13 +86,10 @@ desc: 查询天气并返回未来三天的预报。
 #       - https://example.org/support
 
 # views:
-#   - name: forecast
-#     target: chat_message
+#   - name: forecast # 对应 views/forecast/index.html
+#     target: plugin_page
 #     title: 天气预报
 #     description: 查看未来三天的天气预报
-#     version: 1
-#     actions:
-#       - refresh
 ```
 
 | 字段 | 必填 | 说明 |
@@ -209,6 +206,17 @@ AstrBot 采用在运行时注入插件的机制。因此，在调试插件时，
 插件的代码修改后，在 AstrBot WebUI 的 `插件` 页找到自己的插件，点击插件卡片上的刷新图标（`重载插件`）。
 
 如果插件加载失败，在 `已安装` 页面找到标记为 `加载失败` 的插件卡片。修复后点击卡片上的刷新图标重载插件。
+
+### 声明 AstrBot 插件依赖
+
+如果插件依赖另一个 AstrBot 插件，在 `metadata.yaml` 的 `dependencies` 下声明。键使用提供方元数据中的 `author/name`，值使用加引号的 PEP 440 版本范围。
+
+```yaml
+dependencies:
+  zhangsan/astrbot_plugin_foo: ">=1,<2"
+```
+
+加载消费方之前，先安装并启用它依赖的插件。AstrBot 会先初始化提供方，遇到依赖缺失、被禁用、版本不兼容或存在循环时，会拒绝加载消费方。要禁用、卸载提供方或将它替换为不兼容的版本，先禁用正在运行的消费方。
 
 ### 声明第三方 Python 依赖
 

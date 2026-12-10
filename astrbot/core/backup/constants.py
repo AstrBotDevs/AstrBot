@@ -3,6 +3,8 @@
 此文件定义了导出器和导入器共享的常量，确保两端配置一致。
 """
 
+from pathlib import Path
+
 from sqlmodel import SQLModel
 
 from astrbot.core.db.po import (
@@ -111,3 +113,26 @@ def get_backup_directories() -> dict[str, str]:
 
 # 备份清单版本号
 BACKUP_MANIFEST_VERSION = "1.1"
+
+
+def resolve_safe_kb_dir(kb_root: Path, kb_id: str) -> Path | None:
+    """Resolve a direct, non-symlink child directory for ``kb_id`` under ``kb_root``."""
+    if (
+        not isinstance(kb_id, str)
+        or not kb_id
+        or kb_id in {".", "..", "kb.db", "kb.db-wal", "kb.db-shm", "kb.db-journal"}
+        or any(ch in kb_id for ch in ("/", "\\", ":", "\x00"))
+    ):
+        return None
+    try:
+        candidate = kb_root / kb_id
+        if candidate.is_symlink():
+            return None
+        resolved = candidate.resolve(strict=False)
+        if resolved.parent != kb_root.resolve(strict=False):
+            return None
+        if resolved.exists() and not resolved.is_dir():
+            return None
+        return resolved
+    except (OSError, ValueError):
+        return None

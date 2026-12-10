@@ -14,7 +14,7 @@ from typing import Any
 
 import jwt
 
-from astrbot.core import logger
+from astrbot.core import logger, sp
 from astrbot.core.backup.exporter import AstrBotExporter
 from astrbot.core.backup.importer import AstrBotImporter
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
@@ -233,6 +233,8 @@ class BackupService:
     async def background_export_task(self, task_id: str) -> None:
         try:
             self._update_progress(task_id, status="processing", message="正在初始化...")
+            if sp.db_helper is self.db:
+                await sp.flush()
             kb_manager = getattr(self.core_lifecycle, "kb_manager", None)
             exporter = AstrBotExporter(
                 main_db=self.db,
@@ -469,6 +471,8 @@ class BackupService:
     async def background_import_task(self, task_id: str, zip_path: str) -> None:
         try:
             self._update_progress(task_id, status="processing", message="正在初始化...")
+            if sp.db_helper is self.db:
+                await sp.flush()
             kb_manager = getattr(self.core_lifecycle, "kb_manager", None)
             importer = AstrBotImporter(
                 main_db=self.db,
@@ -479,6 +483,9 @@ class BackupService:
                 zip_path=zip_path,
                 mode="replace",
                 progress_callback=self._make_progress_callback(task_id),
+                on_main_db_imported=(
+                    sp.invalidate_cache if sp.db_helper is self.db else None
+                ),
             )
 
             if result.success:

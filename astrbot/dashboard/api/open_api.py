@@ -31,11 +31,11 @@ require_config_scope = ScopeDependency("config")
 require_file_scope = ScopeDependency("file")
 
 
-def get_service(request: Request) -> OpenApiService:
+async def get_service(request: Request) -> OpenApiService:
     return request.app.state.services.open_api
 
 
-def get_chat_service(request: Request) -> ChatService:
+async def get_chat_service(request: Request) -> ChatService:
     return request.app.state.services.chat
 
 
