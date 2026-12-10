@@ -1106,7 +1106,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.run_context.messages.extend(messages)
         if self._conversation_event_sink is not None:
             data: dict[str, T.Any] = {
-                "messages": dump_messages(messages, include_temporary=True)
+                "messages": dump_messages(
+                    messages,
+                    include_temporary=True,
+                    include_cas_source=True,
+                )
             }
             event = self._pending_assistant_event if record_response else None
             if event is not None:
@@ -1144,6 +1148,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         if not (i == 0 and m.role == "system")
                     ],
                     include_temporary=True,
+                    include_cas_source=True,
                 ),
                 "reason": reason,
                 "origin": origin,
@@ -1624,6 +1629,33 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             )
         return inline_result, cached_images
 
+    def _resolve_tool_image_limits(self) -> tuple[int, int]:
+        """Resolve ``(max_size, model_max_bytes)`` from active runtime config."""
+        from astrbot.core.utils.media_utils import (
+            normalize_model_image_max_size,
+            resolve_model_image_max_bytes,
+        )
+
+        agent_ctx = getattr(self.run_context, "context", None)
+        get_config = getattr(getattr(agent_ctx, "context", None), "get_config", None)
+        umo = getattr(getattr(agent_ctx, "event", None), "unified_msg_origin", None)
+        cfg = get_config(umo=umo) if callable(get_config) else None
+        provider_settings = (
+            cfg.get("provider_settings")
+            if isinstance(cfg, dict) and isinstance(cfg.get("provider_settings"), dict)
+            else None
+        )
+        opts = (
+            provider_settings.get("image_compress_options")
+            if isinstance(provider_settings, dict)
+            else None
+        )
+        max_size = normalize_model_image_max_size(
+            opts.get("max_size") if isinstance(opts, dict) else None
+        )
+        model_max_bytes = resolve_model_image_max_bytes(provider_settings)
+        return max_size, model_max_bytes
+
     async def append_tool_result_images(
         self,
         cached_images: list[CachedImage],
@@ -1653,80 +1685,93 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
         from astrbot.core.utils.media_utils import (
+            MODEL_IMAGE_MAX_INPUT_BYTES,
             ImageInputTooLargeError,
-            normalize_model_image_max_size,
+            is_tool_image_model_ready_sync,
             prepare_model_image,
         )
 
-        agent_ctx = getattr(self.run_context, "context", None)
-        get_config = getattr(getattr(agent_ctx, "context", None), "get_config", None)
-        umo = getattr(getattr(agent_ctx, "event", None), "unified_msg_origin", None)
-        cfg = get_config(umo=umo) if callable(get_config) else None
-        opts = (
-            (cfg.get("provider_settings") or {}).get("image_compress_options")
-            if isinstance(cfg, dict)
-            else None
-        )
-        max_size = normalize_model_image_max_size(
-            opts.get("max_size") if isinstance(opts, dict) else None
-        )
+        max_size, model_max_bytes = self._resolve_tool_image_limits()
 
         output_dir = Path(get_astrbot_temp_path())
         image_parts = []
         batch_bytes = 0
-        limit = (
-            self.TOOL_RESULT_IMAGES_MAX_CONTEXT_BYTES
-            if max_bytes is None
-            else max_bytes
-        )
+        if max_bytes is None:
+            limit = (
+                MODEL_IMAGE_MAX_INPUT_BYTES
+                if model_max_bytes <= 0
+                else max(self.TOOL_RESULT_IMAGES_MAX_CONTEXT_BYTES, model_max_bytes)
+            )
+        else:
+            limit = max_bytes
         for cached_img in cached_images:
             img_data: tuple[str, str] | None = None
             omit_reason: str | None = None
             preview_note = ""
             if Path(cached_img.file_path).is_file():
+                ready_mime: str | None = None
                 try:
-                    prepared = await prepare_model_image(
-                        cached_img.file_path, max_size=max_size, output_dir=output_dir
+                    ready_mime = await asyncio.to_thread(
+                        is_tool_image_model_ready_sync,
+                        cached_img.file_path,
+                        max_size=max_size,
+                        max_bytes=model_max_bytes,
                     )
-                except ImageInputTooLargeError:
-                    prepared, omit_reason = None, "exceeds input size limit"
                 except Image.DecompressionBombError:
-                    prepared, omit_reason = None, "exceeds pixel safety limit"
-                if prepared is None:
-                    omit_reason = omit_reason or "could not be prepared within limits"
-                else:
-                    prepared_path, is_montage, needs_cleanup, _ = prepared
-                    mime = cached_img.mime_type
+                    omit_reason = "exceeds pixel safety limit"
+                if ready_mime is not None:
+                    img_data = tool_image_cache.get_image_base64_by_path(
+                        cached_img.file_path, ready_mime
+                    )
+                elif omit_reason is None:
                     try:
-                        if needs_cleanup:
-                            mime = (
-                                "image/jpeg"
-                                if prepared_path.endswith(".jpg")
-                                else "image/png"
-                            )
-                            if is_montage:
-                                preview_note = ", preview 3x3 montage"
-                            else:
-                                with (
-                                    Image.open(cached_img.file_path) as orig,
-                                    Image.open(prepared_path) as prev,
-                                ):
-                                    ow, oh = orig.size
-                                    if orig.getexif().get(274, 1) in {5, 6, 7, 8}:
-                                        ow, oh = oh, ow
-                                    pw, ph = prev.size
-                                if (pw, ph) != (ow, oh):
-                                    scale = max(ow, oh) / max(pw, ph)
-                                    preview_note = (
-                                        f", preview resized to {pw}x{ph} from original {ow}x{oh}"
-                                        f" (multiply coordinates by {scale:.2f} for original)"
-                                    )
-                        img_data = tool_image_cache.get_image_base64_by_path(
-                            prepared_path, mime
+                        prepared = await prepare_model_image(
+                            cached_img.file_path,
+                            max_size=max_size,
+                            output_dir=output_dir,
+                            max_bytes=model_max_bytes,
                         )
-                    finally:
-                        if needs_cleanup:
-                            Path(prepared_path).unlink(missing_ok=True)
+                    except ImageInputTooLargeError:
+                        prepared, omit_reason = None, "exceeds input size limit"
+                    except Image.DecompressionBombError:
+                        prepared, omit_reason = None, "exceeds pixel safety limit"
+                    if prepared is None:
+                        omit_reason = (
+                            omit_reason or "could not be prepared within limits"
+                        )
+                    else:
+                        prepared_path, is_montage, needs_cleanup, _ = prepared
+                        mime = cached_img.mime_type
+                        try:
+                            if needs_cleanup:
+                                mime = (
+                                    "image/jpeg"
+                                    if prepared_path.endswith(".jpg")
+                                    else "image/png"
+                                )
+                                if is_montage:
+                                    preview_note = ", preview 3x3 montage"
+                                else:
+                                    with (
+                                        Image.open(cached_img.file_path) as orig,
+                                        Image.open(prepared_path) as prev,
+                                    ):
+                                        ow, oh = orig.size
+                                        if orig.getexif().get(274, 1) in {5, 6, 7, 8}:
+                                            ow, oh = oh, ow
+                                        pw, ph = prev.size
+                                    if (pw, ph) != (ow, oh):
+                                        scale = max(ow, oh) / max(pw, ph)
+                                        preview_note = (
+                                            f", preview resized to {pw}x{ph} from original {ow}x{oh}"
+                                            f" (multiply coordinates by {scale:.2f} for original)"
+                                        )
+                            img_data = tool_image_cache.get_image_base64_by_path(
+                                prepared_path, mime
+                            )
+                        finally:
+                            if needs_cleanup:
+                                Path(prepared_path).unlink(missing_ok=True)
             else:
                 img_data = tool_image_cache.get_image_base64_by_path(
                     cached_img.file_path, cached_img.mime_type
@@ -1784,8 +1829,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         llm_response: LLMResponse,
     ) -> T.AsyncGenerator[_HandleFunctionToolsResult, None]:
         """处理函数工具调用。"""
+        from astrbot.core.utils.media_utils import MODEL_IMAGE_MAX_INPUT_BYTES
+
         tool_call_result_blocks: list[ToolCallMessageSegment] = []
-        remaining_image_bytes = self.TOOL_RESULT_IMAGES_MAX_CONTEXT_BYTES
+        _, model_max_bytes = self._resolve_tool_image_limits()
+        remaining_image_bytes = (
+            MODEL_IMAGE_MAX_INPUT_BYTES
+            if model_max_bytes <= 0
+            else max(self.TOOL_RESULT_IMAGES_MAX_CONTEXT_BYTES, model_max_bytes)
+        )
         logger.info(f"Agent 使用工具: {llm_response.tools_call_name}")
 
         def _append_tool_call_result(tool_call_id: str, content: str) -> None:

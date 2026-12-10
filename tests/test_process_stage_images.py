@@ -719,6 +719,7 @@ async def test_provider_and_history_keep_bounded_previews_and_original_paths(
         "quality": 100,
     }
     harness.config["provider_settings"]["image_compress_enabled"] = False
+    harness.config["provider_settings"]["model_image_max_bytes_kb"] = 512
     part = Image(file=str(source))
     event = make_event(
         [Reply(id="quoted", chain=[part])] if entry == "quote" else [part]
@@ -763,7 +764,7 @@ async def test_provider_and_history_keep_bounded_previews_and_original_paths(
             "history"
         ]
     )
-    for messages in (provider_messages, history):
+    for messages in (provider_messages,):
         images = [
             part
             for message in messages
@@ -780,6 +781,9 @@ async def test_provider_and_history_keep_bounded_previews_and_original_paths(
             assert data_uri.startswith(
                 "data:image/png;" if fmt == "PNG" else "data:image/jpeg;"
             )
+    history_parts = [p for m in history if isinstance(m.get("content"), list) for p in m["content"]]
+    assert any(p["type"] == "text" and p["text"].startswith("[history_image sha256=") for p in history_parts)
+    assert not any(p["type"] == "image_url" for p in history_parts)
     event.cleanup_temporary_local_files()
     assert not preview.exists()
     assert source.read_bytes() == original

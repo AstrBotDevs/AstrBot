@@ -207,6 +207,7 @@ async def build_main_agent(
         req,
         event,
         max_size=prepared.image_max_size,
+        max_bytes=prepared.image_max_bytes,
         prepared=prepared.images,
         captioned_refs=prepared.captioned_refs,
         supports_image=providers.supports_modality(provider, "image"),
@@ -246,6 +247,7 @@ async def build_main_agent(
             req,
             event,
             max_size=prepared.image_max_size,
+            max_bytes=prepared.image_max_bytes,
             prepared=prepared.images,
             supports_image=providers.supports_modality(provider, "image"),
         )
