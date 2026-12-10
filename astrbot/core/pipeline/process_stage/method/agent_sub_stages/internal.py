@@ -166,6 +166,10 @@ class InternalAgentSubStage(Stage):
                     ),
                 )
             active_event_registry.register_agent_stop_callback(event, turn.request_stop)
+            # Only "turn_off" downgrades streaming on non-streaming platforms;
+            # "realtime_segmenting" and "buffer_on_adapter" keep the core
+            # stream active so incremental plugins can consume chunks while
+            # RespondStage selects per-adapter punctuation split vs buffering.
             stream_to_general = (
                 self.unsupported_streaming_strategy == "turn_off"
                 and not event.platform_meta.support_streaming_message

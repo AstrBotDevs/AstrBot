@@ -27,6 +27,12 @@ from tenacity import (
 )
 
 from astrbot import logger
+from astrbot.core.agent.deferred_tools import (
+    DEFAULT_DEFERRED_PINNED_LIMIT,
+    DEFERRED_TOOL_INVOKE_NAME,
+    DEFERRED_TOOL_SEARCH_NAME,
+    DeferredToolSession,
+)
 from astrbot.core.agent.event_stream import AgentEventStream
 from astrbot.core.agent.message import (
     ImageURLPart,
@@ -367,6 +373,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.tool_schema_mode = tool_schema_mode
         self._light_tool_set: ToolSet | None = None
         self._tool_schema_param_set: ToolSet | None = None
+        self._deferred_pinned_tools = kwargs.get("deferred_pinned_tools")
+        self._deferred_pinned_limit = int(
+            kwargs.get("deferred_pinned_limit", DEFAULT_DEFERRED_PINNED_LIMIT)
+        )
+        self._deferred_tool_session: DeferredToolSession | None = None
 
         # append existing messages in the run context
         messages = load_messages(request.contexts or [])
@@ -936,6 +947,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if self._light_tool_set is None:
                 self._light_tool_set = tool_set.get_light_tool_set()
             return self._light_tool_set or None
+        if self.tool_schema_mode == "deferred_tool_search":
+            if self._deferred_tool_session is None:
+                self._deferred_tool_session = DeferredToolSession.from_tool_set(
+                    tool_set,
+                    pinned_names=self._deferred_pinned_tools,
+                    max_pinned=self._deferred_pinned_limit,
+                )
+            return self._deferred_tool_session.wire_tool_set or None
         return tool_set
 
     def _simple_print_message_role(self, tag: str, messages: list):
@@ -1826,11 +1845,48 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         )
                     return
 
-                func_tool = req.func_tool.get_tool(func_tool_name)
-
                 #  Some API may return None for tools with no parameters
                 if func_tool_args is None:
                     func_tool_args = {}
+
+                if self.tool_schema_mode == "deferred_tool_search":
+                    if self._deferred_tool_session is None:
+                        self._deferred_tool_session = DeferredToolSession.from_tool_set(
+                            req.func_tool,
+                            pinned_names=self._deferred_pinned_tools,
+                            max_pinned=self._deferred_pinned_limit,
+                        )
+                    if func_tool_name == DEFERRED_TOOL_SEARCH_NAME:
+                        search_result = self._deferred_tool_session.search(
+                            query=func_tool_args.get("query")
+                            if isinstance(func_tool_args, dict)
+                            else None,
+                            names=func_tool_args.get("names")
+                            if isinstance(func_tool_args, dict)
+                            else None,
+                            limit=func_tool_args.get("limit")
+                            if isinstance(func_tool_args, dict)
+                            else None,
+                        )
+                        _append_tool_call_result(func_tool_id, search_result)
+                        continue
+                    if func_tool_name == DEFERRED_TOOL_INVOKE_NAME:
+                        target_name, target_args, invoke_err = (
+                            self._deferred_tool_session.resolve_invocation(
+                                func_tool_args
+                            )
+                        )
+                        if invoke_err is not None or target_name is None:
+                            _append_tool_call_result(
+                                func_tool_id,
+                                invoke_err
+                                or "error: Invalid deferred tool invocation.",
+                            )
+                            continue
+                        func_tool_name = target_name
+                        func_tool_args = target_args or {}
+
+                func_tool = req.func_tool.get_tool(func_tool_name)
                 logger.info(f"使用工具：{func_tool_name}，参数：{func_tool_args}")
 
                 if not func_tool or not func_tool.active:

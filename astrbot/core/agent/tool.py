@@ -20,6 +20,43 @@ TContext = TypeVar("TContext", default=Any)
 ParametersType = dict[str, Any]
 ToolExecResult = str | mcp.types.CallToolResult
 
+_GOOGLE_SCHEMA_SUPPORT_FIELDS: tuple[str, ...] = (
+    "title",
+    "description",
+    "enum",
+    "minimum",
+    "maximum",
+    "maxItems",
+    "minItems",
+    "nullable",
+    "required",
+)
+
+
+def canonicalize_json_schema(schema: Any) -> Any:
+    """Return a deep copy of a JSON Schema with deterministic key/required ordering.
+
+    Recursively sorts dictionary keys (including ``properties``) and string
+    ``required`` arrays so serialized tool schemas stay byte-identical across
+    process restarts and different ``PYTHONHASHSEED`` values.
+    """
+    if isinstance(schema, dict):
+        result: dict[str, Any] = {}
+        for key in sorted(schema.keys()):
+            value = schema[key]
+            if (
+                key == "required"
+                and isinstance(value, list)
+                and all(isinstance(item, str) for item in value)
+            ):
+                result[key] = sorted(value)
+            else:
+                result[key] = canonicalize_json_schema(value)
+        return result
+    if isinstance(schema, list):
+        return [canonicalize_json_schema(item) for item in schema]
+    return copy.deepcopy(schema)
+
 
 @dataclass
 class ToolSchema:
@@ -222,7 +259,9 @@ class ToolSet:
                 if (
                     tool.parameters and tool.parameters.get("properties")
                 ) or not omit_empty_parameter_field:
-                    func_def["function"]["parameters"] = tool.parameters
+                    func_def["function"]["parameters"] = canonicalize_json_schema(
+                        tool.parameters
+                    )
 
             result.append(func_def)
         return result
@@ -237,18 +276,22 @@ class ToolSet:
             ValueError: If a tool explicitly declares a non-object root type.
         """
         result = []
-        for tool in self.tools:
-            input_schema = {"type": "object"}
+        # Stable ordering preserves prompt-cache prefixes for compatible providers.
+        for tool in sorted(self.tools, key=lambda tool: tool.name):
+            input_schema: dict[str, Any] = {"type": "object"}
             if tool.parameters:
                 if tool.parameters.get("type", "object") != "object":
                     raise ValueError(
                         f"Anthropic tool '{tool.name}' input schema must have an object root."
                     )
                 # Preserve reference targets and all other JSON Schema constraints.
-                input_schema.update(copy.deepcopy(tool.parameters))
+                input_schema.update(canonicalize_json_schema(tool.parameters))
                 input_schema.setdefault("properties", {})
                 input_schema.setdefault("required", [])
-            tool_def = {"name": tool.name, "input_schema": input_schema}
+            tool_def = {
+                "name": tool.name,
+                "input_schema": canonicalize_json_schema(input_schema),
+            }
             if tool.description:
                 tool_def["description"] = tool.description
             result.append(tool_def)
@@ -326,18 +369,17 @@ class ToolSet:
             else:
                 result["type"] = "null"
 
-            support_fields = {
-                "title",
-                "description",
-                "enum",
-                "minimum",
-                "maximum",
-                "maxItems",
-                "minItems",
-                "nullable",
-                "required",
-            }
-            result.update({k: schema[k] for k in support_fields if k in schema})
+            for key in _GOOGLE_SCHEMA_SUPPORT_FIELDS:
+                if key in schema:
+                    value = schema[key]
+                    if (
+                        key == "required"
+                        and isinstance(value, list)
+                        and all(isinstance(item, str) for item in value)
+                    ):
+                        result[key] = sorted(value)
+                    else:
+                        result[key] = value
             if is_nullable_type_list:
                 result["nullable"] = True
 
@@ -377,7 +419,8 @@ class ToolSet:
 
             if "properties" in schema:
                 properties = {}
-                for key, value in schema["properties"].items():
+                for key in sorted(schema["properties"]):
+                    value = schema["properties"][key]
                     prop_value = convert_schema(value)
                     if "default" in prop_value:
                         del prop_value["default"]
@@ -402,7 +445,8 @@ class ToolSet:
             return result
 
         tools = []
-        for tool in self.tools:
+        # Stable ordering preserves prompt-cache prefixes for compatible providers.
+        for tool in sorted(self.tools, key=lambda tool: tool.name):
             d: dict[str, Any] = {"name": tool.name}
             if tool.description:
                 d["description"] = tool.description

@@ -23,7 +23,7 @@ class MainAgentBuildConfig:
     a timeout error as a tool result will be returned.
     """
     tool_schema_mode: str = "full"
-    """The tool schema mode, can be 'full' or 'skills-like'."""
+    """The tool schema mode: 'full', 'skills_like', or 'deferred_tool_search'."""
     max_steps: int = 128
     """Maximum native model/tool steps before forcing a final response."""
     provider_wake_prefix: str = ""
@@ -101,7 +101,7 @@ class MainAgentBuildConfig:
         misc = runner_config.get("misc", {})
         file_extract = settings.get("file_extract", {})
         tool_schema_mode = misc.get("tool_schema_mode", "full")
-        if tool_schema_mode not in ("skills_like", "full"):
+        if tool_schema_mode not in ("skills_like", "full", "deferred_tool_search"):
             logger.warning(
                 "Unsupported tool_schema_mode: %s, fallback to full",
                 tool_schema_mode,
