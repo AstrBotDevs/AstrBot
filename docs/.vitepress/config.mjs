@@ -1,5 +1,69 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
+import llmstxt from "vitepress-plugin-llms";
 import { head } from "./config/head";
+
+const docsSrcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function resolveSidebarLink(link, base) {
+  if (!link || /^https?:\/\//i.test(link)) return undefined;
+  const cleanLink = link.split(/[?#]/)[0];
+  if (!base) return cleanLink.startsWith("/") ? cleanLink : `/${cleanLink}`;
+  const normBase = base.endsWith("/") ? base.slice(0, -1) : base;
+  if (cleanLink === "/") return `${normBase}/`;
+  return cleanLink.startsWith("/") ? `${normBase}${cleanLink}` : `${normBase}/${cleanLink}`;
+}
+
+function normalizeSidebarForLlms(items, parentBase = "") {
+  const result = [];
+  for (const item of items ?? []) {
+    const currentBase = item.base ?? parentBase;
+    const normalized = { text: item.text };
+    if (typeof item.link === "string") {
+      const resolvedLink = resolveSidebarLink(item.link, currentBase);
+      if (resolvedLink) normalized.link = resolvedLink;
+    }
+    if (Array.isArray(item.items) && item.items.length > 0) {
+      normalized.items = normalizeSidebarForLlms(item.items, currentBase);
+    }
+    if (normalized.link || normalized.items?.length) {
+      result.push(normalized);
+    }
+  }
+  return result;
+}
+
+function createLlmsPlugins(options) {
+  const [tagsPlugin, buildPlugin] = llmstxt(options);
+  const originalGenerateBundle = buildPlugin.generateBundle;
+  buildPlugin.generateBundle = async function patchedGenerateBundle(outputOptions, bundle) {
+    // zh/index.md is in srcExclude so static redirects in public/ stay intact;
+    // seed index metadata for vitepress-plugin-llms without emitting index.html or index.md.
+    await tagsPlugin.transform("# AstrBot\n", path.resolve(docsSrcDir, "zh/index.md"));
+    return originalGenerateBundle.call(this, outputOptions, bundle);
+  };
+  // In dev, VitePress rewrites `/<path>.md` to `/zh/<path>.md` before vitepress-plugin-llms (enforce: "post") runs;
+  // serve generated `.md` files from outDir with UTF-8 charset while leaving Vite module requests (`?...`) untouched.
+  tagsPlugin.configureServer = (server) => {
+    const outDir = path.resolve(server.config.vitepress?.outDir ?? path.join(docsSrcDir, ".vitepress/dist"));
+    server.middlewares.use((req, res, next) => {
+      const url = req.url ?? "";
+      if ((req.method !== "GET" && req.method !== "HEAD") || url.includes("?") || req.headers["sec-fetch-dest"] === "script") return next();
+      const pathname = url.split("#")[0];
+      if (!pathname.endsWith(".md")) return next();
+      let decoded;
+      try { decoded = decodeURIComponent(pathname); } catch { return next(); }
+      const rel = path.posix.normalize(decoded).replace(/^\/(?:zh\/)?/, "");
+      const candidate = path.resolve(outDir, rel);
+      if (!candidate.startsWith(outDir + path.sep) || !fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) return next();
+      res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+      res.end(req.method === "HEAD" ? undefined : fs.readFileSync(candidate, "utf-8"));
+    });
+  };
+  return [tagsPlugin, buildPlugin];
+}
 
 // Redirect entry pages in dev and preview. Production uses the host rules or the static HTML redirects in public/.
 const homepageRedirects = {
@@ -38,7 +102,7 @@ function homepageRedirectPlugin() {
 }
 
 // https://vitepress.dev/reference/site-config
-export default defineConfig({
+const siteConfig = defineConfig({
   title: "AstrBot",
   description: "AstrBot",
   head: head,
@@ -58,12 +122,41 @@ export default defineConfig({
     },
   },
   vite: {
-    plugins: [homepageRedirectPlugin()],
+    plugins: [
+      homepageRedirectPlugin(),
+      ...createLlmsPlugins({
+        domain: "https://docs.astrbot.app",
+        title: "AstrBot Documentation",
+        description:
+          "Official bilingual (Chinese & English) documentation for AstrBot. Every page is also available as raw Markdown at the same URL with `.md` instead of `.html`.",
+        ignoreFiles: [
+          "README.md",
+          "scripts/**",
+          "{zh,en}/dev/plugin.md",
+          "{zh,en}/dev/star/guides/chatui-views.md",
+          "{zh,en}/dev/star/guides/plugin-pages.md",
+          "{zh,en}/providers/coze.md",
+          "{zh,en}/providers/dashscope.md",
+          "{zh,en}/providers/dify.md",
+          "{zh,en}/use/astrbot-sandbox.md",
+          "{zh,en}/use/computer.md",
+        ],
+        sidebar: () => [
+          {
+            text: "简体中文文档",
+            items: normalizeSidebarForLlms(siteConfig.locales?.root?.themeConfig?.sidebar),
+          },
+          {
+            text: "English Documentation",
+            items: normalizeSidebarForLlms(siteConfig.locales?.en?.themeConfig?.sidebar),
+          },
+        ],
+      }),
+    ],
   },
 
-  rewrites: {
-    'zh/:rest*': ':rest*'
-  },
+  // Use a function rewrite so both VitePress and vitepress-plugin-llms preserve directory slashes.
+  rewrites: (id) => id.replace(/^zh\//, ""),
 
   sitemap: {
     hostname: "https://docs.astrbot.app",
@@ -708,3 +801,5 @@ export default defineConfig({
     },
   }
 });
+
+export default siteConfig;
