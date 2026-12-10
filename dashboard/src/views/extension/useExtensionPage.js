@@ -16,10 +16,7 @@ import {
   MARKET_UPDATED_WITHIN_PRESETS,
   MARKET_WINDOW_CUSTOM_INPUT,
   MS_PER_DAY,
-  isCustomMarketWindow,
-  isMarketPluginOlderThan,
-  marketWindowDaysSince,
-  toMarketDateInput,
+  isMarketPluginReleasedBefore,
 } from "@/utils/pluginFreshness.mjs";
 import {
   buildSearchQuery,
@@ -216,9 +213,12 @@ export const useExtensionPage = (initialTab = "installed") => {
   const marketUpdatedWithinOptions = MARKET_UPDATED_WITHIN_PRESETS;
   const marketCustomDate = ref("");
 
-  const marketCustomDays = computed(() =>
-    marketWindowDaysSince(marketCustomDate.value),
-  );
+  // A ticking reference time keeps the preset cutoffs moving while the page
+  // stays open; a computed alone would cache the moment it was first read.
+  const marketNow = ref(Date.now());
+  const marketNowTimer = setInterval(() => {
+    marketNow.value = Date.now();
+  }, 60 * 1000);
 
   // Entries matching the search box before the staleness filter runs, so the
   // category chips still report the size of the full result set.
@@ -231,16 +231,22 @@ export const useExtensionPage = (initialTab = "installed") => {
     );
   });
 
-  // The effective window: either the picked preset or the days since the
-  // custom start date.
-  const marketWindowDays = computed(() =>
-    isCustomMarketWindow(marketUpdatedWithin.value)
-      ? marketCustomDays.value
-      : marketUpdatedWithin.value,
-  );
+  // Absolute cutoff for the current filter; null when nothing is filtered.
+  // The custom option reads the picked day directly, so it never drifts, and a
+  // future date is clamped to now instead of hiding everything.
+  const marketCutoffAt = computed(() => {
+    if (marketUpdatedWithin.value === MARKET_WINDOW_CUSTOM_INPUT) {
+      const pickedAt = new Date(`${marketCustomDate.value}T00:00:00`).getTime();
+      return Number.isNaN(pickedAt) ? null : Math.min(pickedAt, marketNow.value);
+    }
+
+    return marketUpdatedWithin.value > 0
+      ? marketNow.value - marketUpdatedWithin.value * MS_PER_DAY
+      : null;
+  });
 
   const isOutsideMarketWindow = (plugin) =>
-    isMarketPluginOlderThan(plugin, marketWindowDays.value);
+    isMarketPluginReleasedBefore(plugin, marketCutoffAt.value);
 
   // Pool for the random section: it follows the same rule as the list so a
   // filtered-out plugin cannot resurface there.
@@ -2243,6 +2249,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   onUnmounted(() => {
     window.removeEventListener("astrbot-locale-changed", handleLocaleChange);
     marketInstallLink.value = null;
+    clearInterval(marketNowTimer);
   });
 
   // 搜索防抖处理
