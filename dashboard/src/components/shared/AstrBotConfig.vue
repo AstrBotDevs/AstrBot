@@ -54,6 +54,12 @@ const props = defineProps({
   foldable: {
     type: Boolean,
     default: false
+  },
+  // The plugin config dialog already names the config in its title, so the root
+  // section header (which only repeats that name) is suppressed there.
+  showSectionHeader: {
+    type: Boolean,
+    default: true
   }
 })
 
@@ -255,7 +261,7 @@ function toggleSection() {
   <div
     class="config-section"
     :class="{ 'config-section--folded': isSectionCollapsed }"
-    v-if="iterable && metadata[metadataKey]?.type === 'object'"
+    v-if="showSectionHeader && iterable && metadata[metadataKey]?.type === 'object'"
   >
     <div
       class="config-section-head"
