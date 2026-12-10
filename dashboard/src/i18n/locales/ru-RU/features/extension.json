@@ -192,7 +192,7 @@
             "pickDate": "Выберите дату начала",
             "hidden": "По фильтру обновлений скрыто старых плагинов: {count}",
             "custom": "Своя дата",
-            "customWithDate": "Своя: после {date}"
+            "customWithDate": "после {date}"
         }
     },
     "sort": {

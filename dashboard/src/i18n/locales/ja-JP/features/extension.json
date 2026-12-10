@@ -192,7 +192,7 @@
       "pickDate": "開始日を選択",
       "hidden": "更新日時により古いプラグイン {count} 件を非表示にしています",
       "custom": "カスタム日付",
-      "customWithDate": "カスタム：{date} 以降"
+      "customWithDate": "{date} 以降"
     }
   },
   "sort": {

@@ -192,7 +192,7 @@
       "pickDate": "Pick a start date",
       "hidden": "{count} older plugins are hidden by the update filter",
       "custom": "Custom date",
-      "customWithDate": "Custom: since {date}"
+      "customWithDate": "since {date}"
     }
   },
   "sort": {

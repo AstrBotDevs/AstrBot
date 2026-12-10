@@ -192,7 +192,7 @@
       "pickDate": "选择起始日期",
       "hidden": "已按更新时间隐藏 {count} 个较早的插件",
       "custom": "自定义日期",
-      "customWithDate": "自定义：{date} 之后"
+      "customWithDate": "{date} 之后"
     }
   },
   "sort": {
