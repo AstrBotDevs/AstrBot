@@ -44,7 +44,12 @@ from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
-from .request_retry import retry_provider_request
+from .request_retry import (
+    get_error_status_code,
+    is_key_quota_exhaustion_error,
+    is_upstream_exhaustion_error,
+    retry_provider_request,
+)
 
 
 @register_provider_adapter(
@@ -1457,16 +1462,33 @@ class ProviderOpenAIOfficial(Provider):
         image_fallback_used: bool = False,
     ) -> tuple:
         """处理API错误并尝试恢复"""
-        if "429" in str(e):
-            logger.warning(
-                f"API 调用过于频繁，尝试使用其他 Key 重试。当前 Key: {chosen_key[:12]}",
-            )
-            # 最后一次不等待
-            if retry_cnt < max_retries - 1:
-                await asyncio.sleep(1)
-            if chosen_key in available_api_keys:
-                available_api_keys.remove(chosen_key)
-            if len(available_api_keys) > 0:
+        status_code = get_error_status_code(e)
+        is_rate_limit_or_429 = status_code == 429 or (
+            status_code is None and "429" in str(e)
+        )
+        is_server_error = status_code is not None and 500 <= status_code <= 599
+
+        if (is_rate_limit_or_429 or is_server_error) and is_upstream_exhaustion_error(
+            e
+        ):
+            raise e
+
+        if is_rate_limit_or_429:
+            is_quota_exhausted = is_key_quota_exhaustion_error(e)
+            available_api_keys[:] = [
+                key for key in available_api_keys if key != chosen_key
+            ]
+            remaining_keys = len(available_api_keys)
+            if remaining_keys > 0:
+                logger.warning(
+                    "OpenAI API %s; rotating to another API key (%d remaining).",
+                    "quota exhausted" if is_quota_exhausted else "rate limited",
+                    remaining_keys,
+                )
+                # Per-key quota exhaustion cannot recover by waiting; rotate to
+                # another key immediately. Transient 429s keep the 1s delay.
+                if not is_quota_exhausted and retry_cnt < max_retries - 1:
+                    await asyncio.sleep(1)
                 chosen_key = random.choice(available_api_keys)
                 return (
                     False,

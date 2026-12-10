@@ -1,5 +1,8 @@
-from collections.abc import AsyncIterator, Awaitable, Callable
+import json
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Any
 
 from tenacity import (
     AsyncRetrying,
@@ -18,17 +21,206 @@ REQUEST_RETRY_WAIT_MIN_S = 0.2
 REQUEST_RETRY_WAIT_MAX_S = 30
 REQUEST_RETRY_STATUS_CODES = {408, 409, 429, 500, 502, 503, 504, 529}
 
+# Upstream relay/gateway pool exhaustion phrases (often wrapped in HTTP 500/503/429).
+# Retrying or rotating API keys against the same endpoint cannot recover until
+# upstream credentials or channel pools change, so fail fast immediately.
+_UPSTREAM_POOL_EXHAUSTION_MARKERS = (
+    "无可用凭证",
+    "无可用渠道",
+    "无可用节点",
+    "no available credential",
+    "no available channel",
+    "upstream channel unavailable",
+    "no healthy upstream",
+)
+# Per-key or billing-account quota exhaustion markers. Retrying the same key
+# cannot recover, while rotating to another healthy backup key still can.
+_KEY_QUOTA_EXHAUSTION_MARKERS = ("insufficient quota",)
+_NON_RETRYABLE_EXHAUSTION_MARKERS = (
+    *_UPSTREAM_POOL_EXHAUSTION_MARKERS,
+    *_KEY_QUOTA_EXHAUSTION_MARKERS,
+)
+_ERROR_PAYLOAD_TEXT_KEYS = (
+    "message",
+    "msg",
+    "detail",
+    "error",
+    "code",
+    "type",
+    "status",
+    "reason",
+)
+_MAX_ERROR_PAYLOAD_DEPTH = 4
+_MAX_ERROR_PAYLOAD_LIST_ITEMS = 10
+MAX_ERROR_INSPECT_BYTES = 65_536
 
-def _get_status_code(error: BaseException) -> int | None:
+
+def _iter_payload_texts(payload: Any, *, depth: int = 0) -> Iterator[str]:
+    if depth > _MAX_ERROR_PAYLOAD_DEPTH:
+        return
+    if isinstance(payload, str):
+        bounded = payload[:MAX_ERROR_INSPECT_BYTES]
+        if bounded.strip():
+            yield bounded
+        return
+    if isinstance(payload, dict):
+        for key in _ERROR_PAYLOAD_TEXT_KEYS:
+            value = payload.get(key)
+            if isinstance(value, str):
+                bounded = value[:MAX_ERROR_INSPECT_BYTES]
+                if bounded.strip():
+                    yield bounded
+            elif isinstance(value, (dict, list)):
+                yield from _iter_payload_texts(value, depth=depth + 1)
+        return
+    if isinstance(payload, list):
+        for item in payload[:_MAX_ERROR_PAYLOAD_LIST_ITEMS]:
+            yield from _iter_payload_texts(item, depth=depth + 1)
+
+
+def _iter_bounded_text(raw_text: str) -> Iterator[str]:
+    if len(raw_text) <= MAX_ERROR_INSPECT_BYTES:
+        stripped = raw_text.strip()
+        if not stripped:
+            return
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (dict, list, str)):
+            yield from _iter_payload_texts(parsed)
+        yield stripped
+        return
+
+    bounded = raw_text[:MAX_ERROR_INSPECT_BYTES].strip()
+    if bounded:
+        yield bounded
+
+
+def _iter_error_texts(error: BaseException) -> Iterator[str]:
+    """Yield readable error text fragments from provider SDK exceptions.
+
+    Args:
+        error: Exception raised by an upstream provider SDK or HTTP client.
+
+    Yields:
+        Bounded error text fragments extracted from structured payloads,
+        HTTP response bodies, and exception messages.
+    """
+    for attr in ("details", "body", "response_json"):
+        candidate = getattr(error, attr, None)
+        if isinstance(candidate, (dict, list)):
+            yield from _iter_payload_texts(candidate)
+        elif isinstance(candidate, str):
+            yield from _iter_bounded_text(candidate)
+
+    response = getattr(error, "response", None)
+    if response is not None:
+        raw_bytes: bytes | bytearray | memoryview | None = None
+        content_unreadable = False
+        try:
+            content = getattr(response, "content", None)
+            if isinstance(content, (bytes, bytearray, memoryview)):
+                raw_bytes = content
+        except Exception:
+            # Unread streaming httpx responses raise ResponseNotRead;
+            # ignore body inspection rather than masking the upstream error.
+            content_unreadable = True
+
+        if raw_bytes is not None:
+            if raw_bytes:
+                bounded_bytes = bytes(memoryview(raw_bytes)[:MAX_ERROR_INSPECT_BYTES])
+                bounded_text = bounded_bytes.decode("utf-8", errors="replace")
+                if len(raw_bytes) <= MAX_ERROR_INSPECT_BYTES:
+                    yield from _iter_bounded_text(bounded_text)
+                elif bounded_text.strip():
+                    yield bounded_text
+        elif not content_unreadable:
+            try:
+                raw_text = getattr(response, "text", None)
+            except Exception:
+                raw_text = None
+            if isinstance(raw_text, str):
+                yield from _iter_bounded_text(raw_text)
+
+    message = getattr(error, "message", None)
+    if isinstance(message, str):
+        bounded_message = message[:MAX_ERROR_INSPECT_BYTES]
+        if bounded_message.strip():
+            yield bounded_message
+
+    error_str = str(error)
+    bounded_error_str = error_str[:MAX_ERROR_INSPECT_BYTES]
+    if bounded_error_str.strip():
+        yield bounded_error_str
+
+
+def _has_exhaustion_marker(error: BaseException, markers: tuple[str, ...]) -> bool:
+    for text in _iter_error_texts(error):
+        normalized = " ".join(re.sub(r"[_-]+", " ", text.lower()).split())
+        if any(marker in normalized for marker in markers):
+            return True
+    return False
+
+
+def is_upstream_exhaustion_error(error: BaseException) -> bool:
+    """Check whether an error reports upstream pool or channel exhaustion.
+
+    Args:
+        error: Exception raised by an upstream provider request.
+
+    Returns:
+        True when the error reports upstream credential, channel, or node pool
+        exhaustion that cannot recover by retrying or rotating API keys.
+    """
+    return _has_exhaustion_marker(error, _UPSTREAM_POOL_EXHAUSTION_MARKERS)
+
+
+def is_key_quota_exhaustion_error(error: BaseException) -> bool:
+    """Check whether an error reports per-key quota exhaustion.
+
+    Args:
+        error: Exception raised by an upstream provider request.
+
+    Returns:
+        True when the error reports deterministic quota exhaustion for the
+        current API key.
+    """
+    return _has_exhaustion_marker(error, _KEY_QUOTA_EXHAUSTION_MARKERS)
+
+
+def is_deterministic_exhaustion_error(error: BaseException) -> bool:
+    """Check whether an upstream error reports deterministic exhaustion.
+
+    Args:
+        error: Exception raised by an upstream provider request.
+
+    Returns:
+        True when the error matches a deterministic credential, channel, or
+        quota exhaustion marker that should fail fast instead of retrying.
+    """
+    return _has_exhaustion_marker(error, _NON_RETRYABLE_EXHAUSTION_MARKERS)
+
+
+def get_error_status_code(error: BaseException) -> int | None:
+    """Extract an integer HTTP status code from a provider exception.
+
+    Args:
+        error: Exception raised by an upstream provider SDK or HTTP client.
+
+    Returns:
+        The HTTP status code if present on the exception or its response,
+        otherwise None.
+    """
     for attr in ("status_code", "status", "code"):
         value = getattr(error, attr, None)
-        if isinstance(value, int):
+        if isinstance(value, int) and not isinstance(value, bool):
             return value
 
     response = getattr(error, "response", None)
     if response is not None:
         status_code = getattr(response, "status_code", None)
-        if isinstance(status_code, int):
+        if isinstance(status_code, int) and not isinstance(status_code, bool):
             return status_code
 
     return None
@@ -46,11 +238,16 @@ def _is_retryable_provider_request_error(
     if error_type_name in {"APIConnectionError", "APITimeoutError"}:
         return True
 
-    status_code = _get_status_code(error)
+    status_code = get_error_status_code(error)
     if status_code is None:
         return False
 
     if status_code == 429 and not retry_rate_limits:
+        return False
+
+    if (
+        status_code == 429 or 500 <= status_code <= 599
+    ) and is_deterministic_exhaustion_error(error):
         return False
 
     return status_code in REQUEST_RETRY_STATUS_CODES or 500 <= status_code <= 599
