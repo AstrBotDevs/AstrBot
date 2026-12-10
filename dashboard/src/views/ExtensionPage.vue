@@ -198,14 +198,28 @@ const selectedInstalledPlugin = computed(() => {
   return data.find((plugin) => plugin.name === selectedPluginId.value) || null;
 });
 
-// The dialog title carries the plugin name; the namespace would be redundant and
-// is not what the plugin author declared as its display name.
+// The config response may only carry config-scoped translations, while the
+// plugin list carries metadata translations. Merge them per locale so the
+// declared display name is used without dropping config strings.
 const configDialogTitle = computed(() => {
   const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
   const plugin = data.find((item) => item.name === curr_namespace.value) || null;
-  const i18n = Object.keys(extension_config.i18n || {}).length
-    ? extension_config.i18n
-    : plugin?.i18n;
+  const pluginI18n = plugin?.i18n || {};
+  const configI18n = extension_config.i18n || {};
+  const i18n = {};
+  for (const locale of new Set([
+    ...Object.keys(pluginI18n),
+    ...Object.keys(configI18n),
+  ])) {
+    i18n[locale] = {
+      ...(pluginI18n[locale] || {}),
+      ...(configI18n[locale] || {}),
+      metadata: {
+        ...(pluginI18n[locale]?.metadata || {}),
+        ...(configI18n[locale]?.metadata || {}),
+      },
+    };
+  }
   const name =
     pluginName({
       name: curr_namespace.value,
