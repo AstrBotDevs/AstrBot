@@ -3,13 +3,14 @@ import html
 import logging
 import math
 import re
+import struct
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 
 import aiohttp
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, features
 
 from astrbot.core.config import VERSION
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
@@ -29,14 +30,316 @@ SOFT_FILL = (242, 243, 243)
 CODE_FILL = (244, 245, 245)
 ACCENT = (47, 134, 189)
 CONTENT_MARGIN = 32
+_HAS_RAQM = bool(features.check("raqm"))
+_VS15 = "\ufe0e"
+_VS16 = "\ufe0f"
+_ZWJ = "\u200d"
+_KEYCAP = "\u20e3"
+_CONTROL_SHAPING_CHARS = frozenset({_VS15, _VS16, _ZWJ, _KEYCAP})
+_FIXED_EMOJI_STRIKES = (109, 128, 96, 64, 48, 40, 32, 20)
+_GRAPHEME_CLUSTER_RE = re.compile(
+    r"[\U0001f1e6-\U0001f1ff]{2}"
+    r"|[#*0-9]\ufe0f?\u20e3"
+    r"|[^\s](?:[\ufe0e\ufe0f]|[\U0001f3fb-\U0001f3ff])*"
+    r"(?:\u200d[^\s](?:[\ufe0e\ufe0f]|[\U0001f3fb-\U0001f3ff])*)*"
+)
+
+
+def _read_font_codepoints(font_path: str | Path, index: int = 0) -> frozenset[int]:
+    """Read supported Unicode codepoints from a TTF/OTF/TTC cmap table via seek."""
+    path = Path(font_path)
+    if not path.is_file():
+        return frozenset()
+
+    try:
+        with path.open("rb") as fh:
+            tag = fh.read(4)
+            if tag == b"ttcf":
+                fh.seek(8)
+                num_fonts = struct.unpack(">I", fh.read(4))[0]
+                if index < 0 or index >= num_fonts:
+                    return frozenset()
+                offsets = struct.unpack(f">{num_fonts}I", fh.read(4 * num_fonts))
+                sfnt_offset = offsets[index]
+            else:
+                sfnt_offset = 0
+
+            fh.seek(sfnt_offset + 4)
+            num_tables = struct.unpack(">H", fh.read(2))[0]
+            fh.seek(sfnt_offset + 12)
+            table_dir = fh.read(num_tables * 16)
+
+            cmap_offset = cmap_length = None
+            for i in range(num_tables):
+                record = table_dir[i * 16 : (i + 1) * 16]
+                if len(record) < 16:
+                    break
+                if record[:4] == b"cmap":
+                    cmap_offset, cmap_length = struct.unpack(">II", record[8:16])
+                    break
+
+            if cmap_offset is None or cmap_length is None or cmap_length < 4:
+                return frozenset()
+
+            fh.seek(cmap_offset)
+            cmap_data = fh.read(cmap_length)
+    except (OSError, struct.error):
+        return frozenset()
+
+    if len(cmap_data) < 4:
+        return frozenset()
+
+    num_subtables = struct.unpack(">H", cmap_data[2:4])[0]
+    codepoints: set[int] = set()
+    for i in range(num_subtables):
+        rec_start = 4 + i * 8
+        if rec_start + 8 > len(cmap_data):
+            break
+        _, _, sub_offset = struct.unpack(">HHI", cmap_data[rec_start : rec_start + 8])
+        if sub_offset + 2 > len(cmap_data):
+            continue
+        fmt = struct.unpack(">H", cmap_data[sub_offset : sub_offset + 2])[0]
+        if fmt == 4 and sub_offset + 14 <= len(cmap_data):
+            seg_count = (
+                struct.unpack(">H", cmap_data[sub_offset + 6 : sub_offset + 8])[0] // 2
+            )
+            end_pos = sub_offset + 14
+            start_pos = end_pos + 2 * seg_count + 2
+            delta_pos = start_pos + 2 * seg_count
+            ro_pos = delta_pos + 2 * seg_count
+            if ro_pos + 2 * seg_count > len(cmap_data):
+                continue
+            end_codes = struct.unpack(
+                f">{seg_count}H", cmap_data[end_pos : end_pos + 2 * seg_count]
+            )
+            start_codes = struct.unpack(
+                f">{seg_count}H", cmap_data[start_pos : start_pos + 2 * seg_count]
+            )
+            id_deltas = struct.unpack(
+                f">{seg_count}h", cmap_data[delta_pos : delta_pos + 2 * seg_count]
+            )
+            id_range_offsets = struct.unpack(
+                f">{seg_count}H", cmap_data[ro_pos : ro_pos + 2 * seg_count]
+            )
+            for seg_idx, (start_cp, end_cp, delta, range_offset) in enumerate(
+                zip(start_codes, end_codes, id_deltas, id_range_offsets)
+            ):
+                if start_cp == 0xFFFF or end_cp < start_cp:
+                    continue
+                if range_offset == 0:
+                    for cp in range(start_cp, end_cp + 1):
+                        if ((cp + delta) & 0xFFFF) != 0:
+                            codepoints.add(cp)
+                else:
+                    for cp in range(start_cp, end_cp + 1):
+                        glyph_pos = (
+                            ro_pos + seg_idx * 2 + range_offset + (cp - start_cp) * 2
+                        )
+                        if glyph_pos + 2 > len(cmap_data):
+                            break
+                        gid = struct.unpack(">H", cmap_data[glyph_pos : glyph_pos + 2])[
+                            0
+                        ]
+                        if gid != 0 and ((gid + delta) & 0xFFFF) != 0:
+                            codepoints.add(cp)
+        elif fmt == 12 and sub_offset + 16 <= len(cmap_data):
+            num_groups = struct.unpack(
+                ">I", cmap_data[sub_offset + 12 : sub_offset + 16]
+            )[0]
+            group_base = sub_offset + 16
+            for g in range(num_groups):
+                pos = group_base + g * 12
+                if pos + 12 > len(cmap_data):
+                    break
+                start_cp, end_cp, _ = struct.unpack(">III", cmap_data[pos : pos + 12])
+                if end_cp >= start_cp:
+                    codepoints.update(range(start_cp, end_cp + 1))
+
+    return frozenset(codepoints)
+
+
+def _is_prefer_symbol_codepoint(cp: int) -> bool:
+    """Return True for text/arrow/math symbols better rendered in a monochrome symbol font."""
+    return (
+        0x2000 <= cp <= 0x25FF
+        or 0x27F0 <= cp <= 0x27FF
+        or 0x2900 <= cp <= 0x297F
+        or 0x2B00 <= cp <= 0x2BFF
+    )
+
+
+@dataclass(frozen=True)
+class _FallbackFace:
+    """A loaded fallback font with cached Unicode coverage and optional strike scaling."""
+
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont
+    codepoints: frozenset[int]
+    is_color: bool = False
+    target_size: int = 0
+    strike_size: int = 0
+
+    @property
+    def scale(self) -> float:
+        if (
+            self.strike_size > 0
+            and self.target_size > 0
+            and self.strike_size != self.target_size
+        ):
+            return self.target_size / self.strike_size
+        return 1.0
+
+
+@dataclass(frozen=True)
+class _StyledFontRun:
+    """A contiguous text fragment routed to one font with consistent rendering attributes."""
+
+    text: str
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont
+    is_color: bool = False
+    scale: float = 1.0
 
 
 class FontManager:
-    """Load and cache cross-platform fonts with CJK coverage."""
+    """Load and cache cross-platform fonts with CJK, Emoji, and Symbol coverage."""
 
     _font_cache: dict[
         tuple[int, bool, bool], ImageFont.FreeTypeFont | ImageFont.ImageFont
     ] = {}
+    _cmap_cache: dict[tuple[str, int], frozenset[int]] = {}
+    _emoji_cache: dict[int, _FallbackFace | None] = {}
+    _symbol_cache: dict[int, _FallbackFace | None] = {}
+
+    @classmethod
+    def get_codepoints(cls, font_path: str | Path, index: int = 0) -> frozenset[int]:
+        """Return cached Unicode codepoints covered by a font file."""
+        key = (str(font_path), index)
+        cached = cls._cmap_cache.get(key)
+        if cached is not None:
+            return cached
+        codepoints = _read_font_codepoints(font_path, index)
+        cls._cmap_cache[key] = codepoints
+        return codepoints
+
+    @classmethod
+    def get_font_codepoints(
+        cls, font: ImageFont.FreeTypeFont | ImageFont.ImageFont
+    ) -> frozenset[int]:
+        """Return cached Unicode codepoints for an already-loaded Pillow font."""
+        font_path = getattr(font, "path", None)
+        if not font_path:
+            return frozenset()
+        font_index = getattr(font, "index", 0)
+        return cls.get_codepoints(font_path, int(font_index or 0))
+
+    @classmethod
+    def _load_scalable_or_strike_font(
+        cls,
+        font_path: str | Path,
+        target_size: int,
+        index: int = 0,
+    ) -> tuple[ImageFont.FreeTypeFont, int] | None:
+        """Load a font at target_size, falling back to fixed bitmap strikes when required."""
+        try:
+            return (
+                ImageFont.truetype(str(font_path), target_size, index=index),
+                target_size,
+            )
+        except (OSError, TypeError):
+            pass
+
+        if not Path(font_path).is_file():
+            return None
+
+        # Prefer the smallest strike >= target_size for crisp downscaling, then larger/smaller strikes.
+        ordered_strikes = sorted(
+            _FIXED_EMOJI_STRIKES,
+            key=lambda strike: (strike < target_size, abs(strike - target_size)),
+        )
+        for strike in ordered_strikes:
+            try:
+                return (
+                    ImageFont.truetype(str(font_path), strike, index=index),
+                    strike,
+                )
+            except (OSError, TypeError):
+                continue
+        return None
+
+    @classmethod
+    def get_emoji_face(cls, size: int) -> _FallbackFace | None:
+        """Return a cached color Emoji fallback face for the requested pixel size."""
+        if size in cls._emoji_cache:
+            return cls._emoji_cache[size]
+
+        data_dir = Path(get_astrbot_data_path())
+        candidates: list[tuple[str | Path, int]] = [
+            (data_dir / "font-emoji.ttf", 0),
+            ("C:/Windows/Fonts/seguiemj.ttf", 0),
+            ("/System/Library/Fonts/Apple Color Emoji.ttc", 0),
+            ("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", 0),
+            ("/usr/share/fonts/noto/NotoColorEmoji.ttf", 0),
+            ("/usr/local/share/fonts/NotoColorEmoji.ttf", 0),
+        ]
+        for font_path, index in candidates:
+            loaded = cls._load_scalable_or_strike_font(font_path, size, index=index)
+            if loaded is None:
+                continue
+            font, strike_size = loaded
+            resolved_path = getattr(font, "path", None) or font_path
+            codepoints = cls.get_codepoints(resolved_path, index)
+            if not codepoints:
+                continue
+            face = _FallbackFace(
+                font=font,
+                codepoints=codepoints,
+                is_color=True,
+                target_size=size,
+                strike_size=strike_size,
+            )
+            cls._emoji_cache[size] = face
+            return face
+
+        cls._emoji_cache[size] = None
+        return None
+
+    @classmethod
+    def get_symbol_face(cls, size: int) -> _FallbackFace | None:
+        """Return a cached monochrome symbol fallback face for arrows and math symbols."""
+        if size in cls._symbol_cache:
+            return cls._symbol_cache[size]
+
+        data_dir = Path(get_astrbot_data_path())
+        candidates: list[tuple[str | Path, int]] = [
+            (data_dir / "font-symbol.ttf", 0),
+            ("C:/Windows/Fonts/seguisym.ttf", 0),
+            ("/System/Library/Fonts/Apple Symbols.ttf", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf", 0),
+            ("/usr/share/fonts/opentype/noto/NotoSansSymbols2-Regular.ttf", 0),
+            ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+            ("DejaVuSans.ttf", 0),
+        ]
+        for font_path, index in candidates:
+            try:
+                font = ImageFont.truetype(str(font_path), size, index=index)
+            except (OSError, TypeError):
+                continue
+            resolved_path = getattr(font, "path", None) or font_path
+            codepoints = cls.get_codepoints(resolved_path, index)
+            if not codepoints:
+                continue
+            face = _FallbackFace(
+                font=font,
+                codepoints=codepoints,
+                is_color=False,
+                target_size=size,
+                strike_size=size,
+            )
+            cls._symbol_cache[size] = face
+            return face
+
+        cls._symbol_cache[size] = None
+        return None
 
     @classmethod
     def get_font(
@@ -112,23 +415,155 @@ class FontManager:
 
 
 class TextMeasurer:
-    """Measure and wrap text using the actual selected font."""
+    """Measure, wrap, and draw text with automatic Emoji and Symbol font fallback."""
 
     @staticmethod
+    def _iter_clusters(text: str) -> list[str]:
+        """Split text into grapheme clusters keeping Emoji sequences intact."""
+        return _GRAPHEME_CLUSTER_RE.findall(text) if text else []
+
+    @classmethod
+    def resolve_runs(
+        cls,
+        text: str,
+        font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    ) -> list[_StyledFontRun]:
+        """Segment text into contiguous runs routed to primary, Emoji, or Symbol fonts."""
+        if not text:
+            return []
+
+        primary_cps = FontManager.get_font_codepoints(font)
+        if not primary_cps:
+            return [_StyledFontRun(text=text, font=font)]
+
+        # Fast path: every character is covered by primary font with no shaping controls.
+        if all(
+            ch not in _CONTROL_SHAPING_CHARS and ord(ch) in primary_cps for ch in text
+        ):
+            return [_StyledFontRun(text=text, font=font)]
+
+        target_size = max(1, int(getattr(font, "size", 25) or 25))
+        emoji_face = FontManager.get_emoji_face(target_size)
+        symbol_face = FontManager.get_symbol_face(target_size)
+
+        runs: list[_StyledFontRun] = []
+        pos = 0
+        for match in _GRAPHEME_CLUSTER_RE.finditer(text):
+            if match.start() > pos:
+                ws = text[pos : match.start()]
+                cls._append_run(runs, ws, font, False, 1.0)
+            pos = match.end()
+
+            cluster = match.group(0)
+            has_vs16 = _VS16 in cluster
+            has_vs15 = _VS15 in cluster
+            has_keycap = _KEYCAP in cluster
+            base_cp = ord(cluster[0])
+
+            # Without libraqm shaping, Pillow cannot apply GSUB/GPOS ligatures and
+            # draws VS16/VS15/ZWJ/keycap marks as tofu or misaligned overlays.
+            render_text = (
+                cluster
+                if _HAS_RAQM
+                else cluster.replace(_VS16, "")
+                .replace(_VS15, "")
+                .replace(_ZWJ, "")
+                .replace(_KEYCAP, "")
+            )
+            if not render_text:
+                continue
+
+            chosen_font: ImageFont.FreeTypeFont | ImageFont.ImageFont = font
+            chosen_color = False
+            chosen_scale = 1.0
+
+            prefer_emoji_for_vs16 = has_vs16 and not (has_keycap and not _HAS_RAQM)
+            if (
+                (prefer_emoji_for_vs16 or (has_keycap and _HAS_RAQM))
+                and emoji_face
+                and base_cp in emoji_face.codepoints
+            ):
+                chosen_font = emoji_face.font
+                chosen_color = emoji_face.is_color
+                chosen_scale = emoji_face.scale
+            elif has_vs15 and base_cp in primary_cps:
+                chosen_font = font
+            elif has_vs15 and symbol_face and base_cp in symbol_face.codepoints:
+                chosen_font = symbol_face.font
+                chosen_scale = symbol_face.scale
+            elif base_cp in primary_cps:
+                chosen_font = font
+            elif (
+                not has_vs16
+                and _is_prefer_symbol_codepoint(base_cp)
+                and symbol_face
+                and base_cp in symbol_face.codepoints
+            ):
+                chosen_font = symbol_face.font
+                chosen_scale = symbol_face.scale
+            elif emoji_face and base_cp in emoji_face.codepoints:
+                chosen_font = emoji_face.font
+                chosen_color = emoji_face.is_color
+                chosen_scale = emoji_face.scale
+            elif symbol_face and base_cp in symbol_face.codepoints:
+                chosen_font = symbol_face.font
+                chosen_scale = symbol_face.scale
+
+            cls._append_run(runs, render_text, chosen_font, chosen_color, chosen_scale)
+
+        if pos < len(text):
+            cls._append_run(runs, text[pos:], font, False, 1.0)
+        return runs
+
+    @staticmethod
+    def _append_run(
+        runs: list[_StyledFontRun],
+        text: str,
+        font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+        is_color: bool,
+        scale: float,
+    ) -> None:
+        if not text:
+            return
+        if (
+            runs
+            and runs[-1].font is font
+            and runs[-1].is_color == is_color
+            and runs[-1].scale == scale
+        ):
+            prev = runs[-1]
+            runs[-1] = _StyledFontRun(
+                text=prev.text + text,
+                font=prev.font,
+                is_color=prev.is_color,
+                scale=prev.scale,
+            )
+        else:
+            runs.append(
+                _StyledFontRun(text=text, font=font, is_color=is_color, scale=scale)
+            )
+
+    @classmethod
     def get_text_size(
+        cls,
         text: str,
         font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     ) -> tuple[int, int]:
-        """Measure the supplied text.
+        """Measure the supplied text across primary and fallback fonts.
 
         Args:
             text: Text to measure.
-            font: Pillow font used for measurement.
+            font: Primary Pillow font used for measurement.
 
         Returns:
             Width and line height in pixels.
         """
-        width = math.ceil(font.getlength(text)) if text else 0
+        if text:
+            runs = cls.resolve_runs(text, font)
+            total_width = sum(run.font.getlength(run.text) * run.scale for run in runs)
+            width = math.ceil(total_width)
+        else:
+            width = 0
         try:
             ascent, descent = font.getmetrics()
             height = math.ceil(ascent + descent)
@@ -137,8 +572,115 @@ class TextMeasurer:
             height = math.ceil(bottom - top)
         return width, max(1, height)
 
-    @staticmethod
+    @classmethod
+    def draw_text(
+        cls,
+        image: Image.Image,
+        draw: ImageDraw.ImageDraw,
+        xy: tuple[int | float, int | float],
+        text: str,
+        *,
+        font: ImageFont.FreeTypeFont | ImageFont.ImageFont | None,
+        fill: tuple[int, int, int] | tuple[int, int, int, int],
+    ) -> None:
+        """Draw text with automatic Emoji/Symbol fallback and vertical baseline alignment."""
+        if not text or font is None:
+            return
+
+        runs = cls.resolve_runs(text, font)
+        if not runs:
+            return
+
+        x, y = xy
+        if (
+            len(runs) == 1
+            and runs[0].font is font
+            and not runs[0].is_color
+            and runs[0].scale == 1.0
+        ):
+            draw.text((x, y), runs[0].text, font=font, fill=fill)
+            return
+
+        try:
+            primary_ascent, _ = font.getmetrics()
+        except AttributeError:
+            primary_ascent = 0
+
+        cur_x = float(x)
+        for run in runs:
+            if run.scale != 1.0:
+                raw_advance = run.font.getlength(run.text)
+                try:
+                    s_ascent, s_descent = run.font.getmetrics()
+                except AttributeError:
+                    s_ascent, s_descent = int(getattr(run.font, "size", 25) or 25), 0
+                bbox = run.font.getbbox(run.text) or (
+                    0,
+                    0,
+                    math.ceil(raw_advance),
+                    s_ascent + s_descent,
+                )
+                pad_x = max(0, -bbox[0])
+                pad_y = max(0, -bbox[1])
+                canvas_w = max(1, math.ceil(max(raw_advance, bbox[2])) + pad_x)
+                canvas_h = max(1, math.ceil(max(s_ascent + s_descent, bbox[3])) + pad_y)
+                scratch = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+                scratch_draw = ImageDraw.Draw(scratch)
+                if run.is_color:
+                    try:
+                        scratch_draw.text(
+                            (pad_x, pad_y),
+                            run.text,
+                            font=run.font,
+                            fill=fill,
+                            embedded_color=True,
+                        )
+                    except (TypeError, OSError):
+                        scratch_draw.text(
+                            (pad_x, pad_y), run.text, font=run.font, fill=fill
+                        )
+                else:
+                    scratch_draw.text(
+                        (pad_x, pad_y), run.text, font=run.font, fill=fill
+                    )
+                scaled_w = max(1, round(canvas_w * run.scale))
+                scaled_h = max(1, round(canvas_h * run.scale))
+                scaled = scratch.resize((scaled_w, scaled_h), Image.Resampling.LANCZOS)
+                scaled_ascent = round((s_ascent + pad_y) * run.scale)
+                y_offset = primary_ascent - scaled_ascent
+                paste_x = round(cur_x - pad_x * run.scale)
+                paste_y = round(y + y_offset)
+                image.paste(scaled, (paste_x, paste_y), scaled)
+                cur_x += raw_advance * run.scale
+                continue
+
+            if run.font is font:
+                y_offset = 0
+            else:
+                try:
+                    run_ascent, _ = run.font.getmetrics()
+                    y_offset = primary_ascent - run_ascent
+                except AttributeError:
+                    y_offset = 0
+
+            if run.is_color:
+                try:
+                    draw.text(
+                        (cur_x, y + y_offset),
+                        run.text,
+                        font=run.font,
+                        fill=fill,
+                        embedded_color=True,
+                    )
+                except (TypeError, OSError):
+                    draw.text((cur_x, y + y_offset), run.text, font=run.font, fill=fill)
+            else:
+                draw.text((cur_x, y + y_offset), run.text, font=run.font, fill=fill)
+            cur_x += run.font.getlength(run.text)
+
+    @classmethod
     def split_text_to_fit_width(
+        cls,
         text: str,
         font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
         max_width: int,
@@ -158,39 +700,48 @@ class TextMeasurer:
         """
         if not text:
             return [""]
+        clusters = re.findall(r"\s|" + _GRAPHEME_CLUSTER_RE.pattern, text)
         if max_width <= 0:
-            return list(text)
+            return clusters or list(text)
 
         lines: list[str] = []
-        remaining = text
+        remaining = clusters
         while remaining:
-            if TextMeasurer.get_text_size(remaining, font)[0] <= max_width:
-                lines.append(remaining if preserve_whitespace else remaining.rstrip())
+            full_text = "".join(remaining)
+            if cls.get_text_size(full_text, font)[0] <= max_width:
+                lines.append(full_text if preserve_whitespace else full_text.rstrip())
                 break
 
             low = 1
             high = len(remaining)
             while low <= high:
                 middle = (low + high) // 2
-                if TextMeasurer.get_text_size(remaining[:middle], font)[0] <= max_width:
+                if cls.get_text_size("".join(remaining[:middle]), font)[0] <= max_width:
                     low = middle + 1
                 else:
                     high = middle - 1
 
             split_at = max(1, high)
             if not preserve_whitespace and split_at < len(remaining):
-                prefix = remaining[:split_at]
+                prefix = "".join(remaining[:split_at])
                 word_break = max(prefix.rfind(" "), prefix.rfind("\t"))
-                if word_break >= max(1, split_at // 2):
-                    split_at = word_break + 1
+                if word_break >= max(1, len(prefix) // 2):
+                    # Convert character offset back to cluster boundary.
+                    acc = 0
+                    for idx, item in enumerate(remaining[:split_at]):
+                        acc += len(item)
+                        if acc >= word_break + 1:
+                            split_at = idx + 1
+                            break
 
-            line = remaining[:split_at]
+            line = "".join(remaining[:split_at])
             remaining = remaining[split_at:]
             if preserve_whitespace:
                 lines.append(line)
             else:
                 lines.append(line.rstrip())
-                remaining = remaining.lstrip(" \t")
+                while remaining and remaining[0].isspace():
+                    remaining.pop(0)
 
         return lines
 
@@ -256,7 +807,7 @@ def _parse_inline_spans(text: str) -> list[InlineSpan]:
 
 
 def _tokenize_inline_text(text: str) -> list[str]:
-    """Split inline text into wrap-friendly Latin words and CJK characters.
+    """Split inline text into wrap-friendly Latin words, CJK chars, and intact Emoji clusters.
 
     Args:
         text: Plain inline text.
@@ -265,7 +816,10 @@ def _tokenize_inline_text(text: str) -> list[str]:
         Tokens that may be placed independently during wrapping.
     """
     return re.findall(
-        rf"\s+|[{_CJK_RANGE}]|[A-Za-z0-9_]+(?:['’-][A-Za-z0-9_]+)*|[^\s]",
+        rf"\s+|[\U0001f1e6-\U0001f1ff]{{2}}|[#*0-9]\ufe0f?\u20e3|[{_CJK_RANGE}]"
+        rf"|[A-Za-z0-9_]+(?:['’-][A-Za-z0-9_]+)*"
+        rf"|[^\s](?:[\ufe0e\ufe0f]|[\U0001f3fb-\U0001f3ff])*"
+        rf"(?:\u200d[^\s](?:[\ufe0e\ufe0f]|[\U0001f3fb-\U0001f3ff])*)*",
         text,
     )
 
@@ -425,7 +979,7 @@ class ParagraphBlock(MarkdownBlock):
         Returns:
             The next y coordinate.
         """
-        del image, width, font_size
+        del width, font_size
         text_y = y
         for line in self.lines:
             text_x = x
@@ -444,7 +998,9 @@ class ParagraphBlock(MarkdownBlock):
                         width=1,
                     )
                 color = ACCENT if run.span.link else INK
-                draw.text((text_x, text_y), run.text, font=run.font, fill=color)
+                TextMeasurer.draw_text(
+                    image, draw, (text_x, text_y), run.text, font=run.font, fill=color
+                )
                 if run.span.strike:
                     strike_y = text_y + self.line_height // 2
                     draw.line(
@@ -519,7 +1075,7 @@ class HeadingBlock(MarkdownBlock):
         Returns:
             The next y coordinate.
         """
-        del image, font_size
+        del font_size
         text_y = y + self.top_gap
         if self.level == 2 and self.show_rule:
             draw.line(
@@ -533,7 +1089,9 @@ class HeadingBlock(MarkdownBlock):
                 width=1,
             )
         for line in self.lines:
-            draw.text((x, text_y), line, font=self.font, fill=INK)
+            TextMeasurer.draw_text(
+                image, draw, (x, text_y), line, font=self.font, fill=INK
+            )
             text_y += self.line_height
         return y + self.height
 
@@ -638,7 +1196,7 @@ class QuoteBlock(MarkdownBlock):
         Returns:
             The next y coordinate.
         """
-        del image, font_size
+        del font_size
         draw.rectangle((x, y + 4, x + width, y + self.height - 4), fill=SOFT_FILL)
         draw.line((x, y + 4, x + width, y + 4), fill=LINE, width=1)
         draw.line(
@@ -648,7 +1206,9 @@ class QuoteBlock(MarkdownBlock):
         )
         text_y = y + 13
         for line in self.lines:
-            draw.text((x + 16, text_y), line, font=self.font, fill=MUTED)
+            TextMeasurer.draw_text(
+                image, draw, (x + 16, text_y), line, font=self.font, fill=MUTED
+            )
             text_y += self.line_height
         return y + self.height
 
@@ -721,14 +1281,16 @@ class ListBlock(MarkdownBlock):
         Returns:
             The next y coordinate.
         """
-        del image, width, font_size
+        del width, font_size
         text_y = y + 6
         for entry, lines in self.layouts:
             indent = min(entry.depth, 3) * 22
             marker_x = x + indent
             text_x = marker_x + 30
             if entry.checked is None:
-                draw.text(
+                TextMeasurer.draw_text(
+                    image,
+                    draw,
                     (marker_x, text_y),
                     entry.marker,
                     font=self.font,
@@ -756,7 +1318,9 @@ class ListBlock(MarkdownBlock):
                         joint="curve",
                     )
             for line in lines:
-                draw.text((text_x, text_y), line, font=self.font, fill=INK)
+                TextMeasurer.draw_text(
+                    image, draw, (text_x, text_y), line, font=self.font, fill=INK
+                )
                 text_y += self.line_height
             text_y += 5
         return y + self.height
@@ -825,7 +1389,7 @@ class CodeBlock(MarkdownBlock):
         Returns:
             The next y coordinate.
         """
-        del image, font_size
+        del font_size
         draw.rounded_rectangle(
             (x, y + 4, x + width, y + self.height - 4),
             radius=4,
@@ -837,7 +1401,9 @@ class CodeBlock(MarkdownBlock):
         if self.language:
             label = self.language.upper()
             label_width = TextMeasurer.get_text_size(label, self.label_font)[0]
-            draw.text(
+            TextMeasurer.draw_text(
+                image,
+                draw,
                 (x + width - label_width - 14, text_y),
                 label,
                 font=self.label_font,
@@ -845,7 +1411,9 @@ class CodeBlock(MarkdownBlock):
             )
             text_y += self.label_height
         for line in self.lines:
-            draw.text((x + 15, text_y), line, font=self.font, fill=INK)
+            TextMeasurer.draw_text(
+                image, draw, (x + 15, text_y), line, font=self.font, fill=INK
+            )
             text_y += self.line_height
         return y + self.height
 
@@ -906,11 +1474,13 @@ class MathBlock(MarkdownBlock):
         Returns:
             The next y coordinate.
         """
-        del image, font_size
+        del font_size
         text_y = y + 10
         for line in self.lines:
             line_width = TextMeasurer.get_text_size(line, self.font)[0]
-            draw.text(
+            TextMeasurer.draw_text(
+                image,
+                draw,
                 (x + max(0, (width - line_width) // 2), text_y),
                 line,
                 font=self.font,
@@ -1025,7 +1595,7 @@ class TableBlock(MarkdownBlock):
         Returns:
             The next y coordinate.
         """
-        del image, font_size
+        del font_size
         table_y = y + 8
         table_height = sum(self.row_heights)
         row_y = table_y
@@ -1055,7 +1625,9 @@ class TableBlock(MarkdownBlock):
                         text_x = column_x + column_width - line_width - 12
                     else:
                         text_x = column_x + 12
-                    draw.text((text_x, text_y), line, font=font, fill=INK)
+                    TextMeasurer.draw_text(
+                        image, draw, (text_x, text_y), line, font=font, fill=INK
+                    )
                     text_y += self.line_height
                 column_x += column_width
             row_y += row_height
@@ -1174,7 +1746,9 @@ class ImageBlock(MarkdownBlock):
             text_y = y + 7
             _, line_height = TextMeasurer.get_text_size("Ag", self.font)
             for line in self.fallback_lines:
-                draw.text((x, text_y), line, font=self.font, fill=MUTED)
+                TextMeasurer.draw_text(
+                    image, draw, (x, text_y), line, font=self.font, fill=MUTED
+                )
                 text_y += line_height + 6
             return y + self.height
 

@@ -21,8 +21,14 @@ _LEGACY_CORE_TEMPLATE_HASHES = {
             "23714149d06b3abdcee3a5ac1aed3a95785efd75a49a3a3f4a8d26e0f84253e1",
             "380ccf1824c877635bd2e97df3df0f1960166dfa582aebce768b583c4d6c480a",
             "7d0beae08e25ae51f6b3f8f00338fada559e0b883cef15ec609309d17ba708f0",
+            "ac59f5c77cbed04ad7ea731491fa50f27e67c6f61cfc8d0743259f6cf95f8b56",
         }
-    )
+    ),
+    "astrbot_powershell.html": frozenset(
+        {
+            "d41a240dbd441c4e975adc7867de72f3590cc32a337195a95d58baf9e9ed2b74",
+        }
+    ),
 }
 
 _SSTI_BLACKLIST: list[tuple[str, re.Pattern]] = [
