@@ -76,6 +76,8 @@ const {
   randomPluginNames,
   marketCategoryFilter,
   marketCategoryItems,
+  showStalePlugins,
+  staleMarketPlugins,
   getMarketPluginKey,
   normalizeStr,
   toPinyinText,
@@ -405,6 +407,35 @@ const openMarketPluginDetail = (plugin) => {
         </div>
       </div>
 
+      <div
+        v-if="staleMarketPlugins.length > 0"
+        class="market-stale-notice"
+        role="status"
+      >
+        <v-icon size="16" class="market-stale-notice__icon">
+          mdi-clock-outline
+        </v-icon>
+        <span class="market-stale-notice__text">
+          {{ tm("market.staleHint") }}
+        </span>
+        <v-btn
+          variant="text"
+          size="small"
+          color="primary"
+          class="market-stale-notice__toggle text-none"
+          :prepend-icon="
+            showStalePlugins ? 'mdi-eye-off-outline' : 'mdi-eye-outline'
+          "
+          @click="showStalePlugins = !showStalePlugins"
+        >
+          {{
+            showStalePlugins
+              ? tm("market.hideStale")
+              : tm("market.showStale", { count: staleMarketPlugins.length })
+          }}
+        </v-btn>
+      </div>
+
       <v-row style="min-height: 26rem" dense>
         <v-col
           v-for="plugin in paginatedPlugins"
@@ -528,6 +559,30 @@ const openMarketPluginDetail = (plugin) => {
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
+}
+
+.market-stale-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.market-stale-notice__icon {
+  flex: 0 0 auto;
+}
+
+.market-stale-notice__text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.market-stale-notice__toggle {
+  flex: 0 0 auto;
 }
 
 .market-category-row-sort {

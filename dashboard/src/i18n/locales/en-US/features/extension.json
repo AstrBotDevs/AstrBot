@@ -180,7 +180,10 @@
     "sourceResolved": "Source resolved successfully",
     "installPlugin": "Install Plugin",
     "randomPlugins": "🎲 Random Plugins",
-    "sourceSafetyWarning": "Even with the default source, plugin stability and security cannot be fully guaranteed. Please verify carefully before use."
+    "sourceSafetyWarning": "Even with the default source, plugin stability and security cannot be fully guaranteed. Please verify carefully before use.",
+    "showStale": "Show {count} plugins without a recent release",
+    "hideStale": "Hide plugins without a recent release",
+    "staleHint": "Plugins without a release in over a year are hidden by default to avoid installing ones that no longer work."
   },
   "sort": {
     "by": "Sort by",
