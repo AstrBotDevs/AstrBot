@@ -11,6 +11,7 @@ import {
   parsePluginInstallLink,
   PLUGIN_INSTALL_QUERY_KEYS,
 } from "@/utils/pluginInstallLink.mjs";
+import { isStaleMarketPlugin } from "@/utils/pluginFreshness.mjs";
 import {
   buildSearchQuery,
   matchesPluginSearch,
@@ -200,13 +201,44 @@ export const useExtensionPage = (initialTab = "installed") => {
   const sortOrder = ref("desc"); // desc (降序) or asc (升序)
   const randomPluginNames = ref([]);
   const marketCategoryFilter = ref("");
+  // Long-abandoned plugins are hidden until the user asks to see them.
+  const showStalePlugins = ref(false);
 
+  // Entries matching the search box before the staleness filter runs, so the
+  // category chips still report the size of the full result set.
   const searchedMarketPlugins = computed(() => {
     const query = buildSearchQuery(debouncedMarketSearch.value);
     if (!query) return pluginMarketData.value;
 
     return pluginMarketData.value.filter((plugin) =>
       matchesPluginSearch(plugin, query),
+    );
+  });
+
+  // Pool for the random section: it follows the same rule as the list so a
+  // hidden plugin cannot resurface there.
+  const eligibleMarketPlugins = computed(() =>
+    showStalePlugins.value
+      ? pluginMarketData.value
+      : pluginMarketData.value.filter((plugin) => !isStaleMarketPlugin(plugin)),
+  );
+
+  const visibleMarketPlugins = computed(() =>
+    showStalePlugins.value
+      ? searchedMarketPlugins.value
+      : searchedMarketPlugins.value.filter(
+          (plugin) => !isStaleMarketPlugin(plugin),
+        ),
+  );
+
+  // Entries the toggle reveals. The count follows the current search and
+  // category so it matches what appears after enabling it.
+  const staleMarketPlugins = computed(() => {
+    const targetCategory = marketCategoryFilter.value;
+    return searchedMarketPlugins.value.filter(
+      (plugin) =>
+        isStaleMarketPlugin(plugin) &&
+        (!targetCategory || plugin.market_category?.id === targetCategory),
     );
   });
 
@@ -227,7 +259,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       }
     }
 
-    for (const plugin of searchedMarketPlugins.value) {
+    for (const plugin of visibleMarketPlugins.value) {
       const category = plugin.market_category;
       const item = category && categories.get(category.id);
       if (item) item.count += 1;
@@ -237,7 +269,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       {
         value: "",
         label: tm("market.categories.all"),
-        count: searchedMarketPlugins.value.length,
+        count: visibleMarketPlugins.value.length,
       },
       ...[...categories.values()].sort((left, right) => left.order - right.order),
     ];
@@ -293,9 +325,9 @@ export const useExtensionPage = (initialTab = "installed") => {
   // 过滤后的插件市场数据（带搜索）
   const filteredMarketPlugins = computed(() => {
     const targetCategory = marketCategoryFilter.value;
-    if (!targetCategory) return searchedMarketPlugins.value;
+    if (!targetCategory) return visibleMarketPlugins.value;
 
-    return searchedMarketPlugins.value.filter(
+    return visibleMarketPlugins.value.filter(
       (plugin) => plugin.market_category?.id === targetCategory,
     );
   });
@@ -349,7 +381,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const RANDOM_PLUGINS_COUNT = 3;
 
   const randomPlugins = computed(() => {
-    const allPlugins = pluginMarketData.value;
+    const allPlugins = eligibleMarketPlugins.value;
     if (allPlugins.length === 0) return [];
 
     // Key by the unique market plugin key: metadata `name` is not unique and
@@ -381,7 +413,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const refreshRandomPlugins = () => {
-    const shuffled = shufflePlugins(pluginMarketData.value);
+    const shuffled = shufflePlugins(eligibleMarketPlugins.value);
     randomPluginNames.value = shuffled
       .slice(0, Math.min(RANDOM_PLUGINS_COUNT, shuffled.length))
       .map((plugin) => getMarketPluginKey(plugin));
@@ -2261,6 +2293,13 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   });
 
+  watch(showStalePlugins, () => {
+    if (activeTab.value === "market") {
+      currentPage.value = 1;
+    }
+    refreshRandomPlugins();
+  });
+
   watch(marketCategoryItems, (newItems) => {
     if (!newItems.some((item) => item.value === marketCategoryFilter.value)) {
       marketCategoryFilter.value = "";
@@ -2309,6 +2348,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     currentPage,
     marketCategoryFilter,
     marketCategoryItems,
+    showStalePlugins,
+    staleMarketPlugins,
     dangerConfirmDialog,
     selectedDangerPlugin,
     selectedMarketInstallPlugin,
