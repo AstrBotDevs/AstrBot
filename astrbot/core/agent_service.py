@@ -6,7 +6,7 @@ import asyncio
 import warnings
 from collections.abc import AsyncIterator, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
@@ -47,6 +47,7 @@ from astrbot.core.utils.trace import trace_execution
 if TYPE_CHECKING:
     from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
     from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
+    from astrbot.core.message.message_event_result import MessageChain
     from astrbot.core.star.context import Context
 
 
@@ -228,6 +229,17 @@ class AgentRun:
                 return None
             input.send_to_user = self.send_to_user
             return self._turn.steer(input)
+
+
+class _PluginBackgroundEvent(AgentWakeupEvent):
+    """Run a plugin task without emitting messages to its originating session."""
+
+    async def send(self, message: MessageChain) -> None:
+        """Suppress direct event delivery; the result remains queryable.
+
+        Args:
+            message: Message chain requested by a background hook.
+        """
 
 
 class AgentService:
@@ -421,8 +433,32 @@ class AgentService:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Nonempty task text is required")
         runtime, caller = await self._background_caller()
+        source = caller.event
+        if active_event_registry.get_background_stop_signal(source).is_set():
+            raise ValueError("Cannot use subagents after the session was stopped")
+        permissions = AgentPermissions.from_event(source)
+        event = _PluginBackgroundEvent(
+            context=self.context,
+            session=MessageSession.from_str(source.unified_msg_origin),
+            platform_meta=source.platform_meta,
+            prompt=text,
+            source="plugin",
+            role=permissions.role.value,
+        )
+        event.message_obj.sender.user_id = source.get_sender_id()
+        event.message_obj.sender.nickname = source.get_sender_name()
+        event.message_obj.self_id = source.get_self_id()
+        event.message_obj.group_id = source.get_group_id()
+        event.plugins_name = (
+            None if source.plugins_name is None else list(source.plugins_name)
+        )
+        persona_id = source.get_extra("_trace_persona_id")
+        if isinstance(persona_id, str):
+            event.set_extra("_trace_persona_id", persona_id)
         return await runtime.spawn_agent(
-            caller, [{"type": "plain", "text": text}], name=name
+            replace(caller, event=event, permissions=permissions),
+            [{"type": "plain", "text": text}],
+            name=name,
         )
 
     async def list_subagents(self) -> list[dict]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from contextvars import Context as VarContext
 from copy import deepcopy
 from time import time
 from typing import TYPE_CHECKING, Any
@@ -198,9 +199,14 @@ class SubAgentService:
         # Hold admission through registration so another submitter cannot take
         # the same slot while this one is opening its child conversation.
         async with self._plugin_admission_lock:
-            if not caller.event._execution_active:
-                raise ValueError("A live incoming plugin event is required")
             self._caller(context)
+            current_id = (
+                await caller.context.conversation_manager.get_curr_conversation_id(
+                    caller.scope.umo
+                )
+            )
+            if current_id != caller.scope.conversation_id:
+                raise ValueError("The active main conversation changed")
             pending = sum(
                 agent.scope.umo == caller.scope.umo
                 and "plugin_initiator_id" in agent.options
@@ -287,7 +293,11 @@ class SubAgentService:
                 raise
             self.store.agents[agent.agent_id] = agent
             self._task_callers[(agent.agent_id, 1)] = caller
-            self._schedule(agent, caller)
+            if "plugin_initiator_id" in agent.options:
+                # Tasks and their callbacks must not inherit the inbound event.
+                VarContext().run(self._schedule, agent, caller)
+            else:
+                self._schedule(agent, caller)
             return agent.describe()
 
     async def send(

@@ -354,6 +354,10 @@ Each unified message origin (UMO) can have up to 32 queued plugin submissions,
 excluding tasks that have started or ended. A full queue raises
 `RuntimeError` with a `queue_full` prefix and does not create a task.
 They are not given tools or skills and do not wake the parent when they finish.
+The worker uses a separate event. Ending the incoming handler with
+`event.stop_event()` does not cancel an accepted task, and background hooks
+cannot deliver messages through the worker event. Use `cancel_subagent()` to
+cancel a task explicitly.
 Read the result in a later message handler in the same conversation. Visibility
 follows the native conversation boundary, not per-member access in a shared
 group conversation. Calls made outside an incoming message handler, including

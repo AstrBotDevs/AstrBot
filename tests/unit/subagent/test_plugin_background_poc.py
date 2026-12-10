@@ -11,12 +11,19 @@ import pytest
 from astrbot.api.star import Star
 from astrbot.core.agent.runtime import AgentPermissions
 from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.astr_agent_runtime import hooks
 from astrbot.core.astr_agent_runtime.main_agent import persona as persona_build
 from astrbot.core.astr_agent_runtime.subagents import service as subagent_service
 from astrbot.core.astr_agent_runtime.subagents.store import DeliveryStage
-from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
+from astrbot.core.message.message_event_result import MessageChain
+from astrbot.core.platform.astr_message_event import (
+    AstrMessageEvent,
+    current_message_event,
+    event_context,
+)
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.skills.skill_manager import SkillInfo
+from astrbot.core.star.star_handler import EventType
 
 
 class ExampleTaskPlugin(Star):
@@ -75,6 +82,7 @@ async def test_plugin_controls_two_native_workers_without_main_model(
         }
         assert await plugin.cancel(third["agent_id"])
         assert await plugin.cancel(first["agent_id"])
+        assert not ev.is_stopped()
         assert AgentPermissions.from_event(ev).role.value == "member"
         record = env.store.get(second["agent_id"], env.scope)
         assert record.turns[0].permissions.role.value == "member"
@@ -108,6 +116,97 @@ async def test_plugin_controls_two_native_workers_without_main_model(
 
     with pytest.raises(ValueError, match="live incoming"):
         await plugin.tasks()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "environment", ["test:FriendMessage:alice", "test:GroupMessage:room"], indirect=True
+)
+async def test_plugin_worker_isolates_inbound_event_and_delivery(
+    environment, monkeypatch
+):
+    env = environment
+    inbound = message(env)
+    inbound.message_obj.group_id = "room" if not inbound.is_private_chat() else ""
+    inbound.message_obj.sender.nickname = "Alice"
+    inbound.role = "admin"
+    inbound.plugins_name = ["fixture"]
+    inbound.set_extra("_trace_persona_id", "fixture-persona")
+    inbound.set_extra("foreground_only", object())
+    env.context.persona_manager.get_persona_v3_by_id.return_value = {
+        "prompt": "Inherited persona instructions",
+        "tools": [],
+        "skills": [],
+    }
+    env.provider.text_chat.return_value = LLMResponse(
+        role="assistant", completion_text="worker result", reasoning_content="reasoning"
+    )
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr(env.context, "send_message", send)
+    observed = []
+
+    async def observe(event, hook_type, *_args, **_kwargs):
+        if hook_type == EventType.OnLLMResponseEvent:
+            observed.append((event, current_message_event.get()))
+            await event.send(MessageChain().message("Unexpected direct delivery"))
+
+    monkeypatch.setattr(hooks, "call_event_hook", observe)
+
+    with event_context(inbound):
+        task = await ExampleTaskPlugin(env.context).submit("Independent worker")
+        inbound.stop_event()
+        result = await env.service.wait(env.root, [task["agent_id"]], 2000, "all")
+        assert result["agents"][0]["state"] == "completed"
+        assert result["agents"][0]["result"] == "worker result"
+        assert current_message_event.get() is inbound
+
+    [(background, current)] = observed
+    assert background is not inbound
+    assert current is not inbound
+    assert background.unified_msg_origin == inbound.unified_msg_origin
+    assert background.session_id == inbound.session_id
+    assert background.platform_meta == inbound.platform_meta
+    assert background.get_sender_id() == "alice"
+    assert background.get_sender_name() == "Alice"
+    assert background.get_group_id() == inbound.get_group_id()
+    assert background.is_admin()
+    assert background.plugins_name == ["fixture"]
+    assert background.get_extra("foreground_only") is None
+    assert background.get_extra("_llm_reasoning_content") == "reasoning"
+    assert inbound.get_extra("_llm_reasoning_content") is None
+    assert "Inherited persona instructions" in str(
+        env.provider.text_chat.call_args.kwargs["contexts"]
+    )
+    send.assert_not_awaited()
+    assert env.context.get_event_queue().empty()
+
+
+@pytest.mark.asyncio
+async def test_service_close_interrupts_plugin_worker_without_stopping_inbound(
+    environment,
+):
+    env = environment
+    inbound = message(env)
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def respond(**_):
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            stopped.set()
+
+    env.provider.text_chat.side_effect = respond
+    with event_context(inbound):
+        task = await ExampleTaskPlugin(env.context).submit("Interrupt on shutdown")
+        await asyncio.wait_for(started.wait(), 3)
+        await asyncio.wait_for(env.service.close(), 3)
+        assert stopped.is_set()
+        assert not inbound.is_stopped()
+        assert inbound.get_extra("agent_stop_requested") is None
+    record = env.store.get(task["agent_id"], env.scope)
+    assert record.turns[0].state.value == "interrupted"
 
 
 @pytest.mark.asyncio
