@@ -44,6 +44,8 @@ class ProviderAnthropic(Provider):
         65536  # TODO: Latest Claude models all supports 128k max output
     )
     _PROMPT_CACHE_CONTROL = {"type": "ephemeral"}
+    _MAX_PROMPT_CACHE_BREAKPOINTS = 4
+    _NON_CACHEABLE_BLOCK_TYPES = frozenset({"thinking", "redacted_thinking"})
 
     @staticmethod
     def _ensure_usable_response(
@@ -563,14 +565,187 @@ class ProviderAnthropic(Provider):
         return {"type": "auto"}
 
     @classmethod
+    def _count_prompt_cache_breakpoints(cls, payloads: dict) -> int:
+        """Count explicit ``cache_control`` breakpoints across an Anthropic payload.
+
+        Args:
+            payloads: Outgoing Anthropic Messages API request dictionary.
+
+        Returns:
+            Number of existing ``cache_control`` annotations in ``tools``,
+            ``system``, and ``messages``.
+        """
+        count = 0
+        for key in ("tools", "system"):
+            items = payloads.get(key)
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and "cache_control" in item:
+                        count += 1
+        messages = payloads.get("messages")
+        if isinstance(messages, list):
+            for msg in messages:
+                if not isinstance(msg, dict):
+                    continue
+                content = msg.get("content")
+                if isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict) and "cache_control" in block:
+                            count += 1
+        return count
+
+    @classmethod
+    def _with_message_cache_control(
+        cls,
+        message: dict,
+        *,
+        prefer_tool_result: bool = False,
+    ) -> tuple[dict | None, bool]:
+        """Return a copy of ``message`` with a ``cache_control`` breakpoint attached.
+
+        Never mutates ``message`` or its nested content blocks. Skips
+        non-cacheable blocks (such as ``thinking`` / ``redacted_thinking`` or
+        empty text blocks).
+
+        Args:
+            message: Single Anthropic message dictionary.
+            prefer_tool_result: Prefer attaching the breakpoint to the last
+                ``tool_result`` block before falling back to other cacheable blocks.
+
+        Returns:
+            Tuple of ``(updated_message, already_cached)``, where
+            ``updated_message`` is ``None`` if no block could be marked or the
+            target block already carried ``cache_control``.
+        """
+        content = message.get("content")
+        if isinstance(content, str):
+            if not content:
+                return None, False
+            return (
+                {
+                    **message,
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": content,
+                            "cache_control": dict(cls._PROMPT_CACHE_CONTROL),
+                        }
+                    ],
+                },
+                False,
+            )
+
+        if not isinstance(content, list) or not content:
+            return None, False
+
+        target_idx: int | None = None
+        if prefer_tool_result:
+            for idx in range(len(content) - 1, -1, -1):
+                block = content[idx]
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    target_idx = idx
+                    break
+        if target_idx is None:
+            for idx in range(len(content) - 1, -1, -1):
+                block = content[idx]
+                if not isinstance(block, dict):
+                    continue
+                block_type = block.get("type")
+                if block_type in cls._NON_CACHEABLE_BLOCK_TYPES:
+                    continue
+                if block_type == "text" and not block.get("text"):
+                    continue
+                target_idx = idx
+                break
+
+        if target_idx is None:
+            return None, False
+        target_block = content[target_idx]
+        if "cache_control" in target_block:
+            return None, True
+
+        new_content = list(content)
+        new_content[target_idx] = {
+            **target_block,
+            "cache_control": dict(cls._PROMPT_CACHE_CONTROL),
+        }
+        return {**message, "content": new_content}, False
+
+    @classmethod
     def _apply_explicit_prompt_cache_breakpoints(cls, payloads: dict) -> None:
-        system_blocks = payloads.get("system")
-        if not isinstance(system_blocks, list) or not system_blocks:
+        """Place up to two explicit cache breakpoints (system + stable history).
+
+        Breakpoint #1 marks the final system block. Breakpoint #2 marks the
+        last ``tool_result`` block on multi-round tool turns, or the last
+        stable history message (``messages[-2]`` or earlier) on multi-turn
+        requests, staying within Anthropic's 4-breakpoint limit without
+        mutating caller-owned dictionaries.
+
+        Args:
+            payloads: Outgoing Anthropic Messages API request dictionary to
+                annotate with shallow-copied ``system`` and ``messages`` lists.
+        """
+        existing = cls._count_prompt_cache_breakpoints(payloads)
+        if existing >= cls._MAX_PROMPT_CACHE_BREAKPOINTS:
             return
 
-        last_block = system_blocks[-1]
-        if isinstance(last_block, dict) and "cache_control" not in last_block:
-            last_block["cache_control"] = dict(cls._PROMPT_CACHE_CONTROL)
+        system_blocks = payloads.get("system")
+        if isinstance(system_blocks, list) and system_blocks:
+            last_block = system_blocks[-1]
+            if isinstance(last_block, dict) and "cache_control" not in last_block:
+                new_system = list(system_blocks)
+                new_system[-1] = {
+                    **last_block,
+                    "cache_control": dict(cls._PROMPT_CACHE_CONTROL),
+                }
+                payloads["system"] = new_system
+                existing += 1
+
+        if existing >= cls._MAX_PROMPT_CACHE_BREAKPOINTS:
+            return
+
+        messages = payloads.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return
+
+        # Round 2+ in a tool loop ends with a user tool_result message: cache
+        # up through its final tool_result block so the next step hits cache.
+        last_msg = messages[-1]
+        last_content = last_msg.get("content") if isinstance(last_msg, dict) else None
+        if (
+            isinstance(last_msg, dict)
+            and last_msg.get("role") == "user"
+            and isinstance(last_content, list)
+            and any(
+                isinstance(block, dict) and block.get("type") == "tool_result"
+                for block in last_content
+            )
+        ):
+            updated, _already_cached = cls._with_message_cache_control(
+                last_msg, prefer_tool_result=True
+            )
+            if updated is not None:
+                new_messages = list(messages)
+                new_messages[-1] = updated
+                payloads["messages"] = new_messages
+            return
+
+        # Round 1 with prior conversation history: cache up through the last
+        # stable history message (penultimate message, or earlier if uncacheable).
+        if len(messages) < 2:
+            return
+        for idx in range(len(messages) - 2, -1, -1):
+            msg = messages[idx]
+            if not isinstance(msg, dict):
+                continue
+            updated, already_cached = cls._with_message_cache_control(msg)
+            if already_cached:
+                return
+            if updated is not None:
+                new_messages = list(messages)
+                new_messages[idx] = updated
+                payloads["messages"] = new_messages
+                return
 
     async def _query(
         self,
@@ -608,9 +783,9 @@ class ProviderAnthropic(Provider):
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
 
         payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
-        self._apply_explicit_prompt_cache_breakpoints(payloads)
         self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
+        self._apply_explicit_prompt_cache_breakpoints(payloads)
 
         try:
             async with chat_request(
@@ -738,9 +913,9 @@ class ProviderAnthropic(Provider):
         reasoning_signature = ""
 
         payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
-        self._apply_explicit_prompt_cache_breakpoints(payloads)
         self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
+        self._apply_explicit_prompt_cache_breakpoints(payloads)
 
         async with chat_request(
             self,

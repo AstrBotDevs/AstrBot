@@ -309,6 +309,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        persona_id: str | None = None,
     ) -> LLMResponse:
         """Send a non-streaming Responses API request.
 
@@ -316,6 +317,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             payloads: Prepared Responses API payload.
             tools: Functions available to the model.
             request_max_retries: Maximum transport-level request attempts.
+            conversation_id: Conversation identifier used for headers and cache key.
+            persona_id: Optional persona identifier included in cache key derivation.
 
         Returns:
             Normalized AstrBot LLM response.
@@ -350,6 +353,12 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        self._apply_prompt_cache_key(
+            payloads,
+            extra_body,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+        )
 
         async with chat_request(
             self,
@@ -384,6 +393,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        persona_id: str | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """Send a streaming Responses API request.
 
@@ -391,6 +401,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             payloads: Prepared Responses API payload.
             tools: Functions available to the model.
             request_max_retries: Maximum transport-level request attempts.
+            conversation_id: Conversation identifier used for headers and cache key.
+            persona_id: Optional persona identifier included in cache key derivation.
 
         Yields:
             Text/reasoning deltas followed by one complete normalized response.
@@ -425,6 +437,12 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        self._apply_prompt_cache_key(
+            payloads,
+            extra_body,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+        )
 
         async with chat_request(
             self,
