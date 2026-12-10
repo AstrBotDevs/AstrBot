@@ -198,15 +198,11 @@ const selectedInstalledPlugin = computed(() => {
   return data.find((plugin) => plugin.name === selectedPluginId.value) || null;
 });
 
-const configDialogPlugin = computed(() => {
-  const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
-  return data.find((plugin) => plugin.name === curr_namespace.value) || null;
-});
-
 // The dialog title carries the plugin name; the namespace would be redundant and
 // is not what the plugin author declared as its display name.
 const configDialogTitle = computed(() => {
-  const plugin = configDialogPlugin.value;
+  const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
+  const plugin = data.find((item) => item.name === curr_namespace.value) || null;
   const i18n = Object.keys(extension_config.i18n || {}).length
     ? extension_config.i18n
     : plugin?.i18n;
