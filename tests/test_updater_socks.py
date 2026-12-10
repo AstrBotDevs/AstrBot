@@ -87,15 +87,17 @@ class _FakeStatusErrorResponse:
         )
 
 
-def test_process_restart_spawns_new_console_on_windows(
+@pytest.mark.parametrize("launcher_managed", [False, True])
+def test_process_restart_preserves_console_behavior_on_windows(
     monkeypatch: pytest.MonkeyPatch,
+    launcher_managed: bool,
 ):
     popen_calls = []
     exit_codes = []
     execv_calls = []
 
-    def fake_popen(args, creationflags=0):
-        popen_calls.append((args, creationflags))
+    def fake_popen(args, **kwargs):
+        popen_calls.append((args, kwargs))
         return SimpleNamespace(pid=1234)
 
     def fake_exit(code):
@@ -107,10 +109,20 @@ def test_process_restart_spawns_new_console_on_windows(
 
     monkeypatch.setattr(process_restart.os, "name", "nt")
     monkeypatch.setattr(process_restart.sys, "frozen", False, raising=False)
+    if launcher_managed:
+        monkeypatch.setenv("ASTRBOT_LAUNCHER", "1")
+    else:
+        monkeypatch.delenv("ASTRBOT_LAUNCHER", raising=False)
     monkeypatch.setattr(
         process_restart.subprocess,
         "CREATE_NEW_CONSOLE",
         0x00000010,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        process_restart.subprocess,
+        "CREATE_NO_WINDOW",
+        0x08000000,
         raising=False,
     )
     monkeypatch.setattr(process_restart.subprocess, "Popen", fake_popen)
@@ -128,6 +140,14 @@ def test_process_restart_spawns_new_console_on_windows(
             ],
         )
 
+    expected_kwargs = {"creationflags": process_restart.subprocess.CREATE_NEW_CONSOLE}
+    if launcher_managed:
+        expected_kwargs = {
+            "creationflags": process_restart.subprocess.CREATE_NO_WINDOW,
+            "stdin": process_restart.subprocess.DEVNULL,
+            "stdout": process_restart.subprocess.DEVNULL,
+            "stderr": process_restart.subprocess.DEVNULL,
+        }
     assert exc_info.value.code == 0
     assert popen_calls == [
         (
@@ -137,7 +157,7 @@ def test_process_restart_spawns_new_console_on_windows(
                 "--webui-dir",
                 r"C:\AstrBot WebUI\dist",
             ],
-            process_restart.subprocess.CREATE_NEW_CONSOLE,
+            expected_kwargs,
         )
     ]
     assert exit_codes == [0]
