@@ -67,7 +67,7 @@ MacOS 用户下载安装好后，可能会遇到 "已损坏，无法打开" 的�
 > 首次登录请使用启动日志中打印的随机初始密码（用户名通常为 `astrbot`）。登录后请立即修改密码。
 >
 > **当管理面板打开时遇到 404 错误：**
-> 在 [release](https://github.com/AstrBotDevs/AstrBot/releases) 页面下载 `AstrBot-vx.x.x-dashboard.zip`，解压后将前端资源放到 `AstrBot/data/dist` 下。还不行请重启电脑（来自群里的反馈）
+> 在 [release](https://github.com/AstrBotDevs/AstrBot/releases) 页面下载 `AstrBot-vx.x.x-dashboard.zip`，解压到 `AstrBot/data` 目录（压缩包自带 `dist` 目录，确保最终存在 `AstrBot/data/dist/index.html`）。还不行请重启电脑（来自群里的反馈）
 
 接下来，你需要部署任何一个消息平台，才能够实现在消息平台上使用 AstrBot。
 

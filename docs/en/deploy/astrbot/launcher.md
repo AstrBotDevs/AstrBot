@@ -69,7 +69,7 @@ Without errors, you should see a log like `AstrBot v<version> WebUI is ready` wi
 > First-time logins use the random password generated on startup and printed to logs. Use that password (and the username shown in the logs, usually `astrbot`) to log in, then change it immediately.
 >
 > If WebUI returns 404:
-> Download `AstrBot-vx.x.x-dashboard.zip` from [release](https://github.com/AstrBotDevs/AstrBot/releases), extract the frontend files into `AstrBot/data/dist`, then restart the computer if needed.
+> Download `AstrBot-vx.x.x-dashboard.zip` from [release](https://github.com/AstrBotDevs/AstrBot/releases) and extract it into `AstrBot/data` (the archive already contains a top-level `dist` directory, so make sure `AstrBot/data/dist/index.html` exists), then restart the computer if needed.
 
 Then deploy at least one messaging platform adapter to start using AstrBot in IM apps.
 
