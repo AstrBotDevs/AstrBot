@@ -1,3 +1,5 @@
+from typing import Any
+
 from ..olayer import (
     BrowserComponent,
     FileSystemComponent,
@@ -60,3 +62,13 @@ class ComputerBooter:
     async def available(self) -> bool:
         """Check if the computer is available."""
         ...
+
+    async def get_workspace_status(self, session_id: str) -> dict[str, Any]:
+        """Return optional session status metadata (e.g. ``profile``, ``sandbox_id``, ``workspace_id``)."""
+        _ = session_id
+        return {}
+
+    async def reset_workspace(self, session_id: str) -> str | None:
+        """Delete any persisted workspace for *session_id* and return its ID, or ``None``."""
+        _ = session_id
+        return None
