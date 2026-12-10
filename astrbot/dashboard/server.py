@@ -726,9 +726,10 @@ class AstrBotDashboard:
         if disable_access_log:
             config.accesslog = None
         else:
-            # 启用访问日志，使用简洁格式
+            # Do not log request targets: file and plugin routes can carry
+            # access tokens in their paths, and queries may contain credentials.
             config.accesslog = LogManager.GetLogger("hypercorn.access")
-            config.access_log_format = "%(h)s %(r)s %(s)s %(b)s %(D)s"
+            config.access_log_format = "%(h)s %(m)s %(s)s %(b)s %(D)s"
 
         return serve(
             cast(Any, self.asgi_app), config, shutdown_trigger=self.shutdown_trigger
