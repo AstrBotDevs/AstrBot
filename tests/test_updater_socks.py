@@ -87,10 +87,10 @@ class _FakeStatusErrorResponse:
         )
 
 
-@pytest.mark.parametrize("launcher_managed", [False, True])
+@pytest.mark.parametrize("launcher_marker", [None, "1", "true"])
 def test_process_restart_preserves_console_behavior_on_windows(
     monkeypatch: pytest.MonkeyPatch,
-    launcher_managed: bool,
+    launcher_marker: str | None,
 ):
     popen_calls = []
     exit_codes = []
@@ -109,8 +109,8 @@ def test_process_restart_preserves_console_behavior_on_windows(
 
     monkeypatch.setattr(process_restart.os, "name", "nt")
     monkeypatch.setattr(process_restart.sys, "frozen", False, raising=False)
-    if launcher_managed:
-        monkeypatch.setenv("ASTRBOT_LAUNCHER", "1")
+    if launcher_marker is not None:
+        monkeypatch.setenv("ASTRBOT_LAUNCHER", launcher_marker)
     else:
         monkeypatch.delenv("ASTRBOT_LAUNCHER", raising=False)
     monkeypatch.setattr(
@@ -141,12 +141,10 @@ def test_process_restart_preserves_console_behavior_on_windows(
         )
 
     expected_kwargs = {"creationflags": process_restart.subprocess.CREATE_NEW_CONSOLE}
-    if launcher_managed:
+    if launcher_marker is not None:
         expected_kwargs = {
             "creationflags": process_restart.subprocess.CREATE_NO_WINDOW,
             "stdin": process_restart.subprocess.DEVNULL,
-            "stdout": process_restart.subprocess.DEVNULL,
-            "stderr": process_restart.subprocess.DEVNULL,
         }
     assert exc_info.value.code == 0
     assert popen_calls == [
