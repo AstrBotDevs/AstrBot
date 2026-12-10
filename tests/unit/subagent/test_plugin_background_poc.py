@@ -83,6 +83,7 @@ async def test_plugin_controls_two_native_workers_without_main_model(
         assert await plugin.cancel(third["agent_id"])
         assert await plugin.cancel(first["agent_id"])
         assert not ev.is_stopped()
+        assert ev.get_extra("agent_stop_requested") is None
         assert AgentPermissions.from_event(ev).role.value == "member"
         record = env.store.get(second["agent_id"], env.scope)
         assert record.turns[0].permissions.role.value == "member"
@@ -122,8 +123,9 @@ async def test_plugin_controls_two_native_workers_without_main_model(
 @pytest.mark.parametrize(
     "environment", ["test:FriendMessage:alice", "test:GroupMessage:room"], indirect=True
 )
+@pytest.mark.parametrize("stop_before_submit", [False, True])
 async def test_plugin_worker_isolates_inbound_event_and_delivery(
-    environment, monkeypatch
+    environment, monkeypatch, stop_before_submit
 ):
     env = environment
     inbound = message(env)
@@ -144,17 +146,27 @@ async def test_plugin_worker_isolates_inbound_event_and_delivery(
     send = AsyncMock(return_value=True)
     monkeypatch.setattr(env.context, "send_message", send)
     observed = []
+    stream_consumed = False
+
+    async def stream():
+        nonlocal stream_consumed
+        stream_consumed = True
+        yield MessageChain().message("Unexpected stream delivery")
 
     async def observe(event, hook_type, *_args, **_kwargs):
         if hook_type == EventType.OnLLMResponseEvent:
             observed.append((event, current_message_event.get()))
             await event.send(MessageChain().message("Unexpected direct delivery"))
+            await event.send_streaming(stream(), use_fallback=True)
 
     monkeypatch.setattr(hooks, "call_event_hook", observe)
 
     with event_context(inbound):
+        if stop_before_submit:
+            inbound.stop_event()
         task = await ExampleTaskPlugin(env.context).submit("Independent worker")
-        inbound.stop_event()
+        if not stop_before_submit:
+            inbound.stop_event()
         result = await env.service.wait(env.root, [task["agent_id"]], 2000, "all")
         assert result["agents"][0]["state"] == "completed"
         assert result["agents"][0]["result"] == "worker result"
@@ -177,6 +189,7 @@ async def test_plugin_worker_isolates_inbound_event_and_delivery(
     assert "Inherited persona instructions" in str(
         env.provider.text_chat.call_args.kwargs["contexts"]
     )
+    assert not stream_consumed
     send.assert_not_awaited()
     assert env.context.get_event_queue().empty()
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import warnings
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -240,6 +240,17 @@ class _PluginBackgroundEvent(AgentWakeupEvent):
         Args:
             message: Message chain requested by a background hook.
         """
+
+    async def send_streaming(
+        self, generator: AsyncGenerator[MessageChain], use_fallback: bool = False
+    ) -> None:
+        """Close the stream without producing or delivering output.
+
+        Args:
+            generator: Stream requested by a background hook.
+            use_fallback: Compatibility argument; neither mode delivers output.
+        """
+        await generator.aclose()
 
 
 class AgentService:
