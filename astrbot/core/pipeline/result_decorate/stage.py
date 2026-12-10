@@ -23,6 +23,7 @@ from ..stage import Stage, register_stage, registered_stages
 class ResultDecorateStage(Stage):
     async def initialize(self, ctx: PipelineContext) -> None:
         self.ctx = ctx
+        self._stream_pre_send_hook_warned = False
         self.reply_prefix = ctx.astrbot_config["platform_settings"]["reply_prefix"]
         self.reply_with_mention = ctx.astrbot_config["platform_settings"][
             "reply_with_mention"
@@ -167,10 +168,17 @@ class ResultDecorateStage(Stage):
                     f"hook(on_decorating_result) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
                 )
                 if is_stream:
-                    logger.warning(
-                        "Plugins that depend on the pre-send event hook may not work "
-                        "correctly when streaming output is enabled.",
-                    )
+                    if not getattr(self, "_stream_pre_send_hook_warned", False):
+                        self._stream_pre_send_hook_warned = True
+                        logger.warning(
+                            "Plugins that depend on the pre-send event hook may not work "
+                            "correctly when streaming output is enabled.",
+                        )
+                    else:
+                        logger.debug(
+                            "Plugins that depend on the pre-send event hook may not work "
+                            "correctly when streaming output is enabled.",
+                        )
                 with plugin_scope(star_map[handler.handler_module_path].plugin_id):
                     await handler.handler(event)
 
