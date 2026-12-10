@@ -473,7 +473,7 @@ const updateDialogPluginLogo = computed(() => {
           </v-col>
         </v-row>
         <v-divider
-          v-if="extension_config.metadata"
+          v-if="Object.keys(extension_config.metadata?.[curr_namespace]?.items || {}).length"
           class="config-divider"
         ></v-divider>
         <v-progress-linear v-if="configLoading" indeterminate color="primary" />
