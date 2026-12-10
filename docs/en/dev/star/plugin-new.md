@@ -176,8 +176,6 @@ version = get_astrbot_version()  # e.g. "4.30.4"
 
 The function returns the AstrBot Core version as a PEP 440 string without a leading `v` prefix; pre-release builds include their usual tag, for example `4.30.0-beta.1`. The WebUI version is not included.
 
-To express a compatibility requirement, keep declaring [`astrbot_version`](#declare-astrbot-version-range) in `metadata.yaml`. The getter is informational and must not be used as a security boundary.
-
 #### Recommended Marketplace Categories
 
 Set the optional `category` field in the `metadata.yaml` file at the root of your plugin. Choose one category ID that fits your plugin's main purpose. For example, a general-purpose utility plugin can use the following value.
