@@ -231,3 +231,42 @@ async def test_assistant_usage_survives_rebase_without_entering_context(database
     for kind in ("request.started", "request.finished"):
         with pytest.raises(ValueError, match="Unknown event type"):
             await store.append(writer.cid, [{"type": kind, "payload": {}}])
+
+
+@pytest.mark.asyncio
+async def test_compaction_rebase_keeps_newest_duplicate_identities(database):
+    store = database.conversation_store
+    conv = await store.create(
+        umo="umo",
+        platform_id="p",
+        content=[
+            {"role": "user", "content": "continue"},
+            {"role": "assistant", "content": "Working."},
+            {"role": "user", "content": "continue"},
+            {"role": "assistant", "content": "Working."},
+            {"role": "user", "content": "continue"},
+        ],
+    )
+    before = await store.read(conv.conversation_id)
+    kept = [entry["id"] for entry in before.entries[2:]]
+    writer = ConversationEventWriter(store, before)
+    writer.stage_history(
+        [
+            {
+                "role": "user",
+                "content": "Our previous history conversation summary: reviewed the quote.",
+            },
+            {
+                "role": "assistant",
+                "content": "Acknowledged the summary of our previous conversation history.",
+            },
+            {"role": "user", "content": "continue"},
+            {"role": "assistant", "content": "Working."},
+            {"role": "user", "content": "continue"},
+        ],
+        reason="compaction",
+        origin="system",
+    )
+    await writer.flush()
+    after = await store.read(conv.conversation_id)
+    assert [entry["id"] for entry in after.entries[2:]] == kept
