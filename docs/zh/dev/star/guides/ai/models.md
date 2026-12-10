@@ -21,6 +21,20 @@ tts_provider = await self.context.get_using_tts_provider_async(umo=umo)
 stt_provider = await self.context.get_using_stt_provider_async(umo=umo)
 ```
 
+### 按 ID 或类型获取模型提供商实例
+
+如需根据配置中的提供商 ID 获取对应实例（支持对话、TTS、STT、嵌入、重排序和判断提供商），或列出某类已配置的全部提供商实例，可调用以下方法：
+
+```py
+provider = self.context.get_provider_by_id("my_provider_id")
+
+chat_providers = self.context.get_all_providers()
+tts_providers = self.context.get_all_tts_providers()
+stt_providers = self.context.get_all_stt_providers()
+embedding_providers = self.context.get_all_embedding_providers()
+rerank_providers = self.context.get_all_rerank_providers()
+```
+
 ### 生成回复
 
 ```py

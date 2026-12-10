@@ -23,7 +23,7 @@ views:
 
 `target` 默认是 `plugin_page`，保留旧页面声明的行为。消息组件填写 `chat_message`；只由插件打开的工作台填写 `chat_workbench`；同时允许从「＋」打开的工作台填写 `chat_workbench_with_launcher`。所有 ChatUI target 都不会出现在独立插件页面列表中，未声明的目录仍自动发现为独立页面。
 
-`title`、`description` 是默认文案；i18n 按字段覆盖，规则见[视图文案](./bridge.md#view-labels)。`version` 默认为 `1`；`actions` 声明消息实例允许调用的 action，默认为空。独立页面不声明 actions。
+`title`、`description` 是默认文案；i18n 按字段覆盖，规则见[视图文案](./bridge.md#view-labels)。`version` 默认为 `1`；`actions` 声明消息实例允许调用的 action，默认为空。独立页面不声明 actions，并支持通过可选的 `icon` 字段（相对于插件根目录的 PNG、WebP 或 SVG 路径）指定 WebUI 侧栏图标，详见[独立插件页面](./plugin-page.md)。
 
 如果只需要几个配置项，使用[插件配置](../plugin-config.md)即可。
 
