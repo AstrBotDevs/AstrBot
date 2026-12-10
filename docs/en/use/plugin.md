@@ -45,7 +45,7 @@ The same workspace has **Skills**, **MCP Servers**, and **Handlers** tabs for sk
 
 Search by plugin name or a keyword describing the feature you want. The **Category** dropdown has moved to a row of category filters above the plugin list. Select a category to filter the list. Each category shows its plugin count. If the current market source has no usable categories, the row shows only **All** and the total plugin count. If the row overflows, scroll horizontally or select the arrow to expand it.
 
-Plugins without a new release for over a year are hidden by default. The notice above the list reports how many are hidden; select **Show … plugins without a recent release** to reveal them, and select it again to hide them. These plugins may no longer work with current AstrBot versions, so check their maintenance status before installing.
+The **Updated within** filter above the list limits results to plugins released recently. It defaults to **Last year** and can be set to one month, three months, six months, two years, five years, or **Any time**. The number of filtered-out plugins is shown above the list. Plugins that have gone a long time without a release may no longer work with current AstrBot versions, so check their maintenance status before installing.
 
 Open a plugin's details and check:
 
