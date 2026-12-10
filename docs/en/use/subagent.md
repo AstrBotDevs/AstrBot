@@ -19,7 +19,7 @@ Open **Config → AI → Capabilities → Subagents** in the target profile and 
 
 ![Create Agent form](images/subagent-edit-en.png)
 
-The selected persona supplies the agent's instructions, tools, and skills, within the parent agent's authorized capabilities. Other execution settings, such as step limits and tool timeouts, follow the main agent when the session is created. Configuration changes apply to new sessions.
+The selected persona supplies the agent's instructions, tools, and skills within the parent agent's and profile's authorized capability boundaries. When a specialized agent's persona explicitly declares tools, active tools authorized for the current profile can still be resolved even if the parent agent's own persona did not select them in that turn (parent-resolved instances take precedence on name collisions, and subagent management tools are never delegated). Leaving tools unset inherits only the parent agent's delegable tools for that turn. Other execution settings, such as step limits and tool timeouts, follow the main agent when the session is created. Configuration changes apply to new sessions.
 
 To edit an agent, click its card. To delete one, remove any references from profiles or other agent configurations first. Configurations for unavailable runtimes remain saved but cannot start new sessions.
 
@@ -31,7 +31,7 @@ Ask the main agent to delegate a task, for example: “Have a subagent review th
 | --- | --- |
 | `spawn_agent` | Start a background task. |
 | `list_agents` | Check task status. |
-| `wait_agent` | Wait for results. |
+| `wait_agent` | Wait for any or all selected agents to finish (`any` by default; `timeout_ms` defaults to 30,000 ms, max 60,000 ms, or `0` for an immediate status check; timing out only stops waiting and does not cancel running subagents). |
 | `get_agent_result` | Read a result. |
 | `send_message` | Add instructions to an existing agent. |
 | `cancel_agent` | Stop a task. |
