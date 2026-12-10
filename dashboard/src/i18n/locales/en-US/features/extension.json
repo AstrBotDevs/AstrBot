@@ -184,13 +184,13 @@
     "updatedWithin": {
       "label": "Updated within",
       "all": "Any time",
+      "hiddenSuffix": "· {count} hidden",
       "m1": "Last month",
       "m3": "Last 3 months",
       "m6": "Last 6 months",
       "y1": "Last year",
       "y2": "Last 2 years",
       "pickDate": "Pick a start date",
-      "hidden": "{count} older plugins are hidden by the update filter",
       "custom": "Custom date",
       "customWithDate": "since {date}"
     }

@@ -172,18 +172,33 @@ const updatedWithinItems = computed(() => {
     182: tm("market.updatedWithin.m6"),
     365: tm("market.updatedWithin.y1"),
     730: tm("market.updatedWithin.y2"),
-    0: tm("market.updatedWithin.all"),
   };
   const customDate = marketCustomDate.value;
+  const hiddenCount = hiddenMarketPlugins.value.length;
+  const selected = marketUpdatedWithin.value;
+  const suffix = hiddenCount
+    ? ` ${tm("market.updatedWithin.hiddenSuffix", { count: hiddenCount })}`
+    : "";
+  // Only the active entry reports how much it hides; the others would be
+  // guessing about a filter that is not applied.
+  const withCount = (value, title) =>
+    value === selected && suffix ? `${title}${suffix}` : title;
+
   const presets = marketUpdatedWithinOptions.filter((days) => days > 0);
   return [
     {
-      title: customDate
-        ? tm("market.updatedWithin.customWithDate", { date: customDate })
-        : tm("market.updatedWithin.custom"),
+      title: withCount(
+        MARKET_WINDOW_CUSTOM_INPUT,
+        customDate
+          ? tm("market.updatedWithin.customWithDate", { date: customDate })
+          : tm("market.updatedWithin.custom"),
+      ),
       value: MARKET_WINDOW_CUSTOM_INPUT,
     },
-    ...presets.map((days) => ({ title: titles[days], value: days })),
+    ...presets.map((days) => ({
+      title: withCount(days, titles[days]),
+      value: days,
+    })),
     { title: tm("market.updatedWithin.all"), value: 0 },
   ];
 });
@@ -538,23 +553,6 @@ const openMarketPluginDetail = (plugin) => {
       </div>
 
       <div
-        v-if="hiddenMarketPlugins.length > 0"
-        class="market-updated-within-hint"
-        role="status"
-      >
-        <v-icon size="16" class="market-updated-within-hint__icon">
-          mdi-filter-variant
-        </v-icon>
-        <span>
-          {{
-            tm("market.updatedWithin.hidden", {
-              count: hiddenMarketPlugins.length,
-            })
-          }}
-        </span>
-      </div>
-
-      <div
         v-if="paginatedPlugins.length === 0"
         class="market-empty text-center"
       >
@@ -693,20 +691,6 @@ const openMarketPluginDetail = (plugin) => {
   color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
-.market-updated-within-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
-  color: rgba(var(--v-theme-on-surface), 0.6);
-  font-size: 0.8125rem;
-  line-height: 1.4;
-}
-
-.market-updated-within-hint__icon {
-  flex: 0 0 auto;
-}
-
 .market-category-row-sort {
   flex: 0 0 auto;
   margin-left: auto;
@@ -715,10 +699,11 @@ const openMarketPluginDetail = (plugin) => {
   gap: 8px;
 }
 
+/* Matches the sort control next to it so both fields read as one row. The
+   hidden-count suffix is kept short enough to fit at this width. */
 .market-updated-within {
-  width: 200px;
-  max-width: 240px;
-  flex: 0 0 auto;
+  width: 190px;
+  max-width: 220px;
 }
 
 .market-date-popover {
