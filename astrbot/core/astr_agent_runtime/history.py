@@ -90,7 +90,7 @@ async def save_agent_history(
         if (
             writer is None
             and message.role in ["assistant", "user"]
-            and message._no_save
+            and (message._no_save or message._is_begin_dialog)
         ):
             continue
         messages_to_save.append(message)

@@ -305,7 +305,11 @@ class LLMSummaryCompressor:
         summary_contexts = [
             Message.model_validate(item)
             for item in dump_messages(
-                [message for message in summary_contexts if not message._no_save]
+                [
+                    message
+                    for message in summary_contexts
+                    if not message._no_save and not message._is_begin_dialog
+                ]
             )
         ]
         if not summary_contexts:

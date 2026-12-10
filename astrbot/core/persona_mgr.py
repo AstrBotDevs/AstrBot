@@ -468,6 +468,7 @@ class PersonaManager:
                             "role": "user" if user_turn else "assistant",
                             "content": dialog,
                             "_no_save": True,  # 不持久化到 db
+                            "_is_begin_dialog": True,
                         },
                     )
                     user_turn = not user_turn
