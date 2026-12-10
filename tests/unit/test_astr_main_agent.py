@@ -1540,7 +1540,7 @@ class TestEnsurePersonaAndSkills:
             )
         assert result is not None
         assert result.provider_request.func_tool is not None
-        assert result.provider_request.func_tool.names() == tool_names
+        assert result.provider_request.func_tool.names() == [*tool_names, "read_tool_output", "inspect_history_image"]
         assert "<execution_environment" not in result.provider_request.system_prompt
 
     @pytest.mark.asyncio

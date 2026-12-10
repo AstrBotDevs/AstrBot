@@ -125,6 +125,14 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                         "Use 'platform_id:message_type:session_id' to target another session."
                     ),
                 },
+                "end_turn": {
+                    "type": "boolean",
+                    "description": (
+                        "Optional. Set to true when sending to the current session "
+                        "completes your reply so no extra follow-up model turn is needed. "
+                        "Ignored when targeting another session."
+                    ),
+                },
             },
             "required": ["messages"],
         }
@@ -359,6 +367,11 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
             return f"error: failed to find platform for session {target_session}."
         if str(target_session) == current_session:
             context.context.event._has_send_oper = True
+            if bool(kwargs.get("end_turn", False)):
+                context.context.event.set_extra(
+                    "_send_message_to_user_end_turn",
+                    True,
+                )
             sent_plain_text = message_chain.get_plain_text().strip()
             if sent_plain_text:
                 sent_plain_texts = context.context.event.get_extra(

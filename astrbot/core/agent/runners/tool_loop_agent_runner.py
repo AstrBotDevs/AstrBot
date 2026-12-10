@@ -27,6 +27,14 @@ from tenacity import (
 )
 
 from astrbot import logger
+from astrbot.core.agent.cas_store import (
+    CAS_EXEMPT_TOOL_NAMES,
+    CAS_TOOL_OUTPUT_PREVIEW_MAX_TOKENS,
+    CAS_TOOL_OUTPUT_TOKEN_THRESHOLD,
+    TOOL_OUTPUT_REF_PREFIX,
+    format_tool_output_cas_handle,
+    get_cas_store,
+)
 from astrbot.core.agent.event_stream import AgentEventStream
 from astrbot.core.agent.message import (
     ImageURLPart,
@@ -129,8 +137,8 @@ AwaitableResultT = T.TypeVar("AwaitableResultT")
 
 
 class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
-    TOOL_RESULT_MAX_ESTIMATED_TOKENS = 27_500
-    TOOL_RESULT_PREVIEW_MAX_ESTIMATED_TOKENS = 7000
+    TOOL_RESULT_MAX_ESTIMATED_TOKENS = CAS_TOOL_OUTPUT_TOKEN_THRESHOLD
+    TOOL_RESULT_PREVIEW_MAX_ESTIMATED_TOKENS = CAS_TOOL_OUTPUT_PREVIEW_MAX_TOKENS
     TOOL_RESULT_IMAGES_MAX_CONTEXT_BYTES = 2 * 1024 * 1024
     EMPTY_OUTPUT_RETRY_ATTEMPTS = 3
     EMPTY_OUTPUT_RETRY_WAIT_MIN_S = 1
@@ -209,10 +217,18 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if llm_resp.completion_text:
             parts.append(TextPart(text=llm_resp.completion_text))
         if len(parts) == 0:
-            logger.warning("LLM returned empty assistant message with no tool calls.")
-        await self._append_context_messages(
-            [Message(role="assistant", content=parts)], record_response=True
-        )
+            event = getattr(getattr(self.run_context, "context", None), "event", None)
+            if not bool(getattr(event, "_has_send_oper", False)):
+                logger.warning(
+                    "LLM returned empty assistant message with no tool calls."
+                )
+                await self._append_context_messages(
+                    [Message(role="assistant", content=parts)], record_response=True
+                )
+        else:
+            await self._append_context_messages(
+                [Message(role="assistant", content=parts)], record_response=True
+            )
 
         try:
             await self.agent_hooks.on_llm_response(self.run_context, llm_resp)
@@ -461,8 +477,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         *,
         tool_call_id: str,
         content: str,
+        tool_name: str | None = None,
     ) -> str:
-        if self.tool_result_overflow_dir is None or self.read_tool is None:
+        if tool_name in CAS_EXEMPT_TOOL_NAMES or content.startswith(
+            TOOL_OUTPUT_REF_PREFIX
+        ):
             return content
 
         estimated_tokens = self._tool_result_token_counter.count_tokens(
@@ -470,6 +489,32 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         )
         if estimated_tokens <= self.TOOL_RESULT_MAX_ESTIMATED_TOKENS:
             return content
+
+        if self.tool_result_overflow_dir is None or self.read_tool is None:
+            try:
+                ref = await asyncio.to_thread(
+                    get_cas_store().put_tool_output,
+                    content,
+                    estimated_tokens=estimated_tokens,
+                )
+                if self.req is not None:
+                    from astrbot.core.astr_agent_runtime.tools.cas_tools import (
+                        ReadToolOutputTool,
+                    )
+
+                    if self.req.func_tool is None:
+                        self.req.func_tool = ToolSet()
+                    if self.req.func_tool.get_tool("read_tool_output") is None:
+                        self.req.func_tool.add_tool(ReadToolOutputTool())
+                return format_tool_output_cas_handle(content, ref)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to spill oversized tool result %s to CAS: %s",
+                    tool_call_id,
+                    exc,
+                    exc_info=True,
+                )
+                return content
 
         preview = self._truncate_tool_result_preview(content, tool_call_id=tool_call_id)
         try:
@@ -589,7 +634,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """
         request_id = new_event_id()
         await self._flush_pending_response()
-        payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
+        payload["contexts"] = self._sanitize_contexts_for_provider(
+            self._float_temporary_parts_to_tail(contexts)
+        )
         if self._events.active:
             if completed := self._finish_message():
                 await self._events.emit(completed)
@@ -858,6 +905,18 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             if has_stream_output:
                                 return
                         except EmptyModelOutputError:
+                            event = getattr(
+                                getattr(self.run_context, "context", None),
+                                "event",
+                                None,
+                            )
+                            if bool(getattr(event, "_has_send_oper", False)):
+                                logger.info(
+                                    "Chat Model %s returned empty output after a direct send operation; completing turn without retry.",
+                                    candidate_id,
+                                )
+                                yield LLMResponse(role="assistant", completion_text="")
+                                return
                             if has_stream_output:
                                 logger.warning(
                                     "Chat Model %s returned empty output after streaming started; skipping empty-output retry.",
@@ -904,6 +963,133 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             role="err",
             completion_text="All available chat models are unavailable.",
         )
+
+    @staticmethod
+    def _float_temporary_parts_to_tail(
+        contexts: list[Message] | list[dict[str, T.Any]],
+    ) -> list[Message] | list[dict[str, T.Any]]:
+        """Isolate non-tail temporary user parts at the message tail for tool loops.
+
+        During multi-step tool turns (R2..Rn), temporary ``_no_save`` parts attached
+        to an earlier user message sit between the persisted user prompt and the
+        subsequent tool call/result chain. Because those parts are stripped when the
+        next turn reloads history, leaving them mid-prefix invalidates the entire
+        post-user KV-cache prefix. Floating them to the tail keeps the persisted
+        prefix byte-identical between R2..Rn and Turn T+1 while preserving the
+        temporary context for the active tool turn.
+
+        Args:
+            contexts: Outgoing messages for a single provider request.
+
+        Returns:
+            Either ``contexts`` unchanged when no floating is needed, or a shallow
+            projected list with temporary user parts relocated to the tail.
+        """
+        if len(contexts) < 2:
+            return contexts
+
+        last_tool_or_assistant = -1
+        for idx in range(len(contexts) - 1, -1, -1):
+            item = contexts[idx]
+            role = item.role if isinstance(item, Message) else item.get("role")
+            if role in ("assistant", "tool"):
+                last_tool_or_assistant = idx
+                break
+        if last_tool_or_assistant <= 0:
+            return contexts
+
+        floated_parts: list[T.Any] = []
+        projected: list[T.Any] = []
+        changed = False
+        uses_dicts = any(isinstance(item, dict) for item in contexts)
+
+        for idx, item in enumerate(contexts):
+            if idx < last_tool_or_assistant:
+                if (
+                    isinstance(item, Message)
+                    and item.role == "user"
+                    and not item._no_save
+                    and isinstance(item.content, list)
+                ):
+                    kept = [
+                        p for p in item.content if not getattr(p, "_no_save", False)
+                    ]
+                    temp = [p for p in item.content if getattr(p, "_no_save", False)]
+                    if kept and temp:
+                        cloned = item.model_copy(update={"content": kept})
+                        cloned._no_save = item._no_save
+                        cloned._turn_continuation = item._turn_continuation
+                        projected.append(cloned)
+                        floated_parts.extend(temp)
+                        changed = True
+                        continue
+                elif (
+                    isinstance(item, dict)
+                    and item.get("role") == "user"
+                    and not item.get("_no_save")
+                    and isinstance(item.get("content"), list)
+                ):
+                    parts = item["content"]
+                    kept = [
+                        p
+                        for p in parts
+                        if not (isinstance(p, dict) and p.get("_no_save"))
+                    ]
+                    temp = [
+                        p for p in parts if isinstance(p, dict) and p.get("_no_save")
+                    ]
+                    if kept and temp:
+                        projected.append({**item, "content": kept})
+                        floated_parts.extend(temp)
+                        changed = True
+                        continue
+            projected.append(item)
+
+        if not changed or not floated_parts:
+            return contexts
+
+        tail = projected[-1]
+        if isinstance(tail, Message) and tail.role == "user":
+            if isinstance(tail.content, list):
+                merged_content = [*tail.content, *floated_parts]
+            elif isinstance(tail.content, str):
+                merged_content = [TextPart(text=tail.content), *floated_parts]
+            else:
+                merged_content = list(floated_parts)
+            cloned_tail = tail.model_copy(update={"content": merged_content})
+            cloned_tail._no_save = tail._no_save
+            cloned_tail._turn_continuation = tail._turn_continuation
+            projected[-1] = cloned_tail
+        elif isinstance(tail, dict) and tail.get("role") == "user":
+            tail_content = tail.get("content")
+            if isinstance(tail_content, list):
+                merged_dicts = [*tail_content, *floated_parts]
+            elif isinstance(tail_content, str):
+                merged_dicts = [{"type": "text", "text": tail_content}, *floated_parts]
+            else:
+                merged_dicts = list(floated_parts)
+            projected[-1] = {**tail, "content": merged_dicts}
+        elif uses_dicts:
+            projected.append(
+                {
+                    "role": "user",
+                    "content": [
+                        p.model_dump()
+                        if isinstance(p, ContentPart)
+                        else {k: v for k, v in p.items() if k != "_no_save"}
+                        if isinstance(p, dict)
+                        else p
+                        for p in floated_parts
+                    ],
+                }
+            )
+        else:
+            tail_msg = Message(role="user", content=floated_parts)
+            tail_msg._no_save = True
+            tail_msg._turn_continuation = True
+            projected.append(tail_msg)
+
+        return projected
 
     def _sanitize_contexts_for_provider(
         self,
@@ -1141,9 +1327,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     [
                         m
                         for i, m in enumerate(self.run_context.messages)
-                        if not (i == 0 and m.role == "system")
+                        if not (i == 0 and m.role == "system") and not m._no_save
                     ],
-                    include_temporary=True,
+                    include_temporary=False,
                 ),
                 "reason": reason,
                 "origin": origin,
@@ -1500,6 +1686,36 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
             self.req.append_tool_calls_result(tool_calls_result)
 
+            event = getattr(getattr(self.run_context, "context", None), "event", None)
+            end_turn_requested = bool(
+                event is not None
+                and getattr(event, "_has_send_oper", False)
+                and callable(getattr(event, "get_extra", None))
+                and event.get_extra("_send_message_to_user_end_turn", False)
+            )
+            if end_turn_requested:
+                if callable(getattr(event, "set_extra", None)):
+                    event.set_extra("_send_message_to_user_end_turn", False)
+                has_tool_error = any(
+                    isinstance(block.content, str)
+                    and block.content.startswith("error:")
+                    for block in tool_call_result_blocks
+                )
+                if (
+                    not has_tool_error
+                    and not image_parts
+                    and not self._pending_follow_ups
+                    and not self._is_stop_requested()
+                ):
+                    final_resp = LLMResponse(role="assistant", completion_text="")
+                    final_resp.usage = llm_resp.usage
+                    final_resp.context_token_usage = llm_resp.context_token_usage
+                    self.final_llm_resp = final_resp
+                    self.stats.end_time = time.time()
+                    self._transition_state(AgentState.DONE)
+                    self._resolve_unconsumed_follow_ups()
+                    return
+
             if tool_call_result_blocks:
                 await self._append_pending_follow_ups()
 
@@ -1621,6 +1837,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             inline_result = await self._materialize_large_tool_result(
                 tool_call_id=tool_call_id,
                 content=inline_result,
+                tool_name=tool_name,
             )
         return inline_result, cached_images
 
