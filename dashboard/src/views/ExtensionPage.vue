@@ -453,7 +453,7 @@ const updateDialogPluginLogo = computed(() => {
     v-model="configDialog"
     :persistent="configSubmitting"
     max-width="900"
-    max-height="min(860px, 82dvh)"
+    max-height="min(600px, calc(100dvh - 48px))"
     scrollable
   >
     <v-card class="dialog-compact">
