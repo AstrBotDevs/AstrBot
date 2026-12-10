@@ -340,7 +340,7 @@ CONFIG_METADATA_2 = {
                 "description": "消息平台适配器",
                 "type": "list",
                 "config_template": {
-                    "QQ 官方机器人(Websocket, 推荐)": {
+                    "QQ 官方机器人（Websocket, 推荐）": {
                         "id": "default",
                         "type": "qq_official",
                         "enable": True,
@@ -349,7 +349,7 @@ CONFIG_METADATA_2 = {
                         "enable_group_c2c": True,
                         "enable_guild_direct_message": True,
                     },
-                    "QQ 官方机器人(Webhook)": {
+                    "QQ 官方机器人（Webhook）": {
                         "id": "default",
                         "type": "qq_official_webhook",
                         "enable": True,
@@ -369,7 +369,7 @@ CONFIG_METADATA_2 = {
                         "ws_reverse_port": 6199,
                         "ws_reverse_token": "",
                     },
-                    "飞书(Lark)": {
+                    "飞书（Lark）": {
                         "id": "lark",
                         "type": "lark",
                         "enable": True,
@@ -391,7 +391,7 @@ CONFIG_METADATA_2 = {
                         "weixin_oc_long_poll_timeout_ms": 35_000,
                         "weixin_oc_api_timeout_ms": 120_000,
                     },
-                    "企业微信 (智能机器人)": {
+                    "企业微信（智能机器人）": {
                         "id": "wecom_ai_bot",
                         "type": "wecom_ai_bot",
                         "hint": "如果发现字段有异常，请重新创建",
@@ -443,7 +443,7 @@ CONFIG_METADATA_2 = {
                         "port": 6194,
                         "active_send_mode": False,
                     },
-                    "钉钉(DingTalk)": {
+                    "钉钉（DingTalk）": {
                         "id": "dingtalk",
                         "type": "dingtalk",
                         "enable": True,

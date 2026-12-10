@@ -476,6 +476,28 @@
             "confirmNotRegistered": "$confirm не зарегистрирован"
         }
     },
+    "platformTypes": {
+        "aiocqhttp": "OneBot v11",
+        "qq_official": "Официальный бот QQ (WebSocket)",
+        "qq_official_webhook": "Официальный бот QQ (Webhook)",
+        "lark": "Feishu (Lark)",
+        "weixin_oc": "Личный WeChat",
+        "wecom_ai_bot": "WeCom (умный бот)",
+        "wecom": "Приложение WeCom и обслуживание клиентов WeChat",
+        "weixin_official_account": "Официальный аккаунт WeChat",
+        "dingtalk": "DingTalk",
+        "telegram": "Telegram",
+        "discord": "Discord",
+        "misskey": "Misskey",
+        "slack": "Slack",
+        "line": "LINE",
+        "satori": "Satori",
+        "kook": "KOOK",
+        "mattermost": "Mattermost",
+        "vocechat": "VoceChat",
+        "matrix": "Matrix",
+        "webchat": "Web ChatUI"
+    },
     "conflicts": {
         "title": "Конфликт команд",
         "message": "Обнаружены конфликтующие команды. Это может привести к некорректной работе. Рекомендуется разрешить конфликты в панели «Управление командами».",

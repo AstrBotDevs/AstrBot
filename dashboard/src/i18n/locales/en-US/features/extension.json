@@ -476,6 +476,28 @@
       "confirmNotRegistered": "$confirm not properly registered"
     }
   },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ Official Bot (Websocket)",
+    "qq_official_webhook": "QQ Official Bot (Webhook)",
+    "lark": "Feishu (Lark)",
+    "weixin_oc": "Personal WeChat",
+    "wecom_ai_bot": "WeCom (Smart Bot)",
+    "wecom": "WeCom App & WeChat Customer Service",
+    "weixin_official_account": "WeChat Official Account",
+    "dingtalk": "DingTalk",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "LINE",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
+  },
   "conflicts": {
     "title": "Command Conflicts Detected",
     "message": "This will cause some commands to work abnormally. It is recommended to go to the [Command Management] panel to handle it.",
