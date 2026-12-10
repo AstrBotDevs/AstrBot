@@ -1122,3 +1122,32 @@ class TestContextManager:
         assert rounds[0][0] is messages[0]
         assert rounds[1][0] is messages[1]
         assert rounds[2][0] is messages[3]
+
+    @pytest.mark.asyncio
+    async def test_summary_compressor_retries_without_media_after_failure(self):
+        from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+
+        provider = MockProvider()
+        provider.text_chat = AsyncMock(
+            side_effect=[
+                TimeoutError(),
+                LLMResponse(role="assistant", completion_text="ok summary"),
+            ]
+        )
+        img = ImageURLPart(
+            image_url=ImageURLPart.ImageURL(url="data:image/png;base64,AA")
+        )
+        msgs = [
+            Message(role="system", content="sys"),
+            Message(role="user", content=[TextPart(text="hi"), img]),
+            Message(role="assistant", content="done"),
+        ]
+        result = await LLMSummaryCompressor(
+            provider=provider,  # type: ignore[arg-type]
+            keep_recent_ratio=0.0,
+        )(msgs)
+        assert [
+            "image_url" in str(call.kwargs["contexts"])
+            for call in provider.text_chat.await_args_list
+        ] == [True, False]
+        assert any("ok summary" in str(m.content) for m in result)

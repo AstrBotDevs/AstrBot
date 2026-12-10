@@ -347,7 +347,7 @@ class LogQueueHandler(logging.Handler):
                 **(
                     {
                         "trace_id": record.trace_id,
-                        "span_id": record.span_id,
+                        "span_id": getattr(record, "span_id", None),
                         "trace_flags": 1,
                     }
                     if getattr(record, "trace_id", None)

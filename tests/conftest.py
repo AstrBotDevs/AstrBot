@@ -35,80 +35,10 @@ _test_env = pytest.MonkeyPatch()
 _test_env.setenv("ASTRBOT_ROOT", _test_root.name)
 
 
-# ============================================================
-# 测试收集和排序
-# ============================================================
-
-
-def pytest_collection_modifyitems(session, config, items):  # noqa: ARG001
-    """重新排序测试：单元测试优先，集成测试在后。"""
-    unit_tests = []
-    integration_tests = []
-    deselected = []
-    profile = config.getoption("--test-profile") or os.environ.get(
-        "ASTRBOT_TEST_PROFILE", "all"
-    )
-
-    for item in items:
-        item_path = Path(str(item.path))
-        is_integration = "integration" in item_path.parts
-
-        if is_integration:
-            if item.get_closest_marker("integration") is None:
-                item.add_marker(pytest.mark.integration)
-            item.add_marker(pytest.mark.tier_d)
-            integration_tests.append(item)
-        else:
-            if item.get_closest_marker("unit") is None:
-                item.add_marker(pytest.mark.unit)
-            if any(
-                item.get_closest_marker(marker) is not None
-                for marker in ("platform", "provider", "slow")
-            ):
-                item.add_marker(pytest.mark.tier_c)
-            unit_tests.append(item)
-
-    # 单元测试 -> 集成测试
-    ordered_items = unit_tests + integration_tests
-    if profile == "blocking":
-        selected_items = []
-        for item in ordered_items:
-            if item.get_closest_marker("tier_c") or item.get_closest_marker("tier_d"):
-                deselected.append(item)
-            else:
-                selected_items.append(item)
-        if deselected:
-            config.hook.pytest_deselected(items=deselected)
-        items[:] = selected_items
-        return
-
-    items[:] = ordered_items
-
-
-def pytest_addoption(parser):
-    """增加测试执行档位选择。"""
-    parser.addoption(
-        "--test-profile",
-        action="store",
-        default=None,
-        choices=["all", "blocking"],
-        help="Select test profile. 'blocking' excludes auto-classified tier_c/tier_d tests.",
-    )
-
-
 def pytest_configure(config):
-    """注册自定义标记。"""
+    """Register cleanup hooks for the isolated test data root."""
     config.add_cleanup(_test_root.cleanup)
     config.add_cleanup(_test_env.undo)
-
-    config.addinivalue_line("markers", "unit: 单元测试")
-    config.addinivalue_line("markers", "integration: 集成测试")
-    config.addinivalue_line("markers", "slow: 慢速测试")
-    config.addinivalue_line("markers", "platform: 平台适配器测试")
-    config.addinivalue_line("markers", "provider: LLM Provider 测试")
-    config.addinivalue_line("markers", "db: 数据库相关测试")
-    config.addinivalue_line("markers", "tier_c: C-tier tests (optional / non-blocking)")
-    config.addinivalue_line("markers", "tier_d: D-tier tests (extended / integration)")
 
 
 def pytest_sessionfinish():
@@ -404,31 +334,6 @@ def provider_request():
         contexts=[],
         system_prompt="You are a helpful assistant.",
     )
-
-
-# ============================================================
-# 跳过条件
-# ============================================================
-
-
-def pytest_runtest_setup(item):
-    """在测试运行前检查跳过条件。"""
-    # 跳过需要 API Key 但未设置的 Provider 测试
-    if item.get_closest_marker("provider"):
-        if not os.environ.get("TEST_PROVIDER_API_KEY"):
-            pytest.skip("TEST_PROVIDER_API_KEY not set")
-
-    # 跳过需要特定平台的测试
-    if item.get_closest_marker("platform"):
-        required_platform = None
-        marker = item.get_closest_marker("platform")
-        if marker and marker.args:
-            required_platform = marker.args[0]
-
-        if required_platform and not os.environ.get(
-            f"TEST_{required_platform.upper()}_ENABLED"
-        ):
-            pytest.skip(f"TEST_{required_platform.upper()}_ENABLED not set")
 
 
 @pytest_asyncio.fixture

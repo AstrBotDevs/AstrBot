@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import shlex
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from astrbot.api import logger
+from astrbot.core import sp
 
 from ..olayer import (
     BrowserComponent,
@@ -24,6 +25,27 @@ except ImportError:
     logger.warning(
         "shipyard_neo_sdk is not installed. ShipyardNeoBooter will not work without it."
     )
+
+
+NEO_WORKSPACE_PREF_KEY = "shipyard_neo_workspace"
+
+
+def _normalize_neo_path(path: str) -> str:
+    """Normalize explicit ``/workspace`` absolute aliases to workspace-relative paths."""
+    p = PurePosixPath(path)
+    if p.parts[:2] == ("/", "workspace"):
+        return PurePosixPath(*p.parts[2:]).as_posix() if len(p.parts) > 2 else "."
+    return path
+
+
+async def _ignore_404(awaitable: Any) -> Any:
+    """Await *awaitable*, returning ``None`` on Bay HTTP 404 and re-raising everything else."""
+    try:
+        return await awaitable
+    except Exception as exc:
+        if getattr(exc, "status_code", None) != 404:
+            raise
+        return None
 
 
 def _maybe_model_dump(value: Any) -> dict[str, Any]:
@@ -174,8 +196,9 @@ class NeoFileSystemComponent(FileSystemComponent):
         mode: int = 0o644,
     ) -> dict[str, Any]:
         _ = mode
-        await self._sandbox.filesystem.write_file(path, content)
-        return {"success": True, "path": path}
+        rel_path = _normalize_neo_path(path)
+        await self._sandbox.filesystem.write_file(rel_path, content)
+        return {"success": True, "path": rel_path}
 
     async def read_file(
         self,
@@ -185,10 +208,11 @@ class NeoFileSystemComponent(FileSystemComponent):
         limit: int | None = None,
     ) -> dict[str, Any]:
         _ = encoding
-        content = await self._sandbox.filesystem.read_file(path)
+        rel_path = _normalize_neo_path(path)
+        content = await self._sandbox.filesystem.read_file(rel_path)
         return {
             "success": True,
-            "path": path,
+            "path": rel_path,
             "content": _slice_content_by_lines(
                 content,
                 offset=offset,
@@ -222,7 +246,8 @@ class NeoFileSystemComponent(FileSystemComponent):
         encoding: str = "utf-8",
     ) -> dict[str, Any]:
         _ = encoding
-        content = await self._sandbox.filesystem.read_file(path)
+        rel_path = _normalize_neo_path(path)
+        content = await self._sandbox.filesystem.read_file(rel_path)
         occurrences = content.count(old_string)
         if occurrences == 0:
             return {
@@ -236,10 +261,10 @@ class NeoFileSystemComponent(FileSystemComponent):
         else:
             updated = content.replace(old_string, new_string, 1)
             replacements = 1
-        await self._sandbox.filesystem.write_file(path, updated)
+        await self._sandbox.filesystem.write_file(rel_path, updated)
         return {
             "success": True,
-            "path": path,
+            "path": rel_path,
             "replacements": replacements,
         }
 
@@ -252,26 +277,29 @@ class NeoFileSystemComponent(FileSystemComponent):
     ) -> dict[str, Any]:
         _ = mode
         _ = encoding
-        await self._sandbox.filesystem.write_file(path, content)
-        return {"success": True, "path": path}
+        rel_path = _normalize_neo_path(path)
+        await self._sandbox.filesystem.write_file(rel_path, content)
+        return {"success": True, "path": rel_path}
 
     async def delete_file(self, path: str) -> dict[str, Any]:
-        await self._sandbox.filesystem.delete(path)
-        return {"success": True, "path": path}
+        rel_path = _normalize_neo_path(path)
+        await self._sandbox.filesystem.delete(rel_path)
+        return {"success": True, "path": rel_path}
 
     async def list_dir(
         self,
         path: str = ".",
         show_hidden: bool = False,
     ) -> dict[str, Any]:
-        entries = await self._sandbox.filesystem.list_dir(path)
+        rel_path = _normalize_neo_path(path)
+        entries = await self._sandbox.filesystem.list_dir(rel_path)
         data = []
         for entry in entries:
             item = _maybe_model_dump(entry)
             if not show_hidden and str(item.get("name", "")).startswith("."):
                 continue
             data.append(item)
-        return {"success": True, "path": path, "entries": data}
+        return {"success": True, "path": rel_path, "entries": data}
 
 
 class NeoBrowserComponent(BrowserComponent):
@@ -355,11 +383,14 @@ class ShipyardNeoBooter(ComputerBooter):
         access_token: str,
         profile: str = "",
         ttl: int = 3600,
+        workspace_key: str | None = None,
     ) -> None:
         self._endpoint_url = endpoint_url
-        self._access_token = access_token
+        self._access_token = (access_token or "").strip()
         self._profile = profile.strip() if profile else ""
         self._ttl = ttl
+        self._workspace_key = workspace_key
+        self._cargo_id: str | None = None
         self._client: BayClient | None = None
         self._sandbox: Sandbox | None = None
         self._bay_manager: Any = None  # BayContainerManager when auto-started
@@ -367,6 +398,12 @@ class ShipyardNeoBooter(ComputerBooter):
         self._python: PythonComponent | None = None
         self._shell: ShellComponent | None = None
         self._browser: BrowserComponent | None = None
+
+    @property
+    def cargo_id(self) -> str | None:
+        if self._sandbox is not None:
+            return getattr(self._sandbox, "cargo_id", None) or self._cargo_id
+        return self._cargo_id
 
     @property
     def bay_client(self) -> Any:
@@ -393,14 +430,11 @@ class ShipyardNeoBooter(ComputerBooter):
         ep = (self._endpoint_url or "").strip()
         return not ep or ep == self.AUTO_SENTINEL
 
-    async def boot(self, session_id: str) -> None:
-        _ = session_id
-
-        # --- Auto-start Bay if needed ---
+    async def _ensure_connection(self) -> tuple[str, str]:
+        """Resolve Bay endpoint and access token, auto-starting Bay when configured."""
         if self.is_auto_mode:
             from .bay_manager import BayContainerManager
 
-            # Clean up previous manager if re-booting
             if self._bay_manager is not None:
                 await self._bay_manager.close_client()
 
@@ -408,7 +442,6 @@ class ShipyardNeoBooter(ComputerBooter):
             self._bay_manager = BayContainerManager()
             self._endpoint_url = await self._bay_manager.ensure_running()
             await self._bay_manager.wait_healthy()
-            # Read auto-provisioned credentials
             if not self._access_token:
                 self._access_token = await self._bay_manager.read_credentials()
             logger.info("[Computer] Bay auto-started at %s", self._endpoint_url)
@@ -425,9 +458,16 @@ class ShipyardNeoBooter(ComputerBooter):
                 "or ensure Bay's credentials.json is accessible for auto-discovery."
             )
 
+        return self._endpoint_url.rstrip("/"), self._access_token
+
+    async def boot(self, session_id: str) -> None:
+        _ = session_id
+
+        endpoint, token = await self._ensure_connection()
+
         self._client = BayClient(
-            endpoint_url=self._endpoint_url,
-            access_token=self._access_token,
+            endpoint_url=endpoint,
+            access_token=token,
         )
         await self._client.__aenter__()
 
@@ -436,13 +476,19 @@ class ShipyardNeoBooter(ComputerBooter):
         # honoured as an explicit choice, including "python-default".
         resolved_profile = await self._resolve_profile(self._client)
 
-        self._sandbox = await self._client.create_sandbox(
-            profile=resolved_profile,
-            ttl=self._ttl,
-        )
-
-        # --- Readiness gate: wait until sandbox session is READY ---
-        await self._wait_until_ready(self._sandbox)
+        if self._workspace_key:
+            self._sandbox, self._cargo_id = await self._boot_persistent_sandbox(
+                self._client,
+                workspace_key=self._workspace_key,
+                profile=resolved_profile,
+            )
+        else:
+            self._sandbox = await self._client.create_sandbox(
+                profile=resolved_profile,
+                ttl=self._ttl,
+            )
+            await self._wait_until_ready(self._sandbox)
+            self._cargo_id = getattr(self._sandbox, "cargo_id", None)
 
         self._shell = NeoShellComponent(self._sandbox)
         self._fs = NeoFileSystemComponent(self._sandbox, self._shell)
@@ -454,12 +500,156 @@ class ShipyardNeoBooter(ComputerBooter):
         )
 
         logger.info(
-            "Got Shipyard Neo sandbox: %s (profile=%s, capabilities=%s, auto=%s)",
+            "Got Shipyard Neo sandbox: %s (profile=%s, cargo=%s, capabilities=%s, auto=%s)",
             self._sandbox.id,
             resolved_profile,
+            self._cargo_id,
             list(caps),
             bool(self._bay_manager),
         )
+
+    async def _boot_persistent_sandbox(
+        self,
+        client: Any,
+        *,
+        workspace_key: str,
+        profile: str,
+    ) -> tuple[Sandbox, str]:
+        """Reuse or create a sandbox bound to a persistent external cargo for *workspace_key*."""
+        endpoint = self._endpoint_url.rstrip("/")
+        raw_saved = await sp.session_get(workspace_key, NEO_WORKSPACE_PREF_KEY)
+        saved = (
+            raw_saved
+            if isinstance(raw_saved, dict) and raw_saved.get("endpoint") == endpoint
+            else {}
+        )
+        cargo_id: str | None = saved.get("cargo_id")
+        saved_sandbox_id: str | None = saved.get("sandbox_id")
+        saved_profile: str | None = saved.get("profile")
+
+        # 1. Reuse live/idle sandbox when profile matches; clean up stale/terminal references.
+        if saved_sandbox_id and cargo_id:
+            existing = await _ignore_404(client.get_sandbox(saved_sandbox_id))
+            if existing is not None:
+                status = getattr(existing.status, "value", str(existing.status))
+                same_cargo = getattr(existing, "cargo_id", None) in {None, cargo_id}
+                if (
+                    saved_profile == profile
+                    and same_cargo
+                    and status in {"ready", "idle", "starting"}
+                ):
+                    self._sandbox, self._cargo_id = existing, cargo_id
+                    if status == "starting":
+                        await self._wait_until_ready(existing)
+                    return existing, cargo_id
+                if saved_profile != profile or (
+                    same_cargo and status in {"failed", "expired"}
+                ):
+                    await _ignore_404(existing.delete())
+
+        # 2. Attach existing cargo (self-heal on 404).
+        sandbox: Sandbox | None = None
+        if cargo_id:
+            sandbox = await _ignore_404(
+                client.create_sandbox(profile=profile, cargo_id=cargo_id, ttl=self._ttl)
+            )
+            if sandbox is None:
+                logger.warning(
+                    "[Computer] Persisted cargo %s not found for %s; creating a new one",
+                    cargo_id,
+                    workspace_key,
+                )
+                cargo_id = None
+
+        # 3. First boot (or cargo lost): create external cargo and persist before sandbox boot.
+        if not cargo_id:
+            # SDK 0.2.0 cargos.create() sends empty body when size_limit_mb is None (Bay 422).
+            cargo_id = (await client._http.post("/v1/cargos", json={}))["id"]
+            try:
+                await sp.session_put(
+                    workspace_key,
+                    NEO_WORKSPACE_PREF_KEY,
+                    {
+                        "endpoint": endpoint,
+                        "cargo_id": cargo_id,
+                        "sandbox_id": None,
+                        "profile": profile,
+                    },
+                )
+            except BaseException:
+                await client.cargos.delete(cargo_id)
+                raise
+            sandbox = await client.create_sandbox(
+                profile=profile, cargo_id=cargo_id, ttl=self._ttl
+            )
+
+        assert sandbox is not None
+        self._sandbox, self._cargo_id = sandbox, cargo_id
+        await sp.session_put(
+            workspace_key,
+            NEO_WORKSPACE_PREF_KEY,
+            {
+                "endpoint": endpoint,
+                "cargo_id": cargo_id,
+                "sandbox_id": sandbox.id,
+                "profile": profile,
+            },
+        )
+        await self._wait_until_ready(sandbox)
+        return sandbox, cargo_id
+
+    async def get_workspace_status(self, session_id: str) -> dict[str, Any]:
+        saved = await sp.session_get(session_id, NEO_WORKSPACE_PREF_KEY)
+        endpoint = (self._endpoint_url or "").strip().rstrip("/")
+        saved_dict = (
+            saved
+            if isinstance(saved, dict)
+            and (self.is_auto_mode or saved.get("endpoint") == endpoint)
+            else {}
+        )
+        return {
+            "profile": (
+                getattr(self._sandbox, "profile", None)
+                or saved_dict.get("profile")
+                or self._profile
+                or self.DEFAULT_PROFILE
+            ),
+            "sandbox_id": getattr(self._sandbox, "id", None)
+            or saved_dict.get("sandbox_id"),
+            "workspace_id": self.cargo_id or saved_dict.get("cargo_id"),
+        }
+
+    async def reset_workspace(self, session_id: str) -> str | None:
+        saved = await sp.session_get(session_id, NEO_WORKSPACE_PREF_KEY)
+        if not isinstance(saved, dict):
+            return None
+
+        cargo_id = saved.get("cargo_id")
+        sandbox_id = saved.get("sandbox_id")
+        if cargo_id:
+            had_manager = self._bay_manager is not None
+            try:
+                endpoint, token = await self._ensure_connection()
+                saved_endpoint = (saved.get("endpoint") or "").rstrip("/")
+                if saved_endpoint and saved_endpoint != endpoint:
+                    raise ValueError(
+                        f"Persisted workspace belongs to {saved_endpoint}, not {endpoint}."
+                    )
+                async with BayClient(
+                    endpoint_url=endpoint, access_token=token
+                ) as client:
+                    if sandbox_id:
+                        sb = await _ignore_404(client.get_sandbox(sandbox_id))
+                        if sb is not None:
+                            await _ignore_404(sb.delete())
+                    await _ignore_404(client.cargos.delete(cargo_id))
+            finally:
+                if not had_manager and self._bay_manager is not None:
+                    await self._bay_manager.close_client()
+                    self._bay_manager = None
+
+        await sp.session_remove(session_id, NEO_WORKSPACE_PREF_KEY)
+        return cargo_id
 
     async def _wait_until_ready(self, sandbox: Sandbox) -> None:
         """Poll sandbox status until READY, or raise on FAILED / timeout.
@@ -657,9 +847,8 @@ class ShipyardNeoBooter(ComputerBooter):
     async def upload_file(self, path: str, file_name: str) -> dict:
         if self._sandbox is None:
             raise RuntimeError("ShipyardNeoBooter is not initialized.")
-        with open(path, "rb") as f:
-            content = f.read()
-        remote_path = file_name.lstrip("/")
+        content = Path(path).read_bytes()
+        remote_path = _normalize_neo_path(file_name).lstrip("/")
         await self._sandbox.filesystem.upload(remote_path, content)
         logger.info("[Computer] File uploaded to Neo sandbox: %s", remote_path)
         return {
@@ -671,12 +860,13 @@ class ShipyardNeoBooter(ComputerBooter):
     async def download_file(self, remote_path: str, local_path: str) -> None:
         if self._sandbox is None:
             raise RuntimeError("ShipyardNeoBooter is not initialized.")
-        content = await self._sandbox.filesystem.download(remote_path.lstrip("/"))
-        local_dir = os.path.dirname(local_path)
-        if local_dir:
-            os.makedirs(local_dir, exist_ok=True)
-        with open(local_path, "wb") as f:
-            f.write(cast(bytes, content))
+        content = await self._sandbox.filesystem.download(
+            _normalize_neo_path(remote_path).lstrip("/")
+        )
+        local_target = Path(local_path)
+        if local_target.parent:
+            local_target.parent.mkdir(parents=True, exist_ok=True)
+        local_target.write_bytes(cast(bytes, content))
         logger.info(
             "[Computer] File downloaded from Neo sandbox: %s -> %s",
             remote_path,
@@ -698,5 +888,7 @@ class ShipyardNeoBooter(ComputerBooter):
             )
             return healthy
         except Exception as e:
+            if getattr(e, "status_code", None) == 404:
+                return False
             logger.error(f"Error checking Shipyard Neo sandbox availability: {e}")
-            return False
+            raise

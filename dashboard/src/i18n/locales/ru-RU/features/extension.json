@@ -69,9 +69,10 @@
         "system": "Системный",
         "loading": "Загрузка...",
         "installed": "Установлен",
+        "loadFailed": "Ошибка загрузки",
         "preset": "Предустановлен",
         "unknown": "Неизвестно",
-        "unsupported": "Не поддерживается"
+        "unsupported": "Несовместимая версия"
     },
     "tooltips": {
         "enable": "Включить",
@@ -252,12 +253,6 @@
             "confirm": "Продолжить",
             "cancel": "Отмена"
         },
-        "versionSupport": {
-            "title": "Предупреждение о версии",
-            "message": "Требуемая плагином версия AstrBot не совпадает с вашей текущей версией. Вы можете продолжить установку на свой страх и риск.",
-            "confirm": "Игнорировать и установить",
-            "cancel": "Отмена"
-        },
         "forceUpdate": {
             "title": "Новых версий не найдено",
             "message": "Новых версий не обнаружено. Выполнить принудительную переустановку из удаленного репозитория?",
@@ -317,6 +312,7 @@
         "pluginDisabled": "Этот плагин сейчас отключён. Включите его, чтобы открыть страницу.",
         "pluginViewNotFound": "Представление плагина не найдено",
         "pluginViewLoadFailed": "Не удалось загрузить представление плагина",
+        "incompatibleAstrbotVersion": "Плагин несовместим с текущей версией AstrBot.",
         "missingMarketPluginId": "Эта запись источника не содержит идентификаторов плагина, поэтому его нельзя установить из магазина",
         "sourceBindSuccess": "Источник плагина обновлен",
         "validatingPlugin": "Проверка плагина...",
@@ -479,6 +475,28 @@
         "errors": {
             "confirmNotRegistered": "$confirm не зарегистрирован"
         }
+    },
+    "platformTypes": {
+        "aiocqhttp": "OneBot v11",
+        "qq_official": "Официальный бот QQ (WebSocket)",
+        "qq_official_webhook": "Официальный бот QQ (Webhook)",
+        "lark": "Feishu (Lark)",
+        "weixin_oc": "Личный WeChat",
+        "wecom_ai_bot": "WeCom (умный бот)",
+        "wecom": "Приложение WeCom и обслуживание клиентов WeChat",
+        "weixin_official_account": "Официальный аккаунт WeChat",
+        "dingtalk": "DingTalk",
+        "telegram": "Telegram",
+        "discord": "Discord",
+        "misskey": "Misskey",
+        "slack": "Slack",
+        "line": "LINE",
+        "satori": "Satori",
+        "kook": "KOOK",
+        "mattermost": "Mattermost",
+        "vocechat": "VoceChat",
+        "matrix": "Matrix",
+        "webchat": "Web ChatUI"
     },
     "conflicts": {
         "title": "Конфликт команд",

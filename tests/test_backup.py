@@ -1,9 +1,11 @@
 """备份功能单元测试"""
 
+import asyncio
 import hashlib
 import json
 import os
 import re
+import shutil
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -262,6 +264,35 @@ class TestAstrBotExporter:
             assert "manifest.json" in namelist
             assert "databases/main_db.json" in namelist
             assert "config/cmd_config.json" in namelist
+
+    @pytest.mark.asyncio
+    async def test_main_db_export_failure_aborts_and_preserves_concurrent_archive(
+        self, temp_backup_dir, tmp_path, monkeypatch
+    ):
+        """A table export error aborts and removes only its own partial ZIP."""
+        empty = MagicMock()
+        empty.scalars.return_value.all.return_value = []
+        ok_db, bad_db = MagicMock(), MagicMock()
+        ok_db.get_db.return_value.__aenter__ = AsyncMock(
+            return_value=AsyncMock(execute=AsyncMock(return_value=empty))
+        )
+        bad_db.get_db.return_value.__aenter__ = AsyncMock(
+            return_value=AsyncMock(
+                execute=AsyncMock(side_effect=[None, RuntimeError("boom")])
+            )
+        )
+        monkeypatch.setattr("astrbot.core.backup.exporter.get_backup_directories", lambda: {})
+        fixed = MagicMock(now=MagicMock(return_value=datetime(2026, 1, 2, 3, 4, 5)))
+        monkeypatch.setattr("astrbot.core.backup.exporter.datetime", fixed)
+
+        cfg = str(tmp_path / "missing.json")
+        ok_res, bad_res = await asyncio.gather(
+            AstrBotExporter(ok_db, config_path=cfg).export_all(str(temp_backup_dir)),
+            AstrBotExporter(bad_db, config_path=cfg).export_all(str(temp_backup_dir)),
+            return_exceptions=True,
+        )
+        assert isinstance(bad_res, RuntimeError)
+        assert isinstance(ok_res, str) and list(temp_backup_dir.glob("*.zip")) == [Path(ok_res)]
 
 
 class TestAstrBotImporter:
@@ -636,6 +667,32 @@ class TestAstrBotImporter:
         assert any("不存在" in err for err in result.errors)
 
     @pytest.mark.asyncio
+    async def test_attachment_relocation_rejects_symlink_escape(
+        self, mock_main_db, tmp_path, require_symlink
+    ):
+        """Reject relocated attachment writes escaping the target directory."""
+        attachment_dir = tmp_path / "attachments"
+        attachment_dir.mkdir()
+        outside = tmp_path / "outside.txt"
+        outside.write_bytes(b"keep")
+        (attachment_dir / "test-id.txt").symlink_to(outside)
+        archive = tmp_path / "backup.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("files/attachments/test-id.txt", "replacement")
+
+        importer = AstrBotImporter(mock_main_db, config_path=str(tmp_path / "cmd_config.json"))
+        result = ImportResult()
+        with zipfile.ZipFile(archive) as zf:
+            count = await importer._import_attachments(
+                zf, [{"attachment_id": "test-id", "path": "/old/attachments/uploaded.txt"}], result
+            )
+
+        assert count == 0
+        assert not result.success and any("outside" in e for e in result.errors)
+        assert outside.read_bytes() == b"keep"
+        mock_main_db.get_db.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_import_invalid_zip(self, mock_main_db, tmp_path):
         """测试导入无效的 ZIP 文件"""
         # 创建一个无效的文件
@@ -683,33 +740,25 @@ class TestAstrBotImporter:
         assert any("主版本不兼容" in err for err in result.errors)
 
     @pytest.mark.asyncio
-    async def test_import_replace_fails_when_clear_main_db_fails(
-        self, mock_main_db, tmp_path
-    ):
-        """测试 replace 模式下主库清空失败会直接终止导入"""
-        zip_path = tmp_path / "valid_backup.zip"
-        manifest = {
-            "version": "1.1",
-            "astrbot_version": VERSION,
-            "tables": {"platform_stats": 0},
-        }
-        main_data = {"platform_stats": []}
-        with zipfile.ZipFile(zip_path, "w") as zf:
-            zf.writestr("manifest.json", json.dumps(manifest))
-            zf.writestr("databases/main_db.json", json.dumps(main_data))
-
-        importer = AstrBotImporter(main_db=mock_main_db)
-        importer._clear_main_db = AsyncMock(
-            side_effect=DatabaseClearError("清空表 platform_stats 失败: db locked")
-        )
-        importer._import_main_database = AsyncMock(return_value={})
-
-        result = await importer.import_all(str(zip_path), mode="replace")
-
-        assert result.success is False
-        assert any("清空主数据库失败" in err for err in result.errors)
-        assert any("清空表 platform_stats 失败" in err for err in result.errors)
-        importer._import_main_database.assert_not_awaited()
+    async def test_import_replace_fails_when_clear_main_db_fails(self, tmp_path):
+        """Replace mode aborts cleanly and preserves existing rows if clear fails."""
+        db = SQLiteDatabase(str(tmp_path / "main.db"))
+        await db.initialize()
+        try:
+            async with db.get_db() as s, s.begin():
+                s.add(UmoAlias(umo="keep", creator_sender_id="u1", user_alias="a"))
+            zp = tmp_path / "b.zip"
+            with zipfile.ZipFile(zp, "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"version": "1.1", "astrbot_version": VERSION}))
+                zf.writestr("databases/main_db.json", json.dumps({"platform_stats": []}))
+            imp = AstrBotImporter(main_db=db)
+            imp._clear_main_db = AsyncMock(side_effect=DatabaseClearError("locked"))
+            res = await imp.import_all(str(zp), mode="replace")
+            assert not res.success and any("清空主数据库失败" in e for e in res.errors)
+            async with db.get_db() as s:
+                assert [r.umo for r in (await s.execute(select(UmoAlias))).scalars()] == ["keep"]
+        finally:
+            await db.engine.dispose()
 
 
 class TestSecureFilename:
@@ -1082,6 +1131,45 @@ class TestModelMappings:
 
 class TestBackupIntegration:
     """备份集成测试"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("relocate", [False, True], ids=["same-root", "new-root"])
+    async def test_attachment_restore_paths(self, tmp_path, monkeypatch, relocate):
+        """Restore attachment bytes and update database paths after relocation."""
+        src_root = tmp_path / "source"
+        dst_root = tmp_path / "target" if relocate else src_root
+        src_data, dst_data = src_root / "data", dst_root / "data"
+        original = src_data / "attachments" / "uploaded.txt"
+        original.parent.mkdir(parents=True)
+        dst_data.mkdir(parents=True, exist_ok=True)
+        original.write_bytes(b"attachment payload")
+        source, target = (
+            SQLiteDatabase(str(src_data / "source.db")),
+            SQLiteDatabase(str(dst_data / "target.db")),
+        )
+        try:
+            monkeypatch.setenv("ASTRBOT_ROOT", str(src_root))
+            attachment = await source.insert_attachment(str(original), "file", "text/plain")
+            archive = await AstrBotExporter(
+                source, config_path=str(src_data / "cmd_config.json")
+            ).export_all(output_dir=str(tmp_path / "backups"))
+            original.unlink()
+
+            monkeypatch.setenv("ASTRBOT_ROOT", str(dst_root))
+            result = await AstrBotImporter(
+                target, config_path=str(dst_data / "cmd_config.json")
+            ).import_all(archive)
+
+            assert result.success and result.warnings == []
+            assert result.imported_files["attachments"] == 1
+            restored = await target.get_attachment_by_id(attachment.attachment_id)
+            restored_path = Path(restored.path)
+            assert restored_path.is_relative_to(dst_data / "attachments")
+            assert restored_path.read_bytes() == b"attachment payload"
+            assert (not original.exists()) if relocate else (restored_path == original)
+        finally:
+            await source.engine.dispose()
+            await target.engine.dispose()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -1821,3 +1909,138 @@ class TestBackupUploadLimits:
             {"upload_id": upload_id}, owner="alice"
         )
         assert result["size"] == 100
+
+
+@pytest.mark.asyncio
+async def test_kb_restore_preserves_sparse_document_ids(tmp_path):
+    """Restoring sparse KB documents preserves integer IDs for FAISS and FTS."""
+    from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB
+
+    orig_dir, rest_dir = tmp_path / "orig", tmp_path / "rest" / "kb1"
+    orig_dir.mkdir()
+    rest_dir.mkdir(parents=True)
+    vecs = {"alpha": [1.0, 0.0], "bravo": [0.5, 0.5], "charlie": [0.0, 1.0]}
+    provider = MagicMock(get_dim=MagicMock(return_value=2))
+    provider.get_embedding = AsyncMock(side_effect=lambda c: vecs[c])
+
+    orig = FaissVecDB(str(orig_dir / "doc.db"), str(orig_dir / "index.faiss"), provider)
+    await orig.initialize()
+    try:
+        for name in ("alpha", "bravo", "charlie"):
+            await orig.insert(name, id=name)
+        await orig.delete("bravo")
+        docs = await orig.document_storage.get_documents({})
+    finally:
+        await orig.close()
+
+    await AstrBotImporter(
+        MagicMock(), kb_root_dir=str(tmp_path / "rest")
+    )._import_kb_documents("kb1", {"documents": docs})
+    shutil.copyfile(orig_dir / "index.faiss", rest_dir / "index.faiss")
+
+    rest = FaissVecDB(str(rest_dir / "doc.db"), str(rest_dir / "index.faiss"), provider)
+    await rest.initialize()
+    try:
+        assert [r.data["doc_id"] for r in await rest.retrieve("charlie", k=1)] == [
+            "charlie"
+        ]
+        sparse = await rest.document_storage.search_sparse(["charlie"], limit=1)
+        assert [(d["id"], d["doc_id"]) for d in sparse] == [(3, "charlie")]
+        assert await rest.insert("alpha", id="delta") == 4
+    finally:
+        await rest.close()
+
+
+@pytest.mark.asyncio
+async def test_import_replace_preserves_db_on_checksum_or_write_failure(tmp_path):
+    """Bad checksums, empty payloads, and flush errors never wipe existing main DB."""
+    db = SQLiteDatabase(str(tmp_path / "main.db"))
+    await db.initialize()
+    try:
+        async with db.get_db() as s, s.begin():
+            s.add(UmoAlias(umo="keep", creator_sender_id="u1", user_alias="orig"))
+        imp = AstrBotImporter(main_db=db)
+        base_m = {"version": BACKUP_MANIFEST_VERSION, "astrbot_version": VERSION}
+        cases = [
+            ({**base_m, "checksums": {"databases/main_db.json": "sha256:" + "0" * 64}}, {"platform_stats": []}),
+            (base_m, {}),
+            (base_m, {"umo_aliases": [{"umo": "d", "creator_sender_id": "u1"}, {"umo": "d", "creator_sender_id": "u1"}]}),
+        ]
+        for idx, (manifest, payload) in enumerate(cases):
+            zp = tmp_path / f"bad_{idx}.zip"
+            with zipfile.ZipFile(zp, "w") as zf:
+                zf.writestr("manifest.json", json.dumps(manifest))
+                zf.writestr("databases/main_db.json", json.dumps(payload))
+            if idx == 0:
+                assert not imp.pre_check(str(zp)).valid
+            assert not (await imp.import_all(str(zp), mode="replace")).success
+        async with db.get_db() as s:
+            assert [r.umo for r in (await s.execute(select(UmoAlias))).scalars()] == ["keep"]
+    finally:
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_unloaded_kb_export_cleanup_and_sp_cache_invalidation(
+    tmp_path, monkeypatch
+):
+    """Unloaded KB doc.db export, targeted cleanup, manifest flags, and SP cache clear."""
+    from astrbot.core.db.vec_db.faiss_impl.document_storage import DocumentStorage
+    from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+    from astrbot.core.utils.shared_preferences import SharedPreferences
+
+    monkeypatch.setattr("astrbot.core.backup.exporter.get_backup_directories", lambda: {})
+    monkeypatch.setattr("astrbot.core.backup.importer.get_backup_directories", lambda: {})
+    db = SQLiteDatabase(str(tmp_path / "main.db"))
+    kb_root = tmp_path / "knowledge_base"
+    kb_root.mkdir()
+    kb_db = KBSQLiteDatabase(str(kb_root / "kb.db"))
+    test_sp = SharedPreferences(db_helper=db, json_storage_path=str(tmp_path / "sp.json"))
+    await db.initialize()
+    await kb_db.initialize()
+    try:
+        await test_sp.put_async("global", "global", "theme", "light")
+        async with kb_db.get_db() as s, s.begin():
+            s.add(KnowledgeBase(kb_id="kb-1", kb_name="Unloaded"))
+        kb_dir = kb_root / "kb-1"
+        kb_dir.mkdir()
+        storage = DocumentStorage(str(kb_dir / "doc.db"))
+        await storage.initialize()
+        try:
+            await storage.insert_document("c7", "hello", {"k": "v"}, integer_id=7)
+        finally:
+            await storage.close()
+
+        cfg = tmp_path / "cmd_config.json"
+        cfg.write_text("{}", encoding="utf-8")
+        kb_mgr = MagicMock(kb_db=kb_db, kb_insts={}, load_kbs=AsyncMock())
+        zp = await AstrBotExporter(db, kb_mgr, str(cfg)).export_all(str(tmp_path / "out"))
+
+        with zipfile.ZipFile(zp, "r") as zf:
+            manifest = json.loads(zf.read("manifest.json"))
+            docs = json.loads(zf.read("databases/kb_kb-1/documents.json"))["documents"]
+        assert manifest["has_config"] is True and manifest["has_knowledge_bases"] is True
+        assert [(d["id"], d["doc_id"]) for d in docs] == [(7, "c7")]
+
+        # Unsafe kb_id rejected; restore cleans kb-1 but keeps unrelated dir & invalidates SP
+        imp = AstrBotImporter(db, kb_mgr, str(cfg))
+        with pytest.raises(ValueError, match="unsafe kb_id"):
+            imp._validate_kb_metadata({"knowledge_bases": [{"kb_id": "../x"}]})
+        notes = kb_root / "manual_notes"
+        notes.mkdir()
+        test_sp.put("theme", "dark", scope="global", scope_id="global")
+
+        svc = BackupService(db=db, core_lifecycle=MagicMock(kb_manager=kb_mgr, astrbot_config={}))
+        svc.data_dir, svc.backup_dir = str(tmp_path), str(tmp_path / "out")
+        svc._init_task("t1", "import", "pending")
+        with patch("astrbot.dashboard.services.backup_service.sp", test_sp):
+            await svc.background_import_task("t1", zp)
+
+        assert svc.backup_tasks["t1"]["status"] == "completed"
+        assert notes.exists() and (kb_root / "kb.db").exists()
+        assert await test_sp.get_async("global", "global", "theme") == "light"
+    finally:
+        await test_sp.close()
+        await kb_db.engine.dispose()
+        await db.engine.dispose()

@@ -14,7 +14,7 @@ from typing import Any
 
 import jwt
 
-from astrbot.core import logger
+from astrbot.core import logger, sp
 from astrbot.core.backup.exporter import AstrBotExporter
 from astrbot.core.backup.importer import AstrBotImporter
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
@@ -233,6 +233,8 @@ class BackupService:
     async def background_export_task(self, task_id: str) -> None:
         try:
             self._update_progress(task_id, status="processing", message="正在初始化...")
+            if sp.db_helper is self.db:
+                await sp.flush()
             kb_manager = getattr(self.core_lifecycle, "kb_manager", None)
             exporter = AstrBotExporter(
                 main_db=self.db,
@@ -469,6 +471,8 @@ class BackupService:
     async def background_import_task(self, task_id: str, zip_path: str) -> None:
         try:
             self._update_progress(task_id, status="processing", message="正在初始化...")
+            if sp.db_helper is self.db:
+                await sp.flush()
             kb_manager = getattr(self.core_lifecycle, "kb_manager", None)
             importer = AstrBotImporter(
                 main_db=self.db,
@@ -479,6 +483,9 @@ class BackupService:
                 zip_path=zip_path,
                 mode="replace",
                 progress_callback=self._make_progress_callback(task_id),
+                on_main_db_imported=(
+                    sp.invalidate_cache if sp.db_helper is self.db else None
+                ),
             )
 
             if result.success:
@@ -532,7 +539,7 @@ class BackupService:
             raise BackupServiceError("服务器配置错误")
 
         try:
-            jwt.decode(
+            payload = jwt.decode(
                 token,
                 jwt_secret,
                 algorithms=["HS256"],
@@ -546,6 +553,12 @@ class BackupService:
             raise BackupServiceError("Token 已过期，请刷新页面后重试") from exc
         except jwt.InvalidTokenError as exc:
             raise BackupServiceError("Token 无效") from exc
+
+        if "token_type" in payload:
+            raise BackupServiceError("Token 无效")
+        username = payload.get("username")
+        if not isinstance(username, str) or not username.strip():
+            raise BackupServiceError("Token 无效")
 
         filename = self._validate_backup_filename(filename, missing="缺少参数 filename")
         file_path = os.path.join(self.backup_dir, filename)

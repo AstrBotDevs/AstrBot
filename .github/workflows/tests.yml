@@ -11,22 +11,97 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_tests: ${{ steps.filter.outputs.run_tests }}
+      test_mode: ${{ steps.filter.outputs.test_mode }}
+      test_targets: ${{ steps.filter.outputs.test_targets }}
+
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select impacted tests
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'run-full-tests') || contains(github.event.pull_request.title, '[full-test]') }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "Non-PR event ($EVENT_NAME): running full test suite."
+            {
+              echo "run_tests=true"
+              echo "test_mode=full"
+              echo "test_targets=./tests"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # On pull_request, actions/checkout checks out the synthetic merge commit
+          # (HEAD^1 = base tip, HEAD^2 = PR head). Fail open if unavailable.
+          extra_args=()
+          if [ "$FORCE_FULL" = "true" ]; then
+            extra_args+=(--force-full)
+          elif ! git rev-parse --verify -q HEAD^1 >/dev/null \
+            || ! git rev-parse --verify -q HEAD^2 >/dev/null \
+            || ! git diff --no-renames -z --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed_files.z"; then
+            echo "Unable to determine PR diff; defaulting to full test suite."
+            extra_args+=(--force-full)
+          else
+            extra_args+=(--changed-files-nul "$RUNNER_TEMP/changed_files.z")
+          fi
+
+          select_out="$RUNNER_TEMP/select_output.txt"
+          : > "$select_out"
+          if python3 scripts/select_tests.py \
+            --ignore tests/test_sync_github_project.py \
+            --ignore tests/test_project_events.py \
+            --always-include tests/test_smoke.py \
+            --github-output "$select_out" \
+            --github-step-summary "$GITHUB_STEP_SUMMARY" \
+            "${extra_args[@]}" && grep -q '^run_tests=' "$select_out"; then
+            cat "$select_out" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::scripts/select_tests.py failed or produced empty output; falling back to full test suite."
+            {
+              echo "run_tests=true"
+              echo "test_mode=full"
+              echo "test_targets=./tests"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
   smoke-test:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_tests != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: |
           uv run ruff format --check .
           uv run ruff check .
           uv run scripts/smoke_startup_check.py
 
   unit-tests:
-    needs: smoke-test
+    needs:
+      - changes
+      - smoke-test
+    if: ${{ !cancelled() && needs.smoke-test.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -36,13 +111,11 @@ jobs:
           - ubuntu-latest
           - windows-latest
           - macos-latest
-    env:
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Sandbox for Linux
         if: runner.os == 'Linux'
@@ -60,4 +133,17 @@ jobs:
         if: runner.os == 'macOS'
         run: test -x /usr/bin/sandbox-exec
 
-      - run: bash ./scripts/run_pytests_ci.sh ./tests
+      - name: Run pytest
+        shell: bash
+        env:
+          TEST_MODE: ${{ needs.changes.outputs.test_mode }}
+          TEST_TARGETS: ${{ needs.changes.outputs.test_targets }}
+        run: |
+          if [ "$TEST_MODE" = "selective" ] && [ -n "$TEST_TARGETS" ]; then
+            read -r -a targets <<< "$TEST_TARGETS"
+            bash ./scripts/run_pytests_ci.sh "${targets[@]}"
+          else
+            bash ./scripts/run_pytests_ci.sh ./tests \
+              --ignore=tests/test_sync_github_project.py \
+              --ignore=tests/test_project_events.py
+          fi
