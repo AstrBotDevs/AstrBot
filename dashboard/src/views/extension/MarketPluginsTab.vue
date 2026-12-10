@@ -8,8 +8,6 @@ import {
   DEFAULT_MARKET_UPDATED_WITHIN_DAYS,
   MARKET_WINDOW_CUSTOM_INPUT,
   MS_PER_DAY,
-  isCustomMarketWindow,
-  toMarketDateInput,
 } from "@/utils/pluginFreshness.mjs";
 
 const props = defineProps({
@@ -203,7 +201,16 @@ const updatedWithinItems = computed(() => {
   ];
 });
 
-const todayDate = () => toMarketDateInput(Date.now());
+// Format a timestamp as the `YYYY-MM-DD` value a native date field expects,
+// in the browser's time zone so the picked day matches the displayed one.
+const toDateInput = (timestamp) => {
+  const date = new Date(timestamp);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+};
+
+const todayDate = () => toDateInput(Date.now());
 
 // The custom entry opens its typed control straight away: choosing it in the
 // dropdown should land on the date field, not require a second click.
@@ -214,23 +221,22 @@ const customDateMenuOpen = ref(false);
 const lastPresetDays = ref(DEFAULT_MARKET_UPDATED_WITHIN_DAYS);
 
 const openUpdatedWithinPicker = (value) => {
-  if (!isCustomMarketWindow(value)) return;
+  if (value !== MARKET_WINDOW_CUSTOM_INPUT) return;
 
   if (!marketCustomDate.value) {
     const days =
       lastPresetDays.value > 0
         ? lastPresetDays.value
         : DEFAULT_MARKET_UPDATED_WITHIN_DAYS;
-    marketCustomDate.value = toMarketDateInput(Date.now() - days * MS_PER_DAY);
+    marketCustomDate.value = toDateInput(Date.now() - days * MS_PER_DAY);
   }
   customDateMenuOpen.value = true;
 };
 
-// The typed field stays open so the date can still be corrected; the popover
-// closes when the user clicks elsewhere.
-const applyTypedDate = (value) => {
-  if (typeof value !== "string" || !value.trim()) return;
-  marketCustomDate.value = value;
+// Store whatever the field emits, including an empty value: clearing the field
+// has to drop the cutoff instead of silently keeping the previous date active.
+const applyCustomDate = (value) => {
+  marketCustomDate.value = typeof value === "string" ? value.trim() : "";
 };
 
 // Selecting a custom option in the dropdown opens its control immediately.
@@ -245,7 +251,7 @@ const onUpdatedWithinChange = (value) => {
 // Re-picking the custom option that is already active does not change the
 // model, so the picker is reopened from the item click instead.
 const onUpdatedWithinItemClick = (value) => {
-  if (isCustomMarketWindow(value)) {
+  if (value === MARKET_WINDOW_CUSTOM_INPUT) {
     openUpdatedWithinPicker(value);
   }
 };
@@ -533,7 +539,7 @@ const openMarketPluginDetail = (plugin) => {
                   density="comfortable"
                   hide-details
                   autofocus
-                  @update:model-value="applyTypedDate"
+                  @update:model-value="applyCustomDate"
                 />
               </v-card>
             </v-menu>
