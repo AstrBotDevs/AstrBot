@@ -22,7 +22,7 @@ from astrbot.core.provider.headers import (
     build_conversation_headers,
     build_provider_headers,
     match_header_names,
-    render_request_headers,
+    render_header_template,
     split_provider_headers,
 )
 from astrbot.core.provider.register import provider_cls_map
@@ -136,26 +136,27 @@ class Provider(AbstractProvider):
         Returns:
             Header mapping to send with the request.
         """
-        headers = render_request_headers(
-            self._header_templates,
-            RequestHeaderContext(
-                conversation_id=conversation_id or "",
-                umo=umo or "",
-                request_id=request_id,
-                model=model,
-                provider_id=str(self.provider_config.get("id", "")),
-                version=__version__,
-            ),
+        ctx = RequestHeaderContext(
+            conversation_id=conversation_id or "",
+            umo=umo or "",
+            request_id=request_id,
+            model=model,
+            provider_id=str(self.provider_config.get("id", "")),
+            version=__version__,
         )
-        for name in self._header_templates:
-            if name in headers or name in self._omitted_header_logs:
+        headers: dict[str, str] = {}
+        for name, template in self._header_templates.items():
+            rendered = render_header_template(str(template), ctx)
+            if rendered is not None:
+                headers[str(name)] = rendered
                 continue
-            self._omitted_header_logs.add(name)
-            logger.warning(
-                "Provider %s omitted custom header %s: template value is missing",
-                self.provider_config.get("id", ""),
-                name,
-            )
+            if name not in self._omitted_header_logs:
+                self._omitted_header_logs.add(name)
+                logger.warning(
+                    "Provider %s omitted custom header %s: template value is missing",
+                    self.provider_config.get("id", ""),
+                    name,
+                )
         headers = match_header_names(headers, default_headers or {})
         headers.update(build_conversation_headers(conversation_id))
         return headers

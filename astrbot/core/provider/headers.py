@@ -95,28 +95,6 @@ def render_header_template(template: str, ctx: RequestHeaderContext) -> str | No
     return None if missing else rendered
 
 
-def render_request_headers(
-    custom_headers: dict,
-    ctx: RequestHeaderContext,
-) -> dict[str, str]:
-    """Render request-time custom headers for one chat request.
-
-    Args:
-        custom_headers: Header name to value template mapping.
-        ctx: Request values available to the templates.
-
-    Returns:
-        Rendered header mapping. Headers whose template cannot be rendered are
-        omitted.
-    """
-    headers: dict[str, str] = {}
-    for name, template in custom_headers.items():
-        rendered = render_header_template(str(template), ctx)
-        if rendered is not None:
-            headers[str(name)] = rendered
-    return headers
-
-
 def split_provider_headers(
     custom_headers: object,
     ctx: RequestHeaderContext,

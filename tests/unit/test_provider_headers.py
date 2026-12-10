@@ -9,7 +9,6 @@ from astrbot import __version__
 from astrbot.core.provider.headers import (
     RequestHeaderContext,
     render_header_template,
-    render_request_headers,
     split_provider_headers,
 )
 from astrbot.core.provider.provider import Provider
@@ -79,9 +78,6 @@ def test_render_header_template_omits_missing_values(template):
 def test_render_header_template_falls_back_to_request_id():
     ctx = RequestHeaderContext(request_id="request-1")
     assert render_header_template("{conversation_id}", ctx) == "request-1"
-    assert render_request_headers({"X-Session": "{conversation_id}"}, ctx) == {
-        "X-Session": "request-1"
-    }
 
 
 def test_render_header_template_percent_encodes_unhashed_values():
