@@ -132,8 +132,18 @@ async def test_plugin_controls_two_native_workers_without_main_model(
             second["agent_id"]: "running",
             third["agent_id"]: "pending",
         }
+        records = [
+            env.store.get(task["agent_id"], env.scope)
+            for task in (first, second, third)
+        ]
+        keys = [("subagent", item.conversation_id) for item in records]
+        handles = [env.native._sessions[key] for key in keys]
+        second_worker = env.service._workers[second["agent_id"]]
         cancelled_pending = await plugin.cancel(third["agent_id"])
         cancelled_running = await plugin.cancel(first["agent_id"])
+        assert keys[0] not in env.native._sessions
+        assert keys[2] not in env.native._sessions
+        assert handles[0].closed and handles[2].closed
         assert cancelled_pending["cancel_requested"] is True
         assert cancelled_running["cancel_requested"] is True
         assert not ev.is_stopped()
@@ -152,7 +162,20 @@ async def test_plugin_controls_two_native_workers_without_main_model(
                 await asyncio.sleep(0.01)
 
         await asyncio.wait_for(completed(), 3)
+        await asyncio.wait_for(second_worker, 3)
+        assert keys[1] not in env.native._sessions
+        assert handles[1].closed
+        await env.native.release_delegated_session(
+            env.scope.umo, record.conversation_id
+        )
         result = await env.context.agent.get_subagent_result(second["agent_id"])
+        assert any(
+            item["agent_id"] == second["agent_id"] for item in await plugin.tasks()
+        )
+        persisted = await env.db.get_preference(
+            "subagent_session", env.scope.umo, second["agent_id"]
+        )
+        assert persisted.value["turns"][0]["result"] == "worker output"
         assert result["state"] == "completed"
         assert result["result"] == "worker output"
         cancelled = await env.context.agent.get_subagent_result(first["agent_id"])
@@ -296,12 +319,43 @@ async def test_service_close_interrupts_plugin_worker_without_stopping_inbound(
     with event_context(inbound):
         task = await ExampleTaskPlugin(env.context).submit("Interrupt on shutdown")
         await asyncio.wait_for(started.wait(), 3)
+        running = env.store.get(task["agent_id"], env.scope)
+        key = ("subagent", running.conversation_id)
+        handle = env.native._sessions[key]
         await asyncio.wait_for(env.service.close(), 3)
+        assert key not in env.native._sessions
+        assert handle.closed
+        await env.native.release_delegated_session(
+            env.scope.umo, running.conversation_id
+        )
         assert stopped.is_set()
         assert not inbound.is_stopped()
         assert inbound.get_extra("agent_stop_requested") is None
     record = env.store.get(task["agent_id"], env.scope)
     assert record.turns[0].state.value == "interrupted"
+
+
+@pytest.mark.asyncio
+async def test_plugin_cancel_before_driver_entry_releases_session(environment):
+    env = environment
+    inbound = message(env)
+    with event_context(inbound):
+        task = await ExampleTaskPlugin(env.context).submit("Cancel before execution")
+        agent_id = task["agent_id"]
+        record = env.store.get(agent_id, env.scope)
+        key = ("subagent", record.conversation_id)
+        handle = env.native._sessions[key]
+
+        cancelled = await env.service.cancel(replace(env.root, event=inbound), agent_id)
+        assert cancelled["state"] == "cancelled"
+        await env.native.release_delegated_session(
+            env.scope.umo, record.conversation_id
+        )
+        assert key not in env.native._sessions
+        assert handle.closed
+        result = await env.context.agent.get_subagent_result(agent_id)
+        assert result["state"] == "cancelled"
+    env.provider.text_chat.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -349,6 +403,7 @@ async def test_plugin_registration_rolls_back_when_admission_changes(
     assert not env.store.agents
     assert not await env.db.get_preferences(scope="subagent_session")
     assert await conversation_store.get_metadata(child_id) is None
+    assert ("subagent", child_id) not in env.native._sessions
     env.provider.text_chat.assert_not_awaited()
 
 

@@ -317,7 +317,10 @@ class SubAgentService:
                     check_admission()
             except BaseException:
                 try:
-                    await session.close()
+                    if "plugin_initiator_id" in options:
+                        await self._release_plugin_session(agent)
+                    else:
+                        await session.close()
                     if registered:
                         await caller.context._db.conversation_store.delete(
                             cid=conversation_id, umo=caller.scope.umo
@@ -562,7 +565,10 @@ class SubAgentService:
             if self._workers.get(agent_id) is task:
                 self._workers.pop(agent_id)
         self._stop_pending(agent, AgentState.CANCELLED, "Cancelled by caller")
-        await self.store.save(agent)
+        try:
+            await self.store.save(agent)
+        finally:
+            await self._release_plugin_session(agent)
         self.delivery.schedule(agent.scope)
         async with self._changed:
             self._changed.notify_all()
@@ -630,6 +636,23 @@ class SubAgentService:
             self.delivery.schedule(agent.scope)
         except Exception:
             logger.exception("Unable to save cancelled agent %s", agent.agent_id)
+        finally:
+            await self._release_plugin_session(agent)
+
+    async def _release_plugin_session(self, agent: AgentRecord) -> None:
+        """Release the runtime handle for a one-shot plugin task."""
+        from ..runtime import AstrAgentRuntime
+
+        if "plugin_initiator_id" not in agent.options:
+            return
+        runtime = self.runtimes.get(agent.runtime)
+        if isinstance(runtime, AstrAgentRuntime):
+            try:
+                await runtime.release_delegated_session(
+                    agent.scope.umo, agent.conversation_id
+                )
+            except Exception:
+                logger.exception("Unable to release plugin task %s", agent.agent_id)
 
     @asynccontextmanager
     async def _slot(self, umo: str, limit: int) -> AsyncIterator[None]:
@@ -794,21 +817,26 @@ class SubAgentService:
                     self.delivery.schedule(agent.scope)
         finally:
             self._workers.pop(agent.agent_id, None)
-            if (
-                stopped
-                or self._closing
-                or active_event_registry.get_background_stop_signal(
-                    caller.event
-                ).is_set()
-            ):
-                self._stop_pending(
-                    agent,
-                    AgentState.INTERRUPTED if self._closing else AgentState.CANCELLED,
-                    "Execution stopped before this input was processed",
-                )
-                await self.store.save(agent)
-            elif any(item.state == AgentState.PENDING for item in agent.turns):
-                self._schedule(agent, self._callers.get(agent.scope, caller))
+            try:
+                if (
+                    stopped
+                    or self._closing
+                    or active_event_registry.get_background_stop_signal(
+                        caller.event
+                    ).is_set()
+                ):
+                    self._stop_pending(
+                        agent,
+                        AgentState.INTERRUPTED
+                        if self._closing
+                        else AgentState.CANCELLED,
+                        "Execution stopped before this input was processed",
+                    )
+                    await self.store.save(agent)
+                elif any(item.state == AgentState.PENDING for item in agent.turns):
+                    self._schedule(agent, self._callers.get(agent.scope, caller))
+            finally:
+                await self._release_plugin_session(agent)
 
     async def close(self) -> None:
         """Stop active executions, flush records, then close agent runtime resources."""
