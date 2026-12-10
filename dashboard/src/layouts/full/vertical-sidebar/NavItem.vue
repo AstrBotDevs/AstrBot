@@ -226,6 +226,7 @@ const markIconFailed = (event) => {
 }
 
 .sidebar-image-icon {
+  border-radius: 4px;
   flex: 0 0 auto;
   object-fit: contain;
 }
