@@ -1,5 +1,6 @@
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -108,6 +109,44 @@ async def test_unconsumed_steering_queues_results_for_the_same_parent(
     assert event.get_sender_id() == env.event.get_sender_id()
     assert event.unified_msg_origin == env.scope.umo
     assert env.store.get(agent["agent_id"], env.scope).current.delivery == "pending"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("native_result_saved", [False, True])
+async def test_wakeup_only_counts_results_sent_to_parent(
+    environment, monkeypatch, native_result_saved
+):
+    env = environment
+    delivery = env.service.delivery
+    monkeypatch.setattr(delivery, "schedule", MagicMock())
+    query_only = replace(env.root, send_to_user=False)
+    native = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Deliver to parent"}], runtime="memory"
+    )
+    private = await env.service.spawn(
+        query_only,
+        [{"type": "plain", "text": "Read without delivery"}],
+        runtime="memory",
+    )
+    await env.service.wait(
+        env.root, [native["agent_id"], private["agent_id"]], 2000, "all"
+    )
+    original = env.service.inspect_result(query_only, private["agent_id"])
+    assert original["state"] == "completed"
+    native_record = env.store.get(native["agent_id"], env.scope)
+    history = (
+        json.dumps(native_record.describe(result=True)) if native_result_saved else "[]"
+    )
+
+    needs_wakeup = await delivery.consume_wakeup(
+        env.scope, native_record.parent, history
+    )
+
+    assert needs_wakeup is not native_result_saved
+    private_record = env.store.get(private["agent_id"], env.scope)
+    assert private_record.current.delivery == "pending"
+    assert env.service.inspect_result(query_only, private["agent_id"]) == original
+    assert env.provider.text_chat.await_count == 0
 
 
 @pytest.mark.asyncio
