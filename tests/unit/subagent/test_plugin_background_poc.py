@@ -24,6 +24,7 @@ from astrbot.core.platform.astr_message_event import (
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.star_handler import EventType
+from astrbot.core.utils.active_event_registry import active_event_registry
 
 
 class ExampleTaskPlugin(Star):
@@ -174,7 +175,7 @@ async def test_plugin_worker_isolates_inbound_event_and_delivery(
 
     [(background, current)] = observed
     assert background is not inbound
-    assert current is not inbound
+    assert current is None
     assert background.unified_msg_origin == inbound.unified_msg_origin
     assert background.session_id == inbound.session_id
     assert background.platform_meta == inbound.platform_meta
@@ -220,6 +221,47 @@ async def test_service_close_interrupts_plugin_worker_without_stopping_inbound(
         assert inbound.get_extra("agent_stop_requested") is None
     record = env.store.get(task["agent_id"], env.scope)
     assert record.turns[0].state.value == "interrupted"
+
+
+@pytest.mark.asyncio
+async def test_session_stop_during_plugin_registration_rolls_back(
+    environment, monkeypatch
+):
+    env = environment
+    inbound = message(env)
+    conversation_store = env.db.conversation_store
+    create = conversation_store.create
+    registered = asyncio.Event()
+    resume = asyncio.Event()
+    child_ids = []
+
+    async def pause_after_create(**kwargs):
+        await create(**kwargs)
+        child_ids.append(kwargs["cid"])
+        registered.set()
+        await resume.wait()
+
+    monkeypatch.setattr(conversation_store, "create", pause_after_create)
+    with event_context(inbound):
+        submission = asyncio.create_task(
+            ExampleTaskPlugin(env.context).submit("Stop before scheduling")
+        )
+        try:
+            await asyncio.wait_for(registered.wait(), 3)
+            assert active_event_registry.request_agent_stop_all(
+                inbound.unified_msg_origin
+            )
+        finally:
+            resume.set()
+        with pytest.raises(ValueError, match="session was stopped"):
+            await asyncio.wait_for(submission, 3)
+        assert not inbound.is_stopped()
+
+    [child_id] = child_ids
+    assert not env.store.agents
+    assert not await env.db.get_preferences(scope="subagent_session")
+    assert await conversation_store.get_metadata(child_id) is None
+    env.provider.text_chat.assert_not_awaited()
 
 
 @pytest.mark.asyncio

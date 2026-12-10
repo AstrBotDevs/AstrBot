@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from contextvars import Context as VarContext
 from copy import deepcopy
@@ -20,6 +20,7 @@ from astrbot.core.agent.runtime import (
     InputReceipt,
     TurnStatus,
 )
+from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.config_number import coerce_int_config
 
@@ -196,17 +197,23 @@ class SubAgentService:
         if context.sdk_limits is None:
             return await self._register_spawn(caller, runtime, options, input, messages)
 
+        inbound = current_message_event.get()
+
+        def check_admission() -> None:
+            if (
+                inbound is None
+                or not inbound._execution_active
+                or current_message_event.get() is not inbound
+            ):
+                raise ValueError("A live incoming plugin event is required")
+            if active_event_registry.get_background_stop_signal(inbound).is_set():
+                raise ValueError("Cannot use subagents after the session was stopped")
+
         # Hold admission through registration so another submitter cannot take
         # the same slot while this one is opening its child conversation.
         async with self._plugin_admission_lock:
+            check_admission()
             self._caller(context)
-            current_id = (
-                await caller.context.conversation_manager.get_curr_conversation_id(
-                    caller.scope.umo
-                )
-            )
-            if current_id != caller.scope.conversation_id:
-                raise ValueError("The active main conversation changed")
             pending = sum(
                 agent.scope.umo == caller.scope.umo
                 and "plugin_initiator_id" in agent.options
@@ -215,7 +222,14 @@ class SubAgentService:
             )
             if pending >= _MAX_PENDING_PLUGIN_TASKS:
                 raise RuntimeError("queue_full: too many pending plugin tasks")
-            return await self._register_spawn(caller, runtime, options, input, messages)
+            return await self._register_spawn(
+                caller,
+                runtime,
+                options,
+                input,
+                messages,
+                check_admission=check_admission,
+            )
 
     async def _register_spawn(
         self,
@@ -224,6 +238,8 @@ class SubAgentService:
         options: dict[str, Any],
         input: DelegatedAgentInput,
         messages: list[dict],
+        *,
+        check_admission: Callable[[], None] | None = None,
     ) -> dict:
         """Open, durably register, and schedule a validated task."""
         parent = caller.agent_context.agent_session
@@ -278,6 +294,9 @@ class SubAgentService:
                         umo=caller.scope.umo,
                         platform_id=caller.event.get_platform_id(),
                     )
+                if check_admission is not None:
+                    # Recheck after the last await, before publishing the worker.
+                    check_admission()
             except BaseException:
                 try:
                     await session.close()
