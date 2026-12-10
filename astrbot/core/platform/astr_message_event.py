@@ -270,7 +270,7 @@ class AstrMessageEvent(abc.ABC):
         )
 
     def get_ui_interaction(self) -> UIInteraction | None:
-        """Get the view action attached by the authenticated ChatUI transport.
+        """Get the view action attached by the authenticated platform adapter.
 
         Returns:
             The current UI interaction, or None for other message types.
@@ -297,7 +297,7 @@ class AstrMessageEvent(abc.ABC):
         Raises:
             ValueError: If an update lacks an interaction or data is invalid.
         """
-        from astrbot.core.chatui import ViewResult
+        from astrbot.core.message.interactive_ui import ViewResult
 
         if name is None and (self.get_ui_interaction() is None or text):
             raise ValueError("A view update requires a UI interaction and no text.")
@@ -416,7 +416,11 @@ class AstrMessageEvent(abc.ABC):
         Fallback仅支持 aiocqhttp。
         """
         asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name),
+            Metric.upload(
+                msg_event_tick=1,
+                adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
+            ),
         )
         self._has_send_oper = True
 
@@ -631,6 +635,7 @@ class AstrMessageEvent(abc.ABC):
             Metric.upload(
                 msg_event_tick=1,
                 adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
                 sid=sid,
             ),
         )

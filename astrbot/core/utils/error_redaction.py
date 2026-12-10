@@ -16,10 +16,12 @@ _QUERY_FIELD_PATTERN = re.compile(
 _QUERY_PARAM_PATTERN = re.compile(
     r"(?i)(?P<prefix>[?&](?:api_?key|key|access_?token|auth_?token)=)(?P<value>[^&'\" ]+)"
 )
+# RFC 6750 section 2.1 permits trailing "=" padding.
+_BEARER_TOKEN = r"[A-Za-z0-9._~+/-]+=*"
 _AUTH_HEADER_PATTERN = re.compile(
-    r"(?i)(?P<prefix>\bauthorization\s*:\s*bearer\s+)(?P<token>[A-Za-z0-9._\-]+)"
+    rf"(?i)(?P<prefix>\bauthorization\s*:\s*bearer\s+){_BEARER_TOKEN}"
 )
-_BEARER_PATTERN = re.compile(r"(?i)(?P<prefix>\bbearer\s+)(?P<token>[A-Za-z0-9._\-]+)")
+_BEARER_PATTERN = re.compile(rf"(?i)(?P<prefix>\bbearer\s+){_BEARER_TOKEN}")
 _SK_PATTERN = re.compile(r"\bsk-[A-Za-z0-9]{16,}\b")
 
 

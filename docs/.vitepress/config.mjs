@@ -1,11 +1,65 @@
 import { defineConfig } from "vitepress";
 import { head } from "./config/head";
 
+// Redirect entry pages in dev and preview. Production uses the host rules or the static HTML redirects in public/.
+const homepageRedirects = {
+  "/": "/what-is-astrbot",
+  "/index": "/what-is-astrbot",
+  "/index.html": "/what-is-astrbot",
+  "/en": "/en/what-is-astrbot",
+  "/en/": "/en/what-is-astrbot",
+  "/en/index": "/en/what-is-astrbot",
+  "/en/index.html": "/en/what-is-astrbot",
+};
+
+function homepageRedirectPlugin() {
+  const middleware = (req, res, next) => {
+    const url = req.url ?? "";
+    const pathname = url.split(/[?#]/)[0];
+    const target = homepageRedirects[pathname];
+    if (target) {
+      res.statusCode = 308;
+      // keep the original query string and hash in the redirect target
+      res.setHeader("Location", target + url.slice(pathname.length));
+      res.end();
+    } else {
+      next();
+    }
+  };
+  return {
+    name: "homepage-redirect",
+    configureServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer: (server) => {
+      server.middlewares.use(middleware);
+    },
+  };
+}
+
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
   title: "AstrBot",
   description: "AstrBot",
   head: head,
+  // Keep the Wiki entry pages from overwriting the static HTML redirects in public/.
+  srcExclude: ["zh/index.md", "en/index.md"],
+  markdown: {
+    lineNumbers: true,
+    theme: {
+      light: "light-plus",
+      dark: "dark-plus",
+    },
+    config(md) {
+      md.renderer.rules.table_open = (tokens, index, options, _env, renderer) =>
+        '<div class="doc-table" tabindex="0">' + renderer.renderToken(tokens, index, options);
+      md.renderer.rules.table_close = (tokens, index, options, _env, renderer) =>
+        renderer.renderToken(tokens, index, options) + '</div>\n';
+    },
+  },
+  vite: {
+    plugins: [homepageRedirectPlugin()],
+  },
 
   rewrites: {
     'zh/:rest*': ':rest*'
@@ -26,7 +80,6 @@ export default defineConfig({
         nav: [
           { text: "主页", link: "https://astrbot.app" },
           { text: "博客", link: "https://blog.astrbot.app" },
-          { text: "路线图", link: "https://astrbot.featurebase.app/roadmap" },
           { text: "HTTP API", link: "https://docs.astrbot.app/scalar.html" },
         ],
         sidebar: [
@@ -52,6 +105,7 @@ export default defineConfig({
               { text: "宝塔面板部署", link: "/astrbot/btpanel" },
               { text: "1Panel 部署", link: "/astrbot/1panel" },
               { text: "源码部署", link: "/astrbot/cli" },
+              { text: "更新项目", link: "/update" },
               {
                 text: "其他部署方式",
                 link: "/astrbot/other-deployments",
@@ -214,6 +268,7 @@ export default defineConfig({
                   { text: "接收消息事件", link: "/guides/listen-message-event" },
                   { text: "发送消息", link: "/guides/send-message" },
                   { text: "插件配置", link: "/guides/plugin-config" },
+                  { text: "插件间服务调用", link: "/guides/plugin-services" },
                   {
                     text: "插件可视化视图",
                     collapsed: true,
@@ -235,6 +290,7 @@ export default defineConfig({
                       { text: "模型", link: "/guides/ai/models" },
                       { text: "Agent", link: "/guides/ai/agent" },
                       { text: "工具", link: "/guides/ai/tools" },
+                      { text: "Skill", link: "/guides/ai/skill" },
                       { text: "会话与对话", link: "/guides/ai/conversations" },
                       { text: "其他", link: "/guides/ai/other" },
                     ],
@@ -244,7 +300,6 @@ export default defineConfig({
                   { text: "会话控制器", link: "/guides/session-control" },
                   { text: "杂项", link: "/guides/other" },
                   { text: "发布插件", link: "/plugin-publish" },
-                  { text: "插件指南（旧）", link: "/plugin" },
                 ],
               },
               {
@@ -253,6 +308,7 @@ export default defineConfig({
                 collapsed: true,
                 items: [
                   { text: "版本列表", link: "/" },
+                  { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
               },
@@ -309,6 +365,7 @@ export default defineConfig({
           text: '发现文档有问题？在 GitHub 上编辑此页',
         },
         logo: '/favicon.svg',
+        logoLink: '/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],
@@ -327,7 +384,6 @@ export default defineConfig({
         nav: [
           { text: "Home", link: "https://astrbot.app" },
           { text: "Blog", link: "https://blog.astrbot.app" },
-          { text: "Roadmap", link: "https://astrbot.featurebase.app/roadmap" },
           { text: "HTTP API", link: "https://docs.astrbot.app/scalar.html" },
         ],
         sidebar: [
@@ -352,6 +408,7 @@ export default defineConfig({
               { text: "BT Panel", link: "/astrbot/btpanel" },
               { text: "1Panel", link: "/astrbot/1panel" },
               { text: "Source Deployment", link: "/astrbot/cli" },
+              { text: "Update AstrBot", link: "/update" },
               {
                 text: "Other Deployments",
                 link: "/astrbot/other-deployments",
@@ -517,6 +574,7 @@ export default defineConfig({
                   { text: "Listen to Message Events", link: "/guides/listen-message-event" },
                   { text: "Send Messages", link: "/guides/send-message" },
                   { text: "Plugin Configuration", link: "/guides/plugin-config" },
+                  { text: "Inter-plugin Service Calls", link: "/guides/plugin-services" },
                   {
                     text: "Plugin Views",
                     collapsed: true,
@@ -538,6 +596,7 @@ export default defineConfig({
                       { text: "Models", link: "/guides/ai/models" },
                       { text: "Agents", link: "/guides/ai/agent" },
                       { text: "Tools", link: "/guides/ai/tools" },
+                      { text: "Skill", link: "/guides/ai/skill" },
                       { text: "Sessions and Conversations", link: "/guides/ai/conversations" },
                       { text: "Other APIs", link: "/guides/ai/other" },
                     ],
@@ -554,6 +613,7 @@ export default defineConfig({
                 collapsed: true,
                 items: [
                   { text: "Versions", link: "/" },
+                  { text: "2026-11-25", link: "/2026-11-25" },
                   { text: "2026-06-27", link: "/2026-06-27" },
                 ],
               },
@@ -607,6 +667,7 @@ export default defineConfig({
           text: 'Edit this page on GitHub',
         },
         logo: '/favicon.svg',
+        logoLink: '/en/what-is-astrbot',
         socialLinks: [
           { icon: "github", link: "https://github.com/AstrBotDevs/AstrBot" },
         ],
