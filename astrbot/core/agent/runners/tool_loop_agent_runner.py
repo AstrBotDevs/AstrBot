@@ -2,10 +2,12 @@ import asyncio
 import copy
 import inspect
 import json
+import threading
 import time
 import traceback
 import typing as T
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field, replace
@@ -129,6 +131,29 @@ ToolExecutorResultT = T.TypeVar("ToolExecutorResultT")
 AwaitableResultT = T.TypeVar("AwaitableResultT")
 
 
+@dataclass(slots=True)
+class _ProviderFailoverCooldownEntry:
+    expires_at: float
+    provider_ref: weakref.ReferenceType[Provider] | None = None
+
+
+_PROVIDER_FAILOVER_COOLDOWN_LOCK = threading.Lock()
+_PROVIDER_FAILOVER_COOLDOWNS: dict[tuple[str, int], _ProviderFailoverCooldownEntry] = {}
+_PROVIDER_FAILOVER_LAST_SUCCESS_SEQ: dict[tuple[str, int], int] = {}
+_PROVIDER_FAILOVER_SEQ = 0
+
+
+def _remove_provider_cooldown_on_gc(
+    key: tuple[str, int],
+    ref: weakref.ReferenceType[Provider],
+) -> None:
+    with _PROVIDER_FAILOVER_COOLDOWN_LOCK:
+        entry = _PROVIDER_FAILOVER_COOLDOWNS.get(key)
+        if entry is not None and entry.provider_ref is ref:
+            del _PROVIDER_FAILOVER_COOLDOWNS[key]
+            _PROVIDER_FAILOVER_LAST_SUCCESS_SEQ.pop(key, None)
+
+
 class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     TOOL_RESULT_MAX_ESTIMATED_TOKENS = 27_500
     TOOL_RESULT_PREVIEW_MAX_ESTIMATED_TOKENS = 7000
@@ -136,6 +161,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     EMPTY_OUTPUT_RETRY_ATTEMPTS = 3
     EMPTY_OUTPUT_RETRY_WAIT_MIN_S = 1
     EMPTY_OUTPUT_RETRY_WAIT_MAX_S = 4
+    PROVIDER_FAILOVER_COOLDOWN_S: float = 60.0
+    PROVIDER_FAILOVER_COOLDOWN_MAX_ENTRIES: int = 256
     USER_INTERRUPTION_REQUEST = "Stop output."
     USER_INTERRUPTION_MESSAGE = "Output stopped."
     MAX_STEPS_REACHED_PROMPT = (
@@ -790,6 +817,174 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             async for response in responses:
                 yield response
 
+    @staticmethod
+    def _provider_cooldown_key(provider: Provider) -> tuple[str, int] | None:
+        provider_id = provider.provider_config.get("id")
+        if isinstance(provider_id, str):
+            provider_id = provider_id.strip()
+            if provider_id:
+                return (provider_id, id(provider))
+        return None
+
+    @staticmethod
+    def _next_failover_seq() -> int:
+        global _PROVIDER_FAILOVER_SEQ
+        with _PROVIDER_FAILOVER_COOLDOWN_LOCK:
+            _PROVIDER_FAILOVER_SEQ += 1
+            return _PROVIDER_FAILOVER_SEQ
+
+    @classmethod
+    def clear_provider_failover_cooldowns(cls) -> None:
+        """Clear all in-memory provider failover soft cooldown entries."""
+        with _PROVIDER_FAILOVER_COOLDOWN_LOCK:
+            _PROVIDER_FAILOVER_COOLDOWNS.clear()
+            _PROVIDER_FAILOVER_LAST_SUCCESS_SEQ.clear()
+
+    @staticmethod
+    def _prune_expired_cooldowns_locked(now: float) -> None:
+        expired = [
+            key
+            for key, entry in _PROVIDER_FAILOVER_COOLDOWNS.items()
+            if entry.expires_at <= now
+            or (entry.provider_ref is not None and entry.provider_ref() is None)
+        ]
+        for key in expired:
+            del _PROVIDER_FAILOVER_COOLDOWNS[key]
+
+    def _order_candidates_with_cooldown(
+        self, configured_candidates: list[Provider]
+    ) -> list[Provider]:
+        """Deprioritize providers in soft cooldown without removing any candidate.
+
+        Args:
+            configured_candidates: Providers in their configured priority order.
+
+        Returns:
+            Candidate providers ordered with healthy providers ahead of those
+            currently in soft cooldown.
+        """
+        if len(configured_candidates) <= 1 or self.PROVIDER_FAILOVER_COOLDOWN_S <= 0:
+            return list(configured_candidates)
+
+        healthy: list[Provider] = []
+        cooled_down: list[Provider] = []
+        with _PROVIDER_FAILOVER_COOLDOWN_LOCK:
+            now = time.monotonic()
+            self._prune_expired_cooldowns_locked(now)
+            if not _PROVIDER_FAILOVER_COOLDOWNS:
+                return list(configured_candidates)
+
+            for candidate in configured_candidates:
+                key = self._provider_cooldown_key(candidate)
+                entry = (
+                    _PROVIDER_FAILOVER_COOLDOWNS.get(key) if key is not None else None
+                )
+                if entry is not None and (
+                    entry.provider_ref is None or entry.provider_ref() is candidate
+                ):
+                    cooled_down.append(candidate)
+                else:
+                    if (
+                        key is not None
+                        and entry is not None
+                        and entry.provider_ref is not None
+                        and entry.provider_ref() is not candidate
+                    ):
+                        del _PROVIDER_FAILOVER_COOLDOWNS[key]
+                        _PROVIDER_FAILOVER_LAST_SUCCESS_SEQ.pop(key, None)
+                    healthy.append(candidate)
+
+        if not healthy or not cooled_down:
+            return list(configured_candidates)
+        return [*healthy, *cooled_down]
+
+    def _record_failover_outcome(
+        self,
+        succeeded_provider: Provider,
+        failed_providers: list[Provider] | list[tuple[Provider, int]],
+    ) -> None:
+        """Clear cooldown for the succeeding provider and softly cool down failed ones.
+
+        Args:
+            succeeded_provider: Provider instance that produced a valid response.
+            failed_providers: Providers that failed earlier in this attempt,
+                optionally paired with the monotonic sequence number recorded
+                when each failure was observed.
+        """
+        succeeded_key = self._provider_cooldown_key(succeeded_provider)
+        failed_entries: list[tuple[tuple[str, int], Provider, int | None]] = []
+        seen_failed: set[tuple[str, int]] = set()
+        for item in failed_providers:
+            if isinstance(item, tuple):
+                failed, failure_seq = item
+            else:
+                failed, failure_seq = item, None
+            key = self._provider_cooldown_key(failed)
+            if key is None or key == succeeded_key or key in seen_failed:
+                continue
+            seen_failed.add(key)
+            failed_entries.append((key, failed, failure_seq))
+
+        if succeeded_key is None and not failed_entries:
+            return
+
+        cooldown_s = self.PROVIDER_FAILOVER_COOLDOWN_S
+        max_entries = max(1, self.PROVIDER_FAILOVER_COOLDOWN_MAX_ENTRIES)
+        global _PROVIDER_FAILOVER_SEQ
+        with _PROVIDER_FAILOVER_COOLDOWN_LOCK:
+            now = time.monotonic()
+            self._prune_expired_cooldowns_locked(now)
+            _PROVIDER_FAILOVER_SEQ += 1
+            outcome_seq = _PROVIDER_FAILOVER_SEQ
+            if succeeded_key is not None:
+                _PROVIDER_FAILOVER_COOLDOWNS.pop(succeeded_key, None)
+                _PROVIDER_FAILOVER_LAST_SUCCESS_SEQ[succeeded_key] = outcome_seq
+                max_success_entries = max_entries * 4
+                while len(_PROVIDER_FAILOVER_LAST_SUCCESS_SEQ) > max_success_entries:
+                    oldest_success_key = min(
+                        _PROVIDER_FAILOVER_LAST_SUCCESS_SEQ,
+                        key=_PROVIDER_FAILOVER_LAST_SUCCESS_SEQ.__getitem__,
+                    )
+                    del _PROVIDER_FAILOVER_LAST_SUCCESS_SEQ[oldest_success_key]
+            if cooldown_s > 0 and failed_entries:
+                new_expires_at = now + cooldown_s
+                for key, failed, failure_seq in failed_entries:
+                    if (
+                        failure_seq is not None
+                        and _PROVIDER_FAILOVER_LAST_SUCCESS_SEQ.get(key, -1)
+                        > failure_seq
+                    ):
+                        continue
+                    existing = _PROVIDER_FAILOVER_COOLDOWNS.get(key)
+                    if existing is not None and (
+                        existing.provider_ref is None
+                        or existing.provider_ref() is failed
+                    ):
+                        expires_at = max(existing.expires_at, new_expires_at)
+                        provider_ref = existing.provider_ref
+                    else:
+                        expires_at = new_expires_at
+                        try:
+                            provider_ref = weakref.ref(
+                                failed,
+                                lambda ref, k=key: _remove_provider_cooldown_on_gc(
+                                    k, ref
+                                ),
+                            )
+                        except TypeError:
+                            provider_ref = None
+                    _PROVIDER_FAILOVER_COOLDOWNS.pop(key, None)
+                    _PROVIDER_FAILOVER_COOLDOWNS[key] = _ProviderFailoverCooldownEntry(
+                        expires_at=expires_at,
+                        provider_ref=provider_ref,
+                    )
+                while len(_PROVIDER_FAILOVER_COOLDOWNS) > max_entries:
+                    oldest_key = min(
+                        _PROVIDER_FAILOVER_COOLDOWNS,
+                        key=lambda k: _PROVIDER_FAILOVER_COOLDOWNS[k].expires_at,
+                    )
+                    del _PROVIDER_FAILOVER_COOLDOWNS[oldest_key]
+
     async def _iter_llm_responses_with_fallback(
         self,
         *,
@@ -808,13 +1003,25 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             return
 
         initial_provider = self.provider
-        candidates = list(
-            {id(p): p for p in (initial_provider, *self.fallback_providers)}.values()
+        primary_provider = getattr(self, "_primary_provider", initial_provider)
+        configured_candidates = list(
+            {
+                id(p): p
+                for p in (primary_provider, initial_provider, *self.fallback_providers)
+            }.values()
         )
+        candidates = self._order_candidates_with_cooldown(configured_candidates)
+        if candidates and candidates[0] is not configured_candidates[0]:
+            logger.info(
+                "Chat provider %s is in failover cooldown; trying %s first.",
+                configured_candidates[0].provider_config.get("id", "<unknown>"),
+                candidates[0].provider_config.get("id", "<unknown>"),
+            )
         total_candidates = len(candidates)
         primary_failure: tuple[str, LLMResponse | Exception] | None = None
         skipped_for_context: list[tuple[str, int, int]] = []
         context_tokens: int | None = None
+        failed_candidates: list[tuple[Provider, int]] = []
         succeeded = False
 
         async def wait_before_retry(delay: float) -> None:
@@ -824,7 +1031,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             for idx, candidate in enumerate(candidates):
                 if self._is_stop_requested():
                     return
-                is_primary = candidate is self._primary_provider
+                is_primary = candidate is primary_provider
                 candidate_id = str(candidate.provider_config.get("id", "<unknown>"))
                 effective_model = (
                     (self.req.model or candidate.get_model())
@@ -920,19 +1127,33 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                                     candidate_label,
                                                     resp,
                                                 )
+                                            failed_candidates.append(
+                                                (candidate, self._next_failover_seq())
+                                            )
                                             logger.warning(
                                                 "Chat Model %s returned an error response.",
                                                 candidate_label,
                                             )
                                             break
 
+                                        if (
+                                            resp.role != "err"
+                                            and not self._is_stop_requested()
+                                        ):
+                                            self._record_failover_outcome(
+                                                candidate, failed_candidates
+                                            )
                                         self._sanitize_malformed_tool_calls(resp)
                                         succeeded = resp.role != "err"
                                         yield resp
                                         return
 
                                 if has_stream_output:
-                                    succeeded = not self._is_stop_requested()
+                                    if not self._is_stop_requested():
+                                        self._record_failover_outcome(
+                                            candidate, failed_candidates
+                                        )
+                                        succeeded = True
                                     return
                             except EmptyModelOutputError:
                                 if has_stream_output:
@@ -955,6 +1176,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 except Exception as exc:  # noqa: BLE001
                     if primary_failure is None:
                         primary_failure = (candidate_label, exc)
+                    failed_candidates.append((candidate, self._next_failover_seq()))
                     logger.warning(
                         "Chat Model %s request error: %s",
                         candidate_label,
