@@ -98,7 +98,8 @@ async def test_openrouter_stt_multipart_and_catalog_validation(
 
     async def handler(request: web.Request) -> web.Response:
         seen_paths.append(request.path)
-        seen_headers.append(dict(request.headers))
+        # Header name casing on the wire varies with the openai SDK version.
+        seen_headers.append({k.lower(): v for k, v in request.headers.items()})
         if request.path == "/api/v1/audio/transcriptions/models":
             return web.json_response({"data": [{"id": "openai/whisper-large-v3"}]})
         if request.path == "/api/v1/audio/transcriptions":
@@ -128,7 +129,7 @@ async def test_openrouter_stt_multipart_and_catalog_validation(
         text = await provider.get_text(str(audio_path))
         assert text == "hello openrouter"
         assert seen_paths == ["/api/v1/audio/transcriptions"]
-        assert seen_headers[0]["X-OpenRouter-Title"] == "AstrBot"
+        assert seen_headers[0]["x-openrouter-title"] == "AstrBot"
 
         provider.set_model("qwen/qwen3.8-omni-flash")
         with pytest.raises(ValueError, match="Chat Completion"):
