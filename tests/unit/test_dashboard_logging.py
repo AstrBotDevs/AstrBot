@@ -8,6 +8,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
 from hypercorn.logging import Logger as HypercornLogger
 
 from astrbot.core import LogBroker, LogManager
@@ -47,25 +48,22 @@ def _capture_dashboard_config(monkeypatch, *, disable_access_log=True):
     return captured["config"]
 
 
-def _logger_state(logger):
-    return (
-        list(logger.handlers),
-        list(logger.filters),
-        logger.level,
-        logger.propagate,
-    )
+@pytest.fixture
+def isolated_loggers(monkeypatch):
+    """Restore global logging state after exercising the real queue wiring."""
+    for logger in (
+        astrbot_logger,
+        logging.getLogger("hypercorn.error"),
+        logging.getLogger("hypercorn.access"),
+    ):
+        for attr in ("handlers", "filters"):
+            monkeypatch.setattr(logger, attr, list(getattr(logger, attr)))
+        for attr in ("level", "propagate"):
+            monkeypatch.setattr(logger, attr, getattr(logger, attr))
+    monkeypatch.setattr(LogManager, "_log_broker", LogManager._log_broker)
 
 
-def _restore_logger(logger, state):
-    (
-        logger.handlers,
-        logger.filters,
-        logger.level,
-        logger.propagate,
-    ) = state
-
-
-def test_hypercorn_error_log_does_not_block_event_loop(monkeypatch):
+def test_hypercorn_error_log_does_not_block_event_loop(monkeypatch, isolated_loggers):
     """Route startup records to the broker without synchronously using stderr."""
     entered = threading.Event()
     release = threading.Event()
@@ -78,11 +76,8 @@ def test_hypercorn_error_log_does_not_block_event_loop(monkeypatch):
 
     monkeypatch.setattr(sys, "stderr", BlockedStream())
     error_logger = logging.getLogger("hypercorn.error")
-    previous = _logger_state(error_logger)
     # Other logging tests may leave a queue bound to their own broker.
     error_logger.handlers.clear()
-    previous_core = _logger_state(astrbot_logger)
-    previous_broker = LogManager._log_broker
     broker = LogBroker()
     LogManager.set_queue_handler(astrbot_logger, broker)
 
@@ -128,43 +123,35 @@ def test_hypercorn_error_log_does_not_block_event_loop(monkeypatch):
     finally:
         failsafe.cancel()
         release.set()
-        _restore_logger(error_logger, previous)
-        _restore_logger(astrbot_logger, previous_core)
-        LogManager._log_broker = previous_broker
 
 
-def test_hypercorn_access_log_excludes_request_target(monkeypatch):
+def test_hypercorn_access_log_excludes_request_target(monkeypatch, isolated_loggers):
     """Keep path tokens and query credentials out of persistent access logs."""
-    access_logger = logging.getLogger("hypercorn.access")
-    previous = _logger_state(access_logger)
     messages = []
 
     class CaptureHandler(logging.Handler):
         def emit(self, record):
             messages.append(record.getMessage())
 
-    try:
-        config = _capture_dashboard_config(monkeypatch, disable_access_log=False)
-        config.accesslog.addHandler(CaptureHandler())
-        request = {
-            "type": "http",
-            "method": "GET",
-            "path": "/api/file/path-token",
-            "query_string": b"api_key=query-secret",
-            "headers": [],
-            "http_version": "1.1",
-            "scheme": "http",
-            "client": ("127.0.0.1", 12345),
-        }
-        response = {"status": 200, "headers": []}
+    config = _capture_dashboard_config(monkeypatch, disable_access_log=False)
+    config.accesslog.addHandler(CaptureHandler())
+    request = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/file/path-token",
+        "query_string": b"api_key=query-secret",
+        "headers": [],
+        "http_version": "1.1",
+        "scheme": "http",
+        "client": ("127.0.0.1", 12345),
+    }
+    response = {"status": 200, "headers": []}
 
-        asyncio.run(HypercornLogger(config).access(request, response, 0.001))
+    asyncio.run(HypercornLogger(config).access(request, response, 0.001))
 
-        assert len(messages) == 1
-        assert "GET" in messages[0]
-        assert "200" in messages[0]
-        assert "path-token" not in messages[0]
-        assert "query-secret" not in messages[0]
-        assert "/api/file" not in messages[0]
-    finally:
-        _restore_logger(access_logger, previous)
+    assert len(messages) == 1
+    assert "GET" in messages[0]
+    assert "200" in messages[0]
+    assert "path-token" not in messages[0]
+    assert "query-secret" not in messages[0]
+    assert "/api/file" not in messages[0]
