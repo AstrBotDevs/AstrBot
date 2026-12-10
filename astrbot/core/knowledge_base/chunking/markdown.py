@@ -109,21 +109,27 @@ class MarkdownChunker(BaseChunker):
 
     async def _sections_to_chunks(
         self, sections: list[_Section], chunk_size: int, chunk_overlap: int
-    ) -> list[tuple[str, bool]]:
-        """将解析后的 sections 转换为 (chunk_text, has_body) 列表"""
-        raw_chunks: list[tuple[str, bool]] = []
+    ) -> list[tuple[str, bool, list[str]]]:
+        """将解析后的 sections 转换为 (chunk_text, has_body, heading_path) 列表"""
+        raw_chunks: list[tuple[str, bool, list[str]]] = []
 
         for section in sections:
             section_text = section.text
             heading_path = section.heading_path
             has_body = section.has_body
 
+            if not has_body:
+                # 纯标题节自身已经带有标题行；再叠加父链前缀会在合并进后续
+                # 章节时重复，因此让标题行单独承担结构信息。
+                raw_chunks.append((section_text.strip(), has_body, heading_path))
+                continue
+
             # 构建带上下文的文本
             context_prefix = self._build_context_prefix(heading_path)
             full_text = context_prefix + section_text
 
             if len(full_text) <= chunk_size:
-                raw_chunks.append((full_text.strip(), has_body))
+                raw_chunks.append((full_text.strip(), has_body, heading_path))
             else:
                 # 章节过长，内部递归分割
                 # 扣除前缀长度，确保添加前缀后不超过 chunk_size
@@ -139,7 +145,7 @@ class MarkdownChunker(BaseChunker):
                     chunk_text = self._apply_heading_context(
                         heading_path, sub_chunk, is_continuation=(i > 0)
                     )
-                    raw_chunks.append((chunk_text, True))
+                    raw_chunks.append((chunk_text, True, heading_path))
 
         return raw_chunks
 
@@ -162,13 +168,14 @@ class MarkdownChunker(BaseChunker):
         return f"{title}\n\n{content}".strip()
 
     def _merge_heading_only_chunks(
-        self, raw_chunks: list[tuple[str, bool]], chunk_size: int
+        self, raw_chunks: list[tuple[str, bool, list[str]]], chunk_size: int
     ) -> list[str]:
         """合并没有实质正文的 chunk 到下一个有正文的 chunk"""
         merged: list[str] = []
         pending = ""
+        pending_titles: set[str] = set()
 
-        for chunk_text, has_body in raw_chunks:
+        for chunk_text, has_body, heading_path in raw_chunks:
             if not chunk_text:
                 continue
             if not has_body:
@@ -176,16 +183,22 @@ class MarkdownChunker(BaseChunker):
                 if pending and len(pending) + len(chunk_text) + 2 > chunk_size:
                     merged.append(pending.strip())
                     pending = ""
+                    pending_titles = set()
                 pending += chunk_text + "\n\n"
+                if title := self._section_heading_title(chunk_text):
+                    pending_titles.add(title)
             else:
                 if pending:
-                    combined = pending + chunk_text
+                    combined = self._merge_pending_with_body(
+                        pending, chunk_text, heading_path, pending_titles
+                    )
                     if len(combined) <= chunk_size:
                         merged.append(combined.strip())
                     else:
                         merged.append(pending.strip())
                         merged.append(chunk_text.strip())
                     pending = ""
+                    pending_titles = set()
                 else:
                     merged.append(chunk_text.strip())
 
@@ -198,6 +211,39 @@ class MarkdownChunker(BaseChunker):
                 merged.append(pending_text)
 
         return [c for c in merged if c.strip()]
+
+    @staticmethod
+    def _section_heading_title(chunk_text: str) -> str | None:
+        """返回纯标题节 chunk 的标题，用于判断后续前缀是否已经展示过。"""
+        first_line = chunk_text.splitlines()[0] if chunk_text else ""
+        match = re.match(r"^#{1,6}\s*(.+)$", first_line)
+        return match.group(1).strip() if match else None
+
+    def _merge_pending_with_body(
+        self,
+        pending: str,
+        chunk_text: str,
+        heading_path: list[str],
+        pending_titles: set[str],
+    ) -> str:
+        """合并待定标题行与正文 chunk，父链只保留 pending 未展示的部分。"""
+        body = self._strip_heading_prefix(chunk_text, heading_path)
+        if not self.include_heading_context:
+            return pending + body
+        remaining = [title for title in heading_path if title not in pending_titles]
+        prefix = " > ".join(remaining)
+        if prefix:
+            return f"{prefix}\n\n{pending}{body}"
+        return pending + body
+
+    def _strip_heading_prefix(self, chunk_text: str, heading_path: list[str]) -> str:
+        """去掉正文 chunk 开头的完整父链前缀。"""
+        if not self.include_heading_context or not heading_path:
+            return chunk_text
+        prefix = " > ".join(heading_path)
+        if chunk_text.startswith(prefix + "\n\n"):
+            return chunk_text[len(prefix) + 2 :]
+        return chunk_text
 
     def _merge_short_chunks(self, chunks: list[str], chunk_size: int) -> list[str]:
         """合并过短的相邻 chunk（低于 min_chunk_size）"""
