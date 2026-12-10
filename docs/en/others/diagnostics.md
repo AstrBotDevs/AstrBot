@@ -21,7 +21,7 @@ In the dialog, choose a **Log time range** (Last hour, Last 12 hours, Last day, 
 
 The downloaded archive (`astrbot-diagnostics-*.zip`) contains:
 
-- `manifest.json`: export metadata, selected time range, privacy notice, and lists of included, skipped, or truncated files.
+- `manifest.json`: export metadata, selected time range, privacy notice, memory-log/trace-history summaries, and lists of included or truncated disk log files (plus skipped entries).
 - `environment.json`: AstrBot version, WebUI version, Git commit, Python version, OS/architecture, and container detection status.
 - `config.json`: configuration profiles, profile metadata, and session routing mappings.
 - `plugins.json`: installed plugin states (enabled, loaded, built-in) and failed plugin records.

@@ -21,7 +21,7 @@
 
 导出的压缩包（`astrbot-diagnostics-*.zip`）包含以下内容：
 
-- `manifest.json`：导出时间、版本、时间范围、隐私提示，以及已纳入、跳过或截断的文件清单。
+- `manifest.json`：导出时间、版本、时间范围、隐私提示、内存日志与追踪历史摘要，以及已纳入或截断的磁盘日志文件清单（和被跳过的条目）。
 - `environment.json`：AstrBot 版本、WebUI 版本、Git 提交、Python 版本、操作系统、架构及容器环境等信息。
 - `config.json`：各配置文件内容、配置元数据与会话路由映射。
 - `plugins.json`：已安装插件的启用/加载状态与加载失败记录。

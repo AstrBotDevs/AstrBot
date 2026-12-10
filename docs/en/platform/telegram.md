@@ -13,7 +13,7 @@
 | Video | Yes | Yes | Also supports receiving circular video notes |
 | File | Yes | Yes | |
 
-Media groups (albums) are aggregated before processing, and senders without a Telegram username fall back to their display name.
+Media group (album) items arriving within the adapter's debounce window are aggregated before processing, and senders without a Telegram username fall back to their display name.
 
 Proactive message push: Supported.
 
