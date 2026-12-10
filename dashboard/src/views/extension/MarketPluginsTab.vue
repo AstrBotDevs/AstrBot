@@ -76,8 +76,9 @@ const {
   randomPluginNames,
   marketCategoryFilter,
   marketCategoryItems,
-  showStalePlugins,
-  staleMarketPlugins,
+  marketUpdatedWithin,
+  marketUpdatedWithinOptions,
+  hiddenMarketPlugins,
   getMarketPluginKey,
   normalizeStr,
   toPinyinText,
@@ -152,6 +153,25 @@ const marketSortItems = computed(() => [
   { title: tm("sort.author"), value: "author" },
   { title: tm("sort.updated"), value: "updated" },
 ]);
+
+// One explicit label per preset keeps each locale's wording natural; 0 is the
+// "all time" escape hatch that turns the filter off. The preset order still
+// comes from the shared list so the two never drift apart.
+const updatedWithinItems = computed(() => {
+  const titles = {
+    30: tm("market.updatedWithin.m1"),
+    90: tm("market.updatedWithin.m3"),
+    182: tm("market.updatedWithin.m6"),
+    365: tm("market.updatedWithin.y1"),
+    730: tm("market.updatedWithin.y2"),
+    1825: tm("market.updatedWithin.y5"),
+    0: tm("market.updatedWithin.all"),
+  };
+  return marketUpdatedWithinOptions.map((days) => ({
+    title: titles[days],
+    value: days,
+  }));
+});
 
 // One scrollable chip row at every width; a toggle expands it into wrapped rows
 // when the categories do not fit on a single line.
@@ -393,6 +413,19 @@ const openMarketPluginDetail = (plugin) => {
         </div>
 
         <div class="market-category-row-sort">
+          <v-select
+            v-model="marketUpdatedWithin"
+            :items="updatedWithinItems"
+            density="compact"
+            variant="outlined"
+            hide-details
+            class="market-updated-within"
+            :label="tm('market.updatedWithin.label')"
+          >
+            <template #prepend-inner>
+              <v-icon size="small">mdi-clock-outline</v-icon>
+            </template>
+          </v-select>
           <PluginSortControl
             class="market-sort-control"
             v-model="sortBy"
@@ -408,35 +441,32 @@ const openMarketPluginDetail = (plugin) => {
       </div>
 
       <div
-        v-if="staleMarketPlugins.length > 0"
-        class="market-stale-notice"
+        v-if="hiddenMarketPlugins.length > 0"
+        class="market-updated-within-hint"
         role="status"
       >
-        <v-icon size="16" class="market-stale-notice__icon">
-          mdi-clock-outline
+        <v-icon size="16" class="market-updated-within-hint__icon">
+          mdi-filter-variant
         </v-icon>
-        <span class="market-stale-notice__text">
-          {{ tm("market.staleHint") }}
-        </span>
-        <v-btn
-          variant="text"
-          size="small"
-          color="primary"
-          class="market-stale-notice__toggle text-none"
-          :prepend-icon="
-            showStalePlugins ? 'mdi-eye-off-outline' : 'mdi-eye-outline'
-          "
-          @click="showStalePlugins = !showStalePlugins"
-        >
+        <span>
           {{
-            showStalePlugins
-              ? tm("market.hideStale")
-              : tm("market.showStale", { count: staleMarketPlugins.length })
+            tm("market.updatedWithin.hidden", {
+              count: hiddenMarketPlugins.length,
+            })
           }}
-        </v-btn>
+        </span>
       </div>
 
-      <v-row style="min-height: 26rem" dense>
+      <div
+        v-if="paginatedPlugins.length === 0"
+        class="market-empty text-center"
+      >
+        <v-icon size="64" color="info" class="mb-4">mdi-puzzle-outline</v-icon>
+        <div class="text-h5 mb-2">{{ tm("empty.noPlugins") }}</div>
+        <div class="text-body-1">{{ tm("empty.noPluginsDesc") }}</div>
+      </div>
+
+      <v-row v-else style="min-height: 26rem" dense>
         <v-col
           v-for="plugin in paginatedPlugins"
           :key="getMarketPluginKey(plugin)"
@@ -561,33 +591,43 @@ const openMarketPluginDetail = (plugin) => {
   margin-bottom: 10px;
 }
 
-.market-stale-notice {
+.market-empty {
+  padding: 48px 0;
+  color: rgba(var(--v-theme-on-surface), 0.7);
+}
+
+.market-updated-within-hint {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
   margin-bottom: 10px;
   color: rgba(var(--v-theme-on-surface), 0.6);
   font-size: 0.8125rem;
   line-height: 1.4;
 }
 
-.market-stale-notice__icon {
-  flex: 0 0 auto;
-}
-
-.market-stale-notice__text {
-  flex: 1 1 220px;
-  min-width: 0;
-}
-
-.market-stale-notice__toggle {
+.market-updated-within-hint__icon {
   flex: 0 0 auto;
 }
 
 .market-category-row-sort {
   flex: 0 0 auto;
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.market-updated-within {
+  width: 180px;
+  max-width: 220px;
+  flex: 0 0 auto;
+}
+
+.market-updated-within :deep(.v-field__input),
+.market-updated-within :deep(.v-field-label),
+.market-updated-within :deep(.v-select__selection-text) {
+  font-size: 0.875rem;
 }
 
 .market-category-chips {
@@ -694,12 +734,20 @@ const openMarketPluginDetail = (plugin) => {
   }
 
   .market-category-row-sort {
-    flex: 0 0 auto;
+    flex: 1 1 100%;
     margin-left: 0;
   }
 
   .market-category-row-sort :deep(.plugin-sort-control) {
     flex-wrap: nowrap;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .market-updated-within {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
   }
 
   .plugin-view-tab {

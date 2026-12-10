@@ -181,9 +181,17 @@
     "installPlugin": "Install Plugin",
     "randomPlugins": "🎲 Random Plugins",
     "sourceSafetyWarning": "Even with the default source, plugin stability and security cannot be fully guaranteed. Please verify carefully before use.",
-    "showStale": "Show {count} plugins without a recent release",
-    "hideStale": "Hide plugins without a recent release",
-    "staleHint": "Plugins without a release in over a year are hidden by default to avoid installing ones that no longer work."
+    "updatedWithin": {
+      "label": "Updated within",
+      "all": "Any time",
+      "m1": "Last month",
+      "m3": "Last 3 months",
+      "m6": "Last 6 months",
+      "y1": "Last year",
+      "y2": "Last 2 years",
+      "y5": "Last 5 years",
+      "hidden": "{count} older plugins are hidden by the update filter"
+    }
   },
   "sort": {
     "by": "Sort by",

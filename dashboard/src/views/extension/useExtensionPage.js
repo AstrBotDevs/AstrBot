@@ -11,7 +11,11 @@ import {
   parsePluginInstallLink,
   PLUGIN_INSTALL_QUERY_KEYS,
 } from "@/utils/pluginInstallLink.mjs";
-import { isStaleMarketPlugin } from "@/utils/pluginFreshness.mjs";
+import {
+  DEFAULT_MARKET_UPDATED_WITHIN_DAYS,
+  MARKET_UPDATED_WITHIN_PRESETS,
+  isMarketPluginOlderThan,
+} from "@/utils/pluginFreshness.mjs";
 import {
   buildSearchQuery,
   matchesPluginSearch,
@@ -201,8 +205,9 @@ export const useExtensionPage = (initialTab = "installed") => {
   const sortOrder = ref("desc"); // desc (降序) or asc (升序)
   const randomPluginNames = ref([]);
   const marketCategoryFilter = ref("");
-  // Long-abandoned plugins are hidden until the user asks to see them.
-  const showStalePlugins = ref(false);
+  // Market entries older than this many days are hidden; 0 means all time.
+  const marketUpdatedWithin = ref(DEFAULT_MARKET_UPDATED_WITHIN_DAYS);
+  const marketUpdatedWithinOptions = MARKET_UPDATED_WITHIN_PRESETS;
 
   // Entries matching the search box before the staleness filter runs, so the
   // category chips still report the size of the full result set.
@@ -215,29 +220,28 @@ export const useExtensionPage = (initialTab = "installed") => {
     );
   });
 
+  const isOutsideMarketWindow = (plugin) =>
+    isMarketPluginOlderThan(plugin, marketUpdatedWithin.value);
+
   // Pool for the random section: it follows the same rule as the list so a
-  // hidden plugin cannot resurface there.
+  // filtered-out plugin cannot resurface there.
   const eligibleMarketPlugins = computed(() =>
-    showStalePlugins.value
-      ? pluginMarketData.value
-      : pluginMarketData.value.filter((plugin) => !isStaleMarketPlugin(plugin)),
+    pluginMarketData.value.filter((plugin) => !isOutsideMarketWindow(plugin)),
   );
 
   const visibleMarketPlugins = computed(() =>
-    showStalePlugins.value
-      ? searchedMarketPlugins.value
-      : searchedMarketPlugins.value.filter(
-          (plugin) => !isStaleMarketPlugin(plugin),
-        ),
+    searchedMarketPlugins.value.filter(
+      (plugin) => !isOutsideMarketWindow(plugin),
+    ),
   );
 
-  // Entries the toggle reveals. The count follows the current search and
-  // category so it matches what appears after enabling it.
-  const staleMarketPlugins = computed(() => {
+  // Entries the current window hides. The count follows the active search and
+  // category so it matches the gap between the filter and the visible list.
+  const hiddenMarketPlugins = computed(() => {
     const targetCategory = marketCategoryFilter.value;
     return searchedMarketPlugins.value.filter(
       (plugin) =>
-        isStaleMarketPlugin(plugin) &&
+        isOutsideMarketWindow(plugin) &&
         (!targetCategory || plugin.market_category?.id === targetCategory),
     );
   });
@@ -2293,7 +2297,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   });
 
-  watch(showStalePlugins, () => {
+  watch(marketUpdatedWithin, () => {
     if (activeTab.value === "market") {
       currentPage.value = 1;
     }
@@ -2348,8 +2352,9 @@ export const useExtensionPage = (initialTab = "installed") => {
     currentPage,
     marketCategoryFilter,
     marketCategoryItems,
-    showStalePlugins,
-    staleMarketPlugins,
+    marketUpdatedWithin,
+    marketUpdatedWithinOptions,
+    hiddenMarketPlugins,
     dangerConfirmDialog,
     selectedDangerPlugin,
     selectedMarketInstallPlugin,
