@@ -305,8 +305,9 @@ async def test_service_close_interrupts_plugin_worker_without_stopping_inbound(
 
 
 @pytest.mark.asyncio
-async def test_session_stop_during_plugin_registration_rolls_back(
-    environment, monkeypatch
+@pytest.mark.parametrize("change", ["stop", "conversation"])
+async def test_plugin_registration_rolls_back_when_admission_changes(
+    environment, monkeypatch, change
 ):
     env = environment
     inbound = message(env)
@@ -329,12 +330,18 @@ async def test_session_stop_during_plugin_registration_rolls_back(
         )
         try:
             await asyncio.wait_for(registered.wait(), 3)
-            assert active_event_registry.request_agent_stop_all(
-                inbound.unified_msg_origin
-            )
+            if change == "stop":
+                assert active_event_registry.request_agent_stop_all(
+                    inbound.unified_msg_origin
+                )
+                error = "session was stopped"
+            else:
+                manager = env.context.conversation_manager
+                manager.get_curr_conversation_id.return_value = "other"
+                error = "active main conversation changed"
         finally:
             resume.set()
-        with pytest.raises(ValueError, match="session was stopped"):
+        with pytest.raises(ValueError, match=error):
             await asyncio.wait_for(submission, 3)
         assert not inbound.is_stopped()
 
@@ -549,3 +556,4 @@ async def test_plugin_pending_limit_rejects_concurrent_overflow_and_reuses_slots
         assert (await plugin.cancel(queued[0]["agent_id"]))["state"] == "cancelled"
         assert (await plugin.submit("Use the freed slot"))["state"] == "pending"
         assert (await plugin.cancel(running["agent_id"]))["state"] == "cancelled"
+    assert not env.service._plugin_admission_locks

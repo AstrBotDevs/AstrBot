@@ -11,6 +11,7 @@ from copy import deepcopy
 from time import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from astrbot import logger
 from astrbot.core.agent.input import parse_input_content
@@ -61,7 +62,9 @@ class SubAgentService:
         self._running: dict[str, int] = {}
         self._closing = False
         self._lifecycle_lock = asyncio.Lock()
-        self._plugin_admission_lock = asyncio.Lock()
+        self._plugin_admission_locks: WeakValueDictionary[str, asyncio.Lock] = (
+            WeakValueDictionary()
+        )
         self._cleanup_tasks: set[asyncio.Task[None]] = set()
 
     async def start(self, context: Context) -> None:
@@ -210,27 +213,36 @@ class SubAgentService:
             if active_event_registry.get_background_stop_signal(inbound).is_set():
                 raise ValueError("Cannot use subagents after the session was stopped")
 
-        # Hold admission through registration so another submitter cannot take
-        # the same slot while this one is opening its child conversation.
-        async with self._plugin_admission_lock:
-            check_admission()
-            self._caller(context)
-            pending = sum(
-                agent.scope.umo == caller.scope.umo
-                and "plugin_initiator_id" in agent.options
-                and agent.turns[0].state == AgentState.PENDING
-                for agent in self.store.agents.values()
-            )
-            if pending >= _MAX_PENDING_PLUGIN_TASKS:
-                raise RuntimeError("queue_full: too many pending plugin tasks")
-            return await self._register_spawn(
-                caller,
-                runtime,
-                options,
-                input,
-                messages,
-                check_admission=check_admission,
-            )
+        # Hold the source's lock through registration to reserve the queue slot.
+        # The local reference keeps it alive while held or awaited.
+        umo = caller.scope.umo
+        lock = self._plugin_admission_locks.get(umo)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._plugin_admission_locks[umo] = lock
+        try:
+            async with lock:
+                check_admission()
+                self._caller(context)
+                pending = sum(
+                    agent.scope.umo == caller.scope.umo
+                    and "plugin_initiator_id" in agent.options
+                    and agent.turns[0].state == AgentState.PENDING
+                    for agent in self.store.agents.values()
+                )
+                if pending >= _MAX_PENDING_PLUGIN_TASKS:
+                    raise RuntimeError("queue_full: too many pending plugin tasks")
+                return await self._register_spawn(
+                    caller,
+                    runtime,
+                    options,
+                    input,
+                    messages,
+                    check_admission=check_admission,
+                )
+        finally:
+            # A retained exception traceback must not pin an idle lock.
+            del lock
 
     async def _register_spawn(
         self,
@@ -296,7 +308,12 @@ class SubAgentService:
                         platform_id=caller.event.get_platform_id(),
                     )
                 if check_admission is not None:
-                    # Recheck after the last await, before publishing the worker.
+                    current_id = await caller.context.conversation_manager.get_curr_conversation_id(
+                        caller.scope.umo
+                    )
+                    if current_id != caller.scope.conversation_id:
+                        raise ValueError("The active main conversation changed")
+                    # Recheck the live event after the last await.
                     check_admission()
             except BaseException:
                 try:
