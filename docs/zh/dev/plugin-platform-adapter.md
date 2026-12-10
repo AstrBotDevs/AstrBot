@@ -74,9 +74,9 @@ from .client import FakeClient
 from .fake_platform_event import FakePlatformEvent
 
 
-# 注册平台适配器。第一个参数为平台名，第二个为描述，第三个为默认配置。
-# 还支持 adapter_display_name、logo_path、support_streaming_message、
-# i18n_resources、config_metadata、support_ui_interaction 等可选参数。
+# Register the platform adapter. First param: platform name, second: description, third: default config.
+# Optional arguments also include adapter_display_name, logo_path, support_streaming_message,
+# i18n_resources, config_metadata, and support_ui_interaction.
 @register_platform_adapter(
     "fake",
     "fake 适配器",

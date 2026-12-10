@@ -216,7 +216,7 @@ AstrBot 采用在运行时注入插件的机制。因此，在调试插件时，
 ```python
 ok, err = await self.context.reload_star("astrbot_plugin_example")
 if not ok:
-    logger.error(f"重载插件失败: {err}")
+    logger.error(f"Failed to reload plugin: {err}")
 ```
 
 `star_name` 为目标插件 `metadata.yaml` 中的 `name` 字段。目标插件尚未加载时，也会尝试首次加载，此时 `data/plugins/` 下的目录名必须与 `name` 一致。
