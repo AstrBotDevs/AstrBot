@@ -36,6 +36,10 @@
             "apiBase": "Базовый URL OpenAI API, по умолчанию https://api.openai.com/v1. Если URL не оканчивается на /decisions, этот путь добавляется автоматически.",
             "model": "OpenAI Decisions сейчас поддерживает gpt-6-luna."
         },
+        "geminiDecisionHints": {
+            "apiBase": "Базовый URL Gemini API, по умолчанию https://generativelanguage.googleapis.com/v1beta. Если URL не оканчивается на /decisions, этот путь добавляется автоматически.",
+            "model": "ID модели Gemini Decisions, по умолчанию gemini-decision-1."
+        },
         "deepseekTtsHints": {
             "apiBase": "Базовый URL DeepSeek TTS API, по умолчанию https://api.deepseek.com/v1. Путь /tools/tts добавляется автоматически; не добавляйте ещё один /v1."
         },
