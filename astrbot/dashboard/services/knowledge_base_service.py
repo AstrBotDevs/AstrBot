@@ -822,9 +822,7 @@ class KnowledgeBaseService:
             raise KnowledgeBaseServiceError("缺少参数 kb_names 或格式错误")
 
         top_k = payload.get("top_k", 5)
-        dense_weight = self.core_lifecycle.astrbot_config.get(
-            "kb_dense_weight", 0.9
-        )
+        dense_weight = self.core_lifecycle.astrbot_config.get("kb_dense_weight", 0.9)
         results = await kb_manager.retrieve(
             query=query,
             kb_names=kb_names,
