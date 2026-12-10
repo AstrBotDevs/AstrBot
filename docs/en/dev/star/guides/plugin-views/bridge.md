@@ -10,6 +10,7 @@ All views use `window.AstrBotPluginView`. The host injects the SDK automatically
 | Theme CSS tokens and localization | Supported | Supported | Supported |
 | `view.subscribe`, `view.action` | — | Supported | — |
 | `apiGet`, `apiPost`, file transfers, SSE | Supported | — | Supported |
+| `navigatePluginView` | Supported | — | — |
 | `chat.fill`, `chat.send` | — | — | Supported |
 
 Unsupported operations return `UNSUPPORTED_CAPABILITY`. `AstrBotPluginPage` remains a compatibility alias; use `AstrBotPluginView` in new code.
@@ -308,6 +309,24 @@ Clean up on unload:
 ```js
 window.addEventListener("beforeunload", () => {
   bridge.unsubscribeSSE(subscriptionId);
+});
+```
+
+### `navigatePluginView(plugin, page, query)`
+
+```ts
+navigatePluginView(
+  plugin: string,
+  page: string,
+  query?: SSEParams,
+): Promise<NavigatePluginViewResult>
+```
+
+Navigates the Dashboard host from a standalone plugin page (`target: "plugin_page"`) to another activated plugin's registered standalone view without relaxing the iframe `sandbox`. The host validates `plugin` and `page` against path traversal and special characters, verifies the target plugin is activated and the target view is registered, strips reserved/unsafe `query` keys (`theme`, `token`, `_t`, `bridge`, `session`, dangerous URI schemes, non-scalar or oversized values), and forwards the sanitized `query` to both the target iframe URL and `context.query`.
+
+```js
+await bridge.navigatePluginView("astrbot_plugin_other", "overview", {
+  tab: "details",
 });
 ```
 

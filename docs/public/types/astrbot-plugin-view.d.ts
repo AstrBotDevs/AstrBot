@@ -52,6 +52,7 @@ export interface ViewSnapshot<TData = JsonObject> {
 export interface StandalonePageContext extends BaseContext {
   target: "plugin_page";
   sessionId: null;
+  query?: Record<string, string>;
   view?: never;
 }
 
@@ -109,6 +110,14 @@ export interface UnsubscribeSSEResult {
   subscriptionId: string;
 }
 
+export interface NavigatePluginViewResult {
+  ok: true;
+  navigated: true;
+  plugin: string;
+  page: string;
+  query: Record<string, string>;
+}
+
 export interface BridgeError extends Error {
   code?: string;
 }
@@ -158,6 +167,11 @@ export interface AstrBotPluginViewBridge<TViewData = JsonObject> {
     params?: SSEParams,
   ): Promise<string>;
   unsubscribeSSE(subscriptionId: string): Promise<UnsubscribeSSEResult>;
+  navigatePluginView(
+    plugin: string,
+    page: string,
+    query?: SSEParams,
+  ): Promise<NavigatePluginViewResult>;
 }
 // #endregion bridge
 

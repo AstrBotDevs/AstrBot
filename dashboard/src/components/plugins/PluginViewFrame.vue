@@ -1,11 +1,17 @@
 <script setup>
 import axios from "axios";
 import { computed, inject, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useTheme } from "vuetify";
 import { pluginApi } from "@/api/v1";
 import { fetchWithAuth } from "@/api/http";
 import { useModuleI18n } from "@/i18n/composables";
 import { usePluginI18n } from "@/utils/pluginI18n";
+import {
+  buildPluginViewIframeSrc,
+  sanitizePluginViewQuery,
+  validatePluginViewSegment,
+} from "@/utils/pluginViewNav.mjs";
 
 import { workbenchChatKey } from "@/utils/chatViews";
 
@@ -17,8 +23,10 @@ const props = defineProps({
   viewName: { type: String, required: true },
   target: { type: String, default: "plugin_page" },
   sessionId: { type: String, default: "" },
+  routeQuery: { type: Object, default: () => ({}) },
 });
 const emit = defineEmits(["metadata"]);
+const router = useRouter();
 const { tm } = useModuleI18n("features/extension");
 const {
   locale,
@@ -53,6 +61,8 @@ const localizedPageTitle = computed(() =>
 );
 const getIframeWindow = () => iframeRef.value?.contentWindow || null;
 const themeParam = computed(() => theme.global.current.value.dark ? "dark" : "light");
+const sanitizedRouteQuery = computed(() => sanitizePluginViewQuery(props.routeQuery));
+const routeQueryKey = computed(() => JSON.stringify(sanitizedRouteQuery.value));
 
 const toPostMessageData = (value, fallback = null) => {
   try {
@@ -382,6 +392,7 @@ const sendIframeContext = () => {
       i18n: toPostMessageData(plugin.value.i18n, {}),
       target: props.target,
       sessionId: props.sessionId || null,
+      query: { ...sanitizedRouteQuery.value },
       isDark: theme.global.current.value.dark,
       themeColors: { ...theme.global.current.value.colors },
     },
@@ -532,6 +543,54 @@ const handleBridgeRequest = async (message) => {
       return;
     }
 
+    if (action === "navigate-plugin-view") {
+      if (props.target !== "plugin_page") {
+        throw new Error(
+          "Cross-plugin navigation is only available in plugin pages.",
+        );
+      }
+      const targetPlugin = validatePluginViewSegment(message.plugin, "plugin");
+      const targetPage = validatePluginViewSegment(message.page, "page");
+      const query = sanitizePluginViewQuery(message.query);
+      const detailResponse = await pluginApi.get(targetPlugin);
+      const targetPluginData = detailResponse.data?.data || null;
+      if (
+        detailResponse.data?.status === "error" ||
+        !targetPluginData ||
+        !targetPluginData.activated
+      ) {
+        throw new Error("Target plugin is unavailable or disabled.");
+      }
+      const entryResponse = await pluginApi.page(targetPlugin, targetPage);
+      const targetPageEntry = entryResponse.data?.data || null;
+      if (
+        entryResponse.data?.status === "error" ||
+        !targetPageEntry ||
+        typeof targetPageEntry.content_path !== "string" ||
+        !targetPageEntry.content_path.length
+      ) {
+        throw new Error("Target plugin view is not registered.");
+      }
+      const targetRoute = {
+        name: "PluginView",
+        params: { pluginName: targetPlugin, pageName: targetPage },
+        query,
+      };
+      const resolvedRoute = router.resolve(targetRoute);
+      if (resolvedRoute.name !== "PluginView" || !resolvedRoute.matched.length) {
+        throw new Error("Plugin view route is unavailable.");
+      }
+      sendBridgeResponse(requestId, true, {
+        ok: true,
+        navigated: true,
+        plugin: targetPlugin,
+        page: targetPage,
+        query,
+      });
+      await router.push(targetRoute);
+      return;
+    }
+
     throw new Error(`Unsupported plugin bridge action: ${action}`);
   } catch (error) {
     sendBridgeResponse(
@@ -590,9 +649,12 @@ const loadPluginView = async () => {
       if (!response.ok) throw new Error(result.message || tm("messages.pluginViewNotFound"));
       plugin.value = result.data.plugin;
       page.value = result.data.page;
-      const contentUrl = new URL(page.value.content_path, window.location.origin);
-      contentUrl.searchParams.set("theme", themeParam.value);
-      iframeSrc.value = contentUrl.pathname + contentUrl.search + contentUrl.hash;
+      iframeSrc.value = buildPluginViewIframeSrc(
+        page.value.content_path,
+        themeParam.value,
+        sanitizedRouteQuery.value,
+        window.location.origin,
+      );
       return;
     }
     const detailResponse = await pluginApi.get(pluginName.value);
@@ -632,9 +694,12 @@ const loadPluginView = async () => {
 
     plugin.value = pluginData;
     page.value = pageEntry;
-    const contentUrl = new URL(pageEntry.content_path, window.location.origin);
-    contentUrl.searchParams.set('theme', themeParam.value);
-    iframeSrc.value = contentUrl.pathname + contentUrl.search + contentUrl.hash;
+    iframeSrc.value = buildPluginViewIframeSrc(
+      pageEntry.content_path,
+      themeParam.value,
+      sanitizedRouteQuery.value,
+      window.location.origin,
+    );
   } catch (error) {
     errorMessage.value =
       error?.response?.data?.message ||
@@ -655,6 +720,23 @@ onBeforeUnmount(() => {
 });
 
 watch([pluginName, pageName], loadPluginView, { immediate: true });
+watch(routeQueryKey, () => {
+  if (page.value?.content_path) {
+    const nextSrc = buildPluginViewIframeSrc(
+      page.value.content_path,
+      themeParam.value,
+      sanitizedRouteQuery.value,
+      window.location.origin,
+    );
+    if (nextSrc !== iframeSrc.value) {
+      cleanupSSEConnections();
+      iframeMessageOrigin = null;
+      iframeSrc.value = nextSrc;
+      return;
+    }
+  }
+  sendIframeContext();
+});
 watch(() => props.sessionId, sendIframeContext);
 watch(locale, () => {
   sendIframeContext();

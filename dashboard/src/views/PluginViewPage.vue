@@ -8,5 +8,6 @@ const route = useRoute();
   <PluginViewFrame
     :plugin-id="String(route.params.pluginName || '')"
     :view-name="String(route.params.pageName || '')"
+    :route-query="route.query"
   />
 </template>
