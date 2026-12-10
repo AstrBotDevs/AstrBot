@@ -1331,6 +1331,10 @@ async def test_prepare_chat_payload_keeps_original_context_image_when_materializ
             ],
         )
 
+        # Whether an unresolvable image may ride along depends on the reference:
+        # the provider may still fetch an http(s) URL itself, while a local path
+        # / file:// / base64:// reference is not a URL at all and would be
+        # rejected with HTTP 400.
         assert payloads["messages"][0]["content"] == [
             {"type": "text", "text": "look"},
             {
@@ -2712,5 +2716,243 @@ async def test_unwrap_nested_extra_body_handles_multi_level_and_non_dict():
         non_dict = {"extra_body": "literal"}
         provider._apply_provider_specific_request_overrides(non_dict)
         assert non_dict == {"extra_body": "literal"}
+    finally:
+        await provider.terminate()
+
+
+# Unresolvable media parts.
+#
+# OpenAI-compatible endpoints accept only ``http(s)`` and ``data:`` image URLs.
+# A local path (or ``file://`` / ``base64://`` reference) that the local stage
+# could not turn into base64 is rejected with HTTP 400, and once such a part
+# sits in history every later request fails the same way. ``http(s)``
+# references are kept: a local miss says nothing about whether the provider can
+# fetch the same URL.
+
+
+@pytest.mark.asyncio
+async def test_unresolvable_local_image_is_dropped_and_text_kept(monkeypatch):
+    provider = _make_provider()
+    try:
+
+        async def fake_resolve(image_url: str, *, image_detail: str | None = None):
+            return None
+
+        monkeypatch.setattr(provider, "_resolve_image_part", fake_resolve)
+
+        context_query = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "look at this"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": r"C:\missing\cache\image.webp"},
+                    },
+                ],
+            }
+        ]
+
+        materialized = await provider._materialize_context_image_parts(context_query)
+        content = materialized[0]["content"]
+
+        assert content == [{"type": "text", "text": "look at this"}]
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_unresolvable_remote_url_is_kept_for_the_provider(monkeypatch):
+    """An http(s) reference is the provider's to fetch; a local miss proves nothing."""
+    provider = _make_provider()
+    try:
+
+        async def fake_resolve(image_url: str, *, image_detail: str | None = None):
+            return None
+
+        monkeypatch.setattr(provider, "_resolve_image_part", fake_resolve)
+
+        context_query = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "look"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "https://example.com/expired.png"},
+                    },
+                ],
+            }
+        ]
+
+        materialized = await provider._materialize_context_image_parts(context_query)
+        content = materialized[0]["content"]
+
+        assert content[0] == {"type": "text", "text": "look"}
+        assert content[1] == {
+            "type": "image_url",
+            "image_url": {"url": "https://example.com/expired.png"},
+        }
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_user_message_with_only_unresolvable_images_keeps_placeholder(
+    monkeypatch,
+):
+    provider = _make_provider()
+    try:
+
+        async def fake_resolve(image_url: str, *, image_detail: str | None = None):
+            return None
+
+        monkeypatch.setattr(provider, "_resolve_image_part", fake_resolve)
+
+        context_query = [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": r"C:\missing\cache\a.webp"},
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": r"C:\missing\cache\b.webp"},
+                    },
+                ],
+            }
+        ]
+
+        materialized = await provider._materialize_context_image_parts(context_query)
+        content = materialized[0]["content"]
+
+        assert content == [{"type": "text", "text": "[image]"}]
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_assistant_message_with_only_unresolvable_images_is_dropped(monkeypatch):
+    """A placeholder on the assistant side would be read back as its own speech."""
+    provider = _make_provider()
+    try:
+
+        async def fake_resolve(image_url: str, *, image_detail: str | None = None):
+            return None
+
+        monkeypatch.setattr(provider, "_resolve_image_part", fake_resolve)
+
+        context_query = [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": r"C:\missing\cache\a.webp"},
+                    },
+                ],
+            }
+        ]
+
+        materialized = await provider._materialize_context_image_parts(context_query)
+
+        assert materialized == []
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_resolvable_image_is_replaced_with_data_url(monkeypatch):
+    provider = _make_provider()
+    try:
+
+        async def fake_resolve(image_url: str, *, image_detail: str | None = None):
+            return {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,abcd"},
+            }
+
+        monkeypatch.setattr(provider, "_resolve_image_part", fake_resolve)
+
+        context_query = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "look"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "https://example.com/a.png"},
+                    },
+                ],
+            }
+        ]
+
+        materialized = await provider._materialize_context_image_parts(context_query)
+        content = materialized[0]["content"]
+
+        assert content[0] == {"type": "text", "text": "look"}
+        assert content[1]["image_url"]["url"] == "data:image/png;base64,abcd"
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_original_message_is_not_mutated(monkeypatch):
+    provider = _make_provider()
+    try:
+
+        async def fake_resolve(image_url: str, *, image_detail: str | None = None):
+            return None
+
+        monkeypatch.setattr(provider, "_resolve_image_part", fake_resolve)
+
+        context_query = [
+            {
+                "role": "user",
+                "metadata": {"source": "quoted"},
+                "content": [
+                    {"type": "text", "text": "look"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": r"C:\missing\cache\a.webp"},
+                    },
+                ],
+            }
+        ]
+
+        materialized = await provider._materialize_context_image_parts(context_query)
+
+        assert materialized[0] is not context_query[0]
+        assert materialized[0]["metadata"] is context_query[0]["metadata"]
+        # The source message keeps its unusable part untouched.
+        assert len(context_query[0]["content"]) == 2
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_real_missing_local_file_is_dropped_without_patching():
+    """No stubbing: a genuinely missing path goes through the real resolver."""
+    provider = _make_provider()
+    try:
+        context_query = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "look"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": r"C:\definitely\missing\image.webp"},
+                    },
+                ],
+            }
+        ]
+
+        materialized = await provider._materialize_context_image_parts(context_query)
+        content = materialized[0]["content"]
+
+        assert content == [{"type": "text", "text": "look"}]
     finally:
         await provider.terminate()

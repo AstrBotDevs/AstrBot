@@ -431,7 +431,37 @@ class ProviderOpenAIOfficial(Provider):
             },
         }
 
-    async def _transform_content_part(self, part: dict) -> dict:
+    @staticmethod
+    def _is_remote_media_url(ref: str) -> bool:
+        """Return True when the provider can fetch the reference itself.
+
+        Args:
+            ref: Media reference taken from the content part.
+
+        Returns:
+            True for ``http(s)`` references, False otherwise.
+        """
+        lowered = ref.strip().lower()
+        return lowered.startswith(("http://", "https://"))
+
+    async def _transform_content_part(self, part: dict) -> dict | None:
+        """Convert one content part into a form the provider accepts.
+
+        OpenAI-compatible endpoints accept only ``http(s)://`` and
+        ``data:image/...;base64,...`` inside ``image_url.url``. A local path,
+        ``file://`` or ``base64://`` reference that could not be resolved
+        locally would be rejected with HTTP 400 for the whole request, and
+        such a part sitting in history keeps failing every later request.
+
+        ``http(s)`` references are kept when resolution fails: a local miss
+        does not prove the provider cannot fetch the same URL.
+
+        Args:
+            part: One entry of a message ``content`` list.
+
+        Returns:
+            The part to send, or ``None`` to drop it from the message.
+        """
         if not isinstance(part, dict):
             return part
 
@@ -445,14 +475,12 @@ class ProviderOpenAIOfficial(Provider):
                     url, image_detail=image_detail
                 )
             except Exception as exc:
-                logger.warning(
-                    "图片 %s 预处理失败，将保留原始内容。错误: %s",
-                    url,
-                    exc,
-                )
-                return part
+                logger.warning("Failed to prepare image %s. Error: %s", url, exc)
+                resolved_part = None
 
-            return resolved_part or part
+            if resolved_part is not None:
+                return resolved_part
+            return part if self._is_remote_media_url(url) else None
 
         if part.get("type") == "audio_url":
             audio_ref = self._extract_audio_part_info(part)
@@ -463,21 +491,59 @@ class ProviderOpenAIOfficial(Provider):
 
         return part
 
-    async def _materialize_message_image_parts(self, message: dict) -> dict:
+    async def _materialize_message_image_parts(self, message: dict) -> dict | None:
+        """Resolve media parts of one message, dropping what cannot be sent.
+
+        Args:
+            message: One message of the context query.
+
+        Returns:
+            The message with unresolvable media removed, or ``None`` when
+            nothing but that media was left.
+        """
         content = message.get("content")
         if not isinstance(content, list):
             return {**message}
 
-        new_content = [await self._transform_content_part(part) for part in content]
-        return {**message, "content": new_content}
+        transformed: list[dict] = []
+        dropped = 0
+        for part in content:
+            new_part = await self._transform_content_part(part)
+            if new_part is None:
+                dropped += 1
+                continue
+            transformed.append(new_part)
+
+        if transformed or not dropped:
+            return {**message, "content": transformed}
+
+        if message.get("role") == "assistant":
+            # A placeholder would be read back as something the assistant
+            # said, so drop the message instead of inventing speech.
+            return None
+
+        # The provider rejects an empty content list, and a user message that
+        # held only an image should still say an image was there.
+        return {**message, "content": [{"type": "text", "text": "[image]"}]}
 
     async def _materialize_context_image_parts(
         self, context_query: list[dict]
     ) -> list[dict]:
-        return [
-            await self._materialize_message_image_parts(message)
-            for message in context_query
-        ]
+        """Resolve media parts for every message of the context query.
+
+        Args:
+            context_query: The conversation about to be sent.
+
+        Returns:
+            Messages with unresolvable media removed; messages left without
+            any content are skipped.
+        """
+        materialized: list[dict] = []
+        for message in context_query:
+            resolved = await self._materialize_message_image_parts(message)
+            if resolved is not None:
+                materialized.append(resolved)
+        return materialized
 
     async def _fallback_to_text_only_and_retry(
         self,
