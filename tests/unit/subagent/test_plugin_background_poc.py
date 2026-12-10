@@ -1,6 +1,7 @@
 """Integration coverage for the plugin-facing native background task API."""
 
 import asyncio
+from contextvars import ContextVar
 from copy import copy
 from dataclasses import replace
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime import hooks
 from astrbot.core.astr_agent_runtime.main_agent import persona as persona_build
 from astrbot.core.astr_agent_runtime.subagents import service as subagent_service
+from astrbot.core.astr_agent_runtime.subagents.context import in_subagent_execution
 from astrbot.core.astr_agent_runtime.subagents.store import DeliveryStage
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.astr_message_event import (
@@ -45,6 +47,52 @@ def message(env, sender_id="alice"):
     return AstrMessageEvent(
         "poc", message_obj, env.event.platform_meta, env.event.session_id
     )
+
+
+@pytest.mark.asyncio
+async def test_plugin_submission_requires_non_subagent_execution(environment):
+    env = environment
+    with event_context(message(env)):
+        token = in_subagent_execution.set(True)
+        try:
+            with pytest.raises(PermissionError, match="cannot create background"):
+                await env.context.agent.spawn_subagent(text="A background task")
+            assert not env.store.agents
+            env.provider.text_chat.assert_not_awaited()
+        finally:
+            in_subagent_execution.reset(token)
+
+        task = await env.context.agent.spawn_subagent(text="A background task")
+        assert env.store.get(task["agent_id"], env.scope)
+        assert not in_subagent_execution.get()
+
+
+@pytest.mark.asyncio
+async def test_native_worker_marks_its_execution_without_changing_parent(environment):
+    env = environment
+    trace = ContextVar("test_trace", default=None)
+    seen = []
+
+    async def respond(**_):
+        seen.append((in_subagent_execution.get(), trace.get()))
+        return LLMResponse(role="assistant", completion_text="Done")
+
+    env.provider.text_chat.side_effect = respond
+    selected = await env.save_agent("worker")
+    token = trace.set("main trace")
+    try:
+        task = await env.service.spawn(
+            env.root,
+            [{"type": "plain", "text": "Initial"}],
+            config_id=selected.config_id,
+        )
+        result = await env.service.wait(env.root, [task["agent_id"]], 2000, "all")
+        assert result["agents"][0]["state"] == "completed"
+        assert seen == [(True, "main trace")]
+        assert not in_subagent_execution.get()
+        assert trace.get() == "main trace"
+    finally:
+        trace.reset(token)
 
 
 @pytest.mark.asyncio

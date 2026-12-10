@@ -349,6 +349,7 @@ async def test(self, event: AstrMessageEvent):
 队列满时抛出以 `queue_full` 开头的 `RuntimeError`，不创建任务。
 任务使用独立的后台事件。入站处理函数调用 `event.stop_event()` 不会取消已受理的任务，
 后台 Hook 也不能通过该后台事件发送消息。如需显式取消，请调用 `cancel_subagent()`。
+子代理不能调用 `spawn_subagent()`。
 可在同一会话的后续消息处理函数中读取结果。群聊可见性按原生会话隔离，不是按群成员单独隔离。
 不支持在消息处理之外调用，例如独立 Web 请求和定时任务。
 

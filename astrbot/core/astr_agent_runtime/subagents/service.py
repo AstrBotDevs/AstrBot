@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from contextvars import Context as VarContext
+from contextvars import copy_context
 from copy import deepcopy
 from time import time
 from typing import TYPE_CHECKING, Any
@@ -25,7 +26,7 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.config_number import coerce_int_config
 
 from .caller import AgentCaller, DelegatedAgentInput
-from .context import SubAgentContext
+from .context import SubAgentContext, in_subagent_execution
 from .delivery import AgentResultDelivery
 from .store import (
     AgentRecord,
@@ -559,7 +560,11 @@ class SubAgentService:
         """
         task = self._workers.get(agent.agent_id)
         if task is None or task.done():
-            task = asyncio.create_task(self._drive(agent, caller))
+            worker_context = copy_context()
+            worker_context.run(in_subagent_execution.set, True)
+            task = asyncio.create_task(
+                self._drive(agent, caller), context=worker_context
+            )
             self._workers[agent.agent_id] = task
             active_event_registry.register_background_task(caller.event, task)
 

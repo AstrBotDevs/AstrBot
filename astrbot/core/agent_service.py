@@ -440,7 +440,14 @@ class AgentService:
                 conversation is missing or changes during admission.
             RuntimeError: If the agent service is closed or the plugin task queue
                 is full (`queue_full`).
+            PermissionError: If called from a subagent execution.
         """
+        from astrbot.core.astr_agent_runtime.subagents.context import (
+            in_subagent_execution,
+        )
+
+        if in_subagent_execution.get():
+            raise PermissionError("Subagents cannot create background subagents")
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Nonempty task text is required")
         runtime, caller = await self._background_caller()
