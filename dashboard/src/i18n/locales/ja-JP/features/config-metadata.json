@@ -1891,7 +1891,7 @@
       },
       "gm_safety_settings": {
         "description": "セーフティフィルター",
-        "hint": "モデル入力のコンテンツセーフティフィルターレベルを設定します。レベルは NONE（ブロックしない）、HIGH（高リスク時にブロック）、MEDIUM_AND_ABOVE（中リスク以上をブロック）、LOW_AND_ABOVE（低リスク以上をブロック）です。詳細は Gemini API ドキュメントを参照してください。",
+        "hint": "モデル入力のコンテンツセーフティフィルターレベルを設定します。レベルは OFF（フィルター無効）、BLOCK_NONE（ブロックしない）、BLOCK_ONLY_HIGH（高リスク時にブロック）、BLOCK_MEDIUM_AND_ABOVE（中リスク以上をブロック）、BLOCK_LOW_AND_ABOVE（低リスク以上をブロック）です。詳細は Gemini API ドキュメントを参照してください。",
         "harassment": {
           "description": "ハラスメント",
           "hint": "否定的または有害なコメント"
@@ -1907,6 +1907,10 @@
         "dangerous_content": {
           "description": "危険なコンテンツ",
           "hint": "有害な行為を推奨、助長、または促進する情報"
+        },
+        "civic_integrity": {
+          "description": "市民的誠実性",
+          "hint": "市民的誠実性を損なう可能性のある選挙関連コンテンツ"
         }
       },
       "gm_thinking_config": {
