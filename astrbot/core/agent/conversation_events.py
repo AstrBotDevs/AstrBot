@@ -8,6 +8,7 @@ from copy import deepcopy
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from astrbot.core.agent.cas_store import offload_messages_for_history
 from astrbot.core.agent.response import AgentResponse
 from astrbot.core.db.conversation import (
     CONTEXT_TYPES,
@@ -318,10 +319,11 @@ class ConversationEventWriter:
         Returns:
             Committed message event.
         """
+        normalized = offload_messages_for_history([message])[0]
         return await self.append(
             "message.appended",
             {
-                "message": message,
+                "message": normalized,
                 "turn_id": self.turn_id,
             },
             event_id=event_id,
@@ -378,6 +380,7 @@ class ConversationEventWriter:
             assistant: Stable event ID and metadata for the first assistant message.
         """
         temporary = Counter()
+        messages = offload_messages_for_history(messages)
         entries, drafts = reconcile_history(
             [], messages, turn_id=self.turn_id, temporary_counts=temporary
         )
@@ -412,6 +415,7 @@ class ConversationEventWriter:
             reason: Reason for a replacement, such as compaction.
             origin: Trusted mutation source: user, plugin, system, or unknown.
         """
+        history = offload_messages_for_history(history)
         self._entries, drafts = reconcile_history(
             self._entries,
             history,

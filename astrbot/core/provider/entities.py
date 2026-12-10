@@ -574,8 +574,11 @@ class LLMResponse:
                 "function": {
                     "name": self.tools_call_name[idx],
                     # backslashreplace re-escapes lone surrogates as \uXXXX so
-                    # the request body stays valid UTF-8.
-                    "arguments": json.dumps(tool_call_arg, ensure_ascii=False)
+                    # the request body stays valid UTF-8; sort_keys keeps
+                    # tool-call argument prefixes deterministic for KV-cache.
+                    "arguments": json.dumps(
+                        tool_call_arg, ensure_ascii=False, sort_keys=True
+                    )
                     .encode("utf-8", "backslashreplace")
                     .decode("utf-8"),
                 },
@@ -598,8 +601,11 @@ class LLMResponse:
                     function=ToolCall.FunctionBody(
                         name=self.tools_call_name[idx],
                         # backslashreplace re-escapes lone surrogates as \uXXXX
-                        # so the request body stays valid UTF-8.
-                        arguments=json.dumps(tool_call_arg, ensure_ascii=False)
+                        # so the request body stays valid UTF-8; sort_keys keeps
+                        # tool-call argument prefixes deterministic for KV-cache.
+                        arguments=json.dumps(
+                            tool_call_arg, ensure_ascii=False, sort_keys=True
+                        )
                         .encode("utf-8", "backslashreplace")
                         .decode("utf-8"),
                     ),
