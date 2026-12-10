@@ -6,7 +6,6 @@ import { computed, ref, watch } from "vue";
 import { normalizeTextInput } from "@/utils/inputValue";
 import {
   DEFAULT_MARKET_UPDATED_WITHIN_DAYS,
-  MARKET_WINDOW_CUSTOM_CALENDAR,
   MARKET_WINDOW_CUSTOM_INPUT,
   MS_PER_DAY,
   isCustomMarketWindow,
@@ -178,30 +177,23 @@ const updatedWithinItems = computed(() => {
   const customDate = marketCustomDate.value;
   const presets = marketUpdatedWithinOptions.filter((days) => days > 0);
   return [
-    ...presets.map((days) => ({ title: titles[days], value: days })),
     {
       title: customDate
-        ? tm("market.updatedWithin.customCalendarWithDate", { date: customDate })
-        : tm("market.updatedWithin.customCalendar"),
-      value: MARKET_WINDOW_CUSTOM_CALENDAR,
-    },
-    {
-      title: customDate
-        ? tm("market.updatedWithin.customInputWithDate", { date: customDate })
-        : tm("market.updatedWithin.customInput"),
+        ? tm("market.updatedWithin.customWithDate", { date: customDate })
+        : tm("market.updatedWithin.custom"),
       value: MARKET_WINDOW_CUSTOM_INPUT,
     },
+    ...presets.map((days) => ({ title: titles[days], value: days })),
     { title: tm("market.updatedWithin.all"), value: 0 },
   ];
 });
 
 const todayDate = () => toMarketDateInput(Date.now());
 
-// Both custom options open their control straight away: choosing them in the
-// dropdown should land on a date picker, not require a second click.
+// The custom entry opens its typed control straight away: choosing it in the
+// dropdown should land on the date field, not require a second click.
 const updatedWithinAnchor = ref(null);
-const calendarMenuOpen = ref(false);
-const inputMenuOpen = ref(false);
+const customDateMenuOpen = ref(false);
 
 // Remembered so a custom range starts where the previous preset left off.
 const lastPresetDays = ref(DEFAULT_MARKET_UPDATED_WITHIN_DAYS);
@@ -210,23 +202,13 @@ const openUpdatedWithinPicker = (value) => {
   if (!isCustomMarketWindow(value)) return;
 
   if (!marketCustomDate.value) {
-    const days = lastPresetDays.value > 0 ? lastPresetDays.value : DEFAULT_MARKET_UPDATED_WITHIN_DAYS;
+    const days =
+      lastPresetDays.value > 0
+        ? lastPresetDays.value
+        : DEFAULT_MARKET_UPDATED_WITHIN_DAYS;
     marketCustomDate.value = toMarketDateInput(Date.now() - days * MS_PER_DAY);
   }
-  if (value === MARKET_WINDOW_CUSTOM_CALENDAR) {
-    inputMenuOpen.value = false;
-    calendarMenuOpen.value = true;
-  } else {
-    calendarMenuOpen.value = false;
-    inputMenuOpen.value = true;
-  }
-};
-
-// Picking from the calendar is a one-shot choice, so it closes the popover.
-const applyCalendarDate = (value) => {
-  if (typeof value !== "string" || !value.trim()) return;
-  marketCustomDate.value = value;
-  calendarMenuOpen.value = false;
+  customDateMenuOpen.value = true;
 };
 
 // The typed field stays open so the date can still be corrected; the popover
@@ -519,27 +501,7 @@ const openMarketPluginDetail = (plugin) => {
             </v-select>
 
             <v-menu
-              v-model="calendarMenuOpen"
-              :activator="updatedWithinAnchor"
-              :open-on-click="false"
-              location="bottom start"
-              :close-on-content-click="false"
-              offset="8"
-            >
-              <v-card class="market-date-popover">
-                <v-date-picker
-                  :model-value="marketCustomDate"
-                  :max="todayDate()"
-                  :title="tm('market.updatedWithin.pickDate')"
-                  color="primary"
-                  show-adjacent-months
-                  @update:model-value="applyCalendarDate"
-                />
-              </v-card>
-            </v-menu>
-
-            <v-menu
-              v-model="inputMenuOpen"
+              v-model="customDateMenuOpen"
               :activator="updatedWithinAnchor"
               :open-on-click="false"
               location="bottom start"

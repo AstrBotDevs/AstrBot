@@ -14,7 +14,6 @@ import {
 import {
   DEFAULT_MARKET_UPDATED_WITHIN_DAYS,
   MARKET_UPDATED_WITHIN_PRESETS,
-  MARKET_WINDOW_CUSTOM_CALENDAR,
   MARKET_WINDOW_CUSTOM_INPUT,
   MS_PER_DAY,
   isCustomMarketWindow,
@@ -212,7 +211,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const randomPluginNames = ref([]);
   const marketCategoryFilter = ref("");
   // Market entries older than this many days are hidden; 0 means all time.
-  // A custom option switches the window to a user-picked start date instead.
+  // The custom option switches the window to a user-picked start date.
   const marketUpdatedWithin = ref(DEFAULT_MARKET_UPDATED_WITHIN_DAYS);
   const marketUpdatedWithinOptions = MARKET_UPDATED_WITHIN_PRESETS;
   const marketCustomDate = ref("");

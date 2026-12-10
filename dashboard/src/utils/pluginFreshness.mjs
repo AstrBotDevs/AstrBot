@@ -2,9 +2,7 @@
 // 0 means "all time" and disables the filter.
 export const MARKET_UPDATED_WITHIN_PRESETS = [30, 90, 182, 365, 730, 0];
 
-// Custom options: pick a start date either from a calendar popover (temporary
-// experiment) or by typing it into a native date field.
-export const MARKET_WINDOW_CUSTOM_CALENDAR = "custom-calendar";
+// Custom option: enter the start date in a native date field.
 export const MARKET_WINDOW_CUSTOM_INPUT = "custom-input";
 
 // The market hides entries without a recent release by default, because
@@ -90,9 +88,9 @@ export const marketWindowDaysSince = (value, now = Date.now()) => {
   return Math.max(0, (now - pickedAt) / MS_PER_DAY);
 };
 
-/** Report whether a filter value selects one of the custom date controls. */
+/** Report whether a filter value selects the custom date control. */
 export const isCustomMarketWindow = (value) =>
-  value === MARKET_WINDOW_CUSTOM_CALENDAR || value === MARKET_WINDOW_CUSTOM_INPUT;
+  value === MARKET_WINDOW_CUSTOM_INPUT;
 
 /**
  * Format a timestamp as the `YYYY-MM-DD` value a date control expects, using

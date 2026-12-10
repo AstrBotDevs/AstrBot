@@ -189,12 +189,10 @@
       "m6": "Last 6 months",
       "y1": "Last year",
       "y2": "Last 2 years",
-      "customCalendar": "Custom date (calendar)",
-      "customCalendarWithDate": "Calendar: since {date}",
-      "customInput": "Custom date (typed)",
-      "customInputWithDate": "Typed: since {date}",
       "pickDate": "Pick a start date",
-      "hidden": "{count} older plugins are hidden by the update filter"
+      "hidden": "{count} older plugins are hidden by the update filter",
+      "custom": "Custom date",
+      "customWithDate": "Custom: since {date}"
     }
   },
   "sort": {
