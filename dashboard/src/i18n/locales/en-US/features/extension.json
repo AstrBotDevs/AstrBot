@@ -204,8 +204,7 @@
       "checkConsole": "Please check console for details"
     },
     "config": {
-      "title": "Extension Configuration",
-      "noConfig": "This extension has no additional configuration",
+      "title": "{name} Configuration",
       "coreSettings": {
         "logLevel": "Log Level",
         "logLevelHint": "Only affects this plugin's log output. Takes effect immediately, no restart required.",

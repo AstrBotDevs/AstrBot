@@ -198,6 +198,37 @@ const selectedInstalledPlugin = computed(() => {
   return data.find((plugin) => plugin.name === selectedPluginId.value) || null;
 });
 
+// The config response may only carry config-scoped translations, while the
+// plugin list carries metadata translations. Merge them per locale so the
+// declared display name is used without dropping config strings.
+const configDialogTitle = computed(() => {
+  const data = Array.isArray(extension_data?.data) ? extension_data.data : [];
+  const plugin = data.find((item) => item.name === curr_namespace.value) || null;
+  const pluginI18n = plugin?.i18n || {};
+  const configI18n = extension_config.i18n || {};
+  const i18n = {};
+  for (const locale of new Set([
+    ...Object.keys(pluginI18n),
+    ...Object.keys(configI18n),
+  ])) {
+    i18n[locale] = {
+      ...(pluginI18n[locale] || {}),
+      ...(configI18n[locale] || {}),
+      metadata: {
+        ...(pluginI18n[locale]?.metadata || {}),
+        ...(configI18n[locale]?.metadata || {}),
+      },
+    };
+  }
+  const name =
+    pluginName({
+      name: curr_namespace.value,
+      display_name: plugin?.display_name,
+      i18n,
+    }) || curr_namespace.value;
+  return tm("dialogs.config.title", { name });
+});
+
 const normalizeRepoUrl = (value) =>
   String(value || "")
     .trim()
@@ -426,7 +457,7 @@ const updateDialogPluginLogo = computed(() => {
   >
     <v-card>
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">{{
-        tm("dialogs.config.title")
+        configDialogTitle
       }}</v-card-title>
     <v-card-text
       class="config-form plugin-config-form"
@@ -455,7 +486,10 @@ const updateDialogPluginLogo = computed(() => {
             ></v-select>
           </v-col>
         </v-row>
-        <v-divider class="config-divider"></v-divider>
+        <v-divider
+          v-if="Object.keys(extension_config.metadata?.[curr_namespace]?.items || {}).length"
+          class="config-divider"
+        ></v-divider>
         <v-progress-linear v-if="configLoading" indeterminate color="primary" />
         <p v-else-if="configLoadError" class="text-error" role="alert">
           {{ configLoadError }}
@@ -467,11 +501,11 @@ const updateDialogPluginLogo = computed(() => {
             :metadataKey="curr_namespace"
             :pluginName="curr_namespace"
             :pluginI18n="extension_config.i18n"
+            :show-section-header="false"
             enable-default-reset
             foldable
           />
         </v-form>
-        <p v-else>{{ tm("dialogs.config.noConfig") }}</p>
       </v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
@@ -1324,10 +1358,6 @@ const updateDialogPluginLogo = computed(() => {
   /* v-card-text padding, published for the fold headers so their hover highlight
      reaches the card edges. */
   --config-group-inset: 16px;
-}
-
-.plugin-config-form > :deep(.config-section) {
-  display: none;
 }
 
 .extension-page {

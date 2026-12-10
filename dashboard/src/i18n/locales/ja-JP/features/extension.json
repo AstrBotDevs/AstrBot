@@ -204,8 +204,7 @@
       "checkConsole": "詳細はプラットフォームログを確認してください"
     },
     "config": {
-      "title": "プラグイン設定",
-      "noConfig": "このプラグインには追加の設定項目がありません",
+      "title": "{name} 設定",
       "coreSettings": {
         "logLevel": "ログレベル",
         "logLevelHint": "このプラグインのログ出力にのみ影響します。再起動は不要で、すぐに反映されます",
