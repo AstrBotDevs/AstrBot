@@ -26,10 +26,9 @@ from astrbot.core.utils.astrbot_path import (
 )
 from astrbot.core.utils.io import ensure_dir, remove_dir
 
-from ..star.star import StarMetadata
 from ..zip_updater import _RepoZipUpdater
+from .star import PLUGIN_METADATA_FILENAMES, StarMetadata
 
-PLUGIN_METADATA_FILENAMES = ("metadata.yaml", "metadata.yml")
 PLUGIN_METADATA_REQUIRED_FIELDS = ("name", "desc", "version", "author")
 PLUGIN_METADATA_MAX_BYTES = 1024 * 1024
 PLUGIN_REPOSITORY_TIMEOUT_SECONDS = 15
@@ -352,6 +351,7 @@ class _PluginUpdater(_RepoZipUpdater):
             "version": str(normalized_metadata.get("version") or ""),
             "author": normalized_metadata.get("author"),
             "repo": str(normalized_metadata.get("repo") or normalized_url),
+            "astrbot_version": normalized_metadata.get("astrbot_version"),
         }
 
     async def install(
@@ -377,6 +377,12 @@ class _PluginUpdater(_RepoZipUpdater):
         Raises:
             Exception: If the destination exists or downloading or validation fails.
         """
+        # A marketplace archive can be the only available source for a repair.
+        if download_url and target_dir is not None:
+            await self._download_file(download_url, f"{target_dir}.zip")
+            self._extract_plugin_archive(f"{target_dir}.zip", str(target_dir))
+            return str(target_dir)
+
         normalized_url = normalize_repository_url(repo_url)
         repository = parse_repository_url(normalized_url)
         repo_name = self._format_name(repository.name)

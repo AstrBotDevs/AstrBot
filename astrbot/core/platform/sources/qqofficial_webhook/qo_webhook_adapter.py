@@ -36,14 +36,15 @@ class botClient(Client):
     async def on_group_at_message_create(
         self, message: botpy.message.GroupMessage
     ) -> None:
-        await self.on_group_message_create(message)
+        await self.on_group_message_create(message, force_group_mention=True)
 
     async def on_group_message_create(
-        self, message: botpy.message.GroupMessage
+        self, message: botpy.message.GroupMessage, *, force_group_mention: bool = False
     ) -> None:
         abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
             message,
             MessageType.GROUP_MESSAGE,
+            force_group_mention=force_group_mention,
             bot=self,
         )
         abm.group_id = cast(str, message.group_openid)

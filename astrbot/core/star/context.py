@@ -52,6 +52,7 @@ from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 from ..exceptions import ProviderNotFoundError
 from .filter.command import CommandFilter
 from .filter.regex import RegexFilter
+from .plugin_service import PluginServiceRegistry
 from .star import StarMetadata, star_map, star_registry
 from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
 
@@ -183,6 +184,8 @@ class Context:
         """知识库管理器"""
         self.cron_manager = cron_manager
         """Cron job manager, initialized by core lifecycle."""
+        self.service = PluginServiceRegistry()
+        """Cross-plugin services registered for this AstrBot instance."""
         self.decision = DecisionService(provider_manager)
         """Decision service backed by the configured decision provider."""
         self.agent = AgentService(
@@ -412,6 +415,24 @@ class Context:
         """获取当前载入的所有插件 Metadata 的列表"""
         return star_registry
 
+    async def reload_star(self, star_name: str) -> tuple[bool, str | None]:
+        """Load or reload a star by its metadata name.
+
+        Args:
+            star_name: Exact name from the star's metadata. On first load, the
+                star's directory under data/plugins must have the same name.
+
+        Returns:
+            Whether the star loaded successfully and an error message on failure.
+
+        .. versionadded:: 4.30.4
+        """
+        if not isinstance(star_name, str) or not star_name.strip():
+            return False, "A star name is required."
+        if self._star_manager is None:
+            return False, "Plugin manager is unavailable."
+        return await self._star_manager.reload(star_name, load_if_missing=True)
+
     def get_llm_tool_manager(self) -> FunctionToolManager:
         """获取 LLM Tool Manager，其用于管理注册的所有的 Function-calling tools"""
         return self.provider_manager.llm_tools
@@ -517,6 +538,10 @@ class Context:
     def get_all_embedding_providers(self) -> list[EmbeddingProvider]:
         """获取所有用于 Embedding 任务的 Provider。"""
         return self.provider_manager.embedding_provider_insts
+
+    def get_all_rerank_providers(self) -> list[RerankProvider]:
+        """Return all configured rerank providers."""
+        return self.provider_manager.rerank_provider_insts
 
     @deprecated(reason="Use get_using_provider_async() instead.")
     def get_using_provider(self, umo: str | None = None) -> Provider | None:

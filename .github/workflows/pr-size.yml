@@ -1,0 +1,89 @@
+name: PR size label
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  size:
+    if: github.event.action != 'edited' || github.event.changes.base
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Label by changed lines
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          pr_api="repos/$GH_REPO/pulls/$PR_NUMBER"
+          issue_api="repos/$GH_REPO/issues/$PR_NUMBER"
+          head_sha=$(gh api "$pr_api" --jq '.head.sha')
+          base_sha=$(gh api "$pr_api" --jq '.base.sha')
+          changed_files=$(gh api "$pr_api" --jq '.changed_files')
+
+          stats=$(gh api --paginate "$pr_api/files" \
+            --jq '[(length), ([.[] | select(.filename | test("^(uv\\.lock|dashboard/pnpm-lock\\.yaml)$|^dashboard/src/api/generated/") | not) | .additions + .deletions] | add // 0)] | @tsv')
+          files_count=$(echo "$stats" | awk '{ s += $1 } END { print s + 0 }')
+          total=$(echo "$stats" | awk '{ s += $2 } END { print s + 0 }')
+
+          # The files endpoint stops at 3000 entries. As issue #11700 specifies,
+          # fall back to the totals GitHub reports for the PR so that a very large
+          # PR is not under-counted.
+          if [ "$files_count" -lt "$changed_files" ]; then
+            echo "::warning::files API returned $files_count of $changed_files files; falling back to the PR totals"
+            total=$(gh api "$pr_api" --jq '.additions + .deletions')
+          fi
+
+          if   [ "$total" -lt 10 ];   then label=size:XS
+          elif [ "$total" -lt 30 ];   then label=size:S
+          elif [ "$total" -lt 100 ];  then label=size:M
+          elif [ "$total" -lt 500 ];  then label=size:L
+          elif [ "$total" -lt 1000 ]; then label=size:XL
+          else                              label=size:XXL
+          fi
+
+          echo "changed lines: $total -> $label"
+
+          # A newer run may have moved the head or the base while this one was counting.
+          if [ "$(gh api "$pr_api" --jq '.head.sha')" != "$head_sha" ] \
+            || [ "$(gh api "$pr_api" --jq '.base.sha')" != "$base_sha" ]; then
+            echo "PR head or base moved, skipping"
+            exit 0
+          fi
+
+          # Remove every other size:* label and confirm the removal before adding
+          # the new one, as issue #11700 requires: a failed delete has to fail the
+          # step instead of leaving the PR with two size labels. A delete that
+          # races a newer run is tolerated here; the verification below is what
+          # turns a real failure into a failed job.
+          for _ in 1 2 3; do
+            stale=$(gh api --paginate "$issue_api/labels" --jq '.[].name' \
+              | grep '^size:' | grep -Fxv "$label" || true)
+            [ -z "$stale" ] && break
+            for old in $stale; do
+              gh api -X DELETE "$issue_api/labels/$old" || true
+            done
+          done
+
+          remaining=$(gh api --paginate "$issue_api/labels" --jq '.[].name' \
+            | grep '^size:' | grep -Fxv "$label" || true)
+          if [ -n "$remaining" ]; then
+            echo "could not remove stale size labels: $remaining"
+            exit 1
+          fi
+
+          if ! gh api --paginate "$issue_api/labels" --jq '.[].name' | grep -Fxq "$label"; then
+            gh api -X POST "$issue_api/labels" -f "labels[]=$label" > /dev/null
+          fi

@@ -131,16 +131,20 @@ async def test_active_reply_reuses_current_umo_conversation():
 @pytest.mark.asyncio
 async def test_empty_mention_reply_does_not_pass_platform_session_id(monkeypatch):
     # Skip the real session waiter; it would block for its 60s timeout.
-    def fake_session_waiter(timeout):
-        def decorator(waiter):
-            async def wrapper(event):
+    class FakeSessionWaiter:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def start_wait(self, *_args, **_kwargs):
+            async def expire():
                 raise TimeoutError
 
-            return wrapper
+            return expire()
 
-        return decorator
+        def close(self):
+            pass
 
-    monkeypatch.setattr(main_module, "session_waiter", fake_session_waiter)
+    monkeypatch.setattr(main_module, "SessionWaiter", FakeSessionWaiter)
     conv = SimpleNamespace(cid="cid-1")
     conv_mgr = SimpleNamespace(
         get_curr_conversation_id=AsyncMock(return_value="cid-1"),

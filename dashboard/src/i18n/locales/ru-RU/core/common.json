@@ -158,8 +158,20 @@
         "noParams": "Нет параметров",
         "presets": "Пресеты",
         "newKeyLabel": "Имя ключа",
+        "customBodyKeyPlaceholder": "Ключ тела запроса",
+        "omitWhenEmpty": "По умолчанию",
+        "omitWhenEmptyWithValue": "По умолчанию ({value})",
+        "custom": "Другое",
+        "valueTypes": {
+            "string": "Строка",
+            "number": "Число",
+            "boolean": "Логическое значение",
+            "json": "JSON"
+        },
         "valueTypeLabel": "Тип значения",
         "keyExists": "Ключ уже существует",
+        "requiredField": "Заполните это поле",
+        "invalidNumber": "Недопустимое число",
         "invalidJson": "Некорректный формат JSON",
         "placeholders": {
             "keyName": "Ключ",
