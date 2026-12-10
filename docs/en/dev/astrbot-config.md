@@ -165,7 +165,7 @@ General settings for message platform adapters.
 
 Whether to enable **Isolate Conversation**. Defaults to `false`. On supported platforms, each group member has a separate conversation context when enabled. Unsupported platforms retain their existing context. Access to `/new` and `/reset` is controlled by [command permissions](../use/command.md), which follow conversation isolation by default.
 
-The setting also rewrites the session identifier of group messages, but **only on supported platforms** (unsupported ones are left unchanged): `session_id` becomes a platform-specific composite ID (on QQ, `sender ID_group ID`; on DingTalk, the `sender ID` alone), and `unified_msg_origin` changes along with it. Plugins that store or query data per group should use `event.get_group_id()` to get the raw group ID; see [Handling Message Events](./star/guides/listen-message-event).
+The setting also rewrites the session identifier of group messages, but **only on supported platforms** (unsupported ones are left unchanged): `session_id` becomes a platform-specific composite ID (on QQ, `sender ID_group ID`; on DingTalk, the `sender ID` alone), and `unified_msg_origin` changes along with it. Plugins that store or query data per group should use `event.get_group_id()` to get the raw group ID; see [Handling Message Events](./star/guides/listen-message-event.md).
 
 #### `platform_settings.rate_limit`
 
@@ -509,7 +509,7 @@ Whether to enable the file service. Default is `false`. When enabled, the bot pr
 
 ### `http_proxy`
 
-HTTP proxy. E.g., `http://localhost:7890`. When AstrBot runs in Docker, use an address reachable from the AstrBot container. See [Deploy with Docker](/en/deploy/astrbot/docker.md).
+HTTP proxy. E.g., `http://localhost:7890`. When AstrBot runs in Docker, use an address reachable from the AstrBot container. See [Deploy with Docker](../deploy/astrbot/docker.md).
 
 ### `no_proxy`
 

@@ -25,7 +25,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> PlatformService:
+async def get_service(request: Request) -> PlatformService:
     return request.app.state.services.platforms
 
 

@@ -13,9 +13,10 @@ interface PluginEntry {
   display_name?: string | null;
   author?: string | null;
   version?: string;
+  logo?: string | null;
   activated: boolean;
   pages: string[];
-  views?: { name: string; title?: string; description?: string }[];
+  views?: { name: string; title?: string; description?: string; icon_url?: string }[];
   i18n?: Record<
     string,
     {
@@ -56,6 +57,7 @@ function buildPageItem(
   page: string,
   locale: string,
 ): menu {
+  const view = p.views?.find((view) => view.name === page);
   const displayName =
     [
       resolvePluginI18n(p.i18n, locale, "metadata.display_name"),
@@ -66,9 +68,11 @@ function buildPageItem(
       ?.trim() || "Unknown Plugin";
   return {
     title: resolvePluginViewText(
-      p.i18n, locale, p.views?.find((view) => view.name === page) || { name: page }, "title",
+      p.i18n, locale, view ?? { name: page }, "title",
     ),
     icon: DEFAULT_ICON,
+    iconUrl: view?.icon_url,
+    logoUrl: p.logo,
     to: `/plugin-view/${encodeURIComponent(p.name)}/${encodeURIComponent(page)}`,
     isRawTitle: true,
     pluginInfo: {
@@ -96,6 +100,7 @@ function buildPluginGroups(plugins: PluginEntry[], locale: string): menu[] {
         value: `plugin:${p.name}`,
         title: displayName,
         icon: GROUP_ICON,
+        logoUrl: p.logo,
         isRawTitle: true,
         children: p.pages.map((page) => buildPageItem(p, page, locale)),
       };
@@ -103,17 +108,25 @@ function buildPluginGroups(plugins: PluginEntry[], locale: string): menu[] {
 }
 
 let initialFetched = false;
+let pendingFetch: Promise<void> | undefined;
 
-async function initPluginState() {
-  if (initialFetched) return;
-  initialFetched = true;
+async function fetchPluginState() {
+  const previous = pluginSidebarState.plugins;
   try {
     const res = await pluginApi.list();
-    if (res.data?.status === "ok") {
+    if (res.data?.status === "ok" && pluginSidebarState.plugins === previous) {
       pluginSidebarState.plugins = res.data.data ?? [];
     }
   } catch {
-    // 静默失败，后续 getExtensions() 会补充
+    // Keep the current menu and its fallback icons on a failed refresh.
+  } finally {
+    pendingFetch = undefined;
+  }
+}
+
+export function refreshSidebarLogos(failedUrl: string) {
+  if (pluginSidebarState.plugins.some((plugin) => plugin.logo === failedUrl)) {
+    pendingFetch ??= fetchPluginState();
   }
 }
 
@@ -134,7 +147,11 @@ export function usePluginSidebarItems() {
   }
 
   onMounted(async () => {
-    await initPluginState();
+    if (!initialFetched) {
+      initialFetched = true;
+      pendingFetch ??= fetchPluginState();
+    }
+    await pendingFetch;
     refreshItems();
   });
 

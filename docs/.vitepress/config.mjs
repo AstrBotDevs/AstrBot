@@ -1,12 +1,15 @@
 import { defineConfig } from "vitepress";
 import { head } from "./config/head";
 
-// 首页已移除：dev/preview 服务器里把 / 直接 308 到 /what-is-astrbot
-// （生产环境的 301 在 vercel.json 与 public/_redirects 中）
+// Redirect web entry pages in the dev server; production uses 301 rules in vercel.json and public/_redirects.
 const homepageRedirects = {
   "/": "/what-is-astrbot",
+  "/index": "/what-is-astrbot",
+  "/index.html": "/what-is-astrbot",
   "/en": "/en/what-is-astrbot",
   "/en/": "/en/what-is-astrbot",
+  "/en/index": "/en/what-is-astrbot",
+  "/en/index.html": "/en/what-is-astrbot",
 };
 
 function homepageRedirectPlugin() {
@@ -39,6 +42,19 @@ export default defineConfig({
   title: "AstrBot",
   description: "AstrBot",
   head: head,
+  markdown: {
+    lineNumbers: true,
+    theme: {
+      light: "light-plus",
+      dark: "dark-plus",
+    },
+    config(md) {
+      md.renderer.rules.table_open = (tokens, index, options, _env, renderer) =>
+        '<div class="doc-table" tabindex="0">' + renderer.renderToken(tokens, index, options);
+      md.renderer.rules.table_close = (tokens, index, options, _env, renderer) =>
+        renderer.renderToken(tokens, index, options) + '</div>\n';
+    },
+  },
   vite: {
     plugins: [homepageRedirectPlugin()],
   },
@@ -62,7 +78,6 @@ export default defineConfig({
         nav: [
           { text: "主页", link: "https://astrbot.app" },
           { text: "博客", link: "https://blog.astrbot.app" },
-          { text: "路线图", link: "https://astrbot.featurebase.app/roadmap" },
           { text: "HTTP API", link: "https://docs.astrbot.app/scalar.html" },
         ],
         sidebar: [
@@ -251,6 +266,7 @@ export default defineConfig({
                   { text: "接收消息事件", link: "/guides/listen-message-event" },
                   { text: "发送消息", link: "/guides/send-message" },
                   { text: "插件配置", link: "/guides/plugin-config" },
+                  { text: "插件间服务调用", link: "/guides/plugin-services" },
                   {
                     text: "插件可视化视图",
                     collapsed: true,
@@ -272,6 +288,7 @@ export default defineConfig({
                       { text: "模型", link: "/guides/ai/models" },
                       { text: "Agent", link: "/guides/ai/agent" },
                       { text: "工具", link: "/guides/ai/tools" },
+                      { text: "Skill", link: "/guides/ai/skill" },
                       { text: "会话与对话", link: "/guides/ai/conversations" },
                       { text: "其他", link: "/guides/ai/other" },
                     ],
@@ -281,7 +298,6 @@ export default defineConfig({
                   { text: "会话控制器", link: "/guides/session-control" },
                   { text: "杂项", link: "/guides/other" },
                   { text: "发布插件", link: "/plugin-publish" },
-                  { text: "插件指南（旧）", link: "/plugin" },
                 ],
               },
               {
@@ -366,7 +382,6 @@ export default defineConfig({
         nav: [
           { text: "Home", link: "https://astrbot.app" },
           { text: "Blog", link: "https://blog.astrbot.app" },
-          { text: "Roadmap", link: "https://astrbot.featurebase.app/roadmap" },
           { text: "HTTP API", link: "https://docs.astrbot.app/scalar.html" },
         ],
         sidebar: [
@@ -557,6 +572,7 @@ export default defineConfig({
                   { text: "Listen to Message Events", link: "/guides/listen-message-event" },
                   { text: "Send Messages", link: "/guides/send-message" },
                   { text: "Plugin Configuration", link: "/guides/plugin-config" },
+                  { text: "Inter-plugin Service Calls", link: "/guides/plugin-services" },
                   {
                     text: "Plugin Views",
                     collapsed: true,
@@ -578,6 +594,7 @@ export default defineConfig({
                       { text: "Models", link: "/guides/ai/models" },
                       { text: "Agents", link: "/guides/ai/agent" },
                       { text: "Tools", link: "/guides/ai/tools" },
+                      { text: "Skill", link: "/guides/ai/skill" },
                       { text: "Sessions and Conversations", link: "/guides/ai/conversations" },
                       { text: "Other APIs", link: "/guides/ai/other" },
                     ],

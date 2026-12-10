@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from astrbot.core.agent.agent import Agent
 from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import ImageURLPart, Message, TextPart
+from astrbot.core.agent.message import ImageURLPart, Message, TextPart, ThinkPart
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -524,6 +524,36 @@ def provider_request(tool_set):
 def runner():
     """创建ToolLoopAgentRunner实例"""
     return ToolLoopAgentRunner()
+
+
+@pytest.mark.asyncio
+async def test_runner_skips_empty_unsigned_thinking_parts(
+    runner, mock_provider, provider_request, mock_tool_executor, mock_hooks
+):
+    """Drop empty unsigned ThinkPart while preserving signed thoughts."""
+    mock_provider.text_chat = AsyncMock(
+        side_effect=[
+            LLMResponse(
+                role="assistant", reasoning_content="",
+                tools_call_name=["test_tool"], tools_call_args=[{"query": "a"}], tools_call_ids=["c1"],
+            ),
+            LLMResponse(
+                role="assistant", reasoning_content="", reasoning_signature="sig",
+                tools_call_name=["test_tool"], tools_call_args=[{"query": "b"}], tools_call_ids=["c2"],
+            ),
+            LLMResponse(role="assistant", completion_text="Answer", reasoning_content=""),
+        ]
+    )
+    await runner.reset(
+        provider=mock_provider, request=provider_request,
+        run_context=ContextWrapper(context=None), tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks, streaming=False,
+    )
+    await collect_events(runner.step_until_done(5))
+
+    assert [m.content for m in runner.run_context.messages if m.role == "assistant"] == [
+        None, [ThinkPart(think="", encrypted="sig")], [TextPart(text="Answer")],
+    ]
 
 
 def _make_large_tool_result_text() -> str:
@@ -3165,3 +3195,45 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert len(finished) == 1 and finished[0].status == "completed"
     assert finished[0].structured_result is None
     wakeup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_append_tool_result_images_bounds_size_and_keeps_original(
+    runner, mock_provider, tmp_path, monkeypatch
+):
+    from base64 import b64decode, b64encode
+    from io import BytesIO
+
+    from PIL import Image
+
+    from astrbot.core.agent.tool_image_cache import tool_image_cache
+
+    monkeypatch.setattr(tool_image_cache, "_cache_dir", str(tmp_path))
+    buf = BytesIO()
+    Image.new("RGB", (2000, 400), "red").save(buf, format="PNG")
+    big = tool_image_cache.save_image(b64encode(buf.getvalue()).decode(), "c1", "t", 0)
+    bad = tool_image_cache.save_image(b64encode(b"bad").decode(), "c2", "t", 1)
+    runner.provider = mock_provider
+    runner.run_context = ContextWrapper(
+        context=SimpleNamespace(
+            context=SimpleNamespace(
+                get_config=lambda umo=None: {
+                    "provider_settings": {"image_compress_options": {"max_size": 128}}
+                }
+            ),
+            event=SimpleNamespace(unified_msg_origin="umo"),
+        )
+    )
+    parts = []
+    await runner.append_tool_result_images([big, bad], content=parts)
+
+    with Image.open(big.file_path) as orig:
+        assert orig.size == (2000, 400)
+    (img,) = [p for p in parts if isinstance(p, ImageURLPart)]
+    with Image.open(BytesIO(b64decode(img.image_url.url.split(",", 1)[1]))) as prev:
+        assert max(prev.size) <= 128
+    texts = [p.text for p in parts if isinstance(p, TextPart)]
+    assert any(
+        "original 2000x400" in t and "multiply coordinates by" in t for t in texts
+    )
+    assert any(bad.file_path in t and "omitted:" in t for t in texts)

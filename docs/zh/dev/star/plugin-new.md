@@ -9,8 +9,6 @@ outline: deep
 1. 有一定的 Python 编程经验。
 2. 有一定的 Git、GitHub 使用经验。
 
-欢迎加入我们的开发者专用 QQ 群: `1039761811`。
-
 ## 环境准备
 
 ### 获取插件模板
@@ -38,61 +36,85 @@ git clone 插件仓库地址
 
 然后，使用 `VSCode` 打开 `AstrBot` 项目。找到 `data/plugins/<你的插件名字>` 目录。
 
-更新 `metadata.yaml` 文件，填写插件的元数据信息。
+### 填写插件元数据 {#plugin-metadata}
 
-> [!WARNING]
-> 请务必修改此文件，AstrBot 识别插件元数据依赖于 `metadata.yaml` 文件。
+插件元数据用于描述插件的基本信息，AstrBot 和插件市场会在加载插件时读取这些信息。
 
-### 设置插件 Logo（可选）
+AstrBot 插件的元数据存储在**插件根目录下的 `metadata.yaml` 文件中**。
 
-可以在插件目录下添加 `logo.png` 文件作为插件的 Logo。请保持长宽比为 1:1，推荐尺寸为 256x256。
+打开 `metadata.yaml`，参照下面的示例替换模板中的值。
 
-![插件 logo 示例](https://files.astrbot.app/docs/source/images/plugin/plugin_logo.png)
-
-### 插件展示名（可选）
-
-可以修改(或添加) `metadata.yaml` 文件中的 `display_name` 字段，作为插件在插件市场等场景中的展示名，以方便用户阅读。
-
-插件展示名和描述支持按 WebUI 语言显示，详见[插件国际化](./guides/plugin-i18n)。
-
-### 插件短描述（可选）
-
-你可以在 `metadata.yaml` 中新增 `short_desc` 字段，作为插件市场卡片上的短描述。它适合写成一句简短介绍；如果没有提供，卡片会回退显示 `desc`。
+前四个字段必填，且均须为非空字符串。其余字段可按需取消注释并填写。
 
 ```yaml
-short_desc: 一句话介绍你的插件。
+name: astrbot_plugin_example
+author: your-name
+version: "1.0.0"
+desc: 查询天气并返回未来三天的预报。
+
+# display_name: 天气助手
+# short_desc: 查询三天天气预报。
+# repo: https://github.com/your-name/astrbot_plugin_example
+# category: utility
+# tags:
+#   - weather
+# social_link: https://github.com/your-name
+# support_platforms:
+#   - telegram
+#   - discord
+# astrbot_version: ">=4.16,<5"
+
+# contributors:
+#   - name: Alice
+#     contact:
+#       email: plugins@example.org
+#       homepage: https://alice.example.org
+#   - name: Bob
+# links:
+#   homepage: https://example.org/plugin
+#   issues: https://github.com/your-name/astrbot_plugin_example/issues
+#   documentation: https://example.org/docs
+#   community: https://example.org/community
+#   funding:
+#     github: https://github.com/sponsors/your-name
+#     afdian: https://afdian.com/a/your-name
+#     open_collective: https://opencollective.com/your-project
+#     buy_me_a_coffee: https://buymeacoffee.com/your-name
+#     patreon: https://www.patreon.com/your-name
+#     ko_fi: https://ko-fi.com/your-name
+#     custom:
+#       - https://example.org/support
+
+# views:
+#   - name: forecast # 对应 views/forecast/index.html
+#     target: plugin_page
+#     title: 天气预报
+#     description: 查看未来三天的天气预报
 ```
 
-### 随插件提供 Skills（可选）
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `name` | 是 | 插件的包名。建议使用小写英文字母和下划线，并以 `astrbot_plugin_` 开头。 |
+| `author` | 是 | 作者或组织的标识。`author` 和 `name` 共同组成插件 ID（`author/name`，如 `zhangsan/astrbot_plugin_example`），**如果您未来要发布插件，发布后请保持稳定**。 |
+| `version` | 是 | 插件版本，建议遵循语义化版本规范。请用引号确保 YAML 将版本解析为字符串。 |
+| `desc` | 是 | 插件功能描述，支持 Markdown。可以用 YAML 的 `\|` 写多行。 |
+| `display_name` | 否 | 在 WebUI 和插件市场中显示的人类友好名称。 |
+| `short_desc` | 否 | 插件市场卡片上的一句话介绍。省略时使用 `desc`。 |
+| `repo` | 否 | 插件的 GitHub 仓库地址。 |
+| `category` | 否 | [插件市场分类 ID](#推荐的插件市场分类)。 |
+| `tags` | 否 | 用于插件市场搜索的标签列表。 |
+| `social_link` | 否 | 作者或项目主页的 HTTPS 地址。 |
+| `support_platforms` | 否 | 插件支持的[平台适配器 ID 列表](#声明支持平台)。 |
+| `astrbot_version` | 否 | 插件要求的 [AstrBot 版本范围](#声明-astrbot-版本范围)。 |
+| `contributors` | 否 | 插件详情页按顺序展示的贡献者列表。每项需要 `name`，可选填公开邮箱和 HTTPS 主页。没有有效条目时显示 `author`。 |
+| `links` | 否 | 项目相关的 HTTPS 链接。每个赞助平台填写一个地址，`funding.custom` 可填写多个地址。 |
+| `views` | 否 | [插件视图](./guides/plugin-views/index.md)声明列表。 |
 
-插件可以在自己的目录下提供 `skills/` 文件夹。AstrBot 加载插件后会自动把其中合法的 Skill 纳入 Skill Manager，来源会显示为对应插件。
+插件展示名、短描述和描述都支持按 WebUI 语言显示，详见[插件国际化](./guides/plugin-i18n.md)。
 
-推荐一个插件包含多个 Skill 时使用以下结构：
+#### 声明支持平台
 
-```text
-your_plugin/
-  metadata.yaml
-  main.py
-  skills/
-    web-search-helper/
-      SKILL.md
-    report-writer/
-      SKILL.md
-```
-
-如果 `skills/` 本身就是一个 Skill，也可以直接放置：
-
-```text
-your_plugin/
-  skills/
-    SKILL.md
-```
-
-这种情况下 Skill 名称会使用插件目录名。插件提供的 Skill 由插件管理，在 WebUI 的 `插件 → 技能` 页面中作为只读来源展示；可以启用或禁用，但不能从本地 Skills 页面删除或编辑。插件卸载或更新后，对应 Skill 会随插件文件变化。
-
-### 声明支持平台（Optional）
-
-你可以在 `metadata.yaml` 中新增 `support_platforms` 字段（`list[str]`），声明插件支持的平台适配器。WebUI 插件页会展示该字段。
+你可以在 `metadata.yaml` 中新增 `support_platforms` 字段（`list[str]`），声明插件支持的平台适配器。WebUI 插件页会展示该字段。省略此字段时，视为支持所有平台。
 
 ```yaml
 support_platforms:
@@ -100,29 +122,32 @@ support_platforms:
   - discord
 ```
 
-`support_platforms` 中的值需要使用 `ADAPTER_NAME_2_TYPE` 的 key，目前支持：
+`support_platforms` 使用下表中的适配器 ID，对应代码中 `ADAPTER_NAME_2_TYPE` 的键。
 
-- `aiocqhttp`
-- `qq_official`
-- `qq_official_webhook`
-- `telegram`
-- `wecom`
-- `wecom_ai_bot`
-- `lark`
-- `dingtalk`
-- `discord`
-- `slack`
-- `kook`
-- `vocechat`
-- `weixin_official_account`
-- `weixin_oc`
-- `satori`
-- `misskey`
-- `line`
-- `matrix`
-- `mattermost`
+| 适配器 ID | 平台或接入方式 |
+| --- | --- |
+| `aiocqhttp` | QQ（OneBot v11） |
+| `qq_official` | QQ 官方机器人（WebSocket） |
+| `qq_official_webhook` | QQ 官方机器人（Webhook） |
+| `telegram` | Telegram |
+| `wecom` | 企业微信应用、微信客服 |
+| `wecom_ai_bot` | 企业微信智能机器人 |
+| `lark` | 飞书 / Lark |
+| `dingtalk` | 钉钉 |
+| `discord` | Discord |
+| `slack` | Slack |
+| `kook` | KOOK |
+| `vocechat` | VoceChat |
+| `weixin_official_account` | 微信公众号 |
+| `weixin_oc` | 个人微信 |
+| `satori` | Satori 协议 |
+| `misskey` | Misskey |
+| `line` | LINE |
+| `matrix` | Matrix |
+| `mattermost` | Mattermost |
+| `webchat` | WebChat（AstrBot 内置聊天） |
 
-### 声明 AstrBot 版本范围（Optional）
+#### 声明 AstrBot 版本范围
 
 你可以在 `metadata.yaml` 中新增 `astrbot_version` 字段，声明插件要求的 AstrBot 版本范围。格式与 `pyproject.toml` 依赖版本约束一致（PEP 440），且不要加 `v` 前缀。
 
@@ -143,7 +168,7 @@ astrbot_version: ">=4.16,<5"
 当当前 AstrBot 版本不满足该范围时，插件会被阻止加载并提示版本不兼容。
 在 WebUI 安装插件时，你可以选择“无视警告，继续安装”来跳过这个检查。
 
-### 推荐的插件市场分类
+#### 推荐的插件市场分类
 
 在插件根目录的 `metadata.yaml` 中，可以用可选的 `category` 字段指定插件的市场分类。按插件的主要用途选择一个分类 ID。例如，提供通用工具的插件可以这样填写：
 
@@ -166,6 +191,12 @@ category: utility
 | `provider_adapter` | 提供商适配器 | 接入模型、语音或向量服务 |
 | `other` | 其他 | 市场源主动归入其他类的插件 |
 
+### 设置插件 Logo
+
+可以在插件目录下添加 `logo.png` 文件作为插件的 Logo。请保持长宽比为 1:1，推荐尺寸为 256x256。
+
+![插件 logo 示例](https://files.astrbot.app/docs/source/images/plugin/plugin_logo.png)
+
 ### 调试插件
 
 AstrBot 采用在运行时注入插件的机制。因此，在调试插件时，需要启动 AstrBot 本体。
@@ -176,9 +207,20 @@ AstrBot 采用在运行时注入插件的机制。因此，在调试插件时，
 
 如果插件加载失败，在 `已安装` 页面找到标记为 `加载失败` 的插件卡片。修复后点击卡片上的刷新图标重载插件。
 
-### 插件依赖管理
+### 声明 AstrBot 插件依赖
 
-目前 AstrBot 对插件的依赖管理使用 `pip` 自带的 `requirements.txt` 文件。如果你的插件需要依赖第三方库，请务必在插件目录下创建 `requirements.txt` 文件并写入所使用的依赖库，以防止用户在安装你的插件时出现依赖未找到(Module Not Found)的问题。
+如果插件依赖另一个 AstrBot 插件，在 `metadata.yaml` 的 `dependencies` 下声明。键使用提供方元数据中的 `author/name`，值使用加引号的 PEP 440 版本范围。
+
+```yaml
+dependencies:
+  zhangsan/astrbot_plugin_foo: ">=1,<2"
+```
+
+加载消费方之前，先安装并启用它依赖的插件。AstrBot 会先初始化提供方，遇到依赖缺失、被禁用、版本不兼容或存在循环时，会拒绝加载消费方。要禁用、卸载提供方或将它替换为不兼容的版本，先禁用正在运行的消费方。
+
+### 声明第三方 Python 依赖
+
+如果插件使用第三方 Python 库，请在插件根目录的 `requirements.txt` 中声明依赖。AstrBot 会通过 pip 安装这些依赖。
 
 > `requirements.txt` 的完整格式可以参考 [pip 官方文档](https://pip.pypa.io/en/stable/reference/requirements-file-format/)。
 
@@ -195,3 +237,7 @@ AstrBot 采用在运行时注入插件的机制。因此，在调试插件时，
 - 如果是对某个插件进行功能扩增，请优先给那个插件提交 PR 而不是单独再写一个插件（除非原插件作者已经停止维护）。
 - 如果直接借鉴了其他项目的设计、功能创意或实现思路，请在 README 中清楚说明灵感来源并附上相关项目链接。
 - 如果使用、修改或移植了其他项目的代码或资源，请遵守原项目的开源许可协议，并按协议要求保留版权及许可声明。
+
+## 其他
+
+欢迎加入我们的开发者专用 QQ 群 `1039761811`。

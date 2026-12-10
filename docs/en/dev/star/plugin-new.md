@@ -9,8 +9,6 @@ Welcome to the AstrBot Plugin Development Guide! This section will guide you thr
 1. Some experience with Python programming.
 2. Some experience with Git and GitHub.
 
-Join our Ddeveloper-only QQ Group: `1039761811`.
-
 ## Environment Setup
 
 ### Obtain the Plugin Template
@@ -38,61 +36,81 @@ git clone <your-plugin-repository-url>
 
 Then, use `VSCode` to open the `AstrBot` project. Navigate to the `data/plugins/<your-plugin-name>` directory.
 
-Update the `metadata.yaml` file with your plugin's metadata information.
+### Fill In Plugin Metadata {#plugin-metadata}
 
-> [!WARNING]
-> Please make sure to modify this file, as AstrBot relies on the `metadata.yaml` file to recognize plugin metadata.
+AstrBot and the plugin marketplace use metadata to identify and describe your plugin. Open `metadata.yaml` in the plugin root and use the example below to replace the template values.
 
-### Set Plugin Logo (Optional)
-
-You can add a `logo.png` file in the plugin directory as the plugin's logo. Please maintain an aspect ratio of 1:1, with a recommended size of 256x256.
-
-![Plugin logo example](https://files.astrbot.app/docs/source/images/plugin/plugin_logo.png)
-
-### Plugin Display Name (Optional)
-
-You can modify (or add) the `display_name` field in the `metadata.yaml` file to serve as the plugin's display name in scenarios like the plugin marketplace, making it easier for users to read.
-
-Plugin display names and descriptions can follow the WebUI language. See [Plugin Internationalization](./guides/plugin-i18n).
-
-### Plugin Short Description (Optional)
-
-You can add a `short_desc` field to `metadata.yaml` as the short description shown on plugin marketplace cards. Keep it to a concise one-sentence summary. If it is not provided, cards fall back to `desc`.
+The first four fields are required and must be nonempty strings. Uncomment and fill in the remaining fields as needed.
 
 ```yaml
-short_desc: A one-line summary of your plugin.
+name: astrbot_plugin_example
+author: your-name
+version: "1.0.0"
+desc: Look up the weather and return a three-day forecast.
+
+# display_name: Weather Assistant
+# short_desc: Get a three-day weather forecast.
+# repo: https://github.com/your-name/astrbot_plugin_example
+# category: utility
+# tags:
+#   - weather
+# social_link: https://github.com/your-name
+# support_platforms:
+#   - telegram
+#   - discord
+# astrbot_version: ">=4.16,<5"
+
+# contributors:
+#   - name: Alice
+#     contact:
+#       email: plugins@example.org
+#       homepage: https://alice.example.org
+#   - name: Bob
+# links:
+#   homepage: https://example.org/plugin
+#   issues: https://github.com/your-name/astrbot_plugin_example/issues
+#   documentation: https://example.org/docs
+#   community: https://example.org/community
+#   funding:
+#     github: https://github.com/sponsors/your-name
+#     afdian: https://afdian.com/a/your-name
+#     open_collective: https://opencollective.com/your-project
+#     buy_me_a_coffee: https://buymeacoffee.com/your-name
+#     patreon: https://www.patreon.com/your-name
+#     ko_fi: https://ko-fi.com/your-name
+#     custom:
+#       - https://example.org/support
+
+# views:
+#   - name: forecast # Matches views/forecast/index.html
+#     target: plugin_page
+#     title: Weather Forecast
+#     description: View the weather forecast for the next three days
 ```
 
-### Bundle Skills with a Plugin (Optional)
+| Field | Required | Description |
+| --- | --- | --- |
+| `name` | Yes | Plugin package name. Use lowercase letters and underscores, and start the name with `astrbot_plugin_`. |
+| `author` | Yes | Author or organization identifier. Together, `author` and `name` form the plugin ID (`author/name`, for example `your-name/astrbot_plugin_example`). Keep it stable after publishing. |
+| `version` | Yes | Plugin version. Follow semantic versioning and quote the value so YAML reads it as a string. |
+| `desc` | Yes | Plugin description. Supports Markdown. Use YAML's `\|` for multiple lines. |
+| `display_name` | No | Display name shown in the WebUI and plugin marketplace. |
+| `short_desc` | No | One-line summary shown on marketplace cards. Cards use `desc` when this field is omitted. |
+| `repo` | No | URL of the plugin's GitHub repository. |
+| `category` | No | [Marketplace category ID](#recommended-marketplace-categories). |
+| `tags` | No | List of tags used in marketplace search. |
+| `social_link` | No | HTTPS URL for the author's or project's homepage. |
+| `support_platforms` | No | List of [supported platform adapter IDs](#declare-supported-platforms). |
+| `astrbot_version` | No | [AstrBot version range](#declare-astrbot-version-range) required by the plugin. |
+| `contributors` | No | Contributors shown in order on the plugin details page. Each entry needs a `name` and can include a public email address and an HTTPS homepage. The page shows `author` when there are no valid contributors. |
+| `links` | No | HTTPS links related to the project. Specify one URL per funding platform. Use `funding.custom` for additional URLs. |
+| `views` | No | List of [plugin view](./guides/plugin-views/index.md) declarations. |
 
-Plugins can provide a `skills/` directory. After AstrBot loads the plugin, valid Skills inside that directory are automatically included in the Skill Manager, with their source shown as the plugin.
+Plugin display names, short descriptions, and descriptions can follow the WebUI language. See [Plugin Internationalization](./guides/plugin-i18n.md).
 
-For multiple Skills, use this structure:
+#### Declare Supported Platforms
 
-```text
-your_plugin/
-  metadata.yaml
-  main.py
-  skills/
-    web-search-helper/
-      SKILL.md
-    report-writer/
-      SKILL.md
-```
-
-If `skills/` itself is one Skill, you can also place `SKILL.md` directly under it:
-
-```text
-your_plugin/
-  skills/
-    SKILL.md
-```
-
-In that case, the Skill name uses the plugin directory name. Plugin-provided Skills are managed by the plugin and appear as read-only sources under `Extensions → Skills` in the WebUI. They can be enabled or disabled, but cannot be deleted or edited from Local Skills. When the plugin is uninstalled or updated, its bundled Skills change with the plugin files.
-
-### Declare Supported Platforms (Optional)
-
-You can add a `support_platforms` field (`list[str]`) to `metadata.yaml` to declare which platform adapters your plugin supports. The WebUI plugin page will display this field.
+Use `support_platforms` (`list[str]`) to list the platform adapters your plugin supports. The WebUI shows this list on the plugin page. If you omit this field, AstrBot treats the plugin as supporting all platforms.
 
 ```yaml
 support_platforms:
@@ -100,29 +118,32 @@ support_platforms:
   - discord
 ```
 
-The values in `support_platforms` must be keys from `ADAPTER_NAME_2_TYPE`. Currently supported:
+Use the adapter IDs below as `support_platforms` values. These IDs are the keys in `ADAPTER_NAME_2_TYPE`.
 
-- `aiocqhttp`
-- `qq_official`
-- `qq_official_webhook`
-- `telegram`
-- `wecom`
-- `wecom_ai_bot`
-- `lark`
-- `dingtalk`
-- `discord`
-- `slack`
-- `kook`
-- `vocechat`
-- `weixin_official_account`
-- `weixin_oc`
-- `satori`
-- `misskey`
-- `line`
-- `matrix`
-- `mattermost`
+| Adapter ID | Platform or connection method |
+| --- | --- |
+| `aiocqhttp` | QQ (OneBot v11) |
+| `qq_official` | Official QQ Bot (WebSocket) |
+| `qq_official_webhook` | Official QQ Bot (Webhook) |
+| `telegram` | Telegram |
+| `wecom` | WeCom apps and WeChat Customer Service |
+| `wecom_ai_bot` | WeCom AI Bot |
+| `lark` | Feishu / Lark |
+| `dingtalk` | DingTalk |
+| `discord` | Discord |
+| `slack` | Slack |
+| `kook` | KOOK |
+| `vocechat` | VoceChat |
+| `weixin_official_account` | WeChat Official Account |
+| `weixin_oc` | Personal WeChat |
+| `satori` | Satori protocol |
+| `misskey` | Misskey |
+| `line` | LINE |
+| `matrix` | Matrix |
+| `mattermost` | Mattermost |
+| `webchat` | WebChat (AstrBot's built-in chat) |
 
-### Declare AstrBot Version Range (Optional)
+#### Declare AstrBot Version Range
 
 You can add an `astrbot_version` field in `metadata.yaml` to declare the required AstrBot version range for your plugin. The format follows dependency specifiers in `pyproject.toml` (PEP 440), and must not include a `v` prefix.
 
@@ -143,7 +164,7 @@ If you only want to declare a minimum version, use:
 If the current AstrBot version does not satisfy this range, the plugin will be blocked from loading with a compatibility error.
 In the WebUI installation flow, you can choose to "Ignore Warning and Install" to bypass this check.
 
-### Recommended Marketplace Categories
+#### Recommended Marketplace Categories
 
 Set the optional `category` field in the `metadata.yaml` file at the root of your plugin. Choose one category ID that fits your plugin's main purpose. For example, a general-purpose utility plugin can use the following value.
 
@@ -166,6 +187,12 @@ Once the marketplace index includes this value, users can find your plugin under
 | `provider_adapter` | Provider Adapter | Model, voice, and vector services |
 | `other` | Other | Plugins the market source explicitly groups under Other |
 
+### Set the Plugin Logo
+
+Add a `logo.png` file to the plugin directory. Use a square image, preferably 256 × 256 pixels.
+
+![Plugin logo example](https://files.astrbot.app/docs/source/images/plugin/plugin_logo.png)
+
 ### Debugging Plugins
 
 AstrBot uses a runtime plugin injection mechanism. Therefore, when debugging plugins, you need to start the AstrBot main application.
@@ -176,9 +203,20 @@ After modifying the plugin code, open `Extensions → Plugins` in the AstrBot We
 
 If the plugin fails to load, find its card marked `Failed to load` under `Installed`. After fixing the issue, click the refresh icon on the card to reload it.
 
-### Plugin Dependency Management
+### Declare AstrBot Plugin Dependencies
 
-Currently, AstrBot manages plugin dependencies using pip's built-in `requirements.txt` file. If your plugin requires third-party libraries, please be sure to create a `requirements.txt` file in the plugin directory and list the dependencies used, to prevent Module Not Found errors when users install your plugin.
+If your plugin requires another AstrBot plugin, declare it in `metadata.yaml` under `dependencies`. Use the provider's `author/name` from its own metadata and a quoted PEP 440 version range.
+
+```yaml
+dependencies:
+  zhangsan/astrbot_plugin_foo: ">=1,<2"
+```
+
+Install and enable the required plugins before loading the consumer. AstrBot initializes providers first and rejects a consumer when a requirement is missing, disabled, incompatible, or part of a dependency cycle. Disable active consumers before disabling or uninstalling their provider or replacing it with an incompatible release.
+
+### Declare Third-Party Python Dependencies
+
+If your plugin uses third-party Python libraries, list them in `requirements.txt` in the plugin root. AstrBot installs them with pip.
 
 > For the complete format of `requirements.txt`, please refer to the [pip official documentation](https://pip.pypa.io/en/stable/reference/requirements-file-format/).
 
@@ -195,3 +233,7 @@ Thank you for contributing to the AstrBot ecosystem. Please follow these princip
 - If you're extending functionality for an existing plugin, please prioritize submitting a PR to that plugin rather than creating a separate one (unless the original plugin author has stopped maintaining it).
 - If your plugin directly draws on another project's design, feature ideas, or implementation approach, clearly acknowledge the source of inspiration in the README and link to the relevant project.
 - If you use, modify, or port code or assets from another project, follow the original project's open-source license and retain copyright and license notices as required by that license.
+
+## Other
+
+Join our developers' QQ group `1039761811`.

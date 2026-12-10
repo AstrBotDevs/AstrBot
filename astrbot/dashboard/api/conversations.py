@@ -29,7 +29,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> ConversationService:
+async def get_service(request: Request) -> ConversationService:
     return request.app.state.services.conversations
 
 

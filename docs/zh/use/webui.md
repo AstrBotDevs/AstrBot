@@ -76,6 +76,7 @@ AstrBot WebUI支持基于 TOTP（Time-based One-Time Password）的双因素认�
 
 - 启用双因素认证后，修改 TOTP 相关配置时需要先验证当前的 TOTP 验证码，以防止未经授权的修改。
 - 修改管理面板密码会撤销所有受信任设备。
+- 登录时勾选“信任此设备 30 天”后，受信任设备令牌保存在浏览器 Cookie 中，服务端数据库仅保存该令牌的哈希与过期时间。关闭无痕窗口、清除 Cookie 或更换浏览器后需要重新验证；清除 Cookie 不会吊销服务端已有的受信任记录。该 Cookie 带 `Secure` 标记，请通过 HTTPS（或本机 `localhost`）访问 WebUI，否则浏览器会丢弃它，该功能将不生效。
 
 ## ChatUI
 
@@ -150,7 +151,7 @@ ChatUI 支持以下常用能力：
 
 - `常规`：时区、外部回调地址、日志、缓存和用户改进计划。在 `缓存` 下方找到 `用户改进计划`，打开 `禁用用户体验改进计划` 可停止上传使用统计数据。
 - `外观`：主题颜色。
-- `网络`：HTTP 代理、Python 依赖源和 GitHub 加速地址。Docker 下的代理填法见 [Docker 部署](/deploy/astrbot/docker.md)。
+- `网络`：HTTP 代理、Python 依赖源和 GitHub 加速地址。Docker 下的代理填法见 [Docker 部署](../deploy/astrbot/docker.md)。
 - `安全`：WebUI HTTPS、登录限速和 TOTP。
 - `维护`：备份、恢复、诊断包导出、重启和重新进入首次引导。
 - `OpenAPI`：开发者访问密钥。
@@ -283,7 +284,7 @@ UMO 有别名时显示别名，带点划线的文字可悬停查看完整 UMO。
 修改 data/cmd_config.json 文件内 `dashboard` 配置中的 `password`，将 password 整个键值对删除。
 
 > [!TIP]
-> 详细说明请参阅 [FAQ - 管理面板的密码忘记了](/faq.md#管理面板的密码忘记了)。
+> 详细说明请参阅 [FAQ - 管理面板的密码忘记了](../faq.md#管理面板的密码忘记了)。
 
 ## ChatUI 工作台
 

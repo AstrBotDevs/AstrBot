@@ -23,6 +23,7 @@ from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
+from astrbot.core.message.interactive_ui import ViewSpec
 from astrbot.core.resource_settings import ResourceRef
 from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.star import StarMetadata, star_registry
@@ -54,7 +55,6 @@ from astrbot.dashboard.services.skills_service import SkillsService
 from tests.fixtures.helpers import (
     MockPluginBuilder,
     create_mock_updater_install,
-    create_mock_updater_update,
 )
 
 _TEST_DASHBOARD_PASSWORD = "AstrbotTest123"
@@ -1013,9 +1013,11 @@ async def test_auth_login_with_recovery_code_disables_totp(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("login_path", ["/api/auth/login", "/api/v1/auth/login"])
 async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
+    login_path: str,
 ):
     original_dashboard_config = copy.deepcopy(
         core_lifecycle_td.astrbot_config["dashboard"]
@@ -1031,7 +1033,7 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
             "recovery_code_hash": recovery_code_hash,
         }
         response = await test_client.post(
-            "/api/auth/login",
+            login_path,
             json={
                 "username": core_lifecycle_td.astrbot_config["dashboard"]["username"],
                 "password": _resolve_dashboard_password(core_lifecycle_td),
@@ -1041,19 +1043,21 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
         )
         data = await response.get_json()
         assert data["status"] == "ok"
-        set_cookie_headers = response.headers.getlist("Set-Cookie")
-        trusted_cookie_header = next(
-            (
-                value
-                for value in set_cookie_headers
-                if TOTP_TRUSTED_DEVICE_COOKIE_NAME in value
-            ),
-            "",
+        trusted_cookies = [
+            value
+            for value in response.headers.getlist("Set-Cookie")
+            if TOTP_TRUSTED_DEVICE_COOKIE_NAME in value
+        ]
+        paths = {value.split("Path=")[1].split(";")[0] for value in trusted_cookies}
+        assert len(trusted_cookies) == 3
+        assert paths == {"/api/auth/login", "/api/v1/auth/login", "/api/auth"}
+        live_cookies = [value for value in trusted_cookies if "Max-Age=0" not in value]
+        assert all("HttpOnly" in value for value in live_cookies)
+        _assert_cookie_samesite_strict(live_cookies[0])
+        assert any(
+            "Path=/api/auth;" in value and "Max-Age=0" in value
+            for value in trusted_cookies
         )
-        assert trusted_cookie_header
-        assert "HttpOnly" in trusted_cookie_header
-        _assert_cookie_samesite_strict(trusted_cookie_header)
-        assert "Path=/api/auth" in trusted_cookie_header
     finally:
         await _restore_dashboard_password_state(
             core_lifecycle_td,
@@ -1062,9 +1066,11 @@ async def test_auth_login_sets_trusted_device_cookie_when_flag_true(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("login_path", ["/api/auth/login", "/api/v1/auth/login"])
 async def test_auth_login_skips_totp_when_trusted_cookie_valid(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
+    login_path: str,
 ):
     original_dashboard_config = copy.deepcopy(
         core_lifecycle_td.astrbot_config["dashboard"]
@@ -1080,7 +1086,7 @@ async def test_auth_login_skips_totp_when_trusted_cookie_valid(
             "recovery_code_hash": recovery_code_hash,
         }
         first_login = await test_client.post(
-            "/api/auth/login",
+            login_path,
             json={
                 "username": core_lifecycle_td.astrbot_config["dashboard"]["username"],
                 "password": _resolve_dashboard_password(core_lifecycle_td),
@@ -1092,7 +1098,7 @@ async def test_auth_login_skips_totp_when_trusted_cookie_valid(
         assert first_data["status"] == "ok"
 
         second_login = await test_client.post(
-            "/api/auth/login",
+            login_path,
             json={
                 "username": core_lifecycle_td.astrbot_config["dashboard"]["username"],
                 "password": _resolve_dashboard_password(core_lifecycle_td),
@@ -1932,6 +1938,83 @@ async def test_plugin_get_excludes_scanned_pages(
     assert "pages" in plugin
     assert isinstance(plugin["pages"], list)
     assert PLUGIN_PAGE_DEMO_PAGE_NAME in plugin["pages"]
+    assert "icon_url" not in plugin["views"][0]
+
+
+@pytest.mark.asyncio
+async def test_plugin_view_list_issues_a_scoped_icon_url(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+):
+    pages = PluginPageService(core_lifecycle_td.plugin_manager)
+    root = pages.get_plugin_root_dir(registered_plugin_page)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"/>'
+    (root / "icons").mkdir()
+    (root / "icons" / "dashboard.svg").write_bytes(svg)
+    registered_plugin_page.views = [
+        ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon="icons/dashboard.svg"),
+    ]
+
+    client = app.test_client()
+    listing = await client.get("/api/v1/plugins", headers=authenticated_header)
+    assert listing.status_code == 200
+    plugin = next(
+        item
+        for item in (await listing.get_json())["data"]
+        if item["name"] == PLUGIN_PAGE_DEMO_NAME
+    )
+    icon_url = plugin["views"][0]["icon_url"]
+    assert "dashboard.svg" not in icon_url
+    response = await client.get(icon_url)
+    assert response.status_code == 200
+    assert await response.get_data() == svg
+    assert response.headers["content-type"] == "image/svg+xml"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in response.headers["content-security-policy"]
+
+    other_page = icon_url.replace(f"/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}/", "/views/other/")
+    assert (await client.get(other_page)).status_code == 401
+    asset_url = icon_url.replace("/icon/", "/_t/") + "/app.js"
+    assert (await client.get(asset_url)).status_code == 401
+    registered_plugin_page.activated = False
+    assert (await client.get(icon_url)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "icon_path",
+    ["missing.svg", "../outside.svg", "C:/outside.svg", "pages/bridge-demo/app.js", "linked.svg"],
+)
+@pytest.mark.asyncio
+async def test_plugin_view_icon_rejects_unavailable_files(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+    icon_path: str,
+):
+    if icon_path == "linked.svg":
+        service = PluginPageService(core_lifecycle_td.plugin_manager)
+        root = service.get_plugin_root_dir(registered_plugin_page)
+        outside = root.parent / "outside.svg"
+        outside.write_text("<svg/>", encoding="utf-8")
+        try:
+            (root / icon_path).symlink_to(outside)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("symlink creation is not permitted on this platform")
+            raise
+
+    registered_plugin_page.views = [ViewSpec(name=PLUGIN_PAGE_DEMO_PAGE_NAME, icon=icon_path)]
+    client = app.test_client()
+    view = await client.get(
+        f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}",
+        headers=authenticated_header,
+    )
+    assert view.status_code == 200
+    icon_url = (await view.get_json())["data"]["icon_url"]
+    assert (await client.get(icon_url)).status_code == 404
 
 
 @pytest.mark.asyncio
@@ -2642,8 +2725,6 @@ async def test_plugins(
         builder,
         repo_to_plugin={test_repo_url: test_plugin_name},
     )
-    mock_update = create_mock_updater_update(builder)
-
     # 设置 Mock
     monkeypatch.setattr(
         core_lifecycle_td.plugin_manager._updater, "install", mock_install
@@ -2652,9 +2733,6 @@ async def test_plugins(
         core_lifecycle_td.plugin_manager,
         "inspect_plugin_repository",
         AsyncMock(return_value={}),
-    )
-    monkeypatch.setattr(
-        core_lifecycle_td.plugin_manager._updater, "update", mock_update
     )
 
     try:
@@ -2707,6 +2785,14 @@ async def test_plugins(
         exists = any(md.name == test_plugin_name for md in star_registry)
         assert exists is True, f"插件 {test_plugin_name} 未成功载入"
 
+        async def download_update(*args, **kwargs):
+            staged = Path(await mock_install(*args, **kwargs))
+            (staged / ".updated").write_text("ok", encoding="utf-8")
+            return str(staged)
+
+        monkeypatch.setattr(
+            core_lifecycle_td.plugin_manager._updater, "install", download_update
+        )
         # Git URL installs can be explicitly reinstalled from their repository.
         response = await test_client.post(
             "/api/plugin/update",
