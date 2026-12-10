@@ -60,7 +60,20 @@ def resolve_view(
     root = Path(plugin.module.__file__).resolve().parent
     entry = (root / spec.entry).resolve()
     if spec.target == "plugin_page" and not entry.is_file():
-        entry = (root / "pages" / spec.name / "index.html").resolve()
+        legacy_entry_file = getattr(spec, "_legacy_entry_file", None)
+        if legacy_entry_file:
+            for base_dir in ("pages", "views"):
+                page_root = (root / base_dir / spec.name).resolve()
+                candidate = (page_root / legacy_entry_file).resolve()
+                if (
+                    page_root.is_relative_to(root)
+                    and candidate.is_relative_to(page_root)
+                    and candidate.is_file()
+                ):
+                    entry = candidate
+                    break
+        if not entry.is_file():
+            entry = (root / "pages" / spec.name / "index.html").resolve()
     if not entry.is_relative_to(root) or not entry.is_file():
         raise ViewError("VIEW_UNAVAILABLE", "The view or its version is unavailable.")
     return plugin, spec, entry

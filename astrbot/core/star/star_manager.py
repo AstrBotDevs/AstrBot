@@ -394,7 +394,8 @@ class PluginManager:
             order.add(path)
             try:
                 candidate.manifest = self._load_plugin_metadata(
-                    plugin_path=str(directory)
+                    plugin_path=str(directory),
+                    strict_views=False,
                 )
             except Exception as exc:
                 candidate.error = exc
@@ -695,12 +696,130 @@ class PluginManager:
                 return __import__(path, fromlist=[module_str])
 
     @staticmethod
-    def _load_plugin_metadata(plugin_path: str, plugin_obj=None) -> StarMetadata | None:
+    def _parse_plugin_views(
+        metadata: dict,
+        *,
+        plugin_label: str = "",
+        strict: bool = True,
+    ) -> list:
+        """Parse plugin ``views`` or legacy ``pages`` declarations.
+
+        Legacy ``pages`` entries (pre-4.30) had no schema and commonly carried
+        extra keys such as ``entry_file``. Safe relative ``entry_file`` paths
+        are preserved on the resulting ``ViewSpec`` for ``resolve_view()``,
+        while other unknown legacy keys are ignored. When ``strict`` is False,
+        malformed view entries are logged and skipped without discarding the
+        rest of ``metadata.yaml``.
+
+        Args:
+            metadata: Parsed plugin metadata mapping.
+            plugin_label: Human-readable plugin label for warning logs.
+            strict: Whether to raise on invalid view declarations.
+
+        Returns:
+            Validated list of ``ViewSpec`` instances.
+        """
+        from astrbot.core.message.interactive_ui import ViewSpec
+
+        has_views = "views" in metadata
+        is_legacy_pages = not has_views and "pages" in metadata
+        raw_views = metadata["views"] if has_views else metadata.get("pages", [])
+        label = plugin_label or str(metadata.get("name") or "unknown")
+        if raw_views is None and is_legacy_pages:
+            return []
+        if not isinstance(raw_views, list):
+            if strict:
+                raise ValueError("Plugin views must be a list of declarations.")
+            logger.warning(
+                "Invalid plugin views declaration for %s: expected a list; "
+                "ignoring views metadata.",
+                label,
+            )
+            return []
+
+        allowed_fields = set(ViewSpec.model_fields)
+        views: list[ViewSpec] = []
+        seen_names: set[str] = set()
+        for raw_item in raw_views:
+            legacy_entry_file: str | None = None
+            raw_entry_file: object = None
+            if isinstance(raw_item, str):
+                candidate: object = {"name": raw_item}
+            elif isinstance(raw_item, dict) and is_legacy_pages:
+                raw_entry_file = raw_item.get("entry_file")
+                candidate = {
+                    key: value
+                    for key, value in raw_item.items()
+                    if key in allowed_fields
+                }
+            else:
+                candidate = raw_item
+
+            try:
+                if raw_entry_file is not None:
+                    if not isinstance(raw_entry_file, str):
+                        raise ValueError("Legacy page entry_file must be a string.")
+                    stripped_entry = raw_entry_file.strip()
+                    if stripped_entry and stripped_entry != "index.html":
+                        import posixpath
+
+                        if (
+                            stripped_entry.startswith("/")
+                            or "\\" in stripped_entry
+                            or ":" in stripped_entry
+                            or any(
+                                ord(ch) < 32 or 0x7F <= ord(ch) <= 0x9F
+                                for ch in stripped_entry
+                            )
+                        ):
+                            raise ValueError(
+                                f"Invalid legacy page entry_file: {raw_entry_file!r}."
+                            )
+                        normalized_entry = posixpath.normpath(stripped_entry)
+                        if (
+                            normalized_entry in {".", ".."}
+                            or normalized_entry.startswith("../")
+                            or normalized_entry.startswith("/")
+                        ):
+                            raise ValueError(
+                                f"Invalid legacy page entry_file: {raw_entry_file!r}."
+                            )
+                        legacy_entry_file = normalized_entry
+                spec = ViewSpec.model_validate(candidate)
+                if legacy_entry_file is not None:
+                    spec._legacy_entry_file = legacy_entry_file
+                if spec.name in seen_names:
+                    raise ValueError("Plugin view names must be unique.")
+            except ValueError as exc:
+                if strict:
+                    raise
+                logger.warning(
+                    "Skipping invalid view declaration for plugin %s: %s",
+                    label,
+                    exc,
+                )
+                continue
+
+            seen_names.add(spec.name)
+            views.append(spec)
+
+        return views
+
+    @staticmethod
+    def _load_plugin_metadata(
+        plugin_path: str,
+        plugin_obj=None,
+        *,
+        strict_views: bool = True,
+    ) -> StarMetadata | None:
         """Load plugin metadata from metadata.yaml or metadata.yml.
 
         Args:
             plugin_path: Plugin directory path.
             plugin_obj: Deprecated compatibility argument; ignored.
+            strict_views: Raise on malformed view declarations when True; log
+                and skip invalid view entries while preserving the remaining
+                metadata when False.
 
         Returns:
             Loaded plugin metadata, or None if no metadata file exists.
@@ -770,20 +889,12 @@ class PluginManager:
                 if dependencies:
                     raise PluginDependencyError(str(exc)) from exc
                 raise Exception(f"插件元数据校验失败：{exc!s}") from exc
-            from astrbot.core.message.interactive_ui import ViewSpec
-
             try:
-                raw_views = metadata.get("views", metadata.get("pages", []))
-                if not isinstance(raw_views, list):
-                    raise ValueError("Plugin views must be a list of declarations.")
-                views = [
-                    ViewSpec.model_validate(
-                        {"name": view} if isinstance(view, str) else view
-                    )
-                    for view in raw_views
-                ]
-                if len({view.name for view in views}) != len(views):
-                    raise ValueError("Plugin view names must be unique.")
+                views = PluginManager._parse_plugin_views(
+                    metadata,
+                    plugin_label=plugin_root.name,
+                    strict=strict_views,
+                )
             except ValueError as exc:
                 if dependencies:
                     raise PluginDependencyError(str(exc)) from exc
@@ -1162,7 +1273,10 @@ class PluginManager:
             "reserved": reserved,
         }
         try:
-            metadata = self._load_plugin_metadata(plugin_path=plugin_dir_path)
+            metadata = self._load_plugin_metadata(
+                plugin_path=plugin_dir_path,
+                strict_views=False,
+            )
             if metadata:
                 record.update(
                     {
@@ -1389,7 +1503,10 @@ class PluginManager:
                         or plugin_dir.resolve() != plugin_dir
                     ):
                         return False, f"Plugin {name} was not found in data/plugins."
-                    metadata = self._load_plugin_metadata(str(plugin_dir))
+                    metadata = self._load_plugin_metadata(
+                        str(plugin_dir),
+                        strict_views=False,
+                    )
                 except Exception as exc:
                     return False, str(exc)
                 if metadata is None or metadata.name != name:
@@ -1440,7 +1557,8 @@ class PluginManager:
                     if smd.root_dir_name:
                         try:
                             replacement = self._load_plugin_metadata(
-                                plugin_path=str(Path(store) / smd.root_dir_name)
+                                plugin_path=str(Path(store) / smd.root_dir_name),
+                                strict_views=False,
                             )
                         except PluginDependencyError as exc:
                             return False, str(exc)
@@ -1728,19 +1846,33 @@ class PluginManager:
                             for item in handler.event_filters
                             if isinstance(item, UIActionFilter)
                         ]
+                        valid_views = []
                         for spec in metadata.views:
-                            if spec.target == "plugin_page":
-                                resolve_view(
-                                    metadata.module_path, spec.name, target=spec.target
-                                )
-                            for action in spec.actions:
-                                if not any(
-                                    item.action_id in (None, action)
-                                    for item in action_filters
-                                ):
-                                    raise ValueError(
-                                        f"No UI handler registered for {action}."
+                            try:
+                                if spec.target == "plugin_page":
+                                    resolve_view(
+                                        metadata.module_path,
+                                        spec.name,
+                                        target=spec.target,
                                     )
+                                for action in spec.actions:
+                                    if not any(
+                                        item.action_id in (None, action)
+                                        for item in action_filters
+                                    ):
+                                        raise ValueError(
+                                            f"No UI handler registered for {action}."
+                                        )
+                            except ValueError as exc:
+                                logger.warning(
+                                    "Skipping invalid view %r for plugin %s: %s",
+                                    spec.name,
+                                    metadata.name,
+                                    exc,
+                                )
+                                continue
+                            valid_views.append(spec)
+                        metadata.views = valid_views
 
                     # Apply the same idempotent binding lifecycle to LLM tools.
                     for func_tool in llm_tools.func_list:
@@ -2640,7 +2772,10 @@ class PluginManager:
                     raise Exception("另一个已加载的插件与此更新冲突。")
                 target_dir_name = failed_dir_name
             target_plugin_path = Path(self.plugin_store_path) / target_dir_name
-            metadata = self._load_plugin_metadata(desti_dir)
+            metadata = self._load_plugin_metadata(
+                plugin_path=desti_dir,
+                strict_views=False,
+            )
             if expected_plugin is not None and (
                 not expected_plugin.root_dir_name
                 or metadata is None
