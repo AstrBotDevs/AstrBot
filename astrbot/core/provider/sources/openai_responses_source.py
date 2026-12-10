@@ -27,6 +27,7 @@ from .openai_source import ProviderOpenAIOfficial
 class ProviderOpenAIResponses(ProviderOpenAIOfficial):
     """OpenAI-compatible stateless Responses API provider adapter."""
 
+    _unwraps_nested_extra_body: bool = False
     _REASONING_STATE_TYPE = "openai_responses_reasoning"
 
     def __init__(self, provider_config: dict, provider_settings: dict) -> None:

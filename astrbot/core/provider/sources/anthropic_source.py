@@ -947,11 +947,18 @@ class ProviderAnthropic(Provider):
                 else system_prompt
             )
 
+        custom_extra_body = self.provider_config.get("custom_extra_body")
+        effective_model = (
+            custom_extra_body.get("model")
+            if isinstance(custom_extra_body, dict)
+            else None
+        ) or payloads.get("model", "")
+
         request_headers = self.resolve_request_headers(
             conversation_id=conversation_id,
             umo=umo,
             request_id=request_id,
-            model=str(payloads.get("model", "")),
+            model=str(effective_model),
             default_headers=self.client.default_headers,
         )
 
@@ -1034,11 +1041,18 @@ class ProviderAnthropic(Provider):
                 else system_prompt
             )
 
+        custom_extra_body = self.provider_config.get("custom_extra_body")
+        effective_model = (
+            custom_extra_body.get("model")
+            if isinstance(custom_extra_body, dict)
+            else None
+        ) or payloads.get("model", "")
+
         request_headers = self.resolve_request_headers(
             conversation_id=conversation_id,
             umo=umo,
             request_id=request_id,
-            model=str(payloads.get("model", "")),
+            model=str(effective_model),
             default_headers=self.client.default_headers,
         )
 

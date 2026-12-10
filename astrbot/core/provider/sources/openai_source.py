@@ -53,6 +53,7 @@ from .request_retry import retry_provider_request
     "OpenAI API Chat Completion 提供商适配器",
 )
 class ProviderOpenAIOfficial(Provider):
+    _unwraps_nested_extra_body: bool = True
     _ERROR_TEXT_CANDIDATE_MAX_CHARS = 4096
     _EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS = (
         "should be non-empty for object type",
@@ -1616,11 +1617,19 @@ class ProviderOpenAIOfficial(Provider):
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
+        custom_extra_body = self.provider_config.get("custom_extra_body")
+        effective_model = payloads.get("model", "")
+        if isinstance(custom_extra_body, dict):
+            extra_body = dict(custom_extra_body)
+            if self._unwraps_nested_extra_body:
+                self._unwrap_nested_extra_body(extra_body)
+            effective_model = extra_body.get("model") or effective_model
+
         request_headers = self.resolve_request_headers(
             conversation_id=conversation_id,
             umo=umo,
             request_id=request_id,
-            model=str(payloads.get("model", "")),
+            model=str(effective_model),
             default_headers=self.client.default_headers,
         )
 
@@ -1708,11 +1717,19 @@ class ProviderOpenAIOfficial(Provider):
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
+        custom_extra_body = self.provider_config.get("custom_extra_body")
+        effective_model = payloads.get("model", "")
+        if isinstance(custom_extra_body, dict):
+            extra_body = dict(custom_extra_body)
+            if self._unwraps_nested_extra_body:
+                self._unwrap_nested_extra_body(extra_body)
+            effective_model = extra_body.get("model") or effective_model
+
         request_headers = self.resolve_request_headers(
             conversation_id=conversation_id,
             umo=umo,
             request_id=request_id,
-            model=str(payloads.get("model", "")),
+            model=str(effective_model),
             default_headers=self.client.default_headers,
         )
 

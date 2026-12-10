@@ -69,6 +69,7 @@ async def provider_http_server(unused_tcp_port, monkeypatch):
     monkeypatch.setenv("no_proxy", "127.0.0.1")
 
     async def handle(request):
+        await request.read()
         requests.append(request)
         return web.json_response(
             {
@@ -289,6 +290,97 @@ async def test_chat_providers_send_rendered_request_headers(
         )
         assert "x-session" not in static_headers
         assert "x-astrbot-conversation-id" not in static_headers
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_cls", "provider_type", "model", "custom_extra_body", "expected_model"),
+    [
+        (
+            ProviderOpenAIOfficial,
+            "openai_chat_completion",
+            "gpt-4o",
+            {"model": "gpt-4o-override"},
+            "gpt-4o-override",
+        ),
+        (
+            ProviderOpenAIOfficial,
+            "openai_chat_completion",
+            "gpt-4o",
+            {"extra_body": {"model": "gpt-4o-unwrapped"}},
+            "gpt-4o-unwrapped",
+        ),
+        (
+            ProviderOpenAIResponses,
+            "openai_responses",
+            "gpt-5",
+            {"model": "gpt-5-override"},
+            "gpt-5-override",
+        ),
+        (
+            ProviderOpenAIResponses,
+            "openai_responses",
+            "gpt-5",
+            {"extra_body": {"model": "nested-ignored"}},
+            "gpt-5",
+        ),
+        (
+            ProviderAnthropic,
+            "anthropic_chat_completion",
+            "claude-sonnet-4",
+            {"model": "claude-override"},
+            "claude-override",
+        ),
+    ],
+)
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_chat_providers_honor_custom_extra_body_model_override_in_headers(
+    provider_cls,
+    provider_type,
+    model,
+    custom_extra_body,
+    expected_model,
+    streaming,
+    provider_http_server,
+):
+    base_url, requests = provider_http_server
+    provider = provider_cls(
+        {
+            "id": "provider-1",
+            "type": provider_type,
+            "model": "default-model",
+            "key": ["test-key"],
+            "api_base": base_url,
+            "custom_extra_body": custom_extra_body,
+            "custom_headers": {"x-model": "{model}"},
+        },
+        {},
+    )
+    try:
+        try:
+            if streaming:
+                async for _ in provider.text_chat_stream(
+                    prompt="hi",
+                    model=model,
+                    request_max_retries=1,
+                ):
+                    pass
+            else:
+                await provider.text_chat(
+                    prompt="hi",
+                    model=model,
+                    request_max_retries=1,
+                )
+        except Exception:
+            if not requests:
+                raise
+
+        assert len(requests) == 1
+        sent_body = await requests[0].json()
+        assert sent_body["model"] == expected_model
+        assert requests[0].headers.getall("x-model") == [expected_model]
     finally:
         await provider.terminate()
 
