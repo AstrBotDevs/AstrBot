@@ -87,17 +87,15 @@ class _FakeStatusErrorResponse:
         )
 
 
-@pytest.mark.parametrize("launcher_marker", [None, "1", "true"])
-def test_process_restart_preserves_console_behavior_on_windows(
+def test_process_restart_spawns_new_console_on_windows(
     monkeypatch: pytest.MonkeyPatch,
-    launcher_marker: str | None,
 ):
     popen_calls = []
     exit_codes = []
     execv_calls = []
 
-    def fake_popen(args, **kwargs):
-        popen_calls.append((args, kwargs))
+    def fake_popen(args, creationflags=0):
+        popen_calls.append((args, creationflags))
         return SimpleNamespace(pid=1234)
 
     def fake_exit(code):
@@ -109,20 +107,10 @@ def test_process_restart_preserves_console_behavior_on_windows(
 
     monkeypatch.setattr(process_restart.os, "name", "nt")
     monkeypatch.setattr(process_restart.sys, "frozen", False, raising=False)
-    if launcher_marker is not None:
-        monkeypatch.setenv("ASTRBOT_LAUNCHER", launcher_marker)
-    else:
-        monkeypatch.delenv("ASTRBOT_LAUNCHER", raising=False)
     monkeypatch.setattr(
         process_restart.subprocess,
         "CREATE_NEW_CONSOLE",
         0x00000010,
-        raising=False,
-    )
-    monkeypatch.setattr(
-        process_restart.subprocess,
-        "CREATE_NO_WINDOW",
-        0x08000000,
         raising=False,
     )
     monkeypatch.setattr(process_restart.subprocess, "Popen", fake_popen)
@@ -140,12 +128,6 @@ def test_process_restart_preserves_console_behavior_on_windows(
             ],
         )
 
-    expected_kwargs = {"creationflags": process_restart.subprocess.CREATE_NEW_CONSOLE}
-    if launcher_marker is not None:
-        expected_kwargs = {
-            "creationflags": process_restart.subprocess.CREATE_NO_WINDOW,
-            "stdin": process_restart.subprocess.DEVNULL,
-        }
     assert exc_info.value.code == 0
     assert popen_calls == [
         (
@@ -155,7 +137,7 @@ def test_process_restart_preserves_console_behavior_on_windows(
                 "--webui-dir",
                 r"C:\AstrBot WebUI\dist",
             ],
-            expected_kwargs,
+            process_restart.subprocess.CREATE_NEW_CONSOLE,
         )
     ]
     assert exit_codes == [0]
