@@ -4,6 +4,14 @@ import PluginSortControl from "@/components/extension/PluginSortControl.vue";
 import defaultPluginIcon from "/favicon.svg";
 import { computed, ref, watch } from "vue";
 import { normalizeTextInput } from "@/utils/inputValue";
+import {
+  DEFAULT_MARKET_UPDATED_WITHIN_DAYS,
+  MARKET_WINDOW_CUSTOM_CALENDAR,
+  MARKET_WINDOW_CUSTOM_INPUT,
+  MS_PER_DAY,
+  isCustomMarketWindow,
+  toMarketDateInput,
+} from "@/utils/pluginFreshness.mjs";
 
 const props = defineProps({
   state: {
@@ -78,6 +86,7 @@ const {
   marketCategoryItems,
   marketUpdatedWithin,
   marketUpdatedWithinOptions,
+  marketCustomDate,
   hiddenMarketPlugins,
   getMarketPluginKey,
   normalizeStr,
@@ -164,14 +173,85 @@ const updatedWithinItems = computed(() => {
     182: tm("market.updatedWithin.m6"),
     365: tm("market.updatedWithin.y1"),
     730: tm("market.updatedWithin.y2"),
-    1825: tm("market.updatedWithin.y5"),
     0: tm("market.updatedWithin.all"),
   };
-  return marketUpdatedWithinOptions.map((days) => ({
-    title: titles[days],
-    value: days,
-  }));
+  const customDate = marketCustomDate.value;
+  const presets = marketUpdatedWithinOptions.filter((days) => days > 0);
+  return [
+    ...presets.map((days) => ({ title: titles[days], value: days })),
+    {
+      title: customDate
+        ? tm("market.updatedWithin.customCalendarWithDate", { date: customDate })
+        : tm("market.updatedWithin.customCalendar"),
+      value: MARKET_WINDOW_CUSTOM_CALENDAR,
+    },
+    {
+      title: customDate
+        ? tm("market.updatedWithin.customInputWithDate", { date: customDate })
+        : tm("market.updatedWithin.customInput"),
+      value: MARKET_WINDOW_CUSTOM_INPUT,
+    },
+    { title: tm("market.updatedWithin.all"), value: 0 },
+  ];
 });
+
+const todayDate = () => toMarketDateInput(Date.now());
+
+// Both custom options open their control straight away: choosing them in the
+// dropdown should land on a date picker, not require a second click.
+const updatedWithinAnchor = ref(null);
+const calendarMenuOpen = ref(false);
+const inputMenuOpen = ref(false);
+
+// Remembered so a custom range starts where the previous preset left off.
+const lastPresetDays = ref(DEFAULT_MARKET_UPDATED_WITHIN_DAYS);
+
+const openUpdatedWithinPicker = (value) => {
+  if (!isCustomMarketWindow(value)) return;
+
+  if (!marketCustomDate.value) {
+    const days = lastPresetDays.value > 0 ? lastPresetDays.value : DEFAULT_MARKET_UPDATED_WITHIN_DAYS;
+    marketCustomDate.value = toMarketDateInput(Date.now() - days * MS_PER_DAY);
+  }
+  if (value === MARKET_WINDOW_CUSTOM_CALENDAR) {
+    inputMenuOpen.value = false;
+    calendarMenuOpen.value = true;
+  } else {
+    calendarMenuOpen.value = false;
+    inputMenuOpen.value = true;
+  }
+};
+
+// Picking from the calendar is a one-shot choice, so it closes the popover.
+const applyCalendarDate = (value) => {
+  if (typeof value !== "string" || !value.trim()) return;
+  marketCustomDate.value = value;
+  calendarMenuOpen.value = false;
+};
+
+// The typed field stays open so the date can still be corrected; the popover
+// closes when the user clicks elsewhere.
+const applyTypedDate = (value) => {
+  if (typeof value !== "string" || !value.trim()) return;
+  marketCustomDate.value = value;
+};
+
+// Selecting a custom option in the dropdown opens its control immediately.
+const onUpdatedWithinChange = (value) => {
+  if (typeof value === "number") {
+    lastPresetDays.value = value;
+  }
+  marketUpdatedWithin.value = value;
+  openUpdatedWithinPicker(value);
+};
+
+// Re-picking the custom option that is already active does not change the
+// model, so the picker is reopened from the item click instead.
+const onUpdatedWithinItemClick = (value) => {
+  if (isCustomMarketWindow(value)) {
+    openUpdatedWithinPicker(value);
+  }
+};
 
 // One scrollable chip row at every width; a toggle expands it into wrapped rows
 // when the categories do not fit on a single line.
@@ -413,19 +493,74 @@ const openMarketPluginDetail = (plugin) => {
         </div>
 
         <div class="market-category-row-sort">
-          <v-select
-            v-model="marketUpdatedWithin"
-            :items="updatedWithinItems"
-            density="compact"
-            variant="outlined"
-            hide-details
-            class="market-updated-within"
-            :label="tm('market.updatedWithin.label')"
-          >
-            <template #prepend-inner>
-              <v-icon size="small">mdi-clock-outline</v-icon>
-            </template>
-          </v-select>
+          <div ref="updatedWithinAnchor" class="market-updated-within">
+            <v-select
+              :model-value="marketUpdatedWithin"
+              :items="updatedWithinItems"
+              density="compact"
+              variant="outlined"
+              hide-details
+              :label="tm('market.updatedWithin.label')"
+              @update:model-value="onUpdatedWithinChange"
+            >
+              <template #prepend-inner>
+                <v-icon size="small">mdi-clock-outline</v-icon>
+              </template>
+              <!-- Re-picking the active custom entry must reopen its picker,
+                   which the model change alone cannot signal. -->
+              <template #item="{ props: itemProps, item }">
+                <v-list-item
+                  v-bind="itemProps"
+                  role="option"
+                  :title="item.title"
+                  @click="onUpdatedWithinItemClick(item.value)"
+                />
+              </template>
+            </v-select>
+
+            <v-menu
+              v-model="calendarMenuOpen"
+              :activator="updatedWithinAnchor"
+              :open-on-click="false"
+              location="bottom start"
+              :close-on-content-click="false"
+              offset="8"
+            >
+              <v-card class="market-date-popover">
+                <v-date-picker
+                  :model-value="marketCustomDate"
+                  :max="todayDate()"
+                  :title="tm('market.updatedWithin.pickDate')"
+                  color="primary"
+                  show-adjacent-months
+                  @update:model-value="applyCalendarDate"
+                />
+              </v-card>
+            </v-menu>
+
+            <v-menu
+              v-model="inputMenuOpen"
+              :activator="updatedWithinAnchor"
+              :open-on-click="false"
+              location="bottom start"
+              :close-on-content-click="false"
+              offset="8"
+            >
+              <v-card class="market-date-popover pa-3">
+                <v-text-field
+                  :model-value="marketCustomDate"
+                  type="date"
+                  :max="todayDate()"
+                  :label="tm('market.updatedWithin.pickDate')"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details
+                  autofocus
+                  @update:model-value="applyTypedDate"
+                />
+              </v-card>
+            </v-menu>
+          </div>
           <PluginSortControl
             class="market-sort-control"
             v-model="sortBy"
@@ -619,9 +754,13 @@ const openMarketPluginDetail = (plugin) => {
 }
 
 .market-updated-within {
-  width: 180px;
-  max-width: 220px;
+  width: 200px;
+  max-width: 240px;
   flex: 0 0 auto;
+}
+
+.market-date-popover {
+  max-width: min(100vw - 24px, 360px);
 }
 
 .market-updated-within :deep(.v-field__input),

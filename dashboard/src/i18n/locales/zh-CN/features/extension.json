@@ -189,7 +189,11 @@
       "m6": "6 个月内",
       "y1": "1 年内",
       "y2": "2 年内",
-      "y5": "5 年内",
+      "customCalendar": "自定义日期（日历）",
+      "customCalendarWithDate": "日历：{date} 之后",
+      "customInput": "自定义日期（手动输入）",
+      "customInputWithDate": "输入：{date} 之后",
+      "pickDate": "选择起始日期",
       "hidden": "已按更新时间隐藏 {count} 个较早的插件"
     }
   },

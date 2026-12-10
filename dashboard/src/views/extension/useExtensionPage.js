@@ -14,7 +14,13 @@ import {
 import {
   DEFAULT_MARKET_UPDATED_WITHIN_DAYS,
   MARKET_UPDATED_WITHIN_PRESETS,
+  MARKET_WINDOW_CUSTOM_CALENDAR,
+  MARKET_WINDOW_CUSTOM_INPUT,
+  MS_PER_DAY,
+  isCustomMarketWindow,
   isMarketPluginOlderThan,
+  marketWindowDaysSince,
+  toMarketDateInput,
 } from "@/utils/pluginFreshness.mjs";
 import {
   buildSearchQuery,
@@ -206,8 +212,14 @@ export const useExtensionPage = (initialTab = "installed") => {
   const randomPluginNames = ref([]);
   const marketCategoryFilter = ref("");
   // Market entries older than this many days are hidden; 0 means all time.
+  // A custom option switches the window to a user-picked start date instead.
   const marketUpdatedWithin = ref(DEFAULT_MARKET_UPDATED_WITHIN_DAYS);
   const marketUpdatedWithinOptions = MARKET_UPDATED_WITHIN_PRESETS;
+  const marketCustomDate = ref("");
+
+  const marketCustomDays = computed(() =>
+    marketWindowDaysSince(marketCustomDate.value),
+  );
 
   // Entries matching the search box before the staleness filter runs, so the
   // category chips still report the size of the full result set.
@@ -220,8 +232,16 @@ export const useExtensionPage = (initialTab = "installed") => {
     );
   });
 
+  // The effective window: either the picked preset or the days since the
+  // custom start date.
+  const marketWindowDays = computed(() =>
+    isCustomMarketWindow(marketUpdatedWithin.value)
+      ? marketCustomDays.value
+      : marketUpdatedWithin.value,
+  );
+
   const isOutsideMarketWindow = (plugin) =>
-    isMarketPluginOlderThan(plugin, marketUpdatedWithin.value);
+    isMarketPluginOlderThan(plugin, marketWindowDays.value);
 
   // Pool for the random section: it follows the same rule as the list so a
   // filtered-out plugin cannot resurface there.
@@ -2297,7 +2317,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   });
 
-  watch(marketUpdatedWithin, () => {
+  watch([marketUpdatedWithin, marketCustomDate], () => {
     if (activeTab.value === "market") {
       currentPage.value = 1;
     }
@@ -2354,6 +2374,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     marketCategoryItems,
     marketUpdatedWithin,
     marketUpdatedWithinOptions,
+    marketCustomDate,
     hiddenMarketPlugins,
     dangerConfirmDialog,
     selectedDangerPlugin,

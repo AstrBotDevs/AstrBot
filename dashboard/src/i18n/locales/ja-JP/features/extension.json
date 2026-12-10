@@ -189,7 +189,11 @@
       "m6": "6 か月以内",
       "y1": "1 年以内",
       "y2": "2 年以内",
-      "y5": "5 年以内",
+      "customCalendar": "カスタム日付（カレンダー）",
+      "customCalendarWithDate": "カレンダー：{date} 以降",
+      "customInput": "カスタム日付（入力）",
+      "customInputWithDate": "入力：{date} 以降",
+      "pickDate": "開始日を選択",
       "hidden": "更新日時により古いプラグイン {count} 件を非表示にしています"
     }
   },
