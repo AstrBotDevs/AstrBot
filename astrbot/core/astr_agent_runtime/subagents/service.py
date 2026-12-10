@@ -331,12 +331,19 @@ class SubAgentService:
 
         Returns:
             Acceptance metadata; execution continues asynchronously.
+
+        Raises:
+            ValueError: If the agent does not accept follow-up input.
         """
         async with self._lifecycle_lock:
             caller = self._caller(context)
             content = parse_input_content(messages)
             messages = [item.model_dump(exclude_none=True) for item in content]
             agent = self.store.get(agent_id, caller.scope)
+            if "plugin_initiator_id" in agent.options:
+                raise ValueError(
+                    "Plugin background tasks do not accept follow-up input"
+                )
             runtime = self.runtimes.get(agent.runtime)
             if runtime is None:
                 raise ValueError(f"Agent runtime unavailable: {agent.runtime}")

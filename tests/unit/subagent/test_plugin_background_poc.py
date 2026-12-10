@@ -392,6 +392,48 @@ async def test_only_plugin_task_initiator_can_cancel_in_shared_conversation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("environment", ["test:GroupMessage:room"], indirect=True)
+async def test_plugin_task_rejects_followup_without_changing_result(environment):
+    env = environment
+    caller = message(env)
+    with event_context(caller):
+        task = await env.context.agent.spawn_subagent(text="One-off task")
+        agent_id = task["agent_id"]
+
+        async def wait_for_result():
+            while True:
+                result = await env.context.agent.get_subagent_result(agent_id)
+                if result["state"] == "completed":
+                    return result
+                await asyncio.sleep(0.01)
+
+        original = await asyncio.wait_for(wait_for_result(), 3)
+    record = env.store.get(agent_id, env.scope)
+    original_turns = len(record.turns)
+    original_next_turn = record.next_turn_id
+    original_owner = copy(record.owner)
+    assert original_turns == 1
+    assert original["result"] == "Done"
+
+    other_member = replace(env.root, event=message(env, sender_id="bob"))
+    with pytest.raises(ValueError, match="do not accept follow-up input"):
+        await env.service.send(
+            other_member, agent_id, [{"type": "plain", "text": "Follow up"}]
+        )
+
+    assert len(record.turns) == original_turns
+    assert record.next_turn_id == original_next_turn
+    assert record.owner == original_owner
+    with event_context(caller):
+        result = await env.context.agent.get_subagent_result(agent_id)
+    assert result["result"] == original["result"]
+    assert result["state"] == original["state"]
+    assert env.provider.text_chat.await_count == 1
+    assert env.context.get_event_queue().empty()
+    assert not env.service.delivery._notifications
+
+
+@pytest.mark.asyncio
 async def test_plugin_pending_limit_rejects_concurrent_overflow_and_reuses_slots(
     environment, monkeypatch
 ):
