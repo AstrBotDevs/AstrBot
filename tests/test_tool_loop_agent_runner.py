@@ -2040,7 +2040,7 @@ async def test_skills_like_requery_keeps_extra_content_per_tool_call():
 
 @pytest.mark.asyncio
 async def test_skills_like_requery_signature_round_trips_to_gemini():
-    """Gemini must replay one signature, the re-query's, on the whole model turn."""
+    """Replay the re-query's signature on its Gemini function call."""
     from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
 
     provider = RequeryMetadataProvider(
@@ -2050,9 +2050,9 @@ async def test_skills_like_requery_signature_round_trips_to_gemini():
             reasoning_signature=_SELECT_SIGNATURE,
             tools_call_name=["test_tool"],
             tools_call_args=[{"query": "select"}],
-            tools_call_ids=["test_tool"],
+            tools_call_ids=["call_selection"],
             tools_call_extra_content={
-                "test_tool": {"google": {"thought_signature": _SELECT_SIGNATURE}},
+                "call_selection": {"google": {"thought_signature": _SELECT_SIGNATURE}},
             },
         ),
         LLMResponse(
@@ -2061,9 +2061,9 @@ async def test_skills_like_requery_signature_round_trips_to_gemini():
             reasoning_signature=_ACTUAL_SIGNATURE,
             tools_call_name=["test_tool"],
             tools_call_args=[{"query": "actual"}],
-            tools_call_ids=["test_tool"],
+            tools_call_ids=["call_actual"],
             tools_call_extra_content={
-                "test_tool": {"google": {"thought_signature": _ACTUAL_SIGNATURE}},
+                "call_actual": {"google": {"thought_signature": _ACTUAL_SIGNATURE}},
             },
         ),
     )
@@ -2080,14 +2080,13 @@ async def test_skills_like_requery_signature_round_trips_to_gemini():
         if any(part.function_call is not None for part in (content.parts or []))
     )
     assert model_turn.parts is not None
-    # Narration text part plus the function call, both carrying the re-query
-    # signature, which is the shape a single full-mode Gemini reply produces.
     assert [part.text for part in model_turn.parts] == ["选择工具", None]
-    assert model_turn.parts[1].function_call.args == {"query": "actual"}
-    assert [part.thought_signature for part in model_turn.parts] == [
-        b"actual-call",
-        b"actual-call",
-    ]
+    narration, call = model_turn.parts
+    assert narration.thought_signature is None
+    assert call.function_call is not None
+    assert call.function_call.id == "call_actual"
+    assert call.function_call.args == {"query": "actual"}
+    assert call.thought_signature == b"actual-call"
 
 
 @pytest.mark.asyncio
