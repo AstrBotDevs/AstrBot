@@ -42,7 +42,7 @@ from astrbot.core.utils.runtime_env import resolve_windows_shell
 
 from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
 from .base import ComputerBooter
-from .shipyard_search_file_util import _truncate_long_lines
+from .shipyard_search_file_util import _MAX_SEARCH_LINE_COLUMNS, _truncate_long_lines
 
 _BLOCKED_COMMAND_PATTERNS = [
     " rm -rf ",
@@ -68,12 +68,14 @@ from python_ripgrep import search
 
 after_context = int(sys.argv[5]) if sys.argv[5] else None
 before_context = int(sys.argv[6]) if sys.argv[6] else None
+max_count = int(sys.argv[7]) if sys.argv[7] else None
 results = search(
     patterns=[sys.argv[2]],
     paths=[sys.argv[3]] if sys.argv[3] else None,
     globs=[sys.argv[4]] if sys.argv[4] else None,
     after_context=after_context,
     before_context=before_context,
+    max_count=max_count,
     line_number=True,
 )
 sys.stdout.write("".join(results))
@@ -83,6 +85,36 @@ sys.stdout.write("".join(results))
 def _is_safe_command(command: str) -> bool:
     cmd = f" {command.strip().lower()} "
     return not any(pat in cmd for pat in _BLOCKED_COMMAND_PATTERNS)
+
+
+def _bounded_join(chunks: list[str], *, max_groups: int) -> tuple[str, bool]:
+    """Join ripgrep output chunks, stopping once `max_groups` are collected.
+
+    `python_ripgrep.search()` returns one string per matched file, and ripgrep
+    separates match groups with a `--` line when context flags are used. Both
+    are bounded here before the caller ever joins the full result, so a broad
+    pattern cannot pull every match into memory before `result_limit` applies.
+
+    A `max_groups` below 1 means "no limit" and joins everything. Returns the
+    joined text and whether it was truncated.
+    """
+    if max_groups < 1:
+        return "".join(chunks), False
+
+    collected: list[str] = []
+    groups = 0
+    for chunk in chunks:
+        separators = chunk.count("\n--\n")
+        if separators:
+            groups += separators
+        else:
+            groups += 1
+        collected.append(chunk)
+        if groups >= max_groups:
+            # Hitting the cap means more matches may exist; ripgrep was asked
+            # for at most this many per file, so the caller cannot tell.
+            return "".join(collected), True
+    return "".join(collected), False
 
 
 def _decode_bytes_with_fallback(
@@ -1169,23 +1201,39 @@ class LocalFileSystemComponent(FileSystemComponent):
         glob: str | None = None,
         after_context: int | None = None,
         before_context: int | None = None,
+        result_limit: int | None = None,
         sandboxed: bool = False,
         sandbox_root: str | None = None,
     ) -> dict[str, Any]:
         def _run() -> dict[str, Any]:
             if not sandboxed and sys.version_info < (3, 14):
-                results = search(
-                    patterns=[pattern],
-                    paths=[path] if path else None,
-                    globs=[glob] if glob else None,
-                    after_context=after_context,
-                    before_context=before_context,
-                    line_number=True,
-                )
-                return {
-                    "success": True,
-                    "content": _truncate_long_lines("".join(results)),
+                # -m bounds matches per file inside ripgrep; _bounded_join stops
+                # accumulating once result_limit groups are in hand.
+                search_kwargs: dict[str, Any] = {
+                    "patterns": [pattern],
+                    "paths": [path] if path else None,
+                    "globs": [glob] if glob else None,
+                    "after_context": after_context,
+                    "before_context": before_context,
+                    "line_number": True,
                 }
+                if result_limit is not None:
+                    # Cap per-file matches inside ripgrep. Use a small multiple
+                    # of result_limit so the global group count stays
+                    # meaningful: a hard 1x cap would make a truncated result
+                    # indistinguishable from a complete one.
+                    search_kwargs["max_count"] = result_limit * 4
+                results = search(**search_kwargs)
+                content, truncated = _bounded_join(
+                    list(results), max_groups=result_limit or 0
+                )
+                payload: dict[str, Any] = {
+                    "success": True,
+                    "content": _truncate_long_lines(content),
+                }
+                if truncated:
+                    payload["truncated"] = True
+                return payload
 
             if sandboxed and sys.version_info < (3, 14):
                 site_packages = str(
@@ -1203,6 +1251,7 @@ class LocalFileSystemComponent(FileSystemComponent):
                     glob or "",
                     "" if after_context is None else str(after_context),
                     "" if before_context is None else str(before_context),
+                    "" if result_limit is None else str(result_limit * 4),
                 ]
             else:
                 rg_path = shutil.which("rg")
@@ -1221,6 +1270,11 @@ class LocalFileSystemComponent(FileSystemComponent):
                     str(Path(rg_path).resolve()) if sandboxed else rg_path,
                     "--color=never",
                     "-n",
+                    # Clip over-long lines inside ripgrep so a single huge line
+                    # never has to be materialised before truncation.
+                    "--max-columns",
+                    str(_MAX_SEARCH_LINE_COLUMNS),
+                    "--max-columns-preview",
                     "-e",
                     pattern,
                 ]
@@ -1230,6 +1284,8 @@ class LocalFileSystemComponent(FileSystemComponent):
                     command.extend(["-A", str(after_context)])
                 if before_context is not None:
                     command.extend(["-B", str(before_context)])
+                if result_limit is not None:
+                    command.extend(["-m", str(result_limit * 4)])
                 command.extend(["--", path or "."])
             sandbox_workspace: Path | None = None
             if sandboxed:
@@ -1275,10 +1331,16 @@ class LocalFileSystemComponent(FileSystemComponent):
                 result.stdout, preferred_encoding="utf-8"
             )
             if result.returncode == 0:
-                return {
+                content, truncated = _bounded_join(
+                    [stdout], max_groups=result_limit or 0
+                )
+                payload: dict[str, Any] = {
                     "success": True,
-                    "content": _truncate_long_lines(stdout),
+                    "content": _truncate_long_lines(content),
                 }
+                if truncated:
+                    payload["truncated"] = True
+                return payload
             if result.returncode == 1:
                 return {"success": True, "content": ""}
 

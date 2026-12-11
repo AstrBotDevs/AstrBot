@@ -888,6 +888,7 @@ class GrepTool(FunctionTool):
                 context.context.event.unified_msg_origin,
             )
             contents: list[str] = []
+            truncated_early = False
             for search_path in search_paths:
                 sandboxed = (
                     restricted
@@ -918,6 +919,7 @@ class GrepTool(FunctionTool):
                         glob=glob,
                         after_context=after_context,
                         before_context=before_context,
+                        result_limit=result_limit,
                         sandboxed=True,
                         sandbox_root=sandbox_root,
                     )
@@ -928,6 +930,7 @@ class GrepTool(FunctionTool):
                         glob=glob,
                         after_context=after_context,
                         before_context=before_context,
+                        result_limit=result_limit,
                     )
                 if not result.get("success", False):
                     error_detail = str(result.get("error", "") or "").strip()
@@ -939,6 +942,16 @@ class GrepTool(FunctionTool):
                 content = str(result.get("content", "") or "")
                 if content:
                     contents.append(content)
+                if result.get("truncated"):
+                    truncated_early = True
+
+            if truncated_early:
+                # The backend stopped collecting at result_limit before joining
+                # everything, so _apply_result_limit below cannot tell that more
+                # matches existed. Report it here to keep the contract visible.
+                joined = "".join(contents).rstrip()
+                suffix = f"\n\n[Truncated to first {result_limit} result groups.]"
+                return f"{joined}{suffix}" if joined else suffix.strip()
 
             return self._apply_result_limit(
                 "".join(contents),
