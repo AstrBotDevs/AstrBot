@@ -1149,6 +1149,16 @@ async def set_plugin_update_reminder(
     _auth: AuthContext = Depends(require_plugin_scope),
     service: PluginService = Depends(get_service),
 ):
+    """Persist whether an installed plugin is excluded from updates.
+
+    Args:
+        payload: Installed plugin identifier and the new reminder preference.
+        _auth: Authenticated caller with plugin access.
+        service: Dashboard plugin service.
+
+    Returns:
+        The operation result. Restoring reminders clears the saved preference.
+    """
     plugin_id = _plugin_id_from_body(_model_dict(payload))
     return await _run_service(
         service.set_update_reminder(plugin_id, ignored=payload.ignored),

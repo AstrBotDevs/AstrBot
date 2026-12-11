@@ -3257,13 +3257,14 @@ async def test_plugin_update_reminder_is_saved_per_installation(
         StarMetadata(name="plugin/rss", root_dir_name="rss_source", version="1.0.0"),
         StarMetadata(name="weather", root_dir_name="weather", version="2.0.0"),
     ]
+    registered = {plugin.name: plugin for plugin in plugins}
     monkeypatch.setattr(
-        service.plugin_manager.context, "get_all_stars", lambda: plugins
+        service.plugin_manager.context, "get_all_stars", lambda: registered.values()
     )
     monkeypatch.setattr(
         service.plugin_manager.context,
         "get_registered_star",
-        {plugin.name: plugin for plugin in plugins}.get,
+        registered.get,
         raising=False,
     )
     headers = _jwt_headers()
@@ -3276,16 +3277,29 @@ async def test_plugin_update_reminder_is_saved_per_installation(
             for plugin in response.json()["data"]
         }
 
-    async def change(ignored: bool) -> None:
+    async def change(ignored: bool, *, status: str = "ok") -> None:
         response = await asgi_client.patch(
             "/api/v1/plugins/update-reminder",
             headers=headers,
             json={"plugin_id": "plugin/rss", "ignored": ignored},
         )
-        assert response.json()["status"] == "ok", response.json()
+        assert response.json()["status"] == status, response.json()
 
     try:
         assert await flags() == {"plugin/rss": False, "weather": False}
+        # A failed database write must leave both update paths on the saved setting.
+        with monkeypatch.context() as failed_write:
+            failed_write.setattr(
+                database,
+                "insert_preference_or_update",
+                AsyncMock(side_effect=RuntimeError("write failed")),
+            )
+            await change(True, status="error")
+            assert await flags() == {"plugin/rss": False, "weather": False}
+            assert not await preferences.get_async(
+                "plugin", "rss_source", "update_reminder_ignored", False
+            )
+
         await change(True)
         assert await flags() == {"plugin/rss": True, "weather": False}
 
@@ -3309,6 +3323,15 @@ async def test_plugin_update_reminder_is_saved_per_installation(
         )
         monkeypatch.setattr(service, "sync_skills_after_plugin_change", AsyncMock())
         response = await asgi_client.post(
+            "/api/v1/plugins/update",
+            headers=headers,
+            json={"plugin_id": "plugin/rss"},
+        )
+        assert response.json()["status"] == "error", response.json()
+        assert "恢复更新提醒" in response.json()["message"]
+        update_plugin.assert_not_awaited()
+
+        response = await asgi_client.post(
             "/api/plugin/update-all",
             headers=headers,
             json={"names": ["plugin/rss", "weather"]},
@@ -3320,6 +3343,35 @@ async def test_plugin_update_reminder_is_saved_per_installation(
         assert [call.args[0] for call in update_plugin.await_args_list] == ["weather"]
 
         await change(False)
+        assert await flags() == {"plugin/rss": False, "weather": False}
+        await change(True)
+        uninstall_started = asyncio.Event()
+        finish_uninstall = asyncio.Event()
+
+        async def uninstall_plugin(name: str, **_options) -> None:
+            uninstall_started.set()
+            await finish_uninstall.wait()
+            registered.pop(name)
+
+        monkeypatch.setattr(
+            service.plugin_manager, "uninstall_plugin", uninstall_plugin, raising=False
+        )
+        uninstall = asyncio.create_task(
+            service.uninstall_plugin({"name": "plugin/rss"})
+        )
+        await uninstall_started.wait()
+        pending_toggle = asyncio.create_task(
+            service.set_update_reminder("plugin/rss", ignored=True)
+        )
+        await asyncio.sleep(0)
+        finish_uninstall.set()
+        await uninstall
+        with pytest.raises(PluginServiceError):
+            await pending_toggle
+
+        registered["plugin/rss"] = StarMetadata(
+            name="plugin/rss", root_dir_name="rss_source", version="2.0.0"
+        )
         assert await flags() == {"plugin/rss": False, "weather": False}
     finally:
         await preferences.close()

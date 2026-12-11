@@ -406,6 +406,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     ),
   );
 
+  let pluginListRequest = 0;
   const savingUpdateReminders = reactive(new Set());
   const toggleUpdateReminder = async (extension) => {
     const pluginId = extension.failed ? extension.root_dir_name : extension.name;
@@ -420,6 +421,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       }
       const current = getInstalledExtension(extension.name, extension.failed ? pluginId : null);
       if (current) current.update_reminder_ignored = ignored;
+      await getExtensions({ withLoading: false });
     } catch (error) {
       toast(resolveErrorMessage(error, tm("messages.operationFailed")), "error");
     } finally {
@@ -435,11 +437,13 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const getExtensions = async ({ withLoading = true } = {}) => {
+    const request = ++pluginListRequest;
     if (withLoading) {
       loading_.value = true;
     }
     try {
       const res = await pluginApi.list();
+      if (request !== pluginListRequest) return;
       Object.assign(extension_data, res.data);
 
       // 同步插件数据到侧边栏共享状态
@@ -507,9 +511,6 @@ export const useExtensionPage = (initialTab = "installed") => {
       if (res.data.status === "error") {
         toast(res.data.message, "error");
         return;
-      }
-      if (!isFailed) {
-        Object.assign(extension_data, res.data);
       }
       toast(res.data.message, "success");
       await getExtensions();

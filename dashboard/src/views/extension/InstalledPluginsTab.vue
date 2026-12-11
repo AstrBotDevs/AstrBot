@@ -381,7 +381,7 @@ const togglePinnedExtension = (extension) => {
             <ExtensionCard
               :extension="extension"
               :is-pinned="isPinnedExtension(extension)"
-              :saving-update-reminder="savingUpdateReminders.has(extension.name) || updatingAll"
+              :saving-update-reminder="savingUpdateReminders.has(extension.failed ? extension.root_dir_name : extension.name) || updatingAll"
               class="rounded-lg"
               style="background-color: rgb(var(--v-theme-mcpCardBg))"
               @click="openPluginDetail(extension)"
