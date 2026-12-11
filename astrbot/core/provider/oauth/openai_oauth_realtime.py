@@ -526,7 +526,7 @@ class OpenAIOAuthRealtimeClient:
                 await session.close()
                 raise RuntimeError("Realtime 客户端关闭或 sideband 在创建期间失效。")
             return session
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise TimeoutError("Realtime 会话创建超时；远端清理状态未知。") from exc
         except asyncio.CancelledError:
             raise

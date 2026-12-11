@@ -25,6 +25,7 @@ from astrbot.core.message.components import (
     Image,
     Plain,
     Reply,
+    UIInteraction,
 )
 from astrbot.core.message.message_event_result import MessageChain, MessageEventResult
 from astrbot.core.platform.message_type import MessageType
@@ -268,6 +269,42 @@ class AstrMessageEvent(abc.ABC):
             None,
         )
 
+    def get_ui_interaction(self) -> UIInteraction | None:
+        """Get the view action attached by the authenticated platform adapter.
+
+        Returns:
+            The current UI interaction, or None for other message types.
+        """
+        return next(
+            (part for part in self.get_messages() if isinstance(part, UIInteraction)),
+            None,
+        )
+
+    def view_result(
+        self, *, data: dict, name: str | None = None, text: str = "", title: str = ""
+    ):
+        """Create a named card or update the current interaction's card.
+
+        Args:
+            data: JSON display data, fully replacing the previous snapshot.
+            name: Registered view name for creation; omit to update a card.
+            text: Model-visible text and fallback for a newly created card.
+            title: Display title for a new view, including its workbench tab.
+
+        Returns:
+            A ViewResult to yield from a handler or return from a tool.
+
+        Raises:
+            ValueError: If an update lacks an interaction or data is invalid.
+        """
+        from astrbot.core.message.interactive_ui import ViewResult
+
+        if name is None and (self.get_ui_interaction() is None or text):
+            raise ValueError("A view update requires a UI interaction and no text.")
+        if name is not None and (not name or not text.strip()):
+            raise ValueError("Creating a view requires a name and fallback text.")
+        return ViewResult(name=name, data=data, text=text, title=title)
+
     def get_message_type(self) -> MessageType:
         """获取消息类型。"""
         message_type = getattr(self.message_obj, "type", None)
@@ -379,7 +416,11 @@ class AstrMessageEvent(abc.ABC):
         Fallback仅支持 aiocqhttp。
         """
         asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name),
+            Metric.upload(
+                msg_event_tick=1,
+                adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
+            ),
         )
         self._has_send_oper = True
 
@@ -600,6 +641,7 @@ class AstrMessageEvent(abc.ABC):
             Metric.upload(
                 msg_event_tick=1,
                 adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
                 sid=sid,
             ),
         )

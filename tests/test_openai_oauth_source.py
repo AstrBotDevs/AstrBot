@@ -1,7 +1,7 @@
 import asyncio
 import base64
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -424,7 +424,7 @@ async def test_ensure_fresh_oauth_token_refreshes_and_persists(monkeypatch):
         return {
             "access_token": "new-access",
             "refresh_token": "new-refresh",
-            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
             "email": "new@example.com",
             "account_id": "new-account",
         }
@@ -433,9 +433,7 @@ async def test_ensure_fresh_oauth_token_refreshes_and_persists(monkeypatch):
     provider = _make_provider(
         {
             "proxy": "http://proxy.local",
-            "oauth_expires_at": (
-                datetime.now(timezone.utc) - timedelta(seconds=1)
-            ).isoformat(),
+            "oauth_expires_at": (datetime.now(UTC) - timedelta(seconds=1)).isoformat(),
         },
         persist_callback=persist_callback,
     )
@@ -465,7 +463,7 @@ async def test_ensure_fresh_oauth_token_refreshes_and_persists(monkeypatch):
 async def test_shared_oauth_state_refreshes_once_across_provider_instances(
     monkeypatch,
 ):
-    expires_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    expires_at = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
     shared_state = OpenAIOAuthSharedState(
         "openai_oauth",
         {
@@ -484,7 +482,7 @@ async def test_shared_oauth_state_refreshes_once_across_provider_instances(
         return {
             "access_token": "shared-new-access",
             "refresh_token": "shared-new-refresh",
-            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
             "email": "shared@example.com",
             "account_id": "shared-account",
         }
@@ -515,7 +513,7 @@ async def test_shared_oauth_state_refreshes_once_across_provider_instances(
 
 @pytest.mark.asyncio
 async def test_refresh_does_not_overwrite_newer_source_credentials(monkeypatch):
-    expires_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    expires_at = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
     shared_state = OpenAIOAuthSharedState(
         "openai_oauth",
         {
@@ -536,7 +534,7 @@ async def test_refresh_does_not_overwrite_newer_source_credentials(monkeypatch):
         return {
             "access_token": "stale-refreshed-access",
             "refresh_token": "stale-refreshed-token",
-            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
             "email": "stale@example.com",
             "account_id": "shared-account",
         }
@@ -560,7 +558,7 @@ async def test_refresh_does_not_overwrite_newer_source_credentials(monkeypatch):
                 "oauth_access_token": "imported-access",
                 "oauth_refresh_token": "imported-refresh",
                 "oauth_expires_at": (
-                    datetime.now(timezone.utc) + timedelta(hours=2)
+                    datetime.now(UTC) + timedelta(hours=2)
                 ).isoformat(),
                 "oauth_account_id": "shared-account",
             }
@@ -630,9 +628,7 @@ async def test_shared_oauth_state_refreshes_once_after_concurrent_401(
         {
             "oauth_access_token": "rejected-access",
             "oauth_refresh_token": "shared-refresh",
-            "oauth_expires_at": (
-                datetime.now(timezone.utc) + timedelta(hours=1)
-            ).isoformat(),
+            "oauth_expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
             "oauth_account_id": "shared-account",
         },
     )
@@ -647,7 +643,7 @@ async def test_shared_oauth_state_refreshes_once_after_concurrent_401(
         return {
             "access_token": "accepted-access",
             "refresh_token": "rotated-refresh",
-            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
             "email": "shared@example.com",
             "account_id": "shared-account",
         }
@@ -709,7 +705,7 @@ async def test_request_backend_refreshes_once_after_401(monkeypatch):
         return {
             "access_token": "retried-access",
             "refresh_token": "retried-refresh",
-            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
             "email": "",
             "account_id": "retried-account",
         }

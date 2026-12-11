@@ -88,7 +88,7 @@ class OpenAIOAuthTranscriptionClient:
                 task,
                 timeout=self.timeout,
             )
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise TimeoutError(
                 f"OpenAI OAuth 音频转录超时：超过 {self.timeout:g} 秒。"
             ) from exc

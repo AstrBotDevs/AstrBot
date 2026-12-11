@@ -1,6 +1,6 @@
 """Human-readable quota results for the direct chat command."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 _BEIJING = timezone(timedelta(hours=8))
 _STATUS = {
@@ -31,7 +31,7 @@ def _timestamp(value):
             if parsed.tzinfo is None:
                 return "未知"
         else:
-            parsed = datetime.fromtimestamp(value, timezone.utc)
+            parsed = datetime.fromtimestamp(value, UTC)
         return parsed.astimezone(_BEIJING).strftime("%Y-%m-%d %H:%M:%S") + " 北京时间"
     except (TypeError, ValueError, OverflowError, OSError):
         return "未知"

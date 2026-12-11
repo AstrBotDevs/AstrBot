@@ -57,7 +57,7 @@ def _assert_registration():
 
 @pytest.mark.asyncio
 async def test_core_command_and_tool_share_profile_scoped_service():
-    main = Main(SimpleNamespace())
+    main = Main(SimpleNamespace(conversation_manager=SimpleNamespace()))
     result = {
         "status": "success",
         "windows": [

@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -96,7 +96,7 @@ async def test_success_normalizes_all_windows_and_whitelists_fields(harness):
     result = await reader.read(provider)
     assert result == {
         "status": "success",
-        "observed_at": datetime.fromtimestamp(1700000000, timezone.utc).isoformat(),
+        "observed_at": datetime.fromtimestamp(1700000000, UTC).isoformat(),
         "cached": False,
         "plan_type": "pro",
         "windows": [

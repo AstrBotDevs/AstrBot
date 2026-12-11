@@ -8,7 +8,7 @@ import hashlib
 import math
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -291,7 +291,7 @@ class QuotaReader:
                 if not isinstance(payload, dict):
                     return {"status": "unparseable"}
 
-                observed_at = datetime.fromtimestamp(now, timezone.utc).isoformat()
+                observed_at = datetime.fromtimestamp(now, UTC).isoformat()
                 result = _normalize(payload, observed_at)
                 self._cache = {fingerprint: (now, result)}
                 return copy.deepcopy(result)

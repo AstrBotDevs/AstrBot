@@ -9,7 +9,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -409,7 +409,7 @@ class ProviderOpenAIOAuth(OpenAIOAuthAudioMixin, ProviderOpenAIOfficial):
                 value = value[:-1] + "+00:00"
             parsed = datetime.fromisoformat(value)
             if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
+                parsed = parsed.replace(tzinfo=UTC)
             return parsed
         except Exception:
             return None
@@ -419,7 +419,7 @@ class ProviderOpenAIOAuth(OpenAIOAuthAudioMixin, ProviderOpenAIOfficial):
         expires_at = self._parse_oauth_expires_at()
         if expires_at is None:
             return False
-        refresh_at = datetime.now(timezone.utc) + timedelta(
+        refresh_at = datetime.now(UTC) + timedelta(
             seconds=self._oauth_refresh_skew_seconds
         )
         return expires_at <= refresh_at
