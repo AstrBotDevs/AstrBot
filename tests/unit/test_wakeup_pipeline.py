@@ -351,6 +351,61 @@ async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
 
 
 @pytest.mark.asyncio
+async def test_follow_up_mode_queue_does_not_steer_the_active_turn(runtime):
+    """Queue mode keeps the in-flight turn and runs the next input afterwards."""
+    runtime.agent_stage.ctx.astrbot_config["agent"]["config"]["misc"][
+        "follow_up_mode"
+    ] = "queue"
+    runtime.gate.clear()
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.self_id = "bot"
+    message.sender = MessageMember(user_id="alice")
+    message.message = []
+    first = AstrMessageEvent(
+        "/llm First input",
+        message,
+        PlatformMetadata(id="target", name="aiocqhttp", description="Target"),
+        "user",
+    )
+    await runtime.context.get_event_queue().put(first)
+    await asyncio.wait_for(runtime.started.wait(), 1)
+    umo = first.unified_msg_origin
+    active = runtime.native.active_turn(umo)
+    assert active is not None
+    steer = MagicMock(wraps=active.steer)
+    active.steer = steer
+    queued = AstrMessageEvent(
+        "/llm Next input", copy.deepcopy(message), first.platform_meta, "user"
+    )
+    await runtime.context.get_event_queue().put(queued)
+
+    for _ in range(1000):
+        if steer.called or active.session.pending_turn_count:
+            break
+        await asyncio.sleep(0)
+    else:
+        pytest.fail("The queued input was not processed")
+    steer.assert_not_called()
+    assert not runtime.cleaned.is_set()
+
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert len(runtime.requests) == 2
+    assert {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "Reply 1"}],
+    } in runtime.requests[1]
+    assert runtime.requests[1][-1]["content"] == [
+        {"type": "text", "text": "Next input"}
+    ]
+    assert len(runtime.events) == 2
+    history = json.loads(runtime.conversation.history)
+    assert history[-2]["content"] == [{"type": "text", "text": "Next input"}]
+    assert history[-1]["content"] == [{"type": "text", "text": "Reply 2"}]
+
+
+@pytest.mark.asyncio
 async def test_platform_stop_cancels_the_wakeup_provider_and_preserves_history(runtime):
     """Finish provider cleanup through the ordinary event-bus cancellation path."""
     runtime.gate.clear()

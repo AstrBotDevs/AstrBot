@@ -80,6 +80,11 @@ class InternalAgentSubStage(Stage):
         target = event.agent_session if isinstance(event, AgentWakeupEvent) else None
         try:
             agent_config = self.ctx.astrbot_config.get("agent", {})
+            follow_up_mode = (
+                agent_config.get("config", {})
+                .get("misc", {})
+                .get("follow_up_mode", "steer")
+            )
             runtime_name = (
                 target.runtime
                 if target is not None
@@ -109,7 +114,11 @@ class InternalAgentSubStage(Stage):
                     input=AgentInput(event, AgentPermissions.from_event(event)),
                 )
                 active = selected.active_turn
-            capture = try_capture_follow_up(event, active)
+            capture = (
+                try_capture_follow_up(event, active)
+                if follow_up_mode != "queue"
+                else None
+            )
             if capture is not None:
                 consumed, activated = await prepare_follow_up_capture(capture)
                 if consumed:

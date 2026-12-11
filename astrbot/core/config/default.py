@@ -4461,6 +4461,16 @@ CONFIG_METADATA_3 = {
                             "agent.runtime": "astrbot",
                         },
                     },
+                    "agent.config.misc.follow_up_mode": {
+                        "description": "生成中收到消息的处理方式",
+                        "type": "string",
+                        "options": ["steer", "queue"],
+                        "labels": ["插话（Steer）", "排队（Queue）"],
+                        "hint": "steer 会取消当前请求并将新消息并入当前轮；queue 会等待当前轮结束后再作为新的一轮处理。",
+                        "condition": {
+                            "agent.runtime": "astrbot",
+                        },
+                    },
                     "provider_settings.wake_prefix": {
                         "description": "额外唤醒前缀",
                         "type": "string",
