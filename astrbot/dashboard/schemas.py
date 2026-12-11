@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from astrbot.core.resource_settings import (
+    SourceSelectionGroup,
+    without_sandbox_skill_selections,
+)
 
 BotCleanupTarget = Literal[
     "custom_rules",
@@ -203,11 +208,14 @@ class CommandPermissionRequest(BaseModel):
     permission: str
 
 
-class SubAgentConfigRequest(OpenModel):
-    main_enable: bool | None = None
-    enable: bool | None = None
-    remove_main_duplicate_tools: bool | None = None
-    agents: list[dict[str, Any]] | None = None
+class AgentConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=128)
+    description: str = ""
+    enabled: bool = True
+    runtime: str = Field(min_length=1)
+    config: dict[str, Any] = Field(default_factory=dict)
 
 
 class TraceSettingsRequest(BaseModel):
@@ -323,10 +331,12 @@ class KnowledgeBaseRetrieveRequest(OpenModel):
 
 class ToolEnabledRequest(BaseModel):
     enabled: bool
+    resource_key: str | None = None
 
 
 class ToolPermissionRequest(BaseModel):
     permission: Literal["admin", "member"]
+    resource_key: str | None = None
 
 
 class McpServerRequest(OpenModel):
@@ -362,11 +372,26 @@ class PersonaRequest(OpenModel):
     persona_id: str | None = None
     system_prompt: str | None = None
     begin_dialogs: list[Any] | None = None
-    tools: list[str] | None = None
-    skills: list[str] | None = None
+    tools: list[str | SourceSelectionGroup] | None = None
+    skills: list[str | SourceSelectionGroup] | None = None
     custom_error_message: str | None = None
     folder_id: str | None = None
     sort_order: int | None = None
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def discard_sandbox_selections(cls, value: Any) -> Any:
+        return without_sandbox_skill_selections(value)
+
+    @model_validator(mode="after")
+    def validate_selection_kinds(self) -> PersonaRequest:
+        for kind, entries in (("tool", self.tools), ("skill", self.skills)):
+            if any(
+                isinstance(entry, SourceSelectionGroup) and entry.kind != kind
+                for entry in entries or []
+            ):
+                raise ValueError(f"Expected {kind} selection group")
+        return self
 
 
 class PersonaByIdRequest(OpenModel):
@@ -397,6 +422,7 @@ class PersonaFolderRequest(OpenModel):
 
 
 class SkillUpdateRequest(OpenModel):
+    resource_key: str | None = None
     enabled: bool | None = None
     active: bool | None = None
 
@@ -416,6 +442,7 @@ class SkillFileUpdateRequest(OpenModel):
     skill_name: str
     path: str
     content: str = ""
+    resource_key: str | None = None
 
 
 class SkillNeoRequest(OpenModel):
@@ -584,7 +611,11 @@ class PluginInstallRequest(OpenModel):
     url: str | None = None
     download_url: str | None = None
     proxy: str | None = None
-    ignore_version_check: bool | None = None
+    ignore_version_check: bool | None = Field(
+        default=None,
+        deprecated=True,
+        description="Accepted for compatibility. Installation always checks AstrBot version requirements.",
+    )
 
 
 class PluginValidateRepoRequest(OpenModel):
@@ -658,6 +689,8 @@ class ConfigRouteUpsertRequest(BaseModel):
 
 
 class SessionRuleRequest(OpenModel):
+    profile_id: str | None = Field(None, min_length=1, max_length=255)
+    user_alias: str | None = Field(None, max_length=255)
     umo: str | None = None
     rule_key: str | None = None
     rule_value: Any = None
@@ -668,25 +701,11 @@ class UmoListRequest(OpenModel):
     umos: list[str] | None = None
     scope: Literal["all", "group", "private", "custom_group"] | None = None
     group_id: str | None = None
-    rule_key: str | None = None
-
-
-class BatchSessionProviderRequest(UmoListRequest):
-    provider_id: str | None = None
-    provider_type: (
-        Literal[
-            "chat_completion",
-            "speech_to_text",
-            "text_to_speech",
-        ]
-        | None
-    ) = None
-
-
-class BatchSessionServiceRequest(UmoListRequest):
-    session_enabled: bool | None = None
-    llm_enabled: bool | None = None
-    tts_enabled: bool | None = None
+    rule_key: str | None = Field(
+        None,
+        description="For rule deletion, config_binding clears both profile selection "
+        "and overrides; config_overrides or omission clears only overrides.",
+    )
 
 
 class SessionGroupRequest(OpenModel):
