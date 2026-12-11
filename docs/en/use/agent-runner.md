@@ -50,6 +50,13 @@ To connect an external application, select the execution mode and enter its conn
 
 The current WebUI does not require creating an Agent Runner under **Providers** or selecting a runner provider ID. Each profile stores its own execution mode and connection settings. Use separate profiles when different bots need different applications.
 
+## Messages Received During Generation
+
+For the built-in runner, choose **Config → AI → Advanced → Execution → Message Handling During Generation** in the applicable profile:
+
+- **Steer** (default): When the active turn accepts a follow-up, it interrupts the current model request and incorporates the new message into the same turn.
+- **Queue**: A message that meets the usual AI trigger rules waits and runs as a separate turn. Once the session has eight waiting turns (excluding the active turn), new messages are not queued and the agent does not reply to them.
+
 ## Integration Guides
 
 - [Dify](../providers/agent-runners/dify.md)
