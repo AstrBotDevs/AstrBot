@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import os
 import re
+import socket
 import ssl
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -12,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlparse
 
 import aiohttp
 import certifi
@@ -25,6 +28,7 @@ from astrbot.core.config.default import PLUGIN_DEFAULT_REGISTRY_URL
 from astrbot.core.repository import (
     GitCloneTimeoutError,
     GitUnavailableError,
+    RepositoryReference,
     normalize_repository_url,
     parse_repository_url,
 )
@@ -43,6 +47,16 @@ from astrbot.core.star.star_manager import (
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_temp_path
 
 PLUGIN_UPDATE_CONCURRENCY = 3
+PLUGIN_MARKET_README_MAX_BYTES = 1024 * 1024
+PLUGIN_MARKET_README_TIMEOUT_SECONDS = 20
+PLUGIN_MARKET_README_ATTEMPT_TIMEOUT_SECONDS = 8
+PLUGIN_MARKET_REGISTRY_TIMEOUT_SECONDS = 30
+PLUGIN_MARKET_README_FILENAMES = (
+    "README.md",
+    "readme.md",
+    "README_zh.md",
+    "README_zh-CN.md",
+)
 PLUGIN_OPERATION_FAILED_MESSAGE = "插件操作失败，请查看服务端日志。"
 PLUGIN_UPDATE_FAILED_MESSAGE = "更新失败，请查看服务端日志。"
 PLUGIN_VERSION_UNSUPPORTED_MESSAGE = "当前 AstrBot 版本不满足插件要求，无法安装。"
@@ -2134,6 +2148,232 @@ class PluginService:
         if not plugin_dir.is_dir():
             raise PluginServiceError(f"无法找到插件 {plugin_name} 的目录")
         return plugin_dir
+
+    async def get_market_plugin_readme(
+        self,
+        *,
+        plugin_id: str | None,
+        custom_registry: str | None = None,
+        proxy: str | None = None,
+    ) -> tuple[dict, str]:
+        """Read the README of a marketplace plugin that is not installed.
+
+        Args:
+            plugin_id: Marketplace entry key or repository URL.
+            custom_registry: Optional custom marketplace registry URL.
+            proxy: Optional GitHub proxy prefix used to reach raw files.
+
+        Returns:
+            README content and a success message.
+
+        Raises:
+            PluginServiceError: If the entry or its README cannot be resolved.
+        """
+        normalized_plugin_id = str(plugin_id or "").strip()
+        if not normalized_plugin_id:
+            raise PluginServiceError("插件市场标识不能为空")
+
+        try:
+            market_data, _ = await asyncio.wait_for(
+                self.get_online_plugins(
+                    custom_registry=self.normalize_registry_url(custom_registry),
+                    force_refresh=False,
+                ),
+                timeout=PLUGIN_MARKET_REGISTRY_TIMEOUT_SECONDS,
+            )
+        except TimeoutError as exc:
+            raise PluginServiceError("获取插件市场信息超时") from exc
+        market_plugin = self.resolve_market_plugin_entry_by_id(
+            market_data,
+            normalized_plugin_id,
+        )
+        if market_plugin is None:
+            # The WebUI identifies market entries by repository URL when the
+            # registry does not provide an explicit market plugin ID.
+            target_repo = normalized_plugin_id.rstrip("/").lower()
+            for _, entry in self.iter_market_plugin_entries(market_data):
+                repo = str(entry.get("repo") or "").strip().rstrip("/").lower()
+                if repo and repo == target_repo:
+                    market_plugin = entry
+                    break
+        if market_plugin is None:
+            raise PluginServiceError("插件源中未找到该插件")
+
+        repo_url = str(market_plugin.get("repo") or "").strip()
+        try:
+            repository = parse_repository_url(normalize_repository_url(repo_url))
+        except ValueError as exc:
+            raise PluginServiceError("该插件没有可用于读取 README 的仓库") from exc
+
+        revision = (
+            str(market_plugin.get("commit_sha") or "").strip()
+            or repository.branch
+            or "HEAD"
+        )
+        raw_base = self._repository_raw_base(repository, revision)
+        if not raw_base:
+            raise PluginServiceError(
+                f"暂不支持读取 {repository.provider} 仓库的 README"
+            )
+
+        normalized_proxy = await self._normalize_github_proxy(proxy)
+
+        async def fetch_first_available_readme() -> str | None:
+            for filename in PLUGIN_MARKET_README_FILENAMES:
+                raw_url = f"{raw_base}/{quote(filename)}"
+                request_url = (
+                    f"{normalized_proxy}/{raw_url}" if normalized_proxy else raw_url
+                )
+                content = await self._fetch_remote_readme(request_url)
+                if content is not None:
+                    return content
+            return None
+
+        try:
+            content = await asyncio.wait_for(
+                fetch_first_available_readme(),
+                timeout=PLUGIN_MARKET_README_TIMEOUT_SECONDS,
+            )
+        except TimeoutError as exc:
+            raise PluginServiceError("获取 README 超时") from exc
+        if content is not None:
+            return {"content": content}, "成功获取README内容"
+
+        raise PluginServiceError("该插件没有 README 文件")
+
+    @staticmethod
+    def _repository_raw_base(
+        repository: RepositoryReference,
+        revision: str,
+    ) -> str | None:
+        """Return the raw-file URL prefix for a supported repository host.
+
+        Args:
+            repository: Parsed repository identity.
+            revision: Commit SHA, branch, or ``HEAD`` reference.
+
+        Returns:
+            URL prefix without a filename, or None for unsupported hosts.
+        """
+        owner = quote(repository.owner, safe="/")
+        name = quote(repository.name, safe="")
+        ref = quote(revision, safe="/")
+        provider = repository.provider.lower()
+
+        if provider == "github":
+            return f"https://raw.githubusercontent.com/{owner}/{name}/{ref}"
+        if provider == "gitee.com":
+            return f"https://gitee.com/{owner}/{name}/raw/{ref}"
+        if provider == "gitlab.com":
+            return f"https://gitlab.com/{owner}/{name}/-/raw/{ref}"
+        if provider == "bitbucket.org":
+            return f"https://bitbucket.org/{owner}/{name}/raw/{ref}"
+        if provider == "codeberg.org":
+            return f"https://codeberg.org/{owner}/{name}/raw/commit/{ref}"
+        return None
+
+    @staticmethod
+    async def _normalize_github_proxy(proxy: str | None) -> str:
+        """Validate a user-supplied GitHub proxy prefix.
+
+        Only HTTPS proxies on a public host are accepted so the README fetch
+        cannot be pointed at an internal service.
+
+        Args:
+            proxy: Proxy prefix supplied by the WebUI.
+
+        Returns:
+            The normalized prefix, or an empty string when it is not trusted.
+        """
+        candidate = str(proxy or "").strip().rstrip("/")
+        if not candidate:
+            return ""
+
+        parsed = urlparse(candidate)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.path not in ("", "/")
+            or parsed.query
+            or parsed.fragment
+        ):
+            return ""
+        try:
+            port = parsed.port
+        except ValueError:
+            return ""
+        if port not in (None, 443):
+            return ""
+
+        try:
+            addresses = await asyncio.to_thread(
+                socket.getaddrinfo,
+                parsed.hostname,
+                443,
+                type=socket.SOCK_STREAM,
+            )
+        except OSError:
+            return ""
+        for address in addresses:
+            try:
+                resolved_ip = ipaddress.ip_address(address[4][0])
+            except ValueError:
+                return ""
+            if not resolved_ip.is_global:
+                return ""
+
+        return candidate
+
+    async def _fetch_remote_readme(self, url: str) -> str | None:
+        """Download a README file from a remote URL.
+
+        Args:
+            url: Absolute README URL.
+
+        Returns:
+            UTF-8 decoded content, or None when the file is absent or empty.
+
+        Raises:
+            PluginServiceError: If the file cannot be downloaded or decoded.
+        """
+        ssl_context = ssl.create_default_context(cafile=certifi.where())
+        connector = aiohttp.TCPConnector(ssl=ssl_context)
+        timeout = aiohttp.ClientTimeout(
+            total=PLUGIN_MARKET_README_ATTEMPT_TIMEOUT_SECONDS
+        )
+        async with aiohttp.ClientSession(
+            trust_env=True,
+            connector=connector,
+            timeout=timeout,
+        ) as session:
+            async with session.get(url, allow_redirects=False) as response:
+                if response.status == 404:
+                    return None
+                if response.status != 200:
+                    logger.warning(
+                        "Failed to fetch marketplace README %s: HTTP %s",
+                        url,
+                        response.status,
+                    )
+                    raise PluginServiceError("获取 README 失败")
+                chunks: list[bytes] = []
+                received = 0
+                while True:
+                    chunk = await response.content.read(64 * 1024)
+                    if not chunk:
+                        break
+                    received += len(chunk)
+                    if received > PLUGIN_MARKET_README_MAX_BYTES:
+                        raise PluginServiceError("README 文件超过 1 MiB，无法显示")
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise PluginServiceError("README 文件必须使用 UTF-8 编码") from exc
+        return text if text.strip() else None
 
     def get_plugin_readme(self, plugin_name: str | None) -> tuple[dict, str]:
         if not plugin_name:

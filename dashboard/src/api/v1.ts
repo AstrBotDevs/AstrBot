@@ -1383,6 +1383,22 @@ export const pluginApi = {
       openApiV1.getPluginReadmeById({ query: { plugin_id: pluginId } }),
     );
   },
+  marketReadme(
+    pluginId: string,
+    options?: { customRegistry?: string | null; proxy?: string | null },
+  ) {
+    return typed<OpenConfig>(
+      openApiV1.getMarketPluginReadme({
+        query: {
+          plugin_id: pluginId,
+          ...(options?.customRegistry
+            ? { custom_registry: options.customRegistry }
+            : {}),
+          ...(options?.proxy ? { proxy: options.proxy } : {}),
+        },
+      }),
+    );
+  },
   changelog(pluginId: string) {
     return typed<OpenConfig>(
       openApiV1.getPluginChangelogById({ query: { plugin_id: pluginId } }),
