@@ -1673,6 +1673,7 @@ async def test_reload_star_only_loads_the_named_star(plugin_manager_pm, monkeypa
 
     assert (await context.reload_star("missing"))[0] is False
     assert (await context.reload_star(""))[0] is False
+    assert (await plugin_manager_pm.reload("helloworld"))[0] is False
     load.assert_not_awaited()
     assert await context.reload_star("helloworld") == (True, None)
     load.assert_awaited_once_with(module)
@@ -1770,78 +1771,52 @@ async def test_reload_all_unbinds_every_registered_plugin(
 
 @pytest.mark.asyncio
 async def test_turn_plugin_toggles_llm_tools_from_plugin_child_module(
-    plugin_manager_pm: PluginManager,
-    monkeypatch,
-    resource_preferences,
+    resource_preferences, plugin_import_runtime, monkeypatch
 ):
-    plugin = star_manager_module.StarMetadata(
-        name="demo_plugin",
-        root_dir_name="demo_plugin",
-        module_path="data.plugins.demo_plugin.main",
-    )
-    plugins = [plugin]
-    monkeypatch.setattr(plugin_manager_pm.context, "stars", plugins)
-    monkeypatch.setattr(star_manager_module, "star_registry", plugins)
-    monkeypatch.setitem(star_manager_module.star_map, plugin.module_path, plugin)
-    plugin_tool = star_manager_module.FunctionTool(
-        name="plugin_search",
-        description="plugin search",
-        parameters={"type": "object", "properties": {}},
-        handler_module_path="data.plugins.demo_plugin.main.tools.search",
-    )
-    other_tool = star_manager_module.FunctionTool(
-        name="other_search",
-        description="other search",
-        parameters={"type": "object", "properties": {}},
-        handler_module_path="data.plugins.other_plugin.main.tools.search",
-    )
-    disabled_tool = star_manager_module.FunctionTool(
-        name="disabled_search",
-        description="disabled search",
-        parameters={"type": "object", "properties": {}},
-        handler_module_path=plugin_tool.handler_module_path,
-        active=False,
-    )
-    monkeypatch.setattr(
-        star_manager_module.llm_tools,
-        "func_list",
-        [plugin_tool, other_tool, disabled_tool],
-    )
+    runtime = plugin_import_runtime
+    monkeypatch.setattr(core, "legacy_setting", resource_settings.legacy_setting)
+    monkeypatch.setattr(core, "sp", resource_preferences)
+    for method in ("global_get", "global_put"):
+        original = getattr(type(resource_preferences), method)
+        monkeypatch.setattr(
+            resource_preferences, method, original.__get__(resource_preferences)
+        )
+    plugin_name = runtime.write()
+    runtime.write("cache_subject_neighbor")
+    assert await runtime.manager.load(specified_dir_name="cache_subject") == (True, None)
+    result = await runtime.manager.load(specified_dir_name="cache_subject_neighbor")
+    assert result == (True, None)
+
+    def child(root):
+        return next(
+            tool for tool in core.llm_tools.func_list if tool.name == root + "_child"
+        )
+
+    original_tool = child("cache_subject")
+    other_tool = child("cache_subject_neighbor")
+    disabled_name = "cache_subject_private"
     await resource_preferences.put_async(
-        SETTINGS_SCOPE, "legacy", "inactivated_llm_tools", [disabled_tool.name]
+        SETTINGS_SCOPE, "legacy", "inactivated_llm_tools", [disabled_name]
     )
-
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin.root_dir_name, "module": "main"}],
-    )
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_import_plugin_with_dependency_recovery",
-        AsyncMock(return_value=ModuleType(plugin.module_path)),
-    )
-    monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
-    monkeypatch.setattr(plugin_manager_pm, "_terminate_plugin", AsyncMock())
-
-    await plugin_manager_pm.turn_off_plugin(plugin.root_dir_name)
-    assert plugin_tool.active is False
+    await runtime.manager.turn_off_plugin(plugin_name)
+    assert original_tool.active is False
     assert other_tool.active is True
+    plugin = runtime.context.get_registered_star(plugin_name)
+    assert plugin.activated is False
     assert await resource_preferences.global_get("inactivated_plugins") == [
         plugin.module_path
     ]
-    assert plugin.activated is False
 
-    await plugin_manager_pm.turn_on_plugin(plugin.root_dir_name)
-    assert plugin_tool.active is True
-    assert other_tool.active is True
-    assert disabled_tool.active is False
+    await runtime.manager.turn_on_plugin(plugin_name)
+    assert child("cache_subject") is not original_tool
+    assert child("cache_subject").active is True
+    assert child("cache_subject_neighbor") is other_tool and other_tool.active is True
+    assert runtime.tools()[disabled_name].active is False
     assert await resource_preferences.global_get("inactivated_plugins") == []
     assert await resource_preferences.global_get("inactivated_llm_tools") is None
     assert await resource_preferences.get_async(
         SETTINGS_SCOPE, "legacy", "inactivated_llm_tools"
-    ) == [disabled_tool.name]
-
+    ) == [disabled_name]
 
 def test_is_plugin_llm_tool_requires_module_boundary():
     plugin_module_path = "data.plugins.weather.main"
@@ -3438,56 +3413,25 @@ async def test_full_reload_deactivated_plugin_stays_registered(
 
 @pytest.mark.asyncio
 async def test_turn_on_plugin_after_deactivated_reload_reactivates_tools(
-    plugin_manager_pm: PluginManager, monkeypatch, resource_preferences
+    plugin_import_runtime,
 ):
-    """turn_on_plugin reactivates tools after a deactivated plugin is reloaded."""
-    _clear_star_runtime_state()
-    plugin_name = "demo_plugin"
-    module_path = f"data.plugins.{plugin_name}.main"
-    plugin = star_manager_module.StarMetadata(
-        name=plugin_name,
-        root_dir_name=plugin_name,
-        module_path=module_path,
-        activated=False,
-    )
-    cast(Any, plugin_manager_pm.context).stars.append(plugin)
-    star_manager_module.star_map[module_path] = plugin
-    star_manager_module.star_registry.append(plugin)
+    runtime = plugin_import_runtime
+    name = runtime.write()
+    assert await runtime.manager.load(specified_dir_name="cache_subject") == (True, None)
+    await runtime.manager.turn_off_plugin(name)
+    assert await runtime.manager.reload(name) == (True, None)
+    plugin = runtime.context.get_registered_star(name)
+    former_tool = runtime.tools()["cache_subject_query"]
+    assert plugin.activated is False
+    assert former_tool.active is False
 
-    plugin_tool = star_manager_module.FunctionTool(
-        name="plugin_search",
-        description="plugin search",
-        parameters={"type": "object", "properties": {}},
-        handler_module_path=f"data.plugins.{plugin_name}.main.tools.search",
-    )
-    plugin_tool.active = False  # simulate deactivated state
-    llm_tools = cast(Any, star_manager_module.llm_tools)
-    original_func_list = llm_tools.func_list
-    llm_tools.func_list = [plugin_tool]
-    await resource_preferences.global_put("inactivated_plugins", [module_path])
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_get_plugin_modules",
-        lambda: [{"pname": plugin_name, "module": "main"}],
-    )
-    monkeypatch.setattr(
-        plugin_manager_pm,
-        "_import_plugin_with_dependency_recovery",
-        AsyncMock(return_value=ModuleType(module_path)),
-    )
-    monkeypatch.setattr(star_manager_module, "sync_command_configs", AsyncMock())
-    monkeypatch.setattr(plugin_manager_pm, "_terminate_plugin", AsyncMock())
-
-    try:
-        await plugin_manager_pm.turn_on_plugin(plugin_name)
-        assert plugin_tool.active is True
-        assert await resource_preferences.global_get("inactivated_plugins") == []
-        assert plugin.activated is True
-    finally:
-        llm_tools.func_list = original_func_list
-        cast(Any, plugin_manager_pm.context).stars.remove(plugin)
-        _clear_star_runtime_state()
-
+    await runtime.manager.turn_on_plugin(name)
+    current = runtime.context.get_registered_star(name)
+    tool = runtime.tools()["cache_subject_query"]
+    assert current.activated is True
+    assert runtime.preferences["inactivated_plugins"] == []
+    assert tool.active is True
+    assert tool is not former_tool
 
 @pytest.mark.asyncio
 async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
@@ -3600,7 +3544,7 @@ async def test_repeated_deactivated_loads_bind_handlers_once_when_activated(
 
         # This unit test isolates repeated load binding. Real off/on imports are
         # covered by the real-import regression tests below.
-        preferences["inactivated_plugins"] = []
+        await resource_preferences.global_put("inactivated_plugins", [])
         success, error = await plugin_manager_pm.load(specified_module_path=module_path)
         assert success is True and error is None
 

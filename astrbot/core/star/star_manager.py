@@ -1479,7 +1479,11 @@ class PluginManager:
                     "Plugin name does not identify exactly one loaded plugin",
                 )
             specified_module_path = matches[0].module_path
-            if star_map.get(specified_module_path) is not matches[0]:
+            registered = star_map.get(specified_module_path)
+            if registered is None and load_if_missing:
+                # Context.reload_star may give an existing registry entry its first load.
+                return await self.load(specified_module_path)
+            if registered is not matches[0]:
                 return False, "Plugin metadata is not registered"
 
         if specified_module_path:
