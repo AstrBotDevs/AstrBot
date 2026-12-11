@@ -22,13 +22,16 @@ from fastapi.responses import FileResponse
 from PIL import Image as PILImage
 
 import astrbot.dashboard.services.config_service as config_service
+import astrbot.dashboard.services.plugin_service as plugin_service_module
 import astrbot.dashboard.services.stat_service as stat_service
 from astrbot.core import file_token_service
 from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.db import BaseDatabase
+from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_manager import PluginManager
 from astrbot.core.utils import llm_metadata
+from astrbot.core.utils.shared_preferences import SharedPreferences
 from astrbot.dashboard.api.app import create_dashboard_asgi_app
 from astrbot.dashboard.api.backups import download_backup as download_backup_route
 from astrbot.dashboard.asgi_runtime import (
@@ -3233,6 +3236,94 @@ def test_plugin_service_missing_install_source_is_implicit_for_display(
     assert record["implicit"] is True
     assert record["name"] == "astrbot_plugin_demo"
     assert record["marketplace_name"] == "astrbot-plugin-demo"
+
+
+@pytest.mark.asyncio
+async def test_plugin_update_reminder_is_saved_per_installation(
+    asgi_app: FastAPI,
+    asgi_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    database = SQLiteDatabase(str(tmp_path / "plugin-preferences.db"))
+    await database.initialize()
+    preferences = SharedPreferences(database, tmp_path / "preferences.json")
+    monkeypatch.setattr(plugin_service_module, "sp", preferences)
+    service = asgi_app.state.services.plugins
+    monkeypatch.setattr(
+        service.plugin_manager, "plugin_store_path", tmp_path, raising=False
+    )
+    plugins = [
+        StarMetadata(name="plugin/rss", root_dir_name="rss_source", version="1.0.0"),
+        StarMetadata(name="weather", root_dir_name="weather", version="2.0.0"),
+    ]
+    monkeypatch.setattr(
+        service.plugin_manager.context, "get_all_stars", lambda: plugins
+    )
+    monkeypatch.setattr(
+        service.plugin_manager.context,
+        "get_registered_star",
+        {plugin.name: plugin for plugin in plugins}.get,
+        raising=False,
+    )
+    headers = _jwt_headers()
+
+    async def flags() -> dict[str, bool]:
+        response = await asgi_client.get("/api/plugin/get", headers=headers)
+        assert response.json()["status"] == "ok", response.json()
+        return {
+            plugin["name"]: plugin["update_reminder_ignored"]
+            for plugin in response.json()["data"]
+        }
+
+    async def change(ignored: bool) -> None:
+        response = await asgi_client.patch(
+            "/api/v1/plugins/update-reminder",
+            headers=headers,
+            json={"plugin_id": "plugin/rss", "ignored": ignored},
+        )
+        assert response.json()["status"] == "ok", response.json()
+
+    try:
+        assert await flags() == {"plugin/rss": False, "weather": False}
+        await change(True)
+        assert await flags() == {"plugin/rss": True, "weather": False}
+
+        update_plugin = AsyncMock()
+        monkeypatch.setattr(
+            service.plugin_manager, "update_plugin", update_plugin, raising=False
+        )
+        monkeypatch.setattr(
+            service,
+            "resolve_market_update_info",
+            AsyncMock(
+                return_value={
+                    "repo": "https://github.com/example/weather",
+                    "name": "weather",
+                    "failed_dir_name": None,
+                }
+            ),
+        )
+        monkeypatch.setattr(
+            service, "refresh_plugin_install_source_after_update", AsyncMock()
+        )
+        monkeypatch.setattr(service, "sync_skills_after_plugin_change", AsyncMock())
+        response = await asgi_client.post(
+            "/api/plugin/update-all",
+            headers=headers,
+            json={"names": ["plugin/rss", "weather"]},
+        )
+        assert response.json()["status"] == "ok", response.json()
+        assert {
+            item["name"]: item["status"] for item in response.json()["data"]["results"]
+        } == {"plugin/rss": "skipped", "weather": "ok"}
+        assert [call.args[0] for call in update_plugin.await_args_list] == ["weather"]
+
+        await change(False)
+        assert await flags() == {"plugin/rss": False, "weather": False}
+    finally:
+        await preferences.close()
+        await database.engine.dispose()
 
 
 @pytest.mark.asyncio

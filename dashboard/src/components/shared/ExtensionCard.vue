@@ -25,6 +25,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  savingUpdateReminder: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 // 定义要发送到父组件的事件
@@ -40,6 +44,7 @@ const emit = defineEmits([
   "toggle-pin",
   "open-view",
   "change-source",
+  "toggle-update-reminder",
 ]);
 
 const attrs = useAttrs();
@@ -85,6 +90,8 @@ const canUpdateExtension = computed(() => {
       (hasKnownInstallSource.value || hasUsableRepo.value))
   );
 });
+
+const updateReminderIgnored = computed(() => !props.marketMode && props.extension?.update_reminder_ignored === true);
 
 const canChangePluginSource = computed(() => {
   return !(loadFailed.value && props.extension?.reserved) && hasUsableRepo.value;
@@ -136,7 +143,7 @@ const configure = () => {
 };
 
 const updateExtension = () => {
-  if (!canUpdateExtension.value) return;
+  if (!canUpdateExtension.value || updateReminderIgnored.value || props.savingUpdateReminder) return;
   emit("update", props.extension);
 };
 
@@ -259,7 +266,7 @@ const openView = () => {
               </v-chip>
               <v-tooltip
                 location="top"
-                v-if="extension?.has_update && !marketMode"
+                v-if="extension?.has_update && !marketMode && !updateReminderIgnored"
               >
                 <template v-slot:activator="{ props: tooltipProps }">
                   <v-icon
@@ -314,7 +321,7 @@ const openView = () => {
 
           <div class="extension-chip-group d-flex flex-wrap">
             <v-chip
-              v-if="extension?.has_update"
+              v-if="extension?.has_update && !updateReminderIgnored"
               color="warning"
               label
               size="small"
@@ -468,6 +475,7 @@ const openView = () => {
           </v-list-item>
 
           <v-tooltip
+            v-if="!updateReminderIgnored"
             location="left"
             :disabled="canUpdateExtension"
             :text="updateDisabledReason"
@@ -477,7 +485,7 @@ const openView = () => {
                 <v-list-item
                   class="styled-menu-item"
                   prepend-icon="mdi-update"
-                  :disabled="!canUpdateExtension"
+                  :disabled="!canUpdateExtension || savingUpdateReminder"
                   @click.stop="updateExtension"
                 >
                   <v-list-item-title>{{
@@ -491,6 +499,18 @@ const openView = () => {
               </div>
             </template>
           </v-tooltip>
+
+          <v-list-item
+            v-if="canUpdateExtension || updateReminderIgnored"
+            class="styled-menu-item"
+            :prepend-icon="updateReminderIgnored ? 'mdi-bell-outline' : 'mdi-bell-off-outline'"
+            :disabled="savingUpdateReminder"
+            @click.stop="emit('toggle-update-reminder', extension)"
+          >
+            <v-list-item-title>{{
+              tm(updateReminderIgnored ? "card.actions.restoreUpdateReminder" : "card.actions.ignoreUpdateReminder")
+            }}</v-list-item-title>
+          </v-list-item>
 
           <v-tooltip
             location="left"

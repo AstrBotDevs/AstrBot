@@ -402,9 +402,30 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const updatableExtensions = computed(() =>
     filteredExtensions.value.filter(
-      (ext) => ext.has_update && !(ext.failed && ext.install_source?.implicit),
+      (ext) => ext.has_update && !ext.update_reminder_ignored && !(ext.failed && ext.install_source?.implicit),
     ),
   );
+
+  const savingUpdateReminders = reactive(new Set());
+  const toggleUpdateReminder = async (extension) => {
+    const pluginId = extension.failed ? extension.root_dir_name : extension.name;
+    if (savingUpdateReminders.has(pluginId) || updatingAll.value || updateSubmitting.value) return;
+    const ignored = !extension.update_reminder_ignored;
+    savingUpdateReminders.add(pluginId);
+    try {
+      const { data } = await pluginApi.setUpdateReminder(pluginId, ignored);
+      if (data.status === "error") {
+        toast(data.message || tm("messages.operationFailed"), "error");
+        return;
+      }
+      const current = getInstalledExtension(extension.name, extension.failed ? pluginId : null);
+      if (current) current.update_reminder_ignored = ignored;
+    } catch (error) {
+      toast(resolveErrorMessage(error, tm("messages.operationFailed")), "error");
+    } finally {
+      savingUpdateReminders.delete(pluginId);
+    }
+  };
 
   // 方法
   const toast = (message, success) => {
@@ -786,7 +807,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const updateExtension = async (extensionName, options = {}) => {
     if (updatingAll.value || updateSubmitting.value) return;
     const ext = getInstalledExtension(extensionName, options.failedDirName);
-    if (!ext) return;
+    if (!ext || ext.update_reminder_ignored || savingUpdateReminders.has(ext.failed ? ext.root_dir_name : ext.name)) return;
 
     const failedDirName = ext.failed ? ext.root_dir_name : null;
     const { repoUrl, needsSourceSelection } = buildUpdateContext(ext);
@@ -821,7 +842,9 @@ export const useExtensionPage = (initialTab = "installed") => {
       !updateConfirmDialog.show ||
       updateSubmitting.value ||
       updatingAll.value ||
-      !ext
+      !ext ||
+      ext.update_reminder_ignored ||
+      savingUpdateReminders.has(ext.failed ? ext.root_dir_name : ext.name)
     ) return;
 
     updateSubmitting.value = true;
@@ -849,7 +872,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const showUpdateAllConfirm = () => {
-    if (updatingAll.value || updateSubmitting.value) return;
+    if (updatingAll.value || updateSubmitting.value || savingUpdateReminders.size) return;
     if (updatableExtensions.value.length === 0) {
       toast(tm("messages.noUpdatesAvailable"), "info");
       return;
@@ -861,6 +884,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const updateAllExtensions = async () => {
     if (
       !updateAllConfirmDialog.show ||
+      savingUpdateReminders.size ||
       updatingAll.value ||
       updateSubmitting.value
     ) return;
@@ -885,14 +909,15 @@ export const useExtensionPage = (initialTab = "installed") => {
       }
 
       const results = res.data.data?.results || [];
-      const failures = results.filter((result) => result.status !== "ok");
+      const failures = results.filter((result) => result.status !== "ok" && result.status !== "skipped");
+      const skipped = results.filter((result) => result.status === "skipped").length;
       if (failures.length === 0) {
-        toast(tm("messages.updateAllSuccess"), "success");
+        toast(skipped ? tm("messages.updateAllSkipped", { count: skipped }) : tm("messages.updateAllSuccess"), "success");
         updateAllConfirmDialog.show = false;
       } else {
         const summary = tm("messages.updateAllFailed", {
           failed: failures.length,
-          total: targets.length,
+          total: targets.length - skipped,
         });
         const details = failures.map(
           (failure) => `${failure.name}: ${failure.message}`,
@@ -2362,6 +2387,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     totalPages,
     paginatedPlugins,
     updatableExtensions,
+    savingUpdateReminders,
+    toggleUpdateReminder,
     toast,
     getExtensions,
     reloadFailedPlugin,

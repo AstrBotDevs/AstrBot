@@ -50,6 +50,8 @@ PLUGIN_CLONE_TIMEOUT_MESSAGE = (
     "克隆仓库超时，请检查网络连接，并确认该仓库无需登录凭据即可访问。"
 )
 PLUGIN_INSTALL_SOURCES_KEY = "plugin_install_sources"
+PLUGIN_UPDATE_REMINDER_SCOPE = "plugin"
+PLUGIN_UPDATE_REMINDER_KEY = "update_reminder_ignored"
 PLUGIN_DEFAULT_REGISTRY_NAME = "Default"
 PLUGIN_UPDATE_DISABLED_MESSAGE = "该插件不是通过插件市场安装，无法检测或执行更新。"
 PLUGIN_UPDATE_SOURCE_REQUIRED_MESSAGE = "请先选择插件安装源后再更新。"
@@ -182,6 +184,13 @@ class PluginService:
             for dir_name, record in self.plugin_manager.failed_plugin_dict.items()
         ]
         failed_info = getattr(self.plugin_manager, "failed_plugin_info", None)
+        ignored_reminders = {
+            record.scope_id
+            for record in await sp.range_get_async(
+                PLUGIN_UPDATE_REMINDER_SCOPE, None, PLUGIN_UPDATE_REMINDER_KEY
+            )
+            if record.value.get("val") is True
+        }
 
         async def process_plugin(plugin: StarMetadata):
             logo_url = await self.resolve_plugin_logo_url(plugin, logo_token_resolver)
@@ -211,6 +220,8 @@ class PluginService:
                     "failed": False,
                     "pages": [page["name"] for page in pages],
                     "views": pages,
+                    "update_reminder_ignored": plugin.root_dir_name
+                    in ignored_reminders,
                 }
             )
         for plugin, record in failed_plugins:
@@ -239,6 +250,8 @@ class PluginService:
                     else str(record),
                     "pages": [],
                     "views": [],
+                    "update_reminder_ignored": plugin.root_dir_name
+                    in ignored_reminders,
                 }
             )
         return payload, failed_info
@@ -1945,6 +1958,37 @@ class PluginService:
                 f"{PLUGIN_VERSION_UNSUPPORTED_MESSAGE} {exc}"
             ) from exc
 
+    async def set_update_reminder(self, plugin_id: str, *, ignored: bool) -> None:
+        """Save the update reminder setting for an installed plugin.
+
+        Args:
+            plugin_id: Registered plugin name or failed installation directory.
+            ignored: Whether to hide update reminders and skip batch updates.
+
+        Raises:
+            PluginServiceError: If the plugin cannot be identified or configured.
+        """
+        self._ensure_not_demo()
+        plugin, _ = self.resolve_installed_plugin(plugin_id)
+        if not plugin or not plugin.root_dir_name or plugin.reserved:
+            raise PluginServiceError("该插件无法设置更新提醒。")
+        if ignored:
+            await sp.put_async(
+                PLUGIN_UPDATE_REMINDER_SCOPE,
+                plugin.root_dir_name,
+                PLUGIN_UPDATE_REMINDER_KEY,
+                True,
+            )
+        else:
+            await self.remove_update_reminder(plugin.root_dir_name)
+
+    @staticmethod
+    async def remove_update_reminder(root_dir_name: str) -> None:
+        """Clear the update reminder setting for the given plugin directory."""
+        await sp.remove_async(
+            PLUGIN_UPDATE_REMINDER_SCOPE, root_dir_name, PLUGIN_UPDATE_REMINDER_KEY
+        )
+
     async def uninstall_plugin(self, data: object) -> tuple[None, str]:
         self._ensure_not_demo()
         payload = data if isinstance(data, dict) else {}
@@ -1960,6 +2004,8 @@ class PluginService:
             delete_data=delete_data,
         )
         await self.remove_plugin_install_source(root_dir_name)
+        if root_dir_name:
+            await self.remove_update_reminder(root_dir_name)
         await self.sync_skills_after_plugin_change()
         logger.info(f"Uninstalled plugin {plugin_name} successfully.")
         return None, "卸载成功"
@@ -1979,6 +2025,7 @@ class PluginService:
             delete_config=delete_config,
             delete_data=delete_data,
         )
+        await self.remove_update_reminder(dir_name)
         await self.sync_skills_after_plugin_change()
         logger.info(f"Uninstalled failed plugin {dir_name} successfully.")
         return None, "卸载成功"
@@ -2019,6 +2066,22 @@ class PluginService:
         async def _update_one(name: str):
             async with sem:
                 try:
+                    plugin, _ = self.resolve_installed_plugin(name)
+                    if (
+                        plugin
+                        and plugin.root_dir_name
+                        and await sp.get_async(
+                            PLUGIN_UPDATE_REMINDER_SCOPE,
+                            plugin.root_dir_name,
+                            PLUGIN_UPDATE_REMINDER_KEY,
+                            False,
+                        )
+                    ):
+                        return {
+                            "name": name,
+                            "status": "skipped",
+                            "message": "已忽略该插件的更新提醒。",
+                        }
                     logger.info(f"Updating plugin {name} as part of a batch update.")
                     update_info = await self.resolve_market_update_info(name)
                     download_url = str(update_info.get("download_url") or "").strip()
@@ -2080,13 +2143,19 @@ class PluginService:
                 results.append(result)
 
         failed = [result for result in results if result["status"] == "error"]
-        if len(failed) < len(results):
+        skipped = sum(result["status"] == "skipped" for result in results)
+        attempted = len(results) - skipped
+        if len(failed) < attempted:
             await self.sync_skills_after_plugin_change()
         message = (
             "批量更新完成，全部成功。"
             if not failed
-            else f"批量更新完成，其中 {len(failed)}/{len(results)} 个插件失败。"
+            else f"批量更新完成，其中 {len(failed)}/{attempted} 个插件失败。"
         )
+        if skipped:
+            message = f"批量更新结束，跳过 {skipped} 个已忽略更新提醒的插件。"
+            if failed:
+                message += f"实际尝试更新的插件中有 {len(failed)}/{attempted} 个失败。"
 
         return {"results": results}, message
 
