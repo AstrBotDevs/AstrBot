@@ -161,6 +161,18 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     REPEATED_TOOL_NOTICE_L1_THRESHOLD = 3
     REPEATED_TOOL_NOTICE_L2_THRESHOLD = 4
     REPEATED_TOOL_NOTICE_L3_THRESHOLD = 5
+    TOOL_CIRCUIT_BREAKER_THRESHOLD = 2
+    TOOL_CIRCUIT_BREAKER_NOTICE_TEMPLATE = (
+        "\n\n[Tool circuit breaker] '{tool_name}' failed/rejected repeatedly "
+        "in this turn; do not call it again and answer directly with available "
+        "information."
+    )
+    _TOOL_FAILURE_STATUS_VALUES = frozenset(
+        {"error", "failed", "failure", "rejected", "denied", "blocked", "exhausted"}
+    )
+    _TOOL_SUCCESS_STATUS_VALUES = frozenset(
+        {"ok", "success", "succeeded", "completed", "accepted"}
+    )
     MALFORMED_TOOL_NAME_PLACEHOLDER = "__malformed_tool_name__"
     REPEATED_TOOL_NOTICE_L1_TEMPLATE = (
         "\n\n[SYSTEM NOTICE] By the way, you have executed the same tool "
@@ -360,6 +372,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self._last_tool_name: str | None = None
         self._last_tool_args: dict[str, T.Any] | None = None
         self._same_tool_streak = 0
+        self._tool_consecutive_failures: dict[str, int] = {}
+        self._tripped_tools: set[str] = set()
         self._step_budget_max: int | None = None
         self._step_budget_used = 0
         self._step_budget_notified: set[int] = set()
@@ -921,6 +935,21 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         log_context_sanitize_stats(stats)
         return sanitized_contexts
 
+    def _exclude_tripped_tools(self, tool_set: ToolSet | None) -> ToolSet | None:
+        """Exclude tools tripped by the turn-local circuit breaker without mutating ``tool_set``."""
+        if not tool_set or not self._tripped_tools or not isinstance(tool_set, ToolSet):
+            return tool_set
+        remaining = [
+            tool for tool in tool_set.tools if tool.name not in self._tripped_tools
+        ]
+        if len(remaining) == len(tool_set.tools):
+            return tool_set
+        if not any(getattr(tool, "active", True) for tool in remaining):
+            return None
+        filtered = ToolSet()
+        filtered.tools.extend(remaining)
+        return filtered
+
     def _func_tool_for_provider(self) -> ToolSet | None:
         tool_set = self.req.func_tool
         if not tool_set:
@@ -935,8 +964,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if self.tool_schema_mode == "skills_like":
             if self._light_tool_set is None:
                 self._light_tool_set = tool_set.get_light_tool_set()
-            return self._light_tool_set or None
-        return tool_set
+            effective_tool_set: ToolSet | None = self._light_tool_set or None
+        else:
+            effective_tool_set = tool_set
+        return self._exclude_tripped_tools(effective_tool_set)
 
     def _simple_print_message_role(self, tag: str, messages: list):
         roles = [m.role for m in messages]
@@ -1060,6 +1091,117 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             tool_name=tool_name,
             streak=streak,
         )
+
+    @staticmethod
+    def _extract_structured_tool_payload(
+        result: CallToolResult,
+        inline_result: str,
+    ) -> dict[str, T.Any] | None:
+        """Extract a JSON object payload from ``CallToolResult`` when present."""
+        if isinstance(result.structuredContent, dict):
+            return result.structuredContent
+        if not inline_result:
+            return None
+        stripped = inline_result.lstrip()
+        if not stripped.startswith("{"):
+            return None
+        stripped = stripped.rstrip()
+        if not stripped.endswith("}"):
+            return None
+        try:
+            parsed = json.loads(stripped)
+        except (TypeError, ValueError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+    @classmethod
+    def _classify_tool_result_failure(
+        cls,
+        result: CallToolResult,
+        inline_result: str,
+    ) -> tuple[bool, bool]:
+        """Classify a tool result as ``(is_failure, immediate_trip)``."""
+        payload = cls._extract_structured_tool_payload(result, inline_result)
+        is_error = bool(getattr(result, "isError", False))
+        if payload is None:
+            return is_error, False
+
+        status_raw = payload.get("status")
+        status_lower = status_raw.strip().lower() if isinstance(status_raw, str) else ""
+        error_value = payload.get("error")
+        has_error_value = (
+            bool(error_value.strip())
+            if isinstance(error_value, str)
+            else bool(error_value)
+        )
+        has_explicit_failure_flag = (
+            is_error
+            or payload.get("ok") is False
+            or payload.get("success") is False
+            or payload.get("accepted") is False
+            or status_lower in cls._TOOL_FAILURE_STATUS_VALUES
+        )
+        has_explicit_success_flag = not has_explicit_failure_flag and (
+            payload.get("ok") is True
+            or payload.get("success") is True
+            or payload.get("accepted") is True
+            or status_lower in cls._TOOL_SUCCESS_STATUS_VALUES
+        )
+
+        non_retryable = (
+            payload.get("retryable") is False
+            or payload.get("retry_allowed") is False
+            or (
+                isinstance(error_value, dict)
+                and (
+                    error_value.get("retryable") is False
+                    or error_value.get("retry_allowed") is False
+                )
+            )
+        )
+        if non_retryable and not has_explicit_success_flag:
+            return True, True
+
+        if has_explicit_failure_flag:
+            return True, False
+
+        if (
+            not has_explicit_success_flag
+            and has_error_value
+            and not any(
+                key in payload for key in ("data", "results", "items", "content")
+            )
+        ):
+            return True, False
+
+        return False, False
+
+    def _record_tool_outcome(
+        self,
+        tool_name: str,
+        *,
+        failed: bool,
+        immediate_trip: bool = False,
+    ) -> str:
+        """Update per-tool failure state and return a stop notice when tripped."""
+        if not failed:
+            self._tool_consecutive_failures.pop(tool_name, None)
+            return ""
+
+        failures = self._tool_consecutive_failures.get(tool_name, 0) + 1
+        self._tool_consecutive_failures[tool_name] = failures
+        if immediate_trip or failures >= self.TOOL_CIRCUIT_BREAKER_THRESHOLD:
+            self._tripped_tools.add(tool_name)
+            logger.warning(
+                "Tool circuit breaker tripped for '%s' "
+                "(consecutive_failures=%d, immediate=%s); "
+                "masking tool for the remainder of this turn.",
+                tool_name,
+                failures,
+                immediate_trip,
+            )
+            return self.TOOL_CIRCUIT_BREAKER_NOTICE_TEMPLATE.format(tool_name=tool_name)
+        return ""
 
     def _sanitize_malformed_tool_calls(
         self,
@@ -1826,6 +1968,30 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         )
                     return
 
+                if func_tool_name in self._tripped_tools:
+                    notice = self.TOOL_CIRCUIT_BREAKER_NOTICE_TEMPLATE.format(
+                        tool_name=func_tool_name
+                    ).strip()
+                    logger.warning(
+                        "Skipping tool '%s' because its circuit breaker is open for this turn.",
+                        func_tool_name,
+                    )
+                    if self._events.active:
+                        await self._events.emit(
+                            ToolRejected(
+                                call_id=str(func_tool_id),
+                                name=func_tool_name,
+                                arguments=func_tool_args or {},
+                                error=RuntimeErrorInfo(
+                                    code="tool_circuit_open",
+                                    message=notice,
+                                ),
+                                content=(PlainOutput(text=notice),),
+                            )
+                        )
+                    _append_tool_call_result(func_tool_id, notice)
+                    continue
+
                 func_tool = req.func_tool.get_tool(func_tool_name)
 
                 #  Some API may return None for tools with no parameters
@@ -1835,7 +2001,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
                 if not func_tool or not func_tool.active:
                     available_tools = [
-                        tool.name for tool in req.func_tool if tool.active
+                        tool.name
+                        for tool in req.func_tool
+                        if tool.active and tool.name not in self._tripped_tools
                     ]
                     logger.warning(f"未找到指定的工具: {func_tool_name}，将跳过。")
                     if self._events.active:
@@ -1903,6 +2071,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
 
                 _final_resp: CallToolResult | None = None
+                had_tool_result = False
+                call_failed = False
+                call_immediate_trip = False
                 async for resp in executor:
                     if isinstance(resp, CallToolResult):
                         res = resp
@@ -1912,6 +2083,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             tool_call_id=func_tool_id,
                             tool_name=func_tool_name,
                         )
+                        had_tool_result = True
+                        item_failed, item_immediate = (
+                            self._classify_tool_result_failure(res, inline_result)
+                        )
+                        call_immediate_trip = call_immediate_trip or item_immediate
+                        call_failed = item_failed or call_immediate_trip
                         if cached_images:
                             image_parts: list[ContentPart] = []
                             remaining_image_bytes -= (
@@ -1938,6 +2115,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         # Tool 直接请求发送消息给用户
                         # 这里我们将直接结束 Agent Loop
                         # 发送消息逻辑在 ToolExecutor 中处理了
+                        had_tool_result = True
+                        call_failed = False
+                        call_immediate_trip = False
                         logger.warning(
                             f"{func_tool_name} 没有返回值，或者已将结果直接发送给用户。"
                         )
@@ -1952,6 +2132,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         )
                     else:
                         # 不应该出现其他类型
+                        had_tool_result = True
+                        call_failed = True
                         logger.warning(
                             f"Tool 返回了不支持的类型: {type(resp)}。",
                         )
@@ -1962,6 +2144,20 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 func_tool_name, tool_call_streak
                             ),
                         )
+
+                if had_tool_result:
+                    breaker_notice = self._record_tool_outcome(
+                        func_tool_name,
+                        failed=call_failed,
+                        immediate_trip=call_immediate_trip,
+                    )
+                    if (
+                        breaker_notice
+                        and len(tool_call_result_blocks) > tool_result_blocks_start
+                    ):
+                        last_block = tool_call_result_blocks[-1]
+                        if isinstance(last_block.content, str):
+                            last_block.content += breaker_notice
 
                 try:
                     await self.agent_hooks.on_tool_end(
@@ -1976,6 +2172,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 if isinstance(e, _ToolExecutionInterrupted):
                     raise
                 logger.warning(traceback.format_exc())
+                breaker_notice = self._record_tool_outcome(
+                    func_tool_name,
+                    failed=True,
+                )
                 if not self._tool_execution_started and self._events.active:
                     await self._events.emit(
                         ToolRejected(
@@ -1993,7 +2193,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     f"error: {e!s}"
                     + self._build_repeated_tool_call_guidance(
                         func_tool_name, tool_call_streak
-                    ),
+                    )
+                    + breaker_notice,
                 )
 
             if len(tool_call_result_blocks) > tool_result_blocks_start:
@@ -2048,6 +2249,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         tool_names = llm_resp.tools_call_name
         if not tool_names:
             return llm_resp, self.req.func_tool
+        if self._tripped_tools:
+            tool_names = [
+                name for name in tool_names if name not in self._tripped_tools
+            ]
+            if not tool_names:
+                return llm_resp, self.req.func_tool
         full_tool_set = self.req.func_tool
         if not isinstance(full_tool_set, ToolSet):
             return llm_resp, self.req.func_tool
