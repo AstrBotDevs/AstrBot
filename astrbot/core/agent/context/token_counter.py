@@ -4,6 +4,11 @@ from typing import Protocol, runtime_checkable
 
 from ..message import AudioURLPart, ImageURLPart, Message, TextPart, ThinkPart
 
+try:
+    from astrbot_native import estimate_tokens as _native_estimate_tokens
+except ImportError:
+    _native_estimate_tokens = None
+
 
 @runtime_checkable
 class TokenCounter(Protocol):
@@ -88,6 +93,12 @@ class EstimateTokenCounter:
     def _estimate_tokens(self, text: str) -> int:
         if text.isascii():
             return int(len(text) * 0.3)
+
+        if _native_estimate_tokens is not None:
+            try:
+                return _native_estimate_tokens(text)
+            except UnicodeEncodeError:
+                pass
 
         chinese_count = len([c for c in text if "\u4e00" <= c <= "\u9fff"])
         emoji_count = len(EMOJI_PATTERN.findall(text))

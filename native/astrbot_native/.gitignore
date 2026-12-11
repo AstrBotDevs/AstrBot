@@ -1,0 +1,7 @@
+/target/
+/dist/
+*.egg-info/
+*.pyd
+*.so
+*.dylib
+Cargo.lock

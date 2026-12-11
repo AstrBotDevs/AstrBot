@@ -1,0 +1,15 @@
+[package]
+name = "astrbot_native"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "astrbot_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py312"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
