@@ -28,6 +28,8 @@ const GEMINI_4_REASONING_LEVELS = {
   'gemini-4-hydrogen': ['auto', 'low', 'medium', 'high', 'xhigh']
 }
 
+const DEEPSEEK_REASONING_LEVELS = ['none', 'low', 'high', 'max']
+
 function geminiReasoningLevels(modelName: string) {
   const isGemini4 = modelName.startsWith('gemini-4')
   if (!isGemini4 && !modelName.startsWith('gemini-3') && !modelName.startsWith('gemini-3.')) return
@@ -95,7 +97,15 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
             }
           }
         } else {
-          extraBody.template_schema.reasoning_effort = { ...reasoning_effort, render_type: 'reasoning_effort' }
+          const source = selectedProviderSource.value ?? providerEditData.value
+          const isOfficialDeepSeek = source?.provider === 'deepseek'
+            && (adapterType === 'openai_chat_completion' || adapterType === 'openai_responses')
+            && /^https:\/\/api\.deepseek\.com(?::443)?(?:\/|$)/i.test(source.api_base)
+          extraBody.template_schema.reasoning_effort = {
+            ...reasoning_effort,
+            options: isOfficialDeepSeek ? DEEPSEEK_REASONING_LEVELS : reasoning_effort.options,
+            render_type: 'reasoning_effort'
+          }
         }
       }
       if (extraBody.template_schema.reasoning_effort) {
