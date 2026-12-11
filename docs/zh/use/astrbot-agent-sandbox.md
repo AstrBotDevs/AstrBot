@@ -13,7 +13,7 @@ AstrBot 内置 AI 支持让 Agent 通过执行代码、读写文件等方式访�
 
 如果选择“本机环境”，AstrBot 会尝试在本机环境中启用隔离能力。隔离能力的可用性取决于操作系统、内核、账户权限和系统安全策略等因素。请参见下文的 [本机环境](#local-environment) 章节。
 
-如果选择“第三方沙箱环境”，还需要选择对应的“沙箱环境驱动器”，并填写连接地址、访问令牌等配置。相见下文的 [第三方沙箱环境](#third-party-sandbox-environment) 章节。
+如果选择“第三方沙箱环境”，还需要选择对应的“沙箱环境驱动器”，并填写连接地址、访问令牌等配置。详见下文的 [第三方沙箱环境](#third-party-sandbox-environment) 章节。
 
 ## 本机环境 {#local-environment}
 
@@ -33,7 +33,7 @@ AstrBot 内置 AI 支持让 Agent 通过执行代码、读写文件等方式访�
 当勾选 “允许联网” 时，AstrBot 会让 Agent 在执行 Shell/Python 时可以访问网络；否则，Agent 执行 Shell/Python 时会被限制网络访问。
 
 > [!TIP]
-> 这里的 “允许联网” 不是指 [网页搜索](/use/websearch) 的搜索功能，而是指 Agent 在执行 Shell/Python 时是否可以通过类似 `curl`, `wget` 等工具访问网络。
+> 这里的 “允许联网” 不是指 [网页搜索](./websearch.md) 的搜索功能，而是指 Agent 在执行 Shell/Python 时是否可以通过类似 `curl`, `wget` 等工具访问网络。
 
 对于 “文件访问范围”，分为 “关闭”、“工作区” 和 “整个环境” 三种：
 
@@ -56,7 +56,7 @@ AstrBot 为 Agent 提供的文件工具包括 `astrbot_file_read_tool`, `astrbot
 | 普通成员 | 否 | 否 | 工作区 |
 | 管理员 | 是 | 是 | 整个环境 |
 
-这两组默认权限均不依赖本机进程隔离能力。已有配置中保存的权限保持不变。
+这两组默认权限均不依赖本机进程隔离能力。除 [Windows 升级迁移](#local-windows) 外，已有配置中保存的权限保持不变。
 
 已勾选的执行权限暂时无法生效时，复选框保留勾选并显示“未生效”；悬浮或点击“未生效”标签可查看原因。
 
@@ -65,7 +65,7 @@ AstrBot 为 Agent 提供的文件工具包括 `astrbot_file_read_tool`, `astrbot
 - 当不勾选 “允许执行代码” 时，无法勾选 “允许联网”，因为**联网权限只在执行代码时生效**。
 - 当“文件访问范围”选择“关闭”时，无法勾选 “允许执行代码” 和 “允许联网”，因为**执行代码和联网权限都需要文件访问权限**。
 
-如果您的环境**未满足本机隔离的要求**（如 Windows 尚未完成环境准备、Linux 系统未安装 bubblewrap、macOS 系统未安装 Seatbelt 等），您会看到界面上没有显示 “允许联网” 选项，并且只能配置以下权限组合：
+如果您的环境**未满足本机隔离的要求**（如 Windows 尚未完成环境准备、Linux 系统未安装 bubblewrap 或启动探测失败、macOS 系统未安装 Seatbelt 等），权限矩阵下方会显示本地隔离不可用的提示（存在启动错误时可展开“查看诊断详情”），工作区下的“允许执行代码”会置灰并标记“需本地隔离”，整个环境执行下的“允许执行环境联网”会锁定为“始终开启”，并且只能配置以下权限组合：
 
 - 文件访问范围：关闭，允许执行代码：否
 - 文件访问范围：工作区，允许执行代码：否
@@ -100,14 +100,15 @@ Seatbelt 是 macOS 的内置沙箱机制。AstrBot 在 macOS 上使用 `/usr/bin
 
 [bubblewrap](https://github.com/containers/bubblewrap) 是 Linux 上的用户空间沙箱工具。
 
-检查是否安装 bubblewrap 并且可用：
+AstrBot 使用 bubblewrap 的 `--size` 参数限制沙盒内的临时文件系统 `/tmp` 的容量，该参数需要 bubblewrap **0.7.0 或更高版本**。请检查是否安装了 bubblewrap、版本是否满足要求，并且可用：
 
 ```bash
 command -v bwrap
-bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev /bin/sh -c 'echo "AstrBot is good to go!"'
+bwrap --version
+bwrap --unshare-all --ro-bind / / --dir /tmp --size 268435456 --tmpfs /tmp --proc /proc --dev /dev /bin/sh -c 'echo "AstrBot is good to go!"'
 ```
 
-如果正常输出 `AstrBot is good to go!`，说明 bubblewrap 安装成功且可用。
+如果正常输出 `AstrBot is good to go!`，说明 bubblewrap 安装成功、版本满足要求且可用。
 
 如果没有安装 bubblewrap，可以按发行版安装：
 
@@ -131,11 +132,12 @@ sudo pacman -S bubblewrap
 如果启动失败：
 
 - **找不到 `bwrap`**：检查是否装在运行 AstrBot 的同一环境，以及进程启动时的 `PATH`。
+- **`Unknown option --size`**：将 bubblewrap 升级到 **0.7.0 或更高版本**，然后重新执行上述检查。
 - **`Operation not permitted` 或用户命名空间错误**：检查用户命名空间限制、AppArmor 和其他系统安全策略。可通过 `sysctl user.max_user_namespaces` 查看命名空间数量上限，通过 `sudo journalctl -k` 查看相关内核日志。
 - **AppArmor 拒绝**：按发行版要求为实际运行环境设置允许创建用户命名空间的策略。不要仅为通过检查而关闭整台机器的安全策略。
 - **容器部署**：继续阅读 [Docker 用户](#local-docker)，宿主机安装 `bwrap` 不能替代容器内安装。
 
-修复后重启 AstrBot。是否能使用工作区执行和联网控制，以 AstrBot 的启动检查结果为准，如果发现权限矩阵中出现了 `允许联网` 选项则说明本地隔离已成功启用。
+修复后重启 AstrBot。是否能使用工作区执行和联网控制，以 AstrBot 的启动检查结果为准；如果权限矩阵下方不再显示隔离不可用提示，且“工作区”下的“允许执行代码”与“允许执行环境联网”均可正常勾选，则说明本地隔离已成功启用。
 
 ### Docker 用户 {#local-docker}
 
@@ -154,11 +156,9 @@ Windows 10/11（含家庭版）支持本机隔离，可以在本机环境中让 
 3. 需要运行代码时，勾选“允许执行代码”；需要在执行时访问网络，再勾选“允许执行环境联网”。仅需读写文件时，保持执行选项关闭即可。
 4. 保存配置并重启 AstrBot。重启过程中如果出现系统授权提示，选择“是”完成准备。准备完成后，后续启动通常无需再次确认。
 
-设置完成后，就可以在聊天中让 AstrBot 创建文件、处理数据或运行代码。
-
 ![Windows 工作区模式（关闭联网）](/windows-sandbox/workspace-en.jpg)
 
-需要访问工作区以外的文件时，可以选择“整个环境”，AstrBot 将按当前运行账户的权限访问文件。在此范围下执行代码，联网项会显示带锁图标的“始终开启”标签；悬停、聚焦或点击标签可查看说明。要自行开关执行时的联网权限，请选择“工作区”。
+选择 **整个环境** 可按 AstrBot 运行账户的权限访问工作区外的文件，该范围下执行代码始终允许联网。如需控制执行时的联网权限，请选择 **工作区**。
 
 ![Windows 整个环境联网说明](/windows-sandbox/network-zh.png)
 
@@ -166,7 +166,7 @@ Windows 10/11（含家庭版）支持本机隔离，可以在本机环境中让 
 
 ![Windows 沙盒初始化提示](/windows-sandbox/setup-zh.jpg)
 
-从旧版 Windows 配置升级时，如果普通成员的文件访问、代码执行和联网均已关闭，文件访问会调整为“工作区”。如需继续关闭文件访问，请在升级后将其设为“关闭”并保存，后续重启会保留该设置。
+从旧版 Windows 配置升级时，如果普通成员的文件访问、代码执行和联网均已关闭，文件访问会一次性调整为“工作区”，包括手动关闭的配置。如需继续关闭文件访问，请在升级后将其设为“关闭”并保存，后续重启会保留该设置。
 
 ## 第三方沙箱环境 {#third-party-sandbox-environment}
 

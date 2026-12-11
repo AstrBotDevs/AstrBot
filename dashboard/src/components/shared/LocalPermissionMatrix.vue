@@ -1,5 +1,5 @@
 <template>
-  <div class="local-permission-matrix" :class="{ 'local-permission-matrix--without-network': isolationUnavailable }">
+  <div class="local-permission-matrix">
     <v-progress-linear v-if="runtimeLoading && !runtime" indeterminate color="primary" />
     <v-alert v-else-if="!runtime" type="warning" variant="tonal" density="compact">
       {{ tm('runtimeUnknown') }}
@@ -10,7 +10,7 @@
         <tr>
           <th scope="col">{{ tm('role') }}</th>
           <th scope="col" class="text-center">{{ tm('execution') }}</th>
-          <th v-if="!isolationUnavailable" scope="col" class="text-center">{{ tm('network') }}</th>
+          <th scope="col" class="text-center">{{ tm('network') }}</th>
           <th scope="col" class="text-center">{{ tm('filesystem') }}</th>
         </tr>
       </thead>
@@ -20,61 +20,81 @@
           <td>
             <div class="execution-cell">
               <v-tooltip
-                location="top"
-                :disabled="!permissionLocks[role].execution || !isolationUnavailable || policy(role, false).filesystem_scope !== 'workspace'"
-                :text="executionUnavailableHint"
-              >
-                <template #activator="{ props: tooltipProps }">
-                  <span
-                    v-bind="tooltipProps"
-                    class="execution-control"
-                    :tabindex="permissionLocks[role].execution && isolationUnavailable && policy(role, false).filesystem_scope === 'workspace' ? 0 : undefined"
-                  >
-                    <v-checkbox-btn
-                      :model-value="policy(role, false).allow_execution"
-                      :disabled="permissionLocks[role].execution"
-                      :aria-label="`${tm(`roles.${role}`)} · ${tm('execution')}`"
-                      :aria-describedby="executionBlockedRoles.includes(role) ? `local-execution-${role}-inactive` : undefined"
-                      color="primary"
-                      density="compact"
-                      @update:model-value="updatePermission(role, { allow_execution: Boolean($event) })"
-                    />
-                  </span>
-                </template>
-              </v-tooltip>
-              <v-tooltip
-                v-if="executionBlockedRoles.includes(role)"
+                v-if="permissionLocks[role].execution && isolationUnavailable && policy(role, false).filesystem_scope === 'workspace'"
                 location="top"
                 open-on-click
-                :max-width="480"
-                :text="tm('executionBlocked', {
-                  role: tm(`roles.${role}`),
-                  reason: isolationFailureReason
-                })"
+                :max-width="360"
+                :text="executionUnavailableHint"
               >
                 <template #activator="{ props: helpProps }">
                   <button
                     v-bind="helpProps"
-                    :id="`local-execution-${role}-inactive`"
                     type="button"
-                    class="permission-note permission-note--warning"
-                    :aria-label="`${tm(`roles.${role}`)} · ${tm('executionInactive')} · ${tm('executionInactiveHelp')}`"
+                    class="permission-note"
+                    :aria-label="`${tm(`roles.${role}`)} · ${tm('execution')} · ${tm('requiresIsolation')}`"
                   >
-                    <Info :size="14" aria-hidden="true" />
-                    <span>{{ tm('executionInactive') }}</span>
+                    <LockKeyhole :size="14" aria-hidden="true" />
+                    <span>{{ tm('requiresIsolation') }}</span>
                   </button>
                 </template>
               </v-tooltip>
+              <div
+                v-else-if="executionBlockedRoles.includes(role)"
+                class="execution-blocked-pill"
+              >
+                <v-checkbox-btn
+                  :model-value="policy(role, false).allow_execution"
+                  :disabled="permissionLocks[role].execution"
+                  :aria-label="`${tm(`roles.${role}`)} · ${tm('execution')}`"
+                  :aria-describedby="`local-execution-${role}-inactive`"
+                  color="warning"
+                  density="compact"
+                  class="execution-blocked-pill__checkbox"
+                  @update:model-value="updatePermission(role, { allow_execution: Boolean($event) })"
+                />
+                <span class="execution-blocked-pill__divider" aria-hidden="true" />
+                <v-tooltip
+                  location="top"
+                  open-on-click
+                  :max-width="480"
+                  :text="tm('executionBlocked', {
+                    role: tm(`roles.${role}`),
+                    reason: isolationFailureReason
+                  })"
+                >
+                  <template #activator="{ props: helpProps }">
+                    <button
+                      v-bind="helpProps"
+                      :id="`local-execution-${role}-inactive`"
+                      type="button"
+                      class="execution-blocked-pill__info"
+                      :aria-label="`${tm(`roles.${role}`)} · ${tm('executionInactive')} · ${tm('executionInactiveHelp')}`"
+                    >
+                      <span>{{ tm('executionInactive') }}</span>
+                      <Info :size="13" aria-hidden="true" />
+                    </button>
+                  </template>
+                </v-tooltip>
+              </div>
+              <v-checkbox-btn
+                v-else
+                :model-value="policy(role, false).allow_execution"
+                :disabled="permissionLocks[role].execution"
+                :aria-label="`${tm(`roles.${role}`)} · ${tm('execution')}`"
+                color="primary"
+                density="compact"
+                @update:model-value="updatePermission(role, { allow_execution: Boolean($event) })"
+              />
             </div>
           </td>
-          <td v-if="!isolationUnavailable">
+          <td>
             <div class="execution-cell">
               <v-tooltip
-                v-if="runtime?.os === 'windows' && policy(role, false).filesystem_scope === 'host' && policy(role, false).allow_network"
+                v-if="networkAlwaysOn(role)"
                 location="top"
                 open-on-click
-                :max-width="320"
-                :text="tm('windowsHostNetworkHint')"
+                :max-width="360"
+                :text="networkAlwaysOnHint"
               >
                 <template #activator="{ props: helpProps }">
                   <button
@@ -90,7 +110,7 @@
               </v-tooltip>
               <v-checkbox-btn
                 v-else
-                :model-value="policy(role, false).allow_network"
+                :model-value="policy(role).allow_network"
                 :disabled="permissionLocks[role].network"
                 :aria-label="`${tm(`roles.${role}`)} · ${tm('network')}`"
                 color="primary"
@@ -149,15 +169,15 @@
       </tbody>
     </v-table>
 
-    <v-alert v-if="windowsSandbox && sandboxUnavailable" type="warning" variant="tonal" density="compact">
-      <div>{{ tm('runtime.windowsSetupHint') }}</div>
+    <v-alert v-if="isolationUnavailable" type="warning" variant="tonal" density="compact" class="isolation-alert">
+      <div>{{ isolationUnavailableAlert }}</div>
       <details v-if="runtime.sandbox.error" class="sandbox-diagnostics mt-2">
         <summary>{{ tm('runtime.errorDetails') }}</summary>
         <pre class="mt-2">{{ runtime.sandbox.error }}</pre>
       </details>
     </v-alert>
 
-    <v-alert v-if="memberHasElevatedAccess" type="warning" variant="tonal" density="compact">
+    <v-alert v-if="memberHasElevatedAccess" type="warning" variant="tonal" density="compact" class="isolation-alert">
       {{ tm('memberWarning') }}
     </v-alert>
   </div>
@@ -216,6 +236,15 @@ const isolationFailureReason = computed(() => {
     dependency: sandboxDependencyLabel.value
   })
   return runtime.value.sandbox.error ? `${reason} ${runtime.value.sandbox.error}` : reason
+})
+const isolationUnavailableAlert = computed(() => {
+  if (!isolationUnavailable.value) return ''
+  if (windowsSandbox.value && sandboxUnavailable.value) return tm('runtime.windowsSetupHint')
+  const reason = tm(`runtime.isolationFailure.${runtime.value.sandbox.status}`, {
+    backend: sandboxBackendLabel.value,
+    dependency: sandboxDependencyLabel.value
+  })
+  return tm('runtime.isolationUnavailableNotice', { reason })
 })
 const roles = ['member', 'admin']
 const defaults = computed(() => localPermissionDefaults)
@@ -276,12 +305,23 @@ function updatePermission(role, changes) {
   })
 }
 
+const networkAlwaysOnHint = computed(() => (
+  isolationUnavailable.value
+    ? tm('isolationUnavailableNetworkHint')
+    : tm('windowsHostNetworkHint')
+))
+function networkAlwaysOn(role) {
+  const effective = policy(role)
+  if (!effective.allow_execution || !effective.allow_network) return false
+  return isolationUnavailable.value ||
+    (runtime.value?.os === 'windows' && effective.filesystem_scope === 'host')
+}
 const permissionLocks = computed(() => Object.fromEntries(roles.map(role => {
   const current = policy(role, false)
   return [role, {
     execution: !runtime.value || current.filesystem_scope === 'none' ||
       (isolationUnavailable.value && current.filesystem_scope === 'workspace' && !current.allow_execution),
-    network: !runtime.value || !current.allow_execution ||
+    network: !runtime.value || !current.allow_execution || isolationUnavailable.value ||
       (runtime.value.os === 'windows' && current.filesystem_scope === 'host')
   }]
 })))
@@ -350,10 +390,59 @@ const memberHasElevatedAccess = computed(() => {
   flex-shrink: 0;
 }
 
-.permission-note--warning {
-  color: rgb(var(--v-theme-warning));
-  border-color: rgba(var(--v-theme-warning), 0.2);
-  background: rgba(var(--v-theme-warning), 0.08);
+.execution-blocked-pill {
+  --warning-readable: color-mix(in srgb, rgb(var(--v-theme-warning)) 50%, rgb(var(--v-theme-on-surface)));
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 2px 0 4px;
+  border: 1px solid rgba(var(--v-theme-warning), 0.35);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-warning), 0.12);
+  color: var(--warning-readable);
+}
+
+.execution-blocked-pill__checkbox {
+  flex: 0 0 auto;
+}
+
+.execution-blocked-pill__checkbox :deep(.v-selection-control__wrapper) {
+  width: 24px;
+  height: 24px;
+}
+
+.execution-blocked-pill__divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px 0 4px;
+  background: rgba(var(--v-theme-warning), 0.3);
+}
+
+.execution-blocked-pill__info {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  color: var(--warning-readable);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.execution-blocked-pill__info:hover {
+  background: rgba(var(--v-theme-warning), 0.16);
+}
+
+.execution-blocked-pill__info:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-warning));
+  outline-offset: 2px;
+}
+
+.isolation-alert :deep(.v-alert__content) {
+  color: color-mix(in srgb, rgb(var(--v-theme-warning)) 45%, rgb(var(--v-theme-on-surface)));
 }
 
 .local-permission-matrix {
@@ -364,11 +453,26 @@ const memberHasElevatedAccess = computed(() => {
   padding-top: 12px;
 }
 
+.sandbox-diagnostics {
+  font-size: 0.8125rem;
+}
+
 .sandbox-diagnostics summary {
   cursor: pointer;
+  user-select: none;
+  font-weight: 500;
 }
 
 .sandbox-diagnostics pre {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-radius: 6px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  color: rgba(var(--v-theme-on-surface), 0.87);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -402,10 +506,6 @@ const memberHasElevatedAccess = computed(() => {
   justify-content: center;
 }
 
-.execution-control {
-  display: inline-flex;
-}
-
 .execution-cell {
   display: flex;
   align-items: center;
@@ -426,10 +526,6 @@ const memberHasElevatedAccess = computed(() => {
 
   .permission-table :deep(th:first-child) {
     width: 60px;
-  }
-
-  .local-permission-matrix--without-network .permission-table :deep(table) {
-    min-width: 420px;
   }
 }
 </style>

@@ -11,15 +11,14 @@ export function useToolActions(
   toast: (message: string, color?: string) => void
 ) {
   const toolSearch = ref('');
-  const showBuiltinTools = ref(true);
+  const deletingSavedTools = ref(new Set<string>());
+  const managedTools = computed(() => tools.value.filter(tool =>
+    tool.origin === 'plugin' || tool.origin === 'mcp' || tool.registered === false
+    || tool.inactive_configured || tool.permission_configured
+  ));
 
   const filteredTools = computed(() => {
-    let result = tools.value;
-
-    // Filter builtin tools
-    if (!showBuiltinTools.value) {
-      result = result.filter(tool => tool.origin !== 'builtin');
-    }
+    let result = managedTools.value;
 
     // Filter by search query
     const query = normalizeTextInput(toolSearch.value).trim().toLowerCase();
@@ -35,7 +34,7 @@ export function useToolActions(
   });
 
   const toolSummary = computed<ToolSummary>(() => {
-    const all = tools.value;
+    const all = managedTools.value.filter(tool => tool.registered !== false);
     return {
       total: all.length,
       active: all.filter(t => t.active).length,
@@ -48,19 +47,15 @@ export function useToolActions(
    */
   const toggleTool = async (
     tool: ToolItem,
-    readonlyMessage: string,
     successMessage: string,
     errorMessage: string
   ) => {
-    if (tool.readonly) {
-      toast(readonlyMessage, 'info');
-      return;
-    }
     const previous = tool.active;
     tool.active = !tool.active;
     try {
-      const res = await toolApi.setEnabled(tool.name, tool.active);
+      const res = await toolApi.setEnabled(tool.name, tool.active, tool.resource?.key);
       if (res.data.status === 'ok') {
+        tool.inactive_configured = !tool.active;
         toast(res.data.message || successMessage);
       } else {
         tool.active = previous;
@@ -84,15 +79,10 @@ export function useToolActions(
     tool: ToolItem,
     permission: 'admin' | 'member',
     successMessage: string,
-    builtinMessage: string,
     errorMessage: string
   ) => {
-    if (tool.origin === 'builtin') {
-      toast(builtinMessage, 'info');
-      return;
-    }
     try {
-      const res = await toolApi.setPermission(tool.name, permission);
+      const res = await toolApi.setPermission(tool.name, permission, tool.resource?.key);
       if (res.data.status === 'ok') {
         tool.permission = permission;
         tool.permission_configured = true;
@@ -110,12 +100,35 @@ export function useToolActions(
     }
   };
 
+  const deleteSavedToolSettings = async (
+    tool: ToolItem,
+    successMessage: string,
+    errorMessage: string,
+  ) => {
+    if (tool.registered !== false || deletingSavedTools.value.has(tool.name)) return;
+    deletingSavedTools.value.add(tool.name);
+    try {
+      const res = await toolApi.deleteSavedSettings(tool.name, tool.resource_key);
+      if (res.data.status === 'ok') {
+        tools.value = tools.value.filter(item => item.registered !== false || (item.resource_key || item.name) !== (tool.resource_key || tool.name));
+        toast(successMessage, 'success');
+      } else {
+        toast(res.data.message || errorMessage, 'error');
+      }
+    } catch (error: any) {
+      toast(error?.response?.data?.message || error.message || errorMessage, 'error');
+    } finally {
+      deletingSavedTools.value.delete(tool.name);
+    }
+  };
+
   return {
     toolSearch,
-    showBuiltinTools,
     filteredTools,
     toolSummary,
     toggleTool,
     updateToolPermission,
+    deletingSavedTools,
+    deleteSavedToolSettings,
   };
 }

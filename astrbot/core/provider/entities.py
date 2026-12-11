@@ -4,13 +4,9 @@ import enum
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, TypeAlias
+from typing import TYPE_CHECKING, Any, TypeAlias
 
-from anthropic.types import Message as AnthropicMessage
 from deprecated import deprecated
-from google.genai.types import GenerateContentResponse
-from openai.types.chat.chat_completion import ChatCompletion
-from openai.types.responses import Response
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
@@ -19,7 +15,6 @@ from astrbot.core.agent.message import (
     ContentPart,
     ToolCall,
     ToolCallMessageSegment,
-    is_checkpoint_message,
 )
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.db.po import Conversation
@@ -29,6 +24,12 @@ from astrbot.core.utils.media_utils import (
     is_recoverable_image_error,
     resolve_image_ref_to_base64_data,
 )
+
+if TYPE_CHECKING:
+    from anthropic.types import Message as AnthropicMessage
+    from google.genai.types import GenerateContentResponse
+    from openai.types.chat.chat_completion import ChatCompletion
+    from openai.types.responses import Response
 
 
 class ProviderType(enum.Enum):
@@ -59,9 +60,11 @@ class DecisionBooleanQuestion:
 
     Attributes:
         instructions: The statement or question evaluated by the model.
+        criteria: Optional descriptions for the "true" and/or "false" outcomes.
     """
 
     instructions: str
+    criteria: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +220,7 @@ class ProviderRequest:
     """附加的上次请求后工具调用的结果。参考: https://platform.openai.com/docs/guides/function-calling#handling-function-calls"""
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
+    _plugin_id: str | None = field(default=None, init=False, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -251,8 +255,6 @@ class ProviderRequest:
         result_parts = []
 
         for ctx in self.contexts:
-            if is_checkpoint_message(ctx):
-                continue
             role = ctx.get("role", "unknown")
             content = ctx.get("content", "")
 
@@ -484,6 +486,8 @@ class LLMResponse:
     """The ID of the response. For chunked responses, it's the ID of the chunk; for non-chunked responses, it's the ID of the response."""
     usage: TokenUsage | None = None
     """The usage of the response. For chunked responses, it's the usage of the chunk; for non-chunked responses, it's the usage of the response."""
+    context_token_usage: int | None = None
+    """Provider estimate of tokens retained in the conversation after this response."""
 
     def __init__(
         self,
@@ -569,7 +573,11 @@ class LLMResponse:
                 "id": self.tools_call_ids[idx],
                 "function": {
                     "name": self.tools_call_name[idx],
-                    "arguments": json.dumps(tool_call_arg),
+                    # backslashreplace re-escapes lone surrogates as \uXXXX so
+                    # the request body stays valid UTF-8.
+                    "arguments": json.dumps(tool_call_arg, ensure_ascii=False)
+                    .encode("utf-8", "backslashreplace")
+                    .decode("utf-8"),
                 },
                 "type": "function",
             }
@@ -589,7 +597,11 @@ class LLMResponse:
                     id=self.tools_call_ids[idx],
                     function=ToolCall.FunctionBody(
                         name=self.tools_call_name[idx],
-                        arguments=json.dumps(tool_call_arg),
+                        # backslashreplace re-escapes lone surrogates as \uXXXX
+                        # so the request body stays valid UTF-8.
+                        arguments=json.dumps(tool_call_arg, ensure_ascii=False)
+                        .encode("utf-8", "backslashreplace")
+                        .decode("utf-8"),
                     ),
                     # the extra_content will not serialize if it's None when calling ToolCall.model_dump()
                     extra_content=self.tools_call_extra_content.get(
