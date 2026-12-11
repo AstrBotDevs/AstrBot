@@ -737,9 +737,11 @@ function connectSSE() {
   if (eventSource.value) eventSource.value.close();
   const token = localStorage.getItem("token");
   const source = new EventSourcePolyfill(logApi.liveUrl(), {
-    headers: { Authorization: token ? `Bearer ${token}` : "" },
+    headers: {
+      Authorization: token ? `Bearer ${token}` : "",
+      ...(lastEventId.value ? { "Last-Event-ID": lastEventId.value } : {}),
+    },
     heartbeatTimeout: 300000,
-    lastEventId: lastEventId.value || undefined,
     withCredentials: true,
   });
   eventSource.value = source;
