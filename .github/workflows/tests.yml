@@ -134,6 +134,7 @@ jobs:
         run: test -x /usr/bin/sandbox-exec
 
       - name: Install FFmpeg for audio tests
+        shell: bash
         if: runner.os == 'Windows' || runner.os == 'macOS'
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
