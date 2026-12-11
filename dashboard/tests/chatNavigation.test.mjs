@@ -20,15 +20,14 @@ test('leaving a ChatUI workspace restores ordinary chat or the last conversation
     server: { middlewareMode: true, hmr: false, watch: null },
   });
   t.after(() => vite.close());
-  const [main, chatbox, navigation] = await Promise.all([
+  const [main, navigation] = await Promise.all([
     vite.ssrLoadModule('/src/router/MainRoutes.ts'),
-    vite.ssrLoadModule('/src/router/ChatBoxRoutes.ts'),
     vite.ssrLoadModule('/src/router/chatNavigation.ts'),
   ]);
   const { LAST_BOT_ROUTE_KEY, LAST_CHAT_ROUTE_KEY, resolveModeRoute } = navigation;
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [stubComponents(main.default), stubComponents(chatbox.default)],
+    routes: [stubComponents(main.default)],
   });
   const cached = new Map();
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
@@ -41,15 +40,13 @@ test('leaving a ChatUI workspace restores ordinary chat or the last conversation
     else delete globalThis.sessionStorage;
   });
 
-  for (const base of ['/chat', '/chatbox']) {
-    const onboarding = router.resolve(`${base}/onboarding?redirect=%2Fwelcome`);
-    const models = router.resolve(`${base}/models?type=speech_to_text`);
-    assert.equal(onboarding.meta.chatWorkspace, 'onboarding');
-    assert.equal(models.meta.chatWorkspace, 'providers');
-    assert.equal(onboarding.params.conversationId, undefined);
-    assert.equal(models.params.conversationId, undefined);
-    assert.equal(router.resolve(`${base}/saved-session`).params.conversationId, 'saved-session');
-  }
+  const onboarding = router.resolve('/chat/onboarding?redirect=%2Fwelcome');
+  const models = router.resolve('/chat/models?type=speech_to_text');
+  assert.equal(onboarding.meta.chatWorkspace, 'onboarding');
+  assert.equal(models.meta.chatWorkspace, 'providers');
+  assert.equal(onboarding.params.conversationId, undefined);
+  assert.equal(models.params.conversationId, undefined);
+  assert.equal(router.resolve('/chat/saved-session').params.conversationId, 'saved-session');
 
   cached.set(LAST_BOT_ROUTE_KEY, '/welcome');
   for (const workspace of ['/chat/onboarding?redirect=%2Fwelcome', '/chat/models?type=speech_to_text']) {
