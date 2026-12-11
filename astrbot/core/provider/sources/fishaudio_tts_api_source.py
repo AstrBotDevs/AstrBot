@@ -3,12 +3,13 @@ import re
 from typing import Annotated, Literal, cast
 
 import ormsgpack
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from pydantic import BaseModel, conint
 
 from astrbot import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.datetime_utils import generate_timestamp_id
+from astrbot.core.utils.error_redaction import redact_sensitive_text
 
 from ..entities import ProviderType
 from ..provider import TTSProvider
@@ -16,6 +17,14 @@ from ..register import register_provider_adapter
 
 SUPPORTED_AUDIO_FORMATS: tuple[Literal["wav", "mp3"], ...] = ("wav", "mp3")
 SUPPORTED_MP3_BITRATES: tuple[Literal[64, 128, 192], ...] = (64, 128, 192)
+_ERROR_SNIPPET_MAX_CHARS = 200
+_ERROR_SANITIZE_SCAN_LIMIT = 16384
+_CHARACTER_LOG_MAX_CHARS = 80
+_MIN_LITERAL_SECRET_LEN = 6
+_X_API_KEY_PATTERN = re.compile(r"(?i)(?P<prefix>\bx-api-key\s*[:=]\s*)[^\s,;'\"]+")
+_URL_CREDENTIALS_PATTERN = re.compile(
+    r"(?P<prefix>[A-Za-z][A-Za-z0-9+.-]*://)[^/:@\s]+:[^/@\s]+@"
+)
 
 
 class ServeReferenceAudio(BaseModel):
@@ -53,9 +62,12 @@ class ProviderFishAudioTTSAPI(TTSProvider):
         provider_settings: dict,
     ) -> None:
         super().__init__(provider_config, provider_settings)
-        self.chosen_api_key: str = provider_config.get("api_key", "")
-        self.reference_id: str = provider_config.get("fishaudio-tts-reference-id", "")
-        self.character: str = provider_config.get("fishaudio-tts-character", "可莉")
+        self.chosen_api_key: str = str(provider_config.get("api_key") or "")
+        self.reference_id: str = str(
+            provider_config.get("fishaudio-tts-reference-id") or ""
+        )
+        raw_character = provider_config.get("fishaudio-tts-character", "可莉")
+        self.character: str = "" if raw_character is None else str(raw_character)
         raw_format = (
             str(provider_config.get("fishaudio-tts-format", "wav") or "wav")
             .strip()
@@ -113,38 +125,177 @@ class ProviderFishAudioTTSAPI(TTSProvider):
         self.set_model(provider_config.get("model", "s3-pro"))
         self.headers["model"] = self.get_model()
 
-    async def _get_reference_id_by_character(self, character: str) -> str | None:
-        """获取角色的reference_id
+    @staticmethod
+    def _get_content_type(response: Response) -> str:
+        headers = getattr(response, "headers", None)
+        if not headers:
+            return "<missing>"
+        content_type = headers.get("content-type")
+        if content_type is None and hasattr(headers, "items"):
+            for key, value in headers.items():
+                if str(key).lower() == "content-type":
+                    content_type = value
+                    break
+        return str(content_type or "").strip() or "<missing>"
+
+    @staticmethod
+    def _get_response_text(response: Response) -> str:
+        text = getattr(response, "text", None)
+        if isinstance(text, str):
+            return text
+        content = getattr(response, "content", b"")
+        if isinstance(content, (bytes, bytearray)):
+            return content.decode("utf-8", errors="replace")
+        return ""
+
+    def _sanitize_error_snippet(
+        self,
+        raw_text: str,
+        *,
+        max_chars: int = _ERROR_SNIPPET_MAX_CHARS,
+    ) -> str:
+        if not raw_text:
+            return "<empty>"
+        text = raw_text[:_ERROR_SANITIZE_SCAN_LIMIT]
+        api_key = (
+            self.chosen_api_key.strip() if isinstance(self.chosen_api_key, str) else ""
+        )
+        if len(api_key) >= _MIN_LITERAL_SECRET_LEN:
+            text = text.replace(api_key, "[REDACTED]")
+        collapsed = " ".join(text.split())
+        if not collapsed:
+            return "<empty>"
+        sanitized = redact_sensitive_text(collapsed)
+        sanitized = _X_API_KEY_PATTERN.sub(r"\g<prefix>[REDACTED]", sanitized)
+        sanitized = _URL_CREDENTIALS_PATTERN.sub(r"\g<prefix>[REDACTED]@", sanitized)
+        if len(sanitized) > max_chars:
+            return sanitized[:max_chars].rstrip() + "..."
+        return sanitized
+
+    async def _get_reference_id_by_character(self, character: str) -> str:
+        """Resolve a Fish Audio reference_id by character name via GET /model.
 
         Args:
-            character: 角色名称
+            character: Character name to search for.
 
         Returns:
-            reference_id: 角色的reference_id
+            Matching Fish Audio model reference_id.
 
-        exception:
-            APIException: 获取语音角色列表为空
-
+        Raises:
+            RuntimeError: If the character query is empty, the /model endpoint
+                returns a non-2xx HTTP status or non-JSON/unexpected body, or no
+                matching voice model is found.
         """
+        character_query = character.strip() if isinstance(character, str) else ""
+        if not character_query:
+            raise RuntimeError(
+                "Fish Audio /model lookup failed: character query is empty. "
+                "Configure 'fishaudio-tts-character' or 'fishaudio-tts-reference-id'."
+            )
+
+        safe_character = self._sanitize_error_snippet(
+            character_query, max_chars=_CHARACTER_LOG_MAX_CHARS
+        )
         sort_options = ["score", "task_count", "created_at"]
+        model_base_url = self.api_base.rstrip("/").removesuffix("/v1")
+        last_status: int | None = None
+        last_content_type = "<missing>"
+
         async with AsyncClient(
-            base_url=self.api_base.replace("/v1", ""),
+            base_url=model_base_url,
+            timeout=self.timeout,
             proxy=self.proxy if self.proxy else None,
         ) as client:
             for sort_by in sort_options:
-                params = {"title": character, "sort_by": sort_by}
+                params = {"title": character_query, "sort_by": sort_by}
                 response = await client.get(
                     "/model",
                     params=params,
                     headers=self.headers,
                 )
-                resp_data = response.json()
-                if resp_data["total"] == 0:
+                last_status = response.status_code
+                last_content_type = self._get_content_type(response)
+
+                if not (200 <= response.status_code < 300):
+                    snippet = self._sanitize_error_snippet(
+                        self._get_response_text(response)
+                    )
+                    raise RuntimeError(
+                        f"Fish Audio /model lookup failed for character {safe_character!r}: "
+                        f"HTTP {response.status_code} "
+                        f"(content-type: {last_content_type}, body: {snippet}). "
+                        "Configure 'fishaudio-tts-reference-id' directly if your endpoint "
+                        "does not support /model lookup."
+                    )
+
+                try:
+                    resp_data = response.json()
+                except (ValueError, TypeError):
+                    snippet = self._sanitize_error_snippet(
+                        self._get_response_text(response)
+                    )
+                    raise RuntimeError(
+                        f"Fish Audio /model lookup returned non-JSON response for character "
+                        f"{safe_character!r}: HTTP {response.status_code} "
+                        f"(content-type: {last_content_type}, body: {snippet}). "
+                        "Configure 'fishaudio-tts-reference-id' directly if your endpoint "
+                        "does not support /model lookup."
+                    ) from None
+
+                if not isinstance(resp_data, dict):
+                    snippet = self._sanitize_error_snippet(
+                        self._get_response_text(response)
+                    )
+                    raise RuntimeError(
+                        f"Fish Audio /model lookup returned unexpected JSON payload for "
+                        f"character {safe_character!r}: HTTP {response.status_code} "
+                        f"(content-type: {last_content_type}, body: {snippet})."
+                    )
+
+                items = resp_data.get("items")
+                if items is None:
+                    if resp_data.get("total") == 0:
+                        continue
+                    snippet = self._sanitize_error_snippet(
+                        self._get_response_text(response)
+                    )
+                    raise RuntimeError(
+                        f"Fish Audio /model lookup response missing 'items' for character "
+                        f"{safe_character!r}: HTTP {response.status_code} "
+                        f"(content-type: {last_content_type}, body: {snippet})."
+                    )
+
+                if not isinstance(items, list):
+                    snippet = self._sanitize_error_snippet(
+                        self._get_response_text(response)
+                    )
+                    raise RuntimeError(
+                        f"Fish Audio /model lookup returned invalid 'items' field for "
+                        f"character {safe_character!r}: HTTP {response.status_code} "
+                        f"(content-type: {last_content_type}, body: {snippet})."
+                    )
+
+                if resp_data.get("total") == 0 or not items:
                     continue
-                for item in resp_data["items"]:
-                    if character in item["title"]:
-                        return item["_id"]
-            return None
+
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    title = item.get("title")
+                    model_id = item.get("_id")
+                    if (
+                        isinstance(title, str)
+                        and character_query in title
+                        and isinstance(model_id, str)
+                        and model_id.strip()
+                    ):
+                        return model_id.strip()
+
+        raise RuntimeError(
+            f"Fish Audio /model lookup found no matching model for character "
+            f"{safe_character!r} (HTTP {last_status}, content-type: {last_content_type}). "
+            "Verify 'fishaudio-tts-character' or configure 'fishaudio-tts-reference-id' directly."
+        )
 
     def _validate_reference_id(self, reference_id: str) -> bool:
         """验证reference_id格式是否有效
@@ -193,8 +344,8 @@ class ProviderFishAudioTTSAPI(TTSProvider):
             temp_dir,
             f"fishaudio_tts_api_{generate_timestamp_id()}.{self.audio_format}",
         )
-        self.headers["content-type"] = "application/msgpack"
         request = await self._generate_request(text)
+        tts_headers = {**self.headers, "content-type": "application/msgpack"}
         async with (
             AsyncClient(
                 base_url=self.api_base,
@@ -204,7 +355,7 @@ class ProviderFishAudioTTSAPI(TTSProvider):
             client.stream(
                 "POST",
                 "/tts",
-                headers=self.headers,
+                headers=tts_headers,
                 content=ormsgpack.packb(
                     request, option=ormsgpack.OPT_SERIALIZE_PYDANTIC
                 ),
@@ -218,7 +369,10 @@ class ProviderFishAudioTTSAPI(TTSProvider):
                         f.write(chunk)
                 return path
             error_bytes = await response.aread()
-            error_text = error_bytes.decode("utf-8", errors="replace")[:1024]
+            error_text = self._sanitize_error_snippet(
+                error_bytes.decode("utf-8", errors="replace"),
+                max_chars=1024,
+            )
             raise Exception(
                 f"Fish Audio API请求失败: 状态码 {response.status_code}, 响应内容: {error_text}"
             )
