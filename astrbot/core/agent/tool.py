@@ -1,17 +1,21 @@
 import copy
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from typing import Any, Generic
+from typing import TYPE_CHECKING, Any, Generic
 
 import jsonschema
 import mcp
 from deprecated import deprecated
 from pydantic import Field, model_validator
 from pydantic.dataclasses import dataclass
+from typing_extensions import TypeVar
 
 from astrbot.core.message.message_event_result import MessageEventResult
 
-from .run_context import ContextWrapper, TContext
+if TYPE_CHECKING:
+    from .run_context import ContextWrapper
+
+TContext = TypeVar("TContext", default=Any)
 
 ParametersType = dict[str, Any]
 ToolExecResult = str | mcp.types.CallToolResult
@@ -70,7 +74,9 @@ class FunctionTool(ToolSchema, Generic[TContext]):
     def __repr__(self) -> str:
         return f"FuncTool(name={self.name}, parameters={self.parameters}, description={self.description})"
 
-    async def call(self, context: ContextWrapper[TContext], **kwargs) -> ToolExecResult:
+    async def call(
+        self, context: "ContextWrapper[TContext]", **kwargs
+    ) -> ToolExecResult:
         """Run the tool with the given arguments. The handler field has priority."""
         raise NotImplementedError(
             "FunctionTool.call() must be implemented by subclasses or set a handler."
@@ -268,20 +274,47 @@ class ToolSet:
                 "number": {"float", "double"},
             }
 
-            if "anyOf" in schema:
+            origin_type = schema.get("type")
+            has_object_type = (
+                "object" in origin_type
+                if isinstance(origin_type, list)
+                else origin_type == "object"
+            )
+            any_of = schema.get("anyOf")
+            has_non_object_anyof = isinstance(any_of, list) and any(
+                isinstance(b, dict)
+                and b.get("type") not in (None, "object")
+                and "properties" not in b
+                for b in any_of
+            )
+            is_object_node = has_object_type or (
+                origin_type is None
+                and "properties" in schema
+                and not has_non_object_anyof
+            )
+
+            # A plain union such as {"anyOf": [{"type": "string"}, {"type": "null"}]}
+            # maps to Gemini's any_of. An anyOf on an object node (e.g. "either
+            # these or those fields are required") is handled below instead, so
+            # the node keeps its type and properties.
+            if "anyOf" in schema and not is_object_node:
                 return {"anyOf": [convert_schema(s) for s in schema["anyOf"]]}
 
             result = {}
 
             # Avoid side effects by not modifying the original schema
-            origin_type = schema.get("type")
             target_type = origin_type
+            is_nullable_type_list = (
+                isinstance(origin_type, list) and "null" in origin_type
+            )
 
             # Compatibility fix: Gemini API expects 'type' to be a string (enum),
             # but standard JSON Schema (MCP) allows lists (e.g. ["string", "null"]).
             # We fallback to the first non-null type.
             if isinstance(origin_type, list):
-                target_type = next((t for t in origin_type if t != "null"), "string")
+                target_type = next((t for t in origin_type if t != "null"), "null")
+            elif target_type is None and is_object_node:
+                target_type = "object"
 
             if target_type in supported_types:
                 result["type"] = target_type
@@ -305,6 +338,8 @@ class ToolSet:
                 "required",
             }
             result.update({k: schema[k] for k in support_fields if k in schema})
+            if is_nullable_type_list:
+                result["nullable"] = True
 
             # Gemini only accepts string enums ("enum: only allowed for STRING
             # type"). Other fields keep their type, so the model still sends
@@ -324,6 +359,21 @@ class ToolSet:
                     result["description"] = (
                         f"{description}\nAllowed values: {allowed}".strip()
                     )
+
+            # Gemini only allows any_of as the sole field of a schema node, and
+            # tool parameters must be an OBJECT, so required-field combinations
+            # from an object-level anyOf are listed in the description instead.
+            if "anyOf" in schema:
+                groups = [
+                    "[" + ", ".join(branch["required"]) + "]"
+                    for branch in schema["anyOf"]
+                    if isinstance(branch, dict) and branch.get("required")
+                ]
+                if groups:
+                    description = result.get("description", "")
+                    result["description"] = (
+                        f"{description}\nRequired fields: one of " + " or ".join(groups)
+                    ).strip()
 
             if "properties" in schema:
                 properties = {}

@@ -8,10 +8,9 @@ import {
   watch,
 } from "vue";
 import axios from "axios";
-import DOMPurify from "dompurify";
-import MarkdownIt from "markdown-it-ts";
 import defaultPluginIcon from "/favicon.svg";
 import { pluginApi } from "@/api/v1";
+import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useI18n } from "@/i18n/composables";
 import { usePluginI18n } from "@/utils/pluginI18n";
 import PluginPlatformChip from "@/components/shared/PluginPlatformChip.vue";
@@ -38,68 +37,32 @@ const props = defineProps({
 const { tm, router } = props.state;
 const { locale } = useI18n();
 const {
+  categoryName,
   pluginName,
   pluginDesc: resolvePluginDesc,
   pluginViewTitle,
   pluginViewDescription,
 } = usePluginI18n();
 
-const markdown = new MarkdownIt({
-  html: true,
-  linkify: true,
-  typographer: true,
-  breaks: false,
-});
-
-markdown.enable(["table", "strikethrough"]);
-
-const MARKDOWN_SANITIZE_OPTIONS = {
-  ALLOWED_TAGS: [
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "p",
-    "br",
-    "hr",
-    "ul",
-    "ol",
-    "li",
-    "blockquote",
-    "pre",
-    "code",
-    "a",
-    "img",
-    "table",
-    "thead",
-    "tbody",
-    "tr",
-    "th",
-    "td",
-    "strong",
-    "em",
-    "del",
-    "s",
-    "div",
-    "span",
-  ],
-  ALLOWED_ATTR: ["href", "src", "alt", "title", "target", "rel", "align"],
-};
-
 const readmeLoading = ref(false);
 const readmeError = ref("");
 const readmeEmpty = ref(false);
-const renderedReadme = ref("");
+const readmeContent = ref("");
 const changelogLoading = ref(false);
 const changelogError = ref("");
 const changelogEmpty = ref(false);
-const renderedChangelog = ref("");
+const changelogContent = ref("");
+// Responses from a previous plugin must never write into the current one, so
+// every fetch carries a sequence number and drops itself when it is stale.
+let detailRequestId = 0;
+let readmeRequestId = 0;
+let changelogRequestId = 0;
 const expandedCommandGroups = ref(new Set());
 const logoLoadFailed = ref(false);
 const detailPageRef = ref(null);
+const detailHeaderRef = ref(null);
 const isHeaderStuck = ref(false);
+let scrollContainer = null;
 const pluginDetail = ref(null);
 
 const pluginData = computed(() => pluginDetail.value || props.plugin);
@@ -155,16 +118,67 @@ const authorDisplay = computed(() => {
   return typeof author === "string" ? author.trim() : "";
 });
 
-const categoryDisplay = computed(() => {
-  const rawCategory =
-    pluginData.value?.category || props.marketPlugin?.category || "";
-  const category = String(rawCategory || "").trim();
-  if (!category) return "";
+const getHttpsHref = (value) => {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.href : "";
+  } catch {
+    return "";
+  }
+};
 
-  const normalized = category.toLowerCase().replace(/\s+/g, "_");
-  const label = tm(`market.categories.${normalized}`);
-  return label === `market.categories.${normalized}` ? category : label;
+const contributorsDisplay = computed(() => {
+  const contributors = pluginData.value?.contributors;
+  if (!Array.isArray(contributors)) return [];
+  return contributors.flatMap((contributor) => {
+    const name = contributor?.name;
+    if (typeof name !== "string" || !name.trim()) return [];
+    const address = contributor.contact?.email;
+    const email = typeof address === "string" ? address.trim() : "";
+    const emailHref = /^[^\s@\uD800-\uDFFF]+@[^\s@\uD800-\uDFFF]+$/u.test(email)
+      ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
+      : "";
+    const homepageHref = getHttpsHref(contributor.contact?.homepage);
+    return [{ name: name.trim(), email, emailHref, homepageHref }];
+  });
 });
+
+const fundingDisplay = computed(() => {
+  const funding = pluginData.value?.links?.funding;
+  if (!funding || typeof funding !== "object" || Array.isArray(funding)) {
+    return [];
+  }
+
+  const platformLabels = {
+    github: "GitHub Sponsors",
+    afdian: tm("detail.info.fundingAfdian"),
+    open_collective: "Open Collective",
+    buy_me_a_coffee: "Buy Me a Coffee",
+    patreon: "Patreon",
+    ko_fi: "Ko-fi",
+  };
+  const links = Object.entries(platformLabels).flatMap(([platform, label]) => {
+    const href = getHttpsHref(funding[platform]);
+    return href ? [{ label, href }] : [];
+  });
+
+  if (Array.isArray(funding.custom)) {
+    for (const value of funding.custom) {
+      const href = getHttpsHref(value);
+      if (href) links.push({ label: new URL(href).hostname, href });
+    }
+  }
+  return links;
+});
+
+const categoryDisplay = computed(() =>
+  categoryName(
+    isMarketDetail.value
+      ? props.marketPlugin?.market_category
+      : pluginData.value?.install_source?.category,
+  ),
+);
 
 const authorWebsite = computed(() => {
   const plugin = pluginData.value || {};
@@ -265,7 +279,13 @@ const infoRows = computed(() => {
       value: versionDisplay.value,
       optional: true,
     },
-    { label: tm("detail.info.author"), value: authorDisplay.value },
+    contributorsDisplay.value.length
+      ? {
+          label: tm("detail.info.contributors"),
+          value: contributorsDisplay.value,
+          kind: "contributors",
+        }
+      : { label: tm("detail.info.author"), value: authorDisplay.value },
     {
       label: tm("detail.info.category"),
       value: categoryDisplay.value,
@@ -311,6 +331,24 @@ const infoRows = computed(() => {
       optional: true,
     },
   ];
+
+  const linkLabels = {
+    homepage: tm("detail.info.pluginHomepage"),
+    issues: tm("detail.info.issues"),
+    documentation: tm("detail.info.documentation"),
+    community: tm("detail.info.community"),
+  };
+  for (const [key, label] of Object.entries(linkLabels)) {
+    const value = pluginData.value?.links?.[key];
+    const href = getHttpsHref(value);
+    if (href) rows.push({ label, value: value.trim(), href });
+  }
+  rows.push({
+    label: tm("detail.info.funding"),
+    value: fundingDisplay.value,
+    kind: "funding",
+    optional: true,
+  });
 
   return rows.filter(
     (row) =>
@@ -568,90 +606,23 @@ const goBack = () => {
   });
 };
 
-const renderMarkdown = (source) => {
-  const normalizedSource = String(source || "")
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'");
-  const rawHtml = markdown.render(normalizedSource);
-  const cleanHtml = DOMPurify.sanitize(rawHtml, MARKDOWN_SANITIZE_OPTIONS);
-  const container = document.createElement("div");
-  container.innerHTML = cleanHtml;
-
-  // Generate heading ids so README table-of-contents anchors can resolve.
-  const usedIds = new Set();
-  container.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach((heading) => {
-    if (heading.id) {
-      usedIds.add(heading.id);
-      return;
-    }
-
-    const base = (heading.textContent || "")
-      .trim()
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^\p{Letter}\p{Number}\s-]/gu, "")
-      .replace(/\s+/g, "-")
-      .replace(/-+/g, "-");
-    if (!base) return;
-
-    // Increment the suffix until the candidate no longer collides with any
-    // previously assigned id (including ids coming from raw HTML headings).
-    let slug = base;
-    let suffix = 1;
-    while (usedIds.has(slug)) {
-      slug = `${base}-${suffix}`;
-      suffix += 1;
-    }
-    usedIds.add(slug);
-    heading.id = slug;
-  });
-
-  container.querySelectorAll("a").forEach((link) => {
-    const href = link.getAttribute("href") || "";
-    if (href.startsWith("http") || href.startsWith("//")) {
-      link.setAttribute("target", "_blank");
-      link.setAttribute("rel", "noopener noreferrer");
-    }
-  });
-
-  return container.innerHTML;
-};
-
-const handleDocsClick = (event) => {
-  const target = event.target instanceof Element ? event.target : null;
-  const anchor = target?.closest('a[href^="#"]');
-  if (!anchor) return;
-
-  // Never let a local hash link reach the hash-mode router, even when the
-  // fragment is empty, malformed, or has no matching heading.
-  event.preventDefault();
-
-  const rawHref = anchor.getAttribute("href") || "";
-  let targetId = "";
-  try {
-    targetId = decodeURIComponent(rawHref.slice(1));
-  } catch {
-    return;
-  }
-  if (!targetId) return;
-
-  // Scope lookup to the rendered container so the hash router is never touched.
-  const scrollTarget = event.currentTarget.querySelector(
-    `#${CSS.escape(targetId)}`,
-  );
-  if (!scrollTarget) return;
-
-  scrollTarget.scrollIntoView({ behavior: "smooth", block: "start" });
-};
-
 const updateHeaderStuckState = () => {
-  const scrollTop =
-    document.scrollingElement?.scrollTop ||
-    document.documentElement.scrollTop ||
-    window.scrollY ||
-    0;
-  isHeaderStuck.value = scrollTop > 0;
+  const headerEl = detailHeaderRef.value;
+  const scrollTop = scrollContainer
+    ? scrollContainer.scrollTop
+    : window.scrollY;
+  const containerTop = scrollContainer
+    ? scrollContainer.getBoundingClientRect().top
+    : 0;
+  const containerPaddingTop = scrollContainer
+    ? parseFloat(getComputedStyle(scrollContainer).paddingTop) || 0
+    : 0;
+  const stickyTop = parseFloat(getComputedStyle(headerEl).top) || 0;
+
+  isHeaderStuck.value =
+    scrollTop > 0 &&
+    headerEl.getBoundingClientRect().top <=
+      containerTop + containerPaddingTop + stickyTop + 1;
 };
 
 const scrollToHashTarget = async () => {
@@ -664,11 +635,13 @@ const scrollToHashTarget = async () => {
 };
 
 const fetchPluginDetail = async () => {
+  const requestId = ++detailRequestId;
   pluginDetail.value = null;
   if (isMarketDetail.value || !props.plugin?.name) return;
 
   try {
     const res = await pluginApi.get(props.plugin.name);
+    if (requestId !== detailRequestId) return;
     if (res.data.status === "ok" && res.data.data) {
       pluginDetail.value = res.data.data;
       await scrollToHashTarget();
@@ -696,10 +669,13 @@ const fetchReadme = async () => {
   const plugin = pluginData.value || {};
   if (!plugin?.name) return;
 
+  const requestId = ++readmeRequestId;
+  const isCurrent = () => requestId === readmeRequestId;
+
   readmeLoading.value = true;
   readmeError.value = "";
   readmeEmpty.value = false;
-  renderedReadme.value = "";
+  readmeContent.value = "";
 
   if (isMarketDetail.value) {
     const readmeUrl = getDocumentUrl("readme_url");
@@ -711,15 +687,16 @@ const fetchReadme = async () => {
 
     try {
       const content = await fetchRemoteMarkdown(readmeUrl);
+      if (!isCurrent()) return;
       if (!content.trim()) {
         readmeEmpty.value = true;
         return;
       }
-      renderedReadme.value = renderMarkdown(content);
+      readmeContent.value = content;
     } catch (err) {
-      readmeError.value = err?.message || String(err);
+      if (isCurrent()) readmeError.value = err?.message || String(err);
     } finally {
-      readmeLoading.value = false;
+      if (isCurrent()) readmeLoading.value = false;
     }
     return;
   }
@@ -736,13 +713,14 @@ const fetchReadme = async () => {
     "";
 
   if (inlineReadme) {
-    renderedReadme.value = renderMarkdown(inlineReadme);
+    readmeContent.value = inlineReadme;
     readmeLoading.value = false;
     return;
   }
 
   try {
     const res = await pluginApi.readme(plugin.name);
+    if (!isCurrent()) return;
 
     if (res.data.status !== "ok") {
       readmeError.value = res.data.message || tm("messages.operationFailed");
@@ -755,11 +733,11 @@ const fetchReadme = async () => {
       return;
     }
 
-    renderedReadme.value = renderMarkdown(content);
+    readmeContent.value = content;
   } catch (err) {
-    readmeError.value = err?.message || String(err);
+    if (isCurrent()) readmeError.value = err?.message || String(err);
   } finally {
-    readmeLoading.value = false;
+    if (isCurrent()) readmeLoading.value = false;
   }
 };
 
@@ -767,10 +745,13 @@ const fetchChangelog = async () => {
   const plugin = pluginData.value || {};
   if (!plugin?.name) return;
 
+  const requestId = ++changelogRequestId;
+  const isCurrent = () => requestId === changelogRequestId;
+
   changelogLoading.value = true;
   changelogError.value = "";
   changelogEmpty.value = false;
-  renderedChangelog.value = "";
+  changelogContent.value = "";
 
   if (isMarketDetail.value) {
     const changelogUrl = getDocumentUrl("changelog_url");
@@ -782,21 +763,23 @@ const fetchChangelog = async () => {
 
     try {
       const content = await fetchRemoteMarkdown(changelogUrl);
+      if (!isCurrent()) return;
       if (!content.trim()) {
         changelogEmpty.value = true;
         return;
       }
-      renderedChangelog.value = renderMarkdown(content);
+      changelogContent.value = content;
     } catch (err) {
-      changelogError.value = err?.message || String(err);
+      if (isCurrent()) changelogError.value = err?.message || String(err);
     } finally {
-      changelogLoading.value = false;
+      if (isCurrent()) changelogLoading.value = false;
     }
     return;
   }
 
   try {
     const res = await pluginApi.changelog(plugin.name);
+    if (!isCurrent()) return;
 
     if (res.data.status !== "ok") {
       changelogError.value = res.data.message || tm("messages.operationFailed");
@@ -809,11 +792,11 @@ const fetchChangelog = async () => {
       return;
     }
 
-    renderedChangelog.value = renderMarkdown(content);
+    changelogContent.value = content;
   } catch (err) {
-    changelogError.value = err?.message || String(err);
+    if (isCurrent()) changelogError.value = err?.message || String(err);
   } finally {
-    changelogLoading.value = false;
+    if (isCurrent()) changelogLoading.value = false;
   }
 };
 
@@ -843,26 +826,41 @@ watch(
 );
 
 onMounted(() => {
+  let node = detailHeaderRef.value.parentElement;
+  while (
+    node &&
+    node !== document.body &&
+    node !== document.documentElement
+  ) {
+    if (/(auto|scroll|overlay)/.test(getComputedStyle(node).overflowY)) {
+      scrollContainer = node;
+      break;
+    }
+    node = node.parentElement;
+  }
+
   updateHeaderStuckState();
   scrollToHashTarget();
-  window.addEventListener("scroll", updateHeaderStuckState, { passive: true });
-  document.addEventListener("scroll", updateHeaderStuckState, {
-    capture: true,
-    passive: true,
-  });
+  (scrollContainer || window).addEventListener(
+    "scroll",
+    updateHeaderStuckState,
+    { passive: true },
+  );
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("scroll", updateHeaderStuckState);
-  document.removeEventListener("scroll", updateHeaderStuckState, {
-    capture: true,
-  });
+  (scrollContainer || window).removeEventListener(
+    "scroll",
+    updateHeaderStuckState,
+  );
+  scrollContainer = null;
 });
 </script>
 
 <template>
   <div ref="detailPageRef" class="plugin-detail-page">
     <div
+      ref="detailHeaderRef"
       class="detail-header"
       :class="{ 'detail-header--stuck': isHeaderStuck }"
     >
@@ -1052,6 +1050,28 @@ onBeforeUnmount(() => {
                 >
                   {{ row.actionText }}
                 </v-btn>
+                <ul
+                  v-else-if="row.kind === 'contributors'"
+                  class="detail-contributors"
+                >
+                  <li v-for="(contributor, index) in row.value" :key="index">
+                    <span>{{ contributor.name }}</span>
+                    <a
+                      v-if="contributor.emailHref"
+                      :href="contributor.emailHref"
+                    >
+                      {{ contributor.email }}
+                    </a>
+                    <a
+                      v-if="contributor.homepageHref"
+                      :href="contributor.homepageHref"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    >
+                      {{ contributor.homepageHref }}
+                    </a>
+                  </li>
+                </ul>
                 <div v-else-if="row.kind === 'tags'" class="detail-tags">
                   <v-chip
                     v-for="tag in row.value"
@@ -1066,6 +1086,27 @@ onBeforeUnmount(() => {
                 </div>
                 <div v-else-if="row.kind === 'platforms'" class="detail-tags">
                   <PluginPlatformChip :platforms="row.value" />
+                </div>
+                <div
+                  v-else-if="row.kind === 'funding'"
+                  class="d-flex flex-wrap ga-3"
+                >
+                  <a
+                    v-for="(link, index) in row.value"
+                    :key="index"
+                    :href="link.href"
+                    :title="link.href"
+                    class="detail-link"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    <span>{{ link.label }}</span>
+                    <v-icon
+                      icon="mdi-open-in-new"
+                      size="16"
+                      aria-hidden="true"
+                    />
+                  </a>
                 </div>
                 <button
                   v-else-if="row.href"
@@ -1097,12 +1138,12 @@ onBeforeUnmount(() => {
           <div v-else-if="readmeEmpty" class="text-medium-emphasis">
             {{ tm("detail.docsEmpty") }}
           </div>
-          <div
+          <MarkdownContent
             v-else
             class="docs-markdown"
-            v-html="renderedReadme"
-            @click="handleDocsClick"
-          ></div>
+            :content="readmeContent"
+            :base-url="repoUrl"
+          />
         </v-card-text>
       </v-card>
     </section>
@@ -1122,12 +1163,12 @@ onBeforeUnmount(() => {
           <div v-else-if="changelogEmpty" class="text-medium-emphasis">
             {{ tm("detail.changelogEmpty") }}
           </div>
-          <div
+          <MarkdownContent
             v-else
             class="docs-markdown"
-            v-html="renderedChangelog"
-            @click="handleDocsClick"
-          ></div>
+            :content="changelogContent"
+            :base-url="repoUrl"
+          />
         </v-card-text>
       </v-card>
     </section>
@@ -1155,10 +1196,10 @@ onBeforeUnmount(() => {
 }
 
 .detail-header--stuck::before {
-  background: rgb(var(--v-theme-surface));
+  background: rgb(var(--v-theme-background));
   box-shadow: 0 1px 0 rgba(var(--v-border-color), var(--v-border-opacity));
   content: "";
-  inset: 0 calc(50% - 50vw);
+  inset: -10px calc(50% - 50vw) 0;
   position: absolute;
   z-index: -1;
 }
@@ -1358,6 +1399,17 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+.detail-contributors {
+  list-style: none;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+
+.detail-contributors a {
+  color: rgb(var(--v-theme-primary));
+  margin-inline-start: 8px;
+}
+
 .detail-tags {
   display: flex;
   flex-wrap: wrap;
@@ -1378,8 +1430,6 @@ onBeforeUnmount(() => {
 
 .docs-markdown {
   color: rgba(var(--v-theme-on-surface), 0.9);
-  font-size: 0.95rem;
-  line-height: 1.65;
 }
 
 .docs-markdown :deep(h1),
@@ -1388,91 +1438,7 @@ onBeforeUnmount(() => {
 .docs-markdown :deep(h4),
 .docs-markdown :deep(h5),
 .docs-markdown :deep(h6) {
-  color: rgba(var(--v-theme-on-surface), 0.9);
-  font-weight: 700;
-  line-height: 1.3;
-  margin: 1.4em 0 0.6em;
   scroll-margin-top: calc(var(--v-layout-top, 64px) + 24px);
-}
-
-.docs-markdown :deep(h1:first-child),
-.docs-markdown :deep(h2:first-child),
-.docs-markdown :deep(h3:first-child) {
-  margin-top: 0;
-}
-
-.docs-markdown :deep(p),
-.docs-markdown :deep(ul),
-.docs-markdown :deep(ol),
-.docs-markdown :deep(blockquote),
-.docs-markdown :deep(pre),
-.docs-markdown :deep(table) {
-  margin-bottom: 1em;
-}
-
-.docs-markdown :deep(ul),
-.docs-markdown :deep(ol) {
-  list-style-position: inside;
-  padding-left: 0;
-}
-
-.docs-markdown :deep(li) {
-  margin: 0.25em 0;
-}
-
-.docs-markdown :deep(a) {
-  color: rgb(var(--v-theme-primary));
-  text-decoration: none;
-}
-
-.docs-markdown :deep(a:hover) {
-  text-decoration: underline;
-}
-
-.docs-markdown :deep(pre) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  border-radius: 8px;
-  overflow-x: auto;
-  padding: 12px;
-}
-
-.docs-markdown :deep(code) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  border-radius: 4px;
-  font-size: 0.9em;
-  padding: 0.15em 0.35em;
-}
-
-.docs-markdown :deep(pre code) {
-  background: transparent;
-  padding: 0;
-}
-
-.docs-markdown :deep(blockquote) {
-  border-left: 4px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  padding-left: 12px;
-}
-
-.docs-markdown :deep(img) {
-  max-width: 100%;
-}
-
-.docs-markdown :deep(table) {
-  border-collapse: collapse;
-  display: block;
-  overflow-x: auto;
-  width: 100%;
-}
-
-.docs-markdown :deep(th),
-.docs-markdown :deep(td) {
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  padding: 6px 10px;
-}
-
-.docs-markdown :deep(th) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
 }
 
 @media (max-width: 700px) {

@@ -246,6 +246,9 @@ class FaissVecDB(BaseVecDB):
         fetched_docs = await self.document_storage.get_documents(
             metadata_filters=metadata_filters or {},
             ids=indices[0],
+            # The ids already bound the result set. Without this, the storage
+            # default limit silently drops ranked candidates when fetch_k > 100.
+            limit=None,
         )
         if not fetched_docs:
             return []

@@ -162,7 +162,9 @@ class AstrBotCoreLifecycle:
         await self.db.initialize()
         button_callback_db_path = getattr(self.db, "db_path", None)
         if isinstance(button_callback_db_path, (str, Path)):
-            configure_button_callback_registry(button_callback_db_path)
+            await asyncio.to_thread(
+                configure_button_callback_registry, button_callback_db_path
+            )
         if sp.db_helper is self.db:
             await sp.initialize()
 
@@ -379,7 +381,10 @@ class AstrBotCoreLifecycle:
                 logger.info(
                     f"hook(on_astrbot_loaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
                 )
-                await handler.handler()
+                with self.star_context.service._lifecycle():
+                    await handler.handler()
+            except asyncio.CancelledError:
+                raise
             except BaseException:
                 logger.error(traceback.format_exc())
 
@@ -394,6 +399,9 @@ class AstrBotCoreLifecycle:
         # 请求停止所有正在运行的异步任务
         for task in self.curr_tasks:
             task.cancel()
+
+        if event_bus := getattr(self, "event_bus", None):
+            await event_bus.close()
 
         if self.cron_manager:
             await self.cron_manager.shutdown()
@@ -412,6 +420,9 @@ class AstrBotCoreLifecycle:
                 logger.warning(
                     f"插件 {plugin.name} 未被正常终止 {e!s}, 可能会导致资源泄露等问题。",
                 )
+
+        if isinstance(context, Context):
+            await context.service._drain_components()
 
         await self.provider_manager.terminate()
         await self.platform_manager.terminate()
@@ -433,6 +444,7 @@ class AstrBotCoreLifecycle:
         from astrbot.core.utils.trace_store import close_trace_store
 
         await asyncio.to_thread(close_trace_store)
+        await self.db.chat_usage_writer.close()
         try:
             await self.db.engine.dispose()
         except Exception as e:
@@ -440,6 +452,8 @@ class AstrBotCoreLifecycle:
 
     async def restart(self) -> None:
         """重启 AstrBot 核心生命周期管理类, 终止各个管理器并重新加载平台实例"""
+        if event_bus := getattr(self, "event_bus", None):
+            await event_bus.close()
         context = getattr(self, "star_context", None)
         if isinstance(context, Context):
             await context.agent.close()
@@ -454,6 +468,7 @@ class AstrBotCoreLifecycle:
         if sp.db_helper is self.db:
             await sp.close()
         self.dashboard_shutdown_event.set()
+        await self.db.chat_usage_writer.close()
         threading.Thread(
             target=restart_process,
             name="restart",
