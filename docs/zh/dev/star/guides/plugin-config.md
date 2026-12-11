@@ -391,7 +391,11 @@ class GreetingPlugin(Star):
 
 ### 模型选择器 {#provider}
 
-三种选择器分别列出已配置的对话、语音识别和语音合成模型，保存提供商 ID。截图展示对话模型选择菜单，候选项为演示数据。
+单选菜单按类型列出已配置的提供商，字段保存所选提供商实例的 ID。除了下例中的对话、语音识别和语音合成，`_special` 还支持：
+
+- `select_provider_embedding`：嵌入
+- `select_provider_rerank`：重排序
+- `select_provider_decision`：判断
 
 ```json
 {
@@ -415,6 +419,8 @@ class GreetingPlugin(Star):
   }
 }
 ```
+
+截图展示对话模型选择菜单，候选项为演示数据。
 
 ![模型选择器](./images/plugin-config-provider.png)
 

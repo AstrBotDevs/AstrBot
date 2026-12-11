@@ -8,9 +8,7 @@ containers).
 from __future__ import annotations
 
 import asyncio
-import io
 import json
-import tarfile
 from typing import Any
 
 import aiodocker
@@ -153,58 +151,16 @@ class BayContainerManager:
         if self._container is None:
             return ""
 
-        try:
-            # Read credentials.json from container filesystem
-            tar_stream = await self._container.get_archive("/app/data/credentials.json")
-            # get_archive returns (tar_data, stat)
-            tar_data = tar_stream
-
-            if isinstance(tar_data, dict):
-                raw = tar_data.get("data", b"")
-            elif isinstance(tar_data, tuple):
-                # (stream, stat_info)
-                raw = b""
-                stream = tar_data[0]
-                if hasattr(stream, "read"):
-                    raw = await stream.read()
-                elif isinstance(stream, bytes):
-                    raw = stream
-                else:
-                    # It might be a chunked response
-                    chunks = []
-                    async for chunk in stream:
-                        chunks.append(chunk)
-                    raw = b"".join(chunks)
-            else:
-                raw = tar_data if isinstance(tar_data, bytes) else b""
-
-            if not raw:
-                logger.debug("[BayManager] Empty tar response from container")
-                return ""
-
-            tario = io.BytesIO(raw)
-            with tarfile.open(fileobj=tario) as tar:
-                for member in tar.getmembers():
-                    f = tar.extractfile(member)
-                    if f:
-                        creds = json.loads(f.read().decode("utf-8"))
-                        api_key = creds.get("api_key", "")
-                        if api_key:
-                            masked = (
-                                f"{api_key[:8]}..."
-                                if len(api_key) >= 10
-                                else "redacted"
-                            )
-                            logger.info(
-                                "[BayManager] Auto-discovered Bay API key: %s",
-                                masked,
-                            )
-                        return api_key
-        except Exception as exc:
-            logger.debug(
-                "[BayManager] Failed to read credentials from container: %s", exc
-            )
-
+        with await self._container.get_archive("/app/data/credentials.json") as tar:
+            for member in tar.getmembers():
+                f = tar.extractfile(member)
+                if f is None:
+                    continue
+                api_key = json.loads(f.read().decode("utf-8")).get("api_key", "")
+                if api_key:
+                    masked = f"{api_key[:8]}..." if len(api_key) >= 10 else "redacted"
+                    logger.info("[BayManager] Auto-discovered Bay API key: %s", masked)
+                return api_key
         return ""
 
     async def close_client(self) -> None:

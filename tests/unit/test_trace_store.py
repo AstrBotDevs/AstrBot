@@ -10,9 +10,9 @@ import sqlite3
 import threading
 import time
 import weakref
-from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from opentelemetry.sdk.trace import Span, TracerProvider
@@ -379,16 +379,16 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
     dropped = AstrMessageEvent("", message, platform, "room")
     healthy = AstrMessageEvent("", message, platform, "other-room")
     routes = {
-        dropped.unified_msg_origin: {"id": "isolate" if reroute else "missing"},
-        "qq:GroupMessage:alice_room": {"id": "missing"},
-        healthy.unified_msg_origin: {"id": "healthy"},
+        dropped.unified_msg_origin: {"id": "isolate", "name": "Isolation profile"}
+        if reroute
+        else {"id": "missing", "name": "Missing profile"},
+        "qq:GroupMessage:alice_room": {"id": "missing", "name": "Missing profile"},
+        healthy.unified_msg_origin: {"id": "healthy", "name": "Healthy profile"},
     }
-    processed = asyncio.Event()
     executed = []
 
     async def execute(event):
         executed.append(event)
-        processed.set()
 
     schedulers = {
         "isolate": SimpleNamespace(
@@ -401,24 +401,23 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
             ctx=SimpleNamespace(astrbot_config={}), execute=execute
         ),
     }
-    queue = asyncio.Queue()
+    queue = AsyncMock(spec=asyncio.Queue)
+    queue.get.side_effect = [dropped, healthy, asyncio.CancelledError]
     bus = EventBus(queue, schedulers, SimpleNamespace(get_conf_info=routes.__getitem__))
-    queue.put_nowait(dropped)
-    queue.put_nowait(healthy)
-    dispatch = asyncio.create_task(bus.dispatch())
-    try:
-        await asyncio.wait_for(processed.wait(), timeout=2)
-    finally:
-        dispatch.cancel()
-        with suppress(asyncio.CancelledError):
-            await dispatch
+    with pytest.raises(asyncio.CancelledError):
+        await bus.dispatch()
+    await asyncio.gather(*list(bus._pending_tasks))
 
     assert executed == [healthy]
+    assert not bus._pending_tasks
     assert dropped.session_id == ("alice_room" if reroute else "room")
     frames = [
         frame for frame in live if frame["trace"]["trace_id"] == dropped.trace.trace_id
     ]
     assert frames[0]["trace"]["state"] == "running"
+    assert "astrbot.config_name" not in frames[0]["trace"]["attributes"]
+    assert frames[1]["trace"]["state"] == "running"
+    assert frames[1]["trace"]["attributes"]["astrbot.config_name"] == "Missing profile"
     assert frames[-1]["trace"]["state"] == "completed"
     assert await asyncio.to_thread(persisted.flush)
     stored = persisted.get_trace(dropped.trace.trace_id)
@@ -436,6 +435,10 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
         "Message discarded: no pipeline scheduler for the selected profile."
     )
     assert root["attributes"]["astrbot.error"] == root["status"]["message"]
+    assert root["attributes"]["astrbot.config_name"] == "Missing profile"
+    stored_healthy = persisted.get_trace(healthy.trace.trace_id)
+    assert stored_healthy is not None
+    assert stored_healthy["trace"]["attributes"]["astrbot.config_name"] == "Healthy profile"
 
 
 def test_trace_cleanup_matches_exact_adapter(persisted, capture):

@@ -232,30 +232,75 @@ class LLMSummaryCompressor:
             total_tokens,
         )
 
-        # The latest user message is the active request. Keep its whole round
-        # exact even when the ratio is 0 or the ratio budget would otherwise
-        # summarize every round.
-        if messages and messages[-1].role == "user" and old_rounds:
-            latest_old_round = old_rounds[-1]
-            if latest_old_round and latest_old_round[-1] is messages[-1]:
-                old_rounds = old_rounds[:-1]
-                recent_rounds = [latest_old_round, *recent_rounds]
+        if not messages:
+            return messages
+        trailing = next(
+            (
+                m
+                for m in reversed(messages)
+                if not (m.role == "user" and m._turn_continuation)
+            ),
+            messages[-1],
+        )
+        is_tool_loop = trailing.role == "tool" or (
+            trailing.role == "assistant" and bool(trailing.tool_calls)
+        )
+        if (
+            (messages[-1].role == "user" or is_tool_loop)
+            and old_rounds
+            and old_rounds[-1]
+            and old_rounds[-1][-1] is messages[-1]
+        ):
+            old_rounds, recent_rounds = (
+                old_rounds[:-1],
+                [old_rounds[-1], *recent_rounds],
+            )
 
-        if not old_rounds:
-            if recent_rounds and messages and messages[-1].role == "user":
+        def _has_summarizable(rnds: list[list[Message]]) -> bool:
+            return any(m.role != "system" and not m._no_save for r in rnds for m in r)
+
+        if not _has_summarizable(old_rounds) and len(recent_rounds) > 1:
+            old_rounds, recent_rounds = (
+                [*old_rounds, *recent_rounds[:-1]],
+                recent_rounds[-1:],
+            )
+
+        if not _has_summarizable(old_rounds):
+            if recent_rounds and messages[-1].role == "user" and not is_tool_loop:
                 return messages
-            old_rounds = message_rounds
-            recent_rounds = []
+            active = recent_rounds[-1] if is_tool_loop and recent_rounds else []
+            tail_start = next(
+                (
+                    i
+                    for i in range(len(active) - 1, -1, -1)
+                    if active[i].role == "assistant" and active[i].tool_calls
+                ),
+                0,
+            )
+            prefix = active[:tail_start]
+            keep = [
+                m
+                for m in prefix
+                if m.role == "user"
+                and not (
+                    m._turn_continuation
+                    and isinstance(m.content, list)
+                    and any(getattr(p, "type", None) != "text" for p in m.content)
+                )
+            ]
+            if keep and any(
+                m.role not in {"user", "system"} and not m._no_save for m in prefix
+            ):
+                old_rounds, recent_rounds = (
+                    [*old_rounds, prefix],
+                    [[*keep, *active[tail_start:]]],
+                )
+            else:
+                old_rounds, recent_rounds = message_rounds, []
+            if not _has_summarizable(old_rounds):
+                return messages
 
         summary_contexts = [msg for rnd in old_rounds for msg in rnd]
-        if not any(msg.role != "system" for msg in summary_contexts):
-            if recent_rounds and messages and messages[-1].role == "user":
-                return messages
-            old_rounds = message_rounds
-            recent_rounds = []
-            summary_contexts = [msg for rnd in old_rounds for msg in rnd]
-            if not any(msg.role != "system" for msg in summary_contexts):
-                return messages
 
         summary_contexts = [
             Message.model_validate(item)
@@ -290,29 +335,43 @@ class LLMSummaryCompressor:
         )
         log_context_sanitize_stats(sanitize_stats)
 
-        # Generate summary. A single attempt is enough: on failure the caller
-        # falls back to truncation, so retrying (e.g. on an exhausted quota)
-        # would only hold up the reply.
+        # Generate summary with a single request, retrying once text-only if
+        # multimodal context fails and media blocks can be stripped.
         response = None
         status = "failed"
         error_code = None
         event_id = new_event_id()
         try:
-            response = await self.provider.text_chat(
-                contexts=sanitized_summary_contexts,
-                request_max_retries=1,
-            )
-            status = "failed" if response.role == "err" else "completed"
-            summary_content = (response.completion_text or "").strip()
+            attempts = [sanitized_summary_contexts]
+            for idx, attempt_contexts in enumerate(attempts):
+                try:
+                    response = await self.provider.text_chat(
+                        contexts=attempt_contexts,
+                        request_max_retries=1,
+                    )
+                    error_code = None
+                    status = "failed" if response.role == "err" else "completed"
+                    summary_content = (response.completion_text or "").strip()
+                    if status == "completed":
+                        break
+                except asyncio.CancelledError:
+                    response, status = None, "cancelled"
+                    raise
+                except Exception as e:
+                    response, error_code = None, type(e).__name__
+                    logger.error(f"LLM context compression returned an error: {e}")
+
+                if idx == 0:
+                    text_only, stats = sanitize_contexts_by_modalities(
+                        sanitized_summary_contexts, ["text", "tool_use"]
+                    )
+                    if stats.fixed_image_blocks or stats.fixed_audio_blocks:
+                        logger.warning(
+                            "LLM context compression failed with media; retrying text-only."
+                        )
+                        attempts.append(text_only)
             if status == "failed":
                 return messages
-        except asyncio.CancelledError:
-            status = "cancelled"
-            raise
-        except Exception as e:
-            error_code = type(e).__name__
-            logger.error(f"LLM context compression returned an error: {e}")
-            return messages
         finally:
             if self.request_event_emitter:
                 payload = {

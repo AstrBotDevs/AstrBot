@@ -1,5 +1,6 @@
 ﻿{
   "title": "Трассировка (Trace)",
+  "configProfile": "Профиль конфигурации",
   "autoScroll": {
     "enabled": "Автопрокрутка: ВКЛ",
     "disabled": "Автопрокрутка: ВЫКЛ"

@@ -23,6 +23,7 @@ def mock_db():
     """Create a mock database."""
     db = MagicMock()
     db.initialize = AsyncMock()
+    db.chat_usage_writer.close = AsyncMock()
     return db
 
 
@@ -127,6 +128,7 @@ class TestAstrBotCoreLifecycleStop:
 
         # Should not raise
         await lifecycle.stop()
+        mock_db.chat_usage_writer.close.assert_awaited_once()
 
 
 class TestAstrBotCoreLifecycleTaskWrapper:
@@ -626,27 +628,18 @@ class TestAstrBotCoreLifecycleStart:
             patch(
                 "astrbot.core.core_lifecycle.star_handlers_registry"
             ) as mock_registry,
+            patch(
+                "astrbot.core.core_lifecycle.create_event_loop_diagnostic_tasks",
+                return_value=[],
+            ),
             patch("astrbot.core.core_lifecycle.logger"),
         ):
             mock_registry.get_handlers_by_event_type = MagicMock(return_value=[])
 
-            # Create a task that completes quickly for testing
-            async def quick_task():
-                return
+            await lifecycle.start()
 
-            # Run start but cancel after a brief moment to avoid hanging
-            start_task = asyncio.create_task(lifecycle.start())
-
-            # Give it a moment to start
-            await asyncio.sleep(0.01)
-
-            # Cancel the start task
-            start_task.cancel()
-
-            try:
-                await start_task
-            except asyncio.CancelledError:
-                pass
+        lifecycle.event_bus.dispatch.assert_awaited_once()
+        assert len(lifecycle.curr_tasks) == 1
 
     @pytest.mark.asyncio
     async def test_start_calls_on_astrbot_loaded_hook(self, mock_log_broker, mock_db):
@@ -691,6 +684,10 @@ class TestAstrBotCoreLifecycleStart:
                 "astrbot.core.core_lifecycle.star_handlers_registry"
             ) as mock_registry,
             patch(
+                "astrbot.core.core_lifecycle.create_event_loop_diagnostic_tasks",
+                return_value=[],
+            ),
+            patch(
                 "astrbot.core.core_lifecycle.star_map",
                 {"test_module": MagicMock(name="Test Handler")},
             ),
@@ -700,18 +697,11 @@ class TestAstrBotCoreLifecycleStart:
                 return_value=[mock_handler]
             )
 
-            # Run start but cancel after a brief moment
-            start_task = asyncio.create_task(lifecycle.start())
-            await asyncio.sleep(0.01)
-            start_task.cancel()
+            await lifecycle.start()
 
-            try:
-                await start_task
-            except asyncio.CancelledError:
-                pass
-
-            # Verify handler was called
+            # Verify handler and event bus dispatch were awaited deterministically
             mock_handler.handler.assert_awaited_once()
+            lifecycle.event_bus.dispatch.assert_awaited_once()
 
 
 class TestAstrBotCoreLifecycleStopAdditional:
@@ -865,6 +855,7 @@ class TestAstrBotCoreLifecycleRestart:
             lifecycle.provider_manager.terminate.assert_awaited_once()
             lifecycle.platform_manager.terminate.assert_awaited_once()
             lifecycle.kb_manager.terminate.assert_awaited_once()
+            mock_db.chat_usage_writer.close.assert_awaited_once()
 
             # Verify thread was started
             mock_threading.Thread.assert_called_once()
