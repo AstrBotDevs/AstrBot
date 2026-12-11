@@ -1889,6 +1889,15 @@
         "description": "URL コンテキスト機能を有効化",
         "hint": "関数ツールとの併用は Gemini 3 以降のモデルのみ対応しています。"
       },
+      "gm_vertexai": {
+        "description": "Vertex AI を有効化"
+      },
+      "gm_vertex_project": {
+        "description": "Vertex AI プロジェクト ID"
+      },
+      "gm_vertex_location": {
+        "description": "Vertex AI ロケーション"
+      },
       "gm_safety_settings": {
         "description": "セーフティフィルター",
         "hint": "モデル入力のコンテンツセーフティフィルターレベルを設定します。レベルは NONE（ブロックしない）、HIGH（高リスク時にブロック）、MEDIUM_AND_ABOVE（中リスク以上をブロック）、LOW_AND_ABOVE（低リスク以上をブロック）です。詳細は Gemini API ドキュメントを参照してください。",

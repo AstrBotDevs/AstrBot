@@ -2701,6 +2701,20 @@ CONFIG_METADATA_2 = {
                         "type": "bool",
                         "hint": "仅 Gemini 3 及以上模型支持与函数工具同时使用",
                     },
+                    "gm_vertexai": {
+                        "description": "启用 Vertex AI",
+                        "type": "bool",
+                    },
+                    "gm_vertex_project": {
+                        "description": "Vertex AI 项目 ID",
+                        "type": "string",
+                        "condition": {"gm_vertexai": True},
+                    },
+                    "gm_vertex_location": {
+                        "description": "Vertex AI 区域",
+                        "type": "string",
+                        "condition": {"gm_vertexai": True},
+                    },
                     "gm_safety_settings": {
                         "description": "安全过滤器",
                         "type": "object",
@@ -3437,6 +3451,18 @@ CONFIG_METADATA_2 = {
             "kb_agentic_mode": {"type": "bool"},
         },
     },
+}
+
+_provider_templates = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
+    "config_template"
+]
+_provider_templates["Google Vertex AI"] = {
+    **_provider_templates["Google Gemini"],
+    "id": "google_vertex_ai",
+    "api_base": "",
+    "gm_vertexai": True,
+    "gm_vertex_project": "",
+    "gm_vertex_location": "global",
 }
 
 

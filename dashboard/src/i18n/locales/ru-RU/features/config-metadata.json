@@ -1889,6 +1889,15 @@
                 "description": "Включить контекст URL",
                 "hint": "Одновременное использование с инструментами функций поддерживается только моделями Gemini 3 и новее."
             },
+            "gm_vertexai": {
+                "description": "Включить Vertex AI"
+            },
+            "gm_vertex_project": {
+                "description": "ID проекта Vertex AI"
+            },
+            "gm_vertex_location": {
+                "description": "Регион Vertex AI"
+            },
             "gm_safety_settings": {
                 "description": "Фильтры безопасности",
                 "hint": "Настройка уровня фильтрации контента. См. документацию Gemini API.",
