@@ -101,14 +101,36 @@ class MyPlugin(Star):
 
 ![command-with-param](https://files.astrbot.app/docs/en/dev/star/guides/command-with-param.svg)
 
-AstrBot will automatically parse command parameters for you.
+AstrBot automatically parses command parameters from type annotations. To capture all remaining text (including spaces) after preceding arguments, use `GreedyStr`:
 
 ```python
+from astrbot.core.star.filter.command import GreedyStr
+
+
 @filter.command("add")
 async def add(self, event: AstrMessageEvent, a: int, b: int):
     # /add 1 2 -> Result is: 3
     yield event.plain_result(f"Wow! The answer is {a + b}!")
+
+
+@filter.command("echo", alias={"say"})
+async def echo(
+    self,
+    event: AstrMessageEvent,
+    count: int,
+    loud: bool = False,
+    text: GreedyStr,
+):
+    # GreedyStr must be last with NO default value; bool params must ALWAYS have a default!
+    yield event.plain_result((text.upper() if loud else text) * count)
 ```
+
+> [!WARNING]
+> **Command Parameter Parsing Caveats**:
+> - **Never give `GreedyStr` a default value**: writing `text: GreedyStr = ""` silently disables greedy capture. It must be the final parameter; when omitted by the user it receives `""`, and whitespace/newlines are collapsed to single spaces.
+> - **Always give `bool` parameters a default value**: an uninitialized `flag: bool` falls back to `bool(raw_str)`, turning `"false"` into `True`. Supply `flag: bool = False` (or `True`) to parse `"true"`/`"yes"`/`"1"` and `"false"`/`"no"`/`"0"`.
+> - **Annotate all required parameters**: unannotated required params (`async def cmd(self, event, arg)`) raise `TypeError`. Parameters defaulting to `None` (`arg: str | None = None`) auto-cast digit-only strings to `int`.
+> - **Never stack two `@filter.command(...)` decorators** on the same method (AND logic prevents matching); use `alias={"a", "b"}` instead.
 
 ## Command Groups
 
@@ -116,7 +138,7 @@ Command groups help you organize commands.
 
 ```python
 @filter.command_group("math")
-def math():
+def math(self):
     pass
 
 
@@ -155,12 +177,12 @@ math
 
 
 @filter.command_group("math")
-def math():
+def math(self):
     pass
 
 
 @math.group("calc")  # Note: this is group, not command_group
-def calc():
+def calc(self):
     pass
 
 
@@ -179,6 +201,11 @@ async def calc_help(self, event: AstrMessageEvent):
     # /math calc help
     yield event.plain_result("This is a calculator plugin with add and sub commands.")
 ```
+
+> [!WARNING]
+> **Decorator Stacking Order on Command Groups**:
+> - Place `@filter.custom_filter(MyGroupFilter)` **above** `@filter.command_group(...)`, and place `@group.custom_filter(MySubFilter)` **above** `@group.command(...)` (putting it below silently drops the filter).
+> - Never place `@filter.permission_type(...)` **above** `@filter.command_group(...)` (raises `AttributeError` at import time); apply it to each `@group.command(...)` subcommand instead.
 
 ## Command Aliases
 
@@ -213,7 +240,7 @@ async def on_private_message(self, event: AstrMessageEvent):
     yield event.plain_result("Received a private message.")
 ```
 
-`EventMessageType` is an `Enum` type that contains all event types. Current event types are `PRIVATE_MESSAGE` and `GROUP_MESSAGE`.
+`EventMessageType` is an `enum.Flag` bitflag enum (combinable with `|`) containing `GROUP_MESSAGE`, `PRIVATE_MESSAGE`, `OTHER_MESSAGE`, and `ALL`.
 
 #### Messaging Platform
 
@@ -226,18 +253,72 @@ async def on_aiocqhttp(self, event: AstrMessageEvent):
     yield event.plain_result("Received a message")
 ```
 
-In the current version, `PlatformAdapterType` supports the following values: `AIOCQHTTP`, `QQOFFICIAL`, `QQOFFICIAL_WEBHOOK`, `TELEGRAM`, `WECOM`, `WECOM_AI_BOT`, `LARK`, `DINGTALK`, `DISCORD`, `SLACK`, `KOOK`, `VOCECHAT`, `WEIXIN_OFFICIAL_ACCOUNT`, `SATORI`, `MISSKEY`, `LINE`, `MATRIX`, `WEIXIN_OC`, `MATTERMOST`, `WEBCHAT`, `ALL`.
+In the current version, `PlatformAdapterType` supports these 20 built-in enum adapters: `AIOCQHTTP`, `QQOFFICIAL`, `QQOFFICIAL_WEBHOOK`, `TELEGRAM`, `WECOM`, `WECOM_AI_BOT`, `LARK`, `DINGTALK`, `DISCORD`, `SLACK`, `KOOK`, `VOCECHAT`, `WEIXIN_OFFICIAL_ACCOUNT`, `SATORI`, `MISSKEY`, `LINE`, `MATRIX`, `WEIXIN_OC`, `MATTERMOST`, `WEBCHAT`, `ALL`.
 
-#### Admin Commands
+> [!NOTE]
+> `@filter.platform_adapter_type(...)` only matches the built-in enum adapters above; custom third-party adapter names always evaluate to `False`. Match custom adapters by checking `event.get_platform_name()` inside your handler or a `CustomFilter`.
+
+#### Permission Filter
 
 ```python
-@filter.permission_type(filter.PermissionType.ADMIN)
+@filter.permission_type(filter.PermissionType.ADMIN, raise_error=True)
 @filter.command("test")
 async def test(self, event: AstrMessageEvent):
-    pass
+    yield event.plain_result("Admins only")
 ```
 
-Only admins can use the `test` command.
+`PermissionType` supports (pass `raise_error=False` to skip silently without sending a denial message):
+
+- `PermissionType.ADMIN`: AstrBot global administrators (`admins_id`) only
+- `PermissionType.MEMBER`: regular members and administrators
+- `PermissionType.GROUP_ADMIN` (`>= v4.28.1`): AstrBot global administrators in group chats, allowed for everyone in private chats (**does not** check platform-native group admin roles)
+- `PermissionType.SHARED_GROUP_ADMIN` (`>= v4.28.1`): AstrBot global administrators in shared (non-isolated) group chats; allowed in private or isolated sessions
+
+> [!WARNING]
+> **Never combine `PermissionType` flags with `|`** (e.g., `PermissionType.ADMIN | PermissionType.GROUP_ADMIN`): the filter uses `==` comparison and falls through to `True`, silently allowing every user!
+
+#### Regex Matching
+
+Match message text with `@filter.regex()` (uses `re.search` since `v4.19.3`; supports compiled `re.Pattern` since `v4.23.5`):
+
+```python
+import re
+
+
+@filter.regex(r"^weather\s+(.+)$")
+async def on_weather(self, event: AstrMessageEvent):
+    match = re.search(r"^weather\s+(.+)$", event.message_str.strip())
+    city = match.group(1) if match else ""
+    yield event.plain_result(f"Query received: {city}")
+```
+
+> [!NOTE]
+> `@filter.regex()` matches `event.get_message_str().strip()` **after** `wake_prefix` stripping and does **not** inject capture groups as handler arguments; re-run `re.search()` inside the handler when extracting groups.
+
+#### Custom Filter (`>= v3.4.28`)
+
+Subclass `filter.CustomFilter` and implement `filter(self, event, cfg) -> bool`. Custom filters can be combined with `&` and `|`:
+
+```python
+from astrbot.api import AstrBotConfig
+from astrbot.api.event import AstrMessageEvent, filter
+
+
+class VipOnlyFilter(filter.CustomFilter):
+    def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
+        return event.get_sender_id() in {"10001", "10002"}
+
+
+@filter.custom_filter(VipOnlyFilter)  # Pass the class for a single filter, not VipOnlyFilter()
+# Combining 2 zero-arg classes works: @filter.custom_filter(FilterA & FilterB)
+# Chaining 3+ filters (or parameterized filters) requires instances: @filter.custom_filter(FilterA() & FilterB() & FilterC())
+@filter.command("vip")
+async def vip_cmd(self, event: AstrMessageEvent):
+    yield event.plain_result("VIP command")
+```
+
+> [!NOTE]
+> Passing a single `CustomFilter()` instance raises `TypeError`, whereas chaining 3 or more filters requires instantiating all operands (`FilterA() & FilterB() & FilterC()`). `raise_error` on `CustomFilter` is currently ignored (returning `False` skips silently).
 
 ### Multiple Filters
 
@@ -252,20 +333,65 @@ async def helloworld(self, event: AstrMessageEvent):
 
 ### Event Hooks
 
-> [!TIP]
-> Event hooks do not support being used together with @filter.command, @filter.command_group, @filter.event_message_type, @filter.platform_adapter_type, or @filter.permission_type.
+> [!WARNING]
+> - Event hooks **cannot** be combined with `@filter.command`, `@filter.command_group`, `@filter.event_message_type`, `@filter.platform_adapter_type`, or `@filter.permission_type`.
+> - **Never place any `yield` statement inside a lifecycle hook** (even in an unreachable branch), as Python compiles it into an async generator and triggers `AssertionError` at runtime. Use `await event.send(...)` or `await self.context.send_message(...)` instead.
 
 #### On Bot Initialization Complete
 
-> Available after v3.4.34
+> Available since `v3.4.35` (cold boot only—never fires on hot-reload or runtime plugin install)
 
 ```python
-from astrbot.api.event import filter, AstrMessageEvent
+from astrbot.api.event import filter
 
 
 @filter.on_astrbot_loaded()
 async def on_astrbot_loaded(self):
-    print("AstrBot initialization complete")
+    self.logger.info("AstrBot initialization complete")
+```
+
+#### On Platform Adapter Loaded
+
+> Available since `v4.1.0` (fires **once per platform adapter instance** on startup and every platform reload—keep logic idempotent)
+
+```python
+@filter.on_platform_loaded()
+async def on_platform_loaded(self):
+    self.logger.info("Platform adapters loaded")
+```
+
+#### Plugin Load / Unload & Error Hooks
+
+> `on_plugin_error` is available since `v4.17.5`; `on_plugin_loaded` and `on_plugin_unloaded` are available since `v4.18.2`.
+
+```python
+from astrbot.core.star import StarMetadata
+
+
+@filter.on_plugin_loaded()
+async def on_plugin_loaded(self, metadata: StarMetadata):
+    # Also fires for disabled plugins where metadata.activated is False and star_cls is None
+    if metadata.activated and metadata.star_cls is not None:
+        self.logger.info("Plugin loaded: %s", metadata.name)
+
+
+@filter.on_plugin_unloaded()
+async def on_plugin_unloaded(self, metadata: StarMetadata):
+    self.logger.info("Plugin unloaded: %s", metadata.name)
+
+
+@filter.on_plugin_error()
+async def on_plugin_error(
+    self,
+    event: AstrMessageEvent,
+    plugin_name: str | None,
+    handler_name: str,
+    error: Exception,
+    traceback_text: str,
+):
+    # Fires only for AdapterMessageEvent message handlers (not hooks, llm_tool, initialize/terminate, or background tasks)
+    self.logger.error("Plugin %s.%s failed: %s", plugin_name, handler_name, error)
+    # Call event.stop_event() to suppress the default error reply
 ```
 
 #### On Waiting for LLM Request
@@ -283,7 +409,7 @@ async def on_waiting_llm(self, event: AstrMessageEvent):
     await event.send(event.plain_result("🤔 Waiting for request..."))
 ```
 
-> You cannot use yield to send messages here. If you need to send, please use the `event.send()` method directly.
+> You cannot use yield to send messages here; use `event.send()` directly. Calling `event.stop_event()` inside `on_waiting_llm_request` or `on_llm_request` cancels the pending LLM request.
 
 #### On LLM Request
 
@@ -333,7 +459,7 @@ async def my_custom_hook_1(
 >     )
 > ```
 >
-> If the appended content should only affect the current LLM request and should not be persisted into conversation history, call `.mark_as_temp()` to mark it as temporary:
+> If the appended content should only affect the current LLM request and should not be persisted into conversation history, call `.mark_as_temp()` (`>= v4.24.2`) to mark it as temporary:
 >
 > ```python
 > req.extra_user_content_parts.append(
@@ -349,7 +475,7 @@ async def my_custom_hook_1(
 
 After the LLM request completes, the `on_llm_response` hook is triggered.
 
-You can obtain the `ProviderResponse` object and modify it.
+You can obtain the `LLMResponse` object and modify it.
 
 ```python
 from astrbot.api.event import filter, AstrMessageEvent
@@ -390,7 +516,7 @@ async def on_agent_begin(
 
 #### Before LLM Tool Call
 
-> Requires AstrBot version > v4.23.1
+> Requires AstrBot `>= v4.12.2` (since `v4.30.0`, MCP tools use the unified `mcp__<server>__<tool>` naming convention)
 
 When the Agent is about to call an LLM tool, the `on_using_llm_tool` hook is triggered.
 
@@ -413,11 +539,11 @@ async def on_using_llm_tool(
     print(tool.name, tool_args)
 ```
 
-> You cannot use yield to send messages here. If you need to send, please use the `event.send()` method directly.
+> You cannot use yield to send messages here; use `event.send()` directly. Note that `on_using_llm_tool` supports logging, telemetry, and in-place mutation of `tool_args`, but **cannot block tool execution** (`event.stop_event()` and raised exceptions are ignored).
 
 #### After LLM Tool Call
 
-> Requires AstrBot version > v4.23.1
+> Requires AstrBot `>= v4.12.2`
 
 After the LLM tool call completes, the `on_llm_tool_respond` hook is triggered.
 
@@ -488,6 +614,8 @@ import astrbot.api.message_components as Comp
 @filter.on_decorating_result()
 async def on_decorating_result(self, event: AstrMessageEvent):
     result = event.get_result()
+    if result is None:
+        return  # An earlier higher-priority hook may have cleared the result
     chain = result.chain
     print(chain)  # Print the message chain
     chain.append(
@@ -495,11 +623,11 @@ async def on_decorating_result(self, event: AstrMessageEvent):
     )  # Add an exclamation mark at the end of the message chain
 ```
 
-> You cannot use yield to send messages here. This hook is only for decorating event.get_result().chain. If you need to send, please use the `event.send()` method directly.
+> You cannot use yield here; use `event.send()` for extra messages. This hook runs only for passive `yield`ed replies (not `event.send()` / `context.send_message()`; in streaming mode it runs only at `STREAMING_FINISH`).
 
 #### After Message Sent
 
-After a message is sent to the messaging platform, the `after_message_sent` hook is triggered.
+Triggered after a non-streaming yielded reply is sent to the platform (does not fire for streams, direct `event.send()` / `context.send_message()`, or skipped empty chains; `event.get_result()` is still populated).
 
 ```python
 from astrbot.api.event import filter, AstrMessageEvent
@@ -530,9 +658,18 @@ async def check_ok(self, event: AstrMessageEvent):
     ok = self.check()  # Your own logic
     if not ok:
         yield event.plain_result("Check failed")
-        event.stop_event()  # Stop event propagation
+        event.stop_event()  # Always yield BEFORE calling stop_event()
 ```
 
-When event propagation is stopped, all subsequent steps will not be executed.
+> [!WARNING]
+> **Never call `event.stop_event()` before `yield`, and never write `yield event.plain_result("Check failed").stop_event()`!** When `event.is_stopped()` is already `True`, the pipeline halts before `ResultDecorateStage` and `RespondStage`, silently dropping the reply.
 
-Assuming there's a plugin A, after A terminates event propagation, all subsequent operations will not be executed, such as executing other plugins' handlers or requesting the LLM.
+When event propagation is stopped, all subsequent steps are skipped.
+
+To suppress only AstrBot's default LLM pipeline while letting other plugins continue:
+
+- Any `yield`ed reply or `await event.send(...)` automatically marks a send operation and suppresses the default LLM.
+- If your handler returns **without** sending a reply and you do not want the default LLM to run, call `event.should_call_llm(True)` (`>= v3.4.31`; note the inverted boolean polarity: `True` **suppresses** the default LLM, `False` allows it) or `event.stop_event()`.
+
+> [!TIP]
+> See the [Plugin API & Version Reference](./api-reference.md) for all 16 `EventType` hooks, filter signatures, and `AstrMessageEvent` methods.

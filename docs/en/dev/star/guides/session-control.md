@@ -94,24 +94,29 @@ async def handle_empty_mention(self, event: AstrMessageEvent):
         finally:
             event.stop_event()
     except Exception as e:
-        logger.error("handle_empty_mention error: " + str(e))
+        self.logger.error("handle_empty_mention error: %s", e)
 ```
 
 Once the session controller is activated, messages subsequently sent by that sender will first be processed by the `empty_mention_waiter` function you defined above, until the session controller is stopped or times out.
+
+> [!WARNING]
+> **Decorator & Return Value Caveats**:
+> - `@session_waiter` must decorate a **2-argument** async function `(controller, event)` (typically an inner closure inside your handler). **Do not decorate a bound class method** `(self, controller, event)`, as `self` will be passed as `event` and crash.
+> - Extra `*args`/`**kwargs` passed to the waiter wrapper are ignored, and `await waiter_fn(event)` **always returns `None`**. Write collected state to an enclosing closure variable (`nonlocal` or a mutable container) to return data to the outer handler.
 
 ## SessionController
 
 Used by developers to control whether a session should end, and to retrieve message history chains.
 
-- keep(): Keep this session alive
-  - timeout (float): Required. Session timeout duration.
-  - reset_timeout (bool): When set to True, it resets the timeout; timeout must be > 0, if <= 0 the session ends immediately. When set to False, it maintains the original timeout; new timeout = remaining timeout + timeout (can be < 0)
-- stop(): End this session
-- get_history_chains() -> List[List[Comp.BaseMessageComponent]]: Retrieve message history chains
+- `keep(timeout: float = 0, reset_timeout: bool = False)`: Keep this session alive.
+  - `timeout` (`float`, default `0`): Duration in seconds. **Calling `controller.keep(reset_timeout=True)` without `timeout > 0` stops the session immediately.**
+  - `reset_timeout` (`bool`): When `True`, resets the timer to `timeout` (must be `> 0`); when `False`, adds `timeout` to the remaining time (may be negative).
+- `stop(error: Exception | None = None)`: End this session. If `error` is supplied, it is re-raised at the outer `await waiter_fn(event)` (uncaught exceptions inside the callback also stop the session and propagate).
+- `get_history_chains() -> list[list[Comp.BaseMessageComponent]]`: Retrieve recorded message history chains.
 
 ## Custom Session ID Filter
 
-By default, the AstrBot session controller uses `sender_id` (the sender's ID) as the identifier for distinguishing different sessions. If you want to treat an entire group as one session, you need to customize the session ID filter.
+By default (`DefaultSessionFilter`), the session controller keys sessions by **`event.unified_msg_origin`**. To customize grouping — for example, treating an entire group as one session even when conversation isolation is enabled, or isolating by `sender_id` — subclass `SessionFilter` and pass `session_filter`:
 
 ```py
 import astrbot.api.message_components as Comp
@@ -126,18 +131,23 @@ from astrbot.api.util import (
 
 # Using the handler from above
 # ...
-class CustomFilter(SessionFilter):
+class GroupSessionFilter(SessionFilter):
     def filter(self, event: AstrMessageEvent) -> str:
-        return (
-            event.get_group_id() if event.get_group_id() else event.unified_msg_origin
-        )
+        gid = event.get_group_id()
+        if gid:
+            # Always include platform_id to avoid cross-platform group ID collisions
+            return f"{event.get_platform_id()}:group:{gid}"
+        return event.unified_msg_origin
 
 
 await empty_mention_waiter(
-    event, session_filter=CustomFilter()
+    event, session_filter=GroupSessionFilter()
 )  # Pass in session_filter here
 # ...
 ```
+
+> [!WARNING]
+> The waiter registry (`USER_SESSIONS`) is a **single global dictionary shared across all plugins and platforms**. Starting a second waiter with the same key silently overwrites the first (stranding it until timeout). Always include `event.get_platform_id()` in custom `SessionFilter` keys and never return `""`.
 
 After this setup, when a user in a group sends a message, the session controller will treat the entire group as one session, and messages from other users in the group will also be considered part of the same session.
 

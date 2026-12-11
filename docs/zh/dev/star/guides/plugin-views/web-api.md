@@ -36,10 +36,26 @@ async def get_item(self, item_id: str):
     return json_response({"item_id": item_id})
 ```
 
-支持的动态片段：
+支持的动态片段（不支持 `<int:id>` 或 FastAPI `{id}`，捕获值一律为 `str`；路由按注册顺序线性匹配，静态路径请注册在 `<path:name>` 通配路由之前）：
 
 - `<name>`：匹配单个路径片段。
 - `<path:name>`：匹配后续多级路径。
+
+> [!WARNING]
+> **鉴权、方法与热重载清理要求**：
+> - `/api/v1/plugins/extensions/*` **强制要求 Dashboard JWT 或含 `plugin` scope 的 OpenAPI Key**，无法暴露无需鉴权的公开 Webhook（如需公开 Webhook，请使用平台适配器的 Unified Webhook 机制）。
+> - 仅路由 `GET`、`POST`、`PUT`、`PATCH`、`DELETE`（请求体上限 `128 MB`；`multipart/form-data` 缺少 `Content-Length` 返回 411；未匹配任何路由时返回 HTTP 200 的错误 JSON）。
+> - 处理器严格以 `view_handler(**path_params)` 调用（支持同步 `def` 与异步 `async def`），**切勿在函数签名中声明 `request` 形参**。
+> - 插件停用、卸载或重载**不会自动清理已注册的 Web API**，请在 `Star.terminate()` 中手动移除：
+>
+> ```python
+> async def terminate(self) -> None:
+>     prefix = f"/{PLUGIN_NAME}/"
+>     self.context.registered_web_apis[:] = [
+>         api for api in self.context.registered_web_apis
+>         if not api[0].startswith(prefix)
+>     ]
+> ```
 
 ## 请求对象
 
@@ -62,7 +78,7 @@ from astrbot.api.web import request
 | `request.content_type` | 请求 Content-Type |
 | `request.client_host` | 客户端地址 |
 | `request.path_params` | 路由动态参数字典 |
-| `request.query` | query 参数，支持 `get()` 和 `getlist()` |
+| `request.query` | query 参数（`PluginMultiDict`，重复键时 `get()` 返回**最后一个**值，需全部值请用 `getlist()`） |
 | `await request.body()` | 原始请求体 bytes |
 | `await request.json(default={})` | JSON 请求体，解析失败返回 default |
 | `await request.form()` | 表单字段，不含上传文件 |
@@ -106,8 +122,10 @@ async def import_file(self):
         / "imports"
     )
     target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / Path(upload.filename).name
-    await upload.save(target)
+    # upload.filename 可能为 None；upload.save() 不会自动创建父目录，超 max_bytes 抛 ValueError 子类
+    safe_name = Path(upload.filename or "upload.bin").name
+    target = target_dir / safe_name
+    await upload.save(target, max_bytes=10 * 1024 * 1024)
     return json_response(
         {
             "filename": upload.filename,
@@ -132,7 +150,7 @@ from astrbot.api.web import (
 )
 ```
 
-JSON 响应：
+JSON 响应（`json_response(None)` 返回 `{}`）：
 
 ```python
 return json_response({"saved": True})
@@ -159,12 +177,17 @@ SSE 响应：
 ```python
 import json
 
-from astrbot.api.web import stream_response
+from astrbot.api.web import request, stream_response
 
 
 async def stream_events(self):
+    # 务必在返回 stream_response 之前读取完所有 request.*！
+    # 进入异步生成器迭代时请求上下文已退出，在生成器内访问 request 会抛 RuntimeError。
+    topic = request.query.get("topic", "default")
+    user = request.username
+
     async def events():
-        yield f"data: {json.dumps({'state': 'started'})}\n\n"
+        yield f"data: {json.dumps({'state': 'started', 'topic': topic, 'user': user})}\n\n"
         yield f"data: {json.dumps({'state': 'done'})}\n\n"
 
     return stream_response(events())

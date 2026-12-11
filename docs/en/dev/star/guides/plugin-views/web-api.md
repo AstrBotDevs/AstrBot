@@ -36,10 +36,26 @@ async def get_item(self, item_id: str):
     return json_response({"item_id": item_id})
 ```
 
-Supported dynamic segments:
+Supported dynamic segments (Flask typed converters like `<int:id>` and FastAPI `{id}` are not supported; all params arrive as `str`; routes match in registration order, so register static paths before `<path:name>` catch-alls):
 
 - `<name>`: matches one path segment.
 - `<path:name>`: matches the remaining multi-segment path.
+
+> [!WARNING]
+> **Auth, HTTP Methods & Hot-Reload Cleanup**:
+> - `/api/v1/plugins/extensions/*` **always requires a Dashboard JWT or an OpenAPI key with the `plugin` scope**—unauthenticated public endpoints/webhooks cannot be created here (use a platform adapter's Unified Webhook for public webhooks).
+> - Only `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` are routed (128 MB max body size; `multipart/form-data` without `Content-Length` returns 411; unmatched routes return HTTP 200 with an error JSON payload).
+> - Handlers are invoked strictly as `view_handler(**path_params)` (sync or async)—**never declare a `request` parameter**.
+> - Disabling, unloading, or reloading a plugin does **not** remove registered routes; clean them up in `Star.terminate()`:
+>
+> ```python
+> async def terminate(self) -> None:
+>     prefix = f"/{PLUGIN_NAME}/"
+>     self.context.registered_web_apis[:] = [
+>         api for api in self.context.registered_web_apis
+>         if not api[0].startswith(prefix)
+>     ]
+> ```
 
 ## Request object
 
@@ -62,7 +78,7 @@ from astrbot.api.web import request
 | `request.content_type` | Request Content-Type |
 | `request.client_host` | Client address |
 | `request.path_params` | Dynamic route parameters |
-| `request.query` | Query parameters with `get()` and `getlist()` |
+| `request.query` | Query parameters (`PluginMultiDict`; `get()` returns the **last** value on duplicate keys—use `getlist()` for all values) |
 | `await request.body()` | Raw request body bytes |
 | `await request.json(default={})` | JSON body, returning default on parse failure |
 | `await request.form()` | Form fields without uploaded files |
@@ -106,8 +122,10 @@ async def import_file(self):
         / "imports"
     )
     target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / Path(upload.filename).name
-    await upload.save(target)
+    # upload.filename may be None; save() does not create parent dirs and raises a ValueError subclass if max_bytes is exceeded
+    safe_name = Path(upload.filename or "upload.bin").name
+    target = target_dir / safe_name
+    await upload.save(target, max_bytes=10 * 1024 * 1024)
     return json_response(
         {
             "filename": upload.filename,
@@ -132,7 +150,7 @@ from astrbot.api.web import (
 )
 ```
 
-JSON response:
+JSON response (`json_response(None)` returns `{}`):
 
 ```python
 return json_response({"saved": True})
@@ -159,12 +177,17 @@ SSE response:
 ```python
 import json
 
-from astrbot.api.web import stream_response
+from astrbot.api.web import request, stream_response
 
 
 async def stream_events(self):
+    # Read ALL needed request.* values BEFORE returning stream_response()!
+    # The request context exits once the handler returns; accessing `request` inside the async generator raises RuntimeError.
+    topic = request.query.get("topic", "default")
+    user = request.username
+
     async def events():
-        yield f"data: {json.dumps({'state': 'started'})}\n\n"
+        yield f"data: {json.dumps({'state': 'started', 'topic': topic, 'user': user})}\n\n"
         yield f"data: {json.dumps({'state': 'done'})}\n\n"
 
     return stream_response(events())

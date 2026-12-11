@@ -1,5 +1,8 @@
 # Plugin Internationalization
 
+> [!TIP]
+> Version requirements: `.astrbot-plugin/i18n/` requires `>= v4.24.2`; `await self.context.get_locale()` and `views.<name>` overrides require `>= v4.30.0`.
+
 Plugins can provide `.astrbot-plugin/i18n/*.json` files in their own directory so the WebUI can display plugin names, descriptions, and configuration text in the current language.
 
 ## Message Reply Language
@@ -26,9 +29,9 @@ your_plugin/
       en-US.json
 ```
 
-Locale file names use WebUI locales, such as `zh-CN.json` and `en-US.json`. Each file must contain a JSON object.
+Locale file names must match one of the 4 supported WebUI locales **exactly and case-sensitively**: `zh-CN.json`, `en-US.json`, `ja-JP.json`, or `ru-RU.json` (`zh_CN.json` or `en.json` will not match). Each file must contain a JSON object.
 
-When the current locale has no translation, a field is missing, or the locale file does not exist, AstrBot falls back to the default text:
+When the current locale has no translation, a field is missing, or the locale file does not exist, AstrBot falls back to the default text (note that `metadata` and `config` do **not** fall back across locales to `zh-CN`/`en-US`; they fall back directly to `metadata.yaml` / `_conf_schema.json`):
 
 - Plugin names, card short descriptions, and descriptions fall back to `display_name`, `short_desc`, and `desc` in `metadata.yaml`.
 - Configuration text falls back to `description`, `hint`, `labels`, and `subtitles` in `_conf_schema.json`.
@@ -206,4 +209,7 @@ Here is an English translation example for a real configuration:
 
 ## Constraints
 
-Plugin internationalization only reads the `.astrbot-plugin/i18n` directory. Locale files must use nested JSON objects; dot-key flat entries are not supported.
+- Plugin internationalization only reads `.astrbot-plugin/i18n` (files `> 1 MB` or stems longer than `32` characters are skipped).
+- Locale files must use nested JSON objects; dot-key flat entries are not supported.
+- For `dict` fields with `template_schema`, the translation path is `config.<dict_key>.template_schema.<template_key>.name` (use **`.name`**, not `.description`) and `.hint`.
+- Inside a nested `object`, avoid naming a child key `description` or `hint`, which collides with the parent `object`'s own translation keys.

@@ -146,10 +146,17 @@ With this declaration, AstrBot checks that the provider is enabled and satisfies
 
 ### Handle unavailable services
 
-- `require()` waits up to five seconds by default. Pass `timeout=0` to try immediately. An unavailable service raises `astrbot.api.star.ServiceUnavailableError`.
+- `require()` waits up to five seconds by default (`timeout` is keyword-only and must be a finite non-negative number—negative, `inf`, or `NaN` raises `ValueError`). Pass `timeout=0` to try immediately. An unavailable service raises `astrbot.api.star.ServiceUnavailableError`.
 - `probe(plugin_id, service_id)` returns immediately and reports whether the service is currently registered. The provider can still unload before the call.
-- In plugin lifecycle callbacks, `require()` immediately raises `ServiceUnavailableError` if the service is unavailable. Acquire the handle in an event handler if you need to wait for the service.
-- Unloading or reloading the provider invalidates existing handles. Call `require()` again to get a new handle.
+- Inside four lifecycle callbacks—`Star.initialize()`, `Star.terminate()`, `@filter.on_plugin_loaded()`, and `@filter.on_plugin_unloaded()`—`require()` refuses to wait and immediately raises `ServiceUnavailableError` if the service is not yet registered. Acquire the handle in an event handler if you need to wait.
+- Unloading or reloading the provider invalidates existing handles (proxies exposing only contract methods); calling even a previously bound method raises `ServiceUnavailableError`. Call `require()` again to get a fresh handle.
+
+> [!WARNING]
+> **Contract & Lifecycle Validation Rules**:
+> - A `@service_contract` class must inherit **directly from `typing.Protocol`** (not from another Protocol) and declare **only public `async def` methods**—any public sync method, property, or public attribute annotation raises `ValueError`.
+> - `context.service.provide()` and `context.service.attach()` may **only be called directly inside `Star.initialize()`**; calling them in `__init__()`, event handlers, or an `asyncio.create_task()` spawned from `initialize()` raises `RuntimeError`.
+> - In `@requires_services`, `ServiceRequirement.plugin_id` must be strictly lowercase and `field` cannot start with `__`. If the component uses `__slots__`, include every declared `field` name. Both `on_services_ready()` and `on_services_lost()` must be `async def`.
+> - When a service is lost, AstrBot runs `delattr(component, field)` rather than setting it to `None`. Define a class default (such as `_echo: "EchoService | None" = None`) so truthiness checks on `self._echo` do not raise `AttributeError`.
 
 ### Type hints and code completion
 

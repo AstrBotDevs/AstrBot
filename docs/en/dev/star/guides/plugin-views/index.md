@@ -2,12 +2,12 @@
 
 Build HTML interfaces in your plugin and connect them to AstrBot through the Bridge. Choose `target` in metadata based on where users work with the interface:
 
-| Interface | `target` | Use cases | How it opens |
-| --- | --- | --- | --- |
-| [Standalone plugin page](./plugin-page.md) | `plugin_page` | Settings, dashboards, logs | WebUI plugin entry |
-| [Interactive message component](./chat-message.md) | `chat_message` | Result lists, selectors, confirmation forms | A command, message handler, or tool returns `event.view_result()` |
-| [Workbench page](./workbench.md) | `chat_workbench` | File previews, notes, session analysis | `event.view_result()` |
-| [Workbench with launcher](./workbench.md#register-a-resident-page) | `chat_workbench_with_launcher` | Notes, session analysis | `event.view_result()` or the workbench **+** entry |
+| Interface | `target` | Min version | Use cases | How it opens |
+| --- | --- | --- | --- | --- |
+| [Standalone plugin page](./plugin-page.md) | `plugin_page` | `v4.24.2` | Settings, dashboards, logs | WebUI plugin entry |
+| [Interactive message component](./chat-message.md) | `chat_message` | `v4.30.0` | Result lists, selectors, confirmation forms | A command, message handler, or tool returns `event.view_result()` |
+| [Workbench page](./workbench.md) | `chat_workbench` | `v4.30.0` | File previews, notes, session analysis | `event.view_result()` |
+| [Workbench with launcher](./workbench.md#register-a-resident-page) | `chat_workbench_with_launcher` | `v4.30.0` | Notes, session analysis | `event.view_result()` or the workbench **+** entry |
 
 ## Register a view
 

@@ -55,7 +55,10 @@ if (context.view) {
 
 ## Context
 
-`ready()` waits for the parent page to send the initial context and returns `Promise<BridgeContext>`. Wait for it during page initialization.
+`ready()` returns `Promise<BridgeContext>`. Wait for it during page initialization.
+
+> [!WARNING]
+> On `plugin_page` and resident `chat_workbench_with_launcher`, the injected SDK bootstraps an inline initial context so `ready()` can resolve before the parent frame's `postMessage` arrives (with `target: "plugin_page"` and `sessionId: undefined`). Always subscribe to `bridge.onContext((ctx) => ...)` on resident workbenches and wait for `ctx.target === "chat_workbench_with_launcher"` before reading `ctx.sessionId` or calling `bridge.chat.*`.
 
 ```js
 const context = await bridge.ready();
@@ -216,7 +219,7 @@ async def import_file(self):
     return json_response({"filename": upload.filename})
 ```
 
-If you need extra structured fields, send them through a separate `apiPost` call or use query parameters to select import behavior. The current `upload()` bridge method sends one file.
+If you need extra structured fields, send them through a separate `apiPost` call or use query parameters to select import behavior. The current `upload()` bridge method sends one file with a fixed 60-second timeout.
 
 ### `download(endpoint, params, filename)`
 
@@ -474,9 +477,8 @@ If you build a SPA, prefer hash routing. The static asset server resolves real f
 
 Plugin Views run inside a restricted iframe:
 
-```text
-allow-scripts allow-forms allow-downloads
-```
+- `plugin_page` and resident `chat_workbench_with_launcher`: `allow-scripts allow-forms allow-downloads`
+- `chat_message` and message-created `chat_workbench*`: stricter `allow-scripts` (no form submission or download flags)
 
 The View cannot directly access Dashboard cookies, LocalStorage, or the parent DOM, and it cannot bypass the bridge to reuse Dashboard auth. All operations that need Dashboard identity should go through the bridge.
 
@@ -492,7 +494,7 @@ Backend handlers must still validate input. Do not trust paths, filenames, forma
 ## Troubleshooting {#debugging-tips}
 
 - View is missing: check that `views/<view_name>/index.html` exists, the plugin is enabled, and the plugin detail page has been refreshed.
-- Bridge is missing: make sure your script runs after the bridge SDK is injected; external `type="module"` scripts are recommended.
+- Bridge is missing: for `plugin_page` and resident workbenches, the host injects the SDK script right before `</body>`, so classic synchronous `<script>` tags earlier in the document see `window.AstrBotPluginView === undefined`. Use an external `type="module"` script (or include `<script src="/api/plugin/page/bridge-sdk.js"></script>` in `<head>`).
 - API is not matched: make sure the registered route includes the plugin name prefix, such as `/{PLUGIN_NAME}/stats`, while the View endpoint is `stats`.
 - Query or JSON is empty: pass GET values through `apiGet(endpoint, params)` and POST JSON through `apiPost(endpoint, body)`.
 - Upload is empty: `upload()` always uses the field name `file`; read it with `(await request.files()).get("file")`.

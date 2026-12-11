@@ -25,7 +25,7 @@ astrbot_plugin_view_demo/
       └─ index.html
 ```
 
-`view_name` 应使用简单目录名，例如 `settings`、`bridge-demo`。不要使用空目录名、`.`、`..`、以 `.` 开头的目录名，或包含 `/`、`\` 的名称。
+`view_name` 必须满足正则 `^[a-zA-Z0-9_-]+$`（如 `settings`、`bridge-demo`；不可含点号 `.`、空格、斜杠或非 ASCII 字符）。在 `metadata.yaml` 中声明 `views` 时不允许额外未知字段（`extra="forbid"`），且 `target: plugin_page` 声明的视图若缺少 `views/<view_name>/index.html`（或兼容路径 `pages/<view_name>/index.html`）会导致**整个插件加载失败**。
 
 用户可以在 WebUI 的插件页点击插件卡片进入插件详情页，然后打开插件声明的可视化视图。
 
@@ -47,7 +47,7 @@ views:
 
 `name` 对应 `views/` 下的目录名。WebUI 侧栏会优先使用[本地化视图标题](./bridge.md#视图元数据与国际化)，其次使用 `views[].title`。两者都没有时，即使页面仍可自动发现，侧栏也会显示目录名，例如 `bridge-demo`。插件的 `display_name` 是插件本身的展示名。
 
-`icon` 可省略。它是相对于插件根目录的 PNG、WebP 或 SVG 文件路径。图标应随插件一起发布，例如放在视图的 `index.html` 旁边。多个视图可以引用同一张图。侧栏会优先显示页面图标，缺失或加载失败时依次回退到插件根目录的 `logo.png` 和默认拼图。按插件分组时，组标题使用插件 Logo，缺失或加载失败时显示默认拼图。SVG 请使用自包含的图片资源。
+`icon` 可省略（**仅对 `target: plugin_page` 生效**，`chat_message` / `chat_workbench*` 上会被忽略）。它是相对于插件根目录的 `.png`、`.webp` 或 `.svg` 文件路径（不支持 `.jpg`/`.ico`，且路径不可包含 `:` 或符号链接逃逸）。图标应随插件一起发布，例如放在视图的 `index.html` 旁边。多个视图可以引用同一张图。侧栏会优先显示页面图标，缺失或加载失败时依次回退到插件根目录的 `logo.png` 和默认拼图。按插件分组时，组标题使用插件 Logo，缺失或加载失败时显示默认拼图。SVG 请使用自包含的图片资源。
 
 `main.py`：
 

@@ -1,43 +1,70 @@
 # Minimal Example
 
-The `main.py` file in the plugin template is a minimal plugin instance.
+A minimal AstrBot plugin consists of `metadata.yaml` and `main.py`. Subclassing `Star` inside `main.py` automatically registers the plugin (since `v3.5.20`, the `@register` decorator is deprecated and unnecessary).
+
+## Minimal Runnable `main.py`
 
 ```python
-from astrbot.api.event import filter, AstrMessageEvent, MessageEventResult
+from astrbot.api import AstrBotConfig, logger
+from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
-from astrbot.api import logger  # Use the logger interface provided by AstrBot
 
 
 class MyPlugin(Star):
-    def __init__(self, context: Context):
+    def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
+        self.config = config
 
-    # Decorator to register a command. The command name is "helloworld". Once registered, sending `/helloworld` will trigger this command and respond with `Hello, {user_name}!`
+    async def initialize(self) -> None:
+        """Called asynchronously when the plugin is activated."""
+        self.logger.info("MyPlugin initialized")
+
     @filter.command("helloworld")
     async def helloworld(self, event: AstrMessageEvent):
-        """This is a hello world command"""  # This is the handler's description, which will be parsed to help users understand the plugin's functionality. Highly recommended to provide.
+        """Say hello to the sender."""
         user_name = event.get_sender_name()
-        message_str = event.message_str  # Get the plain text content of the message
-        logger.info("Hello world command triggered!")
-        yield event.plain_result(f"Hello, {user_name}!")  # Send a plain text message
+        logger.info("Triggered helloworld command")
+        yield event.plain_result(f"Hello, {user_name}!")
 
-    async def terminate(self):
-        """Optionally implement the terminate function, which will be called when the plugin is uninstalled/disabled."""
+    async def terminate(self) -> None:
+        """Called asynchronously when the plugin is disabled, reloaded, or unloaded."""
+        self.logger.info("MyPlugin terminated")
 ```
 
-Explanation:
+## Core Concepts & Lifecycle
 
-- Plugins must inherit from the `Star` class.
-- The `Context` class is used for plugin interaction with AstrBot Core, allowing you to call various APIs provided by AstrBot Core.
-- Specific handler functions are defined within the plugin class, such as the `helloworld` function here.
-- `AstrMessageEvent` is AstrBot's message event object, which stores information about the message sender, message content, etc.
-- `AstrBotMessage` is AstrBot's message object, which stores the specific content of messages delivered by the messaging platform. It can be accessed via `event.message_obj`.
+| Concept | Role |
+| --- | --- |
+| `Star` | Base class for all plugins; provides `self.context`, `self.logger`, `self.name`, KV storage, and image rendering helpers |
+| `Context` | Gateway to AstrBot Core APIs (LLM, Agent, conversations, config, platform adapters, Web APIs) |
+| `AstrMessageEvent` | Incoming message/interaction event with sender/group metadata, reply helpers, and propagation controls (`event.message_obj` holds the raw `AstrBotMessage`) |
+| `initialize()` / `terminate()` | Async lifecycle hooks. Create background tasks with `asyncio.create_task()` in `initialize()` and cancel them in `terminate()` (avoid deprecated `context.register_task()` / `__del__()`) |
+| `self.logger` / `astrbot.api.logger` | Per-plugin routed logger (`>= v4.26.8`) that supports independent log levels in the WebUI |
 
 > [!TIP]
->
-> Handlers must be registered within the plugin class, with the first two parameters being `self` and `event`. If the file becomes too long, you can write services externally and call them from the handler.
->
-> The file containing the plugin class must be named `main.py`.
+> - All handlers must be methods on the `Star` subclass. Message handlers take `(self, event: AstrMessageEvent)` as their first two arguments.
+> - The plugin entry file must be named `main.py`. Larger logic can live in helper modules imported by `main.py`.
+> - When `_conf_schema.json` exists in the plugin directory, AstrBot passes `AstrBotConfig` as the second argument to `__init__(self, context, config)`.
 
-All handler functions must be written within the plugin class. To keep content concise, in subsequent sections, we may omit the plugin class definition.
+> [!WARNING]
+> **Two Important Lifecycle Caveats**:
+> 1. **Define `terminate()` directly on your concrete `Star` subclass**: AstrBot looks up `terminate` in `star_cls_type.__dict__` (not via inheritance/MRO), so an inherited `terminate()` on a custom base class or mixin is silently skipped. Also never define both `__del__()` and `terminate()`—`__del__` takes precedence and skips `terminate()`.
+> 2. **Cold-boot vs hot-reload startup order**: During cold boot, `Star.__init__()` and `Star.initialize()` run **before** providers and platform adapters initialize (`context.get_all_providers()` and `context.platform_manager.get_insts()` are empty). Conversely, `@filter.on_astrbot_loaded()` runs after cold boot finishes but **never fires on hot-reload**. Make startup logic that needs providers/platforms idempotent across both paths, or resolve them lazily inside handlers:
+>
+> ```python
+> class MyPlugin(Star):
+>     async def initialize(self) -> None:
+>         if self.context.platform_manager.get_insts():
+>             await self._setup_after_boot()  # hot-reload path
+>
+>     @filter.on_astrbot_loaded()
+>     async def on_boot(self) -> None:
+>         await self._setup_after_boot()  # cold-boot path (keep idempotent)
+> ```
 
+## Next Steps
+
+- Commands, filters, and lifecycle hooks: [Listen to Message Events](./listen-message-event.md)
+- Rich media, proactive messages, and buttons: [Send Messages](./send-message.md)
+- WebUI configuration forms: [Plugin Configuration](./plugin-config.md)
+- Full public API signatures and introduced versions: [Plugin API & Version Reference](./api-reference.md)

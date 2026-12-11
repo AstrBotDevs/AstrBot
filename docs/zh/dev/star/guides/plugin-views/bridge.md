@@ -55,7 +55,10 @@ if (context.view) {
 
 ## 上下文
 
-`ready()` 等待父页面发送初始上下文，返回 `Promise<BridgeContext>`。页面初始化时应先等待它。
+`ready()` 返回 `Promise<BridgeContext>`，页面初始化时应先等待它。
+
+> [!WARNING]
+> 在独立页面和常驻 `chat_workbench_with_launcher` 上，注入的 SDK 会先执行内联初始上下文，使 `ready()` 可能在父页面 `postMessage` 到达前即以 `target: "plugin_page"`、`sessionId: undefined` 解析。常驻工作台务必通过 `bridge.onContext((ctx) => ...)` 监听真正的宿主上下文（待 `ctx.target === "chat_workbench_with_launcher"` 后再读取 `ctx.sessionId` 或调用 `bridge.chat.*`）。
 
 ```js
 const context = await bridge.ready();
@@ -216,7 +219,7 @@ async def import_file(self):
     return json_response({"filename": upload.filename})
 ```
 
-如果还需要普通字段，请单独使用 `apiPost` 传配置，或在后端根据 query 参数区分导入行为。当前 bridge 的 `upload()` 只发送一个文件。
+如果还需要普通字段，请单独使用 `apiPost` 传配置，或在后端根据 query 参数区分导入行为。当前 bridge 的 `upload()` 只发送一个文件，请求超时固定为 60 秒。
 
 ### `download(endpoint, params, filename)`
 
@@ -474,9 +477,8 @@ AstrBot 通过路径令牌（path token）为视图资源鉴权：入口配置�
 
 插件可视化视图运行在受限 iframe 中：
 
-```text
-allow-scripts allow-forms allow-downloads
-```
+- `plugin_page` 与常驻 `chat_workbench_with_launcher`：`allow-scripts allow-forms allow-downloads`
+- `chat_message` 与消息创建的 `chat_workbench*`：更严格的 `allow-scripts`（不开放表单提交与下载权限）
 
 视图不能直接访问 Dashboard cookies、LocalStorage 或父页面 DOM，也不能绕过 bridge 复用 Dashboard auth。所有需要 Dashboard 身份的操作都应该走 bridge。
 
@@ -492,7 +494,7 @@ allow-scripts allow-forms allow-downloads
 ## 调试建议
 
 - 视图没出现：检查 `views/<view_name>/index.html` 是否存在、插件是否启用、插件详情页是否已刷新。
-- bridge 不存在：确认脚本在 bridge SDK 注入之后运行；推荐使用外部 `type="module"` 脚本。
+- bridge 不存在：对于 `plugin_page` 和常驻工作台，宿主在 `</body>` 前注入 SDK 脚本；若使用传统同步 `<script>` 标签写在前面，`window.AstrBotPluginView` 将为 `undefined`。推荐使用外部 `type="module"` 脚本（或在 `<head>` 中显式引入 `<script src="/api/plugin/page/bridge-sdk.js"></script>`）。
 - API 未匹配：确认注册路由包含插件名前缀，例如 `/{PLUGIN_NAME}/stats`，而视图端 endpoint 是 `stats`。
 - query 或 JSON 为空：GET 参数放到 `apiGet(endpoint, params)`，POST JSON 放到 `apiPost(endpoint, body)`。
 - 文件上传为空：`upload()` 字段名固定为 `file`，后端用 `(await request.files()).get("file")` 读取。

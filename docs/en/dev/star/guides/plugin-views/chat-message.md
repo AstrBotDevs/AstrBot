@@ -17,6 +17,18 @@ Download the [reading-list example plugin](/examples/astrbot_plugin_reading_view
 `filter.ui_action` currently handles **view actions only**. Existing buttons continue to use `filter.button_action` and `ButtonInteraction`.
 ## Register and create the component
 
+Directory structure:
+
+```text
+astrbot_plugin_view_demo/
+├── metadata.yaml
+├── main.py
+└── views/
+    └── counter/
+        ├── index.html
+        └── app.js
+```
+
 Add to `metadata.yaml`:
 
 ```yaml
@@ -80,9 +92,32 @@ class ViewDemo(Star):
         )
 ```
 
-Keep the usual plugin `metadata.yaml`. The entry must be `views/<name>/index.html`, with relative scripts, styles, and assets inside that directory.
+Keep the usual plugin `metadata.yaml` (`name` must match `^[a-zA-Z0-9_-]+$`). The entry must be `views/<name>/index.html` (legacy `pages/` fallback does not apply to `chat_message` or `chat_workbench*`), with relative scripts, styles, and assets inside that directory.
 
-Providing `name` creates a new card, including from a UI callback. Omitting `name` replaces the current interaction's card data and requires a UI event. Creation requires nonempty `text` as a fallback. A local tool can directly `return event.view_result(name=..., data=..., text=...)`. The model receives `text`, and display `data` goes to the card. Import `ViewSpec` and `ViewResult` from `astrbot.api.interactive_ui` when you need the Python types.
+Providing `name` creates a new card, including from a UI callback. Omitting `name` replaces the current interaction's card data and requires a UI event (**update mode raises `ValueError` if either `text` or `title` is non-empty**, and `@filter.llm_tool` cannot return an update `ViewResult`). Creation requires nonempty `text` as a fallback. `data` must be a JSON object (`dict`) without `NaN`/`Infinity`, and `title` has a 200-character limit.
+
+> [!WARNING]
+> **Module Ownership, Error Redaction & Auto-Resize**:
+> - Handlers that yield `event.view_result(...)` and `@filter.ui_action` handlers **must be defined in the plugin's main registered module (`main.py`)**, not in an imported helper submodule or mixin, otherwise module ownership checks fail with `VIEW_UNAVAILABLE`.
+> - Exceptions raised inside `@filter.ui_action` are redacted (`ValidationError` maps to `INVALID_INPUT`; all other exceptions map to `ACTION_FAILED`). To display a custom domain error in the card, either include it in `event.view_result(data=...)` or set `event.set_extra("ui_action_error", {"code": "MY_ERROR", "message": "Custom message"})` without raising.
+> - `chat_message` iframe height is auto-synced by `ResizeObserver` and clamped to **`80px–1000px`** (activated after `bridge.ready()`). Avoid `body { height: 100% }`, which breaks height measurement.
+
+A local tool can return the same result directly without extra wrapper types:
+
+```python
+@filter.llm_tool(name="open_counter")
+async def open_counter(self, event: AstrMessageEvent):
+    """Open an interactive counter.
+
+    Returns:
+        A new card and a text result for the model.
+    """
+    return event.view_result(
+        name="counter", data={"count": 0}, text="Counter created.",
+    )
+```
+
+The model receives `text`, and display `data` goes to the card. Import `ViewSpec` and `ViewResult` from `astrbot.api.interactive_ui` when you need the Python types.
 
 AstrBot sends new cards as `InteractiveView` components. Adapters translate authenticated user actions into `UIInteraction` components. Both types are available from `astrbot.api.message_components`. Custom adapters can enable `support_ui_interaction` in their registration and event metadata after implementing card rendering and action handling for their platform. Platforms without this capability use the text fallback.
 
