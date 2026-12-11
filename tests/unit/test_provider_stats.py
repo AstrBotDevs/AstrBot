@@ -1,391 +1,329 @@
 import asyncio
+import sqlite3
+from contextlib import aclosing, closing
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
+from openai.types.chat.chat_completion import ChatCompletion
+from sqlalchemy import event
 from sqlmodel import select
 
-from astrbot.core.agent.response import AgentStats
-from astrbot.core.agent.runners.base import AgentState
-from astrbot.core.db.po import ProviderStat
-from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
-from astrbot.core.provider.entities import ProviderRequest, TokenUsage
-from astrbot.core.provider.stats import (
-    ProviderStatSegment,
-    record_agent_runner_stats,
-    record_llm_response_stats,
-)
-
-
-def assert_public_token_usage(token_usage: dict[str, int]) -> None:
-    assert token_usage == {
-        "input_other": 5,
-        "input_cached": 2,
-        "output": 3,
-    }
+from astrbot.core.db import chat_usage_writer
+from astrbot.core.db.po import ChatRequestStat
+from astrbot.core.db.sqlite import SQLiteDatabase
+from astrbot.core.pipeline.process_stage.method import star_request
+from astrbot.core.platform.astr_message_event import current_message_event
+from astrbot.core.provider.entities import LLMResponse, TokenUsage
+from astrbot.core.provider.manager import ProviderManager
+from astrbot.core.provider.sources import chat_request, request_retry
+from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
+from astrbot.core.provider.usage_context import chat_usage_scope
+from astrbot.core.star.star import StarMetadata
+from astrbot.core.star.star_handler import EventType
+from astrbot.dashboard.services.stat_service import StatService
 
 
 @pytest.mark.asyncio
-async def test_record_llm_response_stats_only_passes_public_token_fields():
-    usage = TokenUsage(input_other=5, input_cached=2, output=3)
-    usage.internal_note = "must not reach the database"
-    db = SimpleNamespace(insert_provider_stat=AsyncMock())
-    provider = SimpleNamespace(
-        provider_config={"id": "provider-1"},
-        meta=lambda: SimpleNamespace(id="provider-1"),
-        get_model=lambda: "test-model",
-    )
-
-    await record_llm_response_stats(
-        db,
-        umo="provider:provider-1:test",
-        provider=provider,
-        response=SimpleNamespace(role="assistant", usage=usage),
-        start_time=100.0,
-        end_time=101.0,
-    )
-
-    stats = db.insert_provider_stat.await_args.kwargs["stats"]
-    assert_public_token_usage(stats["token_usage"])
-
-
-@pytest.mark.asyncio
-async def test_record_llm_response_stats_uses_explicit_failure_usage():
-    usage = TokenUsage(input_other=5, input_cached=2, output=3)
-    usage.internal_note = "must not reach the database"
-    db = SimpleNamespace(insert_provider_stat=AsyncMock())
-    provider = SimpleNamespace(
-        provider_config={"id": "provider-1"},
-        meta=lambda: SimpleNamespace(id="provider-1"),
-        get_model=lambda: "test-model",
-    )
-
-    await record_llm_response_stats(
-        db,
-        umo="provider:provider-1:failed",
-        provider=provider,
-        response=None,
-        usage=usage,
-        start_time=100.0,
-        end_time=101.0,
-    )
-
-    stats = db.insert_provider_stat.await_args.kwargs["stats"]
-    assert_public_token_usage(stats["token_usage"])
-
-
-@pytest.mark.asyncio
-async def test_record_agent_runner_stats_only_passes_public_segment_token_fields():
-    usage = TokenUsage(input_other=5, input_cached=2, output=3)
-    usage.internal_note = "must not reach the database"
-    db = SimpleNamespace(insert_provider_stat=AsyncMock())
-    provider = SimpleNamespace(
-        provider_config={"id": "provider-1"},
-        meta=lambda: SimpleNamespace(id="provider-1"),
-        get_model=lambda: "test-model",
-    )
-    runner = SimpleNamespace(
-        provider=provider,
-        stats=AgentStats(
-            token_usage=usage,
-            start_time=100.0,
-            end_time=102.0,
-        ),
-        provider_stat_segments=[
-            ProviderStatSegment(
-                provider=provider,
-                usage=usage,
-                start_time=100.0,
-                end_time=101.0,
-            )
-        ],
-        was_aborted=lambda: False,
-    )
-
-    await record_agent_runner_stats(
-        db,
-        umo="test:session",
-        request=None,
-        agent_runner=runner,
-        final_response=SimpleNamespace(role="assistant"),
-    )
-
-    segment_stats = db.insert_provider_stat.await_args_list[0].kwargs["stats"]
-    assert_public_token_usage(segment_stats["token_usage"])
-
-
-@pytest.mark.asyncio
-async def test_error_state_overrides_assistant_response_status():
-    db = SimpleNamespace(insert_provider_stat=AsyncMock())
-    provider = SimpleNamespace(
-        provider_config={"id": "provider-1"},
-        meta=lambda: SimpleNamespace(id="provider-1"),
-        get_model=lambda: "test-model",
-    )
-    runner = SimpleNamespace(
-        provider=provider,
-        stats=AgentStats(
-            token_usage=TokenUsage(input_other=5, output=3),
-            start_time=100.0,
-            end_time=101.0,
-        ),
-        provider_stat_segments=[],
-        state=AgentState.ERROR,
-        was_aborted=lambda: False,
-    )
-
-    await record_agent_runner_stats(
-        db,
-        umo="test:failed-max-steps",
-        request=None,
-        agent_runner=runner,
-        final_response=SimpleNamespace(role="assistant"),
-    )
-
-    assert db.insert_provider_stat.await_args.kwargs["status"] == "error"
-    assert db.insert_provider_stat.await_args.kwargs["stats"]["token_usage"] == {
-        "input_other": 5,
-        "input_cached": 0,
-        "output": 3,
-    }
-
-
-@pytest.mark.asyncio
-async def test_record_agent_runner_stats_observes_end_time_for_cancelled_runner():
-    db = SimpleNamespace(insert_provider_stat=AsyncMock())
-    provider = SimpleNamespace(
-        provider_config={"id": "provider-1"},
-        meta=lambda: SimpleNamespace(id="provider-1"),
-        get_model=lambda: "test-model",
-    )
-    stats = AgentStats(
-        token_usage=TokenUsage(),
-        start_time=100.0,
-        end_time=0.0,
-    )
-    runner = SimpleNamespace(
-        provider=provider,
-        stats=stats,
-        provider_stat_segments=[],
-        was_aborted=lambda: True,
-    )
-
-    await record_agent_runner_stats(
-        db,
-        umo="test:cancelled-before-response",
-        request=None,
-        agent_runner=runner,
-        final_response=None,
-    )
-
-    call = db.insert_provider_stat.await_args.kwargs
-    assert call["status"] == "aborted"
-    assert call["stats"]["end_time"] >= call["stats"]["start_time"]
-    assert stats.end_time == 0.0
-
-
-@pytest.mark.asyncio
-async def test_record_agent_runner_stats_normalizes_end_after_segment_start():
-    db = SimpleNamespace(insert_provider_stat=AsyncMock())
-    primary = SimpleNamespace(
-        provider_config={"id": "primary"},
-        meta=lambda: SimpleNamespace(id="primary"),
-        get_model=lambda: "primary-model",
-    )
-    fallback = SimpleNamespace(
-        provider_config={"id": "fallback"},
-        meta=lambda: SimpleNamespace(id="fallback"),
-        get_model=lambda: "fallback-model",
-    )
-    stats = AgentStats(
-        token_usage=TokenUsage(input_other=13),
-        start_time=100.0,
-        end_time=110.0,
-    )
-    runner = SimpleNamespace(
-        provider=fallback,
-        stats=stats,
-        provider_stat_segments=[
-            ProviderStatSegment(
-                provider=primary,
-                usage=TokenUsage(input_other=13),
-                start_time=100.0,
-                end_time=120.0,
-            )
-        ],
-        was_aborted=lambda: True,
-    )
-
-    await record_agent_runner_stats(
-        db,
-        umo="test:cancelled-after-fallback",
-        request=None,
-        agent_runner=runner,
-        final_response=None,
-    )
-
-    final_call = db.insert_provider_stat.await_args_list[-1].kwargs
-    assert final_call["provider_id"] == "fallback"
-    assert final_call["status"] == "aborted"
-    assert final_call["stats"]["start_time"] == 120.0
-    assert final_call["stats"]["end_time"] >= 120.0
-    assert stats.end_time == 110.0
-
-
-@pytest.mark.asyncio
-async def test_record_internal_agent_stats_persists_provider_stat(
+async def test_direct_plugin_chat_counts_each_attempt_and_keeps_historical_tokens(
     temp_db,
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch,
 ):
-    monkeypatch.setattr(internal, "db_helper", temp_db)
+    monkeypatch.setattr(chat_request, "db_helper", temp_db)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+    service = StatService(temp_db, MagicMock(), {})
+    assert (await service.get_provider_token_stats(1))["range_cache_hit_rate"] is None
+    with pytest.warns(DeprecationWarning, match="insert_provider_stat"):
+        await temp_db.insert_provider_stat(
+            umo="test:FriendMessage:old",
+            provider_id="old-provider",
+            stats={"token_usage": {"input_other": 9}},
+        )
+    config = {"provider": [], "provider_sources": [], "provider_settings": {}}
+    manager = ProviderManager(
+        MagicMock(confs={"default": config}, get_conf=MagicMock(return_value=config)),
+        temp_db,
+        SimpleNamespace(default_persona=""),
+    )
+    await manager.load_provider(
+        {
+            "id": "test-provider",
+            "key": ["test-key"],
+            "model": "default-model",
+            "enable": True,
+            "type": "openai_chat_completion",
+        }
+    )
+    provider = await manager.get_provider_by_id("test-provider")
+    assert isinstance(provider, ProviderOpenAIOfficial)
+    completion = ChatCompletion.model_validate(
+        {
+            "id": "completion",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "other-model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                },
+            ],
+            "usage": {
+                "prompt_tokens": 11,
+                "completion_tokens": 7,
+                "total_tokens": 18,
+                "prompt_tokens_details": {"cached_tokens": 3},
+            },
+        }
+    )
+    monkeypatch.setattr(
+        provider.client.chat.completions,
+        "create",
+        AsyncMock(side_effect=[httpx.ConnectError("retry"), completion]),
+    )
 
-    event = SimpleNamespace(unified_msg_origin="webchat:FriendMessage:session-42")
-    req = ProviderRequest(
-        conversation=SimpleNamespace(cid="conv-123"),
-    )
-    stats = AgentStats(
-        token_usage=TokenUsage(input_other=11, input_cached=3, output=7),
-        start_time=100.0,
-        end_time=108.5,
-        time_to_first_token=0.6,
-    )
-    provider = SimpleNamespace(
-        provider_config={"id": "provider-1"},
-        meta=lambda: SimpleNamespace(id="provider-1", type="openai"),
-        get_model=lambda: "gpt-4.1",
-    )
-    agent_runner = SimpleNamespace(
-        provider=provider,
-        stats=stats,
-        was_aborted=lambda: False,
-    )
-    final_resp = SimpleNamespace(role="assistant")
+    async def handle(event):
+        response = await provider.text_chat(
+            prompt="hello", model="other-model", request_max_retries=2
+        )
+        assert response.completion_text == "ok"
 
-    await internal._record_internal_agent_stats(
-        event,
-        req,
-        agent_runner,
-        final_resp,
+    plugin = StarMetadata(name="test_plugin", author="author")
+    monkeypatch.setitem(star_request.star_map, "test_plugin", plugin)
+    handler = SimpleNamespace(
+        handler=handle,
+        handler_name="handle",
+        handler_full_name="test_plugin.handle",
+        handler_module_path="test_plugin",
+        event_type=EventType.AdapterMessageEvent,
+        event_filters=[],
+        extras_configs={},
     )
+    event = MagicMock()
+    event.get_extra.side_effect = {"activated_handlers": [handler]}.get
+    event.is_stopped.return_value = False
+    try:
+        async for _ in star_request.StarRequestSubStage().process(event):
+            pass
+    finally:
+        await provider.terminate()
 
+    await temp_db.chat_usage_writer.flush()
     async with temp_db.get_db() as session:
-        result = await session.execute(select(ProviderStat))
-        records = result.scalars().all()
-
-    assert len(records) == 1
-    record = records[0]
-    assert record.agent_type == "internal"
-    assert record.status == "completed"
-    assert record.umo == "webchat:FriendMessage:session-42"
-    assert record.conversation_id == "conv-123"
-    assert record.provider_id == "provider-1"
-    assert record.provider_model == "gpt-4.1"
-    assert record.token_input_other == 11
-    assert record.token_input_cached == 3
-    assert record.token_output == 7
-    assert record.start_time == 100.0
-    assert record.end_time == 108.5
-    assert record.time_to_first_token == 0.6
-
-
-@pytest.mark.asyncio
-async def test_record_internal_agent_stats_splits_failed_fallback_provider_usage(
-    temp_db,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setattr(internal, "db_helper", temp_db)
-    primary = SimpleNamespace(
-        provider_config={"id": "primary"},
-        meta=lambda: SimpleNamespace(id="primary", type="openai"),
-        get_model=lambda: "primary-model",
-    )
-    fallback = SimpleNamespace(
-        provider_config={"id": "fallback"},
-        meta=lambda: SimpleNamespace(id="fallback", type="openai"),
-        get_model=lambda: "fallback-model",
-    )
-    runner = SimpleNamespace(
-        provider=fallback,
-        stats=AgentStats(
-            token_usage=TokenUsage(input_other=18, input_cached=4, output=11),
-            start_time=100.0,
-            end_time=108.0,
-            time_to_first_token=5.0,
-        ),
-        provider_stat_segments=[
-            ProviderStatSegment(
-                provider=primary,
-                usage=TokenUsage(input_other=8, input_cached=4, output=6),
-                start_time=100.0,
-                end_time=103.0,
+        rows = (
+            (
+                await session.execute(
+                    select(ChatRequestStat).order_by(ChatRequestStat.id)
+                )
             )
-        ],
-        was_aborted=lambda: False,
-    )
+            .scalars()
+            .all()
+        )
+    assert [(row.status, row.token_output) for row in rows] == [
+        ("error", None),
+        ("completed", 7),
+    ]
+    assert {row.plugin_id for row in rows} == {plugin.plugin_id}
+    assert {row.provider_model for row in rows} == {"other-model"}
+    assert rows[1].token_input_other == 8
+    assert rows[1].token_input_cached == 3
 
-    await internal._record_internal_agent_stats(
-        SimpleNamespace(unified_msg_origin="test:session"),
-        ProviderRequest(conversation=SimpleNamespace(cid="conv-1")),
-        runner,
-        SimpleNamespace(role="assistant"),
-    )
-
-    async with temp_db.get_db() as session:
-        result = await session.execute(select(ProviderStat))
-        records = sorted(result.scalars().all(), key=lambda item: item.provider_id)
-
-    assert len(records) == 2
-    fallback_record, primary_record = records
-    assert fallback_record.provider_id == "fallback"
-    assert fallback_record.status == "completed"
-    assert fallback_record.token_input_other == 10
-    assert fallback_record.token_input_cached == 0
-    assert fallback_record.token_output == 5
-    assert primary_record.provider_id == "primary"
-    assert primary_record.status == "error"
-    assert primary_record.token_input_other == 8
-    assert primary_record.token_input_cached == 4
-    assert primary_record.token_output == 6
+    stats = await service.get_provider_token_stats(1)
+    assert stats["range_total_tokens"] == 27
+    assert stats["range_total_calls"] == 3
+    assert stats["range_success_rate"] == pytest.approx(2 / 3)
+    assert stats["range_unknown_usage_calls"] == 1
+    assert stats["range_cache_hit_rate"] == pytest.approx(3 / 20)
+    assert stats["range_by_plugin"] == [
+        {"plugin_id": plugin.plugin_id, "tokens": 18, "calls": 2},
+    ]
 
 
 @pytest.mark.asyncio
-async def test_cancelled_agent_finally_schedules_stats_once(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    writer = AsyncMock()
-    monkeypatch.setattr(internal, "_record_internal_agent_stats", writer)
-    event = SimpleNamespace(unified_msg_origin="test:cancelled")
-    request = ProviderRequest()
-    runner = SimpleNamespace(get_final_llm_resp=lambda: None)
-    started = asyncio.Event()
+async def test_usage_queue_batches_writes_and_drains_on_close(temp_db, monkeypatch):
+    monkeypatch.setattr(chat_usage_writer, "QUEUE_CAPACITY", 3)
+    monkeypatch.setattr(chat_usage_writer, "BATCH_SIZE", 2)
+    writer = chat_usage_writer.ChatUsageWriter(temp_db)
+    await temp_db.initialize()
+    batch_sizes = []
 
-    async def cancelled_run() -> None:
-        scheduled = False
-        try:
-            started.set()
+    @event.listens_for(temp_db.engine.sync_engine, "before_cursor_execute")
+    def count_inserts(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO chat_request_stats"):
+            batch_sizes.append(len(parameters) if executemany else 1)
+
+    for output in range(4):
+        writer.enqueue(
+            ChatRequestStat(
+                created_at=datetime.now(UTC),
+                provider_id="provider",
+                provider_model="model",
+                status="completed",
+                token_output=output,
+                duration=0.1,
+            )
+        )
+    assert batch_sizes == []
+
+    await writer.close()
+
+    assert batch_sizes == [2, 1]
+    async with temp_db.get_db() as session:
+        result = await session.execute(
+            select(ChatRequestStat.token_output).order_by(ChatRequestStat.id)
+        )
+        assert result.scalars().all() == [0, 1, 2]
+
+
+@pytest.mark.asyncio
+async def test_registered_adapter_does_not_duplicate_native_attempts(
+    temp_db, monkeypatch
+):
+    monkeypatch.setattr(chat_request, "db_helper", temp_db)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+
+    class Adapter:
+        provider_config = {"id": "provider-a", "provider_source_id": "source-a"}
+
+        def get_model(self):
+            return "model-a"
+
+        async def text_chat(self, *, native=False):
+            if native:
+
+                async def make_request():
+                    raise httpx.ConnectError("temporary")
+
+                async with chat_request.chat_request(
+                    self,
+                    "Provider",
+                    "model-a",
+                    make_request,
+                    conversation_id="native-test",
+                    max_attempts=2,
+                ):
+                    raise AssertionError("Failed requests should not yield.")
+            return LLMResponse(
+                role="assistant",
+                completion_text="done",
+                usage=TokenUsage(input_other=2, input_cached=1, output=3),
+            )
+
+        async def text_chat_stream(self):
+            yield LLMResponse(
+                role="assistant",
+                completion_text="part",
+                usage=TokenUsage(input_other=2, input_cached=0, output=1),
+                is_chunk=True,
+            )
             await asyncio.Event().wait()
-        finally:
-            scheduled = internal._schedule_internal_agent_stats(
-                scheduled,
-                event,
-                request,
-                runner,
-                runner.get_final_llm_resp(),
-                aborted=True,
-            )
-            internal._schedule_internal_agent_stats(
-                scheduled,
-                event,
-                request,
-                runner,
-                runner.get_final_llm_resp(),
-            )
 
-    task = asyncio.create_task(cancelled_run())
-    await started.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    await asyncio.sleep(0)
+    adapter = Adapter()
+    chat_request.instrument_chat_adapter(adapter)
+    chat_request.instrument_chat_adapter(adapter)
+    event = SimpleNamespace(
+        unified_msg_origin="qq:GroupMessage:session-a",
+        agent_session=SimpleNamespace(session_id="conversation-a"),
+        trace=SimpleNamespace(trace_id="trace-a"),
+    )
+    token = current_message_event.set(event)
+    try:
+        with chat_usage_scope("tool_requery", "plugin-a"):
+            await adapter.text_chat()
+        with (
+            chat_usage_scope("compression", "plugin-b"),
+            pytest.raises(httpx.ConnectError),
+        ):
+            await adapter.text_chat(native=True)
+        async with aclosing(adapter.text_chat_stream()) as replies:
+            assert (await anext(replies)).is_chunk
+    finally:
+        current_message_event.reset(token)
 
-    writer.assert_awaited_once_with(event, request, runner, None, aborted=True)
+    await temp_db.chat_usage_writer.close()
+    async with temp_db.get_db() as session:
+        rows = (
+            (
+                await session.execute(
+                    select(ChatRequestStat).order_by(ChatRequestStat.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [(row.granularity, row.status) for row in rows] == [
+        ("adapter", "completed"),
+        ("transport", "error"),
+        ("transport", "error"),
+        ("adapter", "aborted"),
+    ]
+    assert [(row.plugin_id, row.request_kind) for row in rows] == [
+        ("plugin-a", "tool_requery"),
+        ("plugin-b", "compression"),
+        ("plugin-b", "compression"),
+        (None, "chat"),
+    ]
+    assert [row.conversation_id for row in rows] == [
+        "conversation-a",
+        "native-test",
+        "native-test",
+        "conversation-a",
+    ]
+    assert [row.token_output for row in rows] == [3, None, None, 1]
+    assert {row.provider_source_id for row in rows} == {"source-a"}
+    assert {row.trace_id for row in rows} == {"trace-a"}
+    service = StatService(temp_db, MagicMock(), {})
+    stats = await service.get_provider_token_stats(1)
+    assert stats["range_usage_coverage"] == {
+        "reported": 1,
+        "partial": 1,
+        "missing": 2,
+        "legacy": 0,
+    }
+    for dimension, groups in stats["range_breakdowns"].items():
+        assert sum(row["calls"] for row in groups) == 4, dimension
+        assert sum(row["tokens"] for row in groups) == 9, dimension
+
+
+@pytest.mark.asyncio
+async def test_chat_request_migration_keeps_native_rows_at_their_original_granularity(
+    tmp_path,
+):
+    filename = tmp_path / "prior.sqlite"
+    with closing(sqlite3.connect(filename)) as con:
+        con.execute("""
+            CREATE TABLE chat_request_stats (
+                id INTEGER PRIMARY KEY, created_at DATETIME, provider_id VARCHAR,
+                provider_model VARCHAR, umo VARCHAR, conversation_id VARCHAR,
+                plugin_id VARCHAR, status VARCHAR, token_input_other INTEGER,
+                token_input_cached INTEGER, token_output INTEGER, duration FLOAT,
+                time_to_first_token FLOAT
+            )
+        """)
+        con.execute("""
+            INSERT INTO chat_request_stats VALUES (
+                1, '2026-01-01 12:00:00', 'p', 'm', 'q:FriendMessage:s',
+                'conversation', 'plugin', 'completed', 2, 3, 4, 5.0, NULL
+            )
+        """)
+        con.commit()
+
+    db = SQLiteDatabase(str(filename))
+    try:
+        await db.initialize()
+        await db.initialize()
+        async with db.get_db() as session:
+            rows = (await session.execute(select(ChatRequestStat))).scalars().all()
+        assert len(rows) == 1
+        assert rows[0].provider_id == "p"
+        assert rows[0].token_output == 4
+        assert rows[0].provider_source_id is None
+        assert rows[0].request_kind is None
+        assert rows[0].granularity is None
+    finally:
+        await db.engine.dispose()

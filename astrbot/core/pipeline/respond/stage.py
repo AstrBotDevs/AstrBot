@@ -23,6 +23,10 @@ DEFAULT_LOG_BASE = 2.6
 
 def _resolve_log_base(value: float | str | None) -> float:
     """Return a log base that math.log accepts, or the documented default."""
+    if value is None:
+        logger.error("The segmented-reply log base is missing. Using default.")
+        return DEFAULT_LOG_BASE
+
     try:
         log_base = float(value)
     except (TypeError, ValueError) as e:
@@ -194,7 +198,7 @@ class RespondStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> None:
         result = event.get_result()
         if result is None:
             return
@@ -337,6 +341,7 @@ class RespondStage(Stage):
             # 发送消息链
             # Record 需要强制单独发送
             need_separately = {ComponentType.Record}
+            sent_any = False
             if self.is_seg_reply_required(event):
                 header_comps = self._extract_comp(
                     result.chain,
@@ -354,12 +359,15 @@ class RespondStage(Stage):
                 for comp in result.chain:
                     i = await self._calc_comp_interval(comp)
                     await asyncio.sleep(i)
+                    if event.is_stopped() and event.get_extra("agent_stop_requested"):
+                        return
                     try:
                         if comp.type in need_separately:
                             await event.send(result.derive([comp]))
                         else:
                             await event.send(result.derive([*header_comps, comp]))
                             header_comps.clear()
+                        sent_any = True
                     except Exception as e:
                         logger.error(
                             "Failed to send the message chain: "
@@ -386,6 +394,7 @@ class RespondStage(Stage):
                     chain = result.derive([comp])
                     try:
                         await event.send(chain)
+                        sent_any = True
                     except Exception as e:
                         logger.error(
                             f"Failed to send the message chain: chain = {chain}, "
@@ -396,6 +405,7 @@ class RespondStage(Stage):
                 if result.chain and len(result.chain) > 0:
                     try:
                         await event.send(chain)
+                        sent_any = True
                     except Exception as e:
                         logger.error(
                             f"Failed to send the message chain: chain = {chain}, "
@@ -403,7 +413,9 @@ class RespondStage(Stage):
                             exc_info=True,
                         )
 
-        if await call_event_hook(event, EventType.OnAfterMessageSentEvent):
-            return
+            if sent_any and await call_event_hook(
+                event, EventType.OnAfterMessageSentEvent
+            ):
+                return
 
         event.clear_result()

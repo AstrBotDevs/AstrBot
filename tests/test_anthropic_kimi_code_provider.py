@@ -26,10 +26,7 @@ class _FakeAsyncAnthropic:
         ("https://api.anthropic.com/", "https://api.anthropic.com"),
         ("https://api.anthropic.com/v1", "https://api.anthropic.com"),
         ("https://api.anthropic.com/v1/", "https://api.anthropic.com"),
-        (
-            "https://gateway.example.com/anthropic",
-            "https://gateway.example.com/anthropic",
-        ),
+        ("https://gateway.example.com/anthropic", "https://gateway.example.com/anthropic"),
     ],
 )
 def test_anthropic_provider_normalizes_api_base(
@@ -497,6 +494,29 @@ def test_prepare_payload_does_not_merge_non_consecutive_tool_results():
     ]
 
 
+def test_sanitize_assistant_messages_omits_empty_user_and_unmatched_tool_use():
+    ok = {"type": "tool_use", "id": "ok", "name": "t", "input": {}}
+    dup = {"type": "tool_use", "id": "dup", "name": "t", "input": {}}
+    miss = {"type": "tool_use", "id": "miss", "name": "t", "input": {}}
+    res = {"type": "tool_result", "tool_use_id": "ok", "content": "1"}
+    dup_res = {"type": "tool_result", "tool_use_id": "dup", "content": "2"}
+    payloads = {
+        "messages": [
+            {"role": "assistant", "content": [ok, dup, dup, miss]},
+            {"role": "user", "content": [{"type": "text", "text": ""}, res, dup_res]},
+            {"role": "assistant", "content": [{"type": "text", "text": "A"}]},
+            {"role": "user", "content": ""},
+            {"role": "assistant", "content": [miss]},
+        ]
+    }
+    anthropic_source.ProviderAnthropic._sanitize_assistant_messages(payloads)
+    assert payloads["messages"] == [
+        {"role": "assistant", "content": [ok]},
+        {"role": "user", "content": [res]},
+        {"role": "assistant", "content": [{"type": "text", "text": "A"}]},
+    ]
+
+
 def test_sanitize_assistant_messages_removes_orphaned_tool_results_and_merges():
     payloads = {
         "messages": [
@@ -776,8 +796,10 @@ async def test_query_handles_none_usage_when_content_filtered(monkeypatch):
     llm_response = await provider.text_chat(prompt="test")
 
     assert llm_response.completion_text == content_filter_message
-    # Missing upstream usage must not be recorded as a reported zero-token call.
-    assert llm_response.usage is None
+    assert llm_response.usage is not None
+    assert llm_response.usage.input_other == 0
+    assert llm_response.usage.input_cached == 0
+    assert llm_response.usage.output == 0
 
 
 @pytest.mark.asyncio

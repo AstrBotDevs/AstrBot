@@ -1,21 +1,23 @@
 from __future__ import annotations
 
 import logging
-import time
 from asyncio import Queue
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 from deprecated import deprecated
 
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.message import ContentPart, Message
+from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import ToolSet
+from astrbot.core.agent_service import AgentService
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.db import BaseDatabase
+from astrbot.core.i18n import get_config_locale
 from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
 from astrbot.core.llm_error_messages import LLM_ERROR_MESSAGES
 from astrbot.core.message.message_event_result import MessageChain
@@ -40,29 +42,26 @@ from astrbot.core.provider.provider import (
     RerankProvider,
     STTProvider,
     TTSProvider,
-    provider_stats_managed_by_agent,
-)
-from astrbot.core.provider.stats import (
-    record_agent_runner_stats,
-    record_llm_response_stats,
 )
 from astrbot.core.star.filter.platform_adapter_type import (
     ADAPTER_NAME_2_TYPE,
     PlatformAdapterType,
 )
-from astrbot.core.subagent_orchestrator import SubAgentOrchestrator
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 
 from ..exceptions import ProviderNotFoundError
 from .filter.command import CommandFilter
 from .filter.regex import RegexFilter
+from .plugin_service import PluginServiceRegistry
 from .star import StarMetadata, star_map, star_registry
 from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
 
 logger = logging.getLogger("astrbot")
 
 if TYPE_CHECKING:
+    from astrbot.core.agent.runtime import AgentRuntime
     from astrbot.core.cron.manager import CronJobManager
+    from astrbot.core.star.star_manager import PluginManager
     from astrbot.core.utils.t2i.renderer import HtmlRenderer
 
 WebApiHandler = Callable[..., Awaitable[Any]]
@@ -144,7 +143,7 @@ class Context:
 
     # 向后兼容的变量
     _register_tasks: list[Awaitable] = []
-    _star_manager = None
+    _star_manager: PluginManager | None = None
 
     def __init__(
         self,
@@ -159,7 +158,7 @@ class Context:
         astrbot_config_mgr: AstrBotConfigManager,
         knowledge_base_manager: KnowledgeBaseManager,
         cron_manager: CronJobManager,
-        subagent_orchestrator: SubAgentOrchestrator | None = None,
+        agent_runtimes: dict[str, AgentRuntime] | None = None,
     ) -> None:
         self._event_queue = event_queue
         """事件队列。消息平台通过事件队列传递消息事件。"""
@@ -171,8 +170,10 @@ class Context:
         """模型提供商管理器"""
         self.platform_manager = platform_manager
         """平台适配器管理器"""
-        self.conversation_manager = conversation_manager
-        """会话管理器"""
+        self.conversations = conversation_manager
+        """Conversation operations available to plugins."""
+        self.conversation_manager = self.conversations
+        """Compatibility alias for plugins using the previous entry point."""
         self.message_history_manager = message_history_manager
         """平台消息历史管理器"""
         self.persona_manager = persona_manager
@@ -183,9 +184,14 @@ class Context:
         """知识库管理器"""
         self.cron_manager = cron_manager
         """Cron job manager, initialized by core lifecycle."""
-        self.subagent_orchestrator = subagent_orchestrator
+        self.service = PluginServiceRegistry()
+        """Cross-plugin services registered for this AstrBot instance."""
         self.decision = DecisionService(provider_manager)
         """Decision service backed by the configured decision provider."""
+        self.agent = AgentService(
+            self, agent_runtimes if agent_runtimes is not None else {}
+        )
+        """Programmatic agent integration; closed by the core lifecycle."""
 
     async def llm_generate(
         self,
@@ -220,39 +226,15 @@ class Context:
         prov = await self.provider_manager.get_provider_by_id(chat_provider_id)
         if not prov or not isinstance(prov, Provider):
             raise ProviderNotFoundError(f"Provider {chat_provider_id} not found")
-        start_time = time.time()
-        llm_resp = None
-        failed_usage = None
-        stats_token = provider_stats_managed_by_agent.set(True)
-        try:
-            try:
-                llm_resp = await prov.text_chat(
-                    prompt=prompt,
-                    image_urls=image_urls,
-                    audio_urls=audio_urls,
-                    func_tool=tools,
-                    contexts=contexts,
-                    system_prompt=system_prompt,
-                    **kwargs,
-                )
-            except Exception as exc:
-                failed_usage = getattr(exc, "_astrbot_token_usage", None)
-                raise
-            finally:
-                provider_stats_managed_by_agent.reset(stats_token)
-        finally:
-            session_id = kwargs.get("session_id") or "sdk"
-            await record_llm_response_stats(
-                self._db,
-                umo=f"provider:{chat_provider_id}:{session_id}",
-                provider=prov,
-                response=llm_resp,
-                start_time=start_time,
-                end_time=time.time(),
-                conversation_id=kwargs.get("conversation_id"),
-                usage=failed_usage,
-                agent_type="provider",
-            )
+        llm_resp = await prov.text_chat(
+            prompt=prompt,
+            image_urls=image_urls,
+            audio_urls=audio_urls,
+            func_tool=tools,
+            contexts=contexts,
+            system_prompt=system_prompt,
+            **kwargs,
+        )
         return llm_resp
 
     async def tool_loop_agent(
@@ -266,7 +248,7 @@ class Context:
         extra_user_content_parts: list[ContentPart] | None = None,
         tools: ToolSet | None = None,
         system_prompt: str | None = None,
-        contexts: list[Message] | None = None,
+        contexts: Sequence[Message | dict[str, Any]] | None = None,
         max_steps: int = 128,
         tool_call_timeout: int = 120,
         **kwargs: Any,
@@ -290,6 +272,7 @@ class Context:
                 stream: bool - whether to stream the LLM response
                 agent_hooks: BaseAgentRunHooks[AstrAgentContext] - hooks to run during agent execution
                 agent_context: AstrAgentContext - context to use for the agent
+                run_context: ContextWrapper - reuse caller-owned state for this Context and event
 
                 other kwargs will be DIRECTLY passed to the runner.reset() method
 
@@ -301,12 +284,12 @@ class Context:
             Exception: For other errors during LLM generation
         """
         # Import here to avoid circular imports
-        from astrbot.core.astr_agent_context import (
+        from astrbot.core.astr_agent_runtime.context import (
             AgentContextWrapper,
             AstrAgentContext,
         )
-        from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
-        from astrbot.core.tools.computer_tools.util import (
+        from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+        from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
             LOCAL_NETWORK_POLICY_NOTICE,
             get_local_permission_policy,
             is_local_runtime,
@@ -340,10 +323,18 @@ class Context:
                 context=self,
                 event=event,
             )
-        run_context = AgentContextWrapper(
-            context=agent_context,
-            tool_call_timeout=tool_call_timeout,
-        )
+        run_context = kwargs.get("run_context")
+        if run_context is None:
+            run_context = AgentContextWrapper(
+                context=agent_context,
+                tool_call_timeout=tool_call_timeout,
+            )
+        elif (
+            not isinstance(run_context, ContextWrapper)
+            or run_context.context.context is not self
+            or run_context.context.event is not event
+        ):
+            raise ValueError("run_context must belong to this Context and event")
         if (
             tools
             and any(
@@ -371,9 +362,8 @@ class Context:
         other_kwargs = {
             k: v
             for k, v in kwargs.items()
-            if k not in ["stream", "agent_hooks", "agent_context"]
+            if k not in ["stream", "agent_hooks", "agent_context", "run_context"]
         }
-        other_kwargs["provider_stats_managed_by_agent"] = True
         if request.func_tool and request.func_tool.get_tool("astrbot_file_read_tool"):
             other_kwargs.setdefault(
                 "tool_result_overflow_dir", get_astrbot_system_tmp_path()
@@ -391,19 +381,9 @@ class Context:
             streaming=streaming,
             **other_kwargs,
         )
-        llm_resp = None
-        try:
-            async for _ in agent_runner.step_until_done(max_steps):
-                pass
-            llm_resp = agent_runner.get_final_llm_resp()
-        finally:
-            await record_agent_runner_stats(
-                self._db,
-                umo=event.unified_msg_origin,
-                request=request,
-                agent_runner=agent_runner,
-                final_response=llm_resp,
-            )
+        async for _ in agent_runner.step_until_done(max_steps):
+            pass
+        llm_resp = agent_runner.get_final_llm_resp()
         if not llm_resp:
             raise Exception("Agent did not produce a final LLM response")
         return llm_resp
@@ -434,6 +414,24 @@ class Context:
     def get_all_stars(self) -> list[StarMetadata]:
         """获取当前载入的所有插件 Metadata 的列表"""
         return star_registry
+
+    async def reload_star(self, star_name: str) -> tuple[bool, str | None]:
+        """Load or reload a star by its metadata name.
+
+        Args:
+            star_name: Exact name from the star's metadata. On first load, the
+                star's directory under data/plugins must have the same name.
+
+        Returns:
+            Whether the star loaded successfully and an error message on failure.
+
+        .. versionadded:: 4.30.4
+        """
+        if not isinstance(star_name, str) or not star_name.strip():
+            return False, "A star name is required."
+        if self._star_manager is None:
+            return False, "Plugin manager is unavailable."
+        return await self._star_manager.reload(star_name, load_if_missing=True)
 
     def get_llm_tool_manager(self) -> FunctionToolManager:
         """获取 LLM Tool Manager，其用于管理注册的所有的 Function-calling tools"""
@@ -540,6 +538,10 @@ class Context:
     def get_all_embedding_providers(self) -> list[EmbeddingProvider]:
         """获取所有用于 Embedding 任务的 Provider。"""
         return self.provider_manager.embedding_provider_insts
+
+    def get_all_rerank_providers(self) -> list[RerankProvider]:
+        """Return all configured rerank providers."""
+        return self.provider_manager.rerank_provider_insts
 
     @deprecated(reason="Use get_using_provider_async() instead.")
     def get_using_provider(self, umo: str | None = None) -> Provider | None:
@@ -687,21 +689,39 @@ class Context:
         return prov
 
     def get_config(self, umo: str | None = None) -> AstrBotConfig:
-        """获取 AstrBot 的配置。
+        """Read the default profile or a session's effective configuration.
 
         Args:
-            umo: unified_message_origin 值，用于获取特定会话的配置。
+            umo: Unified message origin of the session to resolve.
 
         Returns:
-            AstrBot 配置对象。
+            The shared default profile when umo is omitted. For the active
+            message's UMO, returns its pipeline configuration snapshot; other
+            sessions resolve their current profiles and overrides normally.
 
-        Note:
-            如果不提供 umo 参数，将返回默认配置。
         """
         if not umo:
             # 使用默认配置
             return self._config
         return self.astrbot_config_mgr.get_conf(umo)
+
+    async def get_locale(self, umo: str | None = None) -> str:
+        """Resolve the bot reply language for a session.
+
+        Args:
+            umo: Unified message origin. Omit to use the active message's
+                session, or the default profile if there is no active message.
+
+        Returns:
+            ``zh-CN`` or ``en-US`` from the effective configuration, falling
+            back to ``zh-CN`` when missing or unsupported. This is independent
+            of the WebUI display language.
+        """
+        if umo is None:
+            event = current_message_event.get()
+            if event is not None and event._execution_active:
+                umo = event.unified_msg_origin
+        return get_config_locale(self.get_config(umo=umo))
 
     async def send_message(
         self,
@@ -898,9 +918,6 @@ class Context:
         Args:
             provider: 提供者实例。
         """
-        from astrbot.core.provider.usage_recorder import instrument_provider
-
-        instrument_provider(provider, self._db)
         self.provider_manager.provider_insts.append(provider)
 
     @deprecated(reason="Use decorator-based tool registration instead.")

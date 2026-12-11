@@ -123,37 +123,6 @@
               <div class="card-label">{{ t('modelTotal.title', { range: rangeLabel }) }}</div>
               <div class="token-total-value">{{ formatNumber(providerStats?.range_total_tokens ?? 0) }} <span style="font-size: 18px;">{{ t('units.tokens') }}</span></div>
               <div class="card-note">{{ t('modelTotal.callCount', { count: formatNumber(providerStats?.range_total_calls ?? 0) }) }}</div>
-              <div class="card-note call-breakdown">
-                {{ t('modelTotal.callBreakdown', {
-                  agent: formatNumber(providerStats?.range_call_counts?.agent ?? 0),
-                  provider: formatNumber(providerStats?.range_call_counts?.provider ?? 0),
-                  test: formatNumber(providerStats?.range_call_counts?.test ?? 0),
-                  other: formatNumber(providerStats?.range_call_counts?.other ?? 0)
-                }) }}
-              </div>
-              <div class="card-note">{{ t('modelTotal.tokenBreakdown', {
-                input: formatNumber(providerStats?.range_usage?.input_other ?? 0),
-                cached: formatNumber(providerStats?.range_usage?.input_cached ?? 0),
-                output: formatNumber(providerStats?.range_usage?.output ?? 0)
-              }) }}</div>
-              <div class="card-note">{{ t('modelTotal.usageCoverage', {
-                coverage: rangeUsageCoverageLabel,
-                partial: formatNumber(providerStats?.range_usage?.partial_calls ?? 0),
-                missing: formatNumber(providerStats?.range_usage?.missing_calls ?? 0)
-              }) }}</div>
-              <div class="card-note">{{ t('modelTotal.recordedHistory', {
-                newTokens: formatNumber(providerStats?.range_usage?.reported_tokens ?? 0),
-                legacyTokens: formatNumber(providerStats?.range_usage?.legacy_tokens ?? 0)
-              }) }}</div>
-              <div class="card-note">
-                {{ t('modelTotal.quotaNote') }}
-                <v-tooltip location="top" max-width="420">
-                  <template #activator="{ props }">
-                    <v-icon v-bind="props" size="16" :aria-label="t('modelTotal.scopeLabel')">mdi-information-outline</v-icon>
-                  </template>
-                  {{ t('modelTotal.scopeNote') }}
-                </v-tooltip>
-              </div>
               <div class="token-meta-list">
                 <div class="token-meta-item">
                   <span>{{ t('modelTotal.avgTtft') }}</span>
@@ -171,24 +140,19 @@
                   <span>{{ t('modelTotal.successRate') }}</span>
                   <strong>{{ rangeSuccessRateLabel }}</strong>
                 </div>
+                <div class="token-meta-item">
+                  <span>{{ t('modelTotal.avgCacheHitRate') }}</span>
+                  <strong>{{ rangeCacheHitRateLabel }}</strong>
+                </div>
               </div>
             </section>
 
             <section class="stat-card provider-list-card">
               <div class="card-head compact">
-                <div>
-                  <div class="section-title">{{ t('modelRanking.title') }}</div>
-                </div>
+                <div class="section-title">{{ t('modelRanking.title') }}</div>
               </div>
-              <div
-                v-if="rangeProviderRanking.length"
-                class="provider-list provider-list--scrollable"
-              >
-                <div
-                  v-for="provider in rangeProviderRanking"
-                  :key="provider.provider_id"
-                  class="provider-row"
-                >
+              <div v-if="rangeProviderRanking.length" class="provider-list provider-list--scrollable">
+                <div v-for="provider in rangeProviderRanking" :key="provider.provider_id" class="provider-row">
                   <span class="provider-name">{{ provider.provider_id }}</span>
                   <strong>{{ formatNumber(provider.tokens) }}</strong>
                 </div>
@@ -199,39 +163,53 @@
         </div>
 
         <section class="stat-card provider-list-card">
-          <div class="card-head compact">
-            <div>
-              <div class="section-title">{{ t('sessionRanking.title', { range: rangeLabel, dimension: t(`usageDimensions.${selectedUsageDimension}`) }) }}</div>
-            </div>
-            <div class="range-switch usage-dimensions">
-              <button
-                v-for="dimension in usageDimensionOptions"
-                :key="dimension"
-                type="button"
-                class="range-chip"
-                :class="{ active: selectedUsageDimension === dimension }"
-                @click="selectedUsageDimension = dimension"
-              >
-                {{ t(`usageDimensions.${dimension}`) }}
-              </button>
+          <div class="card-head">
+            <div class="section-title">{{ t('usageDimensions.title') }}</div>
+            <v-select
+              v-model="usageDimension"
+              :items="usageDimensionOptions"
+              :label="t('usageDimensions.label')"
+              density="compact"
+              hide-details
+              style="max-width: 220px"
+            />
+          </div>
+          <div class="card-note">{{ t('usageDimensions.sameCallsNote') }}</div>
+          <div v-if="usageCoverage" class="card-note">
+            {{ t('usageDimensions.coverage', usageCoverage) }}
+          </div>
+          <div v-if="usageBreakdown.length" class="provider-list provider-list--scrollable">
+            <div v-for="item in usageBreakdown" :key="item.key ?? ''" class="provider-row">
+              <span class="provider-name">{{ item.key ?? t(usageDimension === 'session' ? 'usageDimensions.unknownSession' : 'usageDimensions.unknownOther') }}</span>
+              <span>{{ t('modelTotal.callCount', { count: formatNumber(item.calls) }) }}</span>
+              <strong>{{ formatNumber(item.tokens) }}</strong>
             </div>
           </div>
-          <div v-if="rangeUsageRanking.length" class="provider-list">
+          <div v-else class="empty-state">{{ t('empty.modelCalls', { range: rangeLabel }) }}</div>
+        </section>
+
+        <section class="stat-card provider-list-card">
+          <div class="card-head compact">
+            <div>
+              <div class="section-title">{{ t('sessionRanking.title', { range: rangeLabel }) }}</div>
+            </div>
+          </div>
+          <div v-if="rangeUmoRanking.length" class="provider-list">
             <div
-              v-for="item in rangeUsageRanking"
-              :key="item.key ?? 'unknown'"
+              v-for="item in rangeUmoRanking"
+              :key="item.umo"
               class="provider-row"
             >
               <div class="provider-identity provider-identity--umo">
                 <img
-                  v-if="item.platform_type && getPlatformIcon(item.platform_type)"
-                  :src="getPlatformIcon(item.platform_type)"
+                  v-if="item.icon"
+                  :src="item.icon"
                   alt=""
                   class="platform-icon"
                 />
                 <MessageCircle v-else :size="18" aria-hidden="true" />
                 <v-tooltip
-                  v-if="item.key && item.display_name && item.display_name !== item.key"
+                  v-if="item.display_name && item.display_name !== item.umo"
                   location="top"
                   max-width="520"
                 >
@@ -243,39 +221,39 @@
                       {{ item.display_name }}
                     </span>
                   </template>
-                  <span class="umo-tooltip">{{ item.key }}</span>
+                  <span class="umo-tooltip">{{ item.umo }}</span>
                 </v-tooltip>
-                <span v-else class="provider-name">{{ item.key ?? t(selectedUsageDimension === 'session' ? 'usageDimensions.unknownSession' : 'usageDimensions.unknownOther') }}</span>
-                <v-tooltip v-if="item.key && selectedUsageDimension === 'session'" location="top">
+                <span v-else class="provider-name">{{ item.umo }}</span>
+                <v-tooltip location="top">
                   <template #activator="{ props }">
                     <button
                       v-bind="props"
                       type="button"
                       class="umo-copy-button"
-                      :class="{ 'umo-copy-button--copied': copiedUmo === item.key }"
-                      :aria-label="copiedUmo === item.key
+                      :class="{ 'umo-copy-button--copied': copiedUmo === item.umo }"
+                      :aria-label="copiedUmo === item.umo
                         ? globalT('core.common.copied')
                         : globalT('core.common.copy')"
-                      @click="copyUmo(item.key)"
+                      @click="copyUmo(item.umo)"
                     >
-                      <Check v-if="copiedUmo === item.key" :size="15" />
+                      <Check v-if="copiedUmo === item.umo" :size="15" />
                       <Copy v-else :size="15" />
                     </button>
                   </template>
                   <span>
-                    {{ failedCopyUmo === item.key
+                    {{ failedCopyUmo === item.umo
                       ? globalT('core.common.copyFailed')
-                      : copiedUmo === item.key
+                      : copiedUmo === item.umo
                         ? globalT('core.common.copied')
                         : globalT('core.common.copy') }}
                   </span>
                 </v-tooltip>
-                <v-tooltip v-if="selectedUsageDimension === 'session' && item.can_open_conversation && item.key" location="top">
+                <v-tooltip location="top">
                   <template #activator="{ props }">
                     <RouterLink
                       v-bind="props"
                       class="umo-conversation-link"
-                      :to="{ name: 'Conversation', query: { umo: item.key } }"
+                      :to="{ name: 'Conversation', query: { umo: item.umo } }"
                       :aria-label="t('sessionRanking.openConversation')"
                     >
                       <MessageSquareText :size="15" aria-hidden="true" />
@@ -288,7 +266,6 @@
             </div>
           </div>
           <div v-else class="empty-state">{{ t('empty.sessionCalls', { range: rangeLabel }) }}</div>
-          <div class="card-note pa-4">{{ t('usageDimensions.sameCallsNote') }}</div>
         </section>
       </template>
     </v-container>
@@ -305,10 +282,9 @@ import { useTheme } from 'vuetify'
 import { statsApi } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { copyToClipboard } from '@/utils/clipboard'
-import { getPlatformIcon } from '@/utils/platformUtils'
+import { ensurePlatformLogosLoaded, getPlatformIcon } from '@/utils/platformUtils'
 
 type TokenRange = 1 | 3 | 7
-type UsageDimension = 'session' | 'source' | 'provider' | 'model' | 'plugin' | 'kind'
 type ChartSeries = Array<{
   name: string
   data: unknown[]
@@ -325,6 +301,7 @@ interface BaseStatsResponse {
   platform_count: number
   platform: Array<{
     name: string
+    platform_type?: string
     count: number
     timestamp: number
   }>
@@ -357,35 +334,13 @@ interface UmoRankingItem {
   tokens: number
 }
 
-interface ModelRankingItem {
-  provider_model: string
-  tokens: number
-}
+type UsageDimension = 'session' | 'source' | 'provider' | 'model' | 'plugin' | 'kind'
 
-interface UsageSummary {
-  input_other: number
-  input_cached: number
-  output: number
-  reported_tokens: number
-  legacy_tokens: number
-  reported_calls: number
-  partial_calls: number
-  missing_calls: number
-  legacy_calls: number
-  new_calls: number
-  coverage: number | null
-}
-
-interface UsageRankingItem {
+interface UsageBreakdownItem {
   key: string | null
-  display_name: string | null
   tokens: number
   calls: number
   missing_calls: number
-  legacy_calls: number
-  reported_tokens: number
-  can_open_conversation?: boolean
-  platform_type?: string | null
 }
 
 interface ProviderTokenStatsResponse {
@@ -396,29 +351,18 @@ interface ProviderTokenStatsResponse {
   }
   range_total_tokens: number
   range_total_calls: number
-  range_call_counts: {
-    agent: number
-    provider: number
-    test: number
-    other?: number
-  }
-  range_token_totals: {
-    agent: number
-    provider: number
-    test: number
-  }
   range_avg_ttft_ms: number
   range_avg_duration_ms: number
   range_avg_tpm: number
   range_success_rate: number
+  range_cache_hit_rate: number | null
   range_by_provider: ProviderRankingItem[]
   range_by_umo: UmoRankingItem[]
-  range_usage?: UsageSummary
-  range_breakdowns?: Record<UsageDimension, UsageRankingItem[]>
+  range_breakdowns?: Record<UsageDimension, UsageBreakdownItem[]>
+  range_usage_coverage?: Record<'reported' | 'partial' | 'missing' | 'legacy', number>
   today_total_tokens: number
   today_total_calls: number
   today_by_provider: ProviderRankingItem[]
-  today_usage?: UsageSummary
 }
 
 const { locale, t: globalT } = useI18n()
@@ -429,8 +373,6 @@ const errorMessage = ref('')
 const baseStats = ref<BaseStatsResponse | null>(null)
 const providerStats = ref<ProviderTokenStatsResponse | null>(null)
 const selectedRange = ref<TokenRange>(1)
-const selectedUsageDimension = ref<UsageDimension>('session')
-const usageDimensionOptions: UsageDimension[] = ['session', 'source', 'provider', 'model', 'plugin', 'kind']
 const currentTimeMs = ref(Date.now())
 const copiedUmo = ref('')
 const failedCopyUmo = ref('')
@@ -547,7 +489,7 @@ function aggregateOverflowSeries(series: ProviderTrendItem[]): ProviderTrendItem
 }
 
 async function fetchBaseStats(): Promise<void> {
-  const response = await statsApi.get(selectedRange.value * 24 * 60 * 60)
+  const response = await statsApi.get(selectedRange.value * 24 * 60 * 60, 'messages,process,instances')
   baseStats.value = response.data.data
 }
 
@@ -643,15 +585,20 @@ const providerTrendSeries = computed<ChartSeries>(() =>
 )
 
 const rangeProviderRanking = computed(() => providerStats.value?.range_by_provider ?? [])
-
-const rangeUsageRanking = computed(() =>
-  (providerStats.value?.range_breakdowns?.[selectedUsageDimension.value] ?? []).slice(0, 10)
+const usageDimensions: UsageDimension[] = ['session', 'source', 'provider', 'model', 'plugin', 'kind']
+const usageDimension = ref<UsageDimension>('source')
+const usageDimensionOptions = computed(() =>
+  usageDimensions.map((value) => ({ value, title: t(`usageDimensions.${value}`) }))
 )
+const usageBreakdown = computed(() => providerStats.value?.range_breakdowns?.[usageDimension.value] ?? [])
+const usageCoverage = computed(() => providerStats.value?.range_usage_coverage)
 
-const rangeUsageCoverageLabel = computed(() => {
-  const coverage = providerStats.value?.range_usage?.coverage
-  return coverage == null ? '—' : `${(coverage * 100).toFixed(1)}%`
-})
+const rangeUmoRanking = computed(() =>
+  (providerStats.value?.range_by_umo ?? []).slice(0, 10).map((item) => ({
+    ...item,
+    icon: getPlatformIcon(item.platform_type)
+  }))
+)
 
 const rangeAvgTtftLabel = computed(() =>
   formatDurationMs(providerStats.value?.range_avg_ttft_ms ?? 0)
@@ -673,15 +620,26 @@ const rangeSuccessRateLabel = computed(() => {
   return `${(rate * 100).toFixed(1)}%`
 })
 
-const platformRanking = computed(() =>
-  [...(baseStats.value?.platform ?? [])]
-    .sort((left, right) => right.count - left.count)
+const rangeCacheHitRateLabel = computed(() => {
+  const rate = providerStats.value?.range_cache_hit_rate
+  return rate == null ? '—' : `${(rate * 100).toFixed(1)}%`
+})
+
+const platformRanking = computed(() => {
+  const countsByType = new Map<string, number>()
+  for (const platform of baseStats.value?.platform ?? []) {
+    // Legacy rows store the adapter type in name.
+    const type = platform.platform_type && platform.platform_type !== 'unknown'
+      ? platform.platform_type
+      : platform.name
+    countsByType.set(type, (countsByType.get(type) ?? 0) + platform.count)
+  }
+
+  return [...countsByType]
+    .sort(([, leftCount], [, rightCount]) => rightCount - leftCount)
     .slice(0, 6)
-    .map((platform) => ({
-      ...platform,
-      icon: getPlatformIcon(platform.name)
-    }))
-)
+    .map(([name, count]) => ({ name, count, icon: getPlatformIcon(name) }))
+})
 
 const providerChartColors = [
   '#008FFB',
@@ -807,6 +765,7 @@ watch(selectedRange, async () => {
 })
 
 onMounted(async () => {
+  void ensurePlatformLogosLoaded()
   await refreshStats()
   // The initial request may settle after this component has unmounted.
   if (isUnmounted) return
@@ -1109,16 +1068,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--stats-border);
   border-radius: 999px;
   background: var(--stats-surface);
-}
-
-.usage-dimensions {
-  flex-wrap: wrap;
-  max-width: 100%;
-  border-radius: 18px;
-}
-
-.usage-dimensions .range-chip {
-  white-space: nowrap;
 }
 
 .stats-page.is-dark .range-switch {

@@ -2,10 +2,9 @@ import abc
 import asyncio
 import os
 from collections.abc import AsyncGenerator, Mapping
-from contextvars import ContextVar
 from typing import Literal, TypeAlias, Union
 
-from astrbot.core.agent.message import ContentPart, Message, is_checkpoint_message
+from astrbot.core.agent.message import ContentPart, Message
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.entities import (
     DecisionAnswer,
@@ -20,11 +19,6 @@ from astrbot.core.provider.entities import (
 from astrbot.core.provider.headers import build_provider_headers
 from astrbot.core.provider.register import provider_cls_map
 from astrbot.core.utils.astrbot_path import get_astrbot_path
-
-provider_stats_managed_by_agent: ContextVar[bool] = ContextVar(
-    "provider_stats_managed_by_agent",
-    default=False,
-)
 
 Providers: TypeAlias = Union[
     "Provider",
@@ -210,23 +204,24 @@ class Provider(AbstractProvider):
             return []
         dicts: list[dict] = []
         for message in messages:
-            if is_checkpoint_message(message):
-                continue
             if isinstance(message, Message):
                 dicts.append(message.model_dump())
+            elif "_turn_continuation" in message:
+                dicts.append(
+                    {k: v for k, v in message.items() if k != "_turn_continuation"}
+                )
             else:
                 dicts.append(message)
 
         return dicts
 
     async def test(self, timeout: float = 45.0) -> None:
-        from astrbot.core.provider.usage_recorder import usage_scope
-
-        with usage_scope(request_kind="test", origin_type="test"):
-            await asyncio.wait_for(
-                self.text_chat(prompt="REPLY `PONG` ONLY"),
-                timeout=timeout,
-            )
+        # Health checks must fail fast on a single attempt rather than silently
+        # retrying against failing or rate-limited upstreams.
+        await asyncio.wait_for(
+            self.text_chat(prompt="REPLY `PONG` ONLY", request_max_retries=1),
+            timeout=timeout,
+        )
 
 
 class STTProvider(AbstractProvider):
@@ -487,7 +482,11 @@ class DecisionProvider(AbstractProvider):
 
     async def test(self) -> None:
         await self.ask(
-            {"test": DecisionBooleanQuestion("Is this provider available?")},
+            {
+                "test": DecisionBooleanQuestion(
+                    "Is this provider available?", criteria={"true": "", "false": ""}
+                )
+            },
             {},
             request_max_retries=0,
         )

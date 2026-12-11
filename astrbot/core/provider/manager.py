@@ -10,6 +10,7 @@ from deprecated import deprecated
 from astrbot.core import astrbot_config, logger, sp
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.db import BaseDatabase
+from astrbot.core.session_overrides import PROVIDER_PATHS, update_overrides
 from astrbot.core.utils.error_redaction import safe_error
 
 from .entities import ProviderType
@@ -23,7 +24,6 @@ from .provider import (
     TTSProvider,
 )
 from .register import llm_tools, provider_cls_map
-from .usage_recorder import instrument_provider
 
 if TYPE_CHECKING:
     from ..persona_mgr import PersonaManager
@@ -49,11 +49,11 @@ class ProviderManager:
         self.providers_config: list = config["provider"]
         self.provider_sources_config: list = config.get("provider_sources", [])
         self.provider_settings: dict = config["provider_settings"]
-        agent_runner = config.get("agent_runner", {})
+        agent_runner = config.get("agent", {})
         agent_runner_config = agent_runner.get("config", {})
         self.default_chat_provider_id = (
             agent_runner_config.get("model", {}).get("provider_id", "")
-            if agent_runner.get("runner_type") == "local"
+            if agent_runner.get("runtime") == "astrbot"
             else ""
         )
         self.provider_stt_settings: dict = config.get("provider_stt_settings", {})
@@ -179,11 +179,10 @@ class ProviderManager:
                 f"Provider {provider_id} does not exist and cannot be set."
             )
         if umo:
-            await sp.session_put(
-                umo,
-                f"provider_perf_{provider_type.value}",
-                provider_id,
-            )
+            path = PROVIDER_PATHS.get(provider_type.value)
+            if path is None:
+                raise ValueError(f"Unsupported session provider type: {provider_type}")
+            await update_overrides(umo, {path: provider_id})
             self._notify_provider_changed(provider_id, provider_type, umo)
             return
         # 不启用提供商会话隔离模式的情况
@@ -246,14 +245,12 @@ class ProviderManager:
         self,
         provider_type: ProviderType,
         umo: str | None,
-        provider_id: str | None,
     ) -> Providers | None:
-        """Resolve a provider preference with configuration fallbacks.
+        """Resolve the configured provider with fallbacks.
 
         Args:
             provider_type: Provider type to resolve.
             umo: User message origin used to load session configuration.
-            provider_id: Preferred provider ID, if one is configured.
 
         Returns:
             Resolved provider instance, or None when the provider type is disabled
@@ -262,50 +259,48 @@ class ProviderManager:
         Raises:
             ValueError: If provider_type is unsupported.
         """
-        provider = self.inst_map.get(provider_id) if provider_id else None
-        if not provider:
-            # default setting
-            config = self.acm.get_conf(umo)
-            if provider_type == ProviderType.CHAT_COMPLETION:
-                agent_runner = config.get("agent_runner", {})
-                provider_id = (
-                    agent_runner.get("config", {}).get("model", {}).get("provider_id")
-                    if agent_runner.get("runner_type") == "local"
-                    else None
+        provider_id = None
+        config = self.acm.get_conf(umo)
+        if provider_type == ProviderType.CHAT_COMPLETION:
+            agent_runner = config.get("agent", {})
+            provider_id = (
+                agent_runner.get("config", {}).get("model", {}).get("provider_id")
+                if agent_runner.get("runtime") == "astrbot"
+                else None
+            )
+            provider = self.inst_map.get(provider_id)
+            if not provider:
+                provider = self.provider_insts[0] if self.provider_insts else None
+        elif provider_type == ProviderType.SPEECH_TO_TEXT:
+            provider_id = config["provider_stt_settings"].get("provider_id")
+            if not config["provider_stt_settings"].get("enable"):
+                return None
+            if not provider_id:
+                return None
+            provider = self.inst_map.get(provider_id)
+            if not provider:
+                provider = (
+                    self.stt_provider_insts[0] if self.stt_provider_insts else None
                 )
-                provider = self.inst_map.get(provider_id)
-                if not provider:
-                    provider = self.provider_insts[0] if self.provider_insts else None
-            elif provider_type == ProviderType.SPEECH_TO_TEXT:
-                provider_id = config["provider_stt_settings"].get("provider_id")
-                if not config["provider_stt_settings"].get("enable"):
-                    return None
-                if not provider_id:
-                    return None
-                provider = self.inst_map.get(provider_id)
-                if not provider:
-                    provider = (
-                        self.stt_provider_insts[0] if self.stt_provider_insts else None
-                    )
-            elif provider_type == ProviderType.TEXT_TO_SPEECH:
-                provider_id = config["provider_tts_settings"].get("provider_id")
-                if not config["provider_tts_settings"].get("enable"):
-                    return None
-                if not provider_id:
-                    return None
-                provider = self.inst_map.get(provider_id)
-                if not provider:
-                    provider = (
-                        self.tts_provider_insts[0] if self.tts_provider_insts else None
-                    )
-            elif provider_type == ProviderType.DECISION:
-                provider = self.curr_decision_provider_inst or (
-                    self.decision_provider_insts[0]
-                    if self.decision_provider_insts
-                    else None
+        elif provider_type == ProviderType.TEXT_TO_SPEECH:
+            provider_id = config["provider_tts_settings"].get("provider_id")
+            if not config["provider_tts_settings"].get("enable"):
+                return None
+            if not provider_id:
+                return None
+            provider = self.inst_map.get(provider_id)
+            if not provider:
+                provider = (
+                    self.tts_provider_insts[0] if self.tts_provider_insts else None
                 )
-            else:
-                raise ValueError(f"Unknown provider type: {provider_type}")
+        elif provider_type == ProviderType.DECISION:
+            provider = self.curr_decision_provider_inst or (
+                self.decision_provider_insts[0]
+                if self.decision_provider_insts
+                else None
+            )
+        else:
+            raise ValueError(f"Unknown provider type: {provider_type}")
 
         if not provider and provider_id:
             logger.warning(
@@ -330,15 +325,7 @@ class ProviderManager:
         Returns:
             正在使用的提供商实例。
         """
-        provider_id = None
-        if umo:
-            provider_id = sp.get(
-                f"provider_perf_{provider_type.value}",
-                None,
-                scope="umo",
-                scope_id=umo,
-            )
-        return self._resolve_using_provider(provider_type, umo, provider_id)
+        return self._resolve_using_provider(provider_type, umo)
 
     async def get_using_provider_async(
         self,
@@ -354,15 +341,7 @@ class ProviderManager:
         Returns:
             Provider instance currently in use, or None if unavailable.
         """
-        provider_id = None
-        if umo:
-            provider_id = await sp.get_async(
-                "umo",
-                umo,
-                f"provider_perf_{provider_type.value}",
-                None,
-            )
-        return self._resolve_using_provider(provider_type, umo, provider_id)
+        return self._resolve_using_provider(provider_type, umo)
 
     async def initialize(self) -> None:
         # 逐个初始化提供商
@@ -530,6 +509,10 @@ class ProviderManager:
                 from .sources.mimo_stt_api_source import (
                     ProviderMiMoSTTAPI as ProviderMiMoSTTAPI,
                 )
+            case "deepseek_stt_api":
+                from .sources.deepseek_stt_api_source import (
+                    ProviderDeepSeekSTTAPI as ProviderDeepSeekSTTAPI,
+                )
             case "openai_whisper_selfhost":
                 from .sources.whisper_selfhosted_source import (
                     ProviderOpenAIWhisperSelfHost as ProviderOpenAIWhisperSelfHost,
@@ -541,6 +524,14 @@ class ProviderManager:
             case "openai_tts_api":
                 from .sources.openai_tts_api_source import (
                     ProviderOpenAITTSAPI as ProviderOpenAITTSAPI,
+                )
+            case "stepfun_tts_api":
+                from .sources.stepfun_tts_api_source import (
+                    ProviderStepFunTTSAPI as ProviderStepFunTTSAPI,
+                )
+            case "deepseek_tts_api":
+                from .sources.deepseek_tts_api_source import (
+                    ProviderDeepSeekTTSAPI as ProviderDeepSeekTTSAPI,
                 )
             case "mimo_tts_api":
                 from .sources.mimo_tts_api_source import (
@@ -610,6 +601,10 @@ class ProviderManager:
                 from .sources.dashscope_embedding_source import (
                     DashScopeEmbeddingProvider as DashScopeEmbeddingProvider,
                 )
+            case "volcengine_embedding":
+                from .sources.volcengine_embedding_source import (
+                    VolcengineEmbeddingProvider as VolcengineEmbeddingProvider,
+                )
             case "vllm_rerank":
                 from .sources.vllm_rerank_source import (
                     VLLMRerankProvider as VLLMRerankProvider,
@@ -633,6 +628,10 @@ class ProviderManager:
             case "system_one_decision":
                 from .sources.system_one_decision_source import (
                     SystemOneDecisionProvider as SystemOneDecisionProvider,
+                )
+            case "openai_decision":
+                from .sources.openai_decision_source import (
+                    OpenAIDecisionProvider as OpenAIDecisionProvider,
                 )
 
     def get_merged_provider_config(self, provider_config: dict) -> dict:
@@ -828,7 +827,9 @@ class ProviderManager:
                     if isinstance(inst, HasInitialize):
                         await inst.initialize()
 
-                    instrument_provider(inst, self.db_helper)
+                    from .sources.chat_request import instrument_chat_adapter
+
+                    instrument_chat_adapter(inst)
                     self.provider_insts.append(inst)
                     if self.default_chat_provider_id == provider_config["id"]:
                         self.curr_provider_inst = inst
@@ -969,6 +970,12 @@ class ProviderManager:
         if prov_inst in self.decision_provider_insts:
             if isinstance(prov_inst, DecisionProvider):
                 self.decision_provider_insts.remove(prov_inst)
+        if prov_inst in self.embedding_provider_insts:
+            if isinstance(prov_inst, EmbeddingProvider):
+                self.embedding_provider_insts.remove(prov_inst)
+        if prov_inst in self.rerank_provider_insts:
+            if isinstance(prov_inst, RerankProvider):
+                self.rerank_provider_insts.remove(prov_inst)
 
         if prov_inst == self.curr_provider_inst:
             self.curr_provider_inst = None
@@ -1067,7 +1074,12 @@ class ProviderManager:
             except asyncio.CancelledError:
                 pass
 
-        for provider_inst in [*self.provider_insts, *self.decision_provider_insts]:
+        for provider_inst in [
+            *self.provider_insts,
+            *self.embedding_provider_insts,
+            *self.rerank_provider_insts,
+            *self.decision_provider_insts,
+        ]:
             if hasattr(provider_inst, "terminate"):
                 await provider_inst.terminate()  # type: ignore
         try:
