@@ -1,5 +1,7 @@
 import copy
 import json
+import threading
+from collections import OrderedDict
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Generic
 
@@ -20,6 +22,40 @@ TContext = TypeVar("TContext", default=Any)
 ParametersType = dict[str, Any]
 ToolExecResult = str | mcp.types.CallToolResult
 
+_META_SCHEMA_VALIDATOR = jsonschema.Draft202012Validator(
+    jsonschema.Draft202012Validator.META_SCHEMA
+)
+_VALIDATED_PARAMETER_CACHE_MAX = 2048
+_validated_parameter_cache: OrderedDict[str, None] = OrderedDict()
+_validated_parameter_cache_lock = threading.Lock()
+
+
+def validate_tool_parameters(parameters: ParametersType) -> None:
+    """Validate a tool JSON Schema against Draft 2020-12 with bounded caching."""
+    try:
+        cache_key = json.dumps(
+            parameters,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    except (TypeError, ValueError):
+        _META_SCHEMA_VALIDATOR.validate(parameters)
+        return
+
+    with _validated_parameter_cache_lock:
+        if cache_key in _validated_parameter_cache:
+            _validated_parameter_cache.move_to_end(cache_key)
+            return
+
+    _META_SCHEMA_VALIDATOR.validate(parameters)
+
+    with _validated_parameter_cache_lock:
+        _validated_parameter_cache[cache_key] = None
+        _validated_parameter_cache.move_to_end(cache_key)
+        while len(_validated_parameter_cache) > _VALIDATED_PARAMETER_CACHE_MAX:
+            _validated_parameter_cache.popitem(last=False)
+
 
 @dataclass
 class ToolSchema:
@@ -36,9 +72,7 @@ class ToolSchema:
 
     @model_validator(mode="after")
     def validate_parameters(self) -> "ToolSchema":
-        jsonschema.validate(
-            self.parameters, jsonschema.Draft202012Validator.META_SCHEMA
-        )
+        validate_tool_parameters(self.parameters)
         return self
 
 

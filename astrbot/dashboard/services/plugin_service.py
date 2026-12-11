@@ -1095,7 +1095,9 @@ class PluginService:
         source = self.build_registry_source(custom_registry)
 
         if not force_refresh:
-            cache_entry = self._read_plugin_cache(source.cache_file)
+            cache_entry = await asyncio.to_thread(
+                self._read_plugin_cache, source.cache_file
+            )
             cached_data = None
             if cache_entry and "data" in cache_entry and "timestamp" in cache_entry:
                 logger.debug(
@@ -1137,11 +1139,19 @@ class PluginService:
                     session.get(url) as response,
                 ):
                     if response.status == 200:
-                        try:
-                            remote_data = await response.json()
-                        except aiohttp.ContentTypeError:
+                        if isinstance(response, aiohttp.ClientResponse):
                             remote_text = await response.text()
-                            remote_data = json.loads(remote_text)
+                            remote_data = await asyncio.to_thread(
+                                json.loads, remote_text
+                            )
+                        else:
+                            try:
+                                remote_data = await response.json()
+                            except aiohttp.ContentTypeError:
+                                remote_text = await response.text()
+                                remote_data = await asyncio.to_thread(
+                                    json.loads, remote_text
+                                )
 
                         if not remote_data or (
                             isinstance(remote_data, dict) and len(remote_data) == 0
@@ -1156,7 +1166,8 @@ class PluginService:
                             f"received {len(remote_data)} plugins."
                         )
                         current_md5 = await self.fetch_remote_md5(source.md5_url)
-                        self.save_plugin_cache(
+                        await asyncio.to_thread(
+                            self.save_plugin_cache,
                             source.cache_file,
                             remote_data,
                             current_md5,
@@ -1168,7 +1179,7 @@ class PluginService:
             except Exception as exc:
                 logger.error(f"Request to {url} failed: {exc}")
 
-        cached_data = self.load_plugin_cache(source.cache_file)
+        cached_data = await asyncio.to_thread(self.load_plugin_cache, source.cache_file)
 
         if cached_data:
             logger.warning(
@@ -1288,7 +1299,7 @@ class PluginService:
             }
 
             with open(cache_file, "w", encoding="utf-8") as file:
-                json.dump(cache_data, file, ensure_ascii=False, indent=2)
+                json.dump(cache_data, file, ensure_ascii=False)
             logger.debug(f"Cached plugin market data: {cache_file}, MD5: {md5}")
         except Exception as exc:
             logger.warning(f"Failed to save plugin market cache: {exc}")

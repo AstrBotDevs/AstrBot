@@ -231,17 +231,31 @@ class _PermissionGuardedTool(FunctionTool):
     ) -> None:
         # Do NOT pass handler to the parent — keep self.handler = None
         # so the tool executor always routes through our call().
-        super().__init__(
-            name=tool.name,
-            description=tool.description,
-            parameters=getattr(tool, "parameters", {}),
-            execution_timeout=tool.execution_timeout,
-        )
+        if isinstance(tool, FunctionTool) and isinstance(
+            getattr(tool, "parameters", None), dict
+        ):
+            # Wrapped FunctionTool instances were already validated on creation;
+            # skip redundant Pydantic + JSON Schema meta-validation on every lookup.
+            self.name = tool.name
+            self.description = tool.description
+            self.parameters = tool.parameters
+            self.handler = None
+            self.handler_module_path = getattr(tool, "handler_module_path", None)
+            self.active = getattr(tool, "active", True)
+            self.is_background_task = getattr(tool, "is_background_task", False)
+            self.execution_timeout = getattr(tool, "execution_timeout", None)
+        else:
+            super().__init__(
+                name=tool.name,
+                description=tool.description,
+                parameters=getattr(tool, "parameters", {}),
+                execution_timeout=getattr(tool, "execution_timeout", None),
+            )
+            # Mirror mutable state from the underlying tool
+            self.active = getattr(tool, "active", True)
+            self.handler_module_path = getattr(tool, "handler_module_path", None)
         self._wrapped = tool
         self._mgr = manager
-        # Mirror mutable state from the underlying tool
-        self.active = getattr(tool, "active", True)
-        self.handler_module_path = getattr(tool, "handler_module_path", None)
         self.resource_ref = tool_ref(tool)
 
     async def call(self, context: Any, **kwargs: Any) -> Any:
