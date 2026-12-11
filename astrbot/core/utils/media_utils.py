@@ -12,7 +12,9 @@ import io
 import math
 import mimetypes
 import os
+import re
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -90,6 +92,7 @@ AUDIO_FORMAT_MIME_TYPES = {
     "amr": "audio/amr",
     "flac": "audio/flac",
     "mp3": "audio/mp3",
+    "mp4": "audio/mp4",
     "ogg": "audio/ogg",
     "opus": "audio/opus",
     "silk": "audio/silk",
@@ -195,6 +198,14 @@ class ResolvedMediaFile:
         _cleanup_paths(self.cleanup_paths)
 
 
+# Rejection-only guard matching any prefix CPython's urlsplit() can normalize
+# to the "file" scheme, keeping large data:/base64:// refs out of its LRU cache.
+_FILE_SCHEME_PREFIX = re.compile(
+    r"[\x00-\x20]*f[\t\r\n]*i[\t\r\n]*l[\t\r\n]*e[\t\r\n]*:",
+    re.ASCII | re.IGNORECASE,
+)
+
+
 def is_file_uri(value: object) -> bool:
     """Return whether a value is a ``file:`` URI.
 
@@ -206,6 +217,8 @@ def is_file_uri(value: object) -> bool:
     """
 
     if not isinstance(value, str):
+        return False
+    if not _FILE_SCHEME_PREFIX.match(value):
         return False
     try:
         return urlsplit(value).scheme.lower() == "file"
@@ -341,22 +354,32 @@ def describe_media_ref(media_ref: object | None) -> str:
 
     ref_len = len(media_ref)
     if media_ref.startswith("data:"):
-        header, _, payload = media_ref.partition(",")
+        comma_idx = media_ref.find(",")
+        header = media_ref[:comma_idx] if comma_idx != -1 else media_ref
+        payload_len = ref_len - comma_idx - 1 if comma_idx != -1 else 0
         mime_type = header[5:].split(";", 1)[0] or "unknown"
-        return f"data URI mime={mime_type!r} payload_len={len(payload)}"
+        return f"data URI mime={mime_type!r} payload_len={payload_len}"
 
     if media_ref.startswith("base64://"):
-        return f"base64 media payload_len={len(media_ref.removeprefix('base64://'))}"
+        return f"base64 media payload_len={ref_len - len('base64://')}"
 
-    parsed = urlparse(media_ref)
-    if parsed.scheme in {"http", "https"}:
-        filename = Path(unquote(parsed.path or "")).name
-        suffix = f" file={filename!r}" if filename else ""
-        return f"{parsed.scheme} URL host={parsed.netloc!r}{suffix} len={ref_len}"
+    # Skip URL parsing (and its global LRU cache) for plain ASCII strings
+    # without scheme or IPv6 delimiters, such as bare base64 payloads.
+    if not (
+        media_ref.isascii()
+        and ":" not in media_ref
+        and "[" not in media_ref
+        and "]" not in media_ref
+    ):
+        parsed = urlparse(media_ref)
+        if parsed.scheme in {"http", "https"}:
+            filename = Path(unquote(parsed.path or "")).name
+            suffix = f" file={filename!r}" if filename else ""
+            return f"{parsed.scheme} URL host={parsed.netloc!r}{suffix} len={ref_len}"
 
-    if is_file_uri(media_ref):
-        filename = Path(file_uri_to_path(media_ref)).name
-        return f"file URI name={filename!r} len={ref_len}"
+        if is_file_uri(media_ref):
+            filename = Path(file_uri_to_path(media_ref)).name
+            return f"file URI name={filename!r} len={ref_len}"
 
     media_path_exists = False
     try:
@@ -376,6 +399,9 @@ def describe_media_ref(media_ref: object | None) -> str:
                 pass
             else:
                 return f"bare base64 media payload_len={len(compact)}"
+
+    if not media_path_exists:
+        return f"unresolved media ref name={Path(media_ref).name!r} len={ref_len}"
 
     return f"local media path name={Path(media_ref).name!r} len={ref_len}"
 
@@ -447,6 +473,65 @@ def _guess_mime_type(path: Path, fallback: str | None = None) -> str | None:
     return mimetypes.guess_type(path.name)[0] or fallback
 
 
+_BASE64_AUDIO_HEADER_CHARS = 64
+"""Base64 characters decoded for audio header sniffing (about 48 bytes)."""
+
+
+def detect_audio_mime_type(
+    data: bytes | None,
+    *,
+    default_mime_type: str = "audio/mpeg",
+) -> str:
+    """Detect an audio MIME type by sniffing the payload header.
+
+    Only the first bytes of the payload are inspected, so detection cost and
+    memory stay constant regardless of the payload size.
+
+    Args:
+        data: Encoded audio bytes, or ``None`` when no payload is available.
+        default_mime_type: MIME type to return when detection fails.
+
+    Returns:
+        The detected MIME type, or ``default_mime_type`` when the header does
+        not match a known audio format.
+    """
+
+    header = (data or b"")[:64]
+    format_name = _detect_audio_format_from_header(header)
+    if format_name == "mp3":
+        # ``audio/mp3`` is a legacy alias; emit the registered type.
+        return "audio/mpeg"
+    return AUDIO_FORMAT_MIME_TYPES.get(format_name, default_mime_type)
+
+
+def detect_audio_mime_type_from_base64(
+    base64_data: str | None,
+    *,
+    default_mime_type: str = "audio/mpeg",
+) -> str:
+    """Detect an audio MIME type from the leading base64 characters.
+
+    Decoding only the head keeps large payloads from being materialized twice.
+
+    Args:
+        base64_data: Raw base64 payload without a ``data:`` URI prefix.
+        default_mime_type: MIME type to return when detection fails.
+
+    Returns:
+        The detected MIME type, or ``default_mime_type`` when the header does
+        not match a known audio format.
+    """
+
+    prefix = (base64_data or "")[:_BASE64_AUDIO_HEADER_CHARS]
+    if not prefix:
+        return default_mime_type
+    try:
+        header = base64.b64decode(prefix + "=" * (-len(prefix) % 4))
+    except (binascii.Error, ValueError):
+        return default_mime_type
+    return detect_audio_mime_type(header, default_mime_type=default_mime_type)
+
+
 def _cleanup_paths(cleanup_paths: list[Path] | None) -> None:
     """Best-effort cleanup for temporary files created by the resolver."""
     for cleanup_path in cleanup_paths or []:
@@ -467,10 +552,23 @@ async def _materialize_media_ref(
     Supported references: local paths, file:// URIs, http(s) URLs, base64://,
     data:*;base64,... URIs, and legacy bare base64 payloads.
 
+    Image references are read as soon as they are resolved, so an image must
+    resolve to a real file. Audio, video and generic file references may point to
+    a local path that does not exist yet: platforms such as NapCat can hand over a
+    path before the file is readable, and those callers convert or retry later.
+
     Args:
         media_ref: Original media reference from a platform, plugin, or history.
         media_type: Logical media family used for temp filenames and defaults.
         default_suffix: Suffix to use when the reference does not carry one.
+
+    Raises:
+        FileNotFoundError: If an image reference is neither an existing file nor a
+            supported URL or base64 payload, or if an image file URI does not
+            exist. Audio, video and file references do not raise for a missing
+            path; they return it so the caller can retry later.
+        ValueError: If the reference points to an existing path that is not a
+            regular file.
     """
 
     cleanup_paths: list[Path] = []
@@ -486,7 +584,7 @@ async def _materialize_media_ref(
         cleanup_paths.append(target_path)
         try:
             await download_file(media_ref, str(target_path))
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             _cleanup_paths(cleanup_paths)
             raise
         mime_type = _guess_mime_type(target_path)
@@ -511,6 +609,20 @@ async def _materialize_media_ref(
 
     if is_file_uri(media_ref):
         path = Path(file_uri_to_path(media_ref))
+        try:
+            file_stat = path.stat()
+        except (OSError, ValueError):
+            # Mirror pathlib's exists(): Windows raises ValueError for over-long
+            # paths and embedded NUL bytes instead of an OSError.
+            file_stat = None
+        if file_stat is not None and not stat.S_ISREG(file_stat.st_mode):
+            raise ValueError(f"media reference is not a regular file: {media_ref}")
+        if file_stat is None and media_type == "image":
+            raise FileNotFoundError(
+                errno.ENOENT,
+                "image file URI does not point to an existing file",
+                media_ref,
+            )
         return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
 
     if media_ref.startswith("data:"):
@@ -564,12 +676,15 @@ async def _materialize_media_ref(
         )
 
     path = Path(media_ref)
-    path_exists = False
     try:
-        path_exists = path.exists()
-    except OSError:
-        pass
-    if path_exists:
+        local_stat = path.stat()
+    except (OSError, ValueError):
+        # Mirror pathlib's exists(): Windows raises ValueError for over-long
+        # paths and embedded NUL bytes instead of an OSError.
+        local_stat = None
+    if local_stat is not None:
+        if not stat.S_ISREG(local_stat.st_mode):
+            raise ValueError(f"media reference is not a regular file: {media_ref}")
         return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
 
     compact_media_ref = "".join(media_ref.split())
@@ -604,6 +719,19 @@ async def _materialize_media_ref(
                 cleanup_paths=cleanup_paths,
             )
 
+    if media_type == "image":
+        # Images are read right after resolution, so a missing source is a
+        # failure instead of a file that may appear later.
+        raise FileNotFoundError(
+            errno.ENOENT,
+            "image reference is not an existing local file or a valid payload",
+            media_ref,
+        )
+
+    logger.debug(
+        "Media reference does not exist locally yet; returning it for the caller: %s",
+        describe_media_ref(media_ref),
+    )
     return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
 
 
@@ -645,9 +773,11 @@ class MediaResolver:
         """Materialize the source and apply media-type-specific conversion.
 
         For audio, ``target_format`` controls the output format, including the
-        QQ / Wechat / Wecom ``tencent_silk`` upload format. When it is not set, audio
-        resolves to WAV unless ``preserve_mp3`` is true and the source already
-        appears to be MP3.
+        QQ / Wechat / Wecom ``tencent_silk`` upload format. When it is not set,
+        audio resolves to WAV unless ``preserve_mp3`` is true and the payload
+        itself is MP3, which is detected from the magic bytes rather than from
+        the file name (``base64://`` payloads and suffix-less CDN URLs carry no
+        usable extension).
         """
         local_file = await _materialize_media_ref(
             self.media_ref,
@@ -662,10 +792,17 @@ class MediaResolver:
         try:
             if self.media_type == "audio":
                 audio_format = target_format
+                detected_source_format = ""
                 if not audio_format:
-                    audio_format = (
-                        "mp3" if preserve_mp3 and resolved_format == "mp3" else "wav"
-                    )
+                    if preserve_mp3:
+                        detected_source_format = await asyncio.to_thread(
+                            _get_audio_magic_type, str(resolved_path)
+                        )
+                        audio_format = (
+                            "mp3" if detected_source_format == "mp3" else "wav"
+                        )
+                    else:
+                        audio_format = "wav"
 
                 if audio_format == "tencent_silk":
                     intermediate_cleanup_paths = list(cleanup_paths)
@@ -695,7 +832,10 @@ class MediaResolver:
                         converted_audio_path = Path(
                             await ensure_wav(str(resolved_path))
                         )
-                    elif resolved_format == audio_format:
+                    elif (
+                        resolved_format == audio_format
+                        or detected_source_format == audio_format
+                    ):
                         converted_audio_path = resolved_path
                     else:
                         converted_audio_path = Path(
@@ -807,13 +947,29 @@ class MediaResolver:
             strict: Raise on invalid or unreadable media instead of returning
                 ``None`` where the resolver can safely ignore the reference.
             target_format: Optional output format for audio conversion.
-            preserve_mp3: Keep existing MP3 audio as MP3 when no target format is
-                provided; otherwise audio defaults to WAV.
+            preserve_mp3: Keep MP3 payloads in their original container when no
+                target format is provided. The format is detected from the payload
+                magic bytes, so ``base64://`` payloads and suffix-less URLs are
+                handled correctly; other audio is converted to WAV.
             default_mime_type: Fallback MIME type for legacy image base64 payloads
                 whose bytes cannot be identified.
         """
         if self.media_type == "image":
-            async with self.as_path(target_format=target_format) as resolved:
+            # Resolve outside as_path(): an image reference that cannot be
+            # materialized must degrade to None in non-strict mode, which payload
+            # assembly relies on to skip bad image refs.
+            try:
+                resolved = await self._resolve_path(target_format=target_format)
+            except Exception as exc:  # noqa: BLE001
+                # Declared-recoverable image errors are not limited to OSError
+                # and ValueError: DownloadFileHTTPError and aiohttp ClientError
+                # are RuntimeError subclasses, and image sniffing can raise
+                # SyntaxError, EOFError or struct.error. Anything outside that
+                # set still propagates, strict or not.
+                if strict or not is_recoverable_image_error(exc):
+                    raise
+                return None
+            try:
                 try:
                     media_bytes = await asyncio.to_thread(resolved.read_bytes)
                 except OSError as exc:
@@ -859,6 +1015,8 @@ class MediaResolver:
                     base64_data=base64.b64encode(media_bytes).decode("utf-8"),
                     mime_type=mime_type,
                 )
+            finally:
+                resolved.cleanup()
 
         async with self.as_path(
             target_format=target_format,
@@ -1278,9 +1436,10 @@ async def resolve_audio_ref_to_base64_data(
 ) -> ResolvedMediaData:
     """Resolve an audio reference to base64 data.
 
-    Audio is converted to WAV by default. Pass preserve_mp3=True for legacy
-    provider payloads that intentionally keep MP3 input unchanged.
-    ``target_format`` overrides both defaults when provided.
+    Audio is converted to WAV by default. Pass ``preserve_mp3=True`` for payloads
+    that intentionally keep MP3 input unchanged (detected from the magic bytes,
+    so references without a usable file name work too); ``target_format``
+    overrides both defaults when provided.
     """
 
     audio_data = await MediaResolver(
@@ -1477,6 +1636,9 @@ async def convert_audio_format(
     audio_path: str,
     output_format: str = "amr",
     output_path: str | None = None,
+    *,
+    sample_rate: int | None = None,
+    channels: int | None = None,
 ) -> str:
     """Convert an audio file to the requested format with ffmpeg.
 
@@ -1486,6 +1648,10 @@ async def convert_audio_format(
             ``wav``.
         output_path: Optional output file path. When omitted, a temporary path is
             created under AstrBot's temp directory.
+        sample_rate: Optional output sample rate in Hz. WAV output with explicit
+            conversion options is encoded as 16-bit PCM.
+        channels: Optional output channel count. WAV output with explicit
+            conversion options is encoded as 16-bit PCM.
 
     Returns:
         The converted audio file path.
@@ -1494,10 +1660,21 @@ async def convert_audio_format(
         Exception: Raised when ffmpeg is unavailable or conversion fails.
     """
     source_path = Path(audio_path)
-    if source_path.suffix.lower() == f".{output_format}" and (
-        not source_path.exists() or _get_audio_magic_type(audio_path) == output_format
+    if (
+        source_path.suffix.lower() == f".{output_format}"
+        and sample_rate is None
+        and channels is None
     ):
-        return audio_path
+        # The magic-byte probe performs synchronous file I/O. Keep it off the
+        # event loop because this helper is called while processing messages.
+        if not source_path.exists():
+            return audio_path
+
+        detected_format = await asyncio.to_thread(_get_audio_magic_type, audio_path)
+        if detected_format == output_format or (
+            output_format == "ogg" and detected_format == "opus"
+        ):
+            return audio_path
 
     if output_path is None:
         temp_dir = Path(get_astrbot_temp_path())
@@ -1530,6 +1707,12 @@ async def convert_audio_format(
         args.extend(["-acodec", "libopus", "-ac", "1", "-ar", "16000"])
     elif output_format == "opus":
         args.extend(["-acodec", "libopus", "-ac", "1", "-ar", "16000"])
+    if output_format == "wav" and (sample_rate is not None or channels is not None):
+        args.extend(["-acodec", "pcm_s16le"])
+    if sample_rate is not None:
+        args.extend(["-ar", str(sample_rate)])
+    if channels is not None:
+        args.extend(["-ac", str(channels)])
     args.append(output_path)
 
     try:
@@ -1538,7 +1721,24 @@ async def convert_audio_format(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        _, stderr = await process.communicate()
+        try:
+            _, stderr = await process.communicate()
+        except asyncio.CancelledError:
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+            await process.communicate()
+            if output_path and os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except OSError as e:
+                    logger.warning(
+                        "Failed to remove cancelled audio output file: %s",
+                        e,
+                    )
+            raise
         if process.returncode != 0:
             if output_path and os.path.exists(output_path):
                 try:
@@ -1578,13 +1778,21 @@ async def convert_audio_to_amr(audio_path: str, output_path: str | None = None) 
     )
 
 
-async def convert_audio_to_wav(audio_path: str, output_path: str | None = None) -> str:
+async def convert_audio_to_wav(
+    audio_path: str,
+    output_path: str | None = None,
+    *,
+    sample_rate: int | None = None,
+    channels: int | None = None,
+) -> str:
     """Convert an audio file to WAV format.
 
     Args:
         audio_path: Source audio file path.
         output_path: Optional output file path. When omitted, a temporary path is
             created under AstrBot's temp directory.
+        sample_rate: Optional output sample rate in Hz.
+        channels: Optional output channel count.
 
     Returns:
         The converted WAV file path.
@@ -1593,20 +1801,32 @@ async def convert_audio_to_wav(audio_path: str, output_path: str | None = None) 
         audio_path=audio_path,
         output_format="wav",
         output_path=output_path,
+        sample_rate=sample_rate,
+        channels=channels,
     )
 
 
-async def ensure_wav(audio_path: str, output_path: str | None = None) -> str:
-    """Ensure the audio path points to wav format by extension/guess and convert when needed.
+async def ensure_wav(
+    audio_path: str,
+    output_path: str | None = None,
+    *,
+    sample_rate: int | None = None,
+    channels: int | None = None,
+) -> str:
+    """Ensure audio is WAV, optionally normalizing its PCM encoding.
 
-    If the file appears to already be WAV, return it directly to avoid extra
-    conversion. If the file does not exist yet, return the original path so
-    upstream retry logic can handle platform races.
+    If the file appears to already be WAV and no conversion options are set,
+    return it directly to avoid extra conversion. If the file does not exist yet,
+    return the original path so upstream retry logic can handle platform races.
 
     Args:
         audio_path: Local audio path to inspect and convert when needed.
         output_path: Optional destination path. When omitted, conversion helpers
             create a temporary file under AstrBot's temp directory.
+        sample_rate: Optional output sample rate in Hz. Setting conversion options
+            forces WAV input to be re-encoded as 16-bit PCM.
+        channels: Optional output channel count. Setting conversion options forces
+            WAV input to be re-encoded as 16-bit PCM.
 
     Returns:
         The original path when it is already WAV or unavailable; otherwise the
@@ -1626,7 +1846,7 @@ async def ensure_wav(audio_path: str, output_path: str | None = None) -> str:
         return audio_path
 
     audio_type = _get_audio_magic_type(audio_path)
-    if audio_type == "wav":
+    if audio_type == "wav" and sample_rate is None and channels is None:
         return audio_path
 
     if audio_type == "silk":
@@ -1636,9 +1856,22 @@ async def ensure_wav(audio_path: str, output_path: str | None = None) -> str:
             output_path = os.path.join(
                 temp_dir, f"media_audio_{generate_timestamp_id()}.wav"
             )
-        return await tencent_silk_to_wav(audio_path, output_path)
+        if sample_rate is None and channels is None:
+            return await tencent_silk_to_wav(audio_path, output_path)
+        return await tencent_silk_to_wav(
+            audio_path,
+            output_path,
+            sample_rate=sample_rate or 24000,
+        )
 
-    return await convert_audio_to_wav(audio_path, output_path)
+    if sample_rate is None and channels is None:
+        return await convert_audio_to_wav(audio_path, output_path)
+    return await convert_audio_to_wav(
+        audio_path,
+        output_path,
+        sample_rate=sample_rate,
+        channels=channels,
+    )
 
 
 async def ensure_jpeg(image_path: str, output_path: str | None = None) -> str:
@@ -1744,8 +1977,62 @@ async def ensure_jpeg(image_path: str, output_path: str | None = None) -> str:
         raise
 
 
-def _get_audio_magic_type(audio_path: str) -> str:
+def _detect_audio_format_from_header(header: bytes) -> str:
     """Detect common audio formats from magic bytes.
+
+    Args:
+        header: Leading bytes of an audio payload (64 bytes is enough).
+
+    Returns:
+        A normalized format name such as ``wav``, ``mp3``, ``opus``, ``silk``, or
+        an empty string when the type cannot be detected.
+    """
+
+    if len(header) < 12:
+        return ""
+
+    if header[:4] == b"RIFF" and header[8:12] == b"WAVE":
+        return "wav"
+
+    if header[:4] == b"#!AM":
+        return "amr"
+
+    if header[:4] == b"OggS":
+        if b"OpusHead" in header:
+            return "opus"
+        return "ogg"
+
+    if header[:3] == b"fLa":
+        return "flac"
+
+    if header[:3] == b"ID3":
+        return "mp3"
+
+    # MP4 family: the ``ftyp`` box starts at offset 4, and audio-only files use
+    # brands such as ``M4A ``.
+    if header[4:8] == b"ftyp":
+        return "mp4"
+
+    if header.startswith(b"#!SILK_V3"):
+        return "silk"
+
+    # Tencent SILK may have a leading 0x02 or 0x03 marker before the header.
+    if header.startswith((b"\x02#!SILK_V3", b"\x03#!SILK_V3")):
+        return "silk"
+
+    if header[0] == 0xFF:
+        # ADTS AAC and MPEG audio share the 0xFFF sync word; the layer bits in
+        # the second byte tell them apart.
+        if header[1] & 0xF6 == 0xF0:
+            return "aac"
+        if header[1] & 0xE0 == 0xE0:
+            return "mp3"
+
+    return ""
+
+
+def _get_audio_magic_type(audio_path: str) -> str:
+    """Detect common audio formats from a local file's magic bytes.
 
     Args:
         audio_path: Local audio path to inspect.
@@ -1768,37 +2055,7 @@ def _get_audio_magic_type(audio_path: str) -> str:
         )
         return ""
 
-    if len(header) < 12:
-        return ""
-
-    if header[:4] == b"RIFF" and header[8:12] == b"WAVE":
-        return "wav"
-
-    if header[:4] == b"#!AM":
-        return "amr"
-
-    if header[:4] == b"OggS":
-        if b"OpusHead" in header:
-            return "opus"
-        return "ogg"
-
-    if header[:3] == b"fLa":
-        return "flac"
-
-    if header[:3] == b"ID3" or header[:2] == b"\xff\xfb":
-        return "mp3"
-
-    if header[:4] == b"ftyp" and b"mp4" in header[:8]:
-        return "mp4"
-
-    if header.startswith(b"#!SILK_V3"):
-        return "silk"
-
-    # Tencent SILK: leading \x02 byte before #!SILK_V3
-    if header.startswith(b"\x02#!SILK_V3"):
-        return "silk"
-
-    return ""
+    return _detect_audio_format_from_header(header)
 
 
 async def extract_video_cover(

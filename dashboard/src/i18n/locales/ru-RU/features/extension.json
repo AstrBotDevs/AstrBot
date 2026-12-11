@@ -47,7 +47,7 @@
         "viewRepo": "Репозиторий",
         "openPages": "Pages",
         "openPage": "Открыть",
-        "openWebui": "Открыть UI плагина",
+        "openView": "Открыть представление",
         "close": "Закрыть",
         "save": "Сохранить",
         "saveAndClose": "Сохранить и закрыть",
@@ -66,14 +66,13 @@
     "status": {
         "enabled": "Включен",
         "disabled": "Выключен",
-        "loaded": "Открыт",
-        "stopped": "Закрыт",
         "system": "Системный",
         "loading": "Загрузка...",
         "installed": "Установлен",
+        "loadFailed": "Ошибка загрузки",
         "preset": "Предустановлен",
         "unknown": "Неизвестно",
-        "unsupported": "Не поддерживается"
+        "unsupported": "Несовместимая версия"
     },
     "tooltips": {
         "enable": "Включить",
@@ -137,25 +136,28 @@
             "astrbotVersion": "Требуемая версия AstrBot",
             "supportPlatforms": "Поддерживаемые платформы",
             "authorWebsite": "Сайт автора",
-            "repository": "Репозиторий"
+            "pluginHomepage": "Сайт плагина",
+            "funding": "Поддержать проект",
+            "fundingAfdian": "Afdian",
+            "repository": "Репозиторий",
+            "contributors": "Контрибьюторы",
+            "issues": "Сообщить о проблеме",
+            "documentation": "Документация",
+            "community": "Сообщество"
         }
     },
     "market": {
         "recommended": "🥳 Рекомендуем",
-        "allPlugins": "📦 Все плагины",
         "category": "Категория",
+        "expandCategories": "Показать все категории",
+        "collapseCategories": "Свернуть категории",
+        "refresh": "Обновить",
         "categories": {
-            "all": "Все",
-            "ai_tools": "AI Tools",
-            "entertainment": "Развлечения",
-            "productivity": "Продуктивность",
-            "integrations": "Интеграции",
-            "utilities": "Утилиты",
-            "other": "Другое"
+            "all": "Все"
         },
         "showFullName": "Полное имя",
         "devDocs": "Документация для разработчиков",
-        "submitRepo": "Добавить репозиторий",
+        "submitRepo": "Добавить мой плагин",
         "customSource": "Свои источники",
         "source": "Источник",
         "availableSources": "Доступные источники",
@@ -202,17 +204,12 @@
             "checkConsole": "Подробности смотрите в логах платформы"
         },
         "config": {
-            "title": "Настройка плагина",
-            "noConfig": "У этого плагина нет других настраиваемых параметров",
+            "title": "Настройка: {name}",
             "coreSettings": {
                 "logLevel": "Уровень логирования",
                 "logLevelHint": "Влияет только на логи этого плагина. Применяется сразу, перезапуск не требуется.",
                 "followGlobal": "Как глобально"
             }
-        },
-        "loading": {
-            "title": "Загрузка...",
-            "logs": "Логи"
         },
         "uninstall": {
             "title": "Подтверждение удаления",
@@ -223,6 +220,16 @@
             "dataHint": "Данные находятся в data/plugin_data и data/plugins_data, а также KV-данные в базе данных"
         },
         "install": {
+            "sourceRequired": "Добавьте этот источник плагинов, чтобы перейти к подтверждению установки. При продолжении AstrBot обратится к этому URL. Добавляйте только доверенные источники.",
+      "addSourceAndContinue": "Добавить и продолжить",
+      "validatingSource": "Проверка источника плагинов…",
+      "savingSource": "Добавление источника плагинов…",
+      "loadingPlugin": "Поиск плагина…",
+      "retryPreview": "Повторить",
+      "marketPluginNotFound": "В указанном источнике нет этого плагина, доступного для установки.",
+      "invalidMarketPluginId": "Недопустимый идентификатор плагина. Используйте формат author/name.",
+      "invalidRegistryUrl": "Укажите корректный HTTPS-адрес источника плагинов.",
+      "linkConflict": "В ссылке установки указано несколько источников.",
             "title": "Установка плагина",
             "fromFile": "Из файла",
             "fromUrl": "По ссылке",
@@ -235,18 +242,14 @@
             "title": "Обновление плагина",
             "sectionTitle": "Обновление",
             "downloadSource": "Пакет обновления будет установлен из:",
-            "confirm": "Подтвердить обновление"
+            "confirm": "Подтвердить обновление",
+            "changelogUnavailable": "Не удалось загрузить журнал изменений.",
+            "retryChangelog": "Повторить"
         },
         "danger_warning": {
             "title": "Внимание!",
             "message": "Этот плагин может содержать небезопасный код или функции, которые могут привести к нестабильности системы или потере данных. Вы уверены, что хотите продолжить установку?",
             "confirm": "Продолжить",
-            "cancel": "Отмена"
-        },
-        "versionSupport": {
-            "title": "Предупреждение о версии",
-            "message": "Требуемая плагином версия AstrBot не совпадает с вашей текущей версией. Вы можете продолжить установку на свой страх и риск.",
-            "confirm": "Игнорировать и установить",
             "cancel": "Отмена"
         },
         "forceUpdate": {
@@ -306,8 +309,9 @@
         "enterJsonUrl": "Введите URL, возвращающий список плагинов в формате JSON",
         "pluginNotFound": "Плагин не найден",
         "pluginDisabled": "Этот плагин сейчас отключён. Включите его, чтобы открыть страницу.",
-        "pluginPageNotFound": "Представление плагина не найдено",
-        "pluginPageLoadFailed": "Не удалось загрузить представление плагина",
+        "pluginViewNotFound": "Представление плагина не найдено",
+        "pluginViewLoadFailed": "Не удалось загрузить представление плагина",
+        "incompatibleAstrbotVersion": "Плагин несовместим с текущей версией AstrBot.",
         "missingMarketPluginId": "Эта запись источника не содержит идентификаторов плагина, поэтому его нельзя установить из магазина",
         "sourceBindSuccess": "Источник плагина обновлен",
         "validatingPlugin": "Проверка плагина...",
@@ -470,6 +474,28 @@
         "errors": {
             "confirmNotRegistered": "$confirm не зарегистрирован"
         }
+    },
+    "platformTypes": {
+        "aiocqhttp": "OneBot v11",
+        "qq_official": "Официальный бот QQ (WebSocket)",
+        "qq_official_webhook": "Официальный бот QQ (Webhook)",
+        "lark": "Feishu (Lark)",
+        "weixin_oc": "Личный WeChat",
+        "wecom_ai_bot": "WeCom (умный бот)",
+        "wecom": "Приложение WeCom и обслуживание клиентов WeChat",
+        "weixin_official_account": "Официальный аккаунт WeChat",
+        "dingtalk": "DingTalk",
+        "telegram": "Telegram",
+        "discord": "Discord",
+        "misskey": "Misskey",
+        "slack": "Slack",
+        "line": "LINE",
+        "satori": "Satori",
+        "kook": "KOOK",
+        "mattermost": "Mattermost",
+        "vocechat": "VoceChat",
+        "matrix": "Matrix",
+        "webchat": "Web ChatUI"
     },
     "conflicts": {
         "title": "Конфликт команд",

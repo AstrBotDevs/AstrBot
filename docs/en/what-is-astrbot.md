@@ -21,7 +21,7 @@ This documentation is divided into the following sections:
 
 - Deploy AstrBot: Read the Deployment Guide to quickly deploy AstrBot on your local machine or cloud server.
 - Connect to IM platforms: Follow the instructions to connect AstrBot to your preferred IM platforms such as Discord, Telegram, Slack, etc.
-- Configure AI models: AstrBot supports various AI models. See [Connecting Model Services](/en/providers/start)
+- Configure AI models: AstrBot supports various AI models. See [Connecting Model Services](./providers/start.md)
 
 ## Notice
 

@@ -40,7 +40,7 @@ docker compose -f compose-with-shipyard.yml up -d
 docker pull soulter/shipyard-ship:latest
 ```
 
-For configuration and usage details, see the [Agent Sandbox Environment](/en/use/astrbot-agent-sandbox.md) documentation.
+For configuration and usage details, see the [Agent Sandbox Environment](../../use/astrbot-agent-sandbox.md) documentation.
 :::
 
 
@@ -124,6 +124,25 @@ If there are no errors, you will see a log message similar to `🌈 Dashboard st
 > If deployed on a cloud server, you need to open ports `6180-6200` and `11451` in the cloud provider's console.
 
 Next, you need to deploy any messaging platform to use AstrBot on that platform.
+
+## Reset the Dashboard Password
+
+If you forget the dashboard password, you can reset it with the built-in AstrBot CLI inside the container:
+
+```bash
+sudo docker exec -it astrbot astrbot password
+```
+
+The first `astrbot` is the container name; replace it with your actual container name (check with `sudo docker ps`).
+
+Follow the prompt to enter a new password. To also change the username:
+
+```bash
+sudo docker exec -it astrbot astrbot password --username <new-username>
+```
+
+> [!TIP]
+> The new password takes effect after restarting the container: `sudo docker restart astrbot`.
 
 ## Configure an HTTP proxy in Docker
 

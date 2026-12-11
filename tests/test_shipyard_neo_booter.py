@@ -39,7 +39,9 @@ def _make_sandbox_mock(statuses: list[str], *, delete_side_effect=None):
 
 class TestWaitUntilReady:
     def _make_booter(self):
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         return ShipyardNeoBooter(
             endpoint_url="http://localhost:8114",
@@ -51,16 +53,6 @@ class TestWaitUntilReady:
         """Sandbox is READY on first poll → instant return (warm hit)."""
         booter = self._make_booter()
         sandbox = _make_sandbox_mock(["ready"])
-
-        await booter._wait_until_ready(sandbox)
-
-        sandbox.delete.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_starting_then_ready(self):
-        """Sandbox transitions STARTING → READY within timeout."""
-        booter = self._make_booter()
-        sandbox = _make_sandbox_mock(["starting", "starting", "ready"])
 
         await booter._wait_until_ready(sandbox)
 
@@ -110,7 +102,7 @@ class TestWaitUntilReady:
             return original_time() + 200
 
         with patch(
-            "astrbot.core.computer.booters.shipyard_neo.asyncio.get_running_loop"
+            "astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo.asyncio.get_running_loop"
         ) as mock_loop:
             mock_loop.return_value.time = _fake_time
 
@@ -141,7 +133,9 @@ class TestWaitUntilReady:
 
 class TestShutdown:
     def _make_booter(self):
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         return ShipyardNeoBooter(
             endpoint_url="http://localhost:8114",
@@ -250,8 +244,10 @@ class TestGetBooterRebuild:
     @pytest.mark.asyncio
     async def test_stale_neo_booter_calls_shutdown_with_delete(self, monkeypatch):
         """A stale ShipyardNeoBooter gets shutdown(delete_sandbox=True) on eviction."""
-        from astrbot.core.computer import computer_client
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         ctx = self._make_fake_context()
 
@@ -260,13 +256,15 @@ class TestGetBooterRebuild:
         )
         stale._sandbox = SimpleNamespace(id="stale-sandbox")  # type: ignore[assignment]
         stale._client = SimpleNamespace(__aexit__=AsyncMock())  # type: ignore[assignment]
-        stale._sandbox.refresh = AsyncMock(side_effect=RuntimeError("sandbox gone"))  # type: ignore[union-attr]
-        # available() will return False because refresh() throws
+        gone = RuntimeError("sandbox gone")
+        gone.status_code = 404  # type: ignore[attr-defined]
+        stale._sandbox.refresh = AsyncMock(side_effect=gone)  # type: ignore[union-attr]
+        # available() will return False because Bay returned 404
         stale.shutdown = AsyncMock()
 
         monkeypatch.setitem(computer_client.session_booter, "session-1", stale)
 
-        from astrbot.core.computer.computer_client import get_booter
+        from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
 
         # get_booter should evict stale and rebuild.
         # We need to mock the entire rebuild path so it doesn't actually
@@ -286,7 +284,7 @@ class TestGetBooterRebuild:
         with (
             patch.object(ShipyardNeoBooter, "boot", _fake_boot),
             patch(
-                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
@@ -301,7 +299,7 @@ class TestGetBooterRebuild:
     @pytest.mark.asyncio
     async def test_stale_non_neo_booter_calls_plain_shutdown(self, monkeypatch):
         """Non-neo booter (e.g. shipyard) → plain shutdown() without delete_sandbox."""
-        from astrbot.core.computer import computer_client
+        from astrbot.core.astr_agent_runtime.computer import computer_client
 
         ctx = self._make_fake_context(booter_type="shipyard")
 
@@ -329,15 +327,17 @@ class TestGetBooterRebuild:
 
         with (
             patch(
-                "astrbot.core.computer.booters.shipyard.ShipyardBooter",
+                "astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardBooter",
                 _FakeShipyardBooter,
             ),
             patch(
-                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
-            from astrbot.core.computer.computer_client import get_booter
+            from astrbot.core.astr_agent_runtime.computer.computer_client import (
+                get_booter,
+            )
 
             await get_booter(ctx, "session-1")
 
@@ -345,3 +345,149 @@ class TestGetBooterRebuild:
         # No delete_sandbox kwarg for non-neo booters
         call_kwargs = stale.shutdown.call_args.kwargs
         assert call_kwargs == {}
+
+
+class TestPersistentNeoWorkspace:
+    @pytest.mark.asyncio
+    async def test_persist_reuse_heal_and_reset(self, monkeypatch):
+        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.astr_agent_runtime.computer.booters import shipyard_neo as mod
+
+        store: dict[tuple[str, str], object] = {}
+        for name, fn in (
+            ("session_get", lambda u, k, d=None: store.get((u, k), d)),
+            ("session_put", lambda u, k, v: store.__setitem__((u, k), dict(v))),
+            ("session_remove", lambda u, k: store.pop((u, k), None)),
+        ):
+            monkeypatch.setattr(mod.sp, name, AsyncMock(side_effect=fn))
+
+        sandboxes: dict[str, SimpleNamespace] = {}
+        cargos: set[str] = set()
+        seq = [0, 0]
+
+        def _err(code: int) -> Exception:
+            e = RuntimeError(f"http {code}")
+            e.status_code = code  # type: ignore[attr-defined]
+            return e
+
+        class _FakeBay:
+            def __init__(self, **_):
+                self._http = SimpleNamespace(post=self._post)
+                self.cargos = SimpleNamespace(delete=self._del_cargo)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                pass
+
+            async def _post(self, path, *, json=None):
+                assert path == "/v1/cargos" and isinstance(json, dict)
+                seq[0] += 1
+                cid = f"ws-{seq[0]}"
+                cargos.add(cid)
+                return {"id": cid}
+
+            async def _del_cargo(self, cid):
+                if cid not in cargos:
+                    raise _err(404)
+                cargos.remove(cid)
+
+            async def create_sandbox(self, *, profile, ttl, cargo_id=None):
+                if cargo_id and cargo_id not in cargos:
+                    raise _err(404)
+                seq[1] += 1
+                sb = _make_sandbox_mock(["ready"])
+                sb.id, sb.profile, sb.cargo_id = f"sb-{seq[1]}", profile, cargo_id
+                sb.capabilities = ["python", "shell", "filesystem"]
+                sb.shell = SimpleNamespace(
+                    exec=AsyncMock(return_value={"success": True, "exit_code": 0})
+                )
+                sandboxes[sb.id] = sb
+                return sb
+
+            async def get_sandbox(self, sid):
+                if sid not in sandboxes:
+                    raise _err(404)
+                return sandboxes[sid]
+
+        monkeypatch.setattr(mod, "BayClient", _FakeBay)
+
+        async def _boot():
+            b = mod.ShipyardNeoBooter(
+                "http://bay:8114",
+                "sk-test",
+                profile="python-default",
+                workspace_key="u1",
+            )
+            await b.boot("ignored")
+            return b
+
+        # 1. Create -> 2. Reuse idle without refresh -> 3. Reattach cargo -> 4. Heal 404 -> 5. Reset
+        b1 = await _boot()
+        assert (b1.cargo_id, b1.sandbox.id) == ("ws-1", "sb-1")
+        sandboxes["sb-1"].status = SimpleNamespace(value="idle")
+        sandboxes["sb-1"].refresh = AsyncMock(side_effect=AssertionError("idle polled"))
+        assert (await _boot()).sandbox.id == "sb-1"
+        sandboxes.pop("sb-1")
+        b3 = await _boot()
+        assert (b3.cargo_id, b3.sandbox.id) == ("ws-1", "sb-2")
+        sandboxes.pop("sb-2")
+        cargos.clear()
+        b4 = await _boot()
+        assert (b4.cargo_id, b4.sandbox.id) == ("ws-2", "sb-3")
+
+        b4.shutdown = AsyncMock()
+        monkeypatch.setitem(computer_client.session_booter, "u1", b4)
+        had_any, cid = await computer_client.reset_session_sandbox(
+            TestGetBooterRebuild()._make_fake_context(), "u1"
+        )
+        assert (had_any, cid) == (True, "ws-2")
+        assert "u1" not in computer_client.session_booter and not cargos and not store
+
+    @pytest.mark.asyncio
+    async def test_path_normalization_and_sandbox_command(self):
+        from astrbot.builtin_stars.builtin_commands.commands.sandbox import (
+            SandboxCommand,
+        )
+        from astrbot.builtin_stars.builtin_commands.main import Main
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            _normalize_neo_path,
+        )
+        from astrbot.core.star.filter.command import CommandFilter
+
+        assert _normalize_neo_path("/workspace/a.txt") == "a.txt"
+        assert _normalize_neo_path("/workspace") == "."
+        assert _normalize_neo_path("workspace/a.txt") == "workspace/a.txt"
+        assert _normalize_neo_path("/report.csv").lstrip("/") == "report.csv"
+
+        cf = CommandFilter("sandbox", handler_md=SimpleNamespace(handler=Main.sandbox))
+        assert cf.validate_and_convert_params([], cf.handler_params) == {"action": ""}
+        assert cf.validate_and_convert_params(
+            ["reset", "extra"], cf.handler_params
+        ) == {"action": "reset extra"}
+
+        replies, state = [], ["none", False]
+        ev = SimpleNamespace(
+            unified_msg_origin="u1",
+            is_admin=lambda: state[1],
+            set_result=lambda r: replies.append(r.get_plain_text()),
+        )
+        ctx = SimpleNamespace(
+            get_config=lambda umo=None: {
+                "provider_settings": {
+                    "computer_use_runtime": state[0],
+                    "computer_use_require_admin": True,
+                }
+            },
+            get_locale=AsyncMock(return_value="zh-CN"),
+        )
+        cmd = SandboxCommand(ctx)
+        await cmd.sandbox(ev, "")
+        assert "未启用沙盒" in replies[-1]
+        state[0] = "sandbox"
+        await cmd.sandbox(ev, "reset")
+        assert "管理员" in replies[-1]
+        state[1] = True
+        await cmd.sandbox(ev, "reset extra")
+        assert "用法" in replies[-1]

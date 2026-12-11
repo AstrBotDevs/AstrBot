@@ -1,27 +1,18 @@
 <template>
-  <MarkdownRender
+  <MarkdownContent
     class="chat-markdown"
     custom-id="chat-message"
     :content="threadedContent"
-    :is-dark="isDark"
     :custom-html-tags="threadedCustomHtmlTags"
-    :final="!isStreaming"
-    :smooth-streaming="isStreaming ? 'auto' : false"
-    :fade="false"
-    :typewriter="false"
-    :node-virtual="false"
-    :max-live-nodes="isStreaming ? MARKDOWN_RENDER_MAX_LIVE_NODES : 0"
-    :style="CHAT_MARKDOWN_HEADING_STYLE"
+    :is-dark="isDark"
+    :streaming="isStreaming"
   />
 </template>
 
 <script setup lang="ts">
 import { computed, provide } from "vue";
-import { MarkdownRender } from "markstream-vue";
-import {
-  CHAT_MARKDOWN_HEADING_STYLE,
-  MARKDOWN_RENDER_MAX_LIVE_NODES,
-} from "@/components/chat/markdownRenderConfig";
+import MarkdownContent from "@/components/shared/MarkdownContent.vue";
+import "@/components/chat/chatMarkdown.css";
 import type { ChatThread } from "@/composables/useMessages";
 
 const props = defineProps<{
@@ -37,7 +28,6 @@ const emit = defineEmits<{
   openThread: [thread: ChatThread];
 }>();
 
-const isDarkRef = computed(() => props.isDark);
 const refsByIndex = computed(() => {
   const refs =
     props.refs && Array.isArray(props.refs.used) ? props.refs.used : [];
@@ -87,7 +77,6 @@ const threadedContent = computed(() => {
   return result;
 });
 
-provide("isDark", isDarkRef);
 provide("webSearchResults", () => refsByIndex.value);
 provide("chatThreadMap", () => threadMap.value);
 provide("openChatThread", (thread: ChatThread) => emit("openThread", thread));

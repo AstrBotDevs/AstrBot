@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from shipyard_neo.errors import NotFoundError
 
-from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import ShipyardNeoBooter
 
 
 def _make_booter() -> ShipyardNeoBooter:
@@ -36,7 +36,7 @@ async def test_not_found_invalidates_expired_sandbox_references() -> None:
     )
     _attach_sandbox_references(booter, sandbox)
 
-    with patch("astrbot.core.computer.booters.shipyard_neo.logger") as logger:
+    with patch("astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo.logger") as logger:
         assert await booter.available() is False
 
     assert booter._sandbox is None
@@ -85,8 +85,11 @@ async def test_non_not_found_error_remains_observable_without_invalidating() -> 
     )
     components = _attach_sandbox_references(booter, sandbox)
 
-    with patch("astrbot.core.computer.booters.shipyard_neo.logger") as logger:
-        assert await booter.available() is False
+    with patch("astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo.logger") as logger:
+        # The client rebuilds only for a confirmed expiry. A transient Bay
+        # failure must surface without prompting a destructive rebuild.
+        with pytest.raises(RuntimeError, match="Bay connection lost"):
+            await booter.available()
 
     assert booter._sandbox is sandbox
     assert (booter._fs, booter._python, booter._shell, booter._browser) == components
@@ -96,7 +99,7 @@ async def test_non_not_found_error_remains_observable_without_invalidating() -> 
 
 @pytest.mark.asyncio
 async def test_get_booter_closes_expired_client_and_rebuilds(monkeypatch) -> None:
-    from astrbot.core.computer import computer_client
+    from astrbot.core.astr_agent_runtime.computer import computer_client
 
     booter = _make_booter()
     sandbox = SimpleNamespace(
@@ -135,7 +138,7 @@ async def test_get_booter_closes_expired_client_and_rebuilds(monkeypatch) -> Non
     with (
         patch.object(ShipyardNeoBooter, "boot", _fake_boot),
         patch(
-            "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
+            "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
             AsyncMock(),
         ),
     ):

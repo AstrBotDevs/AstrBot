@@ -47,7 +47,7 @@
     "viewRepo": "Repository",
     "openPages": "Pages",
     "openPage": "Open",
-    "openWebui": "Open Plugin UI",
+    "openView": "Open View",
     "close": "Close",
     "save": "Save",
     "saveAndClose": "Save and Close",
@@ -66,14 +66,13 @@
   "status": {
     "enabled": "Enabled",
     "disabled": "Disabled",
-    "loaded": "Open",
-    "stopped": "Closed",
     "system": "System",
     "loading": "Loading...",
     "installed": "Installed",
+    "loadFailed": "Failed to load",
     "preset": "Preset",
     "unknown": "Unknown",
-    "unsupported": "Unsupported"
+    "unsupported": "Incompatible version"
   },
   "tooltips": {
     "enable": "Click to Enable",
@@ -137,25 +136,28 @@
       "astrbotVersion": "AstrBot Version Requirement",
       "supportPlatforms": "Supported Platforms",
       "authorWebsite": "Author Website",
-      "repository": "Repository"
+      "pluginHomepage": "Plugin Homepage",
+      "funding": "Funding",
+      "fundingAfdian": "Afdian",
+      "repository": "Repository",
+      "contributors": "Contributors",
+      "issues": "Report issues",
+      "documentation": "Documentation",
+      "community": "Community"
     }
   },
   "market": {
     "recommended": "🥳 Recommended",
-    "allPlugins": "📦 All Extensions",
     "category": "Category",
+    "expandCategories": "Show all categories",
+    "collapseCategories": "Collapse categories",
+    "refresh": "Refresh",
     "categories": {
-      "all": "All",
-      "ai_tools": "AI Tools",
-      "entertainment": "Entertainment",
-      "productivity": "Productivity",
-      "integrations": "Integrations",
-      "utilities": "Utilities",
-      "other": "Other"
+      "all": "All"
     },
     "showFullName": "Full Name",
     "devDocs": "Extension Development Docs",
-    "submitRepo": "Submit Extension Repository",
+    "submitRepo": "Submit My Extension",
     "customSource": "Custom Extension Source",
     "source": "Source",
     "availableSources": "Available Sources",
@@ -202,17 +204,12 @@
       "checkConsole": "Please check console for details"
     },
     "config": {
-      "title": "Extension Configuration",
-      "noConfig": "This extension has no additional configuration",
+      "title": "{name} Configuration",
       "coreSettings": {
         "logLevel": "Log Level",
         "logLevelHint": "Only affects this plugin's log output. Takes effect immediately, no restart required.",
         "followGlobal": "Follow Global"
       }
-    },
-    "loading": {
-      "title": "Loading...",
-      "logs": "Logs"
     },
     "uninstall": {
       "title": "Delete Plugin",
@@ -223,6 +220,16 @@
       "dataHint": "Deletes data in data/plugin_data and data/plugins_data, as well as KV preference data in the database"
     },
     "install": {
+      "sourceRequired": "Add this plugin source to continue to the installation confirmation. AstrBot will access this URL when you continue. Only add sources you trust.",
+      "addSourceAndContinue": "Add and continue",
+      "validatingSource": "Checking the plugin source…",
+      "savingSource": "Adding the plugin source…",
+      "loadingPlugin": "Looking up the plugin…",
+      "retryPreview": "Retry",
+      "marketPluginNotFound": "The selected plugin source has no installable entry for this plugin.",
+      "invalidMarketPluginId": "Invalid marketplace plugin ID. Use author/name.",
+      "invalidRegistryUrl": "Enter a valid HTTPS URL for the plugin source.",
+      "linkConflict": "The installation link specifies more than one source.",
       "title": "Install Extension",
       "fromFile": "Install from File",
       "fromUrl": "Install from URL",
@@ -235,19 +242,15 @@
       "title": "Update Extension",
       "sectionTitle": "Update",
       "downloadSource": "The update package will be installed from:",
-      "confirm": "Confirm Update"
+      "confirm": "Confirm Update",
+      "changelogUnavailable": "Could not load the changelog.",
+      "retryChangelog": "Retry"
     },
     "danger_warning": {
       "title": "Dangerous Plugin Warning",
       "message": "This plugin has been flagged as containing security risks, including unsafe code or functionalities that may cause system malfunctions or data loss. Do you wish to proceed with the installation?",
       "confirm": "Continue",
       "cancel": "Cancel"
-    },
-    "versionSupport": {
-      "title": "Version Support Warning",
-      "message": "This plugin declares an AstrBot version range that does not match your current version. You can ignore this warning and continue installation, but it may not work correctly.",
-      "confirm": "Ignore Warning and Install",
-      "cancel": "Cancel Installation"
     },
     "forceUpdate": {
       "title": "No New Version Detected",
@@ -305,9 +308,10 @@
     "invalidRepositoryUrl": "Please enter a valid Git repository URL",
     "enterJsonUrl": "Please enter a URL that returns plugin list JSON data",
     "pluginNotFound": "Plugin not found",
-    "pluginDisabled": "This plugin is closed. Open it before accessing its page.",
-    "pluginPageNotFound": "Plugin view not found",
-    "pluginPageLoadFailed": "Failed to load the plugin view",
+    "pluginDisabled": "This plugin is closed. Open it before accessing its view.",
+    "pluginViewNotFound": "Plugin view not found",
+    "pluginViewLoadFailed": "Failed to load the plugin view",
+    "incompatibleAstrbotVersion": "This plugin is incompatible with your current AstrBot version.",
     "missingMarketPluginId": "This source record is missing legal plugin identifiers, so it cannot be installed from the market",
     "sourceBindSuccess": "Plugin source updated",
     "validatingPlugin": "Validating plugin...",
@@ -470,6 +474,28 @@
     "errors": {
       "confirmNotRegistered": "$confirm not properly registered"
     }
+  },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ Official Bot (Websocket)",
+    "qq_official_webhook": "QQ Official Bot (Webhook)",
+    "lark": "Feishu (Lark)",
+    "weixin_oc": "Personal WeChat",
+    "wecom_ai_bot": "WeCom (Smart Bot)",
+    "wecom": "WeCom App & WeChat Customer Service",
+    "weixin_official_account": "WeChat Official Account",
+    "dingtalk": "DingTalk",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "LINE",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
   },
   "conflicts": {
     "title": "Command Conflicts Detected",
