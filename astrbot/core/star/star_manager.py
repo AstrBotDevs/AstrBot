@@ -1489,9 +1489,7 @@ class PluginManager:
         if specified_module_path:
             smd = star_map[specified_module_path]
             store = (
-                self.reserved_plugin_path
-                if smd.reserved
-                else self.plugin_store_path
+                self.reserved_plugin_path if smd.reserved else self.plugin_store_path
             )
             replacement = None
             if smd.root_dir_name:
@@ -2644,8 +2642,7 @@ class PluginManager:
 
             module_path = plugin.module_path
             previous_tools = [
-                (tool, tool.active)
-                for tool in self._iter_plugin_llm_tools(module_path)
+                (tool, tool.active) for tool in self._iter_plugin_llm_tools(module_path)
             ]
             for func_tool, _ in previous_tools:
                 scoped = settings.get(tool_ref(func_tool).key, {})
