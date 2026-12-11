@@ -338,6 +338,29 @@ def app(core_lifecycle_td: AstrBotCoreLifecycle):
     return server.app
 
 
+class _ConfigWithAttributes(dict):
+    """Minimal config stub that supports the generated-password attribute."""
+
+
+def test_dashboard_credentials_display_hints_reset_when_initial_password_is_gone():
+    unavailable = _ConfigWithAttributes(
+        dashboard={"username": "astrbot", "password_change_required": True}
+    )
+    display = AstrBotDashboard._build_dashboard_credentials_display(
+        SimpleNamespace(config=unavailable)
+    )
+    assert "Username: astrbot" in display
+    assert "--reset-password" in display
+
+    fresh = _ConfigWithAttributes(dashboard={"username": "astrbot"})
+    object.__setattr__(fresh, "_generated_dashboard_password", "AstrbotTest123")
+    fresh_display = AstrBotDashboard._build_dashboard_credentials_display(
+        SimpleNamespace(config=fresh)
+    )
+    assert "Initial password: AstrbotTest123" in fresh_display
+    assert getattr(fresh, "_generated_dashboard_password", None) is None
+
+
 def _resolve_dashboard_password(core_lifecycle_td: AstrBotCoreLifecycle) -> str:
     """Return the login password for hashed and plain dashboard defaults."""
     generated_password = getattr(core_lifecycle_td, "_dashboard_plain_password", None)
