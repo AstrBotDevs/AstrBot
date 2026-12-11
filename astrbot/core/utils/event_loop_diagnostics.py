@@ -18,20 +18,23 @@ DEFAULT_WATCHDOG_INTERVAL = 5.0
 DEFAULT_WATCHDOG_TIMEOUT = 30.0
 DEFAULT_WATCHDOG_LOG_RELATIVE_PATH = Path("logs") / "event_loop_watchdog.log"
 DEFAULT_WATCHDOG_LOG_MAX_BYTES = 1024 * 1024
+_WINERROR_CONNABORTED = 10053
 _WINERROR_CONNRESET = 10054
+_BENIGN_PROACTOR_WINERRORS = frozenset({_WINERROR_CONNABORTED, _WINERROR_CONNRESET})
 
 
 def _is_benign_proactor_connection_reset(context: dict[str, Any]) -> bool:
-    """Return whether an asyncio exception context is the benign Windows Proactor reset.
+    """Return whether an asyncio exception context is a benign Windows Proactor close error.
 
     On Windows Python 3.12, ``_ProactorBasePipeTransport._call_connection_lost``
     invokes ``sock.shutdown(SHUT_RDWR)`` without guarding ``ConnectionResetError``
-    (``WinError 10054``) when a peer already closed an idle TCP/TLS socket.
+    (``WinError 10054``) or ``ConnectionAbortedError`` (``WinError 10053``) when
+    a peer or local host already closed an idle TCP/TLS socket.
     """
     exc = context.get("exception")
     if (
-        not isinstance(exc, ConnectionResetError)
-        or getattr(exc, "winerror", None) != _WINERROR_CONNRESET
+        not isinstance(exc, (ConnectionResetError, ConnectionAbortedError))
+        or getattr(exc, "winerror", None) not in _BENIGN_PROACTOR_WINERRORS
     ):
         return False
 
@@ -54,7 +57,7 @@ def _is_benign_proactor_connection_reset(context: dict[str, Any]) -> bool:
 def install_windows_proactor_exception_filter(
     loop: asyncio.AbstractEventLoop,
 ) -> None:
-    """Downgrade harmless Windows Proactor ``WinError 10054`` close noise to DEBUG.
+    """Downgrade harmless Windows Proactor ``WinError 10053``/``10054`` close noise to DEBUG.
 
     All other exceptions are forwarded unchanged to the previous or default
     event loop exception handler. Safe to call repeatedly (idempotent).
@@ -72,7 +75,7 @@ def install_windows_proactor_exception_filter(
     ) -> None:
         if _is_benign_proactor_connection_reset(context):
             logger.debug(
-                "Ignored benign Windows Proactor connection reset during transport cleanup: %s (%s)",
+                "Ignored benign Windows Proactor connection reset/abort during transport cleanup: %s (%s)",
                 context.get("message", ""),
                 context.get("exception"),
             )
