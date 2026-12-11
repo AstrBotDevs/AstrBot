@@ -390,9 +390,21 @@ class AiocqhttpAdapter(Platform):
                         else:
                             abm.message.append(At(qq=str(m["data"]["qq"]), name=""))
                     except ActionFailed as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
-                    except BaseException as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
+                        logger.error(
+                            f"Failed to fetch @ member info: {e}; "
+                            "keeping the At marker."
+                        )
+                        qq = (m.get("data") or {}).get("qq")
+                        if qq is not None:
+                            abm.message.append(At(qq=str(qq), name=""))
+                    except Exception as e:
+                        logger.error(
+                            f"Failed to fetch @ member info: {e}; "
+                            "keeping the At marker."
+                        )
+                        qq = (m.get("data") or {}).get("qq")
+                        if qq is not None:
+                            abm.message.append(At(qq=str(qq), name=""))
 
                 message_str += "".join(at_parts)
             elif t == "mface":
