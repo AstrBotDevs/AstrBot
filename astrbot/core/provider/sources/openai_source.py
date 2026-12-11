@@ -9,7 +9,12 @@ from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
 
 import httpx
-from openai import AsyncAzureOpenAI, AsyncOpenAI
+from openai import (
+    AsyncAzureOpenAI,
+    AsyncOpenAI,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+)
 from openai._exceptions import NotFoundError
 from openai.lib.streaming.chat._completions import ChatCompletionStreamState
 from openai.types.chat.chat_completion import ChatCompletion
@@ -1060,14 +1065,27 @@ class ProviderOpenAIOfficial(Provider):
                 if _y:
                     yield llm_response
 
+        cut_off = False
         try:
             final_completion = state.get_final_completion()
             llm_response = await self._parse_openai_completion(final_completion, tools)
-            yield llm_response
+        except (LengthFinishReasonError, ContentFilterFinishReasonError):
+            cut_off = True
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
             # 流式内容已通过 yield 发出，记录错误后正常结束即可
             return
+        if cut_off:
+            # The SDK only refuses to build parsed output for these finish reasons;
+            # the accumulated snapshot is still the whole reply. Ending the stream
+            # without a final response makes the agent loop repeat the same request
+            # until the step limit, so parse the snapshot like the non-streaming
+            # path does. A tool call cut off by the output limit is incomplete, so
+            # only the text is kept.
+            llm_response = await self._parse_openai_completion(
+                state.current_completion_snapshot, None
+            )
+        yield llm_response
 
     def _extract_reasoning_content(
         self,
