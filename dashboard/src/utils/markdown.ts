@@ -67,9 +67,15 @@ const ABSOLUTE_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
 const GITHUB_REPO_RE =
   /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
 
-/** Matches a raw HTML attribute, quoted or unquoted, so URLs are resolved. */
+/**
+ * Matches a raw HTML URL attribute, quoted or unquoted, so URLs are resolved.
+ *
+ * `src`/`href` are matched through a negative lookbehind so `data-src` and
+ * `data-href` are not mistaken for them. `srcset` is matched as its own
+ * attribute because it carries a comma-separated candidate list, not one URL.
+ */
 const HTML_URL_ATTRIBUTE_RE =
-  /\b(src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+  /(?<![-\w:])(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
 /** Matches any HTML entity so it can be decoded before the renderer escapes it. */
 const HTML_ENTITY_RE = /&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g;
@@ -257,6 +263,37 @@ function isHttpsTarget(target: string): boolean {
   }
 }
 
+/** Schemes a Markdown document may reference at all. */
+const ALLOWED_URL_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:"]);
+
+/**
+ * Checks whether a resolved target uses an allowed scheme.
+ *
+ * Marks and plugins own the documents rendered here, and no surface opens a
+ * local file, so `file:` and every other scheme stays out even though the
+ * renderer's own sanitizer tolerates `file:///` links.
+ *
+ * Args:
+ *   target: Resolved or authored URL.
+ *
+ * Returns:
+ *   True for relative targets, in-document anchors and allowlisted schemes.
+ */
+function isAllowedTargetScheme(target: string): boolean {
+  const value = String(target ?? "").trim();
+  if (!value) return false;
+  // Relative targets keep working; they are resolved by the browser.
+  if (value.startsWith("#") || value.startsWith("?")) return true;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    // Unparseable targets are relative or malformed; nothing to open.
+    return !/^[a-z][a-z0-9+.-]*:/i.test(value);
+  }
+  return ALLOWED_URL_SCHEMES.has(url.protocol);
+}
+
 /**
  * Resolves one target and applies the surface URL policy.
  *
@@ -279,6 +316,7 @@ function resolveMarkdownTarget(
     kind,
     options.baseKind,
   );
+  if (!isAllowedTargetScheme(resolved)) return "";
   if (!options.httpsOnly) return resolved;
   return isHttpsTarget(resolved) ? resolved : "";
 }
@@ -303,6 +341,9 @@ function getTokenAttribute(token: MarkdownTokenLike, name: string): string {
 /**
  * Rewrites the URL carried by a single Markdown token in place.
  *
+ * A rejected target is cleared rather than kept, so the renderer drops the
+ * link or image instead of falling back to the authored value.
+ *
  * Args:
  *   token: Token to rewrite; tokens without a URL are ignored.
  *   options: Surface options holding the base URL and HTTPS policy.
@@ -315,23 +356,20 @@ function rewriteMarkdownTokenUrl(
     if (!Array.isArray(token.attrs)) return;
     token.attrs = token.attrs.map(([key, value]) => {
       if (key !== name || !value) return [key, value];
-      const resolved = resolveMarkdownTarget(options, value, kind);
-      return [key, resolved || value];
+      return [key, resolveMarkdownTarget(options, value, kind)];
     });
   };
 
   // markdown-it links carry `href` directly; raw token pairs keep it in attrs.
   if (token.type === "link" && typeof token.href === "string") {
-    token.href =
-      resolveMarkdownTarget(options, token.href, "link") || token.href;
+    token.href = resolveMarkdownTarget(options, token.href, "link");
   }
   if (token.type === "link" || token.type === "link_open") {
     resolveAttr("href", "link");
   }
   if (token.type === "image") {
     if (typeof token.src === "string") {
-      token.src =
-        resolveMarkdownTarget(options, token.src, "image") || token.src;
+      token.src = resolveMarkdownTarget(options, token.src, "image");
     }
     resolveAttr("src", "image");
   }
@@ -428,11 +466,14 @@ function decodeHtmlEntities(html: string): string {
 }
 
 /**
- * Rewrites relative `src`/`href` values inside a raw HTML fragment.
+ * Rewrites relative `src`/`href`/`srcset` values inside a raw HTML fragment.
  *
  * README files often embed badges and logos as raw HTML, which never reaches
  * the Markdown link/image tokens. Quoted and unquoted attribute values are both
- * resolved; rejected values lose the whole attribute.
+ * resolved; rejected values lose the whole attribute. A `srcset` loses only the
+ * candidates that were rejected, so one insecure entry cannot smuggle the rest
+ * past the HTTPS policy. Targets outside the scheme allowlist, including
+ * `file:` URLs, are dropped even when no base URL is configured.
  *
  * Args:
  *   html: Raw HTML carried by a token.
@@ -446,7 +487,7 @@ function rewriteMarkdownHtmlUrls(
   options: MarkdownRenderOptions,
 ): string {
   if (!html.includes("<")) return html;
-  if (!options.baseUrl && !options.httpsOnly) return html;
+  // No early return: the scheme allowlist applies even when no base URL is set.
 
   return html.replace(
     HTML_URL_ATTRIBUTE_RE,
@@ -459,8 +500,29 @@ function rewriteMarkdownHtmlUrls(
     ) => {
       const value = doubleQuoted ?? singleQuoted ?? unquoted ?? "";
       if (!value) return match;
-      const kind: MarkdownUrlKind =
-        attribute.toLowerCase() === "src" ? "image" : "link";
+      const name = attribute.toLowerCase();
+
+      if (name === "srcset") {
+        const candidates = value
+          .split(",")
+          .map((candidate) => candidate.trim())
+          .filter(Boolean)
+          .map((candidate) => {
+            const [, url = "", descriptor = ""] =
+              /^(\S+)(?:\s+(.*))?$/.exec(candidate) ?? [];
+            const resolved = resolveMarkdownTarget(options, url, "image");
+            return resolved
+              ? `${resolved}${descriptor ? ` ${descriptor}` : ""}`
+              : "";
+          })
+          .filter(Boolean);
+        if (!candidates.length) return "";
+        const joined = candidates.join(", ");
+        if (joined === value) return match;
+        return `${attribute}="${joined.replace(/"/g, "&quot;")}"`;
+      }
+
+      const kind: MarkdownUrlKind = name === "src" ? "image" : "link";
       const resolved = resolveMarkdownTarget(options, value, kind);
       if (!resolved) return "";
       if (resolved === value && doubleQuoted !== undefined) return match;
