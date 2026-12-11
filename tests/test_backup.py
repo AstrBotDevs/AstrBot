@@ -7,18 +7,20 @@ import os
 import re
 import shutil
 import zipfile
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlmodel import SQLModel, select
 
+import astrbot
 from astrbot.core.backup import (
     BACKUP_MANIFEST_VERSION,
     KB_METADATA_MODELS,
     MAIN_DB_MODELS,
     ImportPreCheckResult,
+    importer,
 )
 from astrbot.core.backup.constants import EXCLUDED_MAIN_DB_MODELS
 from astrbot.core.backup.exporter import AstrBotExporter
@@ -34,9 +36,9 @@ from astrbot.core.db import po
 from astrbot.core.db.po import (
     AgentConfigRecord,
     ApiKey,
+    ChatRequestStat,
     ConversationV2,
     DashboardTrustedDevice,
-    ProviderStat,
     UmoAlias,
     UmoSender,
 )
@@ -57,6 +59,7 @@ from astrbot.dashboard.services.backup_service import (
     generate_unique_filename,
     secure_filename,
 )
+from astrbot.dashboard.services.stat_service import StatService
 
 
 @pytest.fixture
@@ -740,25 +743,37 @@ class TestAstrBotImporter:
         assert any("主版本不兼容" in err for err in result.errors)
 
     @pytest.mark.asyncio
-    async def test_import_replace_fails_when_clear_main_db_fails(self, tmp_path):
-        """Replace mode aborts cleanly and preserves existing rows if clear fails."""
-        db = SQLiteDatabase(str(tmp_path / "main.db"))
-        await db.initialize()
-        try:
-            async with db.get_db() as s, s.begin():
-                s.add(UmoAlias(umo="keep", creator_sender_id="u1", user_alias="a"))
-            zp = tmp_path / "b.zip"
-            with zipfile.ZipFile(zp, "w") as zf:
-                zf.writestr("manifest.json", json.dumps({"version": "1.1", "astrbot_version": VERSION}))
-                zf.writestr("databases/main_db.json", json.dumps({"platform_stats": []}))
-            imp = AstrBotImporter(main_db=db)
-            imp._clear_main_db = AsyncMock(side_effect=DatabaseClearError("locked"))
-            res = await imp.import_all(str(zp), mode="replace")
-            assert not res.success and any("清空主数据库失败" in e for e in res.errors)
-            async with db.get_db() as s:
-                assert [r.umo for r in (await s.execute(select(UmoAlias))).scalars()] == ["keep"]
-        finally:
-            await db.engine.dispose()
+    async def test_import_replace_fails_when_clear_main_db_fails(
+        self, temp_db, tmp_path
+    ):
+        """测试 replace 模式下主库清空失败会直接终止导入"""
+        async with temp_db.get_db() as session, session.begin():
+            session.add(UmoAlias(umo="keep", creator_sender_id="u1", user_alias="a"))
+        zip_path = tmp_path / "valid_backup.zip"
+        manifest = {
+            "version": "1.1",
+            "astrbot_version": VERSION,
+            "tables": {"platform_stats": 0},
+        }
+        main_data = {"platform_stats": []}
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+            zf.writestr("databases/main_db.json", json.dumps(main_data))
+
+        importer = AstrBotImporter(main_db=temp_db)
+        importer._clear_main_db = AsyncMock(
+            side_effect=DatabaseClearError("清空表 platform_stats 失败: db locked")
+        )
+
+        result = await importer.import_all(str(zip_path), mode="replace")
+
+        assert result.success is False
+        assert any("清空主数据库失败" in err for err in result.errors)
+        assert any("清空表 platform_stats 失败" in err for err in result.errors)
+        importer._clear_main_db.assert_awaited_once()
+        async with temp_db.get_db() as session:
+            aliases = await session.execute(select(UmoAlias.umo))
+            assert aliases.scalars().all() == ["keep"]
 
 
 class TestSecureFilename:
@@ -1042,7 +1057,7 @@ class TestVersionCompatibility:
     def test_check_version_compatibility_match(self, mock_main_db):
         """测试版本完全匹配"""
         importer = AstrBotImporter(main_db=mock_main_db)
-        result = importer._check_version_compatibility(VERSION)
+        result = importer._check_version_compatibility({"astrbot_version": VERSION})
 
         assert result["status"] == "match"
         assert result["can_import"] is True
@@ -1053,7 +1068,9 @@ class TestVersionCompatibility:
         minor_diff_version = f"{major_version}.999"
 
         importer = AstrBotImporter(main_db=mock_main_db)
-        result = importer._check_version_compatibility(minor_diff_version)
+        result = importer._check_version_compatibility(
+            {"astrbot_version": minor_diff_version}
+        )
 
         assert result["status"] == "minor_diff"
         assert result["can_import"] is True
@@ -1061,7 +1078,7 @@ class TestVersionCompatibility:
     def test_check_version_compatibility_major_diff(self, mock_main_db):
         """测试主版本差异"""
         importer = AstrBotImporter(main_db=mock_main_db)
-        result = importer._check_version_compatibility("0.0.1")
+        result = importer._check_version_compatibility({"astrbot_version": "0.0.1"})
 
         assert result["status"] == "major_diff"
         assert result["can_import"] is False
@@ -1069,7 +1086,7 @@ class TestVersionCompatibility:
     def test_check_version_compatibility_empty_version(self, mock_main_db):
         """测试空版本号"""
         importer = AstrBotImporter(main_db=mock_main_db)
-        result = importer._check_version_compatibility("")
+        result = importer._check_version_compatibility({"astrbot_version": ""})
 
         assert result["status"] == "major_diff"
         assert result["can_import"] is False
@@ -1207,7 +1224,7 @@ class TestBackupIntegration:
                 },
             ),
             (
-                ProviderStat,
+                ChatRequestStat,
                 {
                     "umo": "qq:GroupMessage:123",
                     "conversation_id": "conversation-1",
@@ -1217,8 +1234,8 @@ class TestBackupIntegration:
                     "token_input_other": 120,
                     "token_input_cached": 80,
                     "token_output": 40,
-                    "start_time": 10.0,
-                    "end_time": 12.5,
+                    "created_at": datetime(2026, 1, 1),
+                    "duration": 2.5,
                     "time_to_first_token": 0.5,
                 },
             ),
@@ -1249,7 +1266,7 @@ class TestBackupIntegration:
             ),
         ],
         ids=[
-            "agent-config", "umo-alias", "umo-sender", "provider-stats",
+            "agent-config", "umo-alias", "umo-sender", "chat-request-stats",
             "api-key", "revoked-api-key",
         ],
     )
@@ -1909,6 +1926,94 @@ class TestBackupUploadLimits:
             {"upload_id": upload_id}, owner="alice"
         )
         assert result["size"] == 100
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_requests", [False, True], ids=["legacy-only", "mixed"])
+async def test_restore_legacy_zip(
+    temp_db, tmp_path, monkeypatch, historical_turns, with_requests
+):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    monkeypatch.setattr(astrbot, "__version__", "4.32.0")
+    monkeypatch.setattr(importer, "VERSION", "4.32.0")
+    data = {"provider_stats": [r.model_dump(mode="json") for r in historical_turns]}
+    if with_requests:
+        data["chat_request_stats"] = [
+            {
+                "id": 1,
+                "created_at": datetime.now(UTC).isoformat(),
+                "provider_id": "new",
+                "provider_model": "model",
+                "status": "error",
+                "duration": 1.0,
+            }
+        ]
+    manifest = {
+        "version": "1.1",
+        "astrbot_version": "4.30.0",
+        "schema_version": {"main_db": "v4"},
+        "tables": {"main_db": list(data)},
+    }
+    archive = tmp_path / "old.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(manifest))
+        zf.writestr("databases/main_db.json", json.dumps(data))
+
+    restore = AstrBotImporter(temp_db)
+    assert restore.pre_check(str(archive)).can_import
+    for _ in range(2):
+        result = await restore.import_all(str(archive))
+        assert result.success, result.errors
+        stats = await StatService(temp_db, MagicMock(), {}).get_provider_token_stats(1)
+        assert stats["range_total_tokens"] == 25
+        assert stats["range_total_calls"] == (2 if with_requests else 1)
+        assert stats["range_unknown_usage_calls"] == int(with_requests)
+        assert stats["range_cache_hit_rate"] == pytest.approx(5 / 18)
+        assert stats["range_success_rate"] == (0.5 if with_requests else 1.0)
+    exported = await AstrBotExporter(temp_db)._export_main_database()
+    assert "provider_stats" not in exported
+    assert len(exported["chat_request_stats"]) == 2 + int(with_requests)
+    assert sorted(
+        (
+            r["legacy_agent_type"],
+            r["token_input_other"],
+            r["token_input_cached"],
+            r["token_output"],
+        )
+        for r in exported["chat_request_stats"]
+        if r["legacy_agent_type"]
+    ) == [("external", 2, 3, 4), ("internal", 13, 5, 7)]
+
+    # A broken replacement must leave the previously imported ledger intact.
+    data["provider_stats"].append(data["provider_stats"][0])
+    for broken in (data, {"chat_request_stats": []}):
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+            zf.writestr("databases/main_db.json", json.dumps(broken))
+        assert not (await restore.import_all(str(archive))).success
+        assert (await AstrBotExporter(temp_db)._export_main_database()) == exported
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "tables", "allowed"),
+    [
+        ("4.30.0", "4.31.0", ["provider_stats"], False),
+        ("4.30.0", "4.32.0-beta.1", ["provider_stats"], True),
+        ("4.30.0", "4.32.0", ["chat_request_stats"], False),
+        ("4.30.0", "4.32.0", None, False),
+        ("4.33.0", "4.32.0", ["provider_stats"], False),
+        ("3.9.0", "4.32.0", ["provider_stats"], False),
+    ],
+)
+def test_backup_version_policy(monkeypatch, source, target, tables, allowed):
+    monkeypatch.setattr(importer, "VERSION", target)
+    manifest = {
+        "astrbot_version": source,
+        "schema_version": {"main_db": "v4"},
+        "tables": {"main_db": tables},
+    }
+    result = AstrBotImporter(MagicMock())._check_version_compatibility(manifest)
+    assert result["can_import"] is allowed
 
 
 @pytest.mark.asyncio

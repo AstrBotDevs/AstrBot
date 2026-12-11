@@ -18,6 +18,7 @@ from sqlalchemy import select, text
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.db import BaseDatabase
+from astrbot.core.db.migration.migra_provider_stats import uses_legacy_provider_stats
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_backups_path,
     get_astrbot_data_path,
@@ -317,6 +318,8 @@ class AstrBotExporter:
         async with self.main_db.get_db() as session:
             await session.execute(text("BEGIN"))
             for table_name, model_class in MAIN_DB_MODELS.items():
+                if table_name == "provider_stats" and not uses_legacy_provider_stats():
+                    continue
                 try:
                     result = await session.execute(select(model_class))
                     records = result.scalars().all()

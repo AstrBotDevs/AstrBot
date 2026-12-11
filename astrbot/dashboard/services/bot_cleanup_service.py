@@ -7,6 +7,7 @@ from sqlmodel import col, delete, func, select
 from astrbot.core import sp
 from astrbot.core.config_bindings import BINDING_KEY
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
+from astrbot.core.db.migration.migra_provider_stats import uses_legacy_provider_stats
 from astrbot.core.db.po import (
     ChatRequestStat,
     ConversationEvent,
@@ -167,7 +168,12 @@ async def delete_bot_data(
                     )
             if "stats" in targets:
                 # PlatformStat aggregates adapter types, so it is shared by bots.
-                for model in (ProviderStat, ChatRequestStat):
+                models = (
+                    (ProviderStat, ChatRequestStat)
+                    if uses_legacy_provider_stats()
+                    else (ChatRequestStat,)
+                )
+                for model in models:
                     await session.execute(
                         delete(model).where(
                             func.substr(model.umo, 1, len(prefix)) == prefix

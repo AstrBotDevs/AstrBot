@@ -11,15 +11,21 @@ from deprecated import deprecated
 from sqlalchemy import CursorResult, Row, bindparam, case, event, literal, not_
 from sqlalchemy.dialects.sqlite import dialect as sqlite_dialect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.conversation import main_conversation_filter
 from astrbot.core.db.migration.migra_conversation_events import migrate_conversations
+from astrbot.core.db.migration.migra_provider_stats import (
+    migrate_provider_stats,
+    uses_legacy_provider_stats,
+)
 from astrbot.core.db.po import (
     ApiKey,
     Attachment,
+    ChatRequestStat,
     ChatUIProject,
     CommandConfig,
     CommandConflict,
@@ -161,7 +167,37 @@ class SQLiteDatabase(BaseDatabase):
 
     async def _initialize_schema(self) -> None:
         """Initialize the database by creating tables if they do not exist."""
-        async with self.engine.begin() as conn:
+        async with self.engine.connect() as conn:
+            journal_mode = await conn.scalar(text("PRAGMA journal_mode=WAL"))
+            await conn.execute(text("BEGIN IMMEDIATE"))
+            legacy_stats = uses_legacy_provider_stats()
+            if (
+                not legacy_stats
+                and journal_mode == "wal"
+                and await conn.scalar(
+                    text(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_stats'"
+                    )
+                )
+            ):
+                # A WAL write lock still allows idle legacy workers to stay connected.
+                # Switch modes before starting the destructive transaction. Detaching
+                # closes this connection (and releases its lock) on success or failure.
+                await conn.rollback()
+                await conn.run_sync(lambda sync_conn: sync_conn.detach())
+                await conn.execute(text("PRAGMA locking_mode=EXCLUSIVE"))
+                try:
+                    await conn.execute(text("BEGIN EXCLUSIVE"))
+                except OperationalError as exc:
+                    if (
+                        getattr(exc.orig, "sqlite_errorcode", None)
+                        == sqlite3.SQLITE_BUSY
+                    ):
+                        raise RuntimeError(
+                            "Stop other instances using this SQLite database and retry "
+                            "the provider usage migration."
+                        ) from exc
+                    raise
             await conn.run_sync(
                 lambda sync_conn: SQLModel.metadata.create_all(
                     sync_conn,
@@ -169,17 +205,26 @@ class SQLiteDatabase(BaseDatabase):
                         table
                         for name, table in SQLModel.metadata.tables.items()
                         if name != "conversations"
+                        and (name != "provider_stats" or legacy_stats)
                     ],
                 )
             )
-            await conn.execute(text("PRAGMA journal_mode=WAL"))
-            await conn.execute(text("PRAGMA optimize"))
+            columns = await conn.execute(text("PRAGMA table_info(chat_request_stats)"))
+            if "legacy_agent_type" not in {row.name for row in columns}:
+                await conn.execute(
+                    text(
+                        "ALTER TABLE chat_request_stats ADD COLUMN legacy_agent_type VARCHAR"
+                    )
+                )
+            if not legacy_stats:
+                await migrate_provider_stats(conn)
             await self._ensure_persona_columns(conn)
             await self._ensure_platform_message_history_event_columns(conn)
             await self._ensure_chatui_project_workspace_columns(conn)
             # The table-level unique constraint already provides an index for UMO
             # lookups. Older schemas also created this redundant explicit index.
             await conn.execute(text("DROP INDEX IF EXISTS ix_umo_aliases_umo"))
+            await conn.execute(text("PRAGMA optimize"))
             await conn.commit()
         await migrate_conversations(self.conversation_store)
         self.inited = True
@@ -443,8 +488,27 @@ class SQLiteDatabase(BaseDatabase):
                     end_time=end_time,
                     time_to_first_token=time_to_first_token,
                 )
-                session.add(record)
-                await session.flush()
+                if uses_legacy_provider_stats():
+                    session.add(record)
+                    await session.flush()
+                else:
+                    turn = ChatRequestStat(
+                        created_at=record.created_at,
+                        umo=umo,
+                        conversation_id=conversation_id,
+                        provider_id=provider_id,
+                        provider_model=provider_model or "",
+                        legacy_agent_type=agent_type,
+                        status=status,
+                        token_input_other=token_input_other,
+                        token_input_cached=token_input_cached,
+                        token_output=token_output,
+                        duration=end_time - start_time,
+                        time_to_first_token=time_to_first_token or None,
+                    )
+                    session.add(turn)
+                    await session.flush()
+                    record.id = turn.id
                 return record
 
     # ====

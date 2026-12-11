@@ -28,8 +28,7 @@ async def test_backup_round_trip_keeps_recycled_baseline_distinct_from_empty(dat
     old = next(e for e in exported["conversation_events"] if e["event_id"] == old_id)
     assert old["payload"] is None
     importer = AstrBotImporter(database)
-    await importer._clear_main_db()
-    await importer._import_main_database(exported)
+    await importer._import_main_database(exported, clear_existing=True)
     current = await store.read(conv.conversation_id)
     assert current.messages == []
     status = await store.get_context_availability(
@@ -64,9 +63,8 @@ async def test_backup_rejects_missing_historical_baseline(database, baseline):
     )
     message["replay_from_event_id"] = baseline
     importer = AstrBotImporter(database)
-    await importer._clear_main_db()
     with pytest.raises(ValueError, match="Invalid conversation recovery baseline"):
-        await importer._import_main_database(broken)
-    assert await store.read(conv.conversation_id) is None
-    await importer._import_main_database(exported)
+        await importer._import_main_database(broken, clear_existing=True)
+    assert (await store.read(conv.conversation_id)).messages == []
+    await importer._import_main_database(exported, clear_existing=True)
     assert (await store.read(conv.conversation_id)).messages == []
