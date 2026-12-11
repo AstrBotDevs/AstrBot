@@ -200,6 +200,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const sortOrder = ref("desc"); // desc (降序) or asc (升序)
   const randomPluginNames = ref([]);
   const marketCategoryFilter = ref("");
+  const marketPlatformFilter = ref([]);
 
   const searchedMarketPlugins = computed(() => {
     const query = buildSearchQuery(debouncedMarketSearch.value);
@@ -208,6 +209,18 @@ export const useExtensionPage = (initialTab = "installed") => {
     return pluginMarketData.value.filter((plugin) =>
       matchesPluginSearch(plugin, query),
     );
+  });
+
+  const platformFilteredMarketPlugins = computed(() => {
+    const selectedPlatforms = new Set(marketPlatformFilter.value);
+    if (selectedPlatforms.size === 0) return searchedMarketPlugins.value;
+
+    return searchedMarketPlugins.value.filter((plugin) => {
+      const platforms = normalizePlatformList(plugin.support_platforms);
+      return platforms.length === 0
+        ? selectedPlatforms.has("__undeclared__")
+        : platforms.some((platform) => selectedPlatforms.has(platform));
+    });
   });
 
   const marketCategoryItems = computed(() => {
@@ -227,7 +240,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       }
     }
 
-    for (const plugin of searchedMarketPlugins.value) {
+    for (const plugin of platformFilteredMarketPlugins.value) {
       const category = plugin.market_category;
       const item = category && categories.get(category.id);
       if (item) item.count += 1;
@@ -237,9 +250,26 @@ export const useExtensionPage = (initialTab = "installed") => {
       {
         value: "",
         label: tm("market.categories.all"),
-        count: searchedMarketPlugins.value.length,
+        count: platformFilteredMarketPlugins.value.length,
       },
       ...[...categories.values()].sort((left, right) => left.order - right.order),
+    ];
+  });
+
+  const marketPlatformItems = computed(() => {
+    const platforms = new Set(
+      pluginMarketData.value.flatMap((plugin) =>
+        normalizePlatformList(plugin.support_platforms),
+      ),
+    );
+    return [
+      { value: "__undeclared__", title: tm("market.undeclaredPlatform") },
+      ...Array.from(platforms)
+        .sort()
+        .map((platform) => ({
+          value: platform,
+          title: getPlatformDisplayName(platform),
+        })),
     ];
   });
 
@@ -290,12 +320,12 @@ export const useExtensionPage = (initialTab = "installed") => {
     return sortInstalledPlugins(filtered);
   });
 
-  // 过滤后的插件市场数据（带搜索）
+  // Filtered marketplace plugins (after search, platform, and category filters)
   const filteredMarketPlugins = computed(() => {
     const targetCategory = marketCategoryFilter.value;
-    if (!targetCategory) return searchedMarketPlugins.value;
+    if (!targetCategory) return platformFilteredMarketPlugins.value;
 
-    return searchedMarketPlugins.value.filter(
+    return platformFilteredMarketPlugins.value.filter(
       (plugin) => plugin.market_category?.id === targetCategory,
     );
   });
@@ -349,7 +379,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const RANDOM_PLUGINS_COUNT = 3;
 
   const randomPlugins = computed(() => {
-    const allPlugins = pluginMarketData.value;
+    const allPlugins = filteredMarketPlugins.value;
     if (allPlugins.length === 0) return [];
 
     // Key by the unique market plugin key: metadata `name` is not unique and
@@ -2034,7 +2064,21 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const normalizePlatformList = (platforms) => {
     if (!Array.isArray(platforms)) return [];
-    return platforms.filter((item) => typeof item === "string");
+    const aliases = {
+      onebot: "aiocqhttp",
+      "aiocqhttp(onebot v11)": "aiocqhttp",
+      feishu: "lark",
+      weixin_official_accounts: "weixin_official_account",
+    };
+    return [
+      ...new Set(
+        platforms
+          .filter((item) => typeof item === "string")
+          .map((item) => item.trim().toLowerCase())
+          .filter(Boolean)
+          .map((item) => (Object.hasOwn(aliases, item) ? aliases[item] : item)),
+      ),
+    ];
   };
 
   const getPlatformDisplayList = (platforms) => {
@@ -2252,14 +2296,19 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   watch(selectedSource, () => {
     marketCategoryFilter.value = "";
+    marketPlatformFilter.value = [];
     pluginMarketData.value = [];
   });
 
-  watch(marketCategoryFilter, () => {
-    if (activeTab.value === "market") {
-      currentPage.value = 1;
-    }
-  });
+  watch(
+    [marketCategoryFilter, marketPlatformFilter],
+    () => {
+      if (activeTab.value === "market") {
+        currentPage.value = 1;
+      }
+    },
+    { deep: true },
+  );
 
   watch(marketCategoryItems, (newItems) => {
     if (!newItems.some((item) => item.value === marketCategoryFilter.value)) {
@@ -2308,6 +2357,8 @@ export const useExtensionPage = (initialTab = "installed") => {
     loading_,
     currentPage,
     marketCategoryFilter,
+    marketPlatformFilter,
+    marketPlatformItems,
     marketCategoryItems,
     dangerConfirmDialog,
     selectedDangerPlugin,
