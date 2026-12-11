@@ -72,11 +72,18 @@ class MarkdownChunker(BaseChunker):
             list[str]: 分块后的文本列表
 
         """
-        if not text or not text.strip():
-            return []
-
         chunk_size = kwargs.get("chunk_size", self.chunk_size)
         chunk_overlap = kwargs.get("chunk_overlap", self.chunk_overlap)
+
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be greater than 0")
+        if chunk_overlap < 0:
+            raise ValueError("chunk_overlap must be non-negative")
+        if chunk_overlap >= chunk_size:
+            raise ValueError("chunk_overlap must be less than chunk_size")
+
+        if not text or not text.strip():
+            return []
 
         # 解析 Markdown 结构
         sections = self._parse_sections(text)
@@ -118,28 +125,24 @@ class MarkdownChunker(BaseChunker):
             heading_path = section.heading_path
             has_body = section.has_body
 
-            raw_len = (
-                len(section_text.strip())
-                if not has_body
-                else len(self._build_context_prefix(heading_path) + section_text)
-            )
-            if raw_len <= chunk_size:
+            if (
+                len(self._build_context_prefix(heading_path) + section_text)
+                <= chunk_size
+            ):
                 raw_chunks.append((section_text.strip(), has_body, heading_path, False))
                 continue
 
             # Split oversized sections after reserving room for the heading prefix.
             prefix_len = self._estimate_prefix_length(heading_path)
-            effective_chunk_size = max(
-                1 if chunk_size > 0 else 0,
-                chunk_size // 4,
-                chunk_size - prefix_len,
-            )
-            effective_overlap = chunk_overlap
-            if 0 <= chunk_overlap < chunk_size and effective_chunk_size < chunk_size:
-                effective_overlap = min(
+            effective_chunk_size = max(1, chunk_size // 4, chunk_size - prefix_len)
+            effective_overlap = (
+                min(
                     (chunk_overlap * effective_chunk_size) // chunk_size,
-                    max(0, effective_chunk_size - 1),
+                    effective_chunk_size - 1,
                 )
+                if effective_chunk_size < chunk_size
+                else chunk_overlap
+            )
 
             sub_chunks = await self._fallback_chunker.chunk(
                 section_text,
