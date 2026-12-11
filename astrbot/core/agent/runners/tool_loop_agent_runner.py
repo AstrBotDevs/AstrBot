@@ -1824,7 +1824,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 content=(PlainOutput(text="No tools are available"),),
                             )
                         )
-                    return
+                    _append_tool_call_result(
+                        func_tool_id,
+                        "error: No tools are available to execute this call."
+                        + self._build_repeated_tool_call_guidance(
+                            func_tool_name, tool_call_streak
+                        ),
+                    )
+                    continue
 
                 func_tool = req.func_tool.get_tool(func_tool_name)
 
@@ -1991,6 +1998,21 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 _append_tool_call_result(
                     func_tool_id,
                     f"error: {e!s}"
+                    + self._build_repeated_tool_call_guidance(
+                        func_tool_name, tool_call_streak
+                    ),
+                )
+
+            # Every model-issued tool call needs a matching result, even when
+            # an executor ends without yielding anything (e.g. a skipped task).
+            if len(tool_call_result_blocks) == tool_result_blocks_start:
+                logger.warning(
+                    "Tool `%s` returned no result; adding a fallback tool receipt.",
+                    func_tool_name,
+                )
+                _append_tool_call_result(
+                    func_tool_id,
+                    "The tool returned no result."
                     + self._build_repeated_tool_call_guidance(
                         func_tool_name, tool_call_streak
                     ),
