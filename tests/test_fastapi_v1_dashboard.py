@@ -21,6 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 from PIL import Image as PILImage
 
+import astrbot.core.platform.register as platform_register
 import astrbot.dashboard.services.config_service as config_service
 import astrbot.dashboard.services.stat_service as stat_service
 from astrbot.core import file_token_service
@@ -4042,6 +4043,7 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
         id="logo-test",
         description="Logo test adapter",
         adapter_display_name="Logo Test",
+        i18n_display_names=None,
         logo_path=logo_file.name,
         default_config_tmpl={"type": "logo-test"},
         config_metadata=None,
@@ -4102,6 +4104,51 @@ async def test_v1_platform_logo_refreshes_stale_tokens_and_supports_repeated_rea
     assert all(response.status_code == 200 for response in responses)
 
     assert await display_service.resolve_platform_logo_token(platform) == token
+
+
+@pytest.mark.asyncio
+async def test_v1_system_config_runtime_exposes_localized_adapter_display_names(
+    asgi_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Registration names reach the selector payload while the type key stays stable."""
+    monkeypatch.setattr(platform_register, "platform_registry", [])
+    monkeypatch.setattr(platform_register, "platform_cls_map", {})
+
+    platform_register.register_platform_adapter(
+        "flandora",
+        "WeChat personal account adapter",
+        default_config_tmpl={"type": "flandora"},
+        adapter_display_name="WeChat Personal",
+        i18n_display_names={"zh-CN": "微信个人号", "en-US": "WeChat Personal"},
+    )(type("FlandoraAdapter", (), {}))
+    platform_register.register_platform_adapter(
+        "vanilla",
+        "Adapter without display metadata",
+        default_config_tmpl={"type": "vanilla"},
+    )(type("VanillaAdapter", (), {}))
+
+    monkeypatch.setattr(
+        config_service, "platform_registry", platform_register.platform_registry
+    )
+
+    response = await asgi_client.get(
+        "/api/v1/system-config/runtime", headers=_jwt_headers()
+    )
+
+    assert response.status_code == 200
+    platform_metadata = response.json()["data"]["metadata"]["platform_group"][
+        "metadata"
+    ]["platform"]
+    assert platform_metadata["display_names"] == {
+        "flandora": {
+            "display_name": "WeChat Personal",
+            "i18n": {"zh-CN": "微信个人号", "en-US": "WeChat Personal"},
+        }
+    }
+    flandora_template = platform_metadata["config_template"]["flandora"]
+    assert flandora_template["type"] == "flandora"
+    assert "display_name" not in flandora_template
 
 
 @pytest.mark.asyncio
