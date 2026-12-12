@@ -151,3 +151,54 @@ async def test_online_plugins_stale_cache_fallback_reloads_latest_cache(
     assert data == newer
     assert warning is not None
     fetch_md5.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_online_plugins_fallback_url_uses_fresh_connector(tmp_path, monkeypatch):
+    """Fallback registry URL succeeds with a real aiohttp session after primary fails."""
+    from aiohttp import web
+
+    monkeypatch.setattr(plugin_service, "get_astrbot_data_path", lambda: str(tmp_path))
+    fallback_payload = {"demo": {"name": "demo"}}
+    requested_paths: list[str] = []
+
+    async def primary_handler(_request):
+        requested_paths.append("primary")
+        return web.Response(status=503, text="unavailable")
+
+    async def fallback_handler(_request):
+        requested_paths.append("fallback")
+        return web.json_response(fallback_payload)
+
+    app = web.Application()
+    app.router.add_get("/primary.json", primary_handler)
+    app.router.add_get("/fallback.json", fallback_handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        port = site._server.sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        service = PluginService(SimpleNamespace(), SimpleNamespace())
+        monkeypatch.setattr(
+            service,
+            "build_registry_source",
+            lambda _custom: plugin_service.RegistrySource(
+                urls=[f"{base}/primary.json", f"{base}/fallback.json"],
+                cache_file=str(tmp_path / "plugins.json"),
+                md5_url=None,
+            ),
+        )
+        fetch_md5 = AsyncMock(return_value="fresh-md5")
+        monkeypatch.setattr(service, "fetch_remote_md5", fetch_md5)
+
+        data, warning = await service.get_online_plugins(
+            custom_registry=None, force_refresh=True
+        )
+
+        assert requested_paths == ["primary", "fallback"]
+        assert data == fallback_payload
+        assert warning is None
+    finally:
+        await runner.cleanup()
