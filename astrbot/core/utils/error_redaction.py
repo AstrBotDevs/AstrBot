@@ -1,8 +1,6 @@
 import re
 
-_SECRET_KEYS = (
-    r"(?:api_?key|access_?token|auth_?token|refresh_?token|session_?id|secret|password)"
-)
+_SECRET_KEYS = r"(?:(?:x[-_])?api[-_]?key|access[-_]?token|auth[-_]?token|refresh[-_]?token|session[-_]?id|secret|password)"
 
 _JSON_FIELD_PATTERN = re.compile(
     rf"(?i)(?P<prefix>(?P<kq>['\"]){_SECRET_KEYS}(?P=kq)\s*:\s*)(?P<vq>['\"])(?P<value>[^'\"]+)(?P=vq)"
@@ -20,6 +18,9 @@ _QUERY_PARAM_PATTERN = re.compile(
 _BEARER_TOKEN = r"[A-Za-z0-9._~+/-]+=*"
 _AUTH_HEADER_PATTERN = re.compile(
     rf"(?i)(?P<prefix>\bauthorization\s*:\s*bearer\s+){_BEARER_TOKEN}"
+)
+_X_API_KEY_HEADER_PATTERN = re.compile(
+    r"(?i)(?P<prefix>\bx[-_]api[-_]?key\s*:\s*)(?!\[REDACTED\])(?:(?P<vq>['\"])[^'\"]+(?P=vq)|[^\s,;'\")\]\}]+)"
 )
 _BEARER_PATTERN = re.compile(rf"(?i)(?P<prefix>\bbearer\s+){_BEARER_TOKEN}")
 _SK_PATTERN = re.compile(r"\bsk-[A-Za-z0-9]{16,}\b")
@@ -55,6 +56,7 @@ def _redact_query_like(text: str) -> str:
 
 def _redact_tokens(text: str) -> str:
     text = _AUTH_HEADER_PATTERN.sub(_redact_bearer_token, text)
+    text = _X_API_KEY_HEADER_PATTERN.sub(_redact_prefixed_value, text)
     text = _BEARER_PATTERN.sub(_redact_bearer_token, text)
     return _SK_PATTERN.sub("[REDACTED]", text)
 

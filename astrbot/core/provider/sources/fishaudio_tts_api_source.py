@@ -21,7 +21,6 @@ _ERROR_SNIPPET_MAX_CHARS = 200
 _ERROR_SANITIZE_SCAN_LIMIT = 16384
 _CHARACTER_LOG_MAX_CHARS = 80
 _MIN_LITERAL_SECRET_LEN = 6
-_X_API_KEY_PATTERN = re.compile(r"(?i)(?P<prefix>\bx-api-key\s*[:=]\s*)[^\s,;'\"]+")
 _URL_CREDENTIALS_PATTERN = re.compile(
     r"(?P<prefix>[A-Za-z][A-Za-z0-9+.-]*://)[^/:@\s]+:[^/@\s]+@"
 )
@@ -166,7 +165,6 @@ class ProviderFishAudioTTSAPI(TTSProvider):
         if not collapsed:
             return "<empty>"
         sanitized = redact_sensitive_text(collapsed)
-        sanitized = _X_API_KEY_PATTERN.sub(r"\g<prefix>[REDACTED]", sanitized)
         sanitized = _URL_CREDENTIALS_PATTERN.sub(r"\g<prefix>[REDACTED]@", sanitized)
         if len(sanitized) > max_chars:
             return sanitized[:max_chars].rstrip() + "..."
@@ -201,6 +199,26 @@ class ProviderFishAudioTTSAPI(TTSProvider):
         last_status: int | None = None
         last_content_type = "<missing>"
 
+        def _lookup_error(
+            reason: str,
+            response: Response,
+            *,
+            include_hint: bool = False,
+        ) -> RuntimeError:
+            content_type = self._get_content_type(response)
+            snippet = self._sanitize_error_snippet(self._get_response_text(response))
+            hint = (
+                " Configure 'fishaudio-tts-reference-id' directly if your endpoint "
+                "does not support /model lookup."
+                if include_hint
+                else ""
+            )
+            return RuntimeError(
+                f"Fish Audio /model lookup {reason} for character {safe_character!r}: "
+                f"HTTP {response.status_code} "
+                f"(content-type: {content_type}, body: {snippet}).{hint}"
+            )
+
         async with AsyncClient(
             base_url=model_base_url,
             timeout=self.timeout,
@@ -217,63 +235,26 @@ class ProviderFishAudioTTSAPI(TTSProvider):
                 last_content_type = self._get_content_type(response)
 
                 if not (200 <= response.status_code < 300):
-                    snippet = self._sanitize_error_snippet(
-                        self._get_response_text(response)
-                    )
-                    raise RuntimeError(
-                        f"Fish Audio /model lookup failed for character {safe_character!r}: "
-                        f"HTTP {response.status_code} "
-                        f"(content-type: {last_content_type}, body: {snippet}). "
-                        "Configure 'fishaudio-tts-reference-id' directly if your endpoint "
-                        "does not support /model lookup."
-                    )
+                    raise _lookup_error("failed", response, include_hint=True)
 
                 try:
                     resp_data = response.json()
                 except (ValueError, TypeError):
-                    snippet = self._sanitize_error_snippet(
-                        self._get_response_text(response)
-                    )
-                    raise RuntimeError(
-                        f"Fish Audio /model lookup returned non-JSON response for character "
-                        f"{safe_character!r}: HTTP {response.status_code} "
-                        f"(content-type: {last_content_type}, body: {snippet}). "
-                        "Configure 'fishaudio-tts-reference-id' directly if your endpoint "
-                        "does not support /model lookup."
+                    raise _lookup_error(
+                        "returned non-JSON response", response, include_hint=True
                     ) from None
 
                 if not isinstance(resp_data, dict):
-                    snippet = self._sanitize_error_snippet(
-                        self._get_response_text(response)
-                    )
-                    raise RuntimeError(
-                        f"Fish Audio /model lookup returned unexpected JSON payload for "
-                        f"character {safe_character!r}: HTTP {response.status_code} "
-                        f"(content-type: {last_content_type}, body: {snippet})."
-                    )
+                    raise _lookup_error("returned unexpected JSON payload", response)
 
                 items = resp_data.get("items")
                 if items is None:
                     if resp_data.get("total") == 0:
                         continue
-                    snippet = self._sanitize_error_snippet(
-                        self._get_response_text(response)
-                    )
-                    raise RuntimeError(
-                        f"Fish Audio /model lookup response missing 'items' for character "
-                        f"{safe_character!r}: HTTP {response.status_code} "
-                        f"(content-type: {last_content_type}, body: {snippet})."
-                    )
+                    raise _lookup_error("response missing 'items'", response)
 
                 if not isinstance(items, list):
-                    snippet = self._sanitize_error_snippet(
-                        self._get_response_text(response)
-                    )
-                    raise RuntimeError(
-                        f"Fish Audio /model lookup returned invalid 'items' field for "
-                        f"character {safe_character!r}: HTTP {response.status_code} "
-                        f"(content-type: {last_content_type}, body: {snippet})."
-                    )
+                    raise _lookup_error("returned invalid 'items' field", response)
 
                 if resp_data.get("total") == 0 or not items:
                     continue
