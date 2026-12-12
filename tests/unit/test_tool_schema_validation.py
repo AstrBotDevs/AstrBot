@@ -1,3 +1,4 @@
+from decimal import Decimal
 from unittest.mock import patch
 
 import jsonschema
@@ -31,3 +32,32 @@ def test_invalid_tool_schema_still_raises():
 
     with pytest.raises(jsonschema.ValidationError):
         ToolSchema(name="invalid", description="tool", parameters={"type": "invalid"})
+
+
+def test_tuple_required_retains_original_validation_error():
+    ToolSchema = load_tool_module().ToolSchema
+    parameters = {
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ("text",),
+    }
+
+    with pytest.raises(jsonschema.ValidationError):
+        ToolSchema(name="tuple", description="tool", parameters=parameters)
+
+
+def test_tuple_enum_retains_original_validation_error():
+    ToolSchema = load_tool_module().ToolSchema
+    parameters = {"type": "object", "properties": {"value": {"enum": (1, 2)}}}
+
+    with pytest.raises(jsonschema.ValidationError):
+        ToolSchema(name="tuple-enum", description="tool", parameters=parameters)
+
+
+def test_non_json_serializable_enum_retains_original_behavior():
+    ToolSchema = load_tool_module().ToolSchema
+    parameters = {"type": "object", "enum": [Decimal("1.0")]}
+
+    tool = ToolSchema(name="decimal", description="tool", parameters=parameters)
+
+    assert tool.parameters == parameters
