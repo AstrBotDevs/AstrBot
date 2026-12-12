@@ -7,6 +7,7 @@ import re
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
 from typing import Literal, cast
+from urllib.parse import urlparse
 
 import httpx
 from google import genai
@@ -60,6 +61,36 @@ _SERVER_SIDE_PART_ATTRS = (
 )
 
 _GEMINI_MODEL_ID_RE = re.compile(r"(?<![a-z0-9])gemini-\d.*")
+
+_MEDIA_RESOLUTION_MAPPING: dict[str, str] = {
+    "low": "MEDIA_RESOLUTION_LOW",
+    "medium": "MEDIA_RESOLUTION_MEDIUM",
+    "high": "MEDIA_RESOLUTION_HIGH",
+    "media_resolution_low": "MEDIA_RESOLUTION_LOW",
+    "media_resolution_medium": "MEDIA_RESOLUTION_MEDIUM",
+    "media_resolution_high": "MEDIA_RESOLUTION_HIGH",
+}
+
+
+def _is_official_google_api_base(api_base: str | None) -> bool:
+    """Return whether ``api_base`` targets an official Google Gemini/Vertex host.
+
+    An empty or unset ``api_base`` defaults to the SDK's official Google endpoint.
+    """
+    raw = (api_base or "").strip()
+    if not raw:
+        return True
+    candidate = raw if "://" in raw else f"https://{raw}"
+    try:
+        hostname = (urlparse(candidate).hostname or "").strip().lower().rstrip(".")
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    return hostname in {
+        "generativelanguage.googleapis.com",
+        "aiplatform.googleapis.com",
+    } or hostname.endswith(".googleapis.com")
 
 
 def _normalize_gemini_model_name(model: str) -> str:
@@ -215,6 +246,45 @@ class ProviderGoogleGenAI(Provider):
 
         raise e
 
+    def _use_native_tool_images(self, model: str) -> bool:
+        """Decide whether tool-returned images use Gemini 3+ ``FunctionResponse.parts``.
+
+        Many third-party Gemini-compatible relays forward only
+        ``functionResponse.response`` and silently drop ``functionResponse.parts``.
+        In ``auto`` mode (default), native ``FunctionResponse.parts`` is enabled
+        only for Gemini 3+ models on official Google API hosts; custom proxy
+        endpoints emit universal ``UserContent`` ``Part.from_bytes`` blocks instead.
+        """
+        version = re.match(r"gemini-(\d+)(?:[.-]|$)", model)
+        if version is None or int(version[1]) < 3:
+            return False
+        cfg = getattr(self, "provider_config", None)
+        raw_mode = (
+            cfg.get("gm_native_tool_images", "auto")
+            if isinstance(cfg, dict)
+            else "auto"
+        )
+        if isinstance(raw_mode, bool):
+            mode = "on" if raw_mode else "off"
+        elif isinstance(raw_mode, str):
+            norm = raw_mode.strip().lower()
+            if norm in {"on", "true", "1", "yes"}:
+                mode = "on"
+            elif norm in {"off", "false", "0", "no"}:
+                mode = "off"
+            else:
+                mode = "auto"
+        else:
+            mode = "auto"
+        if mode == "on":
+            return True
+        if mode == "off":
+            return False
+        api_base = getattr(self, "api_base", None)
+        if api_base is None and isinstance(cfg, dict):
+            api_base = cfg.get("api_base")
+        return _is_official_google_api_base(api_base)
+
     async def _prepare_query_config(
         self,
         payloads: dict,
@@ -362,6 +432,30 @@ class ProviderGoogleGenAI(Provider):
         # Remove the AstrBot setting after preparing the SDK thinking config.
         generation_config.pop("reasoning_effort", None)
 
+        if "media_resolution" in sdk_fields and not generation_config.get(
+            "media_resolution"
+        ):
+            raw_res = (
+                self.provider_config.get("gm_media_resolution")
+                if isinstance(self.provider_config, dict)
+                else None
+            )
+            if isinstance(raw_res, str) and (norm_res := raw_res.strip().lower()):
+                enum_name = _MEDIA_RESOLUTION_MAPPING.get(norm_res)
+                enum_cls = getattr(types, "MediaResolution", None)
+                enum_val = (
+                    getattr(enum_cls, enum_name, None)
+                    if enum_name and enum_cls is not None
+                    else None
+                )
+                if enum_val is not None:
+                    generation_config["media_resolution"] = enum_val
+                else:
+                    logger.warning(
+                        "Invalid gm_media_resolution %r; using model default.",
+                        raw_res,
+                    )
+
         # The adapter owns transport settings and expects a parsed SDK response.
         if "should_return_http_response" in sdk_fields:
             generation_config["should_return_http_response"] = None
@@ -450,9 +544,9 @@ class ProviderGoogleGenAI(Provider):
             else:
                 contents.append(content_cls(parts=part))
 
-        model = _normalize_gemini_model_name(payloads.get("model", ""))
-        version = re.match(r"gemini-(\d+)(?:[.-]|$)", model)
-        native_tool_images = version is not None and int(version[1]) >= 3
+        raw_model = payloads.get("model") or getattr(self, "model_name", "") or ""
+        model = _normalize_gemini_model_name(raw_model)
+        native_tool_images = self._use_native_tool_images(model)
         # Parallel calls to the same tool may lack distinct call IDs. The runner
         # records the producing response's position when it reads each image.
         tool_responses: dict[int, types.FunctionResponse] = {}

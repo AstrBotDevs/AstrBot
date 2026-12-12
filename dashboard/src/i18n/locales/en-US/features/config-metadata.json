@@ -1809,6 +1809,25 @@
           "hint": "Content that promotes, encourages, or assists harmful behavior"
         }
       },
+      "gm_native_tool_images": {
+        "description": "Tool-Returned Image Transport",
+        "hint": "Controls how Gemini 3+ models receive images returned by tools. In auto mode, native FunctionResponse.parts is used only for empty or official Google API endpoints (googleapis.com); custom third-party proxy endpoints automatically use universal UserContent image parts so relays do not silently drop image pixels.",
+        "labels": [
+          "Auto (native on Google endpoints, universal on proxies)",
+          "Always native (FunctionResponse.parts)",
+          "Always universal (UserContent image parts)"
+        ]
+      },
+      "gm_media_resolution": {
+        "description": "Media Vision Resolution",
+        "hint": "Optional Gemini media_resolution parameter. Leave empty to use the model default; set to high for dense text or detailed screenshots (uses more image tokens).",
+        "labels": [
+          "Default (model default)",
+          "Low (fewer tokens)",
+          "Medium",
+          "High (recommended for text/screenshots)"
+        ]
+      },
       "anth_thinking_config": {
         "description": "Thinking Config",
         "type": {

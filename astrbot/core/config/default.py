@@ -1362,6 +1362,8 @@ CONFIG_METADATA_2 = {
                             "sexually_explicit": "BLOCK_MEDIUM_AND_ABOVE",
                             "dangerous_content": "BLOCK_MEDIUM_AND_ABOVE",
                         },
+                        "gm_native_tool_images": "auto",
+                        "gm_media_resolution": "",
                         "proxy": "",
                     },
                     "Anthropic": {
@@ -2797,6 +2799,29 @@ CONFIG_METADATA_2 = {
                     # Keep the removed legacy key invisible so saved Gemini configs
                     # do not render a raw fallback input in the dashboard.
                     "gm_thinking_config": {"invisible": True},
+                    "gm_native_tool_images": {
+                        "description": "工具返回图片承载方式",
+                        "type": "string",
+                        "options": ["auto", "on", "off"],
+                        "labels": [
+                            "自动（官方端点原生嵌入，中转走通用图片块）",
+                            "始终原生嵌入（FunctionResponse.parts）",
+                            "始终通用图片块（UserContent，中转最兼容）",
+                        ],
+                        "hint": "控制 Gemini 3 及以上模型如何传递工具返回的图片。设为 auto 时，仅在未设置自定义 API Base 或指向官方 Google 域名（googleapis.com）时使用 FunctionResponse.parts；使用第三方中转代理时自动改用全版本通用的 UserContent 图片块，避免中转静默丢弃工具返回的图片像素。",
+                    },
+                    "gm_media_resolution": {
+                        "description": "媒体视觉解析精度",
+                        "type": "string",
+                        "options": ["", "low", "medium", "high"],
+                        "labels": [
+                            "默认（遵循模型默认）",
+                            "低（low，省 Token）",
+                            "中（medium）",
+                            "高（high，清晰文字/截图推荐）",
+                        ],
+                        "hint": "可选的 Gemini media_resolution 参数。留空时完全遵循模型默认设置；需要看清密集文字或高细节截图时可设为 high（会增加图片 Token 消耗）。",
+                    },
                     "anth_thinking_config": {
                         "description": "思考配置",
                         "type": "object",
