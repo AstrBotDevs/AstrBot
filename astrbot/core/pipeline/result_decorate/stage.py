@@ -160,6 +160,7 @@ class ResultDecorateStage(Stage):
         handlers = star_handlers_registry.get_handlers_by_event_type(
             EventType.OnDecoratingResultEvent,
             plugins_name=event.plugins_name,
+            priority_overrides=getattr(event, "handler_priority_overrides", None),
         )
         for handler in handlers:
             try:

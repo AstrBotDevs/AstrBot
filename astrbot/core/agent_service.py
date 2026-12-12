@@ -338,8 +338,21 @@ class AgentService:
                         url=part.url or "",
                     )
                 )
-        enabled = self.context.get_config(umo=umo).get("plugin_set", ["*"])
+        profile_config = self.context.get_config(umo=umo)
+        enabled = profile_config.get("plugin_set", ["*"])
         event.plugins_name = None if enabled == ["*"] else list(enabled)
+        raw_priority_overrides = (
+            getattr(source_event, "handler_priority_overrides", None)
+            if source_event is not None
+            else None
+        )
+        if not isinstance(raw_priority_overrides, dict) or not raw_priority_overrides:
+            raw_priority_overrides = profile_config.get("plugin_handler_priorities")
+        event.handler_priority_overrides = (
+            dict(raw_priority_overrides)
+            if isinstance(raw_priority_overrides, dict) and raw_priority_overrides
+            else None
+        )
         return event
 
     async def run_turn(

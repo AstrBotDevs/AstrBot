@@ -24,6 +24,7 @@ OVERRIDE_TYPES = {
     "agent.config.persona_id": str,
     "plugin_set": list,
     "disabled_plugins": list,
+    "plugin_handler_priorities": dict,
     "kb_names": list,
     "kb_final_top_k": int,
     "platform_settings.id_blacklist": list,

@@ -314,6 +314,7 @@ DEFAULT_CONFIG = {
     "default_kb_collection": "",  # 默认知识库名称, 已经过时
     "disabled_plugins": [],
     "plugin_set": ["*"],  # "*" 表示使用所有可用的插件, 空列表表示不使用任何插件
+    "plugin_handler_priorities": {},  # 稀疏插件 Handler 优先级覆盖: {handler_full_name: {"priority": int, "sub_order": int}}
     "kb_names": [],  # 默认知识库名称列表
     "kb_fusion_top_k": 20,  # 知识库检索融合阶段返回结果数量
     "kb_dense_weight": 0.9,  # 知识库检索稠密权重, 稀疏权重为 1 - 该值
@@ -4814,6 +4815,12 @@ CONFIG_METADATA_3 = {
                         "type": "bool",
                         "hint": "默认启用全部未被禁用的插件。若插件在插件页面被禁用，则此处的选择不会生效。",
                         "_special": "select_plugin_set",
+                    },
+                    "plugin_handler_priorities": {
+                        "description": "插件优先级编排",
+                        "type": "dict",
+                        "hint": "按配置文件覆盖各插件 Handler 的执行优先级（仅保存显式调整过的项）。",
+                        "invisible": True,
                     },
                 },
             },
