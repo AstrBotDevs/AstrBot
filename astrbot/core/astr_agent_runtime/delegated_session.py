@@ -87,6 +87,7 @@ class NativeConversation:
     messages: list[Message] = field(default_factory=list)
     runtime_config: dict = field(default_factory=dict)
     token_usage: int = 0
+    text_only: bool = False
 
 
 class DelegatedAgentSession(NativeAgentSession):
@@ -131,6 +132,7 @@ class DelegatedAgentSession(NativeAgentSession):
             raise ValueError("A delegated session requires an owning caller")
         store = runtime.context._db.conversation_store
         overrides = options.get("config", {})
+        text_only = "plugin_initiator_id" in options
         history = []
         token_usage = 0
         if session_id is not None:
@@ -143,6 +145,7 @@ class DelegatedAgentSession(NativeAgentSession):
             record, _ = loaded
             history = load_messages(record.content or [])
             token_usage = record.token_usage
+            text_only = "plugin_initiator_id" in agent.options
             config_id = agent.options.get("config_id")
             overrides = {}
             if config_id is not None:
@@ -202,8 +205,9 @@ class DelegatedAgentSession(NativeAgentSession):
             conversation_id=session_id or uuid4().hex,
             provider_id=provider_id,
             instructions=instructions,
-            tools=tools,
-            skills=skills,
+            tools=[] if text_only else tools,
+            skills=[] if text_only else skills,
+            text_only=text_only,
             runtime_config=config,
             messages=history,
             token_usage=token_usage,
@@ -391,14 +395,16 @@ class DelegatedAgentSession(NativeAgentSession):
         instructions = ProviderRequest(
             system_prompt=f"<persona_instructions>\n{conversation.instructions}\n</persona_instructions>\n"
         )
-        await apply_skills(
-            instructions,
-            config.get("provider_settings", {}),
-            caller.context,
-            caller.event,
-            allowed_skills=conversation.skills,
-            plugin_skills=request.plugin_skills,
-        )
+        # Even an empty persona selection can still include sandbox preset skills.
+        if not conversation.text_only:
+            await apply_skills(
+                instructions,
+                config.get("provider_settings", {}),
+                caller.context,
+                caller.event,
+                allowed_skills=conversation.skills,
+                plugin_skills=request.plugin_skills,
+            )
         if build_config.llm_safety_mode:
             apply_safety_instructions(build_config, instructions)
         context = SubAgentContext(

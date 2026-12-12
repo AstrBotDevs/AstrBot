@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from contextvars import Context as VarContext
+from contextvars import copy_context
 from copy import deepcopy
 from time import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from astrbot import logger
 from astrbot.core.agent.input import parse_input_content
@@ -19,11 +22,12 @@ from astrbot.core.agent.runtime import (
     InputReceipt,
     TurnStatus,
 )
+from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.config_number import coerce_int_config
 
 from .caller import AgentCaller, DelegatedAgentInput
-from .context import SubAgentContext
+from .context import SubAgentContext, in_subagent_execution
 from .delivery import AgentResultDelivery
 from .store import (
     AgentRecord,
@@ -36,6 +40,9 @@ from .store import (
 
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
+
+
+_MAX_PENDING_PLUGIN_TASKS = 32
 
 
 class SubAgentService:
@@ -55,6 +62,9 @@ class SubAgentService:
         self._running: dict[str, int] = {}
         self._closing = False
         self._lifecycle_lock = asyncio.Lock()
+        self._plugin_admission_locks: WeakValueDictionary[str, asyncio.Lock] = (
+            WeakValueDictionary()
+        )
         self._cleanup_tasks: set[asyncio.Task[None]] = set()
 
     async def start(self, context: Context) -> None:
@@ -125,9 +135,12 @@ class SubAgentService:
             context.subagent_scope,
             context.delegable_tools,
             context,
-            limits=previous.limits if previous is not None else {},
+            limits=context.sdk_limits
+            if context.sdk_limits is not None
+            else (previous.limits if previous is not None else {}),
         )
-        self._callers[caller.scope] = caller
+        if context.sdk_limits is None:
+            self._callers[caller.scope] = caller
         return caller
 
     async def spawn(
@@ -155,15 +168,20 @@ class SubAgentService:
 
         Raises:
             ValueError: If input, runtime, or ownership is invalid.
+            RuntimeError: If the plugin task queue is full.
         """
         caller = self._caller(context)
-        parent = caller.agent_context.agent_session
-        assert parent is not None
         content = parse_input_content(messages)
         messages = [item.model_dump(exclude_none=True) for item in content]
         if not isinstance(runtime, str) or runtime not in self.runtimes:
             raise ValueError(f"Unknown agent runtime: {runtime}")
         options: dict[str, Any] = {"config": deepcopy(config or {})}
+        if context.sdk_limits is not None:
+            sender_id = caller.event.get_sender_id()
+            if not sender_id.strip():
+                raise ValueError("A sender ID is required to start a plugin task")
+            # Delivery ownership may change after a follow-up; the initiator cannot.
+            options["plugin_initiator_id"] = sender_id
         if config_id is not None:
             options["config_id"] = config_id
         if name is not None:
@@ -180,6 +198,65 @@ class SubAgentService:
             caller=caller,
             send_to_user=caller.agent_context.send_to_user,
         )
+        if context.sdk_limits is None:
+            return await self._register_spawn(caller, runtime, options, input, messages)
+
+        inbound = current_message_event.get()
+
+        def check_admission() -> None:
+            if (
+                inbound is None
+                or not inbound._execution_active
+                or current_message_event.get() is not inbound
+            ):
+                raise ValueError("A live incoming plugin event is required")
+            if active_event_registry.get_background_stop_signal(inbound).is_set():
+                raise ValueError("Cannot use subagents after the session was stopped")
+
+        # Hold the source's lock through registration to reserve the queue slot.
+        # The local reference keeps it alive while held or awaited.
+        umo = caller.scope.umo
+        lock = self._plugin_admission_locks.get(umo)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._plugin_admission_locks[umo] = lock
+        try:
+            async with lock:
+                check_admission()
+                self._caller(context)
+                pending = sum(
+                    agent.scope.umo == caller.scope.umo
+                    and "plugin_initiator_id" in agent.options
+                    and agent.turns[0].state == AgentState.PENDING
+                    for agent in self.store.agents.values()
+                )
+                if pending >= _MAX_PENDING_PLUGIN_TASKS:
+                    raise RuntimeError("queue_full: too many pending plugin tasks")
+                return await self._register_spawn(
+                    caller,
+                    runtime,
+                    options,
+                    input,
+                    messages,
+                    check_admission=check_admission,
+                )
+        finally:
+            # A retained exception traceback must not pin an idle lock.
+            del lock
+
+    async def _register_spawn(
+        self,
+        caller: AgentCaller,
+        runtime: str,
+        options: dict[str, Any],
+        input: DelegatedAgentInput,
+        messages: list[dict],
+        *,
+        check_admission: Callable[[], None] | None = None,
+    ) -> dict:
+        """Open, durably register, and schedule a validated task."""
+        parent = caller.agent_context.agent_session
+        assert parent is not None
         session = await self.runtimes[runtime].open_session(
             caller.scope.umo,
             options={"profile": "subagent", **options},
@@ -230,9 +307,20 @@ class SubAgentService:
                         umo=caller.scope.umo,
                         platform_id=caller.event.get_platform_id(),
                     )
+                if check_admission is not None:
+                    current_id = await caller.context.conversation_manager.get_curr_conversation_id(
+                        caller.scope.umo
+                    )
+                    if current_id != caller.scope.conversation_id:
+                        raise ValueError("The active main conversation changed")
+                    # Recheck the live event after the last await.
+                    check_admission()
             except BaseException:
                 try:
-                    await session.close()
+                    if "plugin_initiator_id" in options:
+                        await self._release_plugin_session(agent)
+                    else:
+                        await session.close()
                     if registered:
                         await caller.context._db.conversation_store.delete(
                             cid=conversation_id, umo=caller.scope.umo
@@ -245,7 +333,11 @@ class SubAgentService:
                 raise
             self.store.agents[agent.agent_id] = agent
             self._task_callers[(agent.agent_id, 1)] = caller
-            self._schedule(agent, caller)
+            if "plugin_initiator_id" in agent.options:
+                # Tasks and their callbacks must not inherit the inbound event.
+                VarContext().run(self._schedule, agent, caller)
+            else:
+                self._schedule(agent, caller)
             return agent.describe()
 
     async def send(
@@ -260,12 +352,19 @@ class SubAgentService:
 
         Returns:
             Acceptance metadata; execution continues asynchronously.
+
+        Raises:
+            ValueError: If the agent does not accept follow-up input.
         """
         async with self._lifecycle_lock:
             caller = self._caller(context)
             content = parse_input_content(messages)
             messages = [item.model_dump(exclude_none=True) for item in content]
             agent = self.store.get(agent_id, caller.scope)
+            if "plugin_initiator_id" in agent.options:
+                raise ValueError(
+                    "Plugin background tasks do not accept follow-up input"
+                )
             runtime = self.runtimes.get(agent.runtime)
             if runtime is None:
                 raise ValueError(f"Agent runtime unavailable: {agent.runtime}")
@@ -337,6 +436,22 @@ class SubAgentService:
         return [
             agent.describe() for agent in self.store.list(self._caller(context).scope)
         ]
+
+    def inspect_result(self, context: SubAgentContext, agent_id: str) -> dict:
+        """Read an agent's current state and result without marking delivery.
+
+        Args:
+            context: Bound caller in the owning main conversation.
+            agent_id: Public ID of the delegated task.
+
+        Returns:
+            A snapshot of the current turn, including its result if available.
+
+        Raises:
+            ValueError: If the caller context or task ID is invalid.
+        """
+        agent = self.store.get(agent_id, self._caller(context).scope)
+        return agent.describe(agent.current, result=True)
 
     async def result(self, context: SubAgentContext, agent_id: str) -> dict:
         """Read and acknowledge a terminal result without deleting it.
@@ -428,9 +543,18 @@ class SubAgentService:
 
         Returns:
             Current result and cancellation status.
+
+        Raises:
+            ValueError: If the task is not visible in the current conversation.
+            PermissionError: If the caller cannot cancel this task.
         """
         caller = self._caller(context)
         agent = self.store.get(agent_id, caller.scope)
+        initiator = agent.options.get("plugin_initiator_id")
+        if (context.sdk_limits is not None or initiator is not None) and (
+            not initiator or caller.event.get_sender_id() != initiator
+        ):
+            raise PermissionError("Only the plugin task initiator can cancel it")
         handle = self._turn_handles.get(agent.agent_id)
         if handle is not None:
             await handle.cancel()
@@ -441,7 +565,10 @@ class SubAgentService:
             if self._workers.get(agent_id) is task:
                 self._workers.pop(agent_id)
         self._stop_pending(agent, AgentState.CANCELLED, "Cancelled by caller")
-        await self.store.save(agent)
+        try:
+            await self.store.save(agent)
+        finally:
+            await self._release_plugin_session(agent)
         self.delivery.schedule(agent.scope)
         async with self._changed:
             self._changed.notify_all()
@@ -456,7 +583,11 @@ class SubAgentService:
         """
         task = self._workers.get(agent.agent_id)
         if task is None or task.done():
-            task = asyncio.create_task(self._drive(agent, caller))
+            worker_context = copy_context()
+            worker_context.run(in_subagent_execution.set, True)
+            task = asyncio.create_task(
+                self._drive(agent, caller), context=worker_context
+            )
             self._workers[agent.agent_id] = task
             active_event_registry.register_background_task(caller.event, task)
 
@@ -505,6 +636,23 @@ class SubAgentService:
             self.delivery.schedule(agent.scope)
         except Exception:
             logger.exception("Unable to save cancelled agent %s", agent.agent_id)
+        finally:
+            await self._release_plugin_session(agent)
+
+    async def _release_plugin_session(self, agent: AgentRecord) -> None:
+        """Release the runtime handle for a one-shot plugin task."""
+        from ..runtime import AstrAgentRuntime
+
+        if "plugin_initiator_id" not in agent.options:
+            return
+        runtime = self.runtimes.get(agent.runtime)
+        if isinstance(runtime, AstrAgentRuntime):
+            try:
+                await runtime.release_delegated_session(
+                    agent.scope.umo, agent.conversation_id
+                )
+            except Exception:
+                logger.exception("Unable to release plugin task %s", agent.agent_id)
 
     @asynccontextmanager
     async def _slot(self, umo: str, limit: int) -> AsyncIterator[None]:
@@ -669,21 +817,26 @@ class SubAgentService:
                     self.delivery.schedule(agent.scope)
         finally:
             self._workers.pop(agent.agent_id, None)
-            if (
-                stopped
-                or self._closing
-                or active_event_registry.get_background_stop_signal(
-                    caller.event
-                ).is_set()
-            ):
-                self._stop_pending(
-                    agent,
-                    AgentState.INTERRUPTED if self._closing else AgentState.CANCELLED,
-                    "Execution stopped before this input was processed",
-                )
-                await self.store.save(agent)
-            elif any(item.state == AgentState.PENDING for item in agent.turns):
-                self._schedule(agent, self._callers.get(agent.scope, caller))
+            try:
+                if (
+                    stopped
+                    or self._closing
+                    or active_event_registry.get_background_stop_signal(
+                        caller.event
+                    ).is_set()
+                ):
+                    self._stop_pending(
+                        agent,
+                        AgentState.INTERRUPTED
+                        if self._closing
+                        else AgentState.CANCELLED,
+                        "Execution stopped before this input was processed",
+                    )
+                    await self.store.save(agent)
+                elif any(item.state == AgentState.PENDING for item in agent.turns):
+                    self._schedule(agent, self._callers.get(agent.scope, caller))
+            finally:
+                await self._release_plugin_session(agent)
 
     async def close(self) -> None:
         """Stop active executions, flush records, then close agent runtime resources."""

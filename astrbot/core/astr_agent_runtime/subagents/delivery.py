@@ -321,7 +321,9 @@ class AgentResultDelivery:
         self._notifications.pop((scope, parent), None)
         await self.reconcile(scope, parent, history)
         pending = any(
-            turn.finished and turn.delivery == DeliveryStage.PENDING
+            turn.send_to_user
+            and turn.finished
+            and turn.delivery == DeliveryStage.PENDING
             for agent in self.store.list(scope)
             if agent.parent == parent
             for turn in agent.turns

@@ -280,6 +280,21 @@ class AstrAgentRuntime(AgentRuntime):
         """
         return self._active_main.get(umo)
 
+    async def release_delegated_session(self, umo: str, session_id: str) -> None:
+        """Close and evict a cached delegated session without deleting its history.
+
+        Args:
+            umo: Message origin that owns the session.
+            session_id: Delegated conversation ID.
+        """
+        key = ("subagent", session_id)
+        async with self._opening:
+            session = self._sessions.get(key)
+            if session is None or session.umo != umo:
+                return
+            self._sessions.pop(key)
+        await session.close()
+
     async def close(self) -> None:
         """Stop all sessions before releasing the runtime's host services."""
         from .computer.computer_client import shutdown_local_booter
