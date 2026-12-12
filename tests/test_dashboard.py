@@ -685,6 +685,73 @@ async def test_desktop_session_suppresses_password_setup_and_warnings(
 
 
 @pytest.mark.asyncio
+async def test_desktop_user_sets_first_password_without_the_generated_one(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    secret = "desktop-session-secret-" * 2
+    monkeypatch.setenv("ASTRBOT_DESKTOP_MANAGED", "1")
+    monkeypatch.setenv("ASTRBOT_DESKTOP_SESSION_SECRET", secret)
+    app._dashboard_server._rate_limiter_registry.clear()
+    original_dashboard_config = copy.deepcopy(
+        core_lifecycle_td.astrbot_config["dashboard"]
+    )
+    await _set_dashboard_password_change_required(core_lifecycle_td, True)
+
+    try:
+        client = app.test_client()
+        session_response = await client.post(
+            "/api/v1/auth/desktop-session",
+            headers={"X-AstrBot-Desktop-Session": secret},
+            json={},
+        )
+        token = (await session_response.get_json())["data"]["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        async def version():
+            response = await client.get("/api/v1/stats/version", headers=headers)
+            return (await response.get_json())["data"]
+
+        async def set_password(new_password: str, headers: dict = headers):
+            response = await client.post(
+                "/api/auth/account/edit",
+                headers=headers,
+                json={
+                    "password": "",
+                    "new_password": new_password,
+                    "confirm_password": new_password,
+                },
+            )
+            return await response.get_json()
+
+        assert (await version())["set_password_without_current"] is True
+
+        # Only the Desktop session may skip the current password.
+        jwt_secret = core_lifecycle_td.astrbot_config["dashboard"]["jwt_secret"]
+        claims = jwt.decode(token, jwt_secret, algorithms=["HS256"])
+        claims.pop("auth_source")
+        other_token = jwt.encode(claims, jwt_secret, algorithm="HS256")
+        rejected = await set_password(
+            "FirstPassword123", {"Authorization": f"Bearer {other_token}"}
+        )
+        assert rejected["message"] == "原密码错误"
+
+        assert (await set_password("FirstPassword123"))["status"] == "ok"
+
+        # Once a password exists, changing it needs the current one again.
+        assert (await version())["set_password_without_current"] is False
+        rejected = await set_password("SecondPassword123")
+        assert rejected["status"] == "error"
+        assert rejected["message"] == "原密码错误"
+    finally:
+        await _restore_dashboard_password_state(
+            core_lifecycle_td,
+            original_dashboard_config,
+        )
+
+
+@pytest.mark.asyncio
 async def test_auth_login_secure_cookie_override(
     app: FastAPIAppAdapter,
     core_lifecycle_td: AstrBotCoreLifecycle,
