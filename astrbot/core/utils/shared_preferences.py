@@ -53,6 +53,8 @@ class SharedPreferences:
         # deadlock scenario and design rationale.
         self._cache: dict[tuple[str, str, str], Any] = {}
         self._cache_lock = threading.RLock()
+        self._scope_versions: dict[str, int] = defaultdict(int)
+        self._global_version = 0
         self._cache_initialized = False
         self._initializing = False
         self._initialize_lock = asyncio.Lock()
@@ -98,6 +100,7 @@ class SharedPreferences:
                         self._cache.pop(cache_key)
                 for target_id, target_value in value.items():
                     self._cache[(scope, target_id, key)] = deepcopy(target_value)
+            self._scope_versions[scope] += 1
 
     def _schedule_write(self, operation: _WriteOperation) -> None:
         """Schedule a preference write on the owning event loop.
@@ -253,6 +256,7 @@ class SharedPreferences:
                     self._pending_writes.clear()
                     for operation in pending_writes:
                         self._apply_cache_operation(operation)
+                    self._global_version += 1
                     self._cache_initialized = True
                     self._initializing = False
             except BaseException:
@@ -300,6 +304,12 @@ class SharedPreferences:
         with self._cache_lock:
             self._cache.clear()
             self.temporary_cache.clear()
+            self._global_version += 1
+
+    def get_scope_version(self, scope: str) -> tuple[int, int]:
+        """Return a monotonic version pair for cache invalidation within ``scope``."""
+        with self._cache_lock:
+            return (self._global_version, self._scope_versions[scope])
 
     async def close(self) -> None:
         """Flush pending writes and stop the temporary-cache scheduler."""

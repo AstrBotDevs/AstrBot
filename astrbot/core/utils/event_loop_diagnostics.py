@@ -5,7 +5,7 @@ import time
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from astrbot import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
@@ -18,6 +18,75 @@ DEFAULT_WATCHDOG_INTERVAL = 5.0
 DEFAULT_WATCHDOG_TIMEOUT = 30.0
 DEFAULT_WATCHDOG_LOG_RELATIVE_PATH = Path("logs") / "event_loop_watchdog.log"
 DEFAULT_WATCHDOG_LOG_MAX_BYTES = 1024 * 1024
+_WINERROR_CONNABORTED = 10053
+_WINERROR_CONNRESET = 10054
+_BENIGN_PROACTOR_WINERRORS = frozenset({_WINERROR_CONNABORTED, _WINERROR_CONNRESET})
+
+
+def _is_benign_proactor_connection_reset(context: dict[str, Any]) -> bool:
+    """Return whether an asyncio exception context is a benign Windows Proactor close error.
+
+    On Windows Python 3.12, ``_ProactorBasePipeTransport._call_connection_lost``
+    invokes ``sock.shutdown(SHUT_RDWR)`` without guarding ``ConnectionResetError``
+    (``WinError 10054``) or ``ConnectionAbortedError`` (``WinError 10053``) when
+    a peer or local host already closed an idle TCP/TLS socket.
+    """
+    exc = context.get("exception")
+    if (
+        not isinstance(exc, (ConnectionResetError, ConnectionAbortedError))
+        or getattr(exc, "winerror", None) not in _BENIGN_PROACTOR_WINERRORS
+    ):
+        return False
+
+    handle = context.get("handle")
+    callback = getattr(handle, "_callback", None)
+    if getattr(callback, "__name__", None) == "_call_connection_lost":
+        owner = getattr(callback, "__self__", None)
+        if owner is not None and any(
+            cls.__name__ == "_ProactorBasePipeTransport" for cls in type(owner).__mro__
+        ):
+            return True
+
+    message = context.get("message", "")
+    return (
+        isinstance(message, str)
+        and "_ProactorBasePipeTransport._call_connection_lost" in message
+    )
+
+
+def install_windows_proactor_exception_filter(
+    loop: asyncio.AbstractEventLoop,
+) -> None:
+    """Downgrade harmless Windows Proactor ``WinError 10053``/``10054`` close noise to DEBUG.
+
+    All other exceptions are forwarded unchanged to the previous or default
+    event loop exception handler. Safe to call repeatedly (idempotent).
+    """
+    if sys.platform != "win32":
+        return
+
+    previous_handler = loop.get_exception_handler()
+    if getattr(previous_handler, "_astrbot_proactor_win10054_filter", False):
+        return
+
+    def _proactor_exception_handler(
+        target_loop: asyncio.AbstractEventLoop,
+        context: dict[str, Any],
+    ) -> None:
+        if _is_benign_proactor_connection_reset(context):
+            logger.debug(
+                "Ignored benign Windows Proactor connection reset/abort during transport cleanup: %s (%s)",
+                context.get("message", ""),
+                context.get("exception"),
+            )
+            return
+        if previous_handler is not None:
+            previous_handler(target_loop, context)
+        else:
+            target_loop.default_exception_handler(context)
+
+    _proactor_exception_handler._astrbot_proactor_win10054_filter = True  # type: ignore[attr-defined]
+    loop.set_exception_handler(_proactor_exception_handler)
 
 
 @dataclass(frozen=True)

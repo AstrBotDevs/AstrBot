@@ -917,7 +917,7 @@ class MediaResolver:
             target_format=target_format,
             preserve_mp3=preserve_mp3,
         ) as resolved:
-            return resolved.read_bytes()
+            return await asyncio.to_thread(resolved.read_bytes)
 
     async def to_base64(
         self,
@@ -1023,7 +1023,7 @@ class MediaResolver:
             preserve_mp3=preserve_mp3,
         ) as resolved:
             try:
-                media_bytes = resolved.read_bytes()
+                media_bytes = await asyncio.to_thread(resolved.read_bytes)
             except OSError:
                 if strict:
                     raise
@@ -1360,6 +1360,26 @@ class ImageInputTooLargeError(ValueError):
     """Raised with the retained source path when an image exceeds the input cap."""
 
 
+def _write_model_image_temp_file(
+    output_dir: Path,
+    suffix: str,
+    converted_bytes: bytes,
+    created_paths: list[Path],
+) -> Path:
+    """Create and populate a temporary model image file inside a worker thread."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix="model_image_", suffix=suffix, dir=output_dir)
+    output_path = Path(name)
+    created_paths.append(output_path)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(converted_bytes)
+    except BaseException:
+        output_path.unlink(missing_ok=True)
+        raise
+    return output_path
+
+
 async def prepare_model_image(
     image_ref: str,
     *,
@@ -1384,7 +1404,7 @@ async def prepare_model_image(
     """
     try:
         async with MediaResolver(image_ref, media_type="image").as_path() as source:
-            input_size = source.path.stat().st_size
+            input_size = (await asyncio.to_thread(source.path.stat)).st_size
             if input_size > MODEL_IMAGE_MAX_INPUT_BYTES:
                 logger.warning(
                     "Skipping oversized image input (%d bytes): %s",
@@ -1402,19 +1422,28 @@ async def prepare_model_image(
             source.detach()
             if converted_bytes is image_bytes:
                 return original_path, is_montage, False, original_path
-        # Publish the working file synchronously after encoding, so cancellation
-        # cannot leave an untracked background write alive after this call.
-        output_dir.mkdir(parents=True, exist_ok=True)
         suffix = ".jpg" if converted_bytes.startswith(b"\xff\xd8") else ".png"
-        fd, name = tempfile.mkstemp(
-            prefix="model_image_", suffix=suffix, dir=output_dir
+        created_paths: list[Path] = []
+        write_fut = asyncio.ensure_future(
+            asyncio.to_thread(
+                _write_model_image_temp_file,
+                output_dir,
+                suffix,
+                converted_bytes,
+                created_paths,
+            )
         )
-        output_path = Path(name)
         try:
-            with os.fdopen(fd, "wb") as output:
-                output.write(converted_bytes)
-        except BaseException:
-            output_path.unlink(missing_ok=True)
+            output_path = await asyncio.shield(write_fut)
+        except asyncio.CancelledError:
+            # Wait for the worker write to settle before cleanup so cancellation
+            # cannot leave an untracked background write or orphaned temp file.
+            try:
+                await write_fut
+            except Exception:
+                pass
+            for created_path in created_paths:
+                created_path.unlink(missing_ok=True)
             raise
         return str(output_path), is_montage, True, original_path
     except ImageInputTooLargeError:
@@ -1897,23 +1926,29 @@ async def ensure_jpeg(image_path: str, output_path: str | None = None) -> str:
         return image_path
 
     source_path = Path(image_path)
-    if not source_path.exists():
+    if not await asyncio.to_thread(source_path.exists):
         return image_path
 
-    with PILImage.open(source_path) as opened_img:
-        image_format = str(opened_img.format or "").upper()
-        image_has_alpha = opened_img.mode in {"RGBA", "LA"} or (
-            opened_img.mode == "P" and "transparency" in opened_img.info
-        )
-        image_is_animated = (
-            getattr(opened_img, "is_animated", False)
-            or getattr(
-                opened_img,
-                "n_frames",
-                1,
+    def _inspect_image_for_jpeg() -> tuple[str, bool, bool]:
+        with PILImage.open(source_path) as opened_img:
+            fmt = str(opened_img.format or "").upper()
+            has_alpha = opened_img.mode in {"RGBA", "LA"} or (
+                opened_img.mode == "P" and "transparency" in opened_img.info
             )
-            > 1
-        )
+            is_animated = (
+                getattr(opened_img, "is_animated", False)
+                or getattr(
+                    opened_img,
+                    "n_frames",
+                    1,
+                )
+                > 1
+            )
+            return fmt, has_alpha, is_animated
+
+    image_format, image_has_alpha, image_is_animated = await asyncio.to_thread(
+        _inspect_image_for_jpeg
+    )
 
     if image_format == "JPEG" and source_path.suffix.lower() in {".jpg", ".jpeg"}:
         return image_path
@@ -2212,16 +2247,18 @@ async def compress_image(
             encoded,
             error_message="invalid image data URI payload",
         )
-        if len(image_source) < min_file_size_bytes and not _exceeds_max_size(
-            image_source
+        if len(image_source) < min_file_size_bytes and not await asyncio.to_thread(
+            _exceeds_max_size, image_source
         ):
             return url_or_path
     else:
         local_path = Path(url_or_path)
-        if not local_path.exists():
+        if not await asyncio.to_thread(local_path.exists):
             return url_or_path
-        if local_path.stat().st_size < min_file_size_bytes and not _exceeds_max_size(
-            local_path
+        if (
+            await asyncio.to_thread(local_path.stat)
+        ).st_size < min_file_size_bytes and not await asyncio.to_thread(
+            _exceeds_max_size, local_path
         ):
             return url_or_path
         image_source = local_path

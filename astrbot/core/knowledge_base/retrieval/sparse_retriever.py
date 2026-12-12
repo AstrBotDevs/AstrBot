@@ -3,6 +3,7 @@
 使用 BM25 算法进行基于关键词的文档检索
 """
 
+import asyncio
 import json
 import os
 from dataclasses import dataclass
@@ -71,7 +72,7 @@ class SparseRetriever:
         """
         fts_results = []
         fallback_kb_ids = []
-        query_tokens = tokenize_text(query, self.hit_stopwords)
+        query_tokens = await asyncio.to_thread(tokenize_text, query, self.hit_stopwords)
         for kb_id in kb_ids:
             vec_db: FaissVecDB | None = kb_options.get(kb_id, {}).get("vec_db")
             if not vec_db:
@@ -121,31 +122,51 @@ class SparseRetriever:
         query_tokens: list[str] | None = None,
     ) -> list[SparseResult]:
         top_k_sparse = 0
-        results: list[SparseResult] = []
-        tokenized_corpus: list[list[str]] = []
+        raw_docs: list[tuple[str, dict]] = []
         for kb_id in kb_ids:
             vec_db: FaissVecDB | None = kb_options.get(kb_id, {}).get("vec_db")
             if not vec_db:
                 continue
-            for doc in await vec_db.document_storage.get_documents(
+            docs = await vec_db.document_storage.get_documents(
                 metadata_filters={}, limit=None, offset=None
-            ):
-                chunk_md = json.loads(doc["metadata"])
-                results.append(
-                    SparseResult(
-                        chunk_id=doc["doc_id"],
-                        chunk_index=chunk_md["chunk_index"],
-                        doc_id=chunk_md["kb_doc_id"],
-                        kb_id=kb_id,
-                        content=doc["text"],
-                        score=0.0,
-                    )
-                )
-                tokenized_corpus.append(tokenize_text(doc["text"], self.hit_stopwords))
+            )
+            for doc in docs:
+                raw_docs.append((kb_id, doc))
             top_k_sparse += kb_options.get(kb_id, {}).get("top_k_sparse", 50)
 
-        if not results:
+        if not raw_docs:
             return []
+
+        return await asyncio.to_thread(
+            self._score_bm25_sync,
+            raw_docs,
+            query,
+            query_tokens,
+            top_k_sparse,
+        )
+
+    def _score_bm25_sync(
+        self,
+        raw_docs: list[tuple[str, dict]],
+        query: str,
+        query_tokens: list[str] | None,
+        top_k_sparse: int,
+    ) -> list[SparseResult]:
+        results: list[SparseResult] = []
+        tokenized_corpus: list[list[str]] = []
+        for kb_id, doc in raw_docs:
+            chunk_md = json.loads(doc["metadata"])
+            results.append(
+                SparseResult(
+                    chunk_id=doc["doc_id"],
+                    chunk_index=chunk_md["chunk_index"],
+                    doc_id=chunk_md["kb_doc_id"],
+                    kb_id=kb_id,
+                    content=doc["text"],
+                    score=0.0,
+                )
+            )
+            tokenized_corpus.append(tokenize_text(doc["text"], self.hit_stopwords))
 
         from rank_bm25 import BM25Okapi
 

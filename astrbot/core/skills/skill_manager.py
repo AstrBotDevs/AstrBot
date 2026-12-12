@@ -7,10 +7,11 @@ import re
 import shlex
 import shutil
 import tempfile
+import threading
 import uuid
 import zipfile
-from collections import Counter
-from dataclasses import dataclass
+from collections import Counter, OrderedDict
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
@@ -30,6 +31,7 @@ from astrbot.core.utils.astrbot_path import (
     get_astrbot_skills_path,
     get_astrbot_temp_path,
 )
+from astrbot.core.utils.shared_preferences import SharedPreferences
 
 SKILLS_CONFIG_FILENAME = "skills.json"
 SANDBOX_SKILLS_CACHE_FILENAME = "sandbox_skills_cache.json"
@@ -41,6 +43,48 @@ WORKSPACE_SKILL_FRONTMATTER_MAX_CHARS = 64 * 1024
 _SANDBOX_SKILLS_CACHE_VERSION = 2
 
 _SKILL_NAME_RE = re.compile(r"^[\w.-]+$")
+_ORIG_PATH_ITERDIR = Path.iterdir
+_ORIG_SP_GET = SharedPreferences.__dict__["get"]
+_ORIG_SP_RANGE_GET = SharedPreferences.__dict__["range_get"]
+_SKILL_LIST_CACHE_MAX = 32
+_SKILL_LIST_CACHE_LOCK = threading.Lock()
+_SKILL_CACHE_VERSION = 0
+
+
+@dataclass(frozen=True)
+class _SkillListCacheEntry:
+    runtime_sig: tuple[object, ...]
+    watched_stats: tuple[tuple[str, tuple[int, int, int] | None], ...]
+    skills: tuple[SkillInfo, ...]
+
+
+_SKILL_LIST_CACHE: OrderedDict[tuple[object, ...], _SkillListCacheEntry] = OrderedDict()
+
+
+def _stat_signature(path: str | Path) -> tuple[int, int, int] | None:
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _is_skill_cache_safe() -> bool:
+    return (
+        Path.iterdir is _ORIG_PATH_ITERDIR
+        and isinstance(sp, SharedPreferences)
+        and "get" not in sp.__dict__
+        and "range_get" not in sp.__dict__
+        and SharedPreferences.__dict__.get("get") is _ORIG_SP_GET
+        and SharedPreferences.__dict__.get("range_get") is _ORIG_SP_RANGE_GET
+    )
+
+
+def _invalidate_skill_list_cache() -> None:
+    global _SKILL_CACHE_VERSION
+    with _SKILL_LIST_CACHE_LOCK:
+        _SKILL_CACHE_VERSION += 1
+        _SKILL_LIST_CACHE.clear()
 
 
 def _normalize_skill_name(name: str | None) -> str:
@@ -357,6 +401,11 @@ def build_skills_prompt(skills: list[SkillInfo]) -> str:
 
 
 class SkillManager:
+    @classmethod
+    def invalidate_cache(cls) -> None:
+        """Invalidate the process-wide cached skill listing."""
+        _invalidate_skill_list_cache()
+
     def __init__(
         self,
         skills_root: str | None = None,
@@ -369,7 +418,12 @@ class SkillManager:
         self.sandbox_skills_cache_path = str(data_path / SANDBOX_SKILLS_CACHE_FILENAME)
         os.makedirs(self.skills_root, exist_ok=True)
 
-    def _iter_plugin_skill_dirs(self) -> list[tuple[str, str, Path, bool]]:
+    def _iter_plugin_skill_dirs(
+        self,
+        *,
+        watched_paths: set[str] | None = None,
+        scan_errors: list[bool] | None = None,
+    ) -> list[tuple[str, str, Path, bool]]:
         """Return plugin-provided skill directories and preset status."""
         plugin_dirs: list[tuple[Path, bool]] = []
         plugins_root = Path(self.plugins_root)
@@ -379,11 +433,17 @@ class SkillManager:
                     try:
                         if plugin_dir.is_dir():
                             plugin_dirs.append((plugin_dir, False))
+                            if watched_paths is not None:
+                                watched_paths.add(str(plugin_dir))
                     except OSError as exc:
+                        if scan_errors is not None:
+                            scan_errors.append(True)
                         logger.warning(
                             f"Skip unreadable plugin directory {plugin_dir}: {exc}"
                         )
         except OSError as exc:
+            if scan_errors is not None:
+                scan_errors.append(True)
             logger.warning(f"Cannot list plugin directory {plugins_root}: {exc}")
 
         from astrbot.core.star.star import star_registry
@@ -399,7 +459,11 @@ class SkillManager:
             try:
                 if plugin_dir.is_dir():
                     plugin_dirs.append((plugin_dir, True))
+                    if watched_paths is not None:
+                        watched_paths.add(str(plugin_dir))
             except OSError as exc:
+                if scan_errors is not None:
+                    scan_errors.append(True)
                 logger.warning(f"Skip unreadable plugin directory {plugin_dir}: {exc}")
 
         result: list[tuple[str, str, Path, bool]] = []
@@ -412,11 +476,15 @@ class SkillManager:
             try:
                 if not skills_dir.is_dir():
                     continue
+                if watched_paths is not None:
+                    watched_paths.add(str(skills_dir))
                 direct_skill_md = _normalize_skill_markdown_path(
                     skills_dir,
                     rename_legacy=False,
                 )
                 if direct_skill_md is not None and _SKILL_NAME_RE.match(plugin_name):
+                    if watched_paths is not None:
+                        watched_paths.add(str(direct_skill_md))
                     result.append((plugin_name, plugin_name, skills_dir, preset))
 
                 for skill_dir in sorted(
@@ -425,22 +493,28 @@ class SkillManager:
                     try:
                         if not skill_dir.is_dir():
                             continue
+                        if watched_paths is not None:
+                            watched_paths.add(str(skill_dir))
                         skill_name = skill_dir.name
                         if not _SKILL_NAME_RE.match(skill_name):
                             continue
-                        if (
-                            _normalize_skill_markdown_path(
-                                skill_dir, rename_legacy=False
-                            )
-                            is None
-                        ):
+                        skill_md = _normalize_skill_markdown_path(
+                            skill_dir, rename_legacy=False
+                        )
+                        if skill_md is None:
                             continue
+                        if watched_paths is not None:
+                            watched_paths.add(str(skill_md))
                         result.append((skill_name, plugin_name, skill_dir, preset))
                     except OSError as exc:
+                        if scan_errors is not None:
+                            scan_errors.append(True)
                         logger.warning(
                             f"Skip unreadable plugin skill directory {skill_dir}: {exc}"
                         )
             except OSError as exc:
+                if scan_errors is not None:
+                    scan_errors.append(True)
                 logger.warning(
                     f"Skip unreadable plugin skills directory {skills_dir}: {exc}"
                 )
@@ -571,6 +645,7 @@ class SkillManager:
         cache["updated_at"] = datetime.now(UTC).isoformat()
         with open(self.sandbox_skills_cache_path, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False, indent=2)
+        _invalidate_skill_list_cache()
 
     def set_sandbox_skills_cache(self, skills: list[dict]) -> None:
         """Persist sandbox skill metadata discovered from runtime side."""
@@ -629,6 +704,65 @@ class SkillManager:
         """
         from astrbot.core.star.star import star_registry
 
+        builtin_plugins_root = get_astrbot_builtin_plugin_path()
+        star_sig = tuple(
+            (entry.root_dir_name, entry.plugin_id, bool(entry.reserved))
+            for entry in star_registry
+            if entry.root_dir_name
+        )
+        can_cache = _is_skill_cache_safe()
+        cache_key: tuple[object, ...] | None = None
+        runtime_sig: tuple[object, ...] | None = None
+        if can_cache:
+            cache_key = (
+                os.path.normcase(os.path.abspath(self.skills_root)),
+                os.path.normcase(os.path.abspath(self.plugins_root)),
+                os.path.normcase(os.path.abspath(builtin_plugins_root)),
+                os.path.normcase(os.path.abspath(self.config_path)),
+                os.path.normcase(os.path.abspath(self.sandbox_skills_cache_path)),
+                bool(active_only),
+                runtime,
+                bool(show_sandbox_path),
+                bool(include_same_names),
+            )
+            with _SKILL_LIST_CACHE_LOCK:
+                runtime_sig = (
+                    _SKILL_CACHE_VERSION,
+                    id(sp),
+                    id(getattr(sp, "db_helper", None)),
+                    sp.get_scope_version(SETTINGS_SCOPE),
+                    star_sig,
+                )
+                cached_entry = _SKILL_LIST_CACHE.get(cache_key)
+                if cached_entry is not None and cached_entry.runtime_sig == runtime_sig:
+                    watched_stats = cached_entry.watched_stats
+                    cached_skills = cached_entry.skills
+                else:
+                    watched_stats = None
+                    cached_skills = None
+            if watched_stats is not None and cached_skills is not None:
+                if all(
+                    _stat_signature(path) == expected_stat
+                    for path, expected_stat in watched_stats
+                ):
+                    with _SKILL_LIST_CACHE_LOCK:
+                        if cache_key in _SKILL_LIST_CACHE:
+                            _SKILL_LIST_CACHE.move_to_end(cache_key)
+                    return [replace(skill) for skill in cached_skills]
+
+        watched_paths: set[str] | None = (
+            {
+                str(self.skills_root),
+                str(self.plugins_root),
+                str(builtin_plugins_root),
+                str(self.config_path),
+                str(self.sandbox_skills_cache_path),
+            }
+            if can_cache
+            else None
+        )
+        scan_errors: list[bool] = []
+
         skill_configs = self._legacy_switches()
         scoped = {
             row.key: row.value["val"] for row in sp.range_get(SETTINGS_SCOPE, "global")
@@ -670,6 +804,7 @@ class SkillManager:
         except OSError as exc:
             # An unreadable skills root must not kill the whole agent request;
             # mirror list_workspace_skills and continue with the other sources.
+            scan_errors.append(True)
             logger.warning(
                 f"Skill root {self.skills_root} is not readable, skipping local skills: {exc}"
             )
@@ -679,11 +814,16 @@ class SkillManager:
             try:
                 if not entry.is_dir():
                     continue
+                if watched_paths is not None:
+                    watched_paths.add(str(entry))
                 skill_name = entry.name
                 skill_md = _normalize_skill_markdown_path(entry)
                 if skill_md is None:
                     continue
+                if watched_paths is not None:
+                    watched_paths.add(str(skill_md))
             except OSError as exc:
+                scan_errors.append(True)
                 logger.warning(f"Skip unreadable skill directory {entry}: {exc}")
                 continue
             claimed_sandbox_names.add(skill_name)
@@ -727,7 +867,10 @@ class SkillManager:
             plugin_name,
             skill_dir,
             preset,
-        ) in self._iter_plugin_skill_dirs():
+        ) in self._iter_plugin_skill_dirs(
+            watched_paths=watched_paths,
+            scan_errors=scan_errors,
+        ):
             ref = ResourceRef(
                 "skill", "plugin", plugins.get(plugin_name, plugin_name), skill_name
             )
@@ -738,6 +881,7 @@ class SkillManager:
                     skill_dir, rename_legacy=False
                 )
             except OSError as exc:
+                scan_errors.append(True)
                 logger.warning(
                     f"Skip unreadable plugin skill directory {skill_dir}: {exc}"
                 )
@@ -806,7 +950,35 @@ class SkillManager:
                     )
                 )
 
-        return sorted(skills_by_name.values(), key=lambda skill: skill.name)
+        result = sorted(skills_by_name.values(), key=lambda skill: skill.name)
+        if (
+            can_cache
+            and not scan_errors
+            and cache_key is not None
+            and runtime_sig is not None
+            and watched_paths is not None
+        ):
+            watched_stats_snapshot = tuple(
+                (path, _stat_signature(path)) for path in sorted(watched_paths)
+            )
+            with _SKILL_LIST_CACHE_LOCK:
+                latest_runtime_sig = (
+                    _SKILL_CACHE_VERSION,
+                    id(sp),
+                    id(getattr(sp, "db_helper", None)),
+                    sp.get_scope_version(SETTINGS_SCOPE),
+                    star_sig,
+                )
+                if latest_runtime_sig == runtime_sig:
+                    _SKILL_LIST_CACHE[cache_key] = _SkillListCacheEntry(
+                        runtime_sig=runtime_sig,
+                        watched_stats=watched_stats_snapshot,
+                        skills=tuple(replace(skill) for skill in result),
+                    )
+                    _SKILL_LIST_CACHE.move_to_end(cache_key)
+                    while len(_SKILL_LIST_CACHE) > _SKILL_LIST_CACHE_MAX:
+                        _SKILL_LIST_CACHE.popitem(last=False)
+        return result
 
     def is_sandbox_only_skill(self, name: str) -> bool:
         if not _is_valid_skill_name(name):
@@ -857,6 +1029,7 @@ class SkillManager:
         sp.put(
             ref.key, {"enabled": bool(active)}, scope=SETTINGS_SCOPE, scope_id="global"
         )
+        _invalidate_skill_list_cache()
 
     def _remove_skill_from_sandbox_cache(self, name: str) -> None:
         cache = self._load_sandbox_skills_cache()
@@ -906,6 +1079,7 @@ class SkillManager:
 
         ref = ResourceRef("skill", "local", None, name)
         sp.remove(ref.key, scope=SETTINGS_SCOPE, scope_id="global")
+        _invalidate_skill_list_cache()
 
     def install_skill_from_zip(
         self,
@@ -1081,4 +1255,5 @@ class SkillManager:
                 "No valid SKILL.md found in any folder of the zip archive."
             )
 
+        _invalidate_skill_list_cache()
         return ", ".join(installed_skills)
