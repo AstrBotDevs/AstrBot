@@ -517,7 +517,6 @@ class BotRegistrationRequest(OpenModel):
     registration_code: str | None = None
     device_code: str | None = None
     verify_code: str | None = None
-    redirect_host: str | None = None
 
 
 class ProviderSourceRequest(OpenModel):

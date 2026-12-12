@@ -6338,9 +6338,6 @@ components:
         verify_code:
           type: string
           description: Digits shown by WeChat for the current QR challenge.
-        redirect_host:
-          type: string
-          description: Polling host returned by the previous WeChat registration response.
         qrcode:
           type: string
       additionalProperties: true

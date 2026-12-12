@@ -64,10 +64,6 @@ export type BotRegistrationRequest = {
      * Digits shown by WeChat for the current QR challenge.
      */
     verify_code?: string;
-    /**
-     * Polling host returned by the previous WeChat registration response.
-     */
-    redirect_host?: string;
     qrcode?: string;
     [key: string]: unknown | string | DynamicConfig;
 };

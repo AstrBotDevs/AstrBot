@@ -25,6 +25,10 @@ ILINK_BASE_INFO = {
 }
 
 
+class WeixinOCUnavailable(RuntimeError):
+    """The iLink service temporarily cannot process a login request."""
+
+
 class WeixinOCClient:
     def __init__(
         self,
@@ -237,24 +241,27 @@ class WeixinOCClient:
         if headers:
             merged_headers.update(headers)
 
+        is_login = endpoint in {
+            "ilink/bot/get_qrcode_status",
+            "ilink/bot/get_bot_qrcode",
+        }
         async with self._http_session.request(
             method,
             self._resolve_url(endpoint),
             params=params,
             json=payload,
             headers=merged_headers,
+            allow_redirects=not is_login,
             timeout=timeout,
         ) as resp:
             text = await resp.text()
+            if is_login and resp.status >= 300:
+                # Only follow the protocol's validated redirect_host. Never echo login data.
+                message = f"{method} {endpoint} failed: HTTP {resp.status}"
+                if resp.status in {408, 429} or resp.status >= 500:
+                    raise WeixinOCUnavailable(message)
+                raise RuntimeError(message)
             if resp.status >= 400:
-                if endpoint in {
-                    "ilink/bot/get_qrcode_status",
-                    "ilink/bot/get_bot_qrcode",
-                }:
-                    # Login errors can echo the QR ticket, PIN or local token list.
-                    raise RuntimeError(
-                        f"{method} {endpoint} failed: HTTP {resp.status}"
-                    )
                 raise RuntimeError(f"{method} {endpoint} failed: {resp.status} {text}")
             if not text:
                 return {}

@@ -1136,6 +1136,17 @@ class WeixinOCAdapter(Platform):
             verify_code=login_session.verify_code,
         )
         status = result["status"]
+        if status == "retry":
+            # The server may have consumed the PIN even if the response was lost.
+            login_session.login_status = (
+                "verification_required" if login_session.verify_code else "pending"
+            )
+            login_session.verify_code = ""
+            login_session.code_rejected = False
+            login_session.error = (
+                "WeChat login temporarily unavailable. Please try again."
+            )
+            return
         login_session.status = result["qr_status"]
         login_session.login_status = status
         login_session.error = result.get("message")
@@ -1186,6 +1197,7 @@ class WeixinOCAdapter(Platform):
         ):
             return False
         session.verify_code = code
+        session.error = None
         session.login_status = "verifying"
         session.code_rejected = False
         return True

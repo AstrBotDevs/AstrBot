@@ -236,6 +236,7 @@ export default {
     submitCode(code) {
       if (this.flow.status !== 'verification_required') return;
       this.pendingVerifyCode = code;
+      this.flow.message = '';
       this.flow.status = 'verifying';
       this.pollAction();
     },
@@ -247,7 +248,6 @@ export default {
       const pollPayload = {
         registration_code: this.flow.registration_code,
       };
-      if (this.flow.redirect_host) pollPayload.redirect_host = this.flow.redirect_host;
       if (this.pendingVerifyCode) pollPayload.verify_code = this.pendingVerifyCode;
       if (this.flow.task_id) {
         pollPayload.task_id = this.flow.task_id;
@@ -265,8 +265,13 @@ export default {
           throw new Error(res.data.message || this.tm('registrationAction.pollFailed'));
         }
         const data = res.data.data || {};
+        if (this.platformConfig.type === 'weixin_oc' && data.status === 'retry') {
+          this.retryWeixinPoll();
+          return;
+        }
         this.flow = {
           ...this.flow,
+          message: '',
           ...data,
           status: data.status || 'error',
         };
@@ -292,6 +297,14 @@ export default {
         this.stopPolling();
       } catch (err) {
         if (generation !== this.generation) return;
+        const status = err.response?.status;
+        // The dashboard interceptor may turn a 429 response into a string.
+        const canRetry = typeof err === 'string' || (err.isAxiosError && !err.response)
+          || status === 408 || status === 429 || status >= 500;
+        if (this.platformConfig.type === 'weixin_oc' && canRetry) {
+          this.retryWeixinPoll();
+          return;
+        }
         this.pendingVerifyCode = '';
         this.flow = {
           ...this.flow,
@@ -301,6 +314,17 @@ export default {
         this.$emit('error', this.flow.message);
         this.stopPolling();
       }
+    },
+    retryWeixinPoll() {
+      this.flow.message = this.tm('registrationAction.pollFailed');
+      if (this.pendingVerifyCode) {
+        this.pendingVerifyCode = '';
+        this.flow.codeRejected = false;
+        this.flow.status = 'verification_required';
+        return;
+      }
+      this.flow.status = 'pending';
+      this.schedulePoll(Math.max(this.flow.interval || 1, 5));
     },
     applyRegistrationResult(data) {
       if (!this.platformConfig || !data) {
