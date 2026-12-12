@@ -113,6 +113,9 @@ class PreProcessStage(Stage):
             and platform in supported
             and emojis
             and event.is_at_or_wake_command
+            # Only user messages have something to react to; synthetic events
+            # (e.g. cron wakeups) would fall back to sending the emoji as text.
+            and event.event_kind == "message"
         ):
             try:
                 await event.react(random.choice(emojis))

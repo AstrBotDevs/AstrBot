@@ -297,3 +297,46 @@ async def test_preprocess_stt_propagates_cancellation(tmp_path):
 
     with pytest.raises(asyncio.CancelledError):
         await stage.process(event)
+
+
+@pytest.mark.asyncio
+async def test_pre_ack_emoji_skips_agent_wakeup_so_the_llm_still_runs(monkeypatch):
+    """A cron wakeup must not post the pre-ack emoji as text (issue #11841)."""
+    from unittest.mock import AsyncMock
+
+    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+    from astrbot.core.platform.message_session import MessageSession
+    from astrbot.core.platform.platform_metadata import PlatformMetadata
+
+    monkeypatch.setattr(
+        "astrbot.core.platform.astr_message_event.Metric.upload", AsyncMock()
+    )
+    send = AsyncMock(return_value=True)
+    event = AgentWakeupEvent(
+        context=SimpleNamespace(send_message=send),
+        session=MessageSession.from_str("lark:FriendMessage:chat-1"),
+        platform_meta=PlatformMetadata(id="lark", name="lark", description="Lark"),
+        prompt="scheduled task",
+        source="cron",
+        source_id="job-1",
+    )
+    config = {
+        "provider_stt_settings": {"enable": False},
+        "platform_specific": {
+            "lark": {"pre_ack_emoji": {"enable": True, "emojis": ["Typing"]}}
+        },
+    }
+    stage = PreProcessStage()
+    await stage.initialize(
+        SimpleNamespace(
+            astrbot_config=config,
+            plugin_manager=SimpleNamespace(
+                context=SimpleNamespace(get_config=lambda **_: config)
+            ),
+        )
+    )
+
+    await stage.process(event)
+
+    send.assert_not_awaited()
+    assert not event._has_send_oper

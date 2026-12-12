@@ -112,6 +112,16 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.set_extra("_role_resolved", True)
         self.set_extra("enable_streaming", False)
 
+    async def react(self, emoji: str) -> None:
+        """Ignore reactions: a wakeup has no user message to react to.
+
+        The base implementation sends the emoji as text, which would mark the
+        event as already answered and stop the agent from running.
+
+        Args:
+            emoji: Requested reaction, unused.
+        """
+
     async def send(self, message: MessageChain) -> None:
         """Deliver through the target session and account only for successful sends.
 
