@@ -113,10 +113,6 @@ class InternalAgentSubStage(Stage):
             if capture is not None:
                 consumed, activated = await prepare_follow_up_capture(capture)
                 if consumed:
-                    # This event skips the normal request hooks that drain group context.
-                    on_consumed = event.get_extra("_on_follow_up_consumed")
-                    if callable(on_consumed):
-                        on_consumed()
                     follow_up = {"target_run_id": capture.target_run_id}
                     if active is not None and event.get_platform_name() == "webchat":
                         target = active.input.event

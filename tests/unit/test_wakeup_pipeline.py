@@ -642,11 +642,27 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
 
 
 @pytest.mark.asyncio
-async def test_group_steering_does_not_replay_in_next_context(runtime):
+@pytest.mark.parametrize("delayed_capture", [False, True])
+async def test_group_steering_does_not_replay_in_next_context(runtime, monkeypatch, delayed_capture):
     """Keep surrounding group observations when a follow-up joins a live turn."""
     from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
     from astrbot.core.message.components import Plain
     from astrbot.core.provider.entities import ProviderRequest
+
+    from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
+
+    committed = asyncio.Event()
+    resume = asyncio.Event()
+    if delayed_capture:
+        original = internal.prepare_follow_up_capture
+
+        async def delayed(capture):
+            result = await original(capture)
+            committed.set()
+            await resume.wait()
+            return result
+
+        monkeypatch.setattr(internal, "prepare_follow_up_capture", delayed)
 
     group = GroupChatContext(runtime.context.astrbot_config_mgr, runtime.context)
     config = runtime.context.get_config()
@@ -673,14 +689,19 @@ async def test_group_steering_does_not_replay_in_next_context(runtime):
     await asyncio.wait_for(runtime.cleaned.wait(), 2)
     await group.handle_message(incoming("later chatter"))
     runtime.gate.set()
-    await asyncio.wait_for(runtime.drain(), 2)
+    if delayed_capture:
+        await asyncio.wait_for(committed.wait(), 2)
+    else:
+        await asyncio.wait_for(runtime.drain(), 2)
     assert "correction" in runtime.conversation.history
-    assert follow_up.get_extra("_follow_up_captured")
 
     next_event = incoming("next")
     await group.handle_message(next_event)
     req = ProviderRequest()
     await group.on_req_llm(next_event, req)
+    resume.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    assert follow_up.get_extra("_follow_up_captured")
     history = req.extra_user_content_parts[0].text
     assert history.index("earlier chatter") < history.index("later chatter")
     assert "correction" not in history
