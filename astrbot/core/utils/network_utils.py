@@ -60,8 +60,10 @@ def log_connection_failure(
         if variables:
             context = f" [Proxy environment variables set: {', '.join(variables)}]"
 
-    # Transport errors may echo URLs containing proxy credentials.
-    detail = re.sub(r"://[^\s/?#]*@", "://[REDACTED]@", safe_error("", error))
+    # Transport errors may echo a proxy URL without its original credentials.
+    detail = re.sub(
+        r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+", "[REDACTED]", safe_error("", error)
+    )
     logger.error(
         f"[{provider_label}] Network connection failed ({type(error).__name__}): "
         f"{detail}{context}"
