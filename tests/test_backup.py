@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -1550,6 +1551,82 @@ class TestBackupIntegration:
             # 读取主数据库
             main_db = json.loads(zf.read("databases/main_db.json"))
             assert "platform_stats" in main_db
+
+    @pytest.mark.asyncio
+    async def test_sqlite_wal_online_snapshot_and_fallback(self, tmp_path, monkeypatch):
+        """Snapshot live WAL SQLite databases cleanly and fall back on corrupt files."""
+        monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+        plugin_dir = tmp_path / "data" / "plugin_data" / "demo"
+        plugin_dir.mkdir(parents=True)
+
+        # Keep an open WAL connection with uncheckpointed rows living in -wal
+        db_path = plugin_dir / "state.db"
+        conn = sqlite3.connect(str(db_path))
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA wal_autocheckpoint=0")
+            conn.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
+            conn.execute("INSERT INTO kv VALUES ('a', 'from-wal')")
+            conn.commit()
+            assert (plugin_dir / "state.db-wal").exists()
+
+            # Corrupt file with valid SQLite magic header must fall back to raw copy
+            (plugin_dir / "broken.db").write_bytes(b"SQLite format 3\x00corrupt-body")
+            (plugin_dir / "broken.db-wal").write_bytes(b"raw-sidecar")
+            (plugin_dir / "plain.db").write_bytes(b"not-sqlite-binary")
+
+            real_walk = os.walk
+
+            def sidecars_first_walk(top, *args, **kwargs):
+                for root, dirs, files in real_walk(top, *args, **kwargs):
+                    ordered = sorted(
+                        files,
+                        key=lambda name: (
+                            0
+                            if name.lower().endswith(("-wal", "-shm", "-journal"))
+                            else 1,
+                            name,
+                        ),
+                    )
+                    yield root, dirs, ordered
+
+            source = SQLiteDatabase(str(tmp_path / "source.db"))
+            try:
+                with patch(
+                    "astrbot.core.backup.exporter.os.walk",
+                    side_effect=sidecars_first_walk,
+                ):
+                    exporter = AstrBotExporter(
+                        main_db=source,
+                        config_path=str(tmp_path / "missing-config.json"),
+                    )
+                    zip_path = await exporter.export_all(
+                        output_dir=str(tmp_path / "out")
+                    )
+            finally:
+                await source.engine.dispose()
+        finally:
+            conn.close()
+
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = set(zf.namelist())
+            assert "directories/plugin_data/demo/state.db" in names
+            assert "directories/plugin_data/demo/state.db-wal" not in names
+            assert "directories/plugin_data/demo/state.db-shm" not in names
+            assert "directories/plugin_data/demo/broken.db" in names
+            assert "directories/plugin_data/demo/broken.db-wal" in names
+            assert "directories/plugin_data/demo/plain.db" in names
+
+            extracted = tmp_path / "restored_state.db"
+            extracted.write_bytes(zf.read("directories/plugin_data/demo/state.db"))
+        check_conn = sqlite3.connect(str(extracted))
+        try:
+            assert check_conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert check_conn.execute("SELECT k, v FROM kv").fetchall() == [
+                ("a", "from-wal")
+            ]
+        finally:
+            check_conn.close()
 
 
 class _StubUploadFile:
