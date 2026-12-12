@@ -211,6 +211,8 @@ class ProviderAnthropic(Provider):
                 elif isinstance(message["content"], list):
                     for part in message["content"]:
                         if part.get("type") == "think":
+                            if part.get("signature_source") != "anthropic":
+                                continue
                             # only pick the last think part for now
                             reasoning_content = part.get("think")
                             thinking_signature = part.get("encrypted")
@@ -244,12 +246,8 @@ class ProviderAnthropic(Provider):
                                 "id": tool_call["id"],
                             },
                         )
-                new_messages.append(
-                    {
-                        "role": "assistant",
-                        "content": blocks,
-                    },
-                )
+                if blocks:
+                    new_messages.append({"role": "assistant", "content": blocks})
             elif message["role"] == "tool":
                 tool_result_block = {
                     "type": "tool_result",
@@ -661,6 +659,7 @@ class ProviderAnthropic(Provider):
                 reasoning_content = str(content_block.thinking).strip()
                 llm_response.reasoning_content = reasoning_content
                 llm_response.reasoning_signature = content_block.signature
+                llm_response.reasoning_signature_source = "anthropic"
 
             if content_block.type == "tool_use":
                 llm_response.tools_call_args.append(content_block.input)
@@ -809,6 +808,9 @@ class ProviderAnthropic(Provider):
                                 usage=usage,
                                 id=id,
                                 reasoning_signature=reasoning_signature or None,
+                                reasoning_signature_source="anthropic"
+                                if reasoning_signature
+                                else None,
                             )
                             reasoning_content += reasoning
                     elif event.delta.type == "signature_delta":
@@ -873,6 +875,7 @@ class ProviderAnthropic(Provider):
             id=id,
             reasoning_content=reasoning_content,
             reasoning_signature=reasoning_signature or None,
+            reasoning_signature_source="anthropic" if reasoning_signature else None,
         )
 
         if final_tool_calls:

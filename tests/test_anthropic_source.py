@@ -20,6 +20,32 @@ def _provider() -> ProviderAnthropic:
     return ProviderAnthropic.__new__(ProviderAnthropic)
 
 
+@pytest.mark.parametrize("source", ["anthropic", "google"])
+def test_anthropic_replays_only_anthropic_thinking_blocks(source):
+    text = {"type": "text", "text": "answer"}
+    _, messages = _provider()._prepare_payload(
+        [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "think",
+                        "think": "t",
+                        "encrypted": "sig",
+                        "signature_source": source,
+                    },
+                    text,
+                ],
+            },
+        ]
+    )
+
+    expected = [text]
+    if source == "anthropic":
+        expected.insert(0, {"type": "thinking", "thinking": "t", "signature": "sig"})
+    assert messages[0]["content"] == expected
+
+
 @pytest.mark.parametrize("keys", [None, [], [""], [" \t\n"]])
 def test_anthropic_rejects_missing_key_before_creating_client(monkeypatch, keys):
     def unexpected_client(**kwargs):
