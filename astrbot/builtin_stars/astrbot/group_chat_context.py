@@ -167,6 +167,17 @@ class GroupChatContext:
         _trim_left(records, cfg["group_message_max_cnt"], record_ids)
         event.set_extra("_group_context_record_id", record_id)
 
+        def discard_consumed_record() -> None:
+            # Steering delivers only this input. Keep unrelated chat on either side.
+            try:
+                index = record_ids.index(record_id)
+            except ValueError:
+                return  # Already drained or evicted.
+            del record_ids[index]
+            del records[index]
+
+        event.set_extra("_on_follow_up_consumed", discard_consumed_record)
+
         logger.debug(f"group_chat_context | {umo} | {final_message}")
 
     async def on_req_llm(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
