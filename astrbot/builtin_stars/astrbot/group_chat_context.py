@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import json
 import random
@@ -37,6 +38,8 @@ GROUP_HISTORY_HEADER = (
 )
 GROUP_HISTORY_FOOTER = "\n--- END CONTEXT ---\n</system_reminder>"
 DEFAULT_GROUP_MESSAGE_MAX_CNT = 1000
+# One grace period for the whole request, regardless of the number of images.
+_CAPTION_WAIT_SECONDS = 2.0
 
 
 class GroupChatContext:
@@ -45,6 +48,7 @@ class GroupChatContext:
         self.context = context
         self.raw_records: dict[str, deque[str]] = defaultdict(deque)
         self._record_ids: dict[str, deque[str]] = defaultdict(deque)
+        self._pending_captions: dict[str, asyncio.Future[str]] = {}
 
     def cfg(self, event: AstrMessageEvent):
         cfg = self.context.get_config(umo=event.unified_msg_origin)
@@ -154,18 +158,43 @@ class GroupChatContext:
 
         umo = event.unified_msg_origin
         cfg = self.cfg(event)
+        parts, images = self._format_message(event)
+        final_message = "".join(parts)
         records = self.raw_records[umo]
-        final_message = await self._format_message(event, cfg)
-        # A deletion during image captioning retires this particular buffer.
-        if self.raw_records.get(umo) is not records:
-            return
-
         record_ids = self._record_ids[umo]
         record_id = uuid.uuid4().hex
         records.append(final_message)
         record_ids.append(record_id)
         _trim_left(records, cfg["group_message_max_cnt"], record_ids)
         event.set_extra("_group_context_record_id", record_id)
+
+        if images and cfg["image_caption"]:
+            ready = asyncio.get_running_loop().create_future()
+            self._pending_captions[record_id] = ready
+            try:
+                for index, image in images:
+                    url = image.url or image.file
+                    if not url:
+                        logger.error("Missing URL for group image caption.")
+                        continue
+                    try:
+                        caption = await self.get_image_caption(
+                            url,
+                            cfg["image_caption_provider_id"],
+                            cfg["image_caption_prompt"],
+                        )
+                    except Exception as e:
+                        logger.error("Failed to caption a group image: %s", e)
+                        continue
+                    if caption:
+                        parts[index] = f" [Image: {caption}]"
+
+                final_message = "".join(parts)
+                if self.raw_records.get(umo) is records and record_id in record_ids:
+                    records[record_ids.index(record_id)] = final_message
+            finally:
+                del self._pending_captions[record_id]
+                ready.set_result(final_message)
 
         logger.debug(f"group_chat_context | {umo} | {final_message}")
 
@@ -180,41 +209,44 @@ class GroupChatContext:
         ):
             return
 
-        # Consume through this event without yielding to other buffer mutations.
+        # Claim this prefix before waiting so another request can consume its own.
         records = self.raw_records[umo]
-        records_to_inject = []
-        while record_ids.popleft() != record_id:
+        records_to_inject: list[str] = []
+        pending: dict[int, asyncio.Future[str]] = {}
+        while (source_id := record_ids.popleft()) != record_id:
+            if ready := self._pending_captions.get(source_id):
+                pending[len(records_to_inject)] = ready
             records_to_inject.append(records.popleft())
         records.popleft()
+
+        if pending:
+            done, _ = await asyncio.wait(
+                pending.values(), timeout=_CAPTION_WAIT_SECONDS
+            )
+            if self.raw_records.get(umo) is not records:
+                return
+            for index, ready in pending.items():
+                if ready in done:
+                    records_to_inject[index] = ready.result()
 
         if records_to_inject:
             req.extra_user_content_parts.append(
                 TextPart(text=_format_group_history_block(records_to_inject))
             )
 
-    async def _format_message(self, event: AstrMessageEvent, cfg: dict) -> str:
+    def _format_message(
+        self, event: AstrMessageEvent
+    ) -> tuple[list[str], list[tuple[int, Image]]]:
         datetime_str = datetime.datetime.now().strftime("%H:%M:%S")
         parts = [f"[{event.message_obj.sender.nickname}/{datetime_str}]: "]
+        images: list[tuple[int, Image]] = []
 
         for comp in event.get_messages():
             if isinstance(comp, Plain):
                 parts.append(f" {comp.text}")
             elif isinstance(comp, Image):
-                if cfg["image_caption"]:
-                    try:
-                        url = comp.url if comp.url else comp.file
-                        if not url:
-                            raise Exception("图片 URL 为空")
-                        caption = await self.get_image_caption(
-                            url,
-                            cfg["image_caption_provider_id"],
-                            cfg["image_caption_prompt"],
-                        )
-                        parts.append(f" [Image: {caption}]")
-                    except Exception as e:
-                        logger.error(f"获取图片描述失败: {e}")
-                else:
-                    parts.append(" [Image]")
+                images.append((len(parts), comp))
+                parts.append(" [Image]")
             elif isinstance(comp, Json):
                 card_data = comp.data
                 if isinstance(card_data, dict) and isinstance(
@@ -252,7 +284,7 @@ class GroupChatContext:
                     "all",
                 )
                 if is_at_self:
-                    parts.insert(1, "⚠️[DIRECTED AT YOU] ")
+                    parts[0] += "⚠️[DIRECTED AT YOU] "
                 parts.append(f" [At: {comp.name}]")
             elif isinstance(comp, Reply):
                 if comp.message_str:
@@ -265,7 +297,7 @@ class GroupChatContext:
                 else:
                     parts.append(" [Quote]")
 
-        return "".join(parts)
+        return parts, images
 
 
 _MAX_REPLY_TEXT_LENGTH = 200
