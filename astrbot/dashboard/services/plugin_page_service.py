@@ -22,9 +22,8 @@ from astrbot.core.star.star_manager import PluginManager
 
 PLUGIN_PAGE_ASSET_TOKEN_TYPE = "plugin_page_asset"
 PLUGIN_PAGE_ICON_TOKEN_TYPE = "plugin_page_icon"
-# Aligned with the dashboard session lifetime (7 days): a plugin view
-# cannot outlive its parent dashboard page anyway.
-PLUGIN_PAGE_ASSET_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60
+PLUGIN_PAGE_ASSET_TOKEN_TTL_SECONDS = 8 * 60 * 60
+PLUGIN_PAGE_ICON_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60
 PLUGIN_PAGE_ICON_MEDIA_TYPES = {
     ".png": "image/png",
     ".webp": "image/webp",
@@ -763,7 +762,7 @@ class PluginPageService:
                     "plugin_name": plugin_name,
                     "page_name": page.name,
                     "exp": datetime.now(UTC)
-                    + timedelta(seconds=PLUGIN_PAGE_ASSET_TOKEN_TTL_SECONDS),
+                    + timedelta(seconds=PLUGIN_PAGE_ICON_TOKEN_TTL_SECONDS),
                 },
                 secret,
                 algorithm="HS256",
