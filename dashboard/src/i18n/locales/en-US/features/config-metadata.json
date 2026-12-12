@@ -577,11 +577,15 @@
         },
         "image_compress_options": {
           "description": "Model input image settings",
-          "hint": "Images are always prepared as JPEG/PNG below 512 KiB. Original attachments are preserved.",
+          "hint": "Controls dimensions and compression of images sent to the model. Original attachments are preserved losslessly.",
           "max_size": {
             "description": "Input image maximum edge length",
-            "hint": "Longest edge sent to the model, in pixels. Images may be reduced further to stay below 512 KiB; original attachment paths are unchanged."
+            "hint": "Longest edge sent to the model, in pixels. Tall/wide screenshots automatically protect short-edge readability; images may be reduced further to stay within the configured byte cap. Original attachment paths are unchanged."
           }
+        },
+        "model_image_max_bytes_kb": {
+          "description": "Max image size sent to model (KB)",
+          "hint": "Maximum per-image size in KB sent to the model. Default 2048 (2 MiB). Set to 0 for unlimited bytes (the maximum edge length limit and animation montage rules still apply). Original attachments are always preserved losslessly."
         },
         "reachability_check": {
           "description": "Provider Reachability Check",

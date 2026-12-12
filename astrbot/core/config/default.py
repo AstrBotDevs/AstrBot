@@ -209,6 +209,7 @@ DEFAULT_CONFIG = {
         "image_compress_options": {
             "max_size": 1280,
         },
+        "model_image_max_bytes_kb": 2048,
     },
     "agent": {
         "runtime": "astrbot",
@@ -4469,8 +4470,14 @@ CONFIG_METADATA_3 = {
                     "provider_settings.image_compress_options.max_size": {
                         "description": "输入图片最大边长",
                         "type": "int",
-                        "hint": "发送给模型的图片最长边（像素），系统会在必要时进一步压缩。",
+                        "hint": "发送给模型的图片最长边（像素），极端长宽比长截图自动保护短边，必要时按体积上限进一步压缩。",
                         "slider": {"min": 256, "max": 4096, "step": 64},
+                    },
+                    "provider_settings.model_image_max_bytes_kb": {
+                        "description": "发送给模型的单张图片体积上限 (KB)",
+                        "type": "int",
+                        "integer": True,
+                        "hint": "发送给模型的单张图片体积上限（单位 KB），默认 2048（2 MiB）；填 0 表示不限制字节大小（仍保留边长限制与动图拼图规则）。原始附件始终无损保留。",
                     },
                     "provider_settings.prompt_prefix": {
                         "description": "用户提示词",

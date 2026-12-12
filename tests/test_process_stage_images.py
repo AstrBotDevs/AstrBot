@@ -719,6 +719,7 @@ async def test_provider_and_history_keep_bounded_previews_and_original_paths(
         "quality": 100,
     }
     harness.config["provider_settings"]["image_compress_enabled"] = False
+    harness.config["provider_settings"]["model_image_max_bytes_kb"] = 512
     part = Image(file=str(source))
     event = make_event(
         [Reply(id="quoted", chain=[part])] if entry == "quote" else [part]

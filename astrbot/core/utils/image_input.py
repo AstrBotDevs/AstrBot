@@ -20,6 +20,7 @@ async def prepare_request_images(
     event: AstrMessageEvent,
     *,
     max_size: int,
+    max_bytes: int | None = None,
     output_dir: Path | None = None,
     prepared: dict[str, dict],
     quote_image_ref: str | None = None,
@@ -71,7 +72,10 @@ async def prepare_request_images(
         is_montage = False
         try:
             image = await prepare_model_image(
-                ref, max_size=max_size, output_dir=output_dir
+                ref,
+                max_size=max_size,
+                output_dir=output_dir,
+                max_bytes=max_bytes,
             )
         except ImageInputTooLargeError as exc:
             image = None

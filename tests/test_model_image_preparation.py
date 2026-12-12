@@ -12,6 +12,8 @@ from PIL import Image
 from astrbot.core.utils import media_utils as media
 from astrbot.core.utils.io import DownloadFileHTTPError
 
+_LIMIT = media.MODEL_IMAGE_MAX_BYTES
+
 
 @pytest.fixture(autouse=True)
 def isolated_temp(tmp_path, monkeypatch):
@@ -83,7 +85,7 @@ async def test_transparent_images_shrink_without_losing_alpha(tmp_path, fmt):
     image.save(source, fmt, lossless=True)
     original = source.read_bytes()
     path = await _prepare_image_path(str(source), max_size=1280, output_dir=tmp_path)
-    assert path and Path(path).stat().st_size < 512 * 1024
+    assert path and Path(path).stat().st_size < _LIMIT
     with Image.open(path) as result:
         assert result.format == "PNG" and result.mode == "RGBA"
         assert max(result.size) < 1280
@@ -141,7 +143,7 @@ async def test_opaque_images_fit_the_byte_limit(tmp_path, fmt):
     Image.frombytes("RGB", (1280, 960), pixels).save(source, fmt, quality=100)
     original = source.read_bytes()
     path = await _prepare_image_path(str(source), max_size=1280, output_dir=tmp_path)
-    assert path and Path(path).stat().st_size < 512 * 1024
+    assert path and Path(path).stat().st_size < _LIMIT
     with Image.open(path) as result:
         assert result.format == "JPEG" and max(result.size) <= 1280
     assert source.read_bytes() == original
@@ -149,7 +151,7 @@ async def test_opaque_images_fit_the_byte_limit(tmp_path, fmt):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fmt", ["JPEG", "PNG"])
-@pytest.mark.parametrize("size", [512 * 1024 - 1, 512 * 1024, 512 * 1024 + 1])
+@pytest.mark.parametrize("size", [_LIMIT - 1, _LIMIT, _LIMIT + 1])
 async def test_byte_limit_is_strict_even_for_dimension_compliant_images(
     tmp_path, fmt, size
 ):
@@ -158,8 +160,8 @@ async def test_byte_limit_is_strict_even_for_dimension_compliant_images(
     original = source.read_bytes().ljust(size, b"\0")
     source.write_bytes(original)
     path = await _prepare_image_path(str(source), max_size=1280, output_dir=tmp_path)
-    assert path and Path(path).stat().st_size < 512 * 1024
-    assert (Path(path).read_bytes() == original) == (size < 512 * 1024)
+    assert path and Path(path).stat().st_size < _LIMIT
+    assert (Path(path).read_bytes() == original) == (size < _LIMIT)
     assert source.read_bytes() == original
 
 
@@ -171,7 +173,9 @@ async def test_oversized_metadata_cannot_bypass_byte_limit(tmp_path, fmt):
     image.save(source, fmt, icc_profile=random.Random(512).randbytes(600 * 1024))
     original = source.read_bytes()
     assert len(original) >= 512 * 1024
-    path = await _prepare_image_path(str(source), max_size=1280, output_dir=tmp_path)
+    path = await _prepare_image_path(
+        str(source), max_size=1280, output_dir=tmp_path, max_bytes=512 * 1024
+    )
     assert path and Path(path).stat().st_size < 512 * 1024
     with Image.open(path) as result:
         assert result.size == (32, 16)

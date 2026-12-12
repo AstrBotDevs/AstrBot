@@ -23,7 +23,9 @@ from astrbot.core.utils.file_extract import extract_file_moonshotai
 from astrbot.core.utils.image_input import prepare_request_images
 from astrbot.core.utils.media_utils import (
     IMAGE_COMPRESS_DEFAULT_MAX_SIZE,
+    MODEL_IMAGE_MAX_BYTES,
     normalize_model_image_max_size,
+    resolve_model_image_max_bytes,
 )
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
@@ -219,6 +221,7 @@ class PreparedRequest:
     images: dict[str, dict] = field(default_factory=dict)
     captioned_refs: set[str] = field(default_factory=set)
     image_max_size: int = IMAGE_COMPRESS_DEFAULT_MAX_SIZE
+    image_max_bytes: int = MODEL_IMAGE_MAX_BYTES
 
 
 async def prepare_input_content(
@@ -260,6 +263,7 @@ async def prepare_input_content(
     max_size = normalize_model_image_max_size(
         options.get("max_size") if isinstance(options, dict) else None
     )
+    max_bytes = resolve_model_image_max_bytes(cfg)
     prepared_images: dict[str, dict] = {}
     supports_image = providers.supports_modality(provider, "image")
     caption_provider_id = cfg.get("default_image_caption_provider_id") or ""
@@ -277,6 +281,7 @@ async def prepare_input_content(
         req,
         event,
         max_size=max_size,
+        max_bytes=max_bytes,
         prepared=prepared_images,
         quote_image_ref=quote_image_ref,
         quoted_refs=quoted_image_refs,
@@ -368,7 +373,7 @@ async def prepare_input_content(
     if not req.session_id:
         req.session_id = event.unified_msg_origin
     append_system_reminders(event, req, cfg, config.timezone)
-    return PreparedRequest(req, prepared_images, captioned_refs, max_size)
+    return PreparedRequest(req, prepared_images, captioned_refs, max_size, max_bytes)
 
 
 def collect_plugin_capabilities(
