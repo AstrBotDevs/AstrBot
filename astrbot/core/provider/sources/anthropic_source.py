@@ -15,7 +15,7 @@ from anthropic.types.usage import Usage
 from astrbot import logger
 from astrbot.api.provider import Provider
 from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
-from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.exceptions import EmptyModelOutputError, ToolCallArgumentError
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
 from astrbot.core.utils.media_utils import (
@@ -736,6 +736,8 @@ class ProviderAnthropic(Provider):
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
         reasoning_content = ""
         reasoning_signature = ""
+        stop_reason = None
+        tool_call_argument_error: ToolCallArgumentError | None = None
 
         payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
         self._apply_explicit_prompt_cache_breakpoints(payloads)
@@ -833,7 +835,8 @@ class ProviderAnthropic(Provider):
                             if tool_info.get("input_json"):
                                 tool_info["input"] = json.loads(tool_info["input_json"])
 
-                            # 添加到最终结果
+                            # Buffer tool chunks until the terminal stop reason is
+                            # known so truncated calls cannot execute early.
                             final_tool_calls.append(
                                 {
                                     "id": tool_info["id"],
@@ -841,7 +844,23 @@ class ProviderAnthropic(Provider):
                                     "input": tool_info["input"],
                                 },
                             )
+                        except json.JSONDecodeError as exc:
+                            tool_call_argument_error = ToolCallArgumentError(
+                                f"Anthropic tool call '{tool_info['name']}' has "
+                                f"invalid JSON arguments ({exc}); tool execution "
+                                "was skipped."
+                            )
 
+                        # 清理缓冲区
+                        del tool_use_buffer[event.index]
+
+                elif event.type == "message_delta":
+                    stop_reason = event.delta.stop_reason
+                    if event.usage:
+                        self._update_usage(usage, event.usage)
+                        request.usage = usage
+                    if not tool_call_argument_error and stop_reason != "max_tokens":
+                        for tool_info in final_tool_calls:
                             yield LLMResponse(
                                 role="tool",
                                 completion_text="",
@@ -852,17 +871,22 @@ class ProviderAnthropic(Provider):
                                 usage=usage,
                                 id=id,
                             )
-                        except json.JSONDecodeError:
-                            # JSON 解析失败，跳过这个工具调用
-                            logger.warning(f"工具调用参数 JSON 解析失败: {tool_info}")
 
-                        # 清理缓冲区
-                        del tool_use_buffer[event.index]
-
-                elif event.type == "message_delta":
-                    if event.usage:
-                        self._update_usage(usage, event.usage)
-                        request.usage = usage
+        if stop_reason == "max_tokens" and (
+            final_tool_calls or tool_call_argument_error is not None
+        ):
+            if tool_call_argument_error is not None:
+                raise ToolCallArgumentError(
+                    "Anthropic tool call arguments were truncated because the "
+                    "response reached the output token limit; tool execution was "
+                    "skipped."
+                ) from tool_call_argument_error
+            raise ToolCallArgumentError(
+                "Anthropic response reached the output token limit; tool calls "
+                "were not executed."
+            )
+        if tool_call_argument_error is not None:
+            raise tool_call_argument_error
 
         # 返回最终的完整结果
         final_response = LLMResponse(
@@ -885,7 +909,7 @@ class ProviderAnthropic(Provider):
         self._ensure_usable_response(
             final_response,
             completion_id=id,
-            stop_reason=None,
+            stop_reason=stop_reason,
         )
         yield final_response
 
