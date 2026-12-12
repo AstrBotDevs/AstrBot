@@ -1,6 +1,7 @@
 import copy
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Generic
 
 import jsonschema
@@ -21,6 +22,26 @@ ParametersType = dict[str, Any]
 ToolExecResult = str | mcp.types.CallToolResult
 
 
+def _contains_tuple(value: Any) -> bool:
+    if isinstance(value, tuple):
+        return True
+    if isinstance(value, dict):
+        return any(
+            _contains_tuple(key) or _contains_tuple(item) for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_tuple(item) for item in value)
+    return False
+
+
+@lru_cache(maxsize=512)
+def _validate_parameters_schema(parameters_json: str) -> None:
+    """Validate each immutable tool schema once, avoiding repeated event-loop work."""
+    jsonschema.validate(
+        json.loads(parameters_json), jsonschema.Draft202012Validator.META_SCHEMA
+    )
+
+
 @dataclass
 class ToolSchema:
     """A class representing the schema of a tool for function calling."""
@@ -36,9 +57,19 @@ class ToolSchema:
 
     @model_validator(mode="after")
     def validate_parameters(self) -> "ToolSchema":
-        jsonschema.validate(
-            self.parameters, jsonschema.Draft202012Validator.META_SCHEMA
-        )
+        if _contains_tuple(self.parameters):
+            jsonschema.validate(
+                self.parameters, jsonschema.Draft202012Validator.META_SCHEMA
+            )
+        else:
+            try:
+                parameters_json = json.dumps(self.parameters, sort_keys=True)
+            except TypeError:
+                jsonschema.validate(
+                    self.parameters, jsonschema.Draft202012Validator.META_SCHEMA
+                )
+            else:
+                _validate_parameters_schema(parameters_json)
         return self
 
 
