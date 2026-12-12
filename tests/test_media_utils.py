@@ -1010,7 +1010,7 @@ async def test_file_token_service_reusable_token_expires(tmp_path, monkeypatch):
     monkeypatch.setattr(
         sys.modules[FileTokenService.__module__],
         "time",
-        SimpleNamespace(time=lambda: now),
+        SimpleNamespace(monotonic=lambda: now, time=lambda: now + 10**6),
     )
     service = FileTokenService()
     single_use_token = await service.register_file(str(file_path), timeout=1)
@@ -1282,3 +1282,27 @@ async def test_image_base64_data_degrades_download_http_error(tmp_path, monkeypa
     monkeypatch.setattr(media_utils, "download_file", AsyncMock(side_effect=boom))
     with pytest.raises(RuntimeError, match="unexpected"):
         await resolve(url, media_type="image")
+
+
+@pytest.mark.asyncio
+async def test_file_token_expiry_ignores_a_wall_clock_jump(tmp_path, monkeypatch):
+    file_path = tmp_path / "staged.png"
+    file_path.write_bytes(b"staged")
+    elapsed = 0.0
+    wall_clock_offset = [0.0]
+    monkeypatch.setattr(
+        sys.modules[FileTokenService.__module__],
+        "time",
+        SimpleNamespace(
+            monotonic=lambda: elapsed,
+            time=lambda: elapsed + wall_clock_offset[0],
+        ),
+    )
+    service = FileTokenService()
+    token = await service.register_file(str(file_path), timeout=60, single_use=False)
+
+    wall_clock_offset[0] = 10**6  # the system clock jumps an hour ahead after registration
+    assert not await service.check_token_expired(token)
+
+    elapsed = 61
+    assert await service.check_token_expired(token)
