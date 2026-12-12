@@ -29,6 +29,16 @@ async def test_markdown_chunker_heading_merge_depth_and_overlap():
 
 
 @pytest.mark.asyncio
+async def test_markdown_chunker_keeps_fence_with_info_string_inside_code() -> None:
+    example = "# Example\n```markdown\n```python\n# code comment\nprint(1)\n```"
+    following = "# Next section\nMore text"
+
+    chunks = await MarkdownChunker().chunk(f"{example}\n\n{following}")
+
+    assert chunks == [example, following]
+
+
+@pytest.mark.asyncio
 async def test_recursive_chunker_overlap_stays_within_chunk_size():
     text = "\n\n".join(f"p{i}-" + "a" * 35 for i in range(6))
     chunks = await RecursiveCharacterChunker(chunk_size=50, chunk_overlap=20).chunk(
