@@ -11,7 +11,10 @@
     "streaming": "流式输出",
     "streamingHint": "回复生成时逐步显示内容，仅影响 ChatUI。",
     "reasoning": "显示思考内容",
-    "reasoningHint": "显示模型返回的思考过程，仅影响 ChatUI。"
+    "reasoningHint": "显示模型返回的思考过程，仅影响 ChatUI。",
+    "subagents": "子代理",
+    "subagentsHint": "子代理设置保存在当前对话使用的配置文件中。",
+    "subagentsUnavailable": "这个配置文件没有使用 AstrBot 内置 AI，不支持子代理。"
   },
   "input": {
     "placeholder": "想问什么都可以",
