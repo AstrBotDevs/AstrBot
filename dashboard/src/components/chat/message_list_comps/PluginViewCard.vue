@@ -22,6 +22,7 @@ import { useTheme } from "vuetify";
 import { fetchWithAuth } from "@/api/http";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { viewActionKey, type ViewActionHandler } from "@/utils/chatViews";
+import { openExternalPluginUrl } from "@/utils/pluginExternalUrl";
 import { resolvePluginViewText } from "@/utils/pluginI18n";
 import type { MessagePart } from "@/composables/useMessages";
 
@@ -92,6 +93,16 @@ async function receive(event: MessageEvent) {
       height.value = Math.max(80, Math.min(1000, message.height));
   } else if (message.kind === "request" && message.session === session) {
     try {
+      if (message.action === "external:open") {
+        const result = openExternalPluginUrl(message.url);
+        send({
+          kind: "response",
+          requestId: message.requestId,
+          ok: true,
+          data: result,
+        });
+        return;
+      }
       if (message.action !== "view:action")
         throw Object.assign(
           new Error("This capability is unavailable in chat views."),
