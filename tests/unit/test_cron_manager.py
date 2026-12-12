@@ -1,6 +1,7 @@
 """Tests for CronJobManager."""
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -704,28 +705,37 @@ class TestRunActiveAgentJob:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("session", [None, "", "   "])
-    async def test_job_requires_a_target_umo(
+    async def test_job_without_target_uses_isolated_cron_session(
         self, cron_manager, sample_cron_job, mock_context, monkeypatch, session
     ):
-        """Reject missing targets without manufacturing a cron session.
+        """Run targetless jobs in their own session without a delivery destination.
 
         Args:
             cron_manager: Scheduler under test.
             sample_cron_job: Job whose payload lacks a usable target.
-            mock_context: Agent services that must remain unused.
+            mock_context: Agent services used to resolve the default profile.
             monkeypatch: Pytest patch manager.
             session: Missing or blank target session value.
         """
         wake = AsyncMock()
         monkeypatch.setattr("astrbot.core.agent_wakeup.wake_main_agent", wake)
         cron_manager.ctx = mock_context
-        sample_cron_job.payload = {"session": session}
-        with pytest.raises(ValueError, match="has no target UMO"):
-            await cron_manager._run_active_agent_job(
-                sample_cron_job, datetime(2026, 11, 1, tzinfo=timezone.utc)
-            )
-        wake.assert_not_awaited()
-        mock_context.get_config.assert_not_called()
+        sample_cron_job.payload = {"session": session, "origin": "api"}
+        await cron_manager._run_active_agent_job(
+            sample_cron_job, datetime(2026, 11, 1, tzinfo=timezone.utc)
+        )
+
+        wake.assert_awaited_once()
+        kwargs = wake.await_args.kwargs
+        assert kwargs["umo"] == "cron:OtherMessage:test-job-id"
+        assert kwargs["source"] == "cron"
+        assert kwargs["source_id"] == sample_cron_job.job_id
+        assert kwargs["role"] == "admin"
+        cron_metadata = json.loads(kwargs["user_prompt"].splitlines()[3])
+        assert cron_metadata["session"] == ""
+        mock_context.get_config.assert_called_once_with(
+            umo="cron:OtherMessage:test-job-id"
+        )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("origin", ["tool", "api"])
