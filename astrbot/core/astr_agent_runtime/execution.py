@@ -57,7 +57,6 @@ async def create_native_runner(
     from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
     from astrbot.core.astr_agent_runtime.main_agent import providers
     from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-    from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
     from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
     max_context_tokens = provider.provider_config.get("max_context_tokens", 0)
@@ -69,11 +68,6 @@ async def create_native_runner(
             else config.fallback_max_context_tokens
         )
     runner = AgentRunner()
-    read_tool = (
-        request.func_tool.get_tool("astrbot_file_read_tool")
-        if request.func_tool
-        else None
-    )
     compression_provider = await providers.resolve_compression_provider(config, context)
     if (
         config.context_limit_reached_strategy == "llm_compress"
@@ -104,8 +98,6 @@ async def create_native_runner(
             provider, context, config.fallback_provider_ids
         ),
         request_max_retries=config.request_max_retries,
-        tool_result_overflow_dir=get_astrbot_system_tmp_path() if read_tool else None,
-        read_tool=read_tool,
     )
     if context_observer is not None:
         context_observer.runtime_context = runner.run_context

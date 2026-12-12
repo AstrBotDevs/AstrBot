@@ -569,9 +569,12 @@ class ProviderGoogleGenAI(Provider):
                                     e,
                                     exc_info=True,
                                 )
+                        raw_args = json.loads(tool["function"]["arguments"])
+                        if isinstance(raw_args, dict):
+                            raw_args = json.loads(json.dumps(raw_args, sort_keys=True))
                         part = types.Part.from_function_call(
                             name=function_name,
-                            args=json.loads(tool["function"]["arguments"]),
+                            args=raw_args,
                         )
                         # Official Gemini often omits id (and we fall back to name).
                         # Only emit a distinct id so strict proxies can pair history.
@@ -1213,6 +1216,11 @@ class ProviderGoogleGenAI(Provider):
         for part in context_query:
             if "_no_save" in part:
                 del part["_no_save"]
+            content = part.get("content")
+            if isinstance(content, list):
+                for item in content:
+                    if isinstance(item, dict) and "_no_save" in item:
+                        del item["_no_save"]
 
         # tool calls result
         if tool_calls_result:
@@ -1291,6 +1299,11 @@ class ProviderGoogleGenAI(Provider):
         for part in context_query:
             if "_no_save" in part:
                 del part["_no_save"]
+            content = part.get("content")
+            if isinstance(content, list):
+                for item in content:
+                    if isinstance(item, dict) and "_no_save" in item:
+                        del item["_no_save"]
 
         # tool calls result
         if tool_calls_result:

@@ -12,6 +12,10 @@ from astrbot.core.astr_agent_runtime.context import (
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.main_agent.providers import decoded_blocked
 from astrbot.core.astr_agent_runtime.runner import AgentRunner
+from astrbot.core.astr_agent_runtime.tools.cas_tools import (
+    InspectHistoryImageTool,
+    ReadToolOutputTool,
+)
 from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
 from astrbot.core.astr_agent_runtime.tools.message_tools import (
     GetGroupMessageHistoryTool,
@@ -164,7 +168,9 @@ async def build_main_agent(
     )
     await computer_use.apply_computer_use(req, plugin_context, config, agent_context)
 
-    runtime_tool_types = []
+    # Register read-only CAS retrieval tools statically from Turn 1 so the tool
+    # schema hash stays constant across turns and never invalidates KV-Cache.
+    runtime_tool_types: list[type] = [ReadToolOutputTool, InspectHistoryImageTool]
     if config.add_cron_tools:
         runtime_tool_types.append(FutureTaskTool)
     if event.platform_meta.support_proactive_message:
