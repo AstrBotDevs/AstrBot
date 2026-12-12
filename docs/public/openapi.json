@@ -7698,7 +7698,8 @@
             "type": "string",
             "enum": [
               "start",
-              "poll"
+              "poll",
+              "verify"
             ]
           },
           "platform_config": {
@@ -7709,6 +7710,10 @@
           },
           "device_code": {
             "type": "string"
+          },
+          "verify_code": {
+            "type": "string",
+            "description": "Digits shown by WeChat for the current QR challenge."
           },
           "qrcode": {
             "type": "string"

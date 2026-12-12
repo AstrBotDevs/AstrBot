@@ -6328,13 +6328,16 @@ components:
       properties:
         action:
           type: string
-          enum: [start, poll]
+          enum: [start, poll, verify]
         platform_config:
           $ref: "#/components/schemas/DynamicConfig"
         registration_code:
           type: string
         device_code:
           type: string
+        verify_code:
+          type: string
+          description: Digits shown by WeChat for the current QR challenge.
         qrcode:
           type: string
       additionalProperties: true
