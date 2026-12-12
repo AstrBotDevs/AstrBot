@@ -21,6 +21,7 @@ from mcp.types import (
 )
 from tenacity import (
     AsyncRetrying,
+    retry_if_exception,
     retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
@@ -795,6 +796,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         total_candidates = len(candidates)
         last_exception: Exception | None = None
         last_err_response: LLMResponse | None = None
+        has_stream_output = False
+        retry_empty_output = retry_if_exception_type(
+            EmptyModelOutputError
+        ) & retry_if_exception(lambda _: not has_stream_output)
 
         async def wait_before_retry(delay: float) -> None:
             await self._await_or_stop(asyncio.sleep(delay), interrupt_for_steering=True)
@@ -814,7 +819,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             try:
                 retrying = AsyncRetrying(
                     sleep=wait_before_retry,
-                    retry=retry_if_exception_type(EmptyModelOutputError),
+                    retry=retry_empty_output,
                     stop=stop_after_attempt(self.EMPTY_OUTPUT_RETRY_ATTEMPTS),
                     wait=wait_exponential(
                         multiplier=1,
@@ -827,7 +832,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 async for attempt in retrying:
                     if self._is_stop_requested():
                         return
-                    has_stream_output = False
                     with attempt:
                         try:
                             async with aclosing(
@@ -835,8 +839,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             ) as responses:
                                 async for resp in responses:
                                     if resp.is_chunk:
-                                        has_stream_output = True
                                         yield resp
+                                        # The consumer records a part only when it emits a delta.
+                                        if self._message_indices:
+                                            has_stream_output = True
                                         continue
 
                                     if (
@@ -886,6 +892,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     exc,
                     exc_info=True,
                 )
+                if has_stream_output:
+                    yield LLMResponse(
+                        role="err",
+                        completion_text="The chat model stream ended early after output started.",
+                    )
+                    return
                 continue
 
         if last_err_response:
