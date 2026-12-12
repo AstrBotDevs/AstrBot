@@ -1399,7 +1399,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.run_context.messages.extend(messages)
         if self._conversation_event_sink is not None:
             data: dict[str, T.Any] = {
-                "messages": dump_messages(messages, include_temporary=True)
+                "messages": dump_messages(
+                    messages,
+                    include_temporary=True,
+                    include_cas_source=True,
+                )
             }
             event = self._pending_assistant_event if record_response else None
             if event is not None:
@@ -1437,6 +1441,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         if not (i == 0 and m.role == "system") and not m._no_save
                     ],
                     include_temporary=False,
+                    include_cas_source=True,
                 ),
                 "reason": reason,
                 "origin": origin,

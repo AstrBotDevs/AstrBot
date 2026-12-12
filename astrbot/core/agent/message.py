@@ -56,6 +56,13 @@ class ContentPart(BaseModel):
                     part = target_class.model_validate(value)
                     if cast(dict[str, Any], value).get("_no_save"):
                         part._no_save = True
+                    cas_orig = cast(dict[str, Any], value).get("_cas_original_path")
+                    if (
+                        isinstance(cas_orig, str)
+                        and cas_orig
+                        and hasattr(part, "_cas_original_path")
+                    ):
+                        part._cas_original_path = cas_orig
                     return part
 
                 raise ValueError(f"Cannot validate {value} as ContentPart")
@@ -132,6 +139,7 @@ class ImageURLPart(ContentPart):
 
     type: str = "image_url"
     image_url: ImageURL
+    _cas_original_path: str | None = PrivateAttr(default=None)
 
 
 class AudioURLPart(ContentPart):
@@ -287,13 +295,18 @@ def load_messages(history: list[dict]) -> list[Message]:
 
 
 def dump_messages(
-    messages: list[Message], *, include_temporary: bool = False
+    messages: list[Message],
+    *,
+    include_temporary: bool = False,
+    include_cas_source: bool = False,
 ) -> list[dict]:
     """Serialize working messages with turn boundaries and optional exclusions.
 
     Args:
         messages: Runtime working messages.
         include_temporary: Preserve exclusion markers for the event journal.
+        include_cas_source: Attach internal original-file references on image parts
+            so history CAS offloading can archive true lossless original bytes.
 
     Returns:
         Serialized messages retaining turn boundaries and optional exclusions.
@@ -306,12 +319,20 @@ def dump_messages(
         if include_temporary and message._no_save:
             message_data["_no_save"] = True
         if isinstance(message.content, list):
-            message_data["content"] = [
-                part.model_dump_for_context()
-                if include_temporary
-                else part.model_dump()
-                for part in message.content
-                if include_temporary or not getattr(part, "_no_save", False)
-            ]
+            parts_out: list[dict[str, Any]] = []
+            for part in message.content:
+                if not include_temporary and getattr(part, "_no_save", False):
+                    continue
+                part_data = (
+                    part.model_dump_for_context()
+                    if include_temporary
+                    else part.model_dump()
+                )
+                if include_cas_source and not getattr(part, "_no_save", False):
+                    cas_orig = getattr(part, "_cas_original_path", None)
+                    if isinstance(cas_orig, str) and cas_orig:
+                        part_data["_cas_original_path"] = cas_orig
+                parts_out.append(part_data)
+            message_data["content"] = parts_out
         dumped.append(message_data)
     return dumped

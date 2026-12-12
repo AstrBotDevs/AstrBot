@@ -100,6 +100,20 @@ async def prepare_request_images(
         if ref in prepared:
             prepared[ref]["status"] = "captioned"
 
+    orig_map = getattr(req, "_image_original_paths", None)
+    if isinstance(orig_map, dict):
+        for result in prepared.values():
+            res_path = result.get("path")
+            res_orig = result.get("original_path")
+            if (
+                isinstance(res_path, str)
+                and res_path
+                and isinstance(res_orig, str)
+                and res_orig
+                and res_orig != res_path
+            ):
+                orig_map[res_path] = res_orig
+
     req.image_urls = normalize_and_dedupe_strings(
         [prepared[ref]["path"] for ref in req.image_urls if prepared[ref]["path"]]
     )
@@ -114,6 +128,9 @@ async def prepare_request_images(
             part = part.model_copy(
                 update={"image_url": part.image_url.model_copy(update={"url": path})}
             )
+            orig_path = result.get("original_path")
+            if isinstance(orig_path, str) and orig_path and orig_path != path:
+                part._cas_original_path = orig_path
             visuals.append((result, part._no_save))
         elif isinstance(part, dict) and part.get("type") == "image_url":
             result = prepared[part["image_url"]["url"]]

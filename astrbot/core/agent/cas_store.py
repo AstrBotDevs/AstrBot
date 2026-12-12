@@ -1,4 +1,4 @@
-"""Lossless content-addressed storage (CAS) for oversized tool outputs and history images."""
+"""Lossless content-addressed storage (CAS) for oversized tool outputs, images, and audio."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import json
+import mimetypes
 import os
 import re
 import uuid
@@ -24,14 +25,20 @@ CAS_EXEMPT_TOOL_NAMES: frozenset[str] = frozenset(
     {"read_tool_output", "inspect_history_image"}
 )
 CAS_IMAGE_OFFLOAD_MIN_BYTES = 4096
+CAS_AUDIO_OFFLOAD_MIN_BYTES = 4096
 CAS_MAX_READ_CHARS = 32_000
 CAS_MAX_READ_LINES = 500
 CAS_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 TOOL_OUTPUT_REF_PREFIX = "[tool_output_ref "
 HISTORY_IMAGE_REF_PREFIX = "[history_image "
+HISTORY_AUDIO_REF_PREFIX = "[history_audio "
 
 _DATA_IMAGE_URI_RE = re.compile(
-    r"^data:(image/[a-z0-9.+-]+);base64,(.+)$",
+    r"^data:(image/[a-z0-9.+-]+)(?:;[^,;]+)*;base64,(.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_DATA_AUDIO_URI_RE = re.compile(
+    r"^data:(audio/[a-z0-9.+-]+)(?:;[^,;]+)*;base64,(.+)$",
     re.IGNORECASE | re.DOTALL,
 )
 _MIME_TO_EXT: dict[str, str] = {
@@ -43,8 +50,47 @@ _MIME_TO_EXT: dict[str, str] = {
     "image/bmp": ".bmp",
     "image/svg+xml": ".svg",
 }
+_AUDIO_MIME_TO_EXT: dict[str, str] = {
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/wave": ".wav",
+    "audio/ogg": ".ogg",
+    "audio/opus": ".opus",
+    "audio/flac": ".flac",
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/aac": ".aac",
+    "audio/webm": ".webm",
+    "audio/amr": ".amr",
+    "audio/silk": ".silk",
+}
 _ALLOWED_IMAGE_EXTS: frozenset[str] = frozenset(_MIME_TO_EXT.values()) | {".bin"}
+_ALLOWED_AUDIO_EXTS: frozenset[str] = frozenset(_AUDIO_MIME_TO_EXT.values()) | {".bin"}
+_CAS_MAX_ORIGINAL_IMAGE_BYTES = 64 * 1024 * 1024
+_IMAGE_MAGIC_MIMES: tuple[tuple[bytes, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+    (b"BM", "image/bmp"),
+)
 _TOKEN_COUNTER = EstimateTokenCounter()
+
+
+def _sniff_image_mime_type(data: bytes, filename: str | None = None) -> str:
+    """Detect image MIME type from raw magic bytes, falling back to filename."""
+    for prefix, mime_type in _IMAGE_MAGIC_MIMES:
+        if data.startswith(prefix):
+            return mime_type
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if filename:
+        guessed, _ = mimetypes.guess_type(filename)
+        if guessed and guessed.startswith("image/"):
+            return "image/jpeg" if guessed == "image/jpg" else guessed
+    return "image/png"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +113,16 @@ class ImageCASRef:
     mime_type: str
     width: int | None
     height: int | None
+    size_bytes: int
+    path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class AudioCASRef:
+    """Metadata handle for a lossless content-addressed history audio clip."""
+
+    sha256: str
+    mime_type: str
     size_bytes: int
     path: Path
 
@@ -104,7 +160,7 @@ def _probe_image_dimensions(data: bytes) -> tuple[int | None, int | None]:
 
 
 class ContentAddressedStore:
-    """Content-addressed local store for immutable tool outputs and history images."""
+    """Content-addressed local store for immutable tool outputs, images, and audio."""
 
     def __init__(self, base_dir: Path | str | None = None) -> None:
         """Initialize the store with an optional root directory override.
@@ -134,6 +190,11 @@ class ContentAddressedStore:
     def images_dir(self) -> Path:
         """Return the directory holding archived history images."""
         return self.root_dir / "images"
+
+    @property
+    def audio_dir(self) -> Path:
+        """Return the directory holding archived history audio clips."""
+        return self.root_dir / "audio"
 
     def put_tool_output(
         self,
@@ -303,6 +364,37 @@ class ContentAddressedStore:
             return None
         return self.put_image_bytes(raw, mime_type=mime_type)
 
+    def put_image_file(
+        self, file_path: str | Path, *, min_bytes: int = 0
+    ) -> ImageCASRef | None:
+        """Read a local image file and archive its exact lossless bytes in CAS.
+
+        Args:
+            file_path: Path to the local original image file.
+            min_bytes: Minimum file byte size required to archive.
+
+        Returns:
+            Immutable reference if archived, else ``None``.
+        """
+        path = Path(file_path)
+        try:
+            if not path.is_file():
+                return None
+            file_size = path.stat().st_size
+            if (
+                file_size <= 0
+                or file_size < min_bytes
+                or file_size > _CAS_MAX_ORIGINAL_IMAGE_BYTES
+            ):
+                return None
+            raw = path.read_bytes()
+        except OSError:
+            return None
+        if not raw or len(raw) < min_bytes:
+            return None
+        mime_type = _sniff_image_mime_type(raw, path.name)
+        return self.put_image_bytes(raw, mime_type=mime_type)
+
     def read_image(self, sha256: str) -> tuple[bytes, str, dict[str, Any]] | None:
         """Load exact lossless image bytes and metadata by SHA-256 handle.
 
@@ -330,6 +422,97 @@ class ContentAddressedStore:
             return None
         mime_type = str(meta.get("mime_type") or "image/png")
         return image_path.read_bytes(), mime_type, meta
+
+    def put_audio_bytes(
+        self,
+        data: bytes,
+        mime_type: str = "audio/mpeg",
+    ) -> AudioCASRef:
+        """Persist raw audio bytes losslessly under their SHA-256 digest.
+
+        Args:
+            data: Exact encoded audio bytes.
+            mime_type: Audio MIME type (e.g. ``audio/mpeg`` or ``audio/wav``).
+
+        Returns:
+            Immutable reference describing the archived audio clip.
+        """
+        normalized_mime = mime_type.strip().lower() or "audio/mpeg"
+        if normalized_mime == "audio/mp3":
+            normalized_mime = "audio/mpeg"
+        ext = _AUDIO_MIME_TO_EXT.get(normalized_mime, ".bin")
+        digest = hashlib.sha256(data).hexdigest()
+        audio_path = self.audio_dir / f"{digest}{ext}"
+        meta_path = self.audio_dir / f"{digest}.meta.json"
+        _atomic_write_bytes(audio_path, data)
+        meta = {
+            "sha256": digest,
+            "mime_type": normalized_mime,
+            "size_bytes": len(data),
+            "ext": ext,
+        }
+        _atomic_write_bytes(
+            meta_path,
+            json.dumps(meta, ensure_ascii=False, sort_keys=True).encode("utf-8"),
+        )
+        return AudioCASRef(
+            sha256=digest,
+            mime_type=normalized_mime,
+            size_bytes=len(data),
+            path=audio_path,
+        )
+
+    def put_audio_data_url(
+        self, data_url: str, *, min_bytes: int = 0
+    ) -> AudioCASRef | None:
+        """Decode a base64 ``data:audio/...`` URI and archive its bytes in CAS.
+
+        Args:
+            data_url: Base64 audio data URI.
+            min_bytes: Minimum decoded byte size required to archive.
+
+        Returns:
+            Immutable reference if archived, else ``None``.
+        """
+        match = _DATA_AUDIO_URI_RE.match(data_url.strip())
+        if not match:
+            return None
+        mime_type, payload = match.group(1), match.group(2)
+        try:
+            raw = base64.b64decode(payload, validate=False)
+        except Exception:
+            return None
+        if not raw or len(raw) < min_bytes:
+            return None
+        return self.put_audio_bytes(raw, mime_type=mime_type)
+
+    def read_audio(self, sha256: str) -> tuple[bytes, str, dict[str, Any]] | None:
+        """Load exact lossless audio bytes and metadata by SHA-256 handle.
+
+        Args:
+            sha256: 64-character lowercase hex SHA-256 handle.
+
+        Returns:
+            Tuple of ``(raw_bytes, mime_type, metadata)`` if present, else ``None``.
+        """
+        normalized = sha256.strip().lower()
+        if not CAS_SHA256_RE.fullmatch(normalized):
+            return None
+        meta_path = self.audio_dir / f"{normalized}.meta.json"
+        if not meta_path.is_file():
+            return None
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        ext = meta.get("ext")
+        if not isinstance(ext, str) or ext not in _ALLOWED_AUDIO_EXTS:
+            return None
+        audio_path = self.audio_dir / f"{normalized}{ext}"
+        if not audio_path.is_file():
+            return None
+        mime_type = str(meta.get("mime_type") or "audio/mpeg")
+        return audio_path.read_bytes(), mime_type, meta
 
 
 _DEFAULT_STORE = ContentAddressedStore()
@@ -439,33 +622,64 @@ def format_history_image_cas_handle(
     )
 
 
+def format_history_audio_cas_handle(
+    ref: AudioCASRef,
+    *,
+    audio_id: str | None = None,
+) -> str:
+    """Build a deterministic, pure-text CAS handle for a persisted history audio clip.
+
+    Args:
+        ref: Stored CAS reference for the archived audio clip.
+        audio_id: Optional caller-provided identifier (non-data-URI).
+
+    Returns:
+        Immutable handle string referencing ``ref.sha256``.
+    """
+    source_suffix = ""
+    if (
+        isinstance(audio_id, str)
+        and audio_id.strip()
+        and not audio_id.strip().lower().startswith("data:")
+    ):
+        clean_id = " ".join(audio_id.strip().split())[:120]
+        source_suffix = f' source="{clean_id}"'
+    return (
+        f"{HISTORY_AUDIO_REF_PREFIX}sha256={ref.sha256} "
+        f"mime={ref.mime_type} bytes={ref.size_bytes}{source_suffix}] "
+        "(Original audio archived losslessly in CAS.)"
+    )
+
+
 def offload_messages_for_history(
     messages: list[dict[str, Any]],
     *,
     store: ContentAddressedStore | None = None,
     tool_token_threshold: int = CAS_TOOL_OUTPUT_TOKEN_THRESHOLD,
     image_min_bytes: int = CAS_IMAGE_OFFLOAD_MIN_BYTES,
+    audio_min_bytes: int = CAS_AUDIO_OFFLOAD_MIN_BYTES,
 ) -> list[dict[str, Any]]:
-    """Deterministically offload oversized tool outputs and history images to CAS.
+    """Deterministically offload oversized tool outputs, images, and audio to CAS.
 
     This transform is copy-on-write and idempotent: messages already containing
-    CAS handles, tool outputs below ``tool_token_threshold``, and tiny images
-    below ``image_min_bytes`` are returned unchanged so event-backed
-    ``reconcile_history()`` stays append-only and KV-cache prefixes remain
-    byte-for-byte stable across turns.
+    CAS handles, tool outputs below ``tool_token_threshold``, and tiny media
+    below ``image_min_bytes`` / ``audio_min_bytes`` are returned unchanged so
+    event-backed ``reconcile_history()`` stays append-only and KV-cache prefixes
+    remain byte-for-byte stable across turns.
 
     Args:
         messages: Serialized conversation messages about to be persisted.
         store: Optional CAS store override; defaults to ``get_cas_store()``.
         tool_token_threshold: Estimated token threshold above which tool outputs
             are archived into CAS.
-        image_min_bytes: Minimum decoded image byte size required to archive
-            persisted image data URIs into CAS.
+        image_min_bytes: Minimum byte size required to archive persisted images
+            into CAS.
+        audio_min_bytes: Minimum decoded audio byte size required to archive
+            persisted audio data URIs into CAS.
 
     Returns:
         History message list with oversized tool outputs and non-temporary
-        persisted image data URIs (>= ``image_min_bytes``) replaced by lossless
-        CAS handles.
+        persisted image/audio payloads replaced by lossless CAS handles.
     """
     cas = store or get_cas_store()
     changed_any = False
@@ -531,7 +745,14 @@ def offload_messages_for_history(
             new_parts: list[Any] | None = None
             for idx, part in enumerate(content):
                 if not isinstance(part, dict) or part.get("_no_save"):
-                    if new_parts is not None:
+                    if isinstance(part, dict) and "_cas_original_path" in part:
+                        cleaned_part = {
+                            k: v for k, v in part.items() if k != "_cas_original_path"
+                        }
+                        if new_parts is None:
+                            new_parts = list(content[:idx])
+                        new_parts.append(cleaned_part)
+                    elif new_parts is not None:
                         new_parts.append(part)
                     continue
 
@@ -547,8 +768,23 @@ def offload_messages_for_history(
                         else None
                     )
                     image_id = img_obj.get("id") if isinstance(img_obj, dict) else None
-                    if isinstance(url, str) and url.strip().lower().startswith(
-                        "data:image/"
+                    orig_path = part.get("_cas_original_path")
+                    ref = None
+                    if isinstance(orig_path, str) and orig_path:
+                        try:
+                            ref = cas.put_image_file(
+                                orig_path, min_bytes=image_min_bytes
+                            )
+                        except Exception as exc:
+                            logger.warning(
+                                "Failed to archive original history image to CAS: %s",
+                                exc,
+                            )
+                            ref = None
+                    if (
+                        ref is None
+                        and isinstance(url, str)
+                        and url.strip().lower().startswith("data:image/")
                     ):
                         try:
                             ref = cas.put_image_data_url(url, min_bytes=image_min_bytes)
@@ -557,11 +793,46 @@ def offload_messages_for_history(
                                 "Failed to archive history image to CAS: %s", exc
                             )
                             ref = None
-                        if ref is not None:
+                    if ref is not None:
+                        replacement = {
+                            "type": "text",
+                            "text": format_history_image_cas_handle(
+                                ref, image_id=image_id
+                            ),
+                        }
+                    elif "_cas_original_path" in part:
+                        replacement = {
+                            k: v for k, v in part.items() if k != "_cas_original_path"
+                        }
+                elif part_type == "audio_url":
+                    audio_obj = part.get("audio_url")
+                    url = (
+                        audio_obj.get("url")
+                        if isinstance(audio_obj, dict)
+                        else audio_obj
+                        if isinstance(audio_obj, str)
+                        else None
+                    )
+                    audio_id = (
+                        audio_obj.get("id") if isinstance(audio_obj, dict) else None
+                    )
+                    if isinstance(url, str) and url.strip().lower().startswith(
+                        "data:audio/"
+                    ):
+                        try:
+                            audio_ref = cas.put_audio_data_url(
+                                url, min_bytes=audio_min_bytes
+                            )
+                        except Exception as exc:
+                            logger.warning(
+                                "Failed to archive history audio to CAS: %s", exc
+                            )
+                            audio_ref = None
+                        if audio_ref is not None:
                             replacement = {
                                 "type": "text",
-                                "text": format_history_image_cas_handle(
-                                    ref, image_id=image_id
+                                "text": format_history_audio_cas_handle(
+                                    audio_ref, audio_id=audio_id
                                 ),
                             }
                 elif role == "tool" and not is_exempt_tool and part_type == "text":

@@ -783,7 +783,7 @@ async def test_provider_and_history_keep_bounded_previews_and_original_paths(
     cas_handles = [p["text"] for m in history if isinstance(m.get("content"), list) for p in m["content"] if p["type"] == "text" and p["text"].startswith("[history_image sha256=")]
     assert cas_handles and not any(p["type"] == "image_url" for m in history if isinstance(m.get("content"), list) for p in m["content"])
     from astrbot.core.agent.cas_store import get_cas_store
-    assert get_cas_store().read_image(cas_handles[0].split("sha256=", 1)[1].split(" ", 1)[0])[:2] == (preview.read_bytes(), "image/png" if fmt == "PNG" else "image/jpeg")
+    assert get_cas_store().read_image(cas_handles[0].split("sha256=", 1)[1].split(" ", 1)[0])[:2] == (original, f"image/{fmt.lower()}")
     event.cleanup_temporary_local_files()
     assert not preview.exists()
     assert source.read_bytes() == original

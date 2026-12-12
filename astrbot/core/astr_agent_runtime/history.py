@@ -50,6 +50,7 @@ class ConversationHistoryObserver:
             history = dump_messages(
                 [message for message in body if not message._no_save],
                 include_temporary=True,
+                include_cas_source=True,
             )
         elif self.request is not None and self.request.conversation is not None:
             history = [
@@ -100,7 +101,11 @@ async def save_agent_history(
         messages_to_save.append(message)
 
     message_to_save = offload_messages_for_history(
-        dump_messages(messages_to_save, include_temporary=False)
+        dump_messages(
+            messages_to_save,
+            include_temporary=False,
+            include_cas_source=True,
+        )
     )
     if not user_aborted and (llm_response is None or llm_response.role != "assistant"):
         if writer is not None and writer.turn_id:
