@@ -1626,6 +1626,64 @@ async def test_query_stream_extracts_usage_from_empty_choices_chunk(
 
 
 @pytest.mark.asyncio
+async def test_query_stream_ends_with_final_response_when_output_is_cut_off(
+    monkeypatch,
+):
+    """A stream that stops on `length` or `content_filter` is not left without an end.
+
+    The SDK refuses to parse a completion with either finish reason. A stream that
+    then ends without a final response makes the agent loop send the same request
+    again until its step limit.
+    """
+    provider = _make_provider()
+
+    async def run(finish_reason: str) -> list[LLMResponse]:
+        async def fake_stream():
+            for delta, finish in (
+                ({"role": "assistant", "content": "partial "}, None),
+                ({"content": "answer"}, None),
+                ({}, finish_reason),
+            ):
+                yield ChatCompletionChunk.model_validate(
+                    {
+                        "id": "chatcmpl-stream",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "gpt-4o-mini",
+                        "choices": [
+                            {"index": 0, "delta": delta, "finish_reason": finish}
+                        ],
+                    }
+                )
+
+        async def fake_create(**kwargs):
+            return fake_stream()
+
+        monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+        return [
+            response
+            async for response in provider._query_stream(
+                payloads={
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "hello"}],
+                },
+                tools=None,
+            )
+        ]
+
+    try:
+        responses = await run("length")
+        assert not responses[-1].is_chunk
+        assert responses[-1].completion_text == "partial answer"
+
+        # Same error as the non-streaming path, instead of a silent end.
+        with pytest.raises(Exception, match="内容安全过滤"):
+            await run("content_filter")
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
 async def test_query_stream_normalizes_tool_call_identity_and_index(monkeypatch):
     """A repeated tool identity with a sparse or omitted index stays one call.
 
