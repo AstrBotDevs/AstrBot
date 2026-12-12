@@ -92,6 +92,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.14"
       - run: |
           uv run ruff format --check .
           uv run ruff check .
@@ -116,6 +118,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.14"
 
       - name: Sandbox for Linux
         if: runner.os == 'Linux'
