@@ -27,6 +27,60 @@ from .aiocqhttp_message_event import *
 from .aiocqhttp_message_event import AiocqhttpMessageEvent
 
 
+def _patch_aiocqhttp_result_store() -> None:
+    """Guard aiocqhttp's ResultStore.add against done futures crashing /ws.
+
+    Upstream aiocqhttp calls ``future.set_result(result)`` without checking
+    ``future.done()``. When a OneBot API call is cancelled or times out just
+    before its echo arrives (before ``ResultStore.fetch``'s ``finally`` runs),
+    or when a duplicate echo arrives, ``asyncio.InvalidStateError`` escapes the
+    reverse WebSocket receive loop and tears down the entire connection.
+    """
+    try:
+        from aiocqhttp.api_impl import ResultStore
+    except ImportError:
+        return
+
+    if not isinstance(ResultStore, type):
+        return
+
+    if getattr(ResultStore.add, "_astrbot_guarded", False) is True:
+        return
+
+    original_add = ResultStore.add
+    original_func = getattr(original_add, "__func__", None)
+
+    def _safe_add(cls: type[Any], result: Any) -> None:
+        if not isinstance(result, dict):
+            return
+        echo = result.get("echo")
+        if not isinstance(echo, dict):
+            return
+        seq = echo.get("seq")
+        if not isinstance(seq, int) or isinstance(seq, bool):
+            return
+        futures = getattr(cls, "_futures", None)
+        future = futures.get(seq) if isinstance(futures, dict) else None
+        if future is not None and future.done():
+            logger.debug(
+                "[aiocqhttp] Ignoring API echo for already-finished future (seq=%s).",
+                seq,
+            )
+            return
+        try:
+            if original_func is not None:
+                original_func(cls, result)
+            else:
+                original_add(result)
+        except asyncio.InvalidStateError:
+            logger.debug(
+                "[aiocqhttp] Ignoring InvalidStateError while storing API echo."
+            )
+
+    _safe_add._astrbot_guarded = True  # type: ignore[attr-defined]
+    ResultStore.add = classmethod(_safe_add)  # type: ignore[method-assign]
+
+
 @register_platform_adapter(
     "aiocqhttp",
     "适用于 OneBot V11 标准的消息平台适配器，支持反向 WebSockets。",
@@ -52,6 +106,7 @@ class AiocqhttpAdapter(Platform):
             support_streaming_message=False,
         )
 
+        _patch_aiocqhttp_result_store()
         self.bot = CQHttp(
             use_ws_reverse=True,
             import_name="aiocqhttp",

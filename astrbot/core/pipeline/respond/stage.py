@@ -1,7 +1,9 @@
 import asyncio
+import inspect
 import math
 import random
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 
 import astrbot.core.message.components as Comp
 from astrbot.core import logger
@@ -296,11 +298,18 @@ class RespondStage(Stage):
                     yield chain
 
             # Adapter chunks and protocol closing frames share one final trace.
+            traced = traced_stream()
             stream_token = streaming_response_event.set(event)
             try:
-                await event.send_streaming(traced_stream(), realtime_segmenting)
+                async with aclosing(traced):
+                    await event.send_streaming(traced, realtime_segmenting)
             finally:
                 streaming_response_event.reset(stream_token)
+                aclose = getattr(stream, "aclose", None)
+                if callable(aclose):
+                    close_result = aclose()
+                    if inspect.isawaitable(close_result):
+                        await close_result
             outline = "".join(stream_outline)
             if outline.strip():
                 event.trace.record(
