@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import posixpath
+import re
 import sqlite3
 import time
 import uuid
@@ -11,7 +13,14 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 
 from astrbot.core.config.default import DB_PATH
 from astrbot.core.message.components import InteractiveView
@@ -21,11 +30,30 @@ if TYPE_CHECKING:
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 
+_CHAT_VIEW_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+
+
+def _is_safe_plugin_page_name(name: str) -> bool:
+    """Return whether a standalone page name is a safe single directory segment."""
+    if not name or name != name.strip():
+        return False
+    if "/" in name or "\\" in name or ":" in name:
+        return False
+    if any(ord(ch) < 32 or 0x7F <= ord(ch) <= 0x9F for ch in name):
+        return False
+    normalized = posixpath.normpath(name)
+    return (
+        normalized == name
+        and normalized not in {".", ".."}
+        and not normalized.startswith(".")
+    )
+
+
 class ViewSpec(BaseModel):
     """Declare a plugin view and its permitted actions."""
 
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
+    name: str = Field(min_length=1)
     target: Literal[
         "chat_message", "chat_workbench", "chat_workbench_with_launcher", "plugin_page"
     ] = "plugin_page"
@@ -34,6 +62,7 @@ class ViewSpec(BaseModel):
     icon: str | None = None
     version: int = Field(default=1, ge=1)
     actions: list[str] = Field(default_factory=list)
+    _legacy_entry_file: str | None = PrivateAttr(default=None)
 
     @property
     def entry(self) -> Path:
@@ -42,18 +71,26 @@ class ViewSpec(BaseModel):
 
     @model_validator(mode="after")
     def validate_target_actions(self):
-        """Require independent pages to use their plugin Web API.
+        """Validate target-specific view naming and action constraints.
 
         Returns:
             The validated declaration.
 
         Raises:
-            ValueError: If a plugin page declares chat interaction actions.
+            ValueError: If the name is unsafe for its target or a plugin page
+                declares chat interaction actions.
         """
-        if self.target == "plugin_page" and self.actions:
-            raise ValueError(
-                "Standalone views use plugin Web APIs, not UI interaction actions."
-            )
+        if self.target == "plugin_page":
+            if not _is_safe_plugin_page_name(self.name):
+                raise ValueError(
+                    "Plugin page view name must be a safe single directory name."
+                )
+            if self.actions:
+                raise ValueError(
+                    "Standalone views use plugin Web APIs, not UI interaction actions."
+                )
+        elif not _CHAT_VIEW_NAME_RE.fullmatch(self.name):
+            raise ValueError("Chat view name must match '^[a-zA-Z0-9_-]+$'.")
         return self
 
 
