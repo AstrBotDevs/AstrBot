@@ -38,6 +38,7 @@ from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent.tool_image_cache import CachedImage, tool_image_cache
 from astrbot.core.agent_output_content import content_from_chain
 from astrbot.core.exceptions import ConversationPersistenceError, EmptyModelOutputError
+from astrbot.core.message.components import Face, Image
 from astrbot.core.provider.entities import (
     LLMResponse,
     ProviderRequest,
@@ -206,8 +207,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     encrypted=llm_resp.reasoning_signature,
                 )
             )
-        if llm_resp.completion_text:
-            parts.append(TextPart(text=llm_resp.completion_text))
+        history_parts = [llm_resp.completion_text] if llm_resp.completion_text else []
+        if llm_resp.result_chain:
+            history_parts.extend(
+                f"[{component.__class__.__name__}]"
+                for component in llm_resp.result_chain.chain
+                if isinstance(component, (Face, Image))
+            )
+        if history_parts:
+            parts.append(TextPart(text=" ".join(history_parts)))
         if len(parts) == 0:
             logger.warning("LLM returned empty assistant message with no tool calls.")
         await self._append_context_messages(
