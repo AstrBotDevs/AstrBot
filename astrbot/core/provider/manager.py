@@ -573,6 +573,10 @@ class ProviderManager:
                 from .sources.volcengine_tts import (
                     ProviderVolcengineTTS as ProviderVolcengineTTS,
                 )
+            case "volcengine_seed_tts":
+                from .sources.volcengine_seed_tts_source import (
+                    ProviderVolcengineSeedTTS as ProviderVolcengineSeedTTS,
+                )
             case "gemini_tts":
                 from .sources.gemini_tts_source import (
                     ProviderGeminiTTSAPI as ProviderGeminiTTSAPI,

@@ -1838,6 +1838,34 @@
                 "description": "Громкость",
                 "hint": "Громкость, от 0.0 до 2.0, по умолчанию 1.0."
             },
+            "volcengine_seed_tts_voice_id": {
+                "description": "ID голоса",
+                "hint": "ID голоса Seed TTS 3.0 (поддерживаются только голоса 3.0, голоса 2.0/1.0 не поддерживаются). По умолчанию: multi_female_tuanzi_v3_uranus_bigtts."
+            },
+            "volcengine_seed_tts_language_code": {
+                "description": "Код языка",
+                "hint": "Код языка или диалекта, по умолчанию auto (например, zh, en, zh-CN-x-sichuan)."
+            },
+            "volcengine_seed_tts_speed": {
+                "description": "Скорость речи",
+                "hint": "Множитель скорости речи от 0.5 до 2.0, по умолчанию 1.0."
+            },
+            "volcengine_seed_tts_volume": {
+                "description": "Громкость",
+                "hint": "Множитель громкости от 0.5 до 2.0, по умолчанию 1.0."
+            },
+            "volcengine_seed_tts_pitch": {
+                "description": "Сдвиг тона",
+                "hint": "Сдвиг высоты тона (целое число от -12 до 12), по умолчанию 0."
+            },
+            "volcengine_seed_tts_instruction": {
+                "description": "Инструкция стиля",
+                "hint": "Необязательная инструкция выражения (оставьте пустым, чтобы не отправлять). Также поддерживаются встроенные теги эмоций в тексте, например [happy]."
+            },
+            "volcengine_seed_tts_enable_markdown_filter": {
+                "description": "Фильтр Markdown",
+                "hint": "Обрабатывать форматирование Markdown во входном тексте (требуется для чтения LaTeX). По умолчанию отключено."
+            },
             "azure_tts_voice": {
                 "description": "Стиль голоса",
                 "hint": "Системное имя голоса"
