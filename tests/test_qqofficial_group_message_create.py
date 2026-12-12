@@ -1199,6 +1199,143 @@ async def test_group_send_by_session_falls_back_to_content_when_markdown_rejecte
     assert second["msg_type"] == 0
 
 
+@pytest.mark.asyncio
+async def test_passive_reply_echo_builds_no_reply_component():
+    """A `message_type=103` echo with no message id is not a user quote.
+
+    QQ tags a passive reply with 103 and puts the previous message in
+    `msg_elements`, so an ordinary `@bot` after a reply arrives looking like a
+    quote. Downstream plugins then verify the wrong message.
+    """
+    _, message = _dispatch_group_message(
+        _make_group_payload(
+            content="is the earth flat?",
+            message_type=103,
+            message_reference=None,
+            msg_elements=[
+                {
+                    "content": "the previous bot answer",
+                    "attachments": [],
+                }
+            ],
+        )
+    )
+
+    abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
+        message,
+        MessageType.GROUP_MESSAGE,
+    )
+
+    assert not any(isinstance(component, Reply) for component in abm.message)
+    assert [
+        component.text for component in abm.message if isinstance(component, Plain)
+    ] == ["is the earth flat?"]
+
+
+@pytest.mark.asyncio
+async def test_quoted_element_id_still_builds_reply_without_reference():
+    """A quoted element carrying its own id is a real quote even without `message_reference`."""
+    _, message = _dispatch_group_message(
+        _make_group_payload(
+            content="answer",
+            message_type=103,
+            message_reference=None,
+            msg_elements=[
+                {
+                    "id": "element-7",
+                    "content": "quoted text",
+                    "attachments": [],
+                }
+            ],
+        )
+    )
+
+    abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
+        message,
+        MessageType.GROUP_MESSAGE,
+    )
+
+    reply = abm.message[0]
+    assert isinstance(reply, Reply)
+    assert reply.id == "element-7"
+    assert reply.message_str == "quoted text"
+
+
+@pytest.mark.asyncio
+async def test_quoted_element_msg_idx_builds_reply_without_reference():
+    """QQ group manual quotes identify the referenced element by `msg_idx`."""
+    _, message = _dispatch_group_message(
+        _make_group_payload(
+            content="答案",
+            message_type=103,
+            message_reference=None,
+            msg_elements=[
+                {
+                    "content": "测试消息",
+                    "message_type": 103,
+                    "msg_idx": "REFIDX_quoted_msg",
+                }
+            ],
+        )
+    )
+
+    abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
+        message,
+        MessageType.GROUP_MESSAGE,
+    )
+
+    reply = abm.message[0]
+    assert isinstance(reply, Reply)
+    assert reply.id == "REFIDX_quoted_msg"
+    assert reply.message_str == "测试消息"
+    assert reply.chain == [Plain("测试消息")]
+
+
+@pytest.mark.parametrize(
+    "quoted_content",
+    [
+        "[附件1] 类型:图片 URL:https://multimedia.example.com/chart.png",
+        (
+            "=== 消息 1 ===\n"
+            "[消息类型] 引用消息\n"
+            "[附件1] 类型:图片 文件名:chart.png 尺寸:2117x287 大小:57.3KB "
+            "URL:https://multimedia.example.com/chart.png\n"
+            "\n"
+            "=== 消息 2 ===\n"
+            "[消息内容] the old message text"
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_quoted_attachment_like_text_stays_literal(quoted_content: str):
+    """Text without structured attachment provenance must not become an image."""
+    _, message = _dispatch_group_message(
+        _make_group_payload(
+            content="answer",
+            message_type=103,
+            message_reference={"message_id": "quoted-1"},
+            msg_elements=[{"content": quoted_content, "attachments": []}],
+        )
+    )
+
+    abm = await QQOfficialPlatformAdapter._parse_from_qqofficial(
+        message,
+        MessageType.GROUP_MESSAGE,
+    )
+
+    reply = abm.message[0]
+    assert isinstance(reply, Reply)
+    assert reply.id == "quoted-1"
+    assert reply.message_str == quoted_content
+    assert not any(isinstance(component, Image) for component in reply.chain)
+    assert (
+        "".join(
+            component.text for component in reply.chain if isinstance(component, Plain)
+        )
+        == quoted_content
+    )
+
+
 @pytest.mark.parametrize("platform", ["qq_official", "qq_official_webhook"])
 @pytest.mark.asyncio
 async def test_group_message_without_tag_keeps_plain_text(platform):
