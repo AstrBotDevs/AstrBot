@@ -27,6 +27,15 @@
                 density="comfortable"
               />
             </v-col>
+            <v-col cols="12" md="6">
+              <v-select
+                v-model="formData.max_heading_depth"
+                :label="t('settings.maxHeadingDepth')"
+                :items="[1, 2, 3, 4, 5, 6]"
+                variant="outlined"
+                density="comfortable"
+              />
+            </v-col>
           </v-row>
 
           <!-- 检索设置 -->
@@ -196,6 +205,7 @@ const showSnackbar = (text: string, color: string = 'success') => {
 const formData = ref({
   chunk_size: 512,
   chunk_overlap: 50,
+  max_heading_depth: 4,
   top_k_dense: 50,
   top_k_sparse: 50,
   embedding_provider_id: '',
@@ -208,6 +218,7 @@ watch(() => props.kb, (kb) => {
     formData.value = {
       chunk_size: kb.chunk_size || 512,
       chunk_overlap: kb.chunk_overlap || 50,
+      max_heading_depth: kb.max_heading_depth ?? 4,
       top_k_dense: kb.top_k_dense || 50,
       top_k_sparse: kb.top_k_sparse || 50,
       // top_m_final: kb.top_m_final || 5,
@@ -273,6 +284,7 @@ const saveSettings = async () => {
     const response = await knowledgeApi.update(props.kb.kb_id, {
       chunk_size: formData.value.chunk_size,
       chunk_overlap: formData.value.chunk_overlap,
+      max_heading_depth: formData.value.max_heading_depth,
       top_k_dense: formData.value.top_k_dense,
       top_k_sparse: formData.value.top_k_sparse,
       // top_m_final: formData.value.top_m_final,

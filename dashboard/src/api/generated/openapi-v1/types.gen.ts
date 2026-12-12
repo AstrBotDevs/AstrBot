@@ -377,6 +377,10 @@ export type KnowledgeBaseRequest = {
     rerank_provider_id?: (string) | null;
     chunk_size?: number;
     chunk_overlap?: number;
+    /**
+     * Deepest Markdown heading level used to split future uploads.
+     */
+    max_heading_depth?: number;
     top_k_dense?: number;
     top_k_sparse?: number;
     top_m_final?: number;

@@ -267,6 +267,7 @@ class KnowledgeBaseRequest(OpenModel):
     rerank_provider_id: str | None = None
     chunk_size: int | None = None
     chunk_overlap: int | None = None
+    max_heading_depth: int = Field(default=4, strict=True, ge=1, le=6)
     top_k_dense: int | None = None
     top_k_sparse: int | None = None
     top_m_final: int | None = None
@@ -289,6 +290,7 @@ class KnowledgeBaseRequest(OpenModel):
                 "rerank_provider_id",
                 "chunk_size",
                 "chunk_overlap",
+                "max_heading_depth",
                 "top_k_dense",
                 "top_k_sparse",
                 "top_m_final",

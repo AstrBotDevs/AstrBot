@@ -10,9 +10,31 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 
 from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
 from astrbot.core.knowledge_base.models import KBDocument, KBMedia, KnowledgeBase
+
+
+@pytest.mark.asyncio
+async def test_existing_kb_gets_default_heading_depth_once(tmp_path):
+    db = KBSQLiteDatabase(str(tmp_path / "old.db"))
+    try:
+        async with db.engine.begin() as conn:
+            await conn.execute(text("CREATE TABLE knowledge_bases (kb_id TEXT)"))
+            await conn.execute(text("INSERT INTO knowledge_bases VALUES ('old')"))
+
+        await db.initialize()
+        query = text("SELECT max_heading_depth FROM knowledge_bases WHERE kb_id='old'")
+        async with db.engine.begin() as conn:
+            assert await conn.scalar(query) == 4
+            await conn.execute(text("UPDATE knowledge_bases SET max_heading_depth=6"))
+
+        await db.initialize()
+        async with db.engine.connect() as conn:
+            assert await conn.scalar(query) == 6
+    finally:
+        await db.close()
 
 
 @pytest_asyncio.fixture

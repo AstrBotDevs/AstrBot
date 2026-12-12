@@ -113,6 +113,7 @@
     "retrieval": "检索设置",
     "chunkSize": "分块大小",
     "chunkOverlap": "分块重叠",
+    "maxHeadingDepth": "Markdown 最大标题深度",
     "topKDense": "稠密检索数量",
     "topKSparse": "稀疏检索数量",
     "topMFinal": "最终返回数量",
