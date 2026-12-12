@@ -37,6 +37,7 @@ from astrbot.core.desktop_runtime import (
     is_desktop_managed_backend,
     is_desktop_session_auth_enabled,
 )
+from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.umo_alias import build_umo_alias_map, serialize_umo_alias
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_path
 from astrbot.core.utils.auth_password import (
@@ -515,6 +516,11 @@ class StatService:
             range_total_output_tokens = 0
             range_total_calls = 0
             range_unknown_usage_calls = 0
+            usage_calls = {"reported": 0, "partial": 0, "missing": 0, "legacy": 0}
+            usage_breakdowns: dict[str, dict[str | None, dict[str, int]]] = {
+                key: defaultdict(lambda: {"tokens": 0, "calls": 0, "missing_calls": 0})
+                for key in ("session", "source", "provider", "model", "plugin", "kind")
+            }
             range_success_calls = 0
             range_ttft_total_ms = 0.0
             range_ttft_samples = 0
@@ -533,6 +539,14 @@ class StatService:
                 token_total = input_tokens + (record.token_output or 0)
                 provider_id = record.provider_id or "unknown"
                 provider_model = record.provider_model or "Unknown"
+                session_umo = None
+                if record.umo:
+                    try:
+                        session = MessageSession.from_str(record.umo)
+                        if session.platform_id and session.session_id:
+                            session_umo = record.umo
+                    except (TypeError, ValueError):
+                        pass
 
                 if created_at_local >= range_start_local:
                     bucket_local = created_at_local.replace(
@@ -541,13 +555,41 @@ class StatService:
                     bucket_ts = int(bucket_local.timestamp() * 1000)
                     trend_by_provider[provider_id][bucket_ts] += token_total
                     total_by_provider[provider_id] += token_total
-                    if record.umo:
-                        total_by_umo[record.umo] += token_total
+                    if session_umo:
+                        total_by_umo[session_umo] += token_total
                     total_by_bucket[bucket_ts] += token_total
                     range_total_tokens += token_total
                     range_input_tokens += input_tokens
                     range_cached_input_tokens += cached_input
                     range_total_calls += 1
+                    token_fields = (
+                        record.token_input_other,
+                        record.token_input_cached,
+                        record.token_output,
+                    )
+                    if not record.is_request:
+                        coverage = "legacy"
+                    elif all(value is None for value in token_fields):
+                        coverage = "missing"
+                    elif record.status != "completed" or any(
+                        value is None for value in token_fields
+                    ):
+                        coverage = "partial"
+                    else:
+                        coverage = "reported"
+                    usage_calls[coverage] += 1
+                    for dimension, label in (
+                        ("session", session_umo),
+                        ("source", record.provider_source_id),
+                        ("provider", record.provider_id),
+                        ("model", record.provider_model),
+                        ("plugin", record.plugin_id),
+                        ("kind", record.request_kind),
+                    ):
+                        group = usage_breakdowns[dimension][label or None]
+                        group["tokens"] += token_total
+                        group["calls"] += 1
+                        group["missing_calls"] += int(coverage == "missing")
                     if record.is_request:
                         if record.plugin_id:
                             total_by_plugin[record.plugin_id] += token_total
@@ -657,6 +699,21 @@ class StatService:
                 "range_total_tokens": range_total_tokens,
                 "range_total_calls": range_total_calls,
                 "range_unknown_usage_calls": range_unknown_usage_calls,
+                "range_usage_coverage": usage_calls,
+                "range_breakdowns": {
+                    dimension: [
+                        {"key": key, **totals}
+                        for key, totals in sorted(
+                            groups.items(),
+                            key=lambda item: (
+                                -item[1]["tokens"],
+                                -item[1]["calls"],
+                                item[0] or "",
+                            ),
+                        )
+                    ]
+                    for dimension, groups in usage_breakdowns.items()
+                },
                 "range_avg_ttft_ms": (
                     range_ttft_total_ms / range_ttft_samples
                     if range_ttft_samples

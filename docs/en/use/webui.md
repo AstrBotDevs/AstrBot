@@ -183,6 +183,8 @@ The `Statistics` tab summarizes platform instances, messages, model calls, token
 
 Average cache hit rate is the share of input tokens served from cache in the selected range.
 
+Usage attribution groups the same selected calls by session, source, provider, model, plugin, or request type. Treat the dimensions as alternate views. Unknown and partially reported usage appear beside measured requests and historical turn totals. Calls from an adapter that does not report individual transport attempts are counted at the adapter boundary.
+
 ### Conversations
 
 Use the `Conversations` tab to find and manage saved conversation records:

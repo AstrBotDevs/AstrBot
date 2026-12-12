@@ -21,6 +21,7 @@ else:
         logger = logging.getLogger("astrbot")
 
 from astrbot.core.exceptions import ConversationPersistenceError
+from astrbot.core.provider.usage_context import chat_usage_scope
 from astrbot.core.utils.event_id import new_event_id
 
 if TYPE_CHECKING:
@@ -345,10 +346,11 @@ class LLMSummaryCompressor:
             attempts = [sanitized_summary_contexts]
             for idx, attempt_contexts in enumerate(attempts):
                 try:
-                    response = await self.provider.text_chat(
-                        contexts=attempt_contexts,
-                        request_max_retries=1,
-                    )
+                    with chat_usage_scope("compression"):
+                        response = await self.provider.text_chat(
+                            contexts=attempt_contexts,
+                            request_max_retries=1,
+                        )
                     error_code = None
                     status = "failed" if response.role == "err" else "completed"
                     summary_content = (response.completion_text or "").strip()

@@ -99,6 +99,11 @@ class ChatRequestStat(SQLModel, table=True):
     umo: str | None = Field(default=None, index=True)
     conversation_id: str | None = Field(default=None, index=True)
     plugin_id: str | None = None
+    provider_source_id: str | None = None
+    request_kind: str | None = None
+    origin_type: str | None = None
+    trace_id: str | None = None
+    granularity: str | None = None
     status: str
     token_input_other: int | None = None
     token_input_cached: int | None = None

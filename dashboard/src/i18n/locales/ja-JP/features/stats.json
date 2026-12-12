@@ -69,6 +69,20 @@
   "modelRanking": {
     "title": "モデル使用量ランキング"
   },
+  "usageDimensions": {
+    "session": "セッション",
+    "source": "ソース",
+    "provider": "Provider",
+    "model": "モデル",
+    "plugin": "プラグイン",
+    "kind": "呼び出し種別",
+    "unknownSession": "セッション未関連付け",
+    "unknownOther": "不明",
+    "sameCallsNote": "各項目は同じ呼び出しの分類です。項目間の数値を合算しないでください。",
+    "title": "使用量の内訳",
+    "label": "グループ化",
+    "coverage": "報告済み {reported}・一部報告 {partial}・不明 {missing}・履歴 {legacy}"
+  },
   "sessionRanking": {
     "title": "{range}のセッション別モデル使用量上位 10 件",
     "openConversation": "会話を見る"

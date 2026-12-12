@@ -177,6 +177,25 @@ class SQLiteDatabase(BaseDatabase):
             await self._ensure_persona_columns(conn)
             await self._ensure_platform_message_history_event_columns(conn)
             await self._ensure_chatui_project_workspace_columns(conn)
+            columns = {
+                row[1]
+                for row in (
+                    await conn.execute(text("PRAGMA table_info(chat_request_stats)"))
+                ).all()
+            }
+            for column in (
+                "provider_source_id",
+                "request_kind",
+                "origin_type",
+                "trace_id",
+                "granularity",
+            ):
+                if column not in columns:
+                    await conn.execute(
+                        text(
+                            f"ALTER TABLE chat_request_stats ADD COLUMN {column} VARCHAR"
+                        )
+                    )
             # The table-level unique constraint already provides an index for UMO
             # lookups. Older schemas also created this redundant explicit index.
             await conn.execute(text("DROP INDEX IF EXISTS ix_umo_aliases_umo"))

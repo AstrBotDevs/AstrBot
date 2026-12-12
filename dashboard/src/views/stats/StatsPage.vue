@@ -163,6 +163,32 @@
         </div>
 
         <section class="stat-card provider-list-card">
+          <div class="card-head">
+            <div class="section-title">{{ t('usageDimensions.title') }}</div>
+            <v-select
+              v-model="usageDimension"
+              :items="usageDimensionOptions"
+              :label="t('usageDimensions.label')"
+              density="compact"
+              hide-details
+              style="max-width: 220px"
+            />
+          </div>
+          <div class="card-note">{{ t('usageDimensions.sameCallsNote') }}</div>
+          <div v-if="usageCoverage" class="card-note">
+            {{ t('usageDimensions.coverage', usageCoverage) }}
+          </div>
+          <div v-if="usageBreakdown.length" class="provider-list provider-list--scrollable">
+            <div v-for="item in usageBreakdown" :key="item.key ?? ''" class="provider-row">
+              <span class="provider-name">{{ item.key ?? t(usageDimension === 'session' ? 'usageDimensions.unknownSession' : 'usageDimensions.unknownOther') }}</span>
+              <span>{{ t('modelTotal.callCount', { count: formatNumber(item.calls) }) }}</span>
+              <strong>{{ formatNumber(item.tokens) }}</strong>
+            </div>
+          </div>
+          <div v-else class="empty-state">{{ t('empty.modelCalls', { range: rangeLabel }) }}</div>
+        </section>
+
+        <section class="stat-card provider-list-card">
           <div class="card-head compact">
             <div>
               <div class="section-title">{{ t('sessionRanking.title', { range: rangeLabel }) }}</div>
@@ -308,6 +334,15 @@ interface UmoRankingItem {
   tokens: number
 }
 
+type UsageDimension = 'session' | 'source' | 'provider' | 'model' | 'plugin' | 'kind'
+
+interface UsageBreakdownItem {
+  key: string | null
+  tokens: number
+  calls: number
+  missing_calls: number
+}
+
 interface ProviderTokenStatsResponse {
   days: TokenRange
   trend: {
@@ -323,6 +358,8 @@ interface ProviderTokenStatsResponse {
   range_cache_hit_rate: number | null
   range_by_provider: ProviderRankingItem[]
   range_by_umo: UmoRankingItem[]
+  range_breakdowns?: Record<UsageDimension, UsageBreakdownItem[]>
+  range_usage_coverage?: Record<'reported' | 'partial' | 'missing' | 'legacy', number>
   today_total_tokens: number
   today_total_calls: number
   today_by_provider: ProviderRankingItem[]
@@ -548,6 +585,13 @@ const providerTrendSeries = computed<ChartSeries>(() =>
 )
 
 const rangeProviderRanking = computed(() => providerStats.value?.range_by_provider ?? [])
+const usageDimensions: UsageDimension[] = ['session', 'source', 'provider', 'model', 'plugin', 'kind']
+const usageDimension = ref<UsageDimension>('source')
+const usageDimensionOptions = computed(() =>
+  usageDimensions.map((value) => ({ value, title: t(`usageDimensions.${value}`) }))
+)
+const usageBreakdown = computed(() => providerStats.value?.range_breakdowns?.[usageDimension.value] ?? [])
+const usageCoverage = computed(() => providerStats.value?.range_usage_coverage)
 
 const rangeUmoRanking = computed(() =>
   (providerStats.value?.range_by_umo ?? []).slice(0, 10).map((item) => ({

@@ -69,6 +69,20 @@
   "modelRanking": {
     "title": "Рейтинг использования моделей"
   },
+  "usageDimensions": {
+    "session": "Сессия",
+    "source": "Источник",
+    "provider": "Provider",
+    "model": "Модель",
+    "plugin": "Плагин",
+    "kind": "Тип вызова",
+    "unknownSession": "Без привязки к сессии",
+    "unknownOther": "Неизвестно",
+    "sameCallsNote": "Каждое измерение группирует одни и те же вызовы; складывать их нельзя.",
+    "title": "Распределение расхода",
+    "label": "Группировка",
+    "coverage": "Учтено {reported} · Частично {partial} · Неизвестно {missing} · История {legacy}"
+  },
   "sessionRanking": {
     "title": "{range} топ-10 сессий по использованию моделей",
     "openConversation": "Открыть диалог"

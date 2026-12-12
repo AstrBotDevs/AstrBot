@@ -69,6 +69,20 @@
   "modelRanking": {
     "title": "模型用量排名"
   },
+  "usageDimensions": {
+    "session": "会话",
+    "source": "来源",
+    "provider": "Provider",
+    "model": "模型",
+    "plugin": "插件",
+    "kind": "调用类型",
+    "unknownSession": "未关联会话",
+    "unknownOther": "未知",
+    "sameCallsNote": "各维度展示同一批调用的不同分组，不能相加。",
+    "title": "用量归属",
+    "label": "分组维度",
+    "coverage": "已报告 {reported} · 部分报告 {partial} · 未知 {missing} · 历史汇总 {legacy}"
+  },
   "sessionRanking": {
     "title": "{range}会话模型用量 Top 10",
     "openConversation": "查看对话"

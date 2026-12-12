@@ -827,6 +827,9 @@ class ProviderManager:
                     if isinstance(inst, HasInitialize):
                         await inst.initialize()
 
+                    from .sources.chat_request import instrument_chat_adapter
+
+                    instrument_chat_adapter(inst)
                     self.provider_insts.append(inst)
                     if self.default_chat_provider_id == provider_config["id"]:
                         self.curr_provider_inst = inst

@@ -48,6 +48,7 @@ from astrbot.core.provider.modalities import (
     sanitize_contexts_by_modalities,
 )
 from astrbot.core.provider.provider import Provider
+from astrbot.core.provider.usage_context import chat_usage_scope
 from astrbot.core.utils.async_generator import iterate_in_task
 from astrbot.core.utils.event_id import new_event_id
 
@@ -576,6 +577,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         *,
         contexts: list[Message] | list[dict[str, T.Any]],
         streaming: bool,
+        usage_kind: str | None = None,
     ) -> T.AsyncGenerator[LLMResponse, None]:
         """Pair one provider invocation, including re-query and fallback attempts.
 
@@ -583,6 +585,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             payload: Native provider arguments, never placed in public events.
             contexts: Working messages before provider modality conversion.
             streaming: Whether this call produces chunks.
+            usage_kind: A more specific usage category for re-query or repair.
 
         Yields:
             Provider replies for normal model processing and hooks.
@@ -705,9 +708,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 try:
                     while True:
                         try:
-                            response = await self._await_or_stop(
-                                anext(stream), interrupt_for_steering=True
-                            )
+                            with chat_usage_scope(usage_kind, self.req._plugin_id):
+                                response = await self._await_or_stop(
+                                    anext(stream), interrupt_for_steering=True
+                                )
                         except StopAsyncIteration:
                             break
                         if response is None:
@@ -727,9 +731,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 finally:
                     await self._close_executor(stream)
             else:
-                response = await self._await_or_stop(
-                    self.provider.text_chat(**payload), interrupt_for_steering=True
-                )
+                with chat_usage_scope(usage_kind, self.req._plugin_id):
+                    response = await self._await_or_stop(
+                        self.provider.text_chat(**payload), interrupt_for_steering=True
+                    )
                 if response is not None:
                     final = response
                     status = (
@@ -2082,6 +2087,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         "func_tool": param_subset,
                         "model": self.req.model,
                         "session_id": self.req.session_id,
+                        "conversation_id": (
+                            self.req.conversation.cid if self.req.conversation else None
+                        ),
                         "extra_user_content_parts": self.req.extra_user_content_parts,
                         # tool_choice="required",
                         "abort_signal": self._abort_signal,
@@ -2089,6 +2097,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     },
                     contexts=contexts,
                     streaming=False,
+                    usage_kind="tool_requery",
                 ):
                     requery_resp = recorded
                 if requery_resp:
@@ -2115,6 +2124,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             "func_tool": param_subset,
                             "model": self.req.model,
                             "session_id": self.req.session_id,
+                            "conversation_id": (
+                                self.req.conversation.cid
+                                if self.req.conversation
+                                else None
+                            ),
                             "extra_user_content_parts": self.req.extra_user_content_parts,
                             # tool_choice="required",
                             "abort_signal": self._abort_signal,
@@ -2122,6 +2136,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         },
                         contexts=repair_contexts,
                         streaming=False,
+                        usage_kind="tool_repair",
                     ):
                         repair_resp = recorded
                     if repair_resp:
