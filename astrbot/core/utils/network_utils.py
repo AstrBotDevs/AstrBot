@@ -1,5 +1,6 @@
 """Network error handling utilities for providers."""
 
+import re
 import ssl
 from typing import Any
 
@@ -9,6 +10,12 @@ from astrbot import logger
 from astrbot.utils.http_ssl_common import build_ssl_context_with_certifi
 
 _SYSTEM_SSL_CTX = build_ssl_context_with_certifi()
+_PROXY_URL_RE = re.compile(r"\b(?:https?|socks5h?|socks4a?)://[^\s,;]+", re.IGNORECASE)
+
+
+def _redact_proxy_endpoints(message: str) -> str:
+    """Replace URL-shaped proxy endpoints in an exception message."""
+    return _PROXY_URL_RE.sub("<redacted>", message)
 
 
 def is_connection_error(exc: BaseException) -> bool:
@@ -70,12 +77,14 @@ def log_connection_failure(
     if proxy:
         logger.error(
             f"[{provider_label}] Network connection failed ({error_type}). "
-            f"A proxy is configured for this provider; error: {error}"
+            f"A proxy is configured for this provider; "
+            f"error: {_redact_proxy_endpoints(str(error))}"
         )
     elif env_proxy:
         logger.error(
             f"[{provider_label}] Network connection failed ({error_type}). "
-            f"Environment proxy variables are set; error: {error}"
+            f"Environment proxy variables are set; "
+            f"error: {_redact_proxy_endpoints(str(error))}"
         )
     else:
         logger.error(

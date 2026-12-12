@@ -68,6 +68,15 @@ def test_log_connection_failure_ignores_empty_http_proxy(captured, monkeypatch):
     assert "Environment proxy variables are set" in captured[0]
 
 
+def test_log_connection_failure_redacts_proxy_url_in_error(captured):
+    failure = httpx.ProxyError(f"Unable to connect through {PROXY_URL}")
+
+    network_utils.log_connection_failure("Demo", failure, proxy=PROXY_URL)
+
+    assert "127.0.0.1" not in captured[0]
+    assert "<redacted>" in captured[0]
+
+
 def test_log_connection_failure_without_proxy(captured):
     network_utils.log_connection_failure(
         "Demo", httpx.ConnectError("All connection attempts failed")
