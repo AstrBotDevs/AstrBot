@@ -9,6 +9,7 @@ from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
 
 import httpx
+from jsonschema import Draft202012Validator
 from openai import AsyncAzureOpenAI, AsyncOpenAI
 from openai._exceptions import NotFoundError
 from openai.lib.streaming.chat._completions import ChatCompletionStreamState
@@ -57,6 +58,73 @@ class ProviderOpenAIOfficial(Provider):
         "should be non-empty for object type",
         "must be non-empty for object type",
     )
+
+    @staticmethod
+    def _normalize_tool_schema_constants(source_tools: list[Any]) -> list[Any] | None:
+        """Convert schema constants to singleton enums without weakening constraints.
+
+        Args:
+            source_tools: Tool declarations prepared for the Gemini request.
+
+        Returns:
+            Copied declarations if any constants were converted, otherwise None.
+        """
+        normalized_tools = copy.deepcopy(source_tools)
+        schemas = []
+        for tool in normalized_tools:
+            function = tool.get("function") if isinstance(tool, dict) else None
+            if isinstance(function, dict):
+                schemas.append(function.get("parameters"))
+
+        changed = False
+        while schemas:
+            schema = schemas.pop()
+            if not isinstance(schema, dict):
+                continue
+            if "const" in schema:
+                value = schema["const"]
+                if "enum" in schema:
+                    validator = Draft202012Validator({"const": value})
+                    if not any(validator.is_valid(item) for item in schema["enum"]):
+                        # The intersection is empty and cannot be expressed as an enum.
+                        return None
+                schema["enum"] = [schema.pop("const")]
+                changed = True
+
+            # Follow schema-bearing keywords, leaving literal defaults and examples alone.
+            for key in (
+                "properties",
+                "patternProperties",
+                "$defs",
+                "definitions",
+                "dependentSchemas",
+                "dependencies",
+            ):
+                children = schema.get(key)
+                if isinstance(children, dict):
+                    schemas.extend(children.values())
+            for key in (
+                "items",
+                "prefixItems",
+                "additionalItems",
+                "additionalProperties",
+                "unevaluatedProperties",
+                "unevaluatedItems",
+                "contains",
+                "propertyNames",
+                "allOf",
+                "anyOf",
+                "oneOf",
+                "not",
+                "if",
+                "then",
+                "else",
+                "contentSchema",
+            ):
+                child = schema.get(key)
+                schemas.extend(child if isinstance(child, list) else [child])
+
+        return normalized_tools if changed else None
 
     @classmethod
     def _truncate_error_text_candidate(cls, text: str) -> str:
@@ -193,13 +261,15 @@ class ProviderOpenAIOfficial(Provider):
         conversation_id: str | None,
         request_max_retries: int | None,
     ) -> AsyncIterator[tuple[Any, Any]]:
-        """Open a chat completion request with legacy empty-schema 400 fallback.
+        """Open a chat completion request with Gemini tool-schema compatibility.
 
         Defaults to sending standard JSON Schema ``parameters`` (including
         ``properties: {}``) for zero-argument tools. If an upstream legacy
         Gemini OpenAI-compatible endpoint rejects empty object properties with
         HTTP 400 before a response/stream is opened, retries once on a shallow
         copy with empty ``parameters`` omitted and the same pinned API key.
+        Gemini tool declarations use equivalent singleton enums for ``const``
+        constraints before the request is sent.
 
         Args:
             payloads: Top-level SDK request keyword arguments (not mutated on fallback).
@@ -229,6 +299,19 @@ class ProviderOpenAIOfficial(Provider):
 
         active_payloads = payloads
         active_extra_body = extra_body
+        if isinstance(model_name, str) and "gemini" in model_name.lower():
+            # The SDK applies extra_body over top-level request parameters.
+            tools_in_extra_body = "tools" in extra_body
+            source_tools = (extra_body if tools_in_extra_body else payloads).get(
+                "tools"
+            )
+            if isinstance(source_tools, list) and source_tools:
+                normalized_tools = self._normalize_tool_schema_constants(source_tools)
+                if normalized_tools is not None:
+                    if tools_in_extra_body:
+                        active_extra_body = {**extra_body, "tools": normalized_tools}
+                    else:
+                        active_payloads = {**payloads, "tools": normalized_tools}
 
         def _create_request():
             request_kwargs: dict[str, Any] = {

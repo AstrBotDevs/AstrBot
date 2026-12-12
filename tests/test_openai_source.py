@@ -123,6 +123,94 @@ async def test_query_attempts_exactly_request_max_retries_times(monkeypatch):
         await provider.terminate()
 
 
+@pytest.mark.parametrize(
+    ("stream", "model", "expect_normalized"),
+    [
+        (False, "gemini-3.8-flash", True),
+        (True, "google/Gemini-3.8-flash", True),
+        (False, "gpt-4o-mini", False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_gemini_tool_const_is_normalized_before_the_first_request(
+    monkeypatch, stream, model, expect_normalized
+):
+    provider = _make_provider()
+    params = {
+        "type": "object",
+        "properties": {
+            "options": {
+                "type": "array",
+                "items": {"const": "fixed", "enum": ["fixed", "other"]},
+                "default": [{"const": "literal data"}],
+            },
+        },
+    }
+    original = copy.deepcopy(params)
+    tool_set = ToolSet(
+        [FunctionTool(name="search", description="Search", parameters=params)]
+    )
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "hello"}],
+    }
+    response = {"id": "completion", "created": 0, "model": payload["model"]}
+    attempts = []
+
+    async def create(**kwargs):
+        attempts.append(kwargs["tools"][0]["function"]["parameters"])
+        if stream:
+
+            async def chunks():
+                yield ChatCompletionChunk.model_validate(
+                    {
+                        **response,
+                        "object": "chat.completion.chunk",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"content": "ok"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                    }
+                )
+
+            return chunks()
+        return ChatCompletion.model_validate(
+            {
+                **response,
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", create)
+    try:
+        if stream:
+            replies = [
+                reply async for reply in provider._query_stream(payload, tool_set)
+            ]
+            assert replies[-1].completion_text == "ok"
+        else:
+            reply = await provider._query(payload, tool_set)
+            assert reply.completion_text == "ok"
+
+        assert tool_set.openai_schema()[0]["function"]["parameters"] == original
+        expected = copy.deepcopy(original)
+        if expect_normalized:
+            expected["properties"]["options"]["items"] = {"enum": ["fixed"]}
+        assert attempts == [expected]
+    finally:
+        await provider.terminate()
+
+
 def test_create_http_client_uses_openai_httpx_module(monkeypatch):
     captured: dict[str, object] = {}
     fake_httpx_module = object()
