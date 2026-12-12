@@ -41,6 +41,8 @@ from ...follow_up import (
     try_capture_follow_up,
 )
 
+_MAX_PENDING_QUEUE_TURNS = 8
+
 
 class InternalAgentSubStage(Stage):
     async def initialize(self, ctx: PipelineContext) -> None:
@@ -79,7 +81,13 @@ class InternalAgentSubStage(Stage):
         emit_output = not (is_wakeup and event.source in ("cron", "background_task"))
         target = event.agent_session if isinstance(event, AgentWakeupEvent) else None
         try:
+            # The scheduler binds this event's effective UMO configuration.
             agent_config = self.ctx.astrbot_config.get("agent", {})
+            follow_up_mode = (
+                agent_config.get("config", {})
+                .get("misc", {})
+                .get("follow_up_mode", "steer")
+            )
             runtime_name = (
                 target.runtime
                 if target is not None
@@ -101,7 +109,9 @@ class InternalAgentSubStage(Stage):
                 return
             # Wakeups queue their own turns, including when they use the selected session.
             active = (
-                runtime.active_turn(event.unified_msg_origin) if not is_wakeup else None
+                runtime.active_turn(event.unified_msg_origin)
+                if not is_wakeup and follow_up_mode != "queue"
+                else None
             )
             if active is not None:
                 selected = await runtime.open_session(
@@ -159,12 +169,19 @@ class InternalAgentSubStage(Stage):
             session.runtime_name = runtime_name
             request = event.get_extra("provider_request")
             with plugin_scope(getattr(request, "_plugin_id", None)):
-                turn = await session.run_turn(
-                    input,
-                    admit=partial(
-                        admit_agent_input, self.ctx.plugin_manager.context, input
-                    ),
-                )
+                try:
+                    turn = await session.run_turn(
+                        input,
+                        admit=partial(
+                            admit_agent_input, self.ctx.plugin_manager.context, input
+                        ),
+                        max_pending_turns=_MAX_PENDING_QUEUE_TURNS
+                        if follow_up_mode == "queue" and not is_wakeup
+                        else None,
+                    )
+                except asyncio.QueueFull:
+                    logger.debug("Skipped new Agent turn: session queue is full")
+                    return
             active_event_registry.register_agent_stop_callback(event, turn.request_stop)
             stream_to_general = (
                 self.unsupported_streaming_strategy == "turn_off"

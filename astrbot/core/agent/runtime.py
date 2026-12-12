@@ -360,23 +360,32 @@ class AgentSession(ABC):
         input: AgentInput,
         *,
         admit: Callable[[], Awaitable[bool]] | None = None,
+        max_pending_turns: int | None = None,
     ) -> AgentTurn:
         """Accept an independent turn, queuing behind earlier accepted turns.
 
         Args:
             input: Input and caller capabilities belonging to this turn.
             admit: Core admission check, run after acquiring execution guards.
+            max_pending_turns: Optional limit on waiting turns for this admission.
 
         Returns:
             A scheduled turn handle without waiting for model execution.
 
         Raises:
             ValueError: If this session is closed or the event belongs elsewhere.
+            asyncio.QueueFull: If the pending turn limit has been reached.
         """
         if self._closed:
             raise ValueError("Agent session is closed")
         if input.event.unified_msg_origin != self.umo:
             raise ValueError("Agent input belongs to another UMO")
+        # Check and retain the turn without yielding to another admission.
+        if (
+            max_pending_turns is not None
+            and self.pending_turn_count >= max_pending_turns
+        ):
+            raise asyncio.QueueFull
         turn = AgentTurn(self, input)
         self._turns.add(turn)
 

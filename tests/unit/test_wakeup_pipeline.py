@@ -33,6 +33,7 @@ from astrbot.core.event_bus import EventBus
 from astrbot.core.log import _log_context
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.pipeline.context import PipelineContext
+from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
 from astrbot.core.pipeline.scheduler import PipelineScheduler
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import (
@@ -345,6 +346,88 @@ async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):
         assert len(reminders) == 1
         assert "a steer for the current turn" in reminders[0]["text"]
     assert len(runtime.events) == (2 if follow_up == "wakeup" else 1)
+    history = json.loads(runtime.conversation.history)
+    assert history[-2]["content"] == [{"type": "text", "text": "Next input"}]
+    assert history[-1]["content"] == [{"type": "text", "text": "Reply 2"}]
+
+
+@pytest.mark.asyncio
+async def test_follow_up_mode_queue_does_not_steer_the_active_turn(runtime, monkeypatch):
+    """Use the UMO's queue mode and do not run inputs above its waiting limit."""
+    monkeypatch.setattr(internal, "_MAX_PENDING_QUEUE_TURNS", 1)
+    runtime.gate.clear()
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.self_id = "bot"
+    message.sender = MessageMember(user_id="alice")
+    message.message = []
+    first = AstrMessageEvent(
+        "/llm First input",
+        message,
+        PlatformMetadata(id="target", name="aiocqhttp", description="Target"),
+        "user",
+    )
+    umo = first.unified_msg_origin
+    config_manager = runtime.context.astrbot_config_mgr
+    create_snapshot = config_manager._create_message_config
+
+    def snapshot_for_umo(target):
+        snapshot, override_paths = create_snapshot(target)
+        if target == umo:
+            snapshot["agent"]["config"]["misc"]["follow_up_mode"] = "queue"
+        return snapshot, override_paths
+
+    config_manager._create_message_config = snapshot_for_umo
+    assert (
+        runtime.agent_stage.ctx.astrbot_config["agent"]["config"]["misc"][
+            "follow_up_mode"
+        ]
+        == "steer"
+    )
+    await runtime.context.get_event_queue().put(first)
+    await asyncio.wait_for(runtime.started.wait(), 1)
+    active = runtime.native.active_turn(umo)
+    assert active is not None
+    steer = MagicMock(wraps=active.steer)
+    active.steer = steer
+    queued = AstrMessageEvent(
+        "/llm Next input", copy.deepcopy(message), first.platform_meta, "user"
+    )
+    await runtime.context.get_event_queue().put(queued)
+
+    for _ in range(1000):
+        if steer.called or active.session.pending_turn_count:
+            break
+        await asyncio.sleep(0)
+    else:
+        pytest.fail("The queued input was not processed")
+    steer.assert_not_called()
+    assert not runtime.cleaned.is_set()
+    assert active.session.pending_turn_count == 1
+
+    overflow = AstrMessageEvent(
+        "/llm Overflow", copy.deepcopy(message), first.platform_meta, "user"
+    )
+    overflow_finished = asyncio.Event()
+    overflow.stop_typing = AsyncMock(side_effect=overflow_finished.set)
+    overflow.send = AsyncMock()
+    await runtime.context.get_event_queue().put(overflow)
+    await asyncio.wait_for(overflow_finished.wait(), 1)
+    overflow.send.assert_not_awaited()
+    assert active.session.pending_turn_count == 1
+    steer.assert_not_called()
+
+    runtime.gate.set()
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert len(runtime.requests) == 2
+    assert {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "Reply 1"}],
+    } in runtime.requests[1]
+    assert runtime.requests[1][-1]["content"] == [
+        {"type": "text", "text": "Next input"}
+    ]
+    assert len(runtime.events) == 2
     history = json.loads(runtime.conversation.history)
     assert history[-2]["content"] == [{"type": "text", "text": "Next input"}]
     assert history[-1]["content"] == [{"type": "text", "text": "Reply 2"}]

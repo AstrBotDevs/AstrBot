@@ -599,6 +599,11 @@
                 "Full（完全なパラメーター）"
               ]
             },
+            "follow_up_mode": {
+              "description": "生成中に届いたメッセージの処理方法",
+              "hint": "steer は現在のリクエストをキャンセルして新しいメッセージを現在のターンに統合します。queue は現在のターンの完了を待ち、新しいターンとして処理します。",
+              "labels": ["ステア（Steer）", "キュー（Queue）"]
+            },
             "tool_call_timeout": {
               "description": "ツール呼び出しタイムアウト（秒）"
             },
