@@ -81,6 +81,9 @@ irm https://docs.astrbot.app/install.ps1 | iex
 
 请参考官方文档 [使用 Docker 部署 AstrBot](https://docs.astrbot.app/deploy/astrbot/docker.html#%E4%BD%BF%E7%94%A8-docker-%E9%83%A8%E7%BD%B2-astrbot)。
 
+> [!TIP]
+> 如果通过 Nginx 等反向代理 + 域名/HTTPS 访问管理面板，请按 [Docker 部署文档](https://docs.astrbot.app/deploy/astrbot/docker.html) 中「通过反向代理访问管理面板」一节配置真实客户端 IP（`X-Forwarded-For`）与受信代理网段；否则 AstrBot 看到的都是代理地址，登录限速会退化为全站共用一个桶。
+
 ### 桌面客户端部署
 
 适合在桌面端使用 AstrBot、并以 ChatUI 为主要入口的用户。

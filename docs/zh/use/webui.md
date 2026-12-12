@@ -49,6 +49,31 @@ AstrBot 管理面板具有管理插件、查看日志、可视化配置、查看
 > [!TIP]
 > - 如果你正在云服务器上部署 AstrBot，需要将 `localhost` 替换为你的服务器 IP 地址。
 
+### 通过反向代理访问 {#reverse-proxy}
+
+如果 WebUI 前面有反向代理（Nginx、Caddy、Traefik、Cloudflare 等），AstrBot 看到的连接地址会变成代理的地址，所有客户端会共用一个登录限速桶：任意客户端都可能让他人的登录返回 429，按 IP 的暴力破解防护也会失效。请按以下步骤配置。
+
+1. 让代理**追加或覆盖**真实客户端 IP 到 `X-Forwarded-For`。以 Nginx 为例：
+
+   ```nginx
+   proxy_set_header X-Real-IP $remote_addr;
+   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+   ```
+
+   > 不要只设置 `X-Real-IP` 却透传客户端自带的 `X-Forwarded-For`：AstrBot 优先解析 `X-Forwarded-For`，只有该头完全缺失时才会回退到 `X-Real-IP`。
+
+2. 在 **系统设置** 中确认 **“信任代理请求头”已开启（默认开启）**，并把“受信代理网段”设置为**链路上所有受信 HTTP 代理**的地址。默认值已包含回环、私有网段与 IPv6 ULA，通常无需修改（例如宿主机 Nginx + Docker 场景，容器看到的对端是网桥网关，已在默认网段内）；代理不在这些范围内时需要手动添加（例如公网 IP 的反代）。
+
+3. 多层代理时注意：`X-Forwarded-For` 是逐跳追加的，AstrBot 会从右往左跳过受信代理，因此**链上每一跳受信代理都要在“受信代理网段”内**，否则限速键会停在那层代理上。典型例子：Cloudflare（橙云）→ Nginx → AstrBot，此时 XFF 为“客户端, Cloudflare 边缘地址”，需要把 [Cloudflare 的 IP 网段](https://www.cloudflare.com/ips/) 加入受信代理网段，或者在 Nginx 上配置 `real_ip` 并覆盖写 `X-Forwarded-For $remote_addr`。使用 Cloudflare Tunnel（cloudflared 直连本机）时不需要额外配置。
+
+AstrBot 只会采信来自受信网段的转发头：对 `X-Forwarded-For` 从右往左跳过受信代理，取第一个地址作为客户端 IP；直连对端不在受信网段内的请求，携带的这些头会被忽略。
+
+> [!WARNING]
+> “信任代理请求头”**默认开启**。请确保 AstrBot 的 WebUI 端口不能被客户端直接访问（例如只绑定 `127.0.0.1`，或只允许代理访问）：
+>
+> - 如果端口直接暴露给客户端、或从局域网直接访问面板（`IP:6185`），请**关闭**该开关；
+> - 如果链路上存在只做 L4 端口转发、会原样透传请求头的组件（Docker Desktop、rootless Docker、WSL2、K8s NodePort 等），该开关可能被伪造 `X-Forwarded-For` 绕过限速，也建议关闭，或只把真正的 HTTP 代理地址加入受信代理网段。
+
 ## 登录
 
 新用户首次登录时，AstrBot 会生成一个随机初始密码并写入启动日志。请先在启动日志中查找并使用该密码登录（用户名通常为 `astrbot`），登录后请立即修改密码。

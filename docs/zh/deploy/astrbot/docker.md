@@ -158,3 +158,41 @@ AstrBot 的 HTTP 代理在 WebUI：`设置 → 网络 → 代理与依赖源 →
 AstrBot 与代理在同一 Docker 网络时，用容器名，例如 `http://clash:7890`。
 
 Clash 一类软件常见 HTTP `7890`、SOCKS `7891`，按实际协议写 `http://` 或 `socks5://`。请确认代理端口已映射到宿主机，且不是只绑在 `127.0.0.1`（写成 `127.0.0.1:7890:7890` 时，其他容器从网关进不去）。
+
+
+## 通过反向代理（HTTPS / 域名）访问管理面板 {#reverse-proxy}
+
+如果使用 Nginx 等反向代理，通过域名 + HTTPS 访问管理面板，需要让代理把真实客户端 IP 传给 AstrBot。否则 AstrBot 看到的连接地址是代理地址，所有访问者共用一个登录限速桶——任何一个人持续尝试登录，都可能让其他人（包括你自己）无法登录。
+
+Nginx 示例：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name astrbot.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:6185;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+```
+
+AstrBot 默认开启“信任代理请求头”，受信代理网段默认包含回环、私有网段与 IPv6 ULA。宿主机 Nginx + Docker（端口只发布到 `127.0.0.1`）时通常无需额外配置；如果代理出口是公网 IP，需要在 **系统设置 → 受信代理网段** 中加入对应地址/CIDR。
+
+建议把容器端口只发布到回环，避免客户端绕过代理直连：
+
+```bash
+docker run -itd -p 127.0.0.1:6185:6185 ...
+```
+
+> [!WARNING]
+> - 如果面板端口直接暴露给客户端（例如 `-p 6185:6185` 且未限制来源），请关闭“信任代理请求头”，或只把代理地址加入受信代理网段；
+> - 通过 Docker Desktop、rootless Docker、WSL2 等 L4 端口转发访问时同理（这类转发会原样透传请求头）；
+> - 多层代理（例如 Cloudflare 橙云 → Nginx）需要把每一跳受信代理加入网段，详见 [WebUI 文档 → 通过反向代理访问](../../use/webui.md#reverse-proxy)。

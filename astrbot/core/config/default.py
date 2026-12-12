@@ -265,7 +265,22 @@ DEFAULT_CONFIG = {
         "host": "0.0.0.0",
         "port": 6185,
         "disable_access_log": True,
-        "trust_proxy_headers": False,
+        # Enabled by default: forwarded headers are only honoured when the direct
+        # peer is listed in trusted_proxies, which covers the common Docker +
+        # reverse proxy setup. Disable it when the dashboard port is reachable
+        # directly by clients (L4 port forwarding such as Docker Desktop/WSL2,
+        # or LAN access) so clients cannot spoof X-Forwarded-For.
+        "trust_proxy_headers": True,
+        # CIDRs whose forwarded headers are trusted. Loopback, RFC 1918 and the
+        # IPv6 ULA range cover the usual in-container reverse proxy.
+        "trusted_proxies": [
+            "127.0.0.0/8",
+            "::1/128",
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "fc00::/7",
+        ],
         "auth_rate_limit": {
             "enable": True,
             "average_interval": 1.0,
@@ -3388,6 +3403,10 @@ CONFIG_METADATA_2 = {
             },
             "dashboard.ssl.enable": {"type": "bool"},
             "dashboard.trust_proxy_headers": {"type": "bool"},
+            "dashboard.trusted_proxies": {
+                "type": "list",
+                "items": {"type": "string"},
+            },
             "dashboard.auth_rate_limit.enable": {"type": "bool"},
             "dashboard.auth_rate_limit.average_interval": {"type": "float"},
             "dashboard.auth_rate_limit.max_burst": {"type": "int"},
@@ -5069,7 +5088,14 @@ CONFIG_METADATA_3_SYSTEM = {
                     "dashboard.trust_proxy_headers": {
                         "description": "信任代理请求头获取客户端 IP",
                         "type": "bool",
-                        "hint": "关闭时忽略 X-Forwarded-For/X-Real-IP，仅使用连接地址。",
+                        "hint": "默认开启。开启后仅在直连对端属于受信代理网段（见“受信代理网段”）时才采信 X-Forwarded-For/X-Real-IP，否则使用连接地址。",
+                    },
+                    "dashboard.trusted_proxies": {
+                        "description": "受信代理网段（CIDR 列表）",
+                        "type": "list",
+                        "items": {"type": "string"},
+                        "hint": "仅当请求的直连对端属于这些网段时才采信其转发头。默认包含回环、私有网段与 IPv6 ULA，适配 Docker/反代部署；仅在开启“信任代理请求头”后生效。",
+                        "condition": {"dashboard.trust_proxy_headers": True},
                     },
                     "dashboard.auth_rate_limit.enable": {
                         "description": "启用登录验证速率限制",

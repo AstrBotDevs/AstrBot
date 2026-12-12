@@ -112,6 +112,17 @@ Solution:
 
 After restart, AstrBot will reload or download WebUI files that match the current version.
 
+### Login Always Returns "Too Many Attempts" (429) {#login-429}
+
+This usually means the dashboard runs behind a reverse proxy or tunnel: AstrBot sees the proxy address as the client IP, so every visitor shares one login rate-limit bucket and a single client retrying logins can make everyone else (including you) receive 429.
+
+Configure it as described in [WebUI → Accessing Behind a Reverse Proxy](use/webui.md#reverse-proxy):
+
+1. Make the reverse proxy append the real client IP to `X-Forwarded-For` (Nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
+2. Confirm that "Trust Proxy Headers" is enabled (it is on by default) and adjust "Trusted Proxy Networks" if needed.
+
+If the dashboard port can be reached directly by clients (including opening `IP:6185` from the LAN, or using L4 port forwarders such as Docker Desktop / rootless Docker / WSL2), disable "Trust Proxy Headers" instead so clients cannot spoof forwarded headers.
+
 ## Bot Core Related
 
 ### How to Let AstrBot Control My Mac / Windows / Linux Computer?

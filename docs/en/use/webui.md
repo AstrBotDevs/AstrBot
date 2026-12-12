@@ -49,6 +49,31 @@ After starting AstrBot, you can access the admin panel by visiting `http://local
 > [!TIP]
 > - If you're deploying AstrBot on a cloud server, replace `localhost` with your server's IP address.
 
+### Accessing Behind a Reverse Proxy {#reverse-proxy}
+
+If the WebUI sits behind a reverse proxy (Nginx, Caddy, Traefik, Cloudflare, etc.), AstrBot sees the proxy's address instead of the client's. Every client then shares a single login rate-limit bucket: any client can make other logins return 429, and the per-IP brute-force protection stops working. Configure all of the following:
+
+1. Make the proxy **append or overwrite** the real client IP in `X-Forwarded-For`. With Nginx:
+
+   ```nginx
+   proxy_set_header X-Real-IP $remote_addr;
+   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+   ```
+
+   > Do not set only `X-Real-IP` while passing a client-supplied `X-Forwarded-For` through: AstrBot resolves `X-Forwarded-For` first and only falls back to `X-Real-IP` when that header is completely absent.
+
+2. In **System Settings**, confirm that **"Trust Proxy Headers" is enabled (it is on by default)** and set "Trusted Proxy Networks" to **every trusted HTTP proxy on the path**. The default value already covers loopback, private ranges and IPv6 ULA and usually needs no change (for example, host Nginx + Docker: the container sees the bridge gateway, which is covered); add your network manually when the proxy is outside them (for example, a reverse proxy on a public IP).
+
+3. With multiple proxy layers, note that `X-Forwarded-For` is appended hop by hop and AstrBot walks it from right to left. **Every trusted hop must be covered by "Trusted Proxy Networks"**, otherwise the rate-limit key stops at that proxy. Typical example: Cloudflare (proxied) → Nginx → AstrBot, where the header is `client, Cloudflare edge address`. Add the [Cloudflare IP ranges](https://www.cloudflare.com/ips/) to the trusted networks, or configure `real_ip` on Nginx and overwrite `X-Forwarded-For $remote_addr`. Cloudflare Tunnel (cloudflared connects from localhost) needs no extra configuration.
+
+Forwarded headers are only honoured when the direct peer belongs to a trusted proxy network: for `X-Forwarded-For`, AstrBot walks the chain from right to left, skips trusted proxies, and takes the first remaining address as the client IP. Headers from peers outside the trusted networks are ignored.
+
+> [!WARNING]
+> "Trust Proxy Headers" is **enabled by default**. Make sure the WebUI port cannot be reached directly by clients (for example, bind it to `127.0.0.1` or allow only the proxy):
+>
+> - If the port is exposed directly to clients, or the panel is opened from the LAN (`IP:6185`), **disable** this option;
+> - If the path contains L4-only port forwarders that pass request headers through unchanged (Docker Desktop, rootless Docker, WSL2, Kubernetes NodePort, etc.), spoofed `X-Forwarded-For` values may bypass the rate limiter; disable the option there, or list only the actual HTTP proxy address in the trusted networks.
+
 ## Login
 
 For first-time login, AstrBot generates a random initial password and prints it in startup logs. Please read the startup log line containing the WebUI credential and use that password to log in (username is usually `astrbot`). Change the password immediately after logging in.
