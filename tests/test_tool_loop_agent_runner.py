@@ -3407,6 +3407,66 @@ async def test_running_tool_returns_its_real_result_before_steering(
     wakeup.assert_not_awaited()
 
 
+class CapturingArgsToolExecutor:
+    def __init__(self):
+        self.received_args: dict[str, Any] | None = None
+
+    def execute(self, tool, run_context, **tool_args):
+        self.received_args = tool_args
+
+        async def generator():
+            from mcp.types import CallToolResult, TextContent
+
+            yield CallToolResult(content=[TextContent(type="text", text="ok")])
+
+        return generator()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("has_handler", "schema_extra", "expected_args"),
+    [
+        (True, {}, {"target": "x"}),
+        (False, {}, {"target": "x", "_": True}),
+        (True, {"additionalProperties": True}, {"target": "x", "_": True}),
+    ],
+    ids=["plugin_tool_filtered", "mcp_tool_passthrough", "additional_properties"],
+)
+async def test_permission_guarded_tool_args_filtered_by_wrapped_handler(
+    runner, mock_hooks, has_handler, schema_extra, expected_args
+):
+    from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
+
+    inner = FunctionTool(
+        name="demo_tool",
+        description="demo",
+        parameters={
+            "type": "object",
+            "properties": {"target": {"type": "string"}},
+            **schema_extra,
+        },
+        handler=AsyncMock() if has_handler else None,
+    )
+    guarded = _PermissionGuardedTool(inner, MagicMock())
+    assert guarded.handler is None
+    executor = CapturingArgsToolExecutor()
+
+    await runner.reset(
+        provider=SingleToolThenFinalProvider("demo_tool", {"target": "x", "_": True}),
+        request=ProviderRequest(
+            prompt="hi", func_tool=ToolSet(tools=[guarded]), contexts=[]
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    async for _ in runner.step_until_done(3):
+        pass
+
+    assert executor.received_args == expected_args
+
+
 @pytest.mark.asyncio
 async def test_append_tool_result_images_bounds_size_and_keeps_original(
     runner, mock_provider, tmp_path, monkeypatch
