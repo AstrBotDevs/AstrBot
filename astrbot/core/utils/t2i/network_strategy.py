@@ -92,18 +92,27 @@ def inject_shiki_runtime(tmpl_str: str) -> str:
 
 
 class NetworkRenderStrategy(RenderStrategy):
-    def __init__(self, base_url: str | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str | None = None,
+        t2i_strategy: str = "remote",
+    ) -> None:
         super().__init__()
         if not base_url:
             self.BASE_RENDER_URL = ASTRBOT_T2I_DEFAULT_ENDPOINT
         else:
             self.BASE_RENDER_URL = self._clean_url(base_url)
 
+        self.t2i_strategy = t2i_strategy
         self.endpoints = [self.BASE_RENDER_URL]
         self.template_manager = TemplateManager()
 
-    async def initialize(self) -> None:
-        if self.BASE_RENDER_URL == ASTRBOT_T2I_DEFAULT_ENDPOINT:
+    async def initialize(self, t2i_strategy: str | None = None) -> None:
+        strategy = t2i_strategy if t2i_strategy is not None else self.t2i_strategy
+        if (
+            str(strategy).strip().lower() == "remote"
+            and self.BASE_RENDER_URL == ASTRBOT_T2I_DEFAULT_ENDPOINT
+        ):
             asyncio.create_task(self.get_official_endpoints())
 
     async def get_template(self, name: str = "base") -> str:
