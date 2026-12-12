@@ -190,6 +190,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     const input: string[] = []
     if (mods.includes('image')) input.push('image')
     if (mods.includes('audio')) input.push('audio')
+    if (mods.includes('video')) input.push('video')
     return {
       modalities: { input },
       tool_call: mods.includes('tool_use'),
@@ -376,6 +377,11 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
   function supportsAudioInput(meta: any) {
     const inputs = meta?.modalities?.input || []
     return inputs.includes('audio')
+  }
+
+  function supportsVideoInput(meta: any) {
+    const inputs = meta?.modalities?.input || []
+    return inputs.includes('video')
   }
 
   function supportsToolCall(meta: any) {
@@ -664,6 +670,11 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       if (supportsAudioInput(metadata)) {
         modalities.push('audio')
       }
+      // Video is opt-in: only enable it when the model metadata declares video
+      // input, never as part of the "assume everything" fallback above.
+      if (supportsVideoInput(metadata)) {
+        modalities.push('video')
+      }
       if (supportsToolCall(metadata)) {
         modalities.push('tool_use')
       }
@@ -848,6 +859,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     getModelMetadata,
     supportsImageInput,
     supportsAudioInput,
+    supportsVideoInput,
     supportsToolCall,
     supportsReasoning,
     formatContextLimit,
