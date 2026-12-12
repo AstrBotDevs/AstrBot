@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import inspect
 import json
 import time
 import traceback
@@ -188,6 +189,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         "`{overflow_path}`. Use {read_tool_hint} to inspect it. "
         "Use a narrower window when reading large files."
     )
+    _attempt_provider: Provider | None = None
 
     async def _complete_with_assistant_response(self, llm_resp: LLMResponse) -> None:
         """Record a plain reply and continue if accepted steering is still pending.
@@ -332,6 +334,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         )
 
         self.provider = provider
+        self._attempt_provider = None
         self.fallback_providers: list[Provider] = []
         seen_provider_ids: set[str] = {str(provider.provider_config.get("id", ""))}
         for fallback_provider in fallback_providers or []:
@@ -570,12 +573,39 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 waiter.cancel()
             await asyncio.gather(*waiters, return_exceptions=True)
 
+    def _resolve_active_provider(self, provider: Provider | None = None) -> Provider:
+        if provider is not None:
+            return provider
+        attempt_provider = getattr(self, "_attempt_provider", None)
+        return attempt_provider if attempt_provider is not None else self.provider
+
+    @staticmethod
+    def _accepts_provider_kwarg(
+        fn: Callable[..., T.Any], default_func: Callable[..., T.Any]
+    ) -> bool:
+        if getattr(fn, "__func__", None) is default_func:
+            return True
+        try:
+            sig = inspect.signature(fn, follow_wrapped=False)
+        except (TypeError, ValueError):
+            return False
+        for param in sig.parameters.values():
+            if param.kind is inspect.Parameter.VAR_KEYWORD:
+                return True
+            if param.name == "provider" and param.kind in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            ):
+                return True
+        return False
+
     async def _recorded_responses(
         self,
         payload: dict[str, T.Any],
         *,
         contexts: list[Message] | list[dict[str, T.Any]],
         streaming: bool,
+        provider: Provider | None = None,
     ) -> T.AsyncGenerator[LLMResponse, None]:
         """Pair one provider invocation, including re-query and fallback attempts.
 
@@ -583,13 +613,27 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             payload: Native provider arguments, never placed in public events.
             contexts: Working messages before provider modality conversion.
             streaming: Whether this call produces chunks.
+            provider: Explicit provider for this attempt (defaults to ``self.provider``).
 
         Yields:
             Provider replies for normal model processing and hooks.
         """
+        active_provider = self._resolve_active_provider(provider)
         request_id = new_event_id()
         await self._flush_pending_response()
-        payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
+        prev_attempt_provider = getattr(self, "_attempt_provider", None)
+        self._attempt_provider = active_provider
+        try:
+            payload["contexts"] = (
+                self._sanitize_contexts_for_provider(contexts, provider=active_provider)
+                if self._accepts_provider_kwarg(
+                    self._sanitize_contexts_for_provider,
+                    ToolLoopAgentRunner._sanitize_contexts_for_provider,
+                )
+                else self._sanitize_contexts_for_provider(contexts)
+            )
+        finally:
+            self._attempt_provider = prev_attempt_provider
         if self._events.active:
             if completed := self._finish_message():
                 await self._events.emit(completed)
@@ -649,8 +693,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 data = {
                     "message": message.model_dump(),
                     "status": status.value,
-                    "provider_id": self.provider.provider_config.get("id", ""),
-                    "model": payload.get("model") or self.provider.get_model(),
+                    "provider_id": active_provider.provider_config.get("id", ""),
+                    "model": payload.get("model") or active_provider.get_model(),
                 }
                 if usage is not None:
                     data["usage"] = {
@@ -690,8 +734,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 await self._events.emit(
                     RequestStarted(
                         request_id=request_id,
-                        provider_id=self.provider.provider_config.get("id"),
-                        model=payload.get("model") or self.provider.get_model(),
+                        provider_id=active_provider.provider_config.get("id"),
+                        model=payload.get("model") or active_provider.get_model(),
                         streaming=streaming,
                     )
                 )
@@ -701,7 +745,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if self._steering_signal.is_set():
                 raise _ModelInterruptedBySteering
             if streaming:
-                stream = iterate_in_task(self.provider.text_chat_stream(**payload))
+                stream = iterate_in_task(active_provider.text_chat_stream(**payload))
                 try:
                     while True:
                         try:
@@ -728,7 +772,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     await self._close_executor(stream)
             else:
                 response = await self._await_or_stop(
-                    self.provider.text_chat(**payload), interrupt_for_steering=True
+                    active_provider.text_chat(**payload), interrupt_for_steering=True
                 )
                 if response is not None:
                     final = response
@@ -752,29 +796,75 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             await settle()
 
     async def _iter_llm_responses(
-        self, *, include_model: bool = True
+        self,
+        *,
+        include_model: bool = True,
+        provider: Provider | None = None,
     ) -> T.AsyncGenerator[LLMResponse, None]:
         """Yields chunks *and* a final LLMResponse."""
-        payload = {
-            "func_tool": self._func_tool_for_provider(),
-            "session_id": self.req.session_id,
-            "conversation_id": (
-                self.req.conversation.cid if self.req.conversation else None
-            ),
-            "extra_user_content_parts": self.req.extra_user_content_parts,  # list[ContentPart]
-            "abort_signal": self._abort_signal,
-            "request_max_retries": self.request_max_retries,
-        }
-        if include_model:
-            # For primary provider we keep explicit model selection if provided.
-            payload["model"] = self.req.model
-        async with aclosing(
-            self._recorded_responses(
-                payload, contexts=self.run_context.messages, streaming=self.streaming
+        active_provider = self._resolve_active_provider(provider)
+        prev_attempt_provider = getattr(self, "_attempt_provider", None)
+        self._attempt_provider = active_provider
+        try:
+            func_tool = (
+                self._func_tool_for_provider(provider=active_provider)
+                if self._accepts_provider_kwarg(
+                    self._func_tool_for_provider,
+                    ToolLoopAgentRunner._func_tool_for_provider,
+                )
+                else self._func_tool_for_provider()
             )
-        ) as responses:
-            async for response in responses:
-                yield response
+            payload = {
+                "func_tool": func_tool,
+                "session_id": self.req.session_id,
+                "conversation_id": (
+                    self.req.conversation.cid if self.req.conversation else None
+                ),
+                "extra_user_content_parts": self.req.extra_user_content_parts,  # list[ContentPart]
+                "abort_signal": self._abort_signal,
+                "request_max_retries": self.request_max_retries,
+            }
+            if include_model:
+                # For primary provider we keep explicit model selection if provided.
+                payload["model"] = self.req.model
+            recorded_kwargs: dict[str, T.Any] = {
+                "contexts": self.run_context.messages,
+                "streaming": self.streaming,
+            }
+            if self._accepts_provider_kwarg(
+                self._recorded_responses,
+                ToolLoopAgentRunner._recorded_responses,
+            ):
+                recorded_kwargs["provider"] = active_provider
+            async with aclosing(
+                self._recorded_responses(payload, **recorded_kwargs)
+            ) as responses:
+                async for response in responses:
+                    yield response
+        finally:
+            self._attempt_provider = prev_attempt_provider
+
+    def _deduplicate_provider_candidates(self) -> list[Provider]:
+        """Build an order-preserving deduplicated provider fallback chain."""
+        candidates: list[Provider] = []
+        seen_ids: set[str] = set()
+        seen_objs: set[int] = set()
+        for candidate in (self.provider, *self.fallback_providers):
+            if candidate is None:
+                continue
+            raw_id = candidate.provider_config.get("id")
+            candidate_key = raw_id.strip() if isinstance(raw_id, str) else ""
+            if candidate_key:
+                if candidate_key in seen_ids:
+                    continue
+                seen_ids.add(candidate_key)
+            else:
+                obj_id = id(candidate)
+                if obj_id in seen_objs:
+                    continue
+                seen_objs.add(obj_id)
+            candidates.append(candidate)
+        return candidates
 
     async def _iter_llm_responses_with_fallback(
         self,
@@ -791,10 +881,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             )
             return
 
-        candidates = [self.provider, *self.fallback_providers]
+        initial_provider = self.provider
+        candidates = self._deduplicate_provider_candidates()
         total_candidates = len(candidates)
         last_exception: Exception | None = None
         last_err_response: LLMResponse | None = None
+        prev_candidate_id = (
+            candidates[0].provider_config.get("id", "<unknown>")
+            if candidates
+            else "<unknown>"
+        )
 
         async def wait_before_retry(delay: float) -> None:
             await self._await_or_stop(asyncio.sleep(delay), interrupt_for_steering=True)
@@ -807,10 +903,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if idx > 0:
                 logger.warning(
                     "Switched from %s to fallback chat provider: %s",
-                    self.provider.provider_config.get("id", "<unknown>"),
+                    prev_candidate_id,
                     candidate_id,
                 )
-            self.provider = candidate
+            prev_candidate_id = candidate_id
             try:
                 retrying = AsyncRetrying(
                     sleep=wait_before_retry,
@@ -830,33 +926,52 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     has_stream_output = False
                     with attempt:
                         try:
-                            async with aclosing(
-                                self._iter_llm_responses(include_model=idx == 0)
-                            ) as responses:
-                                async for resp in responses:
-                                    if resp.is_chunk:
-                                        has_stream_output = True
+                            prev_attempt_provider = getattr(
+                                self, "_attempt_provider", None
+                            )
+                            self._attempt_provider = candidate
+                            try:
+                                iter_kwargs: dict[str, T.Any] = {
+                                    "include_model": idx == 0
+                                }
+                                if self._accepts_provider_kwarg(
+                                    self._iter_llm_responses,
+                                    ToolLoopAgentRunner._iter_llm_responses,
+                                ):
+                                    iter_kwargs["provider"] = candidate
+                                async with aclosing(
+                                    self._iter_llm_responses(**iter_kwargs)
+                                ) as responses:
+                                    async for resp in responses:
+                                        if resp.is_chunk:
+                                            if not has_stream_output:
+                                                self.provider = candidate
+                                            has_stream_output = True
+                                            yield resp
+                                            continue
+
+                                        if (
+                                            resp.role == "err"
+                                            and not has_stream_output
+                                            and (not is_last_candidate)
+                                        ):
+                                            last_err_response = resp
+                                            logger.warning(
+                                                "Chat Model %s returns error response, trying fallback to next provider.",
+                                                candidate_id,
+                                            )
+                                            break
+
+                                        if resp.role != "err":
+                                            self.provider = candidate
+                                        self._sanitize_malformed_tool_calls(resp)
                                         yield resp
-                                        continue
+                                        return
 
-                                    if (
-                                        resp.role == "err"
-                                        and not has_stream_output
-                                        and (not is_last_candidate)
-                                    ):
-                                        last_err_response = resp
-                                        logger.warning(
-                                            "Chat Model %s returns error response, trying fallback to next provider.",
-                                            candidate_id,
-                                        )
-                                        break
-
-                                    self._sanitize_malformed_tool_calls(resp)
-                                    yield resp
+                                if has_stream_output:
                                     return
-
-                            if has_stream_output:
-                                return
+                            finally:
+                                self._attempt_provider = prev_attempt_provider
                         except EmptyModelOutputError:
                             if has_stream_output:
                                 logger.warning(
@@ -874,7 +989,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     if self._is_stop_requested():
                         return
             except _ModelInterruptedBySteering:
-                self.provider = candidates[0]
+                self.provider = initial_provider
                 raise
             except ConversationPersistenceError:
                 raise
@@ -908,28 +1023,34 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     def _sanitize_contexts_for_provider(
         self,
         contexts: list[Message] | list[dict[str, T.Any]],
+        *,
+        provider: Provider | None = None,
     ) -> list[Message] | list[dict[str, T.Any]]:
-        modalities = self.provider.provider_config.get("modalities", None)
+        active_provider = self._resolve_active_provider(provider)
+        modalities = active_provider.provider_config.get("modalities", None)
         if (
             not modalities
         ):  # Unconfigured (None or empty list) defaults to support all modalities
             return contexts
         sanitized_contexts, stats = sanitize_contexts_by_modalities(
             contexts,
-            self.provider.provider_config.get("modalities", None),
+            active_provider.provider_config.get("modalities", None),
         )
         log_context_sanitize_stats(stats)
         return sanitized_contexts
 
-    def _func_tool_for_provider(self) -> ToolSet | None:
+    def _func_tool_for_provider(
+        self, *, provider: Provider | None = None
+    ) -> ToolSet | None:
         tool_set = self.req.func_tool
         if not tool_set:
             return None
-        modalities = self.provider.provider_config.get("modalities", None)
+        active_provider = self._resolve_active_provider(provider)
+        modalities = active_provider.provider_config.get("modalities", None)
         if isinstance(modalities, list) and modalities and "tool_use" not in modalities:
             logger.debug(
                 "Provider %s does not support tool_use, clearing tools for request.",
-                self.provider,
+                active_provider,
             )
             return None
         if self.tool_schema_mode == "skills_like":

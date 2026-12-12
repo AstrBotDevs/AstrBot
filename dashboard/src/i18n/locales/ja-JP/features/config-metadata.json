@@ -1916,6 +1916,47 @@
           "hint": "Gemini 2.5の思考トークン予算を設定します。空欄の場合はモデルの既定値を使用します。参照 https://ai.google.dev/gemini-api/docs/thinking#set-budget"
         }
       },
+      "gm_explicit_cache_enabled": {
+        "description": "Gemini 明示的コンテキストキャッシュを有効化",
+        "hint": "4096 トークン以上の固定システムプロンプトとツール定義に対して Gemini CachedContent を作成し、重複課金を削減します。中継先が未対応の場合は自動的に暗黙キャッシュへフォールバックし、30 分間再試行をスキップします。",
+        "labels": [
+          "オフ（暗黙キャッシュのみ）",
+          "自動（未対応時は 30 分間フォールバック）",
+          "オン"
+        ]
+      },
+      "gm_explicit_cache_ttl": {
+        "description": "Gemini 明示的キャッシュの有効期間（秒）",
+        "hint": "明示的コンテキストキャッシュの保持時間（秒）。既定値は 1800（30 分）、最小 60 秒です。"
+      },
+      "gm_native_tool_images": {
+        "description": "ツール返却画像の送信方式",
+        "hint": "Gemini 3 以降のモデルにツール返却画像を渡す方式を制御します。auto では未設定または公式 Google エンドポイント（googleapis.com）のみ FunctionResponse.parts を使用し、サードパーティー中継プロキシでは画像が黙って破棄されないよう汎用 UserContent 画像パートに自動切替します。",
+        "labels": [
+          "自動（公式はネイティブ、中継は汎用画像パート）",
+          "常にネイティブ（FunctionResponse.parts）",
+          "常に汎用画像パート（UserContent）"
+        ]
+      },
+      "gm_media_resolution": {
+        "description": "メディア視覚解像度",
+        "hint": "任意の Gemini media_resolution パラメーターです。空欄の場合はモデルの既定値を維持します。細かい文字や高精細スクリーンショットの読み取りには high を推奨します（画像トークン消費が増加します）。",
+        "labels": [
+          "既定（モデル既定値）",
+          "低（low・トークン節約）",
+          "中（medium）",
+          "高（high・文字/スクリーンショット向け）"
+        ]
+      },
+      "enable_prompt_cache_key": {
+        "description": "プロンプトキャッシュのルーティングキーを有効化",
+        "hint": "マルチノード中継や OpenAI 互換ゲートウェイ向けにセッション単位の prompt_cache_key を付与し、同一会話が同じキャッシュノードに振り分けられるようにします。auto の場合は公式 OpenAI エンドポイントのみ有効です。",
+        "labels": [
+          "自動（公式 OpenAI エンドポイントのみ）",
+          "オン（マルチノード中継向け推奨）",
+          "オフ"
+        ]
+      },
       "anth_thinking_config": {
         "description": "思考設定",
         "type": {
