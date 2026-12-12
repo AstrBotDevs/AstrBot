@@ -482,6 +482,10 @@ class AstrBotExporter:
             total_size = 0
 
             try:
+                # Mark confirmed empty roots, not directories whose file exports failed.
+                if not any(full_path.iterdir()):
+                    zf.write(full_path, f"directories/{dir_name}/")
+
                 for root, dirs, files in os.walk(full_path):
                     root_path = Path(root)
                     # Skip bytecode and rebuildable plugin cache directories
