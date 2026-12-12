@@ -23,22 +23,22 @@
             "useTemplateSse": "Шаблон SSE",
             "sync": "Синхронизировать"
         },
-  "empty": "MCP-сервера не найдены. Нажмите «Добавить сервер».",
-  "searchPlaceholder": "Поиск MCP-серверов...",
-  "noSearchResult": "Подходящие MCP-серверы не найдены",
-  "select": "Выбрать",
-  "selectServer": "Выбрать сервер {name}",
-  "selectAll": "Выбрать все",
-  "clearSelection": "Снять выбор",
-  "deleteSelected": "Удалить выбранные ({count})",
-  "cancel": "Отмена",
-  "batchDeleteTitle": "Удалить MCP-серверы",
-  "batchDeleteMessage": "Удалить выбранные MCP-серверы ({count})? Это действие нельзя отменить.",
-  "batchDeleteConfirm": "Удалить ({count})",
-  "batchDeleteSuccess": "Удалено MCP-серверов: {count}",
-  "batchDeletePartial": "Удалено: {succeeded}, ошибок: {failed}",
-  "status": {
-    "installed": "Установленные",
+        "empty": "MCP-сервера не найдены. Нажмите «Добавить сервер».",
+        "searchPlaceholder": "Поиск MCP-серверов...",
+        "noSearchResult": "Подходящие MCP-серверы не найдены",
+        "select": "Выбрать",
+        "selectServer": "Выбрать сервер {name}",
+        "selectAll": "Выбрать все",
+        "clearSelection": "Снять выбор",
+        "deleteSelected": "Удалить выбранные ({count})",
+        "cancel": "Отмена",
+        "batchDeleteTitle": "Удалить MCP-серверы",
+        "batchDeleteMessage": "Удалить выбранные MCP-серверы ({count})? Это действие нельзя отменить.",
+        "batchDeleteConfirm": "Удалить ({count})",
+        "batchDeleteSuccess": "Удалено MCP-серверов: {count}",
+        "batchDeletePartial": "Удалено: {succeeded}, ошибок: {failed}",
+        "status": {
+            "installed": "Установленные",
             "noTools": "Нет доступных инструментов",
             "availableTools": "Доступные инструменты",
             "connected": "Подключен",
@@ -48,6 +48,7 @@
         }
     },
     "functionTools": {
+        "confirmDeleteSavedSettings": "Удалить сохранённое глобальное разрешение и состояние отключения для {name}?",
         "title": "Функции (Tools)",
         "buttons": {
             "view": "Показать инструменты"
@@ -57,35 +58,23 @@
         "description": "Описание функции",
         "parameters": "Параметры",
         "noParameters": "У этого инструмента нет параметров",
-        "filter": {
-            "showBuiltin": "Показать встроенные"
-        },
         "table": {
             "paramName": "Параметр",
             "type": "Тип",
             "description": "Описание",
             "required": "Обяз.",
-            "origin": "Источник",
             "originName": "Имя источника",
-            "readonly": "Только чтение",
             "permission": "Доступ",
             "permissionAdmin": "Админ",
             "permissionMember": "Все",
             "permissionEveryone": "Все",
-            "permissionBuiltin": "Встроенный",
+            "unregistered": "Не зарегистрирован",
+            "savedInactive": "Сохранён как отключённый",
+            "deleteSavedSettings": "Удалить сохранённые настройки {name}",
             "actions": "Действия"
         },
-        "configTags": {
-            "tooltipTitle": "Этот инструмент включен в файле конфигурации {config}, потому что:",
-            "conditions": {
-                "truthy": "{key} включен",
-                "equals": "{key} = {expected}",
-                "in": "{key} соответствует {expected}",
-                "fallback": "Текущее значение {key}: {actual}"
-            }
-        },
         "summary": {
-            "total": "Всего",
+            "total": "Зарегистрировано",
             "active": "Активно",
             "inactive": "Неактивно"
         }
@@ -110,25 +99,50 @@
             "title": "Добавление MCP-сервера",
             "editTitle": "Редактирование MCP-сервера",
             "fields": {
+                "transport": "Транспорт",
+                "command": "Команда",
+                "args": "Аргументы",
+                "argument": "Аргумент {index}",
+                "env": "Переменные окружения",
+                "cwd": "Рабочий каталог",
+                "url": "URL сервера",
+                "authentication": "Аутентификация",
+                "authNone": "Нет",
+                "bearerToken": "Bearer-токен",
+                "advanced": "Расширенные настройки",
+                "headers": "Дополнительные заголовки HTTP",
+                "timeout": "Тайм-аут соединения (секунды)",
+                "readTimeout": "Тайм-аут чтения SSE (секунды)",
+                "commandRequired": "Введите команду",
+                "urlRequired": "Введите URL",
+                "tokenRequired": "Введите Bearer-токен",
                 "name": "Название сервера",
                 "nameRequired": "Название обязательно",
                 "enable": "Подключить после сохранения",
                 "config": "Конфигурация сервера"
             },
             "errors": {
+                "keyValue": "Введите одну пару key=value на строку.",
+                "url": "Введите действительный URL HTTP или HTTPS.",
+                "timeout": "Тайм-аут должен быть больше нуля.",
                 "configEmpty": "Конфигурация не может быть пустой",
                 "jsonFormat": "Ошибка формата JSON: {error}",
                 "jsonParse": "Ошибка разбора JSON: {error}"
             },
             "buttons": {
+                "addArgument": "Добавить аргумент",
+                "removeArgument": "Удалить аргумент",
+                "importJson": "Импортировать JSON",
                 "cancel": "Отмена",
                 "save": "Сохранить",
                 "testConnection": "Тест связи",
                 "sync": "Синхронизировать"
             },
             "tips": {
+                "nameLockedAfterSave": "После сохранения изменить название сервера здесь нельзя.",
+                "keyValue": "Введите одну пару key=value на строку.",
                 "timeoutConfig": "Тайм-аут вызова инструментов настраивается отдельно на странице конфигурации",
-                "transportRecommendation": "Рекомендуется сначала использовать режим Streamable HTTP или SSE. Режим stdio запускает локальный процесс на хосте AstrBot и подходит только для доверенных MCP-серверов."
+                "connectionRisk": "Подключение к внешним MCP-серверам может создавать риски для безопасности. Подключайтесь только к тем MCP-серверам, которым доверяете."
             }
         },
         "serverDetail": {
@@ -140,43 +154,7 @@
                 "importConfig": "Импортировать конфиг"
             }
         },
-        "confirmDelete": "Вы уверены, что хотите удалить сервер «{name}»?",
-        "syncProvider": {
-            "title": "Синхронизация MCP",
-            "subtitle": "Загрузка конфигурации MCP-серверов от провайдера",
-            "steps": {
-                "selectProvider": "Шаг 1: Провайдер",
-                "configureAuth": "Шаг 2: Авторизация",
-                "syncServers": "Шаг 3: Синхронизация"
-            },
-            "providers": {
-                "modelscope": "ModelScope",
-                "description": "ModelScope — это сообщество моделей с открытым исходным кодом, предоставляющее различные MCP-сервера для AI-сервисов"
-            },
-            "fields": {
-                "provider": "Выберите провайдера",
-                "accessToken": "Токен доступа",
-                "tokenRequired": "Токен обязателен",
-                "tokenHint": "Введите ваш токен доступа ModelScope"
-            },
-            "buttons": {
-                "cancel": "Отмена",
-                "previous": "Назад",
-                "next": "Далее",
-                "sync": "Начать",
-                "getToken": "Получить токен"
-            },
-            "status": {
-                "selectProvider": "Пожалуйста, выберите провайдера MCP-серверов",
-                "enterToken": "Введите токен для продолжения",
-                "readyToSync": "Готов к синхронизации"
-            },
-            "messages": {
-                "syncSuccess": "MCP-сервера успешно синхронизированы!",
-                "syncError": "Ошибка синхронизации: {error}",
-                "tokenHelp": "Как получить токен ModelScope? Нажмите кнопку справа для инструкции"
-            }
-        }
+        "confirmDelete": "Вы уверены, что хотите удалить сервер «{name}»?"
     },
     "messages": {
         "getServersError": "Ошибка получения списка серверов: {error}",
@@ -196,11 +174,11 @@
         "configParseError": "Ошибка разбора конфигурации: {error}",
         "noAvailableConfig": "Конфигурация отсутствует",
         "toggleToolSuccess": "Статус инструмента изменен!",
-        "toggleToolReadonly": "Встроенные инструменты доступны только для чтения и не могут быть включены или выключены.",
         "toggleToolError": "Не удалось изменить статус: {error}",
         "updateToolPermissionSuccess": "Доступ к {name} обновлён",
         "updateToolPermissionFailed": "Не удалось обновить доступ к инструменту",
-        "updateToolPermissionBuiltin": "Встроенные инструменты не поддерживают настройку доступа.",
+        "deleteSavedToolSettingsSuccess": "Сохранённые настройки инструмента удалены",
+        "deleteSavedToolSettingsError": "Не удалось удалить сохранённые настройки инструмента",
         "testError": "Ошибка теста связи: {error}"
     },
     "syncProvider": {

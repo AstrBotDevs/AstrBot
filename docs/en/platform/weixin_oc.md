@@ -26,7 +26,9 @@ AstrBot supports connecting a personal WeChat account through the `Personal WeCh
 3. Click `Add Adapter` above the bot list.
 4. Select `Personal WeChat`.
 5. The login QR code is shown directly. Scan it with WeChat on your phone and confirm the login inside WeChat.
-6. After login succeeds, click `Save`.
+6. If WeChat shows a numeric code, enter it in the setup dialog and submit it. To reconnect an existing bot, enter the code in its QR dialog in the bot list.
+   If the connection drops while submitting the code, re-enter it in the same dialog.
+7. After login succeeds, click `Save`.
 
 ## Configuration Notes
 
@@ -51,7 +53,7 @@ After you select `Personal WeChat`, AstrBot automatically requests a login QR co
 After login succeeds and the bot is saved, AstrBot will automatically persist the login state. On later restarts, if the session is still valid, you usually do not need to scan again.
 
 > [!NOTE]
-> If the QR code expires, close and reopen the create-bot dialog, or select `Personal WeChat` again to request a new QR code.
+> If the QR code expires or WeChat blocks further code attempts, click `Get a new QR code` and scan again. If WeChat reports the account is already linked, use the existing bot.
 
 ## Verification
 

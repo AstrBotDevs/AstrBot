@@ -23,7 +23,7 @@ async def require_system_scope(request: Request) -> AuthContext:
     return await require_scope(request, "system")
 
 
-def get_service(request: Request) -> ApiKeyService:
+async def get_service(request: Request) -> ApiKeyService:
     return request.app.state.services.api_keys
 
 

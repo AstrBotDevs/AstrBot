@@ -24,7 +24,7 @@ _FOOTNOTE_LABEL_RE = re.compile(
     r"^(?:\d{1,3}|[ivxlcdm]{1,8}|[*†‡§¶]|↩|↑|back|return|返回|回到正文)$", re.I
 )
 _FOOTNOTE_HREF_RE = re.compile(
-    r"(?:^#|[#/_-](?:fn|footnote|note|noteref|backlink|return|filepos)\b)", re.I
+    r"[#/_-](?:fn|footnote|note|noteref|backlink|return|filepos)\b", re.I
 )
 _DOTTED_TOC_RE = re.compile(r"^\s*.+?\.{2,}\s*(?:\d+|[ivxlcdm]+)\s*$", re.I)
 _SEP_RE = re.compile(r"^\s*(?:[-=*_]){3,}\s*$")
@@ -51,6 +51,8 @@ def _n(s: str) -> str:
 
 def _is_internal(href: str) -> bool:
     href = html.unescape(href).strip().lower()
+    if href.startswith("//") or re.match(r"^[a-z][a-z0-9+.-]*:", href):
+        return False
     return (
         href.startswith("#")
         or href.endswith(".html")

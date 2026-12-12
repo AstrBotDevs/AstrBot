@@ -1,8 +1,10 @@
-import sys
 import typing as T
+from collections.abc import Mapping
+from typing import override
 
 import astrbot.core.message.components as Comp
-from astrbot.core import logger, sp
+from astrbot.core import astrbot_config, logger, sp
+from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import (
     LLMResponse,
@@ -15,11 +17,6 @@ from ...response import AgentResponseData
 from ...run_context import ContextWrapper, TContext
 from ..base import AgentResponse, AgentState, BaseAgentRunner
 from .dify_api_client import DifyAPIClient
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
 
 
 class DifyAgentRunner(BaseAgentRunner[TContext]):
@@ -181,7 +178,17 @@ class DifyAgentRunner(BaseAgentRunner[TContext]):
         match self.api_type:
             case "chat" | "agent" | "chatflow":
                 if not prompt:
-                    prompt = "请描述这张图片。"
+                    locale = get_config_locale(astrbot_config)
+                    agent_ctx = getattr(self, "run_context", None)
+                    ctx_obj = getattr(agent_ctx, "context", None)
+                    ctx = getattr(ctx_obj, "context", None)
+                    event = getattr(ctx_obj, "event", None)
+                    if ctx is not None and hasattr(ctx, "get_config"):
+                        umo = getattr(event, "unified_msg_origin", None)
+                        cfg = ctx.get_config(umo=umo)
+                        if isinstance(cfg, Mapping):
+                            locale = get_config_locale(cfg)
+                    prompt = translate("dify_image_default_prompt", locale=locale)
 
                 async for chunk in self.api_client.chat_messages(
                     inputs={
@@ -235,6 +242,15 @@ class DifyAgentRunner(BaseAgentRunner[TContext]):
                 ):
                     logger.debug(f"dify workflow resp chunk: {chunk}")
                     match chunk["event"]:
+                        case "error":
+                            logger.error(
+                                f"Dify workflow error (status: {chunk.get('status')}, "
+                                f"code: {chunk.get('code')}): "
+                                f"{chunk.get('message') or 'No error details provided.'}"
+                            )
+                            raise Exception(
+                                "Dify workflow execution failed. Please contact the administrator."
+                            )
                         case "workflow_started":
                             logger.info(
                                 f"Dify 工作流(ID: {chunk['workflow_run_id']})开始运行。"
@@ -258,18 +274,27 @@ class DifyAgentRunner(BaseAgentRunner[TContext]):
                                 f"Dify 工作流(ID: {chunk['workflow_run_id']})运行结束"
                             )
                             logger.debug(f"Dify 工作流结果：{chunk}")
-                            if chunk["data"]["error"]:
+                            status = chunk["data"].get("status")
+                            if chunk["data"].get("error") or status not in (
+                                "succeeded",
+                                "partial-succeeded",
+                            ):
                                 logger.error(
-                                    f"Dify 工作流出现错误：{chunk['data']['error']}"
+                                    f"Dify workflow failed (status: {status}): "
+                                    f"{chunk['data'].get('error') or 'No error details provided.'}"
                                 )
                                 raise Exception(
-                                    f"Dify 工作流出现错误：{chunk['data']['error']}"
+                                    "Dify workflow execution failed. Please contact the administrator."
                                 )
                             if self.workflow_output_key not in chunk["data"]["outputs"]:
                                 raise Exception(
                                     f"Dify 工作流的输出不包含指定的键名：{self.workflow_output_key}"
                                 )
                             result = chunk
+                if not result:
+                    raise Exception(
+                        "Dify workflow stream ended without a successful workflow_finished event."
+                    )
             case _:
                 raise Exception(f"未知的 Dify API 类型：{self.api_type}")
 
@@ -283,6 +308,13 @@ class DifyAgentRunner(BaseAgentRunner[TContext]):
         self.final_llm_resp = LLMResponse(role="assistant", result_chain=chain)
         self._transition_state(AgentState.DONE)
 
+        if self.final_llm_resp.role == "assistant":
+            try:
+                await self.agent_hooks.on_llm_response(
+                    self.run_context, self.final_llm_resp
+                )
+            except Exception as e:
+                logger.error(f"Error in on_llm_response hook: {e}", exc_info=True)
         try:
             await self.agent_hooks.on_agent_done(self.run_context, self.final_llm_resp)
         except Exception as e:
