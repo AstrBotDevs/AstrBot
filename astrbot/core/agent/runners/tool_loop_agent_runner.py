@@ -38,7 +38,7 @@ from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent.tool_image_cache import CachedImage, tool_image_cache
 from astrbot.core.agent_output_content import content_from_chain
 from astrbot.core.exceptions import ConversationPersistenceError, EmptyModelOutputError
-from astrbot.core.message.components import Face, Image
+from astrbot.core.message.components import Face, Image, Plain
 from astrbot.core.provider.entities import (
     LLMResponse,
     ProviderRequest,
@@ -207,12 +207,17 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     encrypted=llm_resp.reasoning_signature,
                 )
             )
-        history_parts = [llm_resp.completion_text] if llm_resp.completion_text else []
         if llm_resp.result_chain:
-            history_parts.extend(
-                f"[{component.__class__.__name__}]"
-                for component in llm_resp.result_chain.chain
-                if isinstance(component, (Face, Image))
+            history_parts = []
+            for component in llm_resp.result_chain.chain:
+                if isinstance(component, Plain):
+                    if component.text:
+                        history_parts.append(component.text)
+                elif isinstance(component, (Face, Image)):
+                    history_parts.append(f"[{component.__class__.__name__}]")
+        else:
+            history_parts = (
+                [llm_resp.completion_text] if llm_resp.completion_text else []
             )
         if history_parts:
             parts.append(TextPart(text=" ".join(history_parts)))
