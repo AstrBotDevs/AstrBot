@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libavcodec-extra \
     fonts-noto-cjk \
+    fonts-noto-color-emoji \
     curl \
     gnupg \
     git \
