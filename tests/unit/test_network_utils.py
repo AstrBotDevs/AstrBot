@@ -5,6 +5,18 @@ import pytest
 from astrbot.core.utils import network_utils
 
 
+def test_connection_error_stops_at_repeated_cause() -> None:
+    original = ValueError("invalid response")
+    wrapper = RuntimeError("provider failed")
+    wrapper.__cause__ = original
+    original.__cause__ = wrapper
+
+    assert not network_utils.is_connection_error(wrapper)
+
+    original.__cause__ = TimeoutError()
+    assert network_utils.is_connection_error(wrapper)
+
+
 def test_create_proxy_client_reuses_shared_ssl_context(
     monkeypatch: pytest.MonkeyPatch,
 ):

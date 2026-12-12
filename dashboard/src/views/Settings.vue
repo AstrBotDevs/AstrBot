@@ -23,7 +23,8 @@
                 </button>
             </nav>
 
-            <main class="settings-main">
+            <main class="settings-main pe-3">
+            <v-form ref="systemConfigForm" @submit.prevent>
                 <v-slide-y-reverse-transition>
                     <div v-if="systemConfigRestartRequired" class="system-config-restart-bar" role="status">
                         <div class="system-config-restart-bar__inner">
@@ -98,6 +99,23 @@
                     </div>
                     <div class="settings-section__content">
                         <div class="settings-list-card">
+                            <div class="settings-item">
+                                <div class="settings-item__label">
+                                    <div class="settings-item__title">{{ tm('chatNavigation.title') }}</div>
+                                    <div class="settings-item__subtitle">{{ tm('chatNavigation.subtitle') }}</div>
+                                </div>
+                                <div class="settings-item__control">
+                                    <v-switch
+                                        :model-value="customizer.chatNavigationInSidebar"
+                                        @update:model-value="customizer.SET_CHAT_NAVIGATION_IN_SIDEBAR(Boolean($event))"
+                                        :aria-label="tm('chatNavigation.title')"
+                                        color="primary"
+                                        inset
+                                        hide-details
+                                        density="compact"
+                                    />
+                                </div>
+                            </div>
                             <div class="settings-item settings-item--color">
                                 <div class="settings-item__label">
                                     <div class="settings-item__title">{{ tm('theme.customize.title') }}</div>
@@ -209,6 +227,18 @@
                     </div>
                     <div class="settings-section__content">
                         <div class="settings-list-card">
+                            <div class="settings-item">
+                                <div class="settings-item__label">
+                                    <div class="settings-item__title">{{ tm('system.onboarding.title') }}</div>
+                                    <div class="settings-item__subtitle">{{ tm('system.onboarding.subtitle') }}</div>
+                                </div>
+                                <div class="settings-item__control">
+                                    <v-btn color="primary" variant="tonal" prepend-icon="mdi-restart" to="/chat/onboarding">
+                                        {{ tm('system.onboarding.button') }}
+                                    </v-btn>
+                                </div>
+                            </div>
+
                             <div class="settings-item">
                                 <div class="settings-item__label">
                                     <div class="settings-item__title">{{ tm('system.backup.title') }}</div>
@@ -479,6 +509,7 @@
                         </div>
                     </div>
                 </section>
+            </v-form>
             </main>
         </div>
     </div>
@@ -513,6 +544,7 @@ import { copyToClipboard } from '@/utils/clipboard';
 import { useI18n, useModuleI18n } from '@/i18n/composables';
 import { useTheme } from 'vuetify';
 import { PurpleTheme } from '@/theme/LightTheme';
+import { useCustomizerStore } from '@/stores/customizer';
 import { useToastStore } from '@/stores/toast';
 import { askForConfirmation, useConfirmDialog } from '@/utils/confirmDialog';
 
@@ -520,6 +552,7 @@ const { tm } = useModuleI18n('features/settings');
 const { tm: tmMeta } = useModuleI18n('features/config-metadata');
 const { t, locale } = useI18n();
 const toastStore = useToastStore();
+const customizer = useCustomizerStore();
 const confirmDialog = useConfirmDialog();
 const theme = useTheme();
 
@@ -573,6 +606,7 @@ const newApiKeyExpiresInDays = ref(30);
 const newApiKeyScopes = ref(['bot', 'provider', 'im', 'chat', 'file']);
 const createdApiKeyPlaintext = ref('');
 const systemConfigData = ref({});
+const systemConfigForm = ref(null);
 const systemConfigMetadata = ref({});
 const systemConfigLoading = ref(false);
 const systemConfigSaving = ref(false);
@@ -778,12 +812,15 @@ const systemConfigGroups = computed(() => {
         ]),
         createGroup('tempStorage', [
             'temp_dir_max_size'
+        ]),
+        createGroup('usageData', [
+            'disable_metrics'
         ])
     ].filter((group) => Object.keys(group.metadata[group.key].items).length > 0);
 });
 
 const generalSystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
-    group.key === 'runtime' || group.key === 'logs' || group.key === 'tempStorage'
+    group.key === 'runtime' || group.key === 'logs' || group.key === 'tempStorage' || group.key === 'usageData'
 )));
 const networkSystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
     group.key === 'network'
@@ -873,6 +910,9 @@ const loadSystemConfig = async () => {
 
 const saveSystemConfig = async (configOverride = null, headers = {}, allow2faPrompt = true) => {
     if (systemConfigSaving.value || systemConfigLoading.value) return { success: false };
+    if (!configOverride && systemConfigForm.value && !(await systemConfigForm.value.validate()).valid) {
+        return { success: false };
+    }
 
     systemConfigSaving.value = true;
     const configPayload = JSON.parse(JSON.stringify(configOverride || systemConfigData.value || {}));
@@ -1220,7 +1260,7 @@ onUnmounted(() => {
     min-height: 34px;
     padding: 6px 9px 6px 12px;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--astrbot-radius-control);
     background: transparent;
     color: rgba(var(--v-theme-on-surface), 0.64);
     cursor: pointer;
@@ -1255,17 +1295,6 @@ onUnmounted(() => {
     background: rgba(var(--v-theme-on-surface), 0.07);
     color: rgb(var(--v-theme-on-surface));
     font-weight: 760;
-}
-
-.settings-nav__item--active::before {
-    position: absolute;
-    top: 8px;
-    bottom: 8px;
-    left: 0;
-    width: 2px;
-    border-radius: 999px;
-    background: rgba(var(--v-theme-on-surface), 0.52);
-    content: "";
 }
 
 .settings-nav__item--active .settings-nav__icon {
@@ -1307,7 +1336,7 @@ onUnmounted(() => {
 .settings-list-card {
     overflow: hidden;
     border: 1px solid var(--settings-border);
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-card);
     background: rgb(var(--v-theme-surface));
     box-shadow: none;
 }
@@ -1390,12 +1419,12 @@ onUnmounted(() => {
 
 .settings-item__control :deep(.v-btn) {
     min-height: 36px;
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-control);
     font-size: 0.86rem;
 }
 
 .settings-item__control :deep(.v-field) {
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-control);
     background-color: transparent;
 }
 
@@ -1449,7 +1478,7 @@ onUnmounted(() => {
     padding-bottom: 0 !important;
     overflow: hidden !important;
     border: 1px solid var(--settings-border) !important;
-    border-radius: 10px !important;
+    border-radius: var(--astrbot-radius-card) !important;
     background: rgb(var(--v-theme-surface)) !important;
     box-shadow: none !important;
 }
@@ -1490,7 +1519,7 @@ onUnmounted(() => {
 
 .api-key-panel :deep(.v-field),
 .api-key-panel :deep(.v-btn) {
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-control);
 }
 
 .api-key-panel :deep(.v-field) {
@@ -1519,7 +1548,7 @@ onUnmounted(() => {
 .api-key-scope-list {
     overflow: hidden;
     border: 1px solid var(--settings-border);
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-card);
 }
 
 .api-key-scope-item {
@@ -1596,7 +1625,7 @@ onUnmounted(() => {
     width: 100%;
     overflow-x: auto;
     border: 1px solid var(--settings-border);
-    border-radius: 10px;
+    border-radius: var(--astrbot-radius-card);
 }
 
 .settings-table-wrap :deep(.v-table) {
@@ -1656,7 +1685,7 @@ onUnmounted(() => {
     z-index: 30;
     width: min(420px, calc(100vw - 48px));
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--astrbot-radius-card);
     background:
         linear-gradient(rgba(var(--v-theme-on-surface), 0.055), rgba(var(--v-theme-on-surface), 0.055)),
         rgba(var(--v-theme-surface), 0.74);
@@ -1694,7 +1723,7 @@ onUnmounted(() => {
     flex: 0 0 auto;
     min-height: 32px;
     border: 0;
-    border-radius: 9px;
+    border-radius: var(--astrbot-radius-control);
     color: rgba(var(--v-theme-on-surface), 0.76) !important;
     background-color: rgba(var(--v-theme-on-surface), 0.1) !important;
     box-shadow: none !important;

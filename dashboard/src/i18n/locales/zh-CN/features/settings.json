@@ -2,6 +2,10 @@
   "page": {
     "title": "设置"
   },
+  "chatNavigation": {
+    "title": "在侧边栏显示 Chat 入口",
+    "subtitle": "将顶部 Chat 入口移至侧边栏“系统”上方。桌面端点击后，主导航收窄为图标栏，旁边显示聊天会话列表；点击左箭头返回。仅保存在当前浏览器。"
+  },
   "sections": {
     "general": {
       "title": "常规"
@@ -43,24 +47,22 @@
     "restartRequired": "系统配置已保存。部分配置需要重启 AstrBot 后才会生效。",
     "groups": {
       "runtime": {
-        "title": "基础运行",
-        "subtitle": "时区与外部回调地址。"
+        "title": "基础运行"
       },
       "network": {
-        "title": "代理与依赖源",
-        "subtitle": "运行时代理、Python 依赖安装参数和 PyPI 源。"
+        "title": "代理与依赖源"
       },
       "webuiSecurity": {
-        "title": "WebUI 安全",
-        "subtitle": "HTTPS、代理头、登录限速与 TOTP。"
+        "title": "WebUI 安全"
       },
       "logs": {
-        "title": "日志",
-        "subtitle": "控制台日志、文件日志和 Trace 文件日志。"
+        "title": "日志"
       },
       "tempStorage": {
-        "title": "缓存",
-        "subtitle": "临时目录自动清理阈值。"
+        "title": "缓存"
+      },
+      "usageData": {
+        "title": "用户改进计划"
       }
     },
     "timePreview": {
@@ -126,6 +128,11 @@
   },
   "system": {
     "title": "系统",
+    "onboarding": {
+      "title": "首次使用引导",
+      "subtitle": "重新配置模型和消息平台，并通过 ChatUI 试聊。现有配置会保留。",
+      "button": "重新进入首次引导"
+    },
     "restart": {
       "title": "重启",
       "subtitle": "重启 AstrBot",

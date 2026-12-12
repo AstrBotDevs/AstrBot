@@ -1,6 +1,5 @@
 import asyncio
 from collections import defaultdict, deque
-from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta
 
 from astrbot.core import logger
@@ -43,7 +42,7 @@ class RateLimitStage(Stage):
     async def process(
         self,
         event: AstrMessageEvent,
-    ) -> None | AsyncGenerator[None, None]:
+    ) -> None:
         """检查并处理限流逻辑。如果触发限流，流水线会 stall 并在窗口期后自动恢复。
 
         Args:
