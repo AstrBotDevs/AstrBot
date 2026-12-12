@@ -171,15 +171,33 @@ class TemplateManager:
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
 
-    def update_template(self, name: str, content: str) -> None:
+    def update_template(self, name: str, content: str) -> str | None:
         """更新一个模板。此操作始终写入用户目录。
         如果更新的是一个内置模板，此操作实际上会在用户目录中创建一个修改后的副本，
-        从而实现对内置模板的“覆盖”。
+        从而实现对内置模板的“覆盖”。返回写入前的用户覆盖内容。
         """
         validate_template_content(content, strict=True)
         path = self._get_user_template_path(name)
+        previous_content = self._read_file(path) if os.path.exists(path) else None
+        if previous_content is None:
+            self.get_template(name)
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
+        return previous_content
+
+    def restore_template(
+        self, name: str, content: str | None, expected_content: str
+    ) -> None:
+        """仅在本次写入仍是最新内容时恢复更新前的用户覆盖。"""
+        path = self._get_user_template_path(name)
+        current_content = self._read_file(path) if os.path.exists(path) else None
+        if current_content != expected_content:
+            return
+        if content is None:
+            os.remove(path)
+        else:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
 
     def delete_template(self, name: str) -> None:
         """仅删除用户目录中的模板文件。
