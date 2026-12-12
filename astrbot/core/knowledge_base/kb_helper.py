@@ -367,6 +367,7 @@ class KBHelper:
                         effective_chunker = MarkdownChunker(
                             chunk_size=chunk_size,
                             chunk_overlap=chunk_overlap,
+                            max_heading_depth=self.kb.max_heading_depth,
                         )
                         logger.info(
                             f"Using MarkdownChunker for structured document "

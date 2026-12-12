@@ -6885,6 +6885,12 @@ components:
           type: integer
         chunk_overlap:
           type: integer
+        max_heading_depth:
+          type: integer
+          minimum: 1
+          maximum: 6
+          default: 4
+          description: Deepest Markdown heading level used to split future uploads.
         top_k_dense:
           type: integer
         top_k_sparse:
