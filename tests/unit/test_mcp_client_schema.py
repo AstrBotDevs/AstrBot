@@ -1,3 +1,4 @@
+import copy
 import importlib.metadata
 import re
 from types import SimpleNamespace
@@ -89,6 +90,7 @@ class TestNormalizeMcpInputSchema:
             "default": literal,
             "examples": [literal],
         }
+        expected = copy.deepcopy(values)
         schema = {
             "type": "object",
             "properties": {
@@ -103,7 +105,7 @@ class TestNormalizeMcpInputSchema:
 
         nested = normalized["properties"]["default"]
         assert nested["required"] == ["payload"]
-        assert nested["properties"]["payload"] == values
+        assert nested["properties"]["payload"] == expected
 
     def test_ignores_non_boolean_required_values_and_non_dict_properties(self):
         schema = {
