@@ -1,5 +1,6 @@
 import asyncio
 from collections import defaultdict, deque
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 
 from astrbot.core import logger
@@ -54,6 +55,33 @@ class RateLimitStage(Stage):
 
         """
         if self.rate_limit_count <= 0:
+            return
+
+        # Exempt non-interactive blank OneBot v11 notice events (e.g.
+        # input_status, emoji reaction notices, recall notices) from consuming
+        # chat rate-limit quota while keeping pokes, media, text, and commands
+        # rate-limited normally.
+        message_obj = getattr(event, "message_obj", None)
+        raw_message = getattr(message_obj, "raw_message", None)
+        if (
+            isinstance(raw_message, Mapping)
+            and raw_message.get("post_type") == "notice"
+            and raw_message.get("sub_type") != "poke"
+            and not (getattr(event, "message_str", "") or "").strip()
+            and not getattr(message_obj, "message", None)
+            and not (
+                callable(getattr(event, "get_extra", None))
+                and event.get_extra("_consumed_wake_prefix")
+            )
+            and not (
+                callable(getattr(event, "is_button_interaction", None))
+                and event.is_button_interaction()
+            )
+            and not (
+                callable(getattr(event, "get_ui_interaction", None))
+                and event.get_ui_interaction() is not None
+            )
+        ):
             return
 
         umo = event.unified_msg_origin
