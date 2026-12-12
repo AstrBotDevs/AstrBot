@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 from astrbot.core.config import VERSION
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.http_ssl import build_tls_connector
-from astrbot.core.utils.io import save_temp_img
+from astrbot.core.utils.io import preserve_encoded_url, save_temp_img
 
 from . import RenderStrategy
 
@@ -1101,7 +1101,7 @@ class ImageBlock(MarkdownBlock):
                     connector=build_tls_connector(),
                     timeout=timeout,
                 ) as session,
-                session.get(self.image_url) as response,
+                session.get(preserve_encoded_url(self.image_url)) as response,
             ):
                 if response.status != 200:
                     logger.warning(
