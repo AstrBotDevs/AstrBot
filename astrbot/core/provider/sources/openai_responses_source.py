@@ -350,6 +350,14 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        retention = self.provider_config.get("prompt_cache_retention")
+        if (
+            isinstance(retention, str)
+            and (normalized := retention.strip().lower()) in {"in_memory", "24h"}
+            and "prompt_cache_retention" not in payloads
+            and "prompt_cache_retention" not in extra_body
+        ):
+            extra_body["prompt_cache_retention"] = normalized
 
         async with chat_request(
             self,
@@ -425,6 +433,14 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        retention = self.provider_config.get("prompt_cache_retention")
+        if (
+            isinstance(retention, str)
+            and (normalized := retention.strip().lower()) in {"in_memory", "24h"}
+            and "prompt_cache_retention" not in payloads
+            and "prompt_cache_retention" not in extra_body
+        ):
+            extra_body["prompt_cache_retention"] = normalized
 
         async with chat_request(
             self,

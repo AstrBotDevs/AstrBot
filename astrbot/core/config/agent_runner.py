@@ -20,7 +20,7 @@ AGENT_RUNNER_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
         },
         "compression": {
             "max_turns": -1,
-            "trim_turns": 1,
+            "trim_turns": 0,
             "overflow_strategy": "llm_compress",
             "instruction": "",
             "keep_recent_ratio": 0.15,
@@ -113,9 +113,19 @@ def resolve_context_compression_config(
         The input mapping is not modified.
     """
     max_turns = compression_config.get("max_turns", -1)
-    trim_turns = compression_config.get("trim_turns", 1)
+    raw_trim_turns = compression_config.get("trim_turns", 0)
+    if max_turns > 0 and (raw_trim_turns is None or raw_trim_turns <= 0):
+        # Default to a 20% hysteresis batch so turn-limit trimming preserves
+        # KV-cache prefix stability across multiple subsequent turns.
+        trim_turns = max(1, round(max_turns * 0.2))
+    else:
+        trim_turns = (
+            raw_trim_turns
+            if isinstance(raw_trim_turns, int) and raw_trim_turns > 0
+            else 1
+        )
     dequeue_turns = min(
-        max(1, trim_turns), max_turns - 1 if max_turns > 0 else trim_turns
+        max(1, trim_turns), max_turns - 1 if max_turns > 1 else trim_turns
     )
     return {
         "context_limit_reached_strategy": compression_config.get(
@@ -196,6 +206,6 @@ def normalize_agent_runner(agent_runner: object) -> dict[str, Any]:
             normalized["model"]["request_max_retries"] = 1
         if normalized["misc"]["max_steps"] < 1:
             normalized["misc"]["max_steps"] = 1
-        if normalized["compression"]["trim_turns"] < 1:
-            normalized["compression"]["trim_turns"] = 1
+        if normalized["compression"]["trim_turns"] < 0:
+            normalized["compression"]["trim_turns"] = 0
     return {"runner_type": runner_type, "config": normalized}

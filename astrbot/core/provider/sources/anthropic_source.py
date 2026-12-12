@@ -44,6 +44,7 @@ class ProviderAnthropic(Provider):
         65536  # TODO: Latest Claude models all supports 128k max output
     )
     _PROMPT_CACHE_CONTROL = {"type": "ephemeral"}
+    _PROMPT_CACHE_TTL_EXTENDED = "1h"
 
     @staticmethod
     def _ensure_usable_response(
@@ -562,15 +563,51 @@ class ProviderAnthropic(Provider):
         logger.warning(f"未知的 tool_choice 值: {tool_choice}，已回退为 'auto'")
         return {"type": "auto"}
 
-    @classmethod
-    def _apply_explicit_prompt_cache_breakpoints(cls, payloads: dict) -> None:
+    def _apply_explicit_prompt_cache_breakpoints(self, payloads: dict) -> None:
+        """Attach explicit Anthropic prompt cache breakpoints on tools and system.
+
+        Args:
+            payloads: Outgoing Anthropic Messages API payload updated in place.
+        """
+        provider_config = getattr(self, "provider_config", None) or {}
+        raw_ttl = provider_config.get("anthropic_cache_ttl")
+        cache_control = (
+            {"type": "ephemeral", "ttl": self._PROMPT_CACHE_TTL_EXTENDED}
+            if isinstance(raw_ttl, str)
+            and raw_ttl.strip().lower() == self._PROMPT_CACHE_TTL_EXTENDED
+            else dict(self._PROMPT_CACHE_CONTROL)
+        )
+
+        # Follow Anthropic prefix hierarchy (tools -> system -> messages) so
+        # system edits never invalidate cached tool schemas. Only annotate the
+        # last standard function tool (carrying name + input_schema) so custom
+        # server-side or malformed extra_body tool entries stay untouched.
+        tools = payloads.get("tools")
+        if isinstance(tools, list) and tools:
+            for idx in range(len(tools) - 1, -1, -1):
+                tool = tools[idx]
+                if (
+                    isinstance(tool, dict)
+                    and isinstance(tool.get("name"), str)
+                    and tool["name"]
+                    and "input_schema" in tool
+                ):
+                    if "cache_control" not in tool:
+                        updated_tools = list(tools)
+                        updated_tools[idx] = {
+                            **tool,
+                            "cache_control": dict(cache_control),
+                        }
+                        payloads["tools"] = updated_tools
+                    break
+
         system_blocks = payloads.get("system")
         if not isinstance(system_blocks, list) or not system_blocks:
             return
 
         last_block = system_blocks[-1]
         if isinstance(last_block, dict) and "cache_control" not in last_block:
-            last_block["cache_control"] = dict(cls._PROMPT_CACHE_CONTROL)
+            last_block["cache_control"] = dict(cache_control)
 
     async def _query(
         self,
