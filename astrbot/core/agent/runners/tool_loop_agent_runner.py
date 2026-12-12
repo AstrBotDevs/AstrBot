@@ -29,6 +29,7 @@ from tenacity import (
 from astrbot import logger
 from astrbot.core.agent.event_stream import AgentEventStream
 from astrbot.core.agent.message import (
+    FileURLPart,
     ImageURLPart,
     TextPart,
     ThinkPart,
@@ -398,11 +399,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         request: ProviderRequest,
     ) -> dict[str, T.Any]:
         modalities = self.provider.provider_config.get("modalities", None)
-        if not modalities:  # Unconfigured (None or empty list) defaults to support all modalities for backward compatibility
-            return await request.assemble_context()
-
-        supports_image = "image" in modalities
-        supports_audio = "audio" in modalities
+        supports_image = not modalities or "image" in modalities
+        supports_audio = not modalities or "audio" in modalities
         if supports_image and supports_audio:
             return await request.assemble_context()
 
@@ -590,6 +588,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         request_id = new_event_id()
         await self._flush_pending_response()
         payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
+        parts = self.req.extra_user_content_parts
+        if getattr(self.provider, "supports_file_input", False) is not True:
+            parts = [
+                part
+                for part in parts
+                if not isinstance(part, FileURLPart)
+                and not (isinstance(part, dict) and part.get("type") == "file_url")
+            ]
+        payload["extra_user_content_parts"] = parts
         if self._events.active:
             if completed := self._finish_message():
                 await self._events.emit(completed)
@@ -761,7 +768,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             "conversation_id": (
                 self.req.conversation.cid if self.req.conversation else None
             ),
-            "extra_user_content_parts": self.req.extra_user_content_parts,  # list[ContentPart]
             "abort_signal": self._abort_signal,
             "request_max_retries": self.request_max_retries,
         }
@@ -910,13 +916,27 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         contexts: list[Message] | list[dict[str, T.Any]],
     ) -> list[Message] | list[dict[str, T.Any]]:
         modalities = self.provider.provider_config.get("modalities", None)
-        if (
-            not modalities
-        ):  # Unconfigured (None or empty list) defaults to support all modalities
+        supports_file = getattr(self.provider, "supports_file_input", False) is True
+        if not modalities and (
+            supports_file
+            or not any(
+                isinstance(part, FileURLPart)
+                or (isinstance(part, dict) and part.get("type") == "file_url")
+                for msg in contexts
+                for part in (
+                    msg.content
+                    if isinstance(msg, Message) and isinstance(msg.content, list)
+                    else msg.get("content", [])
+                    if isinstance(msg, dict) and isinstance(msg.get("content"), list)
+                    else ()
+                )
+            )
+        ):
             return contexts
         sanitized_contexts, stats = sanitize_contexts_by_modalities(
             contexts,
-            self.provider.provider_config.get("modalities", None),
+            modalities,
+            supports_file=supports_file,
         )
         log_context_sanitize_stats(stats)
         return sanitized_contexts
@@ -2082,7 +2102,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         "func_tool": param_subset,
                         "model": self.req.model,
                         "session_id": self.req.session_id,
-                        "extra_user_content_parts": self.req.extra_user_content_parts,
                         # tool_choice="required",
                         "abort_signal": self._abort_signal,
                         "request_max_retries": self.request_max_retries,
@@ -2115,7 +2134,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             "func_tool": param_subset,
                             "model": self.req.model,
                             "session_id": self.req.session_id,
-                            "extra_user_content_parts": self.req.extra_user_content_parts,
                             # tool_choice="required",
                             "abort_signal": self._abort_signal,
                             "request_max_retries": self.request_max_retries,

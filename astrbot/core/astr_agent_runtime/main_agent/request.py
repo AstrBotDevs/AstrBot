@@ -4,7 +4,7 @@ import copy
 from pathlib import Path
 
 from astrbot.core import logger
-from astrbot.core.agent.message import TextPart
+from astrbot.core.agent.message import FileURLPart, TextPart
 from astrbot.core.agent_input import (
     CollectedInput,
     InputProcessingSettings,
@@ -157,6 +157,15 @@ async def collect_initial_request(
                             text=f"[File Attachment: name {file_name}, path {file_path}]"
                         )
                     )
+                    if file_path:
+                        req.extra_user_content_parts.append(
+                            FileURLPart(
+                                file_url=FileURLPart.FileURL(
+                                    url=file_path,
+                                    name=file_name,
+                                )
+                            )
+                        )
                 elif isinstance(comp, Video):
                     await media.append_video_attachment(req, comp)
             # quoted message attachments
@@ -227,6 +236,15 @@ async def collect_initial_request(
                                     )
                                 )
                             )
+                            if file_path:
+                                req.extra_user_content_parts.append(
+                                    FileURLPart(
+                                        file_url=FileURLPart.FileURL(
+                                            url=file_path,
+                                            name=file_name,
+                                        )
+                                    )
+                                )
                         elif isinstance(reply_comp, Video):
                             await media.append_video_attachment(
                                 req, reply_comp, quoted=True

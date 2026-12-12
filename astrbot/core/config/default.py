@@ -1362,6 +1362,7 @@ CONFIG_METADATA_2 = {
                             "dangerous_content": "BLOCK_MEDIUM_AND_ABOVE",
                         },
                         "gm_thinking_config": {},
+                        "gm_media_resolution": "AUTO",
                         "proxy": "",
                     },
                     "Anthropic": {
@@ -2766,6 +2767,17 @@ CONFIG_METADATA_2 = {
                             # The form also renders saved keys that have no schema entry.
                             "level": {"invisible": True},
                         },
+                    },
+                    "gm_media_resolution": {
+                        "description": "媒体分辨率",
+                        "type": "string",
+                        "hint": "控制多模态输入（图片、视频、PDF 等文档）的视觉分辨率与词元开销。AUTO 使用模型默认设置。参见 https://ai.google.dev/gemini-api/docs/media-resolution",
+                        "options": [
+                            "AUTO",
+                            "LOW",
+                            "MEDIUM",
+                            "HIGH",
+                        ],
                     },
                     "anth_thinking_config": {
                         "description": "思考配置",
