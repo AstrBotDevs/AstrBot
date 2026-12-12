@@ -365,6 +365,12 @@ class ProviderGoogleGenAI(Provider):
                 ),
                 fallback_levels,
             )
+            request_level = (payloads.get("extra_body") or {}).get("reasoning_effort")
+            if (
+                isinstance(request_level, str)
+                and request_level.upper() in allowed_levels
+            ):
+                thinking_level = request_level
             if isinstance(thinking_level, str) and (
                 thinking_level := thinking_level.strip().upper()
             ) not in {"", "AUTO"}:
@@ -1225,6 +1231,8 @@ class ProviderGoogleGenAI(Provider):
         model = model or self.get_model()
 
         payloads = {"messages": context_query, "model": model}
+        if isinstance(extra_body := kwargs.get("extra_body"), dict) and extra_body:
+            payloads["extra_body"] = dict(extra_body)
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
@@ -1303,6 +1311,8 @@ class ProviderGoogleGenAI(Provider):
         model = model or self.get_model()
 
         payloads = {"messages": context_query, "model": model}
+        if isinstance(extra_body := kwargs.get("extra_body"), dict) and extra_body:
+            payloads["extra_body"] = dict(extra_body)
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 

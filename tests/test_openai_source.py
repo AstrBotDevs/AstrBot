@@ -2616,7 +2616,8 @@ async def test_query_filters_empty_list_content_assistant_message(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
-async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
+@pytest.mark.parametrize("effort", [None, "high"])
+async def test_gemini_openai_thinking_config_on_wire(streaming, effort):
     import json
 
     captured: list[dict] = []
@@ -2660,13 +2661,16 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
         "temperature": 0.4,
         "extra_body": {
             "temperature": 0.9,
-            "google": {"thinking_config": {"thinking_level": "low"}},
+            "google": {
+                "thinking_config": {"thinking_level": "low", "include_thoughts": True}
+            },
         },
     }
     original_custom = copy.deepcopy(raw_custom)
     provider = _make_provider(
         {
             "provider": "google",
+            "api_base": "https://generativelanguage.googleapis.com/v1beta/openai/",
             "model": "gemini-3-pro-preview",
             "custom_extra_body": raw_custom,
         }
@@ -2678,6 +2682,8 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
             "model": "gemini-3-pro-preview",
             "messages": [{"role": "user", "content": "hi"}],
         }
+        if effort:
+            payloads["extra_body"] = {"reasoning_effort": effort}
         if streaming:
             chunks = [c async for c in provider._query_stream(payloads, None)]
             assert chunks[-1].completion_text == "ok"
@@ -2687,8 +2693,12 @@ async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
 
         assert len(captured) == 1
         wire = captured[0]
-        assert "extra_body" not in wire
-        assert wire["google"] == {"thinking_config": {"thinking_level": "low"}}
+        assert "google" not in wire
+        assert wire.get("reasoning_effort") == effort
+        expected_thinking = {"include_thoughts": True}
+        if effort is None:
+            expected_thinking["thinking_level"] = "low"
+        assert wire["extra_body"] == {"google": {"thinking_config": expected_thinking}}
         assert wire["temperature"] == 0.4
         # Original provider_config must remain unmutated.
         assert provider.provider_config["custom_extra_body"] == original_custom
@@ -2706,11 +2716,220 @@ async def test_unwrap_nested_extra_body_handles_multi_level_and_non_dict():
                 "extra_body": {"a": 2, "b": 3},
             }
         }
-        provider._apply_provider_specific_request_overrides(nested)
+        provider._unwrap_nested_extra_body(nested)
         assert nested == {"a": 1, "b": 3}
 
         non_dict = {"extra_body": "literal"}
-        provider._apply_provider_specific_request_overrides(non_dict)
+        provider._unwrap_nested_extra_body(non_dict)
         assert non_dict == {"extra_body": "literal"}
     finally:
         await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_query_merges_request_extra_body_over_custom_extra_body(monkeypatch):
+    custom_extra_body = {"reasoning_effort": "low", "temperature": 0.2}
+    provider = _make_provider({"custom_extra_body": custom_extra_body})
+    try:
+        captured_kwargs: dict[str, object] = {}
+
+        async def fake_create(**kwargs):
+            captured_kwargs.update(kwargs)
+            return ChatCompletion.model_validate(
+                {
+                    "id": "chatcmpl-test",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "o3-mini",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "ok"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                }
+            )
+
+        monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+
+        payloads, _ = await provider._prepare_chat_payload(
+            "hi",
+            model="o3-mini",
+            extra_body={"reasoning_effort": "high"},
+        )
+        # Running _query twice simulates an API key retry and must retain extra_body.
+        await provider._query(payloads=payloads, tools=None)
+        captured_kwargs.clear()
+        await provider._query(payloads=payloads, tools=None)
+
+        assert captured_kwargs["extra_body"] == {
+            "reasoning_effort": "high",
+            "temperature": 0.2,
+        }
+        assert custom_extra_body == {"reasoning_effort": "low", "temperature": 0.2}
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_query_updates_nested_reasoning_object_instead_of_sending_both(
+    monkeypatch,
+):
+    custom_extra_body = {"reasoning": {"effort": "low", "exclude": False}}
+    provider = _make_provider({"custom_extra_body": custom_extra_body})
+    try:
+        captured_kwargs: dict[str, object] = {}
+
+        async def fake_create(**kwargs):
+            captured_kwargs.update(kwargs)
+            return ChatCompletion.model_validate(
+                {
+                    "id": "chatcmpl-test",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "openai/gpt-5.4",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "ok"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                }
+            )
+
+        monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+
+        payloads, _ = await provider._prepare_chat_payload(
+            "hi",
+            model="openai/gpt-5.4",
+            extra_body={"reasoning_effort": "high"},
+        )
+        await provider._query(payloads=payloads, tools=None)
+
+        assert captured_kwargs["extra_body"] == {
+            "reasoning": {"effort": "high", "exclude": False},
+        }
+        assert custom_extra_body == {"reasoning": {"effort": "low", "exclude": False}}
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_query_and_stream_clear_openrouter_budget_and_deepseek_thinking(
+    monkeypatch,
+):
+    async def _empty_stream():
+        if False:
+            yield None
+
+    # 1. OpenRouter: reasoning.max_tokens and reasoning.enabled are mutually
+    # exclusive with reasoning.effort and must be removed on effort override.
+    openrouter_custom = {
+        "reasoning_effort": "low",
+        "extra_body": {
+            "reasoning": {"max_tokens": 4096, "enabled": True, "exclude": False}
+        },
+    }
+    original_custom = copy.deepcopy(openrouter_custom)
+    provider_or = _make_provider({"custom_extra_body": openrouter_custom})
+    try:
+        captured: list[dict[str, object]] = []
+
+        async def fake_create(**kwargs):
+            captured.append(kwargs)
+            if kwargs.get("stream"):
+                return _empty_stream()
+            return ChatCompletion.model_validate(
+                {
+                    "id": "chatcmpl-or",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "openai/gpt-5.4",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "ok"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                }
+            )
+
+        monkeypatch.setattr(provider_or.client.chat.completions, "create", fake_create)
+        payloads, _ = await provider_or._prepare_chat_payload(
+            "hi",
+            model="openai/gpt-5.4",
+            extra_body={"reasoning_effort": "medium"},
+        )
+        await provider_or._query(payloads=payloads, tools=None)
+        async for _ in provider_or._query_stream(payloads=payloads, tools=None):
+            pass
+
+        assert len(captured) == 2
+        for call in captured:
+            assert call["extra_body"] == {
+                "reasoning": {"effort": "medium", "exclude": False},
+            }
+        assert openrouter_custom == original_custom
+    finally:
+        await provider_or.terminate()
+
+    # 2. DeepSeek: config-level thinking.type must be cleared when WebChat sends
+    # reasoning_effort, and preserved when no request effort is present.
+    deepseek_custom = {"thinking": {"type": "disabled"}}
+    provider_ds = _make_provider(
+        {"provider": "deepseek", "custom_extra_body": deepseek_custom}
+    )
+    try:
+        captured_ds: list[dict[str, object]] = []
+
+        async def fake_ds_create(**kwargs):
+            captured_ds.append(kwargs)
+            if kwargs.get("stream"):
+                return _empty_stream()
+            return ChatCompletion.model_validate(
+                {
+                    "id": "chatcmpl-ds",
+                    "object": "chat.completion",
+                    "created": 0,
+                    "model": "deepseek-v4-flash",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "ok"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                }
+            )
+
+        monkeypatch.setattr(
+            provider_ds.client.chat.completions, "create", fake_ds_create
+        )
+        for effort, expected in [
+            ("high", {"reasoning_effort": "high"}),
+            ("none", {"thinking": {"type": "disabled"}}),
+        ]:
+            payloads_override, _ = await provider_ds._prepare_chat_payload(
+                "hi", model="deepseek-v4-flash", extra_body={"reasoning_effort": effort}
+            )
+            await provider_ds._query(payloads=payloads_override, tools=None)
+            async for _ in provider_ds._query_stream(
+                payloads=payloads_override, tools=None
+            ):
+                pass
+            assert [call["extra_body"] for call in captured_ds] == [expected, expected]
+            captured_ds.clear()
+
+        payloads_default, _ = await provider_ds._prepare_chat_payload(
+            "hi",
+            model="deepseek-v4-flash",
+        )
+        await provider_ds._query(payloads=payloads_default, tools=None)
+
+        assert captured_ds[0]["extra_body"] == {"thinking": {"type": "disabled"}}
+        assert deepseek_custom == {"thinking": {"type": "disabled"}}
+    finally:
+        await provider_ds.terminate()

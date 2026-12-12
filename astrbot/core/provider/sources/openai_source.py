@@ -52,6 +52,7 @@ from .request_retry import retry_provider_request
     "OpenAI API Chat Completion 提供商适配器",
 )
 class ProviderOpenAIOfficial(Provider):
+    _GEMINI_API_HOST = "generativelanguage.googleapis.com"
     _ERROR_TEXT_CANDIDATE_MAX_CHARS = 4096
     _EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS = (
         "should be non-empty for object type",
@@ -570,17 +571,8 @@ class ProviderOpenAIOfficial(Provider):
         return bool(value)
 
     def _unwrap_nested_extra_body(self, extra_body: dict[str, Any]) -> None:
-        """Unwrap accidental ``extra_body`` double-wrapping from ``custom_extra_body``.
-
-        OpenAI SDK examples (such as Google's Gemini OpenAI-compatible docs) pass
-        ``extra_body={"google": ...}`` as a keyword argument. When users copy that
-        outer key verbatim into AstrBot's ``custom_extra_body`` (which is already
-        forwarded as ``extra_body``), the wire JSON becomes
-        ``{"extra_body": {"google": ...}}`` and upstream endpoints ignore or reject
-        it. Promote nested keys to top-level ``extra_body`` without overwriting
-        explicit sibling keys.
-        """
-        unwrapped = False
+        """Flatten configured parameters before applying overrides, keeping explicit siblings."""
+        warn_about_wrapper = False
         for _ in range(4):
             nested = extra_body.get("extra_body")
             if not isinstance(nested, dict):
@@ -591,9 +583,13 @@ class ProviderOpenAIOfficial(Provider):
                     extra_body["extra_body"] = value
                 else:
                     extra_body.setdefault(key, value)
-            unwrapped = True
+            if (
+                nested.keys() != {"google"}
+                or self.client.base_url.host != self._GEMINI_API_HOST
+            ):
+                warn_about_wrapper = True
 
-        if unwrapped and not getattr(self, "_warned_nested_extra_body", False):
+        if warn_about_wrapper and not getattr(self, "_warned_nested_extra_body", False):
             self._warned_nested_extra_body = True
             provider_id = getattr(self, "provider_config", {}).get("id") or getattr(
                 self, "model_name", "unknown"
@@ -605,11 +601,64 @@ class ProviderOpenAIOfficial(Provider):
                 provider_id,
             )
 
+    def _apply_request_overrides(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        request_extra_body: dict[str, Any] | None,
+    ) -> None:
+        """Merge request overrides before applying the provider's configured rules.
+
+        Args:
+            payloads: Request parameters for the OpenAI SDK.
+            extra_body: Additional parameters for this request.
+            request_extra_body: Overrides supplied by the caller.
+        """
+        self._unwrap_nested_extra_body(extra_body)
+        provider = self.provider_config.get("provider")
+
+        effort = (request_extra_body or {}).get("reasoning_effort")
+        if effort:
+            google = extra_body.get("google")
+            if isinstance(google, dict) and isinstance(
+                google.get("thinking_config"), dict
+            ):
+                thinking_config = google["thinking_config"].copy()
+                thinking_config.pop("thinking_level", None)
+                thinking_config.pop("thinking_budget", None)
+                extra_body["google"] = {**google, "thinking_config": thinking_config}
+            if payloads.get("model") == "qwen4-max" and (
+                provider in {"bailian", "dashscope"}
+                or self.client.base_url.host.endswith(".aliyuncs.com")
+            ):
+                extra_body.pop("thinking_budget", None)
+            extra_body.pop("thinking", None)
+            if provider == "deepseek" and effort == "none":
+                extra_body.pop("reasoning_effort", None)
+                extra_body["thinking"] = {"type": "disabled"}
+            elif isinstance(extra_body.get("reasoning"), dict):
+                # OpenRouter accepts either an effort or a token budget.
+                extra_body.pop("reasoning_effort", None)
+                reasoning = dict(extra_body["reasoning"])
+                reasoning.pop("max_tokens", None)
+                reasoning.pop("enabled", None)
+                reasoning["effort"] = effort
+                extra_body["reasoning"] = reasoning
+            else:
+                extra_body["reasoning_effort"] = effort
+
+        self._apply_provider_specific_request_overrides(extra_body)
+
     def _apply_provider_specific_request_overrides(
         self,
         extra_body: dict[str, Any],
     ) -> None:
-        self._unwrap_nested_extra_body(extra_body)
+        if (
+            "google" in extra_body
+            and self.client.base_url.host == self._GEMINI_API_HOST
+        ):
+            # Gemini expects vendor options under a literal extra_body key on the wire.
+            extra_body["extra_body"] = {"google": extra_body.pop("google")}
 
         if self.provider_config.get("provider") != "ollama":
             return
@@ -848,26 +897,29 @@ class ProviderOpenAIOfficial(Provider):
                 payloads["tools"] = tool_list
                 payloads["tool_choice"] = payloads.get("tool_choice", "auto")
 
-        # 不在默认参数中的参数放在 extra_body 中
+        request_payloads = dict(payloads)
+        request_extra_body = request_payloads.pop("extra_body", None)
+
+        # Move non-default parameters into extra_body without mutating caller payloads.
         extra_body = {}
         to_del = []
-        for key in payloads:
+        for key in request_payloads:
             if key not in self.default_params:
-                extra_body[key] = payloads[key]
+                extra_body[key] = request_payloads[key]
                 to_del.append(key)
         for key in to_del:
-            del payloads[key]
+            del request_payloads[key]
 
-        # 读取并合并 custom_extra_body 配置
+        # Merge config custom_extra_body first so request-level extra_body takes precedence.
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
-        self._apply_provider_specific_request_overrides(extra_body)
+        self._apply_request_overrides(request_payloads, extra_body, request_extra_body)
 
-        self._sanitize_assistant_messages(payloads)
+        self._sanitize_assistant_messages(request_payloads)
 
         async with self._open_chat_request(
-            payloads,
+            request_payloads,
             extra_body,
             stream=False,
             conversation_id=conversation_id,
@@ -910,24 +962,27 @@ class ProviderOpenAIOfficial(Provider):
                 payloads["tools"] = tool_list
                 payloads["tool_choice"] = payloads.get("tool_choice", "auto")
 
-        # 不在默认参数中的参数放在 extra_body 中
+        request_payloads = dict(payloads)
+        request_extra_body = request_payloads.pop("extra_body", None)
+
+        # Move non-default parameters into extra_body without mutating caller payloads.
         extra_body = {}
 
-        # 读取并合并 custom_extra_body 配置
+        # Merge config custom_extra_body first so request-level extra_body takes precedence.
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
 
         to_del = []
-        for key in payloads:
+        for key in request_payloads:
             if key not in self.default_params:
-                extra_body[key] = payloads[key]
+                extra_body[key] = request_payloads[key]
                 to_del.append(key)
         for key in to_del:
-            del payloads[key]
-        self._apply_provider_specific_request_overrides(extra_body)
+            del request_payloads[key]
+        self._apply_request_overrides(request_payloads, extra_body, request_extra_body)
 
-        self._sanitize_assistant_messages(payloads)
+        self._sanitize_assistant_messages(request_payloads)
 
         llm_response = LLMResponse("assistant", is_chunk=True)
 
@@ -947,7 +1002,7 @@ class ProviderOpenAIOfficial(Provider):
         slot_of_id: dict[str, dict] = {}
 
         async with self._open_chat_request(
-            payloads,
+            request_payloads,
             extra_body,
             stream=True,
             conversation_id=conversation_id,
@@ -1369,6 +1424,8 @@ class ProviderOpenAIOfficial(Provider):
         model = model or self.get_model()
 
         payloads = {"messages": context_query, "model": model}
+        if isinstance(extra_body := kwargs.get("extra_body"), dict) and extra_body:
+            payloads["extra_body"] = dict(extra_body)
 
         self._finally_convert_payload(payloads)
 
