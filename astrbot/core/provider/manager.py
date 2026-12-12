@@ -509,6 +509,10 @@ class ProviderManager:
                 from .sources.mimo_stt_api_source import (
                     ProviderMiMoSTTAPI as ProviderMiMoSTTAPI,
                 )
+            case "stepfun_asr":
+                from .sources.stepfun_asr_source import (
+                    ProviderStepFunASR as ProviderStepFunASR,
+                )
             case "deepseek_stt_api":
                 from .sources.deepseek_stt_api_source import (
                     ProviderDeepSeekSTTAPI as ProviderDeepSeekSTTAPI,
