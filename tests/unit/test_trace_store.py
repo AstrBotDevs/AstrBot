@@ -25,6 +25,7 @@ from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.utils import trace as trace_module
+from astrbot.core.utils.active_event_registry import ActiveEventRegistry
 from astrbot.core.utils.migra_helper import migrate_config_on_load
 from astrbot.core.utils.storage_cleaner import StorageCleaner
 from astrbot.core.utils.telemetry import (
@@ -359,7 +360,7 @@ def persisted(tmp_path, capture):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reroute", [False, True], ids=["initial", "after-isolation"])
 async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute):
-    """Close and persist dropped traces while continuing to dispatch other messages.
+    """Close dropped traces and remove pending registrations without blocking dispatch.
 
     Args:
         persisted: Isolated trace database.
@@ -378,6 +379,9 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
     platform = PlatformMetadata("aiocqhttp", "Test adapter", "qq")
     dropped = AstrMessageEvent("", message, platform, "room")
     healthy = AstrMessageEvent("", message, platform, "other-room")
+    registry = ActiveEventRegistry()
+    monkeypatch.setattr("astrbot.core.event_bus.active_event_registry", registry)
+    registry.register_pending_continuation(dropped)
     routes = {
         dropped.unified_msg_origin: {"id": "isolate", "name": "Isolation profile"}
         if reroute
@@ -411,6 +415,7 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
     assert executed == [healthy]
     assert not bus._pending_tasks
     assert dropped.session_id == ("alice_room" if reroute else "room")
+    assert registry.request_agent_stop_all(dropped.unified_msg_origin) == 0
     frames = [
         frame for frame in live if frame["trace"]["trace_id"] == dropped.trace.trace_id
     ]
