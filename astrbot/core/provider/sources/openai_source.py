@@ -192,6 +192,7 @@ class ProviderOpenAIOfficial(Provider):
         stream: bool,
         conversation_id: str | None,
         request_max_retries: int | None,
+        retry_rate_limits: bool = True,
     ) -> AsyncIterator[tuple[Any, Any]]:
         """Open a chat completion request with legacy empty-schema 400 fallback.
 
@@ -256,6 +257,7 @@ class ProviderOpenAIOfficial(Provider):
                     streaming=stream,
                     conversation_id=conversation_id,
                     max_attempts=request_max_retries,
+                    retry_rate_limits=retry_rate_limits,
                 ) as result:
                     entered = True
                     yield result
@@ -837,6 +839,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        retry_rate_limits: bool = True,
     ) -> LLMResponse:
         if tools:
             tool_list = (
@@ -872,6 +875,7 @@ class ProviderOpenAIOfficial(Provider):
             stream=False,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
+            retry_rate_limits=retry_rate_limits,
         ) as (completion, request):
             if isinstance(completion, ChatCompletion):
                 usage = completion.usage
@@ -898,6 +902,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        retry_rate_limits: bool = True,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式查询API，逐步返回结果"""
         if tools:
@@ -952,6 +957,7 @@ class ProviderOpenAIOfficial(Provider):
             stream=True,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
+            retry_rate_limits=retry_rate_limits,
         ) as (stream, request):
             async for chunk in stream:
                 choice = chunk.choices[0] if chunk.choices else None
@@ -1603,6 +1609,10 @@ class ProviderOpenAIOfficial(Provider):
                 query_kwargs = {}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
+                # Skip inner 429 retries while backup keys exist so the outer
+                # loop rotates immediately instead of stalling on one key.
+                if len(available_api_keys) > 1:
+                    query_kwargs["retry_rate_limits"] = False
                 llm_response = await self._query(
                     payloads,
                     func_tool,
@@ -1684,6 +1694,10 @@ class ProviderOpenAIOfficial(Provider):
                 query_kwargs = {}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
+                # Skip inner 429 retries while backup keys exist so the outer
+                # loop rotates immediately instead of stalling on one key.
+                if len(available_api_keys) > 1:
+                    query_kwargs["retry_rate_limits"] = False
                 async with aclosing(
                     self._query_stream(
                         payloads,

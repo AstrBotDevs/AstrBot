@@ -43,6 +43,9 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             api_key=provider_config.get("embedding_api_key"),
             base_url=api_base,
             timeout=int(provider_config.get("timeout", 20)),
+            # Disable SDK built-in retries so hung embedding endpoints fail
+            # fast instead of multiplying pre-LLM latency.
+            max_retries=0,
             http_client=http_client,
         )
         self.model = provider_config.get("embedding_model", "text-embedding-3-small")

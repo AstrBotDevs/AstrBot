@@ -21,7 +21,10 @@ from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.provider.entities import TokenUsage
 from astrbot.core.utils.plugin_scope import current_plugin_id
 
-from .request_retry import retry_provider_request_context
+from .request_retry import (
+    compute_request_total_timeout,
+    retry_provider_request_context,
+)
 
 if TYPE_CHECKING:
     from astrbot.core.provider.provider import Provider
@@ -52,6 +55,8 @@ async def chat_request[T](
     conversation_id: str | None,
     max_attempts: int | None,
     streaming: bool = False,
+    retry_rate_limits: bool = True,
+    total_timeout: float | None = None,
 ) -> AsyncIterator[tuple[T, ChatAttempt]]:
     """Track each attempt, including failed opens and interrupted streams.
 
@@ -121,7 +126,33 @@ async def chat_request[T](
             )
             db_helper.chat_usage_writer.enqueue(record)
 
+    raw_timeout = getattr(provider, "timeout", None)
+    if raw_timeout is None:
+        raw_timeout = provider.provider_config.get("timeout")
+    try:
+        per_attempt_timeout = (
+            float(raw_timeout)
+            if raw_timeout is not None and not isinstance(raw_timeout, bool)
+            else None
+        )
+    except (TypeError, ValueError):
+        per_attempt_timeout = None
+    configured_total = (
+        total_timeout
+        if total_timeout is not None
+        else provider.provider_config.get("total_timeout")
+    )
+    effective_total_timeout = compute_request_total_timeout(
+        per_attempt_timeout,
+        configured_total,
+    )
+
     async with retry_provider_request_context(
-        label, attempt, max_attempts=max_attempts
+        label,
+        attempt,
+        retry_rate_limits=retry_rate_limits,
+        max_attempts=max_attempts,
+        total_timeout=effective_total_timeout,
+        per_attempt_timeout=per_attempt_timeout,
     ) as result:
         yield result

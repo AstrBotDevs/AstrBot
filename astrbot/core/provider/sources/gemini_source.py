@@ -144,7 +144,9 @@ class ProviderGoogleGenAI(Provider):
             api_version=gemini_api_version(),
             headers=self.request_headers,
             base_url=self.api_base,
-            timeout=self.timeout * 1000,  # 毫秒
+            timeout=self.timeout * 1000,  # milliseconds
+            # Disable SDK-level retries; request_retry handles bounded retries.
+            retry_options=types.HttpRetryOptions(attempts=1),
         )
 
         # 强制使用 httpx 作为异步 HTTP 后端，避免 aiohttp 响应类型兼容问题 (#7564)
