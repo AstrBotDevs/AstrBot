@@ -788,6 +788,10 @@
         "description": "Target Drive Folder ID",
         "hint": "Optional: ID of the target folder in Misskey drive. Leave empty to use the root folder."
       },
+      "qqofficial_request_timeout_ms": {
+        "description": "QQ Official Bot request timeout (ms)",
+        "hint": "HTTP timeout for QQ Official Bot requests, in milliseconds. Defaults to 20000. Small files and URL media are fetched by the QQ servers, so raise this on slow networks."
+      },
       "port": {
         "description": "Callback Server Port",
         "hint": "Callback server port. Leave empty to disable the callback server."

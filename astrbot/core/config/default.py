@@ -349,6 +349,7 @@ CONFIG_METADATA_2 = {
                         "secret": "",
                         "enable_group_c2c": True,
                         "enable_guild_direct_message": True,
+                        "qqofficial_request_timeout_ms": 20_000,
                     },
                     "QQ 官方机器人（Webhook）": {
                         "id": "default",
@@ -358,6 +359,7 @@ CONFIG_METADATA_2 = {
                         "secret": "",
                         "is_sandbox": False,
                         "unified_webhook_mode": True,
+                        "qqofficial_request_timeout_ms": 20_000,
                         "webhook_uuid": "",
                         "callback_server_host": "0.0.0.0",
                         "port": 6196,
@@ -947,6 +949,11 @@ CONFIG_METADATA_2 = {
                         "description": "启用频道私聊",
                         "type": "bool",
                         "hint": "启用后，机器人可以接收到频道的私聊消息。",
+                    },
+                    "qqofficial_request_timeout_ms": {
+                        "description": "HTTP 请求超时（毫秒）",
+                        "type": "int",
+                        "hint": "QQ 机器人 HTTP 请求的超时时间，单位为毫秒，默认 20000。小文件与 URL 媒体上传由 QQ 服务端回源，网络较慢时可适当调大。",
                     },
                     "ws_reverse_host": {
                         "description": "反向 Websocket 主机",

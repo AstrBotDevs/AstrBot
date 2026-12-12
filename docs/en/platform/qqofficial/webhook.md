@@ -109,6 +109,7 @@ If QR setup is unavailable, choose `Manual setup` and fill in:
 - `appid`: from QQ Official Bot platform.
 - `secret`: from QQ Official Bot platform.
 - Unified Webhook Mode (`unified_webhook_mode`): keep enabled.
+- Request timeout (`qqofficial_request_timeout_ms`): timeout for QQ Official Bot API calls in milliseconds, 20000 by default. Small files and URL media are fetched by the QQ servers, so raise it on slow networks.
 
 Click `Save`.
 

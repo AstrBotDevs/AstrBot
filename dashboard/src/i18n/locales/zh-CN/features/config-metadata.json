@@ -809,6 +809,10 @@
         "description": "上传到网盘的目标文件夹 ID",
         "hint": "可选：填写 Misskey 网盘中目标文件夹的 ID，上传的文件将放置到该文件夹内。留空则使用账号网盘根目录。"
       },
+      "qqofficial_request_timeout_ms": {
+        "description": "HTTP 请求超时（毫秒）",
+        "hint": "QQ 机器人 HTTP 请求的超时时间，单位为毫秒，默认 20000。小文件与 URL 媒体上传由 QQ 服务端回源，网络较慢时可适当调大。"
+      },
       "port": {
         "description": "回调服务器端口",
         "hint": "回调服务器端口。留空则不启用回调服务器。"
