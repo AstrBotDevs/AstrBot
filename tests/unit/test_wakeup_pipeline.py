@@ -44,6 +44,7 @@ from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
+from astrbot.core.star.star import star_map
 from astrbot.core.utils import trace as trace_module
 
 
@@ -57,6 +58,9 @@ async def runtime(monkeypatch):
     Yields:
         Controls for provider execution, delivery, and pipeline completion.
     """
+    # Other test modules can register unbound built-in handlers at collection.
+    # This offline host has no plugin loader to bind them to a Main instance.
+    monkeypatch.delitem(star_map, "astrbot.builtin_stars.astrbot.main", raising=False)
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["provider_settings"]["streaming_response"] = False
     config["provider_settings"]["wake_prefix"] = "/llm "
