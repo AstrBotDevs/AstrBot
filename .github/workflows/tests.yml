@@ -121,7 +121,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap
+          sudo apt-get install -y bubblewrap ffmpeg
           # Ubuntu's AppArmor policy blocks user-namespace capabilities by default.
           # Allow them on this ephemeral runner so the real sandbox tests can run.
           if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
@@ -132,6 +132,17 @@ jobs:
       - name: Sandbox for macOS
         if: runner.os == 'macOS'
         run: test -x /usr/bin/sandbox-exec
+
+      - name: Install FFmpeg for audio tests
+        shell: bash
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            choco install ffmpeg -y --no-progress
+          else
+            brew install ffmpeg
+          fi
+          ffmpeg -version
 
       - name: Run pytest
         shell: bash

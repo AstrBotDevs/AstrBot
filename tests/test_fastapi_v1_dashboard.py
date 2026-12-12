@@ -771,7 +771,7 @@ def fake_core_lifecycle():
             get_all_stars=lambda: [demo_plugin],
             registered_web_apis=[
                 ("/<path:plugin_path>", plugin_extension, ["GET", "POST"], "demo")
-            ]
+            ],
         ),
         kb_manager=None,
         subagents=None,
@@ -1607,12 +1607,15 @@ async def test_v1_active_umos_uses_session_service(
 
 @pytest.mark.asyncio
 async def test_v1_active_umos_filters_by_exact_platform_instance(
-    asgi_client: httpx.AsyncClient, fake_db: FakeDb,
+    asgi_client: httpx.AsyncClient,
+    fake_db: FakeDb,
 ):
     """Return only the requested instance's sessions to platform editors."""
     fake_db.umo_ids = ["qq:GroupMessage:1", "qq-2:GroupMessage:2"]
     response = await asgi_client.get(
-        "/api/v1/sessions/active-umos", params={"platform_id": "qq"}, headers=_jwt_headers(),
+        "/api/v1/sessions/active-umos",
+        params={"platform_id": "qq"},
+        headers=_jwt_headers(),
     )
     assert response.status_code == 200
     assert response.json()["data"]["umos"] == ["qq:GroupMessage:1"]
@@ -2708,14 +2711,18 @@ async def test_v1_plugin_market_blocks_incompatible_download(
         "astrbot_version": ">=999.0",
     }
     market = {"astrbot-plugin-demo": entry}
-    monkeypatch.setattr(service, "get_online_plugins", AsyncMock(return_value=(market, None)))
+    monkeypatch.setattr(
+        service, "get_online_plugins", AsyncMock(return_value=(market, None))
+    )
     monkeypatch.setattr(
         service.plugin_manager,
         "_validate_astrbot_version_specifier",
         PluginManager._validate_astrbot_version_specifier,
     )
     install = AsyncMock()
-    monkeypatch.setattr(service.plugin_manager, "install_plugin", install, raising=False)
+    monkeypatch.setattr(
+        service.plugin_manager, "install_plugin", install, raising=False
+    )
 
     listing = await asgi_client.get("/api/v1/plugins/market", headers=_jwt_headers())
     listed_entry = listing.json()["data"]["astrbot-plugin-demo"]
@@ -2750,9 +2757,13 @@ async def test_v1_plugin_github_blocks_incompatible_download_after_metadata_chec
         PluginManager._validate_astrbot_version_specifier,
     )
     inspect = AsyncMock(return_value={"astrbot_version": ">=999.0"})
-    monkeypatch.setattr(service.plugin_manager, "inspect_plugin_repository", inspect, raising=False)
+    monkeypatch.setattr(
+        service.plugin_manager, "inspect_plugin_repository", inspect, raising=False
+    )
     install = AsyncMock()
-    monkeypatch.setattr(service.plugin_manager, "install_plugin", install, raising=False)
+    monkeypatch.setattr(
+        service.plugin_manager, "install_plugin", install, raising=False
+    )
 
     repository = "https://github.com/AstrBotDevs/astrbot-plugin-demo"
     validation = await asgi_client.post(
@@ -3326,12 +3337,20 @@ async def test_v1_failed_plugin_can_bind_a_source_and_update(
         raising=False,
     )
     monkeypatch.setattr(manager, "plugin_store_path", str(tmp_path), raising=False)
-    monkeypatch.setattr(service, "get_plugin_install_sources", AsyncMock(side_effect=lambda: sources.copy()))
-    monkeypatch.setattr(service, "save_plugin_install_sources", AsyncMock(side_effect=sources.update))
+    monkeypatch.setattr(
+        service,
+        "get_plugin_install_sources",
+        AsyncMock(side_effect=lambda: sources.copy()),
+    )
+    monkeypatch.setattr(
+        service, "save_plugin_install_sources", AsyncMock(side_effect=sources.update)
+    )
     monkeypatch.setattr(service, "get_plugin_installed_at", lambda _plugin: None)
     monkeypatch.setattr(service, "sync_skills_after_plugin_change", AsyncMock())
 
-    async def repair_plugin(plugin_name, proxy, *, download_url, repo_url, failed_dir_name):
+    async def repair_plugin(
+        plugin_name, proxy, *, download_url, repo_url, failed_dir_name
+    ):
         assert plugin_name == dir_name == failed_dir_name
         assert download_url == ""
         assert repo_url == repo
@@ -3391,12 +3410,16 @@ async def test_v1_plugin_update_rejects_ambiguous_installation_id(
     manager = asgi_app.state.services.plugins.plugin_manager
     loaded = StarMetadata(name="shared_id", root_dir_name="loaded_dir")
     manager.failed_plugin_dict["shared_id"] = {"name": "failed_plugin"}
-    monkeypatch.setattr(manager.context, "get_registered_star", Mock(return_value=loaded), raising=False)
+    monkeypatch.setattr(
+        manager.context, "get_registered_star", Mock(return_value=loaded), raising=False
+    )
     update = AsyncMock()
     monkeypatch.setattr(manager, "update_plugin", update, raising=False)
 
     response = await asgi_client.post(
-        "/api/v1/plugins/update", json={"plugin_id": "shared_id"}, headers=_jwt_headers()
+        "/api/v1/plugins/update",
+        json={"plugin_id": "shared_id"},
+        headers=_jwt_headers(),
     )
 
     assert response.json()["status"] == "error"
@@ -3507,9 +3530,7 @@ async def test_agent_runtimes_require_config_scope(
         headers={"Authorization": "ApiKey plugin-test"},
     )
     assert response.status_code == 403
-    response = await asgi_client.get(
-        "/api/v1/agent-runtimes", headers=_jwt_headers()
-    )
+    response = await asgi_client.get("/api/v1/agent-runtimes", headers=_jwt_headers())
     assert response.status_code == 200
     assert response.json()["data"] == []
 
@@ -4824,8 +4845,12 @@ async def test_diagnostic_export_time_range_filters_logs_and_persisted_traces(
     service.log_broker.publish({"time": base, "data": "outside-before"})
     service.log_broker.publish({"time": base + 1, "data": "selected memory log"})
     service.log_broker.publish({"time": base + 3, "data": "outside-after"})
-    service.log_broker.log_cache.append({"type": "trace", "time": base, "data": "outside"})
-    service.log_broker.log_cache.append({"type": "trace", "time": base + 1, "data": "selected"})
+    service.log_broker.log_cache.append(
+        {"type": "trace", "time": base, "data": "outside"}
+    )
+    service.log_broker.log_cache.append(
+        {"type": "trace", "time": base + 1, "data": "selected"}
+    )
     path = logs_dir / "traces.db"
     service.config["trace_db_path"] = str(path)
     store = TraceStore(path, {"trace_db_max_mb": 8})
@@ -4855,19 +4880,36 @@ async def test_diagnostic_export_time_range_filters_logs_and_persisted_traces(
         response = await asgi_client.get(
             "/api/v1/logs/export",
             headers=_jwt_headers(),
-            params={"redact": str(redact).lower(), "start_time": base + 1, "end_time": base + 2},
+            params={
+                "redact": str(redact).lower(),
+                "start_time": base + 1,
+                "end_time": base + 2,
+            },
         )
         assert response.status_code == 200
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             disk_log = archive.read("logs/astrbot.log").decode()
             assert disk_log == (
-                selected.replace("private-range-value", "[REDACTED]") if redact else selected
+                selected.replace("private-range-value", "[REDACTED]")
+                if redact
+                else selected
             )
             assert archive.read("logs/undated.log") == b""
-            assert archive.read("logs/astrbot.in-memory.log") == b"selected memory log\n"
-            assert json.loads(archive.read("traces/history.in-memory.jsonl"))["data"] == "selected"
-            history = [json.loads(line) for line in archive.read("traces/history.jsonl").splitlines()]
-            assert [item["trace"]["trace_id"] for item in history] == [f"{3:032x}", f"{2:032x}"]
+            assert (
+                archive.read("logs/astrbot.in-memory.log") == b"selected memory log\n"
+            )
+            assert (
+                json.loads(archive.read("traces/history.in-memory.jsonl"))["data"]
+                == "selected"
+            )
+            history = [
+                json.loads(line)
+                for line in archive.read("traces/history.jsonl").splitlines()
+            ]
+            assert [item["trace"]["trace_id"] for item in history] == [
+                f"{3:032x}",
+                f"{2:032x}",
+            ]
             assert "config.json" in archive.namelist()
             assert "environment.json" in archive.namelist()
             manifest = json.loads(archive.read("manifest.json"))
@@ -4892,7 +4934,9 @@ async def test_diagnostic_export_time_range_filters_logs_and_persisted_traces(
         ({"end_time": "invalid"}, 422),
     ],
 )
-async def test_diagnostic_export_rejects_invalid_time_ranges(asgi_client, params, status):
+async def test_diagnostic_export_rejects_invalid_time_ranges(
+    asgi_client, params, status
+):
     response = await asgi_client.get(
         "/api/v1/logs/export", headers=_jwt_headers(), params=params
     )
@@ -4976,9 +5020,13 @@ async def test_v1_log_export_keeps_archive_names_unique(
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
     data_dir = tmp_path / "data"
     (data_dir / "logs").mkdir(parents=True)
-    (data_dir / "logs" / "astrbot.in-memory.log").write_text("file log", encoding="utf-8")
+    (data_dir / "logs" / "astrbot.in-memory.log").write_text(
+        "file log", encoding="utf-8"
+    )
     (data_dir / "traces").mkdir()
-    (data_dir / "traces" / "history.in-memory.jsonl").write_text("file trace", encoding="utf-8")
+    (data_dir / "traces" / "history.in-memory.jsonl").write_text(
+        "file trace", encoding="utf-8"
+    )
     (data_dir / "manifest.json").write_text("trace log", encoding="utf-8")
     service = asgi_app.state.services.logs
     service.config["log_file_path"] = "manifest.json"
@@ -5123,7 +5171,9 @@ async def test_diagnostic_export_respects_redaction_for_every_section(
     )
     (logs / "astrbot.1.log").write_text(plugin_secret, encoding="utf-8")
     (logs / "binary.log").write_bytes(b"\x00binary-private-data")
-    service.log_broker.publish({"time": 1, "level": "INFO", "data": f"{secret} peer=8.8.8.8"})
+    service.log_broker.publish(
+        {"time": 1, "level": "INFO", "data": f"{secret} peer=8.8.8.8"}
+    )
     service.log_broker.publish(
         {"type": "trace", "time": 2, "fields": {"api_key": secret, "enabled": True}}
     )
@@ -5137,7 +5187,14 @@ async def test_diagnostic_export_respects_redaction_for_every_section(
             return {
                 "trace": {"trace_id": "a" * 32},
                 "spans": [
-                    {"attributes": {"api_key": trace_secret, "message": plugin_secret, "peer": "::ffff:8.8.8.8", "ipv6": "2606:4700:4700:0:0:0:0:1111"}}
+                    {
+                        "attributes": {
+                            "api_key": trace_secret,
+                            "message": plugin_secret,
+                            "peer": "::ffff:8.8.8.8",
+                            "ipv6": "2606:4700:4700:0:0:0:0:1111",
+                        }
+                    }
                 ],
             }
 
@@ -5170,13 +5227,23 @@ async def test_diagnostic_export_respects_redaction_for_every_section(
             assert (private not in all_text) is redact
         assert "binary-private-data" not in all_text
         if not redact:
-            assert archive.read("logs/astrbot.log") == (logs / "astrbot.log").read_bytes()
+            assert (
+                archive.read("logs/astrbot.log") == (logs / "astrbot.log").read_bytes()
+            )
         exported = json.loads(archive.read("config.json"))["profiles"]["default"]
         if redact:
-            assert exported["diagnostic_network"]["public_endpoint"] == "http://[PUBLIC_IP_1]:8080/v1"
-            assert exported["diagnostic_network"]["public_ipv6"] == "https://[PUBLIC_IP_2]:443/v1"
+            assert (
+                exported["diagnostic_network"]["public_endpoint"]
+                == "http://[PUBLIC_IP_1]:8080/v1"
+            )
+            assert (
+                exported["diagnostic_network"]["public_ipv6"]
+                == "https://[PUBLIC_IP_2]:443/v1"
+            )
             assert b"peer=[PUBLIC_IP_1]" in archive.read("logs/astrbot.in-memory.log")
-            trace = json.loads(archive.read("traces/history.jsonl"))["spans"][0]["attributes"]
+            trace = json.loads(archive.read("traces/history.jsonl"))["spans"][0][
+                "attributes"
+            ]
             assert trace["peer"] == "[PUBLIC_IP_1]"
             assert trace["ipv6"] == "[PUBLIC_IP_2]"
             assert "8.8.8.8" not in all_text
@@ -5184,11 +5251,16 @@ async def test_diagnostic_export_respects_redaction_for_every_section(
         else:
             assert exported["diagnostic_network"] == config["diagnostic_network"]
             assert "::ffff:8.8.8.8" in all_text
-        assert exported["diagnostic_network"]["local_endpoint"] == "http://192.168.1.2:6185/health"
+        assert (
+            exported["diagnostic_network"]["local_endpoint"]
+            == "http://192.168.1.2:6185/health"
+        )
         assert exported["dashboard"]["password_storage_upgraded"] is True
         assert exported["dashboard"]["password_change_required"] is False
         assert exported["max_tokens"] == 4096
-        assert exported["provider_sources"][0]["key"] == ["[REDACTED]" if redact else secret]
+        assert exported["provider_sources"][0]["key"] == [
+            "[REDACTED]" if redact else secret
+        ]
         assert json.loads(archive.read("plugins.json"))["plugins"][0]["enabled"] is True
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["trace_history"]["count"] == 1
@@ -5300,7 +5372,14 @@ async def test_v1_persistent_trace_routes(asgi_client, asgi_app, monkeypatch, tm
                 },
             }
         )
-        assert store.flush()
+        assert store.flush(), {
+            "last_error": store.last_error,
+            "writer_failed": store._failed,
+            "writer_stopping": store._stop.is_set(),
+            "writer_ready": store._ready.is_set(),
+            "writer_alive": store._thread.is_alive(),
+            "queued_items": store.queue.qsize(),
+        }
         response = await asgi_client.get("/api/v1/trace/history")
         assert response.status_code == 401
         token = jwt.encode(
@@ -5409,7 +5488,9 @@ async def test_bot_delete_cleanup_query_is_validated(asgi_app, asgi_client, rout
     response = await asgi_client.delete(route, params=params, headers=_jwt_headers())
     assert response.status_code == 200
     delete_bot.assert_awaited_once_with("bot", cleanup=["custom_rules", "traces"])
-    invalid = await asgi_client.delete(route, params={"bot_id": "bot", "cleanup": "unknown"}, headers=_jwt_headers())
+    invalid = await asgi_client.delete(
+        route, params={"bot_id": "bot", "cleanup": "unknown"}, headers=_jwt_headers()
+    )
     assert invalid.status_code == 422
     assert delete_bot.await_count == 1
 

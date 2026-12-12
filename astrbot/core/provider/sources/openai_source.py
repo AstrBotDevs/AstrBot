@@ -44,7 +44,11 @@ from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
-from .request_retry import retry_provider_request
+from .request_retry import (
+    get_provider_request_status_code,
+    provider_retry_rate_limits,
+    retry_provider_request,
+)
 
 
 @register_provider_adapter(
@@ -217,7 +221,8 @@ class ProviderOpenAIOfficial(Provider):
         # Pin the selected API key into per-request headers so a concurrent
         # request mutating self.client.api_key cannot redirect the retry.
         request_headers = dict(build_conversation_headers(conversation_id) or {})
-        pinned_api_key = getattr(self.client, "api_key", None)
+        request_client = self._client_for_request_retry_policy()
+        pinned_api_key = getattr(request_client, "api_key", None)
         if isinstance(pinned_api_key, str) and pinned_api_key:
             configured_headers = getattr(self, "custom_headers", None) or {}
             existing_keys = {k.lower() for k in (*configured_headers, *request_headers)}
@@ -239,7 +244,7 @@ class ProviderOpenAIOfficial(Provider):
             }
             if stream:
                 request_kwargs["stream_options"] = {"include_usage": True}
-            return self.client.chat.completions.create(**request_kwargs)
+            return request_client.chat.completions.create(**request_kwargs)
 
         retried_omit_empty_params = False
         while True:
@@ -621,6 +626,26 @@ class ProviderOpenAIOfficial(Provider):
         extra_body.pop("reasoning", None)
         extra_body.pop("think", None)
         extra_body["reasoning_effort"] = "none"
+
+    def _client_for_request_retry_policy(self) -> Any:
+        """Return a request-local client honoring the rate-limit retry policy.
+
+        Returns:
+            The shared SDK client, or a clone that does not retry HTTP 429.
+        """
+        if provider_retry_rate_limits.get():
+            return self.client
+
+        request_client = self.client.with_options()
+        sdk_should_retry = request_client._should_retry
+
+        def should_retry(response: httpx.Response) -> bool:
+            if response.status_code == 429:
+                return False
+            return sdk_should_retry(response)
+
+        request_client._should_retry = should_retry
+        return request_client
 
     async def get_models(self):
         try:
@@ -1457,7 +1482,9 @@ class ProviderOpenAIOfficial(Provider):
         image_fallback_used: bool = False,
     ) -> tuple:
         """处理API错误并尝试恢复"""
-        if "429" in str(e):
+        if get_provider_request_status_code(e) == 429:
+            if not provider_retry_rate_limits.get():
+                raise e
             logger.warning(
                 f"API 调用过于频繁，尝试使用其他 Key 重试。当前 Key: {chosen_key[:12]}",
             )

@@ -6,7 +6,7 @@ import traceback
 import typing as T
 import uuid
 from collections.abc import Awaitable, Callable
-from contextlib import aclosing, suppress
+from contextlib import aclosing, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import override
@@ -21,7 +21,7 @@ from mcp.types import (
 )
 from tenacity import (
     AsyncRetrying,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -48,6 +48,11 @@ from astrbot.core.provider.modalities import (
     sanitize_contexts_by_modalities,
 )
 from astrbot.core.provider.provider import Provider
+from astrbot.core.provider.sources.request_retry import (
+    get_provider_request_status_code,
+    provider_oauth_web_search,
+    provider_retry_rate_limits,
+)
 from astrbot.core.utils.async_generator import iterate_in_task
 from astrbot.core.utils.event_id import new_event_id
 
@@ -521,6 +526,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             preview = preview[:next_len]
         return preview
 
+    @contextmanager
+    def _request_policy_scope(self) -> T.Iterator[None]:
+        retry_token = provider_retry_rate_limits.set(self.req.retry_rate_limits)
+        search_token = provider_oauth_web_search.set(self.req.oauth_web_search)
+        try:
+            yield
+        finally:
+            provider_oauth_web_search.reset(search_token)
+            provider_retry_rate_limits.reset(retry_token)
+
     async def _await_or_stop(
         self,
         awaitable: T.Awaitable[AwaitableResultT],
@@ -705,9 +720,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 try:
                     while True:
                         try:
-                            response = await self._await_or_stop(
-                                anext(stream), interrupt_for_steering=True
-                            )
+                            with self._request_policy_scope():
+                                response = await self._await_or_stop(
+                                    anext(stream), interrupt_for_steering=True
+                                )
                         except StopAsyncIteration:
                             break
                         if response is None:
@@ -727,9 +743,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 finally:
                     await self._close_executor(stream)
             else:
-                response = await self._await_or_stop(
-                    self.provider.text_chat(**payload), interrupt_for_steering=True
-                )
+                with self._request_policy_scope():
+                    response = await self._await_or_stop(
+                        self.provider.text_chat(**payload), interrupt_for_steering=True
+                    )
                 if response is not None:
                     final = response
                     status = (
@@ -811,10 +828,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     candidate_id,
                 )
             self.provider = candidate
+            candidate_has_stream_output = False
             try:
                 retrying = AsyncRetrying(
                     sleep=wait_before_retry,
-                    retry=retry_if_exception_type(EmptyModelOutputError),
+                    retry=retry_if_exception(
+                        lambda exc: (
+                            isinstance(exc, EmptyModelOutputError)
+                            and not candidate_has_stream_output
+                        )
+                    ),
                     stop=stop_after_attempt(self.EMPTY_OUTPUT_RETRY_ATTEMPTS),
                     wait=wait_exponential(
                         multiplier=1,
@@ -836,6 +859,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 async for resp in responses:
                                     if resp.is_chunk:
                                         has_stream_output = True
+                                        candidate_has_stream_output = True
                                         yield resp
                                         continue
 
@@ -844,7 +868,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                         and not has_stream_output
                                         and (not is_last_candidate)
                                     ):
+                                        if (
+                                            resp.status_code == 429
+                                            and not self.req.fallback_on_rate_limit
+                                        ):
+                                            yield resp
+                                            return
                                         last_err_response = resp
+                                        last_exception = None
                                         logger.warning(
                                             "Chat Model %s returns error response, trying fallback to next provider.",
                                             candidate_id,
@@ -880,12 +911,20 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 raise
             except Exception as exc:  # noqa: BLE001
                 last_exception = exc
+                last_err_response = None
                 logger.warning(
                     "Chat Model %s request error: %s",
                     candidate_id,
                     exc,
                     exc_info=True,
                 )
+                if candidate_has_stream_output:
+                    break
+                if (
+                    get_provider_request_status_code(exc) == 429
+                    and not self.req.fallback_on_rate_limit
+                ):
+                    break
                 continue
 
         if last_err_response:
@@ -898,6 +937,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     "All chat models failed: "
                     f"{type(last_exception).__name__}: {last_exception}"
                 ),
+                status_code=get_provider_request_status_code(last_exception),
             )
             return
         yield LLMResponse(
