@@ -10,8 +10,15 @@ PROXY_URL = "http://127.0.0.1:48038"
 def captured(monkeypatch):
     messages = []
     monkeypatch.setattr(network_utils.logger, "error", messages.append)
-    monkeypatch.delenv("http_proxy", raising=False)
-    monkeypatch.delenv("https_proxy", raising=False)
+    for name in (
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+    ):
+        monkeypatch.delenv(name, raising=False)
     return messages
 
 
@@ -35,6 +42,30 @@ def test_log_connection_failure_does_not_claim_environment_proxy_was_used(
     assert "Environment proxy variables are set" in captured[0]
     assert "127.0.0.1" not in captured[0]
     assert "used" not in captured[0].lower()
+
+
+@pytest.mark.parametrize("name", ["HTTP_PROXY", "ALL_PROXY"])
+def test_log_connection_failure_detects_proxy_variable_variants(
+    captured, monkeypatch, name
+):
+    monkeypatch.setenv(name, PROXY_URL)
+
+    network_utils.log_connection_failure(
+        "Demo", httpx.ConnectError("All connection attempts failed")
+    )
+
+    assert "Environment proxy variables are set" in captured[0]
+
+
+def test_log_connection_failure_ignores_empty_http_proxy(captured, monkeypatch):
+    monkeypatch.setenv("http_proxy", "")
+    monkeypatch.setenv("https_proxy", PROXY_URL)
+
+    network_utils.log_connection_failure(
+        "Demo", httpx.ConnectError("All connection attempts failed")
+    )
+
+    assert "Environment proxy variables are set" in captured[0]
 
 
 def test_log_connection_failure_without_proxy(captured):

@@ -55,7 +55,17 @@ def log_connection_failure(
 
     error_type = type(error).__name__
 
-    env_proxy = os.environ.get("http_proxy", os.environ.get("https_proxy", ""))
+    env_proxy = any(
+        os.environ.get(name, "").strip()
+        for name in (
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+        )
+    )
 
     if proxy:
         logger.error(
