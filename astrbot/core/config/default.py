@@ -1361,7 +1361,6 @@ CONFIG_METADATA_2 = {
                             "sexually_explicit": "BLOCK_MEDIUM_AND_ABOVE",
                             "dangerous_content": "BLOCK_MEDIUM_AND_ABOVE",
                         },
-                        "gm_thinking_config": {},
                         "proxy": "",
                     },
                     "Anthropic": {
@@ -2750,21 +2749,6 @@ CONFIG_METADATA_2 = {
                                     "BLOCK_LOW_AND_ABOVE",
                                 ],
                             },
-                        },
-                    },
-                    "gm_thinking_config": {
-                        "description": "Thinking Config",
-                        "type": "object",
-                        "items": {
-                            "budget": {
-                                "description": "Thinking Budget",
-                                "type": "int",
-                                "integer": True,
-                                "omit_when_empty": True,
-                                "hint": "Thinking token budget for Gemini 2.5. Leave blank to use the model default. See https://ai.google.dev/gemini-api/docs/thinking#set-budget",
-                            },
-                            # The form also renders saved keys that have no schema entry.
-                            "level": {"invisible": True},
                         },
                     },
                     "anth_thinking_config": {

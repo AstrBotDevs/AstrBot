@@ -15,7 +15,6 @@ interface UseProviderModelConfigDialogOptions {
 
 const GEMINI_3_DEFAULT_REASONING_LEVELS = ['auto', 'minimal', 'low', 'medium', 'high']
 const GEMINI_3_REASONING_LEVELS = {
-  'gemini-3.1-pro-preview': ['auto', 'low', 'medium', 'high'],
   'gemini-3.5-flash-lite': ['auto', 'minimal', 'low', 'medium', 'high'],
   'gemini-3.8-flash': ['auto', 'low', 'medium', 'high']
 }
@@ -30,7 +29,7 @@ const GEMINI_4_REASONING_LEVELS = {
 
 function geminiReasoningLevels(modelName: string) {
   const isGemini4 = modelName.startsWith('gemini-4')
-  if (!isGemini4 && !modelName.startsWith('gemini-3') && !modelName.startsWith('gemini-3.')) return
+  if (!isGemini4 && !/^gemini-3(?:[.-]|$)/.test(modelName)) return
 
   const modelLevels = isGemini4 ? GEMINI_4_REASONING_LEVELS : GEMINI_3_REASONING_LEVELS
   return Object.entries(modelLevels).find(([modelId]) =>
