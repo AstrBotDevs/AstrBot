@@ -105,9 +105,12 @@ class AstrAgentRuntime(AgentRuntime):
         selected_runtime = "astrbot"
         selected_config = self.normalize_config({}, delegated=True)
         if config_id is not None:
-            if config_id not in policy.get("config_ids", []):
+            selectable_ids = list(policy.get("config_ids", []))
+            if config_id not in selectable_ids:
+                selectable = ", ".join(selectable_ids) if selectable_ids else "none"
                 raise ValueError(
                     f"Agent configuration is not selected by this profile: {config_id}"
+                    f". Selectable config ids: {selectable}"
                 )
             agent_config = await self.agent_configs.get(config_id)
             if not agent_config.enabled:
