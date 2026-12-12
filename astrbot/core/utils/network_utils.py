@@ -38,10 +38,13 @@ def log_connection_failure(
     error: Exception,
     proxy: str | None = None,
 ) -> None:
-    """Log a connection failure with proxy information.
+    """Log a connection failure with the configured proxy source.
 
-    If proxy is not provided, will fallback to check os.environ for
+    If proxy is not provided, will fall back to checking os.environ for
     http_proxy/https_proxy environment variables.
+
+    The log names which configuration is present, not the address or the route
+    the request took: an environment proxy may be bypassed by NO_PROXY.
 
     Args:
         provider_label: The provider name for log prefix (e.g., "OpenAI", "Gemini")
@@ -52,17 +55,17 @@ def log_connection_failure(
 
     error_type = type(error).__name__
 
-    # Fallback to environment proxy if not configured
-    effective_proxy = proxy
-    if not effective_proxy:
-        effective_proxy = os.environ.get(
-            "http_proxy", os.environ.get("https_proxy", "")
-        )
+    env_proxy = os.environ.get("http_proxy", os.environ.get("https_proxy", ""))
 
-    if effective_proxy:
+    if proxy:
         logger.error(
-            f"[{provider_label}] Network or proxy connection failed ({error_type}). "
-            f"Proxy: {effective_proxy}; error: {error}"
+            f"[{provider_label}] Network connection failed ({error_type}). "
+            f"A proxy is configured for this provider; error: {error}"
+        )
+    elif env_proxy:
+        logger.error(
+            f"[{provider_label}] Network connection failed ({error_type}). "
+            f"Environment proxy variables are set; error: {error}"
         )
     else:
         logger.error(
