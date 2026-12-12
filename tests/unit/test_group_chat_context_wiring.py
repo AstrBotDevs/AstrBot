@@ -58,15 +58,15 @@ def make_event(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("group_prompt", "expected"),
+    ("group_prompt", "expected_caption"),
     [
-        ("  \n", "detailed"),
-        (True, "detailed"),
-        ("brief\ncaption", "brief\ncaption"),
+        ("  \n", "A blue star on a white background"),
+        (True, "A blue star on a white background"),
+        ("brief\ncaption", "A blue star"),
     ],
 )
 async def test_group_image_caption_prompt(
-    group_prompt: str | bool, expected: str
+    group_prompt: str | bool, expected_caption: str
 ) -> None:
     settings = {
         **DEFAULT_CONFIG["provider_ltm_settings"],
@@ -75,16 +75,22 @@ async def test_group_image_caption_prompt(
         "image_caption_provider_id": "vision",
         "image_caption_prompt": group_prompt,
     }
-    provider = MagicMock(spec=Provider)
-    provider.text_chat = AsyncMock(
-        return_value=SimpleNamespace(completion_text="caption")
-    )
-    context = MagicMock()
-    context.get_provider_by_id.return_value = provider
-    context.get_config.return_value = {
+    async def caption_image(prompt: str, **kwargs: object) -> LLMResponse:
+        captions = {
+            "detailed": "A blue star on a white background",
+            "brief\ncaption": "A blue star",
+        }
+        return LLMResponse(role="assistant", completion_text=captions[prompt])
+
+    provider = MagicMock(spec=Provider, text_chat=caption_image)
+    config = {
         "provider_ltm_settings": settings,
         "provider_settings": {"image_caption_prompt": "detailed"},
     }
+    context = SimpleNamespace(
+        get_provider_by_id=lambda provider_id: provider,
+        get_config=lambda *, umo: config,
+    )
     event = make_event()
     event.get_message_type.return_value = MessageType.GROUP_MESSAGE
     event.message_obj.sender = SimpleNamespace(nickname="Alice")
@@ -93,7 +99,8 @@ async def test_group_image_caption_prompt(
 
     await group_chat.handle_message(event)
 
-    assert provider.text_chat.await_args.kwargs["prompt"] == expected
+    (record,) = group_chat.raw_records[event.unified_msg_origin]
+    assert f"[Image: {expected_caption}]" in record
 
 
 @pytest.mark.asyncio
