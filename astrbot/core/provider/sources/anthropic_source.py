@@ -1,5 +1,7 @@
 import base64
 import builtins
+import copy
+import inspect
 import json
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
@@ -44,6 +46,103 @@ class ProviderAnthropic(Provider):
         65536  # TODO: Latest Claude models all supports 128k max output
     )
     _PROMPT_CACHE_CONTROL = {"type": "ephemeral"}
+    _STRUCTURED_OUTPUT_TOOL_NAME = "emit_json"
+
+    @classmethod
+    def _apply_response_format(
+        cls,
+        payloads: dict,
+        response_format: dict | None,
+        *,
+        has_existing_tools: bool,
+    ) -> bool:
+        """Translate OpenAI-style response_format safely for Anthropic Messages API.
+
+        Never forwards an OpenAI ``response_format`` key to Anthropic.
+        Uses a forced single tool (``emit_json``) when no other tools are active
+        and the target schema is an object (or ``json_object``), falling back to
+        ``output_config.format`` when caller tools are present or the root
+        schema is non-object.
+
+        Returns:
+            True when the synthetic ``emit_json`` tool was injected so callers
+            can unwrap its tool_use input back into ``completion_text``.
+        """
+        payloads.pop("response_format", None)
+        if not isinstance(response_format, dict):
+            return False
+
+        rf_type = response_format.get("type")
+        if rf_type == "json_schema":
+            spec = response_format.get("json_schema")
+            if not isinstance(spec, dict):
+                spec = response_format
+            schema = spec.get("schema")
+            if not isinstance(schema, dict):
+                return False
+            schema_copy = copy.deepcopy(schema)
+            if not has_existing_tools and schema_copy.get("type", "object") == "object":
+                schema_copy.setdefault("type", "object")
+                description = spec.get("description") or (
+                    "Return the final structured JSON response matching the schema."
+                )
+                payloads["tools"] = [
+                    {
+                        "name": cls._STRUCTURED_OUTPUT_TOOL_NAME,
+                        "description": str(description),
+                        "input_schema": schema_copy,
+                    }
+                ]
+                payloads["tool_choice"] = {
+                    "type": "tool",
+                    "name": cls._STRUCTURED_OUTPUT_TOOL_NAME,
+                }
+                return True
+            output_cfg = dict(payloads.get("output_config", {}))
+            output_cfg["format"] = {
+                "type": "json_schema",
+                "schema": schema_copy,
+            }
+            payloads["output_config"] = output_cfg
+            return False
+
+        if rf_type == "json_object" and not has_existing_tools:
+            payloads["tools"] = [
+                {
+                    "name": cls._STRUCTURED_OUTPUT_TOOL_NAME,
+                    "description": "Return the final response as a JSON object.",
+                    "input_schema": {"type": "object"},
+                }
+            ]
+            payloads["tool_choice"] = {
+                "type": "tool",
+                "name": cls._STRUCTURED_OUTPUT_TOOL_NAME,
+            }
+            return True
+
+        return False
+
+    @staticmethod
+    def _route_unsupported_sdk_params(
+        method: Any,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        keys: tuple[str, ...],
+    ) -> dict[str, Any]:
+        """Move request params not accepted as direct SDK kwargs into extra_body."""
+        try:
+            params = inspect.signature(method).parameters
+        except (TypeError, ValueError):
+            return extra_body
+        if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return extra_body
+        moved: dict[str, Any] = {}
+        for key in keys:
+            if key in payloads and key not in params:
+                moved[key] = payloads.pop(key)
+        if not moved:
+            return extra_body
+        return {**extra_body, **moved}
 
     @staticmethod
     def _ensure_usable_response(
@@ -587,6 +686,10 @@ class ProviderAnthropic(Provider):
                     payloads.get("tool_choice", "auto")
                 )
 
+        explicit_max_tokens = "max_tokens" in payloads
+        explicit_temperature = "temperature" in payloads
+        response_format = payloads.pop("response_format", None)
+
         extra_body = self.provider_config.get("custom_extra_body") or {}
         if not isinstance(extra_body, dict):
             # An explicit null or malformed custom body carries nothing to merge.
@@ -606,11 +709,48 @@ class ProviderAnthropic(Provider):
                 merged[key if key else ("_", id(tool))] = tool
             payloads["tools"] = list(merged.values())
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
+        if (
+            "response_format" in extra_body
+            or (explicit_max_tokens and "max_tokens" in extra_body)
+            or (explicit_temperature and "temperature" in extra_body)
+        ):
+            extra_body = {
+                k: v
+                for k, v in extra_body.items()
+                if k != "response_format"
+                and not (explicit_max_tokens and k == "max_tokens")
+                and not (explicit_temperature and k == "temperature")
+            }
+
+        used_structured_tool = self._apply_response_format(
+            payloads,
+            response_format,
+            has_existing_tools=bool(
+                payloads.get("tools") or isinstance(extra_body.get("tools"), list)
+            ),
+        )
+        if used_structured_tool and "thinking" in extra_body:
+            extra_body = {k: v for k, v in extra_body.items() if k != "thinking"}
+        if "output_config" in payloads and isinstance(
+            extra_body.get("output_config"), dict
+        ):
+            payloads["output_config"] = {
+                **extra_body["output_config"],
+                **payloads["output_config"],
+            }
+            extra_body = {k: v for k, v in extra_body.items() if k != "output_config"}
 
         payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
         self._apply_explicit_prompt_cache_breakpoints(payloads)
-        self._apply_thinking_config(payloads)
+        if not used_structured_tool:
+            self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
+        extra_body = self._route_unsupported_sdk_params(
+            self.client.messages.create,
+            payloads,
+            extra_body,
+            ("temperature", "output_config"),
+        )
 
         try:
             async with chat_request(
@@ -651,6 +791,7 @@ class ProviderAnthropic(Provider):
         llm_response = LLMResponse(role="assistant")
 
         text_parts: list[str] = []
+        structured_parts: list[str] = []
         for content_block in completion.content:
             if content_block.type == "text":
                 # Responses with web search/citations carry several text blocks;
@@ -663,11 +804,21 @@ class ProviderAnthropic(Provider):
                 llm_response.reasoning_signature = content_block.signature
 
             if content_block.type == "tool_use":
-                llm_response.tools_call_args.append(content_block.input)
-                llm_response.tools_call_name.append(content_block.name)
-                llm_response.tools_call_ids.append(content_block.id)
+                if (
+                    used_structured_tool
+                    and content_block.name == self._STRUCTURED_OUTPUT_TOOL_NAME
+                ):
+                    structured_parts.append(
+                        json.dumps(content_block.input, ensure_ascii=False)
+                    )
+                else:
+                    llm_response.tools_call_args.append(content_block.input)
+                    llm_response.tools_call_name.append(content_block.name)
+                    llm_response.tools_call_ids.append(content_block.id)
 
-        if text_parts:
+        if structured_parts:
+            llm_response.completion_text = "".join(structured_parts).strip()
+        elif text_parts:
             llm_response.completion_text = "".join(text_parts).strip()
 
         llm_response.id = completion.id
@@ -720,6 +871,10 @@ class ProviderAnthropic(Provider):
         final_tool_calls = []
         id = None
         usage = TokenUsage()
+        explicit_max_tokens = "max_tokens" in payloads
+        explicit_temperature = "temperature" in payloads
+        response_format = payloads.pop("response_format", None)
+
         extra_body = self.provider_config.get("custom_extra_body") or {}
         if not isinstance(extra_body, dict):
             extra_body = {}
@@ -734,13 +889,51 @@ class ProviderAnthropic(Provider):
                 merged[key if key else ("_", builtins.id(tool))] = tool
             payloads["tools"] = list(merged.values())
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
+        if (
+            "response_format" in extra_body
+            or (explicit_max_tokens and "max_tokens" in extra_body)
+            or (explicit_temperature and "temperature" in extra_body)
+        ):
+            extra_body = {
+                k: v
+                for k, v in extra_body.items()
+                if k != "response_format"
+                and not (explicit_max_tokens and k == "max_tokens")
+                and not (explicit_temperature and k == "temperature")
+            }
+
+        used_structured_tool = self._apply_response_format(
+            payloads,
+            response_format,
+            has_existing_tools=bool(
+                payloads.get("tools") or isinstance(extra_body.get("tools"), list)
+            ),
+        )
+        if used_structured_tool and "thinking" in extra_body:
+            extra_body = {k: v for k, v in extra_body.items() if k != "thinking"}
+        if "output_config" in payloads and isinstance(
+            extra_body.get("output_config"), dict
+        ):
+            payloads["output_config"] = {
+                **extra_body["output_config"],
+                **payloads["output_config"],
+            }
+            extra_body = {k: v for k, v in extra_body.items() if k != "output_config"}
+        structured_text = ""
         reasoning_content = ""
         reasoning_signature = ""
 
         payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
         self._apply_explicit_prompt_cache_breakpoints(payloads)
-        self._apply_thinking_config(payloads)
+        if not used_structured_tool:
+            self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
+        extra_body = self._route_unsupported_sdk_params(
+            self.client.messages.stream,
+            payloads,
+            extra_body,
+            ("temperature", "output_config"),
+        )
 
         async with chat_request(
             self,
@@ -833,25 +1026,43 @@ class ProviderAnthropic(Provider):
                             if tool_info.get("input_json"):
                                 tool_info["input"] = json.loads(tool_info["input_json"])
 
-                            # 添加到最终结果
-                            final_tool_calls.append(
-                                {
-                                    "id": tool_info["id"],
-                                    "name": tool_info["name"],
-                                    "input": tool_info["input"],
-                                },
-                            )
+                            if (
+                                used_structured_tool
+                                and tool_info["name"]
+                                == self._STRUCTURED_OUTPUT_TOOL_NAME
+                            ):
+                                emitted_json = json.dumps(
+                                    tool_info["input"], ensure_ascii=False
+                                )
+                                structured_text += emitted_json
+                                final_text += emitted_json
+                                yield LLMResponse(
+                                    role="assistant",
+                                    completion_text=emitted_json,
+                                    is_chunk=True,
+                                    usage=usage,
+                                    id=id,
+                                )
+                            else:
+                                # 添加到最终结果
+                                final_tool_calls.append(
+                                    {
+                                        "id": tool_info["id"],
+                                        "name": tool_info["name"],
+                                        "input": tool_info["input"],
+                                    },
+                                )
 
-                            yield LLMResponse(
-                                role="tool",
-                                completion_text="",
-                                tools_call_args=[tool_info["input"]],
-                                tools_call_name=[tool_info["name"]],
-                                tools_call_ids=[tool_info["id"]],
-                                is_chunk=True,
-                                usage=usage,
-                                id=id,
-                            )
+                                yield LLMResponse(
+                                    role="tool",
+                                    completion_text="",
+                                    tools_call_args=[tool_info["input"]],
+                                    tools_call_name=[tool_info["name"]],
+                                    tools_call_ids=[tool_info["id"]],
+                                    is_chunk=True,
+                                    usage=usage,
+                                    id=id,
+                                )
                         except json.JSONDecodeError:
                             # JSON 解析失败，跳过这个工具调用
                             logger.warning(f"工具调用参数 JSON 解析失败: {tool_info}")
@@ -867,7 +1078,7 @@ class ProviderAnthropic(Provider):
         # 返回最终的完整结果
         final_response = LLMResponse(
             role="assistant",
-            completion_text=final_text,
+            completion_text=structured_text or final_text,
             is_chunk=False,
             usage=usage,
             id=id,
@@ -903,6 +1114,9 @@ class ProviderAnthropic(Provider):
         extra_user_content_parts=None,
         tool_choice: Literal["auto", "any", "tool", "none"] | dict[str, str] = "auto",
         request_max_retries: int | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
@@ -939,9 +1153,15 @@ class ProviderAnthropic(Provider):
 
         model = model or self.get_model()
 
-        payloads = {"messages": new_messages, "model": model}
+        payloads: dict[str, Any] = {"messages": new_messages, "model": model}
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
+        if response_format is not None:
+            payloads["response_format"] = response_format
+        if max_tokens is not None:
+            payloads["max_tokens"] = max_tokens
+        if temperature is not None:
+            payloads["temperature"] = temperature
 
         # Anthropic has a different way of handling system prompts
         if system_prompt:
@@ -981,6 +1201,9 @@ class ProviderAnthropic(Provider):
         extra_user_content_parts=None,
         tool_choice: Literal["auto", "any", "tool", "none"] | dict[str, str] = "auto",
         request_max_retries: int | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         **kwargs,
     ):
         conversation_id = kwargs.pop("conversation_id", None)
@@ -1016,9 +1239,15 @@ class ProviderAnthropic(Provider):
 
         model = model or self.get_model()
 
-        payloads = {"messages": new_messages, "model": model}
+        payloads: dict[str, Any] = {"messages": new_messages, "model": model}
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
+        if response_format is not None:
+            payloads["response_format"] = response_format
+        if max_tokens is not None:
+            payloads["max_tokens"] = max_tokens
+        if temperature is not None:
+            payloads["temperature"] = temperature
 
         # Anthropic has a different way of handling system prompts
         if system_prompt:

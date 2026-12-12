@@ -239,6 +239,51 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
 
         return response_input
 
+    @staticmethod
+    def _translate_response_format(
+        response_format: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Translate OpenAI Chat Completions response_format into Responses text.format."""
+        if not isinstance(response_format, dict):
+            return None
+        rf_type = response_format.get("type")
+        if rf_type == "json_schema":
+            spec = response_format.get("json_schema")
+            if not isinstance(spec, dict):
+                spec = response_format
+            schema = spec.get("schema")
+            if not isinstance(schema, dict):
+                raise ValueError(
+                    "response_format with type='json_schema' requires a schema object"
+                )
+            translated: dict[str, Any] = {
+                "type": "json_schema",
+                "name": str(spec.get("name") or "response"),
+                "schema": copy.deepcopy(schema),
+            }
+            if spec.get("description") is not None:
+                translated["description"] = spec["description"]
+            if spec.get("strict") is not None:
+                translated["strict"] = spec["strict"]
+            return translated
+        if rf_type in {"json_object", "text"}:
+            return {"type": rf_type}
+        return copy.deepcopy(response_format)
+
+    @staticmethod
+    def _merge_request_overrides(
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+    ) -> None:
+        """Ensure explicit per-request parameters take precedence over custom_extra_body."""
+        if "text" in payloads and isinstance(extra_body.get("text"), dict):
+            extra_text = extra_body.pop("text")
+            payloads["text"] = {**extra_text, **payloads["text"]}
+        if "max_output_tokens" in payloads:
+            extra_body.pop("max_output_tokens", None)
+        if "temperature" in payloads:
+            extra_body.pop("temperature", None)
+
     async def _prepare_chat_payload(
         self,
         prompt: str | None,
@@ -249,6 +294,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         tool_calls_result: ToolCallsResult | list[ToolCallsResult] | None = None,
         model: str | None = None,
         extra_user_content_parts: list[ContentPart] | None = None,
+        response_format: dict | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         **kwargs: Any,
     ) -> tuple[dict, list[dict]]:
         """Build a stateless Responses API payload and replayable context.
@@ -262,6 +310,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             tool_calls_result: Function calls and their returned outputs.
             model: Optional per-request model override.
             extra_user_content_parts: Additional user content blocks.
+            response_format: Optional OpenAI-style structured output specification.
+            max_tokens: Optional maximum output tokens for this request.
+            temperature: Optional sampling temperature for this request.
             **kwargs: Reserved provider request arguments.
 
         Returns:
@@ -299,6 +350,14 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         }
         if system_prompt:
             payloads["instructions"] = system_prompt
+        if response_format is not None:
+            translated_format = self._translate_response_format(response_format)
+            if translated_format is not None:
+                payloads["text"] = {"format": translated_format}
+        if max_tokens is not None:
+            payloads["max_output_tokens"] = max_tokens
+        if temperature is not None:
+            payloads["temperature"] = temperature
 
         return payloads, context_query
 
@@ -341,6 +400,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             if key not in self.default_params:
                 extra_body[key] = payloads.pop(key)
 
+        self._merge_request_overrides(payloads, extra_body)
         reasoning_effort = extra_body.pop("reasoning_effort", None)
         if reasoning_effort is not None and "reasoning" not in extra_body:
             extra_body["reasoning"] = {"effort": reasoning_effort}
@@ -416,6 +476,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             if key not in self.default_params:
                 extra_body[key] = payloads.pop(key)
 
+        self._merge_request_overrides(payloads, extra_body)
         reasoning_effort = extra_body.pop("reasoning_effort", None)
         if reasoning_effort is not None and "reasoning" not in extra_body:
             extra_body["reasoning"] = {"effort": reasoning_effort}
