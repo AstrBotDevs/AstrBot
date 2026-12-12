@@ -206,12 +206,28 @@ class Provider(AbstractProvider):
         for message in messages:
             if isinstance(message, Message):
                 dicts.append(message.model_dump())
-            elif "_turn_continuation" in message:
-                dicts.append(
-                    {k: v for k, v in message.items() if k != "_turn_continuation"}
-                )
             else:
-                dicts.append(message)
+                cleaned = message
+                if "_turn_continuation" in cleaned or "_no_save" in cleaned:
+                    cleaned = {
+                        k: v
+                        for k, v in cleaned.items()
+                        if k not in {"_turn_continuation", "_no_save"}
+                    }
+                content = cleaned.get("content")
+                if isinstance(content, list) and any(
+                    isinstance(part, dict) and "_no_save" in part for part in content
+                ):
+                    cleaned = {
+                        **cleaned,
+                        "content": [
+                            {k: v for k, v in part.items() if k != "_no_save"}
+                            if isinstance(part, dict) and "_no_save" in part
+                            else part
+                            for part in content
+                        ],
+                    }
+                dicts.append(cleaned)
 
         return dicts
 

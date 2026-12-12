@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import inspect
 import json
 import random
@@ -7,6 +8,7 @@ from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import httpx
 from openai import AsyncAzureOpenAI, AsyncOpenAI
@@ -57,6 +59,8 @@ class ProviderOpenAIOfficial(Provider):
         "should be non-empty for object type",
         "must be non-empty for object type",
     )
+    _OFFICIAL_OPENAI_HOSTS = frozenset({"api.openai.com"})
+    _accepts_prompt_cache_persona_id = True
 
     @classmethod
     def _truncate_error_text_candidate(cls, text: str) -> str:
@@ -605,6 +609,83 @@ class ProviderOpenAIOfficial(Provider):
                 provider_id,
             )
 
+    def _apply_prompt_cache_key(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        *,
+        conversation_id: str | None = None,
+        persona_id: str | None = None,
+    ) -> None:
+        """Attach a relay-safe ``prompt_cache_key`` when absent and eligible.
+
+        Preserves any explicit ``custom_extra_body["prompt_cache_key"]`` as the
+        highest-precedence value. Automatic emission is restricted to official
+        ``api.openai.com`` endpoints (excluding Azure) unless explicitly enabled
+        via ``provider_config["enable_prompt_cache_key"]``.
+
+        Args:
+            payloads: Top-level SDK request keyword arguments.
+            extra_body: Extra JSON body fields merged into the outgoing request.
+            conversation_id: Conversation identifier used for routing stability.
+            persona_id: Optional persona identifier included in the key hash.
+        """
+        custom_extra_body = self.provider_config.get("custom_extra_body")
+        configured_key_present = False
+        configured_key: Any = None
+        if isinstance(custom_extra_body, dict):
+            cur: Any = custom_extra_body
+            for _ in range(8):
+                if "prompt_cache_key" in cur:
+                    configured_key_present = True
+                    configured_key = cur["prompt_cache_key"]
+                nested = cur.get("extra_body")
+                if isinstance(nested, dict):
+                    cur = nested
+                else:
+                    break
+        if configured_key_present:
+            payloads.pop("prompt_cache_key", None)
+            extra_body["prompt_cache_key"] = configured_key
+            return
+        if "prompt_cache_key" in payloads or "prompt_cache_key" in extra_body:
+            return
+        explicit = self.provider_config.get("enable_prompt_cache_key")
+        if explicit is not None:
+            should_emit = (
+                explicit.strip().lower() in {"1", "true", "yes", "on"}
+                if isinstance(explicit, str)
+                else bool(explicit)
+            )
+        elif self.provider_config.get("api_version"):
+            should_emit = False
+        else:
+            api_base = str(self.provider_config.get("api_base") or "").strip()
+            if not api_base:
+                client_base_url = getattr(
+                    getattr(self, "client", None), "base_url", None
+                )
+                api_base = (
+                    str(client_base_url).strip() if client_base_url is not None else ""
+                )
+            if not api_base:
+                should_emit = True
+            else:
+                parsed = urlparse(api_base)
+                should_emit = parsed.scheme in {"https", "http"} and (
+                    (parsed.hostname or "").lower() in self._OFFICIAL_OPENAI_HOSTS
+                )
+        if not should_emit or not isinstance(conversation_id, str):
+            return
+        cleaned_cid = conversation_id.strip()
+        if not cleaned_cid:
+            return
+        persona_token = persona_id.strip() if isinstance(persona_id, str) else ""
+        raw = f"{cleaned_cid}:{persona_token}"
+        extra_body["prompt_cache_key"] = hashlib.sha256(
+            raw.encode("utf-8")
+        ).hexdigest()[:32]
+
     def _apply_provider_specific_request_overrides(
         self,
         extra_body: dict[str, Any],
@@ -837,6 +918,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        persona_id: str | None = None,
     ) -> LLMResponse:
         if tools:
             tool_list = (
@@ -863,6 +945,12 @@ class ProviderOpenAIOfficial(Provider):
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
         self._apply_provider_specific_request_overrides(extra_body)
+        self._apply_prompt_cache_key(
+            payloads,
+            extra_body,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+        )
 
         self._sanitize_assistant_messages(payloads)
 
@@ -898,6 +986,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        persona_id: str | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式查询API，逐步返回结果"""
         if tools:
@@ -926,6 +1015,12 @@ class ProviderOpenAIOfficial(Provider):
         for key in to_del:
             del payloads[key]
         self._apply_provider_specific_request_overrides(extra_body)
+        self._apply_prompt_cache_key(
+            payloads,
+            extra_body,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+        )
 
         self._sanitize_assistant_messages(payloads)
 
@@ -1575,6 +1670,7 @@ class ProviderOpenAIOfficial(Provider):
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
+        persona_id = kwargs.pop("persona_id", None)
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
             image_urls,
@@ -1603,6 +1699,16 @@ class ProviderOpenAIOfficial(Provider):
                 query_kwargs = {}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
+                if persona_id:
+                    try:
+                        query_params = inspect.signature(self._query).parameters
+                    except (TypeError, ValueError):
+                        query_params = {}
+                    if "persona_id" in query_params or any(
+                        p.kind is inspect.Parameter.VAR_KEYWORD
+                        for p in query_params.values()
+                    ):
+                        query_kwargs["persona_id"] = persona_id
                 llm_response = await self._query(
                     payloads,
                     func_tool,
@@ -1658,6 +1764,7 @@ class ProviderOpenAIOfficial(Provider):
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式对话，与服务商交互并逐步返回结果"""
         conversation_id = kwargs.pop("conversation_id", None)
+        persona_id = kwargs.pop("persona_id", None)
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
             image_urls,
@@ -1684,6 +1791,16 @@ class ProviderOpenAIOfficial(Provider):
                 query_kwargs = {}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
+                if persona_id:
+                    try:
+                        stream_params = inspect.signature(self._query_stream).parameters
+                    except (TypeError, ValueError):
+                        stream_params = {}
+                    if "persona_id" in stream_params or any(
+                        p.kind is inspect.Parameter.VAR_KEYWORD
+                        for p in stream_params.values()
+                    ):
+                        query_kwargs["persona_id"] = persona_id
                 async with aclosing(
                     self._query_stream(
                         payloads,
