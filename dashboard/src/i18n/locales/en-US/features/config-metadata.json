@@ -1809,6 +1809,28 @@
           "hint": "Content that promotes, encourages, or assists harmful behavior"
         }
       },
+      "gm_explicit_cache_enabled": {
+        "description": "Enable Gemini Explicit Context Caching",
+        "hint": "Creates a Gemini CachedContent resource for static system prompts and tool definitions (>= 4096 estimated tokens) to cut repeated input token costs across turns; automatically falls back to implicit caching for 30 minutes if the relay does not support cachedContents.",
+        "labels": [
+          "Off (implicit caching only)",
+          "Auto (30m fallback when unsupported)",
+          "On"
+        ]
+      },
+      "gm_explicit_cache_ttl": {
+        "description": "Gemini Explicit Cache TTL (seconds)",
+        "hint": "Time-to-live in seconds for Gemini explicit context caches. Default 1800 (30 minutes), minimum 60 seconds."
+      },
+      "enable_prompt_cache_key": {
+        "description": "Enable Prompt Cache Routing Key",
+        "hint": "Attaches a session-scoped prompt_cache_key so multi-node relays or OpenAI-compatible gateways route requests from the same conversation to the same cache node. When set to auto, only official OpenAI endpoints receive it.",
+        "labels": [
+          "Auto (official OpenAI endpoints only)",
+          "On (recommended for multi-node relays)",
+          "Off"
+        ]
+      },
       "anth_thinking_config": {
         "description": "Thinking Config",
         "type": {

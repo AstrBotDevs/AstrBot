@@ -1330,6 +1330,7 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "enable_prompt_cache_key": "auto",
                     },
                     "OpenAI Responses": {
                         "id": "openai-responses",
@@ -1362,6 +1363,8 @@ CONFIG_METADATA_2 = {
                             "sexually_explicit": "BLOCK_MEDIUM_AND_ABOVE",
                             "dangerous_content": "BLOCK_MEDIUM_AND_ABOVE",
                         },
+                        "gm_explicit_cache_enabled": "off",
+                        "gm_explicit_cache_ttl": 1800,
                         "proxy": "",
                     },
                     "Anthropic": {
@@ -2797,6 +2800,34 @@ CONFIG_METADATA_2 = {
                     # Keep the removed legacy key invisible so saved Gemini configs
                     # do not render a raw fallback input in the dashboard.
                     "gm_thinking_config": {"invisible": True},
+                    "gm_explicit_cache_enabled": {
+                        "description": "启用 Gemini 显式上下文缓存",
+                        "type": "string",
+                        "options": ["off", "auto", "on"],
+                        "labels": [
+                            "关闭（仅隐式缓存）",
+                            "自动（不支持时 30 分钟自动降级）",
+                            "开启",
+                        ],
+                        "hint": "对超过 4096 Token 的稳定系统提示词与工具定义创建 Gemini 显式上下文缓存（CachedContent），显著降低长对话与间隔对话的重复计费；若中转站不支持该接口，将自动降级为隐式缓存并在 30 分钟内跳过探测。",
+                    },
+                    "gm_explicit_cache_ttl": {
+                        "description": "Gemini 显式缓存有效期（秒）",
+                        "type": "int",
+                        "integer": True,
+                        "hint": "显式上下文缓存的存活时间（秒），默认 1800（30 分钟），最低 60 秒。",
+                    },
+                    "enable_prompt_cache_key": {
+                        "description": "启用提示词缓存路由键",
+                        "type": "string",
+                        "options": ["auto", "true", "false"],
+                        "labels": [
+                            "自动（仅官方 OpenAI 端点）",
+                            "开启（推荐多节点中转站）",
+                            "关闭",
+                        ],
+                        "hint": "为多节点中转站或 OpenAI 兼容网关随请求附带基于会话的 prompt_cache_key，帮助负载均衡将同一会话路由到同一缓存节点以提升前缀缓存命中率。设为 auto 时仅对官方 OpenAI 端点启用。",
+                    },
                     "anth_thinking_config": {
                         "description": "思考配置",
                         "type": "object",
