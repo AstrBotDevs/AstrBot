@@ -649,6 +649,10 @@ class PluginEnabledRequest(PluginByIdRequest):
     enabled: bool
 
 
+class PluginUpdateReminderRequest(PluginByIdRequest):
+    ignored: bool
+
+
 class PluginConfigUpdateRequest(PluginByIdRequest):
     config: dict[str, Any] | None = None
 

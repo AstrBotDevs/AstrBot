@@ -3775,6 +3775,32 @@
         "description": "**Required scope:** `plugin`"
       }
     },
+    "/api/v1/plugins/update-reminder": {
+      "patch": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Set whether to ignore update reminders for a plugin",
+        "operationId": "setPluginUpdateReminder",
+        "x-astrbot-scope": "plugin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUpdateReminderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          }
+        },
+        "description": "**Required scope:** `plugin`"
+      }
+    },
     "/api/v1/plugins/{plugin_id}/update": {
       "post": {
         "tags": [
@@ -8189,6 +8215,22 @@
           },
           "market_plugin_id": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PluginUpdateReminderRequest": {
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "ignored"
+        ],
+        "properties": {
+          "plugin_id": {
+            "type": "string"
+          },
+          "ignored": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false

@@ -296,6 +296,7 @@
     "dontFillBoth": "Please don't fill in both extension URL and upload file",
     "supportedFormats": "Supports .zip extension files",
     "updateAllSuccess": "All upgradable extensions have been updated!",
+    "updateAllSkipped": "Update complete. Skipped {count} plugins with update reminders turned off.",
     "updateAllFailed": "{failed} of {total} extensions failed to update:",
     "noUpdatesAvailable": "No extensions have updates available",
     "updateDisabled": "This plugin has no usable install source or repository URL, so it cannot be updated or reinstalled",
@@ -457,6 +458,8 @@
       "viewHandlers": "View Handlers",
       "updateTo": "Update to",
       "reinstall": "Reinstall",
+      "ignoreUpdateReminder": "Ignore update reminders",
+      "restoreUpdateReminder": "Restore update reminders",
       "changeSource": "Change Plugin Source"
     },
     "status": {

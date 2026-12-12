@@ -32,6 +32,7 @@ from astrbot.dashboard.schemas import (
     PluginSourceBindRequest,
     PluginSourceRequest,
     PluginUninstallRequest,
+    PluginUpdateReminderRequest,
     PluginUpdateRequest,
     PluginValidateRepoRequest,
     PluginVersionSupportRequest,
@@ -1139,6 +1140,29 @@ async def set_plugin_enabled(
     return await _run_service(
         service.set_plugin_enabled({"name": plugin_id}, enabled=payload.enabled),
         log_label="/api/plugin/on" if payload.enabled else "/api/plugin/off",
+    )
+
+
+@router.patch("/plugins/update-reminder")
+async def set_plugin_update_reminder(
+    payload: PluginUpdateReminderRequest,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    """Persist whether an installed plugin is excluded from updates.
+
+    Args:
+        payload: Installed plugin identifier and the new reminder preference.
+        _auth: Authenticated caller with plugin access.
+        service: Dashboard plugin service.
+
+    Returns:
+        The operation result. Restoring reminders clears the saved preference.
+    """
+    plugin_id = _plugin_id_from_body(_model_dict(payload))
+    return await _run_service(
+        service.set_update_reminder(plugin_id, ignored=payload.ignored),
+        log_label="/api/v1/plugins/update-reminder",
     )
 
 

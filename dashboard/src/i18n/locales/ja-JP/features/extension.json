@@ -296,6 +296,7 @@
     "dontFillBoth": "プラグインの URL 入力とファイルのアップロードを同時に行わないでください",
     "supportedFormats": ".zip 形式のプラグインファイルに対応しています",
     "updateAllSuccess": "更新可能なプラグインをすべて更新しました",
+    "updateAllSkipped": "一括更新が完了しました。更新通知を無効にしたプラグイン {count} 個をスキップしました。",
     "updateAllFailed": "{total} 個中 {failed} 個のプラグインを更新できませんでした：",
     "noUpdatesAvailable": "現在、更新可能なプラグインはありません",
     "updateDisabled": "このプラグインには利用可能なインストール元またはリポジトリ URL がないため、更新や再インストールはできません",
@@ -457,6 +458,8 @@
       "viewHandlers": "ハンドラーを表示",
       "updateTo": "更新先",
       "reinstall": "再インストール",
+      "ignoreUpdateReminder": "更新通知を無視",
+      "restoreUpdateReminder": "更新通知を再開",
       "changeSource": "プラグインソースを変更"
     },
     "status": {
