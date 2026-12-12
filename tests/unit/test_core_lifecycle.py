@@ -370,6 +370,7 @@ class TestAstrBotCoreLifecycleInitialize:
 
         mock_provider_manager = MagicMock()
         mock_provider_manager.initialize = AsyncMock()
+        mock_provider_manager.initialize_pending_registered_providers = AsyncMock()
 
         mock_platform_manager = MagicMock()
         mock_platform_manager.initialize = AsyncMock()
@@ -387,7 +388,12 @@ class TestAstrBotCoreLifecycleInitialize:
         mock_star_context._register_tasks = []
 
         mock_plugin_manager = MagicMock()
-        mock_plugin_manager.reload = AsyncMock()
+
+        async def _init_plugins(*, before_plugin_activation, after_plugin_activation):
+            await before_plugin_activation()
+            await after_plugin_activation()
+
+        mock_plugin_manager.initialize_plugins = AsyncMock(side_effect=_init_plugins)
 
         mock_pipeline_scheduler = MagicMock()
         mock_pipeline_scheduler.initialize = AsyncMock()
@@ -476,12 +482,16 @@ class TestAstrBotCoreLifecycleInitialize:
 
         # Verify provider manager initialized
         mock_provider_manager.initialize.assert_awaited_once()
+        mock_provider_manager.initialize_pending_registered_providers.assert_awaited_once()
 
         # Verify platform manager initialized
         mock_platform_manager.initialize.assert_awaited_once()
 
-        # Verify plugin manager reloaded
-        mock_plugin_manager.reload.assert_awaited_once()
+        # Verify plugin manager initialized across startup phases
+        mock_plugin_manager.initialize_plugins.assert_awaited_once_with(
+            before_plugin_activation=mock_provider_manager.initialize,
+            after_plugin_activation=mock_provider_manager.initialize_pending_registered_providers,
+        )
 
         # Verify knowledge base manager initialized
         mock_kb_manager.initialize.assert_awaited_once()
@@ -528,7 +538,10 @@ class TestAstrBotCoreLifecycleInitialize:
             ),
             patch(
                 "astrbot.core.core_lifecycle.ProviderManager",
-                return_value=MagicMock(initialize=AsyncMock()),
+                return_value=MagicMock(
+                    initialize=AsyncMock(),
+                    initialize_pending_registered_providers=AsyncMock(),
+                ),
             ),
             patch(
                 "astrbot.core.core_lifecycle.PlatformManager",
@@ -556,7 +569,7 @@ class TestAstrBotCoreLifecycleInitialize:
             ),
             patch(
                 "astrbot.core.core_lifecycle.PluginManager",
-                return_value=MagicMock(reload=AsyncMock()),
+                return_value=MagicMock(initialize_plugins=AsyncMock()),
             ),
             patch(
                 "astrbot.core.core_lifecycle.PipelineScheduler",
