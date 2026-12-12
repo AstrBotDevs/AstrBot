@@ -82,6 +82,9 @@ _IMAGE_MAGIC_MIME_TYPES = (
     (b"MM\x00*", "image/tiff"),
 )
 
+# ISO BMFF brands that belong to still/animated images rather than video streams.
+_IMAGE_FTYP_BRANDS = {b"avif", b"avis", b"heic", b"heix", b"mif1", b"msf1"}
+
 ANIMATED_MONTAGE_GRID = 3
 """Animated images become a grid x grid frame montage (contact sheet)."""
 
@@ -288,14 +291,18 @@ def _temp_media_path(media_type: str, suffix: str) -> Path:
 
 def _parse_base64_data_uri(data_uri: str) -> tuple[str | None, bytes]:
     """Parse a base64 data URI and return ``(mime_type, decoded_bytes)``."""
-    header, separator, payload = data_uri.partition(",")
+    header, separator, payload = data_uri.lstrip().partition(",")
     if not separator or not header.lower().startswith("data:"):
         raise ValueError("invalid data URI")
 
     header_body = header[5:]
     header_parts = header_body.split(";") if header_body else []
-    mime_type = header_parts[0].strip() if header_parts and header_parts[0] else None
-    if not any(part.lower() == "base64" for part in header_parts[1:]):
+    mime_type = (
+        header_parts[0].strip().lower()
+        if header_parts and header_parts[0].strip()
+        else None
+    )
+    if not any(part.strip().lower() == "base64" for part in header_parts[1:]):
         raise ValueError("data URI is not base64 encoded")
 
     return mime_type, _decode_base64_payload(
@@ -343,8 +350,8 @@ def describe_media_ref(media_ref: object | None) -> str:
             request. It may contain a signed URL or a large base64 payload.
 
     Returns:
-        A short description that avoids logging query strings, tokens, and base64
-        payload contents.
+        A short description that avoids logging embedded credentials, query
+        strings, tokens, and base64 payload contents.
     """
 
     if not media_ref:
@@ -353,11 +360,12 @@ def describe_media_ref(media_ref: object | None) -> str:
         return f"media ref type={type(media_ref).__name__}"
 
     ref_len = len(media_ref)
-    if media_ref.startswith("data:"):
-        comma_idx = media_ref.find(",")
-        header = media_ref[:comma_idx] if comma_idx != -1 else media_ref
-        payload_len = ref_len - comma_idx - 1 if comma_idx != -1 else 0
-        mime_type = header[5:].split(";", 1)[0] or "unknown"
+    ref_stripped = media_ref.lstrip()
+    if ref_stripped.lower().startswith("data:"):
+        comma_idx = ref_stripped.find(",")
+        header = ref_stripped[:comma_idx] if comma_idx != -1 else ref_stripped
+        payload_len = len(ref_stripped) - comma_idx - 1 if comma_idx != -1 else 0
+        mime_type = header[5:].split(";", 1)[0].strip().lower() or "unknown"
         return f"data URI mime={mime_type!r} payload_len={payload_len}"
 
     if media_ref.startswith("base64://"):
@@ -373,9 +381,10 @@ def describe_media_ref(media_ref: object | None) -> str:
     ):
         parsed = urlparse(media_ref)
         if parsed.scheme in {"http", "https"}:
+            host = parsed.netloc.rsplit("@", 1)[-1]
             filename = Path(unquote(parsed.path or "")).name
             suffix = f" file={filename!r}" if filename else ""
-            return f"{parsed.scheme} URL host={parsed.netloc!r}{suffix} len={ref_len}"
+            return f"{parsed.scheme} URL host={host!r}{suffix} len={ref_len}"
 
         if is_file_uri(media_ref):
             filename = Path(file_uri_to_path(media_ref)).name
@@ -625,7 +634,7 @@ async def _materialize_media_ref(
             )
         return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
 
-    if media_ref.startswith("data:"):
+    if media_ref.lstrip().lower().startswith("data:"):
         mime_type, media_bytes = _parse_base64_data_uri(media_ref)
         target_suffix = _extension_from_mime_type(mime_type) or suffix
         if media_type == "image" and target_suffix == suffix:
@@ -988,7 +997,7 @@ class MediaResolver:
                 ):
                     mime_type = resolved.mime_type
                 is_legacy_base64_ref = self.media_ref.startswith("base64://")
-                is_remote_or_data_ref = self.media_ref.startswith(
+                is_remote_or_data_ref = self.media_ref.lstrip().lower().startswith(
                     ("http://", "https://", "data:")
                 ) or is_file_uri(self.media_ref)
                 if not is_legacy_base64_ref and not is_remote_or_data_ref:
@@ -1014,6 +1023,78 @@ class MediaResolver:
                 return ResolvedMediaData(
                     base64_data=base64.b64encode(media_bytes).decode("utf-8"),
                     mime_type=mime_type,
+                )
+            finally:
+                resolved.cleanup()
+
+        if self.media_type == "video":
+            try:
+                resolved = await self._resolve_path(target_format=target_format)
+            except Exception as exc:  # noqa: BLE001
+                if strict or not is_recoverable_image_error(exc):
+                    raise
+                return None
+            try:
+                try:
+                    media_bytes = await asyncio.to_thread(resolved.read_bytes)
+                except OSError as exc:
+                    if strict or not is_recoverable_image_error(exc):
+                        raise
+                    return None
+
+                raw_mime = (resolved.mime_type or "").split(";", 1)[0].strip().lower()
+                header = media_bytes[:64]
+                is_valid_video = False
+                if raw_mime in {"video/mp4", "video/3gpp"}:
+                    is_valid_video = (
+                        len(header) >= 12
+                        and header[4:8] == b"ftyp"
+                        and header[8:12] not in _IMAGE_FTYP_BRANDS
+                    )
+                elif raw_mime in {"video/mov", "video/quicktime"}:
+                    is_valid_video = len(header) >= 8 and (
+                        (
+                            header[4:8] == b"ftyp"
+                            and len(header) >= 12
+                            and header[8:12] not in _IMAGE_FTYP_BRANDS
+                        )
+                        or header[4:8] in {b"moov", b"mdat", b"wide", b"free", b"skip"}
+                    )
+                elif raw_mime == "video/webm":
+                    is_valid_video = header.startswith(b"\x1a\x45\xdf\xa3")
+                elif raw_mime == "video/avi":
+                    is_valid_video = (
+                        len(header) >= 12
+                        and header[:4] == b"RIFF"
+                        and header[8:12] == b"AVI "
+                    )
+                elif raw_mime == "video/x-flv":
+                    is_valid_video = len(header) >= 4 and header[:3] == b"FLV"
+                elif raw_mime in {"video/mpeg", "video/mpg"}:
+                    is_valid_video = len(header) >= 4 and (
+                        header[:4] in {b"\x00\x00\x01\xba", b"\x00\x00\x01\xb3"}
+                        or (
+                            len(media_bytes) >= 189
+                            and header[0] == 0x47
+                            and media_bytes[188] == 0x47
+                        )
+                    )
+                elif raw_mime == "video/wmv":
+                    is_valid_video = header.startswith(
+                        b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c"
+                    )
+
+                if not is_valid_video:
+                    if strict:
+                        raise ValueError(
+                            f"Invalid video file: {describe_media_ref(self.media_ref)}"
+                        )
+                    return None
+
+                return ResolvedMediaData(
+                    base64_data=base64.b64encode(media_bytes).decode("utf-8"),
+                    mime_type=raw_mime,
+                    format=resolved.format,
                 )
             finally:
                 resolved.cleanup()
