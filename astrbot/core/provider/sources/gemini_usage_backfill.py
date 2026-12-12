@@ -176,10 +176,12 @@ def backfill_usage_metadata(
                 usage_metadata["cachedContentTokenCount"] = cached_tokens
                 changed = True
 
+    backfilled_thoughts: int | None = None
     if _needs_backfill(usage_metadata, "thoughtsTokenCount"):
         reasoning_tokens = _extract_from_sources(sources, _REASONING_TOKEN_PATHS)
         if reasoning_tokens is not None:
             usage_metadata["thoughtsTokenCount"] = reasoning_tokens
+            backfilled_thoughts = reasoning_tokens
             changed = True
 
     if _needs_backfill(usage_metadata, "candidatesTokenCount"):
@@ -200,6 +202,40 @@ def backfill_usage_metadata(
                 if candidates_tokens > 0:
                     usage_metadata["candidatesTokenCount"] = candidates_tokens
                     changed = True
+    elif backfilled_thoughts is not None:
+        existing_candidates = _as_positive_int(
+            usage_metadata.get("candidatesTokenCount")
+        )
+        completion_tokens = _extract_from_sources(sources, _COMPLETION_TOKEN_PATHS)
+        if (
+            existing_candidates is not None
+            and completion_tokens is not None
+            and existing_candidates == completion_tokens
+            and completion_tokens >= backfilled_thoughts
+        ):
+            # Some relays populate outer candidatesTokenCount with OpenAI-style
+            # completion_tokens (already including reasoning_tokens) while leaving
+            # thoughtsTokenCount unset/0. Split reasoning out unless totalTokenCount
+            # proves candidatesTokenCount already excludes thoughts.
+            total_val = _as_positive_int(usage_metadata.get("totalTokenCount"))
+            prompt_val = _as_positive_int(usage_metadata.get("promptTokenCount"))
+            tool_prompt_val = (
+                _as_positive_int(usage_metadata.get("toolUsePromptTokenCount")) or 0
+            )
+            already_excludes_thoughts = (
+                total_val is not None
+                and prompt_val is not None
+                and total_val
+                >= prompt_val
+                + tool_prompt_val
+                + existing_candidates
+                + backfilled_thoughts
+            )
+            if not already_excludes_thoughts:
+                usage_metadata["candidatesTokenCount"] = max(
+                    0, completion_tokens - backfilled_thoughts
+                )
+                changed = True
 
     if _needs_backfill(usage_metadata, "totalTokenCount"):
         total_tokens = _extract_from_sources(sources, _TOTAL_TOKEN_PATHS)
