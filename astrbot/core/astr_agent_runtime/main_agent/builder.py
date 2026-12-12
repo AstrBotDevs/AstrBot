@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from astrbot.core import logger
+from astrbot.core.agent.deferred_tools import TOOL_CALL_PROMPT_DEFERRED_SEARCH_MODE
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.agent_input import CollectedInput
 from astrbot.core.astr_agent_runtime.context import (
@@ -184,12 +185,11 @@ async def build_main_agent(
         return None
 
     # Final instructions describe the assembled capabilities and output mode.
-    if (
-        req.func_tool
-        and req.func_tool.tools
-        and config.tool_schema_mode == "skills_like"
-    ):
-        req.system_prompt += f"\n{TOOL_CALL_PROMPT_SKILLS_LIKE_MODE}\n"
+    if req.func_tool and req.func_tool.tools:
+        if config.tool_schema_mode == "skills_like":
+            req.system_prompt += f"\n{TOOL_CALL_PROMPT_SKILLS_LIKE_MODE}\n"
+        elif config.tool_schema_mode == "deferred_tool_search":
+            req.system_prompt += f"\n{TOOL_CALL_PROMPT_DEFERRED_SEARCH_MODE}\n"
     if event.get_extra("action_type") == "live":
         req.system_prompt += f"\n{LIVE_MODE_SYSTEM_PROMPT}\n"
     req.system_prompt += search_instructions

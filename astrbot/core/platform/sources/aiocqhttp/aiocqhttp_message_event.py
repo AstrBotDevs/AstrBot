@@ -231,11 +231,13 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
         if not use_fallback:
             buffer = None
             async for chain in generator:
+                if chain.type in {"break", "agent_stats"} and not chain.chain:
+                    continue
                 if not buffer:
                     buffer = chain
                 else:
                     buffer.chain.extend(chain.chain)
-            if not buffer:
+            if not buffer or not buffer.chain:
                 return None
             buffer.squash_plain()
             await self.send(buffer)

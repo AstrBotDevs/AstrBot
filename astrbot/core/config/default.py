@@ -4378,9 +4378,17 @@ CONFIG_METADATA_3 = {
                     "provider_settings.unsupported_streaming_strategy": {
                         "description": "不支持流式回复的平台",
                         "type": "string",
-                        "options": ["realtime_segmenting", "turn_off"],
-                        "hint": "选择在不支持流式回复的平台上的处理方式。实时分段回复会在系统接收流式响应检测到诸如标点符号等分段点时，立即发送当前已接收的内容",
-                        "labels": ["实时分段回复", "关闭流式回复"],
+                        "options": [
+                            "realtime_segmenting",
+                            "buffer_on_adapter",
+                            "turn_off",
+                        ],
+                        "hint": "选择在不支持原生流式回复平台上的处理方式：实时分段回复会在检测到标点符号等分段点时立即切分发送；适配器整轮缓冲会保持核心流式输出供支持增量流式的插件接管，其余不支持原生流式的适配器则整轮缓冲后完整发送；关闭流式回复会在非流式平台上完全降级为普通整轮回复。",
+                        "labels": [
+                            "实时分段回复",
+                            "适配器整轮缓冲（保留插件增量流式）",
+                            "关闭流式回复",
+                        ],
                         "condition": {
                             "provider_settings.streaming_response": True,
                         },
@@ -4454,9 +4462,13 @@ CONFIG_METADATA_3 = {
                     "agent.config.misc.tool_schema_mode": {
                         "description": "工具调用模式",
                         "type": "string",
-                        "options": ["skills_like", "full"],
-                        "labels": ["Skills-like（两阶段）", "Full（完整参数）"],
-                        "hint": "skills-like 先下发工具名称与描述，再下发参数；full 一次性下发完整参数。",
+                        "options": ["skills_like", "full", "deferred_tool_search"],
+                        "labels": [
+                            "Skills-like（两阶段）",
+                            "Full（完整参数）",
+                            "Deferred Tool Search（缓存友好按需检索）",
+                        ],
+                        "hint": "full 一次性下发完整参数（默认）；skills-like 先下发工具名称与描述，再二次请求参数；deferred_tool_search 缓存友好按需检索：固定核心工具 + 查目录/按名调用，大幅降低工具 Token 且不破坏 Prompt Cache。",
                         "condition": {
                             "agent.runtime": "astrbot",
                         },

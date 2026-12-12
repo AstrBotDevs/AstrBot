@@ -246,14 +246,14 @@ class RespondStage(Stage):
             if result.async_stream is None:
                 logger.warning("async_stream is empty; skipping delivery.")
                 return
-            # 流式结果直接交付平台适配器处理
-            realtime_segmenting = (
-                self.config.get("provider_settings", {}).get(
-                    "unsupported_streaming_strategy",
-                    "realtime_segmenting",
-                )
-                == "realtime_segmenting"
+            # 流式结果直接交付平台适配器处理：
+            # - "realtime_segmenting": 启用适配器标点分段发送（use_fallback=True）
+            # - "buffer_on_adapter": 核心保持流式供插件增量接管，非流式适配器整轮缓冲发送（use_fallback=False）
+            streaming_strategy = self.config.get("provider_settings", {}).get(
+                "unsupported_streaming_strategy",
+                "realtime_segmenting",
             )
+            realtime_segmenting = streaming_strategy == "realtime_segmenting"
             logger.info(f"Applying streaming output ({event.get_platform_id()}).")
             stream = result.async_stream
             stream_outline: list[str] = []

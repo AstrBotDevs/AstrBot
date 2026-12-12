@@ -493,8 +493,8 @@
         "max_steps": { "description": "Maximum Tool Call Rounds" },
         "tool_schema_mode": {
           "description": "Tool Schema Mode",
-          "hint": "Skills-like sends name/description first and re-queries for parameters; Full sends the complete schema in one step.",
-          "labels": ["Skills-like (two-stage)", "Full schema"]
+          "hint": "Full sends all tool schemas upfront (default); Skills-like sends names/descriptions first and re-queries for parameters; Deferred Tool Search is cache-friendly on-demand retrieval: pins core tools plus static catalog search/invoke proxies, cutting tool tokens without breaking Prompt Cache.",
+          "labels": ["Skills-like (two-stage)", "Full schema", "Deferred Tool Search (cache-friendly)"]
         },
         "tool_call_timeout": {
           "description": "Tool Call Timeout (seconds)"
@@ -561,9 +561,10 @@
         },
         "unsupported_streaming_strategy": {
           "description": "Platforms Without Streaming Support",
-          "hint": "Select the handling method for platforms that don't support streaming responses. Real-time segmented reply sends content immediately when the system detects segment points like punctuation during streaming reception",
+          "hint": "Choose how non-streaming platforms handle streaming responses: Real-time Segmented Reply splits on punctuation; Buffer on Adapter keeps core streaming active for incremental plugins while adapters buffer the full reply; Disable turns off streaming on non-streaming platforms.",
           "labels": [
             "Real-time Segmented Reply",
+            "Buffer on Adapter (preserve plugin streaming)",
             "Disable Streaming Response"
           ]
         },
