@@ -34,6 +34,7 @@ def test_log_connection_failure_does_not_claim_environment_proxy_was_used(
 
     assert "Environment proxy variables are set" in captured[0]
     assert "48038" not in captured[0]
+    assert "used" not in captured[0].lower()
 
 
 def test_log_connection_failure_without_proxy(captured):
