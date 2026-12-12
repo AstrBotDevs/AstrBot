@@ -1,7 +1,7 @@
 """Tests for CronJobManager."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -133,6 +133,7 @@ class TestCronJobManagerStart:
         """Test that early scheduler startup does not skip database sync."""
         mock_db.create_cron_job.return_value = sample_cron_job
         mock_db.list_cron_jobs.return_value = [sample_cron_job]
+        mock_db.get_cron_job.return_value = sample_cron_job
 
         await cron_manager.add_basic_job(
             name="Early Job",
@@ -260,7 +261,7 @@ class TestAddActiveJob:
         sample_cron_job.run_once = True
         mock_db.create_cron_job.return_value = sample_cron_job
 
-        run_at = datetime.now(timezone.utc) + timedelta(days=30)
+        run_at = datetime.now(UTC) + timedelta(days=30)
 
         with pytest.raises(CronJobSchedulingError, match="Invalid isoformat string"):
             await cron_manager.add_active_job(
@@ -500,6 +501,7 @@ class TestSyncFromDb:
         """Test that sync warns for basic jobs without handlers."""
         mock_db.list_cron_jobs.return_value = [sample_cron_job]
 
+        mock_db.get_cron_job.return_value = sample_cron_job
         with patch("astrbot.core.cron.manager.logger") as mock_logger:
             await cron_manager.sync_from_db()
 
@@ -523,6 +525,7 @@ class TestRemoveScheduled:
         )
         mock_db = cron_manager.db
         mock_db.list_cron_jobs = AsyncMock(return_value=[job])
+        mock_db.get_cron_job.return_value = job
         await cron_manager.start(mock_context)
 
         # Then remove it
@@ -621,7 +624,7 @@ class TestScheduleJob:
     @pytest.mark.asyncio
     async def test_schedule_job_run_once(self, cron_manager, mock_context):
         """Test scheduling a run-once job."""
-        future_date = datetime.now(timezone.utc) + timedelta(days=30)
+        future_date = datetime.now(UTC) + timedelta(days=30)
         job = CronJob(
             job_id="run-once-job",
             name="Run Once",
@@ -637,7 +640,7 @@ class TestScheduleJob:
         await cron_manager.start(mock_context)
         cron_manager._schedule_job(job)
 
-        assert cron_manager.scheduler.get_job("run-once-job") is not None
+        assert cron_manager.get_next_run_time("run-once-job") is not None
 
 
 class TestRunJob:
@@ -695,7 +698,7 @@ class TestRunActiveAgentJob:
         if allow_admin_role is not None:
             sample_cron_job.payload["allow_admin_role"] = allow_admin_role
         await cron_manager._run_active_agent_job(
-            sample_cron_job, datetime(2026, 11, 1, tzinfo=timezone.utc)
+            sample_cron_job, datetime(2026, 11, 1, tzinfo=UTC)
         )
         expected = (
             "admin" if still_admin and allow_admin_role is not False else "member"
@@ -722,7 +725,7 @@ class TestRunActiveAgentJob:
         sample_cron_job.payload = {"session": session}
         with pytest.raises(ValueError, match="has no target UMO"):
             await cron_manager._run_active_agent_job(
-                sample_cron_job, datetime(2026, 11, 1, tzinfo=timezone.utc)
+                sample_cron_job, datetime(2026, 11, 1, tzinfo=UTC)
             )
         wake.assert_not_awaited()
         mock_context.get_config.assert_not_called()
@@ -791,7 +794,7 @@ class TestRunActiveAgentJob:
 
 
 class TestGetNextRunTime:
-    """Tests for _get_next_run_time method."""
+    """Tests for the live next-run time."""
 
     @pytest.mark.asyncio
     async def test_get_next_run_time_existing_job(
@@ -804,12 +807,12 @@ class TestGetNextRunTime:
         await cron_manager.start(mock_context)
         cron_manager._schedule_job(sample_cron_job)
 
-        next_run = cron_manager._get_next_run_time("test-job-id")
+        next_run = cron_manager.get_next_run_time("test-job-id")
 
         assert next_run is not None
 
     def test_get_next_run_time_nonexistent(self, cron_manager):
         """Test getting next run time for non-existent job."""
-        next_run = cron_manager._get_next_run_time("non-existent")
+        next_run = cron_manager.get_next_run_time("non-existent")
 
         assert next_run is None
