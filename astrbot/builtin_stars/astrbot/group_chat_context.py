@@ -155,17 +155,29 @@ class GroupChatContext:
         umo = event.unified_msg_origin
         cfg = self.cfg(event)
         records = self.raw_records[umo]
+        record_ids = self._record_ids[umo]
+
+        # Reserve the record at arrival time so ordering follows when messages
+        # enter the pipeline, not when their image captions finish.
+        placeholder_cfg = {**cfg, "image_caption": False}
+        placeholder = await self._format_message(event, placeholder_cfg)
+        record_id = uuid.uuid4().hex
+        records.append(placeholder)
+        record_ids.append(record_id)
+        _trim_left(records, cfg["group_message_max_cnt"], record_ids)
+        event.set_extra("_group_context_record_id", record_id)
+
         final_message = await self._format_message(event, cfg)
         # A deletion during image captioning retires this particular buffer.
         if self.raw_records.get(umo) is not records:
             return
 
-        record_ids = self._record_ids[umo]
-        record_id = uuid.uuid4().hex
-        records.append(final_message)
-        record_ids.append(record_id)
-        _trim_left(records, cfg["group_message_max_cnt"], record_ids)
-        event.set_extra("_group_context_record_id", record_id)
+        record_ids = self._record_ids.get(umo)
+        if not record_ids or record_id not in record_ids:
+            # This record was already consumed or trimmed while its caption was
+            # pending. A late caption must not become context for later requests.
+            return
+        records[record_ids.index(record_id)] = final_message
 
         logger.debug(f"group_chat_context | {umo} | {final_message}")
 
