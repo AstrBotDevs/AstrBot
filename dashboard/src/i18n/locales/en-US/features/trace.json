@@ -37,7 +37,7 @@
   "closeDetails": "Close details",
   "pagination": {
     "perPage": "Rows per page",
-    "range": "{0}–{1} of {2}"
+    "range": "{start}–{end} of {total}"
   },
   "messagePreview": {
     "expand": "Show full text",
@@ -55,7 +55,8 @@
     "storageWarning": "Some traces could not be persisted. Check database errors or capacity limits.",
     "loadMore": "Load more",
     "limitHint": "Showing up to {count} traces. Refine your search.",
-    "truncated": "This trace exceeded content or node limits; some data was truncated."
+    "truncated": "This trace exceeded content or node limits; some data was truncated.",
+    "connectionLost": "The live trace connection was lost. Please retry."
   },
   "controls": {
     "start": "Start",
@@ -63,7 +64,8 @@
     "pause": "Pause trace recording",
     "resume": "Start trace recording",
     "loadFailed": "Failed to load trace settings. Refresh to retry.",
-    "updateFailed": "Failed to change trace recording. Please retry."
+    "updateFailed": "Failed to change trace recording. Please retry.",
+    "connectionLost": "Disconnected"
   },
   "tokens": {
     "title": "Tokens",
@@ -84,6 +86,7 @@
     "timestamp": "Timestamp",
     "message": "Message",
     "sender": "Sender",
+    "spans": "Spans",
     "spansHint": "Actual spans including the message root, excluding events. Collapsing does not change the count."
   },
   "chips": {
