@@ -290,6 +290,30 @@ async def test_wakeup_runs_normal_whitelist_check(runtime):
     runtime.context.conversation_manager.get_conversation.assert_not_awaited()
 
 
+def test_whitelist_log_throttles_repeats_and_caps_lru(monkeypatch, caplog):
+    """Rate-limit repeated allowlist INFO logs per session and under LRU saturation."""
+    import logging
+
+    import astrbot.core.pipeline.whitelist_check.stage as wl_mod
+
+    caplog.set_level(logging.DEBUG, logger="astrbot")
+    now = {"t": 1000.0}
+    monkeypatch.setattr(wl_mod.time, "monotonic", lambda: now["t"])
+    monkeypatch.setattr(wl_mod, "WHITELIST_LOG_MAX_SESSIONS", 2)
+    stage = wl_mod.WhitelistCheckStage()
+    stage.wl_log, stage._wl_log_state = True, {}
+    for step in range(3):
+        now["t"] = 1000.0 + step
+        stage._log_non_whitelisted_session("p:GroupMessage:g1")
+    now["t"] = 1000.0 + wl_mod.WHITELIST_LOG_INTERVAL_SECONDS + 5.0
+    stage._log_non_whitelisted_session("p:GroupMessage:g1")
+    for idx in range(4):
+        stage._log_non_whitelisted_session(f"p:GroupMessage:s{idx}")
+    infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert len(infos) == 4 and "suppressed 2 repeated messages" in infos[1]
+    assert len(stage._wl_log_state) == 2
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("follow_up", ["wakeup", "user_message"])
 async def test_wakeup_queues_while_a_user_message_steers(runtime, follow_up):

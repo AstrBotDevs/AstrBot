@@ -1245,7 +1245,7 @@ CONFIG_METADATA_2 = {
                     },
                     "id_whitelist_log": {
                         "type": "bool",
-                        "hint": "启用后，当一条消息没通过白名单时，会输出 INFO 级别的日志。",
+                        "hint": "启用后，同一会话首次未通过白名单校验时输出 INFO 日志，限流窗口内的重复拦截降级为 DEBUG 日志。",
                     },
                     "wl_ignore_admin_on_group": {
                         "type": "bool",
@@ -4781,7 +4781,7 @@ CONFIG_METADATA_3 = {
                     "platform_settings.id_whitelist_log": {
                         "description": "输出拦截日志",
                         "type": "bool",
-                        "hint": "输出未通过白名单校验的消息的日志。",
+                        "hint": "同一会话首次未通过白名单校验时输出 INFO 日志，限流窗口内的重复拦截降级为 DEBUG 日志。",
                     },
                     "platform_settings.wl_ignore_admin_on_group": {
                         "description": "管理员群组消息无视 ID 白名单",
