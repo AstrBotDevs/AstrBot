@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import glob
 import os
 import stat
 from collections.abc import Iterable, Mapping
@@ -312,7 +313,7 @@ class StorageCleaner:
 
         suffix = log_path.suffix
         stem = log_path.stem if suffix else log_path.name
-        pattern = f"{stem}.*{suffix}" if suffix else f"{stem}.*"
+        pattern = f"{glob.escape(stem)}.*{glob.escape(suffix)}"
 
         for candidate in parent_dir.glob(pattern):
             if candidate.is_file() and candidate != log_path:
