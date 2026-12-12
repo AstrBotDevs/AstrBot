@@ -279,19 +279,14 @@ class DeferredToolSession:
                 _pin(tool)
 
         # 2. Built-in AstrBot core tools up to safe_limit.
+        # Do NOT backfill remaining slots alphabetically from dynamic plugin
+        # tools: toggling any alphabetically earlier plugin tool would shift
+        # the pinned boundary and invalidate the provider KV-cache tools prefix.
         core_set = set(DEFAULT_CORE_PINNED_TOOL_NAMES)
         for tool in active_tools:
             if len(pinned) >= safe_limit:
                 break
             if tool.name in core_set:
-                _pin(tool)
-
-        # 3. If no explicit pin policy was provided, fill remaining slots
-        # deterministically up to safe_limit (only when some tools remain deferred).
-        if not has_explicit_pin_policy:
-            for tool in active_tools:
-                if len(pinned) >= safe_limit:
-                    break
                 _pin(tool)
 
         deferred = [tool for tool in active_tools if tool.name not in pinned_set]
