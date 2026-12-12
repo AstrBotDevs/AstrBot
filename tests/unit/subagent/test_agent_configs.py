@@ -107,6 +107,50 @@ async def test_profile_selection_is_enforced_in_prompt_and_spawn(environment):
 
 
 @pytest.mark.asyncio
+async def test_an_unselected_config_id_is_rejected_with_the_selectable_ids(environment):
+    env = environment
+    chosen = await env.save_agent("Selected", runtime="memory")
+    env.config["config_ids"] = [chosen.config_id]
+
+    with pytest.raises(ValueError, match="Selectable config ids") as error:
+        await env.native.spawn_agent(
+            env.root,
+            [{"type": "plain", "text": "Task"}],
+            config_id="00000000-0000-0000-0000-000000000000",
+        )
+
+    assert chosen.config_id in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_the_hint_names_only_the_configs_that_can_really_spawn(environment):
+    env = environment
+    usable = await env.save_agent("Usable", runtime="memory")
+    disabled = await env.save_agent("Disabled", runtime="memory")
+    orphan = await env.save_agent("Orphan", runtime="memory")
+
+    disabled_record = await env.agent_configs.get(disabled.config_id)
+    disabled_record.enabled = False
+    await env.agent_configs.save(disabled_record)
+
+    orphan_record = await env.agent_configs.get(orphan.config_id)
+    orphan_record.runtime = "retired-runtime"
+    await env.agent_configs.save(orphan_record)
+
+    with pytest.raises(ValueError, match="Selectable config ids") as error:
+        await env.native.spawn_agent(
+            env.root,
+            [{"type": "plain", "text": "Task"}],
+            config_id="00000000-0000-0000-0000-000000000000",
+        )
+
+    hint = str(error.value)
+    assert usable.config_id in hint
+    assert disabled.config_id not in hint
+    assert orphan.config_id not in hint
+
+
+@pytest.mark.asyncio
 async def test_different_profiles_resolve_their_own_selection(environment):
     env = environment
     chosen = await env.save_agent("Only A", runtime="memory")
