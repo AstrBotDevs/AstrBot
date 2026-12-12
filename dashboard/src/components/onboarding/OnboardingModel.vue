@@ -63,6 +63,7 @@
             :loading-models="loadingModels"
             :supports-image-input="supportsImageInput"
             :supports-audio-input="supportsAudioInput"
+            :supports-video-input="supportsVideoInput"
             :supports-tool-call="supportsToolCall"
             :supports-reasoning="supportsReasoning"
             :format-context-limit="formatContextLimit"
@@ -243,7 +244,7 @@ const {
   availableSourceTypes, displayedProviderSources, providerSources, selectedProviderSource,
   loadingSources, loadingModels, sourceProviders, providers, providerSourceSchema,
   modelSearch, mergedModelEntries, filteredMergedModelEntries,
-  supportsImageInput, supportsAudioInput, supportsToolCall, supportsReasoning, formatContextLimit,
+  supportsImageInput, supportsAudioInput, supportsVideoInput, supportsToolCall, supportsReasoning, formatContextLimit,
   addProviderSource, selectProviderSource,
   fetchAvailableModels, buildModelProviderConfig, loadConfig,
 } = useProviderSources({
