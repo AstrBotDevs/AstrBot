@@ -227,7 +227,7 @@ function toggleSidebar() {
     rail-width="56"
     :width="isRailSidebar ? 56 : 245"
     :order="0"
-    location="left"
+    location="start"
     floating
     app
     class="leftSidebar"
@@ -280,7 +280,7 @@ function toggleSidebar() {
           </template>
           <v-list-item-title>{{ t('core.navigation.chat') }}</v-list-item-title>
           <template #append><ChevronRight :size="16" /></template>
-          <v-tooltip v-if="isRailSidebar" activator="parent" location="right"
+          <v-tooltip v-if="isRailSidebar" activator="parent" location="end"
             :text="t(isChatNavigation ? 'core.navigation.backToNavigation' : 'core.navigation.chat')" :open-delay="0" content-class="sidebar-rail-tooltip" />
         </v-list-item>
         <template
@@ -299,7 +299,7 @@ function toggleSidebar() {
             <span class="sidebar-group-header-actions">
               <v-tooltip
                 v-if="item.groupToggle"
-                location="right"
+                location="end"
                 :text="groupByPlugin ? t('core.navigation.ungroupByPlugin') : t('core.navigation.groupByPlugin')"
                 :open-delay="0"
                 content-class="plugin-page-hover-card"
@@ -348,7 +348,7 @@ function toggleSidebar() {
           <v-tooltip
             v-if="isRailSidebar"
             activator="parent"
-            location="right"
+            location="end"
             :text="t('core.navigation.settings')"
             :open-delay="0"
             content-class="sidebar-rail-tooltip"

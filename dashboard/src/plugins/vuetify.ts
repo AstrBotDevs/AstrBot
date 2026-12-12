@@ -9,6 +9,12 @@ export default createVuetify({
   components,
   directives,
 
+  locale: {
+    locale: 'en',
+    fallback: 'en',
+    rtl: { ar: true }
+  },
+
   theme: {
     defaultTheme: 'PurpleTheme',
     themes: {

@@ -1,0 +1,74 @@
+{
+  "title": "إدارة قاعدة المعرفة",
+  "subtitle": "إدارة محتويات قواعد المعرفة والاستعلام عنها",
+  "list": {
+    "title": "قواعد المعرفة",
+    "subtitle": "إدارة جميع مجموعات قواعد المعرفة",
+    "create": "إنشاء قاعدة معرفة",
+    "refresh": "تحديث القائمة",
+    "empty": "لا توجد قواعد معرفة",
+    "loading": "جارٍ التحميل...",
+    "documents": "مستندات",
+    "chunks": "مقاطع",
+    "sessionConfig": "إعدادات الجلسة",
+    "initError": "تعذّر التهيئة",
+    "retry": "إعادة المحاولة",
+    "noDescription": "لا يوجد وصف",
+    "switchLegacy": "التبديل إلى قاعدة المعرفة القديمة"
+  },
+  "card": {
+    "edit": "تعديل",
+    "delete": "حذف",
+    "open": "فتح",
+    "docCount": "المستندات: {count}",
+    "chunkCount": "المقاطع: {count}"
+  },
+  "create": {
+    "title": "إنشاء قاعدة معرفة",
+    "nameLabel": "الاسم",
+    "namePlaceholder": "أدخل اسم قاعدة المعرفة",
+    "descriptionLabel": "الوصف",
+    "descriptionPlaceholder": "اشرح الغرض من قاعدة المعرفة هذه...",
+    "emojiLabel": "الأيقونة",
+    "embeddingModelLabel": "نموذج التضمين",
+    "rerankModelLabel": "نموذج إعادة الترتيب (اختياري)",
+    "providerInfo": "المزوّد: {id} | الأبعاد: {dimensions}",
+    "rerankProviderInfo": "المزوّد: {id}",
+    "cancel": "إلغاء",
+    "submit": "إنشاء",
+    "nameRequired": "يرجى إدخال اسم قاعدة المعرفة",
+    "embeddingModelRequired": "يرجى اختيار نموذج تضمين",
+    "nameChangeHint": "إذا غيّرت اسم قاعدة المعرفة لاحقًا، فحدّثه في ملف الإعدادات أيضًا.",
+    "embeddingLockedHint": "لا يمكن تغيير نموذج التضمين بعد اختياره. أنشئ قاعدة معرفة جديدة لاستخدام نموذج مختلف."
+  },
+  "edit": {
+    "title": "تعديل قاعدة المعرفة",
+    "submit": "حفظ"
+  },
+  "delete": {
+    "title": "حذف قاعدة المعرفة",
+    "confirmText": "هل تريد حذف قاعدة المعرفة «{name}»؟",
+    "warning": "لا يمكن التراجع عن هذا الإجراء، وستُحذف جميع المستندات والمقاطع والإعدادات المرتبطة بها نهائيًا.",
+    "cancel": "إلغاء",
+    "confirm": "حذف"
+  },
+  "emoji": {
+    "title": "اختيار أيقونة",
+    "close": "إغلاق",
+    "categories": {
+      "books": "الكتب والمستندات",
+      "emotions": "المشاعر والوجوه",
+      "objects": "الأشياء والأدوات",
+      "symbols": "الرموز والإشارات"
+    }
+  },
+  "messages": {
+    "createSuccess": "تم إنشاء قاعدة المعرفة بنجاح",
+    "createFailed": "تعذّر الإنشاء",
+    "updateSuccess": "تم تحديث قاعدة المعرفة بنجاح",
+    "updateFailed": "تعذّر التحديث",
+    "deleteSuccess": "تم حذف قاعدة المعرفة بنجاح",
+    "deleteFailed": "تعذّر الحذف",
+    "loadError": "تعذّر تحميل قائمة قواعد المعرفة"
+  }
+}

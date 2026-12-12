@@ -1,0 +1,99 @@
+{
+  "header": {
+    "eyebrow": "لوحة التحكم",
+    "title": "إحصاءات النظام",
+    "subtitle": "عرض موحّد للمنصات والرسائل واستدعاءات النماذج.",
+    "notUpdated": "لم يتم التحديث بعد"
+  },
+  "ranges": {
+    "oneDay": "يوم واحد",
+    "threeDays": "3 أيام",
+    "oneWeek": "أسبوع واحد"
+  },
+  "rangeLabels": {
+    "oneDay": "آخر يوم",
+    "threeDays": "آخر 3 أيام",
+    "oneWeek": "آخر أسبوع"
+  },
+  "overviewCards": {
+    "platformCount": {
+      "label": "مثيلات المنصات",
+      "note": "مثيلات المنصات المهيّأة والعاملة حاليًا"
+    },
+    "messageCount": {
+      "label": "الرسائل",
+      "note": "إجمالي الرسائل المتراكمة"
+    },
+    "todayModelCalls": {
+      "label": "استدعاءات النموذج اليوم",
+      "note": "الرموز"
+    },
+    "cpu": {
+      "label": "CPU",
+      "note": "استخدام CPU لعملية AstrBot"
+    },
+    "memory": {
+      "label": "ذاكرة العملية",
+      "note": "ذاكرة النظام {systemMemory}"
+    },
+    "uptime": {
+      "label": "مدة التشغيل",
+      "note": "بدأ في {startTime}"
+    }
+  },
+  "messageOverview": {
+    "title": "الرسائل"
+  },
+  "messageTrend": {
+    "title": "اتجاه الرسائل",
+    "totalMessages": "إجمالي الرسائل"
+  },
+  "platformRanking": {
+    "title": "ترتيب المنصات حسب الرسائل"
+  },
+  "modelCalls": {
+    "title": "نماذج الذكاء الاصطناعي"
+  },
+  "modelTrend": {
+    "title": "اتجاه استدعاءات النموذج"
+  },
+  "modelTotal": {
+    "title": "إجمالي استدعاءات النموذج ({range})",
+    "callCount": "الاستدعاءات: {count}",
+    "avgTtft": "متوسط TTFT",
+    "avgDuration": "متوسط زمن الاستجابة",
+    "avgTpm": "متوسط TPM للمخرجات",
+    "successRate": "نسبة النجاح",
+    "avgCacheHitRate": "متوسط نسبة إصابة التخزين المؤقت"
+  },
+  "modelRanking": {
+    "title": "ترتيب استخدام النماذج"
+  },
+  "sessionRanking": {
+    "title": "أعلى 10 جلسات من حيث استخدام النموذج ({range})",
+    "openConversation": "عرض المحادثة"
+  },
+  "empty": {
+    "platformStats": "لا تتوفر إحصاءات رسائل للمنصات.",
+    "modelCalls": "لا توجد بيانات لاستدعاءات النموذج خلال {range}.",
+    "sessionCalls": "لا توجد بيانات لاستدعاءات الجلسات خلال {range}."
+  },
+  "chart": {
+    "messages": "الرسائل",
+    "others": "أخرى"
+  },
+  "units": {
+    "tokens": "رموز",
+    "tpm": "TPM",
+    "gb": "GB",
+    "mb": "MB",
+    "ms": "ms",
+    "hoursShort": "س",
+    "minutesShort": "د",
+    "secondsShort": "ث"
+  },
+  "errors": {
+    "loadFailed": "تعذّر تحميل الإحصاءات. يرجى المحاولة لاحقًا.",
+    "rangeFailed": "تعذّر تغيير نطاق الإحصاءات. يرجى المحاولة لاحقًا."
+  }
+}

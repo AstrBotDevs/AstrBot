@@ -1,0 +1,22 @@
+{
+  "loading": "جارٍ التحميل",
+  "success": "تم بنجاح",
+  "error": "خطأ",
+  "warning": "تحذير",
+  "info": "معلومات",
+  "pending": "قيد الانتظار",
+  "processing": "جارٍ المعالجة",
+  "completed": "مكتمل",
+  "failed": "فشل",
+  "cancelled": "ملغى",
+  "timeout": "انتهت المهلة",
+  "connecting": "جارٍ الاتصال",
+  "connected": "متصل",
+  "disconnected": "غير متصل",
+  "online": "متصل",
+  "offline": "غير متصل",
+  "active": "نشط",
+  "inactive": "غير نشط",
+  "ready": "جاهز",
+  "busy": "مشغول"
+}

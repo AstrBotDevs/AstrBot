@@ -1,5 +1,6 @@
 import { ref, computed } from 'vue';
 import { localeLoaders } from './translations';
+import vuetify from '@/plugins/vuetify';
 import type { Locale } from './types';
 
 // 全局状态
@@ -13,7 +14,9 @@ export async function initI18n(locale: Locale = 'zh-CN') {
   currentLocale.value = locale;
   if (typeof document !== 'undefined') {
     document.documentElement.lang = locale;
+    document.documentElement.dir = locale === 'ar-SA' ? 'rtl' : 'ltr';
   }
+  vuetify.locale.current.value = locale === 'ar-SA' ? 'ar' : 'en';
 
   // 加载静态翻译数据
   await loadTranslations(locale);
@@ -81,7 +84,9 @@ export function useI18n() {
       currentLocale.value = newLocale;
       if (typeof document !== 'undefined') {
         document.documentElement.lang = newLocale;
+        document.documentElement.dir = newLocale === 'ar-SA' ? 'rtl' : 'ltr';
       }
+      vuetify.locale.current.value = newLocale === 'ar-SA' ? 'ar' : 'en';
       await loadTranslations(newLocale);
 
       // 保存到localStorage
@@ -100,7 +105,7 @@ export function useI18n() {
   const locale = computed(() => currentLocale.value);
 
   // 获取可用语言列表
-  const availableLocales: Locale[] = ['zh-CN', 'en-US', 'ru-RU', 'ja-JP'];
+  const availableLocales: Locale[] = ['zh-CN', 'en-US', 'ru-RU', 'ja-JP', 'ar-SA'];
 
   // 检查是否已加载
   const isLoaded = computed(() => Object.keys(translations.value).length > 0);
@@ -157,7 +162,8 @@ export function useLanguageSwitcher() {
     { value: 'zh-CN', label: '简体中文', flag: '🇨🇳' },
     { value: 'en-US', label: 'English', flag: '🇺🇸' },
     { value: 'ru-RU', label: 'Русский', flag: '🇷🇺' },
-    { value: 'ja-JP', label: '日本語', flag: '🇯🇵' }
+    { value: 'ja-JP', label: '日本語', flag: '🇯🇵' },
+    { value: 'ar-SA', label: 'العربية', flag: '🇸🇦' }
   ]);
 
   const currentLanguage = computed(() => {
@@ -219,7 +225,7 @@ function deepMerge(target: Record<string, any>, source: Record<string, any>) {
 export async function setupI18n() {
   // 从localStorage获取保存的语言设置
   const savedLocale = localStorage.getItem('astrbot-locale') as Locale;
-  const initialLocale = savedLocale && ['zh-CN', 'en-US', 'ru-RU', 'ja-JP'].includes(savedLocale)
+  const initialLocale = savedLocale && ['zh-CN', 'en-US', 'ru-RU', 'ja-JP', 'ar-SA'].includes(savedLocale)
     ? savedLocale
     : 'zh-CN';
 

@@ -1,0 +1,155 @@
+{
+  "title": "قاعدة المعرفة",
+  "subtitle": "إدارة محتوى قاعدة المعرفة والاستعلام عنه",
+  "documents": {
+    "title": "قائمة المستندات",
+    "name": "اسم المستند",
+    "size": "الحجم",
+    "uploadTime": "وقت الرفع",
+    "status": "الحالة",
+    "actions": "الإجراءات"
+  },
+  "management": {
+    "delete": "حذف",
+    "preview": "معاينة",
+    "download": "تنزيل",
+    "reindex": "إعادة الفهرسة"
+  },
+  "notInstalled": {
+    "title": "إضافة قاعدة المعرفة غير مثبتة بعد",
+    "install": "تثبيت الآن"
+  },
+  "empty": {
+    "title": "لا توجد قاعدة معرفة بعد، أنشئ واحدة الآن! 🙂",
+    "create": "إنشاء قاعدة معرفة"
+  },
+  "list": {
+    "title": "قائمة قواعد المعرفة",
+    "create": "إنشاء قاعدة معرفة",
+    "config": "ضبط",
+    "checkUpdate": "التحقق من تحديثات الإضافة",
+    "updatePlugin": "تحديث الإضافة إلى {version}",
+    "knowledgeCount": "عناصر معرفة",
+    "tips": "نصيحة: تعرّف على طريقة الاستخدام عبر الأمر /kb في صفحة المحادثة!"
+  },
+  "createDialog": {
+    "title": "إنشاء قاعدة معرفة جديدة",
+    "nameLabel": "اسم قاعدة المعرفة",
+    "descriptionLabel": "الوصف",
+    "descriptionPlaceholder": "وصف موجز لقاعدة المعرفة...",
+    "embeddingModelLabel": "نموذج التضمين",
+    "rerankModelLabel": "نموذج إعادة الترتيب",
+    "providerInfo": "معرّف المزوّد: {id} | أبعاد نموذج التضمين: {dimensions}",
+    "rerankProviderInfo": "معرّف المزوّد: {id}",
+    "tips": "نصيحة: بعد اختيار نموذج تضمين لقاعدة معرفة، لا تعدّل نموذج المزوّد أو معلومات بُعد المتجه، وإلا فسيتأثّر الاسترجاع من قاعدة المعرفة تأثيرًا كبيرًا، بل قد يتسبب ذلك في أخطاء.",
+    "cancel": "إلغاء",
+    "create": "إنشاء"
+  },
+  "emojiPicker": {
+    "title": "اختيار رمز تعبيري",
+    "close": "إغلاق",
+    "categories": {
+      "emotions": "الوجوه والمشاعر",
+      "animals": "الحيوانات والطبيعة",
+      "food": "الطعام والشراب",
+      "activities": "الأنشطة والأشياء",
+      "travel": "السفر والأماكن",
+      "symbols": "الرموز والأعلام"
+    }
+  },
+  "contentDialog": {
+    "title": "إدارة قاعدة المعرفة",
+    "embeddingModel": "نموذج التضمين",
+    "vectorDimension": "بُعد المتجه",
+    "usage": "الاستخدام: أدخل «/kb use {name}» في صفحة المحادثة",
+    "tabs": {
+      "upload": "رفع الملفات",
+      "search": "البحث في المحتوى",
+      "fromURL": "من رابط"
+    }
+  },
+  "upload": {
+    "title": "رفع ملفات إلى قاعدة المعرفة",
+    "subtitle": "يدعم الصيغ: txt، pdf، epub، Word، Excel وغيرها",
+    "dropzone": "اسحب الملفات وأفلتها هنا، أو انقر للرفع",
+    "chunkSettings": {
+      "title": "إعدادات المقاطع",
+      "tooltip": "يحدد حجم المقطع حجم كل كتلة نصية، ويحدد طول التداخل مقدار التداخل بين الكتل النصية المتجاورة.\nكلما كانت المقاطع أصغر كانت النتائج أدق، لكنها تزيد عدد المقاطع، ويمكن لتداخل مناسب أن يحسّن دقة الاسترجاع.",
+      "chunkSizeLabel": "حجم المقطع",
+      "chunkSizeHint": "حدّد حجم كل كتلة نصية، واتركه فارغًا لاستخدام القيمة الافتراضية",
+      "overlapLabel": "طول التداخل",
+      "overlapHint": "حدّد التداخل بين الكتل النصية المتجاورة، واتركه فارغًا لاستخدام القيمة الافتراضية"
+    },
+    "upload": "رفع الملف",
+    "uploading": "جارٍ الرفع..."
+  },
+  "search": {
+    "queryLabel": "البحث في محتوى قاعدة المعرفة",
+    "queryPlaceholder": "أدخل الكلمات المفتاحية للبحث في محتوى قاعدة المعرفة...",
+    "resultCountLabel": "عدد النتائج",
+    "searching": "جارٍ البحث...",
+    "resultsTitle": "نتائج البحث",
+    "relevance": "الصلة",
+    "noResults": "لم يُعثر على محتوى مطابق"
+  },
+  "deleteDialog": {
+    "title": "تأكيد الحذف",
+    "confirmText": "هل تريد حذف قاعدة المعرفة {name}؟",
+    "warning": "لا يمكن التراجع عن هذا الإجراء، وسيُحذف كل محتوى قاعدة المعرفة نهائيًا.",
+    "cancel": "إلغاء",
+    "delete": "حذف"
+  },
+  "messages": {
+    "pluginNotAvailable": "الإضافة غير مثبتة أو غير متاحة",
+    "pluginNotActivated": "إضافة astrbot_plugin_knowledge_base غير مفعّلة، يرجى تفعيلها من صفحة إدارة الإضافات ثم إعادة تشغيل AstrBot",
+    "checkPluginFailed": "تعذّر التحقق من الإضافة",
+    "installFailed": "تعذّر التثبيت",
+    "installPluginFailed": "تعذّر تثبيت الإضافة",
+    "getKnowledgeBaseListFailed": "تعذّر الحصول على قائمة قواعد المعرفة",
+    "knowledgeBaseCreated": "تم إنشاء قاعدة المعرفة بنجاح",
+    "createFailed": "تعذّر الإنشاء",
+    "createKnowledgeBaseFailed": "تعذّر إنشاء قاعدة المعرفة",
+    "pleaseEnterKnowledgeBaseName": "يرجى إدخال اسم قاعدة المعرفة",
+    "pleaseSelectFile": "يرجى تحديد ملف أولًا",
+    "operationSuccess": "تمت العملية بنجاح: {message}",
+    "uploadFailed": "تعذّر الرفع",
+    "fileUploadFailed": "تعذّر رفع الملف",
+    "pleaseEnterSearchContent": "يرجى إدخال نص البحث",
+    "noMatchingContent": "لم يُعثر على محتوى مطابق",
+    "searchFailed": "تعذّر البحث",
+    "searchKnowledgeBaseFailed": "تعذّر البحث في قاعدة المعرفة",
+    "deleteTargetNotExists": "هدف الحذف غير موجود",
+    "knowledgeBaseDeleted": "تم حذف قاعدة المعرفة بنجاح",
+    "deleteFailed": "تعذّر الحذف",
+    "deleteKnowledgeBaseFailed": "تعذّر حذف قاعدة المعرفة",
+    "getEmbeddingModelListFailed": "تعذّر الحصول على قائمة نماذج التضمين",
+    "updateAvailable": "يتوفر إصدار جديد: من {current} إلى {latest}",
+    "pluginUpToDate": "الإضافة محدّثة",
+    "pluginNotFoundInMarket": "لم يُعثر على الإضافة في السوق",
+    "checkUpdateFailed": "تعذّر التحقق من وجود تحديثات",
+    "updateSuccess": "تم تحديث الإضافة بنجاح",
+    "updateFailed": "تعذّر التحديث",
+    "updatePluginFailed": "تعذّر تحديث الإضافة"
+  },
+  "importFromUrl": {
+    "title": "الاستيراد من رابط",
+    "urlLabel": "رابط صفحة الويب",
+    "urlPlaceholder": "أدخل رابط صفحة الويب لاستخراج المعرفة منها",
+    "optionsTitle": "خيارات الاستيراد",
+    "tooltip": "تتحكم هذه الخيارات في طريقة استخراج النص ومعالجته من محتوى الرابط.\nاتركها فارغة لاستخدام الإعدادات الافتراضية للإضافة.\nقد يستغرق تفعيل إصلاح النص أو التلخيص بواسطة LLM وقتًا طويلًا.",
+    "useLlmRepairLabel": "تفعيل إصلاح النص بواسطة LLM",
+    "useClusteringSummaryLabel": "تفعيل التلخيص بالتجميع",
+    "repairLlmProviderIdLabel": "نموذج إصلاح النص",
+    "summarizeLlmProviderIdLabel": "نموذج التلخيص",
+    "embeddingProviderIdLabel": "نموذج التضمين",
+    "chunkSizeLabel": "حجم المقطع",
+    "chunkOverlapLabel": "تداخل المقاطع",
+    "startImport": "بدء الاستيراد",
+    "importing": "جارٍ الاستيراد...",
+    "importSuccess": "تم الاستيراد بنجاح",
+    "importFailed": "تعذّر الاستيراد",
+    "uploadingChunks": "تم استخراج المحتوى بنجاح، جارٍ رفع المقاطع...",
+    "preRequisite": "تلميح: يرجى الانتقال إلى سوق الإضافات لتثبيت astrbot_plugin_url_2_knowledge_base، واتباع التعليمات الواردة في توثيق الإضافة لإكمال تثبيت playwright قبل استخدام هذه الميزة.",
+    "allChunksUploaded": "تم رفع جميع المقاطع بنجاح"
+  }
+}
