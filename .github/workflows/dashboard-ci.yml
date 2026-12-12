@@ -94,6 +94,10 @@ jobs:
         working-directory: dashboard
         run: pnpm run i18n:check
 
+      - name: Check editor highlighting configuration
+        working-directory: dashboard
+        run: node --test tests/streamDiffsEditor.test.mjs
+
       - name: Install and Build
         working-directory: dashboard
         run: |
