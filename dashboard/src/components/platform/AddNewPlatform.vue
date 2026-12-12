@@ -1,12 +1,13 @@
 <template>
-  <v-dialog
-    v-model="showDialog"
-    max-width="800px"
-    max-height="90%"
+  <component
+    :is="embedded ? 'div' : 'v-dialog'"
+    :class="{ 'platform-embedded': embedded }"
+    v-bind="embedded ? {} : { modelValue: showDialog, maxWidth: '800px', maxHeight: '90%' }"
+    @update:model-value="showDialog = $event"
     @after-enter="prepareData"
   >
-    <v-card>
-      <v-card-title class="text-h3 pa-4 pb-0 pl-6">
+    <component :is="embedded ? 'div' : 'v-card'">
+      <v-card-title v-if="!embedded" class="text-h3 pa-4 pb-0 pl-6">
         {{
           updatingMode
             ? `${tm('dialog.edit')} ${updatingPlatformConfig.id} ${tm(
@@ -17,18 +18,19 @@
       </v-card-title>
       <v-card-text
         ref="dialogScrollContainer"
-        class="pa-4 ml-2"
-        style="overflow-y: auto"
+        :class="embedded ? 'pa-0' : 'pa-4 ml-2'"
+        :style="{ overflowY: embedded ? 'visible' : 'auto' }"
       >
+        <v-form ref="platformConfigForm" @submit.prevent>
         <div class="d-flex align-start" style="width: 100%">
-          <div>
+          <div v-if="!embedded">
             <v-icon icon="mdi-numeric-1-circle" class="mr-3"></v-icon>
           </div>
-          <div style="flex: 1">
-            <h3>
+          <div style="flex: 1; min-width: 0">
+            <h3 v-if="!embedded">
               {{ tm("createDialog.step1Title") }}
             </h3>
-            <small style="color: grey">{{
+            <small v-if="!embedded" style="color: grey">{{
               tm("createDialog.step1Hint")
             }}</small>
             <div>
@@ -40,11 +42,10 @@
                   item-value="name"
                   :label="tm('createDialog.platformTypeLabel')"
                   variant="outlined"
-                  rounded="md"
-                  dense
+                  density="compact"
                   hide-details
-                  class="mt-6"
-                  style="max-width: 30%; min-width: 300px"
+                  :class="{ 'mt-6': !embedded }"
+                  :style="embedded ? { width: '100%' } : { maxWidth: '30%', minWidth: '300px' }"
                 >
                   <template v-slot:item="{ props: itemProps, item }">
                     <v-list-item v-bind="itemProps">
@@ -325,6 +326,7 @@
               </div>
               <div v-else>
                 <v-text-field
+                  v-if="!embedded"
                   :label="tm('createDialog.platformTypeLabel')"
                   variant="outlined"
                   rounded="md"
@@ -349,14 +351,14 @@
           </div>
         </div>
 
-        <div class="d-flex align-start mt-6">
+        <div v-if="!embedded" class="d-flex align-start mt-6">
           <div>
             <v-icon icon="mdi-numeric-2-circle" class="mr-3"></v-icon>
           </div>
-          <div style="flex: 1">
+          <div style="flex: 1; min-width: 0">
             <div class="d-flex align-center justify-space-between">
               <div>
-                <div class="d-flex align-center">
+                <div class="d-flex align-center flex-wrap ga-1">
                   <h3>
                     {{ tm("createDialog.configFileTitle") }}
                   </h3>
@@ -404,7 +406,7 @@
                     </template>
                   </v-radio>
                   <div
-                    class="d-flex align-center ml-10 my-2"
+                    class="d-flex align-center my-2 ml-10"
                     v-if="aBConfigRadioVal === '0'"
                   >
                     <v-select
@@ -415,7 +417,7 @@
                       :label="tm('createDialog.selectConfigLabel')"
                       variant="outlined"
                       rounded="md"
-                      dense
+                      density="compact"
                       hide-details
                       style="max-width: 30%; min-width: 200px"
                     >
@@ -445,10 +447,10 @@
                       :label="tm('createDialog.newConfigNameLabel')"
                       variant="outlined"
                       rounded="md"
-                      dense
+                      density="compact"
                       hide-details
                       style="max-width: 30%; min-width: 200px"
-                      class="ml-10 my-2"
+                      class="my-2 ml-10"
                     >
                     </v-text-field>
                   </div>
@@ -685,9 +687,10 @@
             </div>
           </div>
         </div>
+        </v-form>
       </v-card-text>
 
-      <v-card-actions>
+      <v-card-actions v-if="!embedded">
         <v-spacer></v-spacer>
         <v-btn variant="text" @click="closeDialog">{{ tm("dialog.cancel") }}</v-btn>
         <v-btn
@@ -709,8 +712,8 @@
           >{{ tm("dialog.save") }}</v-btn
         >
       </v-card-actions>
-    </v-card>
-  </v-dialog>
+    </component>
+  </component>
 
   <!-- ID冲突确认对话框 -->
   <v-dialog v-model="showIdConflictDialog" max-width="450" persistent>
@@ -771,6 +774,7 @@
   </v-dialog>
 
   <ConfigProfileDrawer
+    v-if="!embedded"
     v-model="showConfigDrawer"
     :config-id="configDrawerTargetId || ''"
   />
@@ -789,18 +793,25 @@ import AstrBotCoreConfigWrapper from "@/components/config/AstrBotCoreConfigWrapp
 import ConfigProfileDrawer from "@/components/config/ConfigProfileDrawer.vue";
 import PlatformRegistrationAction from "@/components/platform/PlatformRegistrationAction.vue";
 import UmoSelector from "@/components/shared/UmoSelector.vue";
+import { VCard, VDialog } from "vuetify/components";
 
 export default {
   name: "AddNewPlatform",
   components: {
+    VCard,
+    VDialog,
     AstrBotConfig,
     AstrBotCoreConfigWrapper,
     ConfigProfileDrawer,
     PlatformRegistrationAction,
     UmoSelector,
   },
-  emits: ["update:show", "show-toast", "refresh-config"],
+  emits: ["update:show", "update:busy", "show-toast", "refresh-config"],
   props: {
+    embedded: {
+      type: Boolean,
+      default: false,
+    },
     show: {
       type: Boolean,
       default: false,
@@ -892,6 +903,11 @@ export default {
         {}
       );
     },
+    platformLogoTokens() {
+      return (
+        this.metadata["platform_group"]?.metadata?.platform?.logo_tokens || {}
+      );
+    },
     canSave() {
       // 基本条件：必须选择平台类型
       if (!this.selectedPlatformType) {
@@ -947,6 +963,8 @@ export default {
       ) {
         return false;
       }
+
+      if (this.embedded) return true;
 
       // 如果是使用现有配置文件模式
       if (this.aBConfigRadioVal === "0") {
@@ -1047,6 +1065,9 @@ export default {
     },
   },
   watch: {
+    loading(value) {
+      if (this.embedded) this.$emit("update:busy", value);
+    },
     selectedPlatformType(newType) {
       if (newType && this.platformTemplates[newType]) {
         this.selectedPlatformConfig = JSON.parse(
@@ -1106,7 +1127,7 @@ export default {
       handler(newConfig) {
         if (this.updatingMode && newConfig && newConfig.id) {
           this.originalUpdatingPlatformId = newConfig.id;
-          this.getPlatformConfigs(newConfig.id);
+          if (!this.embedded) this.getPlatformConfigs(newConfig.id);
         }
       },
       immediate: true,
@@ -1124,7 +1145,7 @@ export default {
     // 监听编辑模式变化，自动展开配置文件部分
     updatingMode: {
       handler(newValue) {
-        if (newValue) {
+        if (newValue && !this.embedded) {
           this.showConfigSection = true;
           // 编辑模式下默认不开启路由编辑模式，用户需要手动点击
           this.isEditingRoutes = false;
@@ -1135,10 +1156,9 @@ export default {
   },
   methods: {
     getPlatformIcon(platformType) {
-      // Check for plugin-provided logo_token first
-      const template = this.platformTemplates?.[platformType];
-      if (template && template.logo_token) {
-        return fileApi.tokenUrl(template.logo_token);
+      const logoToken = this.platformLogoTokens?.[platformType];
+      if (logoToken) {
+        return fileApi.tokenUrl(logoToken);
       }
       return getPlatformIcon(platformType);
     },
@@ -1238,7 +1258,8 @@ export default {
       this.configDrawerTargetId = targetId;
       this.showConfigDrawer = true;
     },
-    newPlatform() {
+    async newPlatform() {
+      if (this.$refs.platformConfigForm && !(await this.$refs.platformConfigForm.validate()).valid) return;
       this.loading = true;
       if (this.updatingMode) {
         if (this.updatingPlatformConfig.type === "aiocqhttp") {
@@ -1285,7 +1306,7 @@ export default {
         }
 
         // 同时更新路由表
-        await this.saveRoutesInternal();
+        if (!this.embedded) await this.saveRoutesInternal();
 
         this.loading = false;
         this.showDialog = false;
@@ -1335,14 +1356,15 @@ export default {
         const res = await botApi.create(this.selectedPlatformConfig);
 
         // 平台保存成功后，处理配置文件
-        await this.handleConfigFile();
+        if (!this.embedded) await this.handleConfigFile();
 
         this.loading = false;
         this.showDialog = false;
         this.resetForm();
         this.$emit("refresh-config", createdPlatformId);
         this.showSuccess(
-          res.data.message || this.tm("messages.addSuccessWithConfig"),
+          res.data.message ||
+            this.tm(this.embedded ? "messages.addSuccess" : "messages.addSuccessWithConfig"),
         );
       } catch (err) {
         this.loading = false;
@@ -1771,6 +1793,7 @@ export default {
     },
 
     prepareData() {
+      if (this.embedded) return;
       this.getConfigInfoList();
       this.getConfigForPreview(this.selectedAbConfId);
       if (
@@ -1858,4 +1881,23 @@ export default {
 .registration-platform-id-field {
   width: 300px;
 }
+
+.platform-embedded {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.platform-embedded .v-input,
+.platform-embedded .registration-inline,
+.platform-embedded .registration-platform-id-field {
+  min-width: 0 !important;
+  max-width: 100%;
+}
+
+.platform-embedded .registration-inline,
+.platform-embedded .registration-platform-id-field {
+  width: 100%;
+}
+
 </style>

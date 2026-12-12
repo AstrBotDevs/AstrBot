@@ -23,31 +23,13 @@ def is_connection_error(exc: BaseException) -> bool:
     Returns:
         True if the exception is a connection/network error
     """
-    # Check for httpx network errors
-    if isinstance(
-        exc,
-        (
-            httpx.ConnectError,
-            httpx.ConnectTimeout,
-            httpx.ReadTimeout,
-            httpx.WriteTimeout,
-            httpx.PoolTimeout,
-            httpx.NetworkError,
-            httpx.ProxyError,
-            httpx.RequestError,
-        ),
-    ):
-        return True
-
-    # Check for common Python network errors
-    if isinstance(exc, (TimeoutError, OSError, ConnectionError)):
-        return True
-
-    # Check the __cause__ chain for wrapped connection errors
-    cause = getattr(exc, "__cause__", None)
-    if cause is not None and cause is not exc:
-        return is_connection_error(cause)
-
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        if isinstance(current, (httpx.RequestError, OSError)):
+            return True
+        seen.add(id(current))
+        current = current.__cause__
     return False
 
 

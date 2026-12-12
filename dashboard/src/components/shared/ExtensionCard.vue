@@ -43,6 +43,7 @@ const emit = defineEmits([
 ]);
 
 const attrs = useAttrs();
+const loadFailed = computed(() => Boolean(props.extension?.failed));
 
 // 国际化
 const { tm } = useModuleI18n("features/extension");
@@ -86,7 +87,7 @@ const canUpdateExtension = computed(() => {
 });
 
 const canChangePluginSource = computed(() => {
-  return hasUsableRepo.value;
+  return !(loadFailed.value && props.extension?.reserved) && hasUsableRepo.value;
 });
 
 const showUninstallDialog = ref(false);
@@ -188,6 +189,7 @@ const openView = () => {
   <v-card
     v-bind="attrs"
     class="extension-card mx-auto d-flex flex-column h-100"
+    :class="{ 'extension-card--failed': loadFailed }"
     elevation="0"
     height="100%"
     :ripple="false"
@@ -252,23 +254,8 @@ const openView = () => {
               >
                 {{ tm("status.system") }}
               </v-chip>
-              <v-chip
-                v-if="!marketMode"
-                :color="extension.activated ? 'success' : 'default'"
-                :prepend-icon="
-                  extension.activated
-                    ? 'mdi-check-circle'
-                    : 'mdi-close-circle-outline'
-                "
-                size="x-small"
-                variant="tonal"
-                class="ml-1"
-              >
-                {{
-                  extension.activated
-                    ? tm("status.loaded")
-                    : tm("status.stopped")
-                }}
+              <v-chip v-if="loadFailed" color="error" size="x-small">
+                {{ tm("status.loadFailed") }}
               </v-chip>
               <v-tooltip
                 location="top"
@@ -292,7 +279,7 @@ const openView = () => {
               </v-tooltip>
             </p>
 
-            <template v-if="!marketMode">
+            <template v-if="!marketMode && !loadFailed">
               <v-tooltip location="left">
                 <template v-slot:activator="{ props: tooltipProps }">
                   <div class="extension-switch-wrap" @click.stop>
@@ -364,6 +351,13 @@ const openView = () => {
           >
             {{ localizedDesc }}
           </div>
+          <div
+            v-if="loadFailed"
+            class="extension-desc text-caption text-error"
+            :title="extension.error"
+          >
+            {{ extension.error || tm("status.unknown") }}
+          </div>
         </div>
       </div>
     </v-card-text>
@@ -387,7 +381,11 @@ const openView = () => {
           <span>{{ isPinned ? tm("buttons.unpin") : tm("buttons.pin") }}</span>
         </v-tooltip>
 
-        <v-tooltip location="top" :text="tm('buttons.viewDocs')">
+        <v-tooltip
+          v-if="!loadFailed"
+          location="top"
+          :text="tm('buttons.viewDocs')"
+        >
           <template v-slot:activator="{ props: actionProps }">
             <v-btn
               v-bind="actionProps"
@@ -418,7 +416,11 @@ const openView = () => {
           </template>
         </v-tooltip>
 
-        <v-tooltip location="top" :text="tm('card.actions.pluginConfig')">
+        <v-tooltip
+          v-if="!loadFailed"
+          location="top"
+          :text="tm('card.actions.pluginConfig')"
+        >
           <template v-slot:activator="{ props: actionProps }">
             <v-btn
               v-bind="actionProps"
@@ -457,6 +459,7 @@ const openView = () => {
           </template>
 
           <v-list-item
+            v-if="!loadFailed"
             class="styled-menu-item"
             prepend-icon="mdi-information"
             @click.stop="viewHandlers"
@@ -513,6 +516,7 @@ const openView = () => {
           <v-list-item
             class="styled-menu-item"
             prepend-icon="mdi-delete"
+            :disabled="loadFailed && extension.reserved"
             @click.stop="uninstallExtension"
           >
             <v-list-item-title class="text-error">{{
@@ -544,6 +548,10 @@ const openView = () => {
 
 .extension-card {
   cursor: pointer;
+}
+
+.extension-card--failed {
+  cursor: default;
 }
 
 .extension-image-container {

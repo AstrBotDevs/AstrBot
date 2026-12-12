@@ -4,11 +4,14 @@ AstrBot 测试配置
 提供共享的 pytest fixtures 和测试工具。
 """
 
+import asyncio
+import copy
 import json
 import os
 import sys
 from asyncio import Queue
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -25,78 +28,23 @@ if str(PROJECT_ROOT) not in sys.path:
 os.environ.setdefault("TESTING", "true")
 os.environ.setdefault("ASTRBOT_TEST_MODE", "true")
 
-
-# ============================================================
-# 测试收集和排序
-# ============================================================
-
-
-def pytest_collection_modifyitems(session, config, items):  # noqa: ARG001
-    """重新排序测试：单元测试优先，集成测试在后。"""
-    unit_tests = []
-    integration_tests = []
-    deselected = []
-    profile = config.getoption("--test-profile") or os.environ.get(
-        "ASTRBOT_TEST_PROFILE", "all"
-    )
-
-    for item in items:
-        item_path = Path(str(item.path))
-        is_integration = "integration" in item_path.parts
-
-        if is_integration:
-            if item.get_closest_marker("integration") is None:
-                item.add_marker(pytest.mark.integration)
-            item.add_marker(pytest.mark.tier_d)
-            integration_tests.append(item)
-        else:
-            if item.get_closest_marker("unit") is None:
-                item.add_marker(pytest.mark.unit)
-            if any(
-                item.get_closest_marker(marker) is not None
-                for marker in ("platform", "provider", "slow")
-            ):
-                item.add_marker(pytest.mark.tier_c)
-            unit_tests.append(item)
-
-    # 单元测试 -> 集成测试
-    ordered_items = unit_tests + integration_tests
-    if profile == "blocking":
-        selected_items = []
-        for item in ordered_items:
-            if item.get_closest_marker("tier_c") or item.get_closest_marker("tier_d"):
-                deselected.append(item)
-            else:
-                selected_items.append(item)
-        if deselected:
-            config.hook.pytest_deselected(items=deselected)
-        items[:] = selected_items
-        return
-
-    items[:] = ordered_items
-
-
-def pytest_addoption(parser):
-    """增加测试执行档位选择。"""
-    parser.addoption(
-        "--test-profile",
-        action="store",
-        default=None,
-        choices=["all", "blocking"],
-        help="Select test profile. 'blocking' excludes auto-classified tier_c/tier_d tests.",
-    )
+# Nested conftests can import astrbot.core before pytest_configure runs.
+# Its global config reads and may write cmd_config.json during import.
+_test_root = TemporaryDirectory(prefix="astrbot-pytest-")
+_test_env = pytest.MonkeyPatch()
+_test_env.setenv("ASTRBOT_ROOT", _test_root.name)
 
 
 def pytest_configure(config):
-    """注册自定义标记。"""
-    config.addinivalue_line("markers", "unit: 单元测试")
-    config.addinivalue_line("markers", "integration: 集成测试")
-    config.addinivalue_line("markers", "slow: 慢速测试")
-    config.addinivalue_line("markers", "platform: 平台适配器测试")
-    config.addinivalue_line("markers", "provider: LLM Provider 测试")
-    config.addinivalue_line("markers", "db: 数据库相关测试")
-    config.addinivalue_line("markers", "tier_c: C-tier tests (optional / non-blocking)")
-    config.addinivalue_line("markers", "tier_d: D-tier tests (extended / integration)")
+    """Register cleanup hooks for the isolated test data root."""
+    config.add_cleanup(_test_root.cleanup)
+    config.add_cleanup(_test_env.undo)
+
+
+def pytest_sessionfinish():
+    """Release pooled connections before Windows removes the isolated data root."""
+    if core := sys.modules.get("astrbot.core"):
+        asyncio.run(core.db_helper.engine.dispose())
 
 
 # ============================================================
@@ -260,15 +208,23 @@ def astrbot_config(temp_config_file: Path):
     """创建 AstrBotConfig 实例。"""
     from astrbot.core.config.astrbot_config import AstrBotConfig
 
-    config = AstrBotConfig()
-    config._config_path = str(temp_config_file)  # noqa: SLF001
-    return config
+    return AstrBotConfig(str(temp_config_file))
+
+
+@pytest.fixture(scope="module")
+def dashboard_test_config(tmp_path_factory):
+    """Create a separate persisted configuration for each dashboard test module."""
+    from astrbot.core.config.astrbot_config import AstrBotConfig
+    from astrbot.core.config.default import DEFAULT_CONFIG
+
+    path = tmp_path_factory.mktemp("dashboard-config") / "cmd_config.json"
+    return AstrBotConfig(str(path), default_config=copy.deepcopy(DEFAULT_CONFIG))
 
 
 @pytest.fixture
 def main_agent_build_config():
     """创建 MainAgentBuildConfig 实例。"""
-    from astrbot.core.astr_main_agent import MainAgentBuildConfig
+    from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildConfig
 
     return MainAgentBuildConfig(
         tool_call_timeout=60,
@@ -341,7 +297,7 @@ async def mock_context(
     astrbot_config_mgr = MagicMock()
     knowledge_base_manager = MagicMock()
     cron_manager = MagicMock()
-    subagent_orchestrator = None
+    subagents = None
 
     context = Context(
         event_queue,
@@ -355,7 +311,7 @@ async def mock_context(
         astrbot_config_mgr,
         knowledge_base_manager,
         cron_manager,
-        subagent_orchestrator,
+        subagents,
     )
 
     return context
@@ -380,26 +336,8 @@ def provider_request():
     )
 
 
-# ============================================================
-# 跳过条件
-# ============================================================
-
-
-def pytest_runtest_setup(item):
-    """在测试运行前检查跳过条件。"""
-    # 跳过需要 API Key 但未设置的 Provider 测试
-    if item.get_closest_marker("provider"):
-        if not os.environ.get("TEST_PROVIDER_API_KEY"):
-            pytest.skip("TEST_PROVIDER_API_KEY not set")
-
-    # 跳过需要特定平台的测试
-    if item.get_closest_marker("platform"):
-        required_platform = None
-        marker = item.get_closest_marker("platform")
-        if marker and marker.args:
-            required_platform = marker.args[0]
-
-        if required_platform and not os.environ.get(
-            f"TEST_{required_platform.upper()}_ENABLED"
-        ):
-            pytest.skip(f"TEST_{required_platform.upper()}_ENABLED not set")
+@pytest_asyncio.fixture
+async def database(temp_db):
+    """Provide an initialized SQLite database for event-storage tests."""
+    await temp_db.initialize()
+    return temp_db

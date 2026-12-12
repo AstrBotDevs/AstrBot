@@ -1,23 +1,25 @@
 <template>
   <v-dialog
     v-model="open"
-    max-width="820"
+    max-width="930"
     scrollable
     :aria-label="tm('providerSources.selector.title')"
     @after-leave="search = ''"
   >
     <template #activator="{ props: activatorProps }">
-      <v-btn
-        v-bind="activatorProps"
-        :disabled="sourceTypes.length === 0"
-        prepend-icon="mdi-plus"
-        color="primary"
-        variant="text"
-        size="small"
-        rounded="xl"
-      >
-        {{ tm('providerSources.add') }}
-      </v-btn>
+      <slot name="activator" :props="activatorProps">
+        <v-btn
+          v-bind="activatorProps"
+          :disabled="sourceTypes.length === 0"
+          prepend-icon="mdi-plus"
+          color="primary"
+          variant="text"
+          size="small"
+          rounded="xl"
+        >
+          {{ tm('providerSources.add') }}
+        </v-btn>
+      </slot>
     </template>
 
     <v-card class="source-dialog" elevation="0">
@@ -104,6 +106,7 @@
                 type="button"
                 class="source-card__select"
                 :aria-label="source.label"
+                :aria-description="source.isSponsor ? source.subtitle : undefined"
                 @click="selectSource(source.value)"
               />
               <span class="source-card__icon">
@@ -126,10 +129,19 @@
                   rel="noopener noreferrer"
                 >
                   {{ source.label }}
+                  <v-icon icon="mdi-open-in-new" size="13" aria-hidden="true" />
                 </a>
                 <span v-else class="source-card__name">{{ source.label }}</span>
                 <span v-if="source.subtitle" class="source-card__subtitle">{{ source.subtitle }}</span>
               </span>
+              <v-tooltip
+                v-if="supportsHover && source.isSponsor && source.subtitle"
+                activator="parent"
+                location="top"
+                max-width="320"
+                :open-delay="300"
+                :text="source.subtitle"
+              />
             </div>
           </div>
         </section>
@@ -153,13 +165,25 @@ const props = defineProps({
 const emit = defineEmits(['select'])
 const open = ref(false)
 const search = ref('')
+const supportsHover = ref(false)
 
-watch(open, value => {
-  if (value) void loadSponsorCatalog()
+watch(open, (value, _, onCleanup) => {
+  if (!value) return
+  void loadSponsorCatalog()
+
+  const hoverQuery = window.matchMedia('(hover: hover) and (pointer: fine)')
+  const updateHover = () => {
+    supportsHover.value = hoverQuery.matches
+  }
+  updateHover()
+  hoverQuery.addEventListener('change', updateHover)
+  onCleanup(() => {
+    hoverQuery.removeEventListener('change', updateHover)
+    supportsHover.value = false
+  })
 })
 
 const groups = computed(() => {
-  const sponsorKeys = ['MiraRouter', 'SSYCloud(胜算云)']
   const preferredKeys = [
     'OpenAI Compatible', 'OpenAI Responses', 'Google Gemini', 'Anthropic',
     'DeepSeek', 'DeepSeek Responses', 'Moonshot', 'Kimi Coding Plan',
@@ -170,18 +194,10 @@ const groups = computed(() => {
     'Google Gemini': 'Gemini Compatible',
     Anthropic: 'Anthropic Compatible',
     Moonshot: 'Kimi',
-    'SSYCloud(胜算云)': props.tm('providerSources.selector.ssycloud'),
     Gemini_OpenAI_API: 'Gemini OpenAI API'
   }
-  const domains = {
-    MiraRouter: 'mirarouter.com',
-    'SSYCloud(胜算云)': 'shengsuanyun.com'
-  }
-  const sponsors = [
-    ...props.sourceTypes.filter(source => source.isSponsor && !sponsorKeys.includes(source.value)),
-    ...sponsorKeys.map(key => props.sourceTypes.find(source => source.value === key)).filter(Boolean)
-  ]
-  const providers = props.sourceTypes.filter(source => !sponsors.includes(source))
+  const sponsors = props.sourceTypes.filter(source => source.isSponsor)
+  const providers = props.sourceTypes.filter(source => !source.isSponsor)
   const query = (search.value || '').trim().toLowerCase()
   const sources = [
     ...sponsors,
@@ -189,10 +205,8 @@ const groups = computed(() => {
     ...providers.filter(source => !preferredKeys.includes(source.value))
   ].map(source => ({
     ...source,
-    label: labels[source.value] || source.label,
-    subtitle: source.subtitle ?? domains[source.value] ?? '',
-    isSponsor: source.isSponsor || sponsorKeys.includes(source.value)
-  })).filter(source => `${source.value} ${source.label} ${source.subtitle}`.toLowerCase().includes(query))
+    label: labels[source.value] || source.label
+  })).filter(source => `${source.value} ${source.label} ${source.subtitle ?? ''}`.toLowerCase().includes(query))
 
   return [
     { id: 'sponsors', items: sources.filter(source => source.isSponsor) },
@@ -260,7 +274,7 @@ function selectSource(value) {
 
 .source-dialog__body {
   min-height: 0;
-  height: 560px;
+  height: 580px;
   padding: 0 24px 24px !important;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -342,7 +356,6 @@ function selectSource(value) {
 }
 
 .source-group--sponsors .source-grid {
-  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -368,11 +381,6 @@ function selectSource(value) {
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.source-card:hover {
-  background: rgba(var(--v-theme-on-surface), 0.045);
-  border-color: rgba(var(--v-theme-on-surface), 0.2);
-}
-
 .source-card__select {
   position: absolute;
   inset: 0;
@@ -396,6 +404,7 @@ function selectSource(value) {
 .source-card__link {
   position: relative;
   align-self: flex-start;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -403,12 +412,6 @@ function selectSource(value) {
   color: inherit;
   text-decoration: none;
   border-radius: 3px;
-}
-
-.source-card__link:hover {
-  color: rgb(var(--v-theme-primary));
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .source-card__icon {
@@ -448,13 +451,24 @@ function selectSource(value) {
 }
 
 .source-card--sponsors {
-  min-height: 62px;
+  min-height: 52px;
+  padding-block: 8px !important;
   border-color: rgba(var(--v-theme-on-surface), 0.09);
   border-radius: 14px;
 }
 
+.source-card--sponsors .source-card__copy {
+  gap: 2px;
+}
+
 .source-card--sponsors .source-card__name {
   font-weight: 600;
+}
+
+.source-card--sponsors .source-card__subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .source-dialog__empty {
@@ -463,6 +477,19 @@ function selectSource(value) {
   padding: 40px 24px;
   color: rgba(var(--v-theme-on-surface), 0.55);
   font-size: 14px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .source-card:hover {
+    background: rgba(var(--v-theme-on-surface), 0.045);
+    border-color: rgba(var(--v-theme-on-surface), 0.2);
+  }
+
+  .source-card__link:hover {
+    color: rgb(var(--v-theme-primary));
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 @media (max-width: 700px) {
@@ -489,7 +516,7 @@ function selectSource(value) {
 }
 
 @media (max-width: 480px) {
-  .source-grid {
+  .source-group--providers .source-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
