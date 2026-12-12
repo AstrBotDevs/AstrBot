@@ -25,6 +25,7 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | System Settings → Appearance → Customize Sidebar | Removed; the sidebar uses the default menu layout |
 | Custom Rules / Session Management | Config → Manage session mappings; old links redirect automatically |
 | Future Tasks / SubAgents | Future Tasks remains under Extensions; subagents are under Config → AI → Capabilities → Subagents |
+| ChatUI input box: **Dictate text** mic on the left and **Record and send audio** on the right | The mic next to send (one click for **Dictate text**); the **˄** beside it opens a menu with **Dictate text** and **Send audio** |
 
 Old log, trace, conversation, and statistics URLs still redirect to the corresponding tabs. Agent runners are now saved in each profile; they are no longer created as model providers. See [Agent Execution Mode](./agent-runner.md) for the setup steps.
 
@@ -96,7 +97,7 @@ ChatUI supports these common workflows:
 - On desktop, drag the sidebar's right edge to resize it (200–480 px); double-click the edge to restore the default width. The width is saved in the current browser and cannot be changed while the sidebar is collapsed to the rail.
 - Create, rename, and delete conversations, and switch previous conversations from the sidebar; you can also rename the current conversation in place by double-clicking its title in the middle of the header (or focusing the title and pressing Enter or F2).
 - Select the config profile, model provider, and model on the chat page; if Provider session separation is enabled, you can also choose a model for the current session only.
-- Send text, images, files, and voice input; uploaded attachments show previews and use file signature checks to help identify file types.
+- Send text, images, files, and voice input; uploaded attachments show previews and use file signature checks to help identify file types. Voice sits next to send: select the mic to start **Dictate text** (needs a speech-to-text model; click ✓ when done and the text goes into the input box so you can edit it before sending), or open the **˄** beside it and choose **Dictate text** or **Send audio** (click ↑ when done to send the recording). Without a speech-to-text model, the mic opens that menu, where **Dictate text** says why and leads to the settings. While recording, the same spot cancels, and so does Esc; anywhere on the chat page, holding Ctrl+B (Control+B on macOS) for about half a second records audio, and releasing it sends the recording; it does nothing while you type in another field. With **Send audio**, if **Speech Recognition** is on in the config profile, the backend transcribes the recording before it reaches the model; otherwise the recording goes to the model as audio, and a model that does not accept audio only gets an `[Audio]` placeholder.
 - View model thinking, tool-call status, knowledge-base or web-search references, and per-message token and latency statistics.
 - Copy or regenerate existing replies, including regenerating with another model.
 - Edit a user message and continue generation from that point, or start a thread from a specific excerpt.

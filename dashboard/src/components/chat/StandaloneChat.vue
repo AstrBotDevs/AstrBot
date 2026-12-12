@@ -189,10 +189,12 @@
         :is-recording="isRecording"
         :recording-mode="recordingMode"
         :voice-busy="voiceBusy"
+        :stt-available="sttAvailable"
         :audio-levels="audioLevels"
         @start-recording="startRecording"
         @stop-recording="stopRecording"
         @cancel-recording="cancelRecording"
+        @configure-stt="router.push('/chat/models?type=speech_to_text')"
         :is-running="Boolean(currSessionId && isSessionRunning(currSessionId))"
         :session-id="currSessionId || null"
         :current-session="currentSession"
@@ -325,6 +327,7 @@ const {
   levels: audioLevels,
   isRecording,
   sttProviders,
+  sttAvailable,
   selectedSttProvider,
   loadProviders: loadSttProviders,
   start: startRecording,

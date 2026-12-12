@@ -184,6 +184,8 @@
             :placeholder="
               recordingMode === 'transcribe'
                 ? tm('voice.transcribing')
+                : recordingMode === 'audio'
+                ? tm('voice.sendAudioRecording')
                 : props.placeholder || tm('input.placeholder')
             "
             class="chat-textarea"
@@ -253,39 +255,6 @@
               }}</v-list-item-title>
             </v-list-item>
           </StyledMenu>
-          <v-btn
-            v-if="recordingMode !== 'audio'"
-            icon
-            variant="text"
-            class="input-icon-btn"
-            :disabled="!recordingMode && (disabled || voiceBusy)"
-            :aria-label="
-              tm(
-                recordingMode === 'transcribe'
-                  ? 'voice.cancel'
-                  : 'voice.transcribe',
-              )
-            "
-            @click="
-              recordingMode === 'transcribe'
-                ? emit('cancelRecording')
-                : emit('startRecording', 'transcribe')
-            "
-          >
-            <X
-              v-if="recordingMode === 'transcribe'"
-              :size="18"
-              :stroke-width="1.75"
-            />
-            <Mic v-else :size="18" :stroke-width="1.75" />
-            <v-tooltip activator="parent" location="top">{{
-              tm(
-                recordingMode === "transcribe"
-                  ? "voice.cancel"
-                  : "voice.transcribe",
-              )
-            }}</v-tooltip>
-          </v-btn>
         </div>
         <AudioWaveform
           v-if="recordingMode"
@@ -340,31 +309,15 @@
             </template>
             <span>{{ props.tokenUsage?.tooltip }}</span>
           </v-tooltip>
-          <v-btn
-            v-if="!minimal && recordingMode !== 'transcribe'"
-            @click="
-              recordingMode === 'audio'
-                ? emit('cancelRecording')
-                : emit('startRecording', 'audio')
-            "
-            icon
-            variant="text"
-            class="record-btn input-icon-btn"
-            :disabled="!recordingMode && (disabled || voiceBusy)"
-            :aria-label="
-              tm(recordingMode === 'audio' ? 'voice.cancel' : 'voice.sendAudio')
-            "
-          >
-            <X
-              v-if="recordingMode === 'audio'"
-              :size="18"
-              :stroke-width="1.75"
-            />
-            <AudioLines v-else :size="18" :stroke-width="1.75" />
-            <v-tooltip activator="parent" location="top">{{
-              tm(recordingMode === "audio" ? "voice.cancel" : "voice.sendAudio")
-            }}</v-tooltip>
-          </v-btn>
+          <ChatVoiceMenu
+            v-if="!minimal"
+            :recording-mode="recordingMode"
+            :disabled="disabled || voiceBusy"
+            :stt-available="sttAvailable"
+            @start="emit('startRecording', $event)"
+            @cancel="emit('cancelRecording')"
+            @configure-stt="emit('configureStt')"
+          />
           <v-btn
             v-if="recordingMode"
             icon
@@ -445,8 +398,9 @@ import {
   onBeforeUnmount,
 } from "vue";
 import { useDisplay } from "vuetify";
-import { ArrowUp, AudioLines, Check, Mic, Plus, Square, X } from "@lucide/vue";
+import { ArrowUp, Check, Plus, Square } from "@lucide/vue";
 import AudioWaveform from "./AudioWaveform.vue";
+import ChatVoiceMenu from "./ChatVoiceMenu.vue";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { useCustomizerStore } from "@/stores/customizer";
 import { isComposingEnter } from "@/utils/imeInput.mjs";
@@ -497,6 +451,7 @@ interface Props {
   isRecording: boolean;
   recordingMode?: "transcribe" | "audio" | null;
   voiceBusy?: boolean;
+  sttAvailable?: boolean;
   audioLevels?: number[];
   isRunning: boolean;
   sessionId?: string | null;
@@ -524,6 +479,7 @@ const props = withDefaults(defineProps<Props>(), {
   tokenUsage: null,
   recordingMode: null,
   voiceBusy: false,
+  sttAvailable: true,
   audioLevels: () => [],
 });
 
@@ -541,6 +497,7 @@ const emit = defineEmits<{
   startRecording: [mode: "transcribe" | "audio"];
   cancelRecording: [];
   stopRecording: [];
+  configureStt: [];
   pasteImage: [event: ClipboardEvent];
   fileSelect: [files: FileList | File[]];
   clearReply: [];
@@ -750,7 +707,7 @@ function activePresentation(active: ActiveUploadView) {
 // Ctrl+B 长按录音相关
 const ctrlKeyDown = ref(false);
 const ctrlKeyTimer = ref<number | null>(null);
-const ctrlKeyLongPressThreshold = 300;
+const ctrlKeyLongPressThreshold = 500;
 
 // 处理清除引用 - 触发关闭动画
 function handleClearReply() {
@@ -843,21 +800,7 @@ function handleKeyDown(e: KeyboardEvent) {
   }
 
   const isEnter = e.key === "Enter";
-  if (!isEnter) {
-    // Ctrl+B 录音
-    if (!props.minimal && e.ctrlKey && e.keyCode === 66) {
-      e.preventDefault();
-      if (ctrlKeyDown.value) return;
-
-      ctrlKeyDown.value = true;
-      ctrlKeyTimer.value = window.setTimeout(() => {
-        if (ctrlKeyDown.value && !props.recordingMode && !props.disabled) {
-          emit("startRecording", "audio");
-        }
-      }, ctrlKeyLongPressThreshold);
-    }
-    return;
-  }
+  if (!isEnter) return;
 
   if (isComposingEnter(e, isComposing.value, lastCompositionEndAt.value)) {
     return;
@@ -978,6 +921,11 @@ function clearCompositionState({ keepLastEndAt = false } = {}) {
 }
 
 function handleKeyUp(e: KeyboardEvent) {
+  // Listened on document: the input box is disabled while recording.
+  if (e.key === "Escape" && props.recordingMode) {
+    emit("cancelRecording");
+    return;
+  }
   if (e.keyCode === 66) {
     ctrlKeyDown.value = false;
 
@@ -1047,7 +995,31 @@ function focusInput() {
   inputField.value.focus();
 }
 
+// Holding Ctrl+B anywhere on the chat page records audio; releasing B sends it
+// (handleKeyUp). Not while typing in another field, and not from a hidden page
+// (the chat stays mounted under v-show).
+function handleCtrlB(e: KeyboardEvent) {
+  if (props.minimal || !e.ctrlKey || e.keyCode !== 66) return;
+  const target = e.target as HTMLElement | null;
+  const typingElsewhere =
+    target !== inputField.value &&
+    (target?.isContentEditable ||
+      ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? ""));
+  if (typingElsewhere || !inputField.value?.offsetParent) return;
+  e.preventDefault();
+  if (ctrlKeyDown.value) return;
+  ctrlKeyDown.value = true;
+  ctrlKeyTimer.value = window.setTimeout(() => {
+    // The page may have been left while the key was held.
+    const visible = !!inputField.value?.offsetParent;
+    if (visible && ctrlKeyDown.value && !props.recordingMode && !props.disabled) {
+      emit("startRecording", "audio");
+    }
+  }, ctrlKeyLongPressThreshold);
+}
+
 onMounted(() => {
+  document.addEventListener("keydown", handleCtrlB);
   document.addEventListener("keyup", handleKeyUp);
   // 预加载指令列表
   fetchCommands();
@@ -1056,6 +1028,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearCompositionState();
+  document.removeEventListener("keydown", handleCtrlB);
   document.removeEventListener("keyup", handleKeyUp);
 });
 
