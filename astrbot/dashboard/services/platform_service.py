@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 import string
+from time import monotonic
 
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
@@ -21,6 +22,7 @@ from astrbot.core.platform.sources.qqofficial.login_registration import (
     request_qqofficial_login_qr,
 )
 from astrbot.core.platform.sources.weixin_oc.login_registration import (
+    WeixinOCLoginRegistration,
     poll_weixin_oc_login_once,
     request_weixin_oc_login_qr,
 )
@@ -39,6 +41,7 @@ def random_platform_id_suffix() -> str:
 class PlatformService:
     def __init__(self, core_lifecycle: AstrBotCoreLifecycle) -> None:
         self.platform_manager = core_lifecycle.platform_manager
+        self._weixin_logins: dict[str, WeixinOCLoginRegistration] = {}
 
     async def handle_webhook_callback(self, webhook_uuid: str, request_obj):
         platform_adapter = self.find_platform_by_uuid(webhook_uuid)
@@ -238,8 +241,21 @@ class PlatformService:
         payload: dict,
         platform_config: dict,
     ) -> dict:
+        # WebUI QR login starts at the official origin. Only iLink can change
+        # the polling host, and only for the ticket it redirected.
+        platform_config = platform_config.copy()
+        platform_config.pop("weixin_oc_base_url", None)
         if action == "start":
             registration = await request_weixin_oc_login_qr(platform_config)
+            now = monotonic()
+            self._weixin_logins = {
+                key: login
+                for key, login in self._weixin_logins.items()
+                if login.expires_at > now
+            }
+            if len(self._weixin_logins) >= 256:
+                self._weixin_logins.pop(next(iter(self._weixin_logins)))
+            self._weixin_logins[registration.qrcode] = registration
             return {
                 "status": "pending",
                 "registration_code": registration.qrcode,
@@ -248,16 +264,45 @@ class PlatformService:
                 "interval": registration.interval,
             }
 
+        verify_code = str(payload.get("verify_code") or "").strip()
+        if verify_code and (not verify_code.isascii() or not verify_code.isdecimal()):
+            raise PlatformServiceError("Invalid WeChat verification code", 400)
+        if action == "verify":
+            from astrbot.core.platform.sources.weixin_oc.weixin_oc_adapter import (
+                WeixinOCAdapter,
+            )
+
+            session_key = str(payload.get("registration_code") or "")
+            platform_id = platform_config.get("id")
+            for adapter in self.platform_manager.platform_insts:
+                if adapter.meta().id == platform_id and isinstance(
+                    adapter, WeixinOCAdapter
+                ):
+                    if adapter.submit_login_code(session_key, verify_code):
+                        return {"status": "verifying"}
+                    break
+            raise PlatformServiceError("WeChat QR challenge is no longer active", 409)
+
         if action == "poll":
             qrcode = str(
                 payload.get("qrcode") or payload.get("registration_code") or ""
             ).strip()
             if not qrcode:
                 raise PlatformServiceError("Missing qrcode", 400)
+            login = self._weixin_logins.get(qrcode)
+            if login is None or login.expires_at <= monotonic():
+                self._weixin_logins.pop(qrcode, None)
+                return {"status": "expired", "qr_status": "expired"}
             result = await poll_weixin_oc_login_once(
                 platform_config=platform_config,
                 qrcode=qrcode,
+                redirect_host=login.redirect_host,
+                verify_code=verify_code,
             )
+            if host := result.pop("redirect_host", None):
+                login.redirect_host = host
+            if result["status"] not in {"pending", "verification_required", "retry"}:
+                self._weixin_logins.pop(qrcode, None)
             if result.get("status") == "created":
                 result["platform_id_suffix"] = random_platform_id_suffix()
             return result

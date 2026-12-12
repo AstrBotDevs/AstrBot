@@ -95,7 +95,7 @@
     "platformTooltips": {
       "qq_official": "QQ's official bot platform. Supports private chats, joining QQ group chats (you only need to be the group owner), Markdown rendering in QQ, and one-click QR setup.",
       "qq_official_webhook": "QQ's official bot platform. Supports private chats, joining QQ group chats (you only need to be the group owner), Markdown rendering in QQ, and one-click QR setup. This Webhook method requires a public IP address, so the WebSocket method above is recommended.",
-      "aiocqhttp": "A well-known instant messaging protocol. Connect through third-party services such as NapCat to integrate instant messaging apps.",
+      "aiocqhttp": "A well-known instant messaging protocol.",
       "weixin_oc": "WeChat's official bot integration. Supports private chats only and one-click QR setup."
     },
     "configFileTitle": "Config File",
@@ -197,7 +197,15 @@
       "title": "Personal WeChat QR Login",
       "scanTitle": "Scan with WeChat on your phone",
       "created": "Login Complete",
+      "codeLabel": "Code shown in WeChat",
+      "codeRejected": "The code did not match. Enter the digits shown on your phone.",
+      "submitCode": "Submit code",
+      "newQr": "Get a new QR code",
       "status": {
+        "verification_required": "Enter the verification code",
+        "verifying": "Verifying code",
+        "verification_blocked": "Too many attempts. Request a new QR code.",
+        "already_bound": "Already linked. Use the existing bot.",
         "idle": "Not Started",
         "starting": "Getting QR Code",
         "pending": "Waiting for Scan",

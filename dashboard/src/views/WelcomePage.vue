@@ -80,7 +80,7 @@
 
     <section v-if="showAnnouncement" class="overview-panel announcement-panel">
       <h2 class="text-h3 font-weight-bold mb-4">{{ tm('announcement.title') }}</h2>
-      <MarkdownRender :content="welcomeAnnouncement" :is-dark="theme.global.current.value.dark" :typewriter="false" class="welcome-announcement-markdown markdown-content" />
+      <MarkdownContent :content="welcomeAnnouncement" base-url="https://github.com/AstrBotDevs/AstrBot" />
     </section>
 
     <v-dialog v-model="showComputerAccessDialog" max-width="540">
@@ -128,7 +128,6 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
-import { useTheme } from 'vuetify';
 import axios from 'axios';
 import OverviewStatus from '@/components/overview/OverviewStatus.vue';
 import OverviewSystemStats from '@/components/overview/OverviewSystemStats.vue';
@@ -138,14 +137,12 @@ import ProviderConfigDialog from '@/components/chat/ProviderConfigDialog.vue';
 import { configProfileApi, providerApi, systemConfigApi, statsApi } from '@/api/v1';
 import { useI18n, useModuleI18n } from '@/i18n/composables';
 import { useToast } from '@/utils/toast';
-import { MarkdownRender } from 'markstream-vue';
-import 'markstream-vue/index.css';
+import MarkdownContent from '@/components/shared/MarkdownContent.vue';
 
 type StepState = 'pending' | 'completed' | 'skipped';
 type ComputerAccessRuntime = 'local' | 'none';
 
 const { tm } = useModuleI18n('features/welcome');
-const theme = useTheme();
 const { locale } = useI18n();
 const { success: showSuccess, error: showError } = useToast();
 
@@ -593,7 +590,6 @@ watch(computerAccessRuntime, async (value, oldValue) => {
 .resource-card--afdian .resource-icon { color: rgb(var(--v-theme-error)); }
 .resource-card h3 { font-size: 15px; font-weight: 600; }
 .announcement-panel { margin-top: 24px; }
-.welcome-announcement-markdown { line-height: 1.7; }
 .computer-access-help-list { margin: 0; padding-left: 1.25rem; }
 @media (max-width: 1200px) {
   .welcome-page { padding: 24px 16px; }

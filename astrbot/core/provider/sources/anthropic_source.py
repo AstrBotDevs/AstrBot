@@ -2,6 +2,7 @@ import base64
 import builtins
 import json
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import Any, Literal
 
 import anthropic
@@ -35,7 +36,8 @@ from astrbot.core.utils.network_utils import (
 
 from ..headers import build_conversation_headers, build_provider_headers
 from ..register import register_provider_adapter
-from .request_retry import retry_provider_request, retry_provider_request_context
+from .chat_request import chat_request
+from .request_retry import retry_provider_request
 
 
 @register_provider_adapter(
@@ -43,6 +45,10 @@ from .request_retry import retry_provider_request, retry_provider_request_contex
     "Anthropic Claude API 提供商适配器",
 )
 class ProviderAnthropic(Provider):
+    # !Important! Claude requests must include max_tokens.
+    _DEFAULT_MAX_TOKENS = (
+        65536  # TODO: Latest Claude models all supports 128k max output
+    )
     _PROMPT_CACHE_CONTROL = {"type": "ephemeral"}
 
     @staticmethod
@@ -118,6 +124,10 @@ class ProviderAnthropic(Provider):
         self.chosen_api_key: str = ""
         self.api_keys: list = super().get_keys()
         self.chosen_api_key = self.api_keys[0] if len(self.api_keys) > 0 else ""
+        if not self.chosen_api_key.strip():
+            raise ValueError(
+                "Anthropic API Key is required. Configure and save it first."
+            )
         # SDK 2.x uses Bearer auth; compatible endpoints may require X-Api-Key.
         default_headers = {"X-Api-Key": self.chosen_api_key}
         for name, value in (self.custom_headers or {}).items():
@@ -127,6 +137,7 @@ class ProviderAnthropic(Provider):
         self.client = AsyncAnthropic(
             api_key=self.chosen_api_key,
             timeout=self.timeout,
+            max_retries=0,  # Retry each attempt through the AstrBot request wrapper.
             base_url=self.base_url,
             default_headers=default_headers,
             http_client=self._create_http_client(provider_config),
@@ -391,13 +402,10 @@ class ProviderAnthropic(Provider):
 
     @staticmethod
     def _sanitize_assistant_messages(payloads: dict) -> None:
-        """Remove orphaned tool results from Anthropic messages.
+        """Remove empty user messages, orphaned tool results, and unmatched tool_use blocks.
 
         Args:
             payloads: Anthropic request payload containing a messages list.
-
-        Returns:
-            None. The messages list is updated in place on ``payloads``.
         """
         messages = payloads.get("messages")
         if not isinstance(messages, list):
@@ -416,22 +424,40 @@ class ProviderAnthropic(Provider):
             content = msg.get("content")
             if role == "assistant":
                 pending_tool_use_ids = set()
+                seen_ids: set[str] = set()
                 if isinstance(content, list):
                     for block in content:
                         if isinstance(block, dict) and block.get("type") == "tool_use":
                             tool_use_id = block.get("id")
-                            if tool_use_id:
-                                pending_tool_use_ids.add(tool_use_id)
+                            if isinstance(tool_use_id, str) and tool_use_id:
+                                if tool_use_id in seen_ids:
+                                    pending_tool_use_ids.discard(tool_use_id)
+                                else:
+                                    seen_ids.add(tool_use_id)
+                                    pending_tool_use_ids.add(tool_use_id)
                 sanitized.append(msg)
+                continue
+
+            if role == "user" and content == "":
+                pending_tool_use_ids = set()
                 continue
 
             if role == "user" and isinstance(content, list):
                 tool_results: list[Any] = []
                 other_blocks: list[Any] = []
                 for block in content:
+                    if (
+                        isinstance(block, dict)
+                        and block.get("type") == "text"
+                        and block.get("text") == ""
+                    ):
+                        continue
                     if isinstance(block, dict) and block.get("type") == "tool_result":
                         tool_use_id = block.get("tool_use_id")
-                        if tool_use_id in pending_tool_use_ids:
+                        if (
+                            isinstance(tool_use_id, str)
+                            and tool_use_id in pending_tool_use_ids
+                        ):
                             tool_results.append(block)
                             pending_tool_use_ids.remove(tool_use_id)
                         continue
@@ -446,8 +472,38 @@ class ProviderAnthropic(Provider):
             sanitized.append(msg)
             pending_tool_use_ids = set()
 
+        cleaned: list[Any] = []
+        for idx, msg in enumerate(sanitized):
+            if (
+                isinstance(msg, dict)
+                and msg.get("role") == "assistant"
+                and isinstance(msg.get("content"), list)
+            ):
+                nxt = sanitized[idx + 1] if idx + 1 < len(sanitized) else None
+                matched = (
+                    {
+                        b["tool_use_id"]
+                        for b in nxt["content"]
+                        if isinstance(b, dict) and b.get("type") == "tool_result"
+                    }
+                    if isinstance(nxt, dict)
+                    and nxt.get("role") == "user"
+                    and isinstance(nxt.get("content"), list)
+                    else set()
+                )
+                blocks = [
+                    b
+                    for b in msg["content"]
+                    if not (isinstance(b, dict) and b.get("type") == "tool_use")
+                    or (isinstance(b.get("id"), str) and b["id"] in matched)
+                ]
+                if not blocks:
+                    continue
+                msg = {**msg, "content": blocks}
+            cleaned.append(msg)
+
         payloads["messages"] = ProviderAnthropic._merge_consecutive_anthropic_messages(
-            sanitized
+            cleaned
         )
 
     def _extract_usage(self, usage: Usage | None) -> TokenUsage:
@@ -550,23 +606,27 @@ class ProviderAnthropic(Provider):
             payloads["tools"] = list(merged.values())
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
 
-        if "max_tokens" not in payloads:
-            payloads["max_tokens"] = 65536
+        payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
         self._apply_explicit_prompt_cache_breakpoints(payloads)
         self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
 
         try:
-            completion = await retry_provider_request(
+            async with chat_request(
+                self,
                 "Anthropic",
+                extra_body.get("model") or payloads.get("model") or self.get_model(),
                 lambda: self.client.messages.create(
                     **payloads,
                     stream=False,
                     extra_body=extra_body,
                     extra_headers=build_conversation_headers(conversation_id),
                 ),
+                conversation_id=conversation_id,
                 max_attempts=request_max_retries,
-            )
+            ) as (completion, request):
+                if isinstance(completion, Message) and completion.usage is not None:
+                    request.usage = self._extract_usage(completion.usage)
         except httpx.RequestError as e:
             proxy = self.provider_config.get("proxy", "")
             log_connection_failure("Anthropic", e, proxy)
@@ -580,7 +640,9 @@ class ProviderAnthropic(Provider):
         assert isinstance(completion, Message)
         logger.debug(f"completion: {completion}")
 
-        if len(completion.content) == 0:
+        # Anthropic-compatible endpoints may answer HTTP 200 with a null
+        # content field instead of an empty list; `not` covers both.
+        if not completion.content:
             raise EmptyModelOutputError(
                 f"Anthropic completion is empty. completion_id={completion.id}"
             )
@@ -682,29 +744,33 @@ class ProviderAnthropic(Provider):
                 merged[key if key else ("_", builtins.id(tool))] = tool
             payloads["tools"] = list(merged.values())
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
-        reasoning_signature = ""
 
-        if "max_tokens" not in payloads:
-            payloads["max_tokens"] = 65536
+        payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
         self._apply_explicit_prompt_cache_breakpoints(payloads)
         self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
 
-        async with retry_provider_request_context(
+        async with chat_request(
+            self,
             "Anthropic",
+            extra_body.get("model") or payloads.get("model") or self.get_model(),
             lambda: self.client.messages.stream(
                 **payloads,
                 extra_body=extra_body,
                 extra_headers=build_conversation_headers(conversation_id),
             ),
+            conversation_id=conversation_id,
             max_attempts=request_max_retries,
-        ) as stream:
+            streaming=True,
+        ) as (stream, request):
             assert isinstance(stream, anthropic.AsyncMessageStream)
             async for event in stream:
                 if event.type == "message_start":
                     # the usage contains input token usage
                     id = event.message.id
                     usage = self._extract_usage(event.message.usage)
+                    if event.message.usage is not None:
+                        request.usage = usage
                 if event.type == "content_block_start":
                     if event.content_block.type == "text":
                         # 文本块开始
@@ -729,6 +795,7 @@ class ProviderAnthropic(Provider):
                         }
 
                 elif event.type == "content_block_delta":
+                    request.mark_first_token()
                     if event.delta.type == "text_delta":
                         # 文本增量
                         final_text += event.delta.text
@@ -749,10 +816,7 @@ class ProviderAnthropic(Provider):
                                 is_chunk=True,
                                 usage=usage,
                                 id=id,
-                                reasoning_signature=reasoning_signature or None,
                             )
-                    elif event.delta.type == "signature_delta":
-                        reasoning_signature = event.delta.signature
                     elif event.delta.type == "input_json_delta":
                         # 工具调用参数增量
                         if event.index in tool_use_buffer:
@@ -802,6 +866,7 @@ class ProviderAnthropic(Provider):
                 elif event.type == "message_delta":
                     if event.usage:
                         self._update_usage(usage, event.usage)
+                        request.usage = usage
 
             # The SDK preserves each thinking block and its corresponding signature.
             final_message = await stream.get_final_message()
@@ -812,8 +877,6 @@ class ProviderAnthropic(Provider):
             if block.type == "thinking"
         ]
         reasoning_content = "".join(part.think for part in reasoning_parts)
-        if reasoning_parts:
-            reasoning_signature = reasoning_parts[-1].encrypted or ""
 
         # 返回最终的完整结果
         final_response = LLMResponse(
@@ -823,7 +886,9 @@ class ProviderAnthropic(Provider):
             usage=usage,
             id=id,
             reasoning_content=reasoning_content,
-            reasoning_signature=reasoning_signature or None,
+            reasoning_signature=reasoning_parts[-1].encrypted
+            if reasoning_parts
+            else None,
             reasoning_parts=reasoning_parts,
         )
 
@@ -983,13 +1048,16 @@ class ProviderAnthropic(Provider):
         query_kwargs = {}
         if conversation_id:
             query_kwargs["conversation_id"] = conversation_id
-        async for llm_response in self._query_stream(
-            payloads,
-            func_tool,
-            request_max_retries=request_max_retries,
-            **query_kwargs,
-        ):
-            yield llm_response
+        async with aclosing(
+            self._query_stream(
+                payloads,
+                func_tool,
+                request_max_retries=request_max_retries,
+                **query_kwargs,
+            )
+        ) as responses:
+            async for llm_response in responses:
+                yield llm_response
 
     def _detect_image_mime_type(self, data: bytes) -> str:
         """根据图片二进制数据的 magic bytes 检测 MIME 类型"""

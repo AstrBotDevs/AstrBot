@@ -4,6 +4,8 @@ import {
 } from './routeConstants.mjs';
 import type { RouteLocationNormalized } from 'vue-router';
 
+const ChatPage = () => import('@/views/ChatPage.vue');
+
 const redirectToDataTab = (name: string) => (to: RouteLocationNormalized) => ({
   name,
   query: to.query,
@@ -301,12 +303,25 @@ const MainRoutes = {
     {
       name: 'Chat',
       path: '/chat',
-      component: () => import('@/views/ChatPage.vue'),
+      component: ChatPage,
+      meta: { chatWorkspace: 'chat' as const },
       children: [
+        {
+          path: 'models',
+          name: 'ChatModels',
+          component: ChatPage,
+          meta: { chatWorkspace: 'providers' as const }
+        },
+        {
+          path: 'onboarding',
+          name: 'ChatOnboarding',
+          component: ChatPage,
+          meta: { chatWorkspace: 'onboarding' as const }
+        },
         {
           path: ':conversationId',
           name: 'ChatDetail',
-          component: () => import('@/views/ChatPage.vue'),
+          component: ChatPage,
           props: true
         }
       ]

@@ -4,15 +4,20 @@
   <UpgradeRecoveryDialog />
 
   <!-- 全局唯一 snackbar -->
-  <v-snackbar v-if="toastStore.current" v-model="snackbarShow" :color="toastStore.current.color"
+  <!-- Keyed by toast: a snackbar that stays open for the next queued toast never restarts its timer. -->
+  <v-snackbar v-if="toastStore.current" :key="toastStore.current.id" v-model="snackbarShow" :color="toastStore.current.color"
     :timeout="toastStore.current.timeout" :multi-line="toastStore.current.multiLine"
     :location="toastStore.current.location" close-on-back>
     <div class="app-snackbar-message">
       <v-icon v-if="toastIcon" :icon="toastIcon" size="24" />
       <span>{{ toastStore.current.message }}</span>
     </div>
-    <template #actions v-if="toastStore.current.closable">
-      <v-btn icon="mdi-close" variant="text" size="small" aria-label="Close notification" @click="snackbarShow = false" />
+    <template #actions v-if="toastStore.current.closable || toastStore.current.action">
+      <v-btn v-if="toastStore.current.action" variant="text"
+        @click="toastStore.current.action.onClick(); snackbarShow = false">
+        {{ toastStore.current.action.label }}
+      </v-btn>
+      <v-btn v-if="toastStore.current.closable" icon="mdi-close" variant="text" size="small" aria-label="Close notification" @click="snackbarShow = false" />
     </template>
   </v-snackbar>
 </template>

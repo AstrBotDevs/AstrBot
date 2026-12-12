@@ -40,6 +40,11 @@ Welcome to submit Issues or Pull Requests:
 - Group 17: 201300335
 - Group 18: 167034393 
 - Chit-chat Group: 975206796
+- Developer Group: 1039761811
+
+### Tencent Channel
+
+<https://pd.qq.com/s/7o9bthcr47>
 
 ## Become an AstrBot Organization Member
 
