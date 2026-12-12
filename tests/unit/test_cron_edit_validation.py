@@ -1,6 +1,6 @@
 """Verify rejected cron edits preserve durable jobs and their live schedules."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -29,7 +29,9 @@ async def cron_store(tmp_path):
 
 @pytest.mark.parametrize("expression", ["not a cron", "60 9 * * *", "0 9 * * 8"])
 @pytest.mark.asyncio
-async def test_invalid_dashboard_edit_preserves_job_and_schedule(cron_store, expression):
+async def test_invalid_dashboard_edit_preserves_job_and_schedule(
+    cron_store, expression
+):
     """A rejected edit must not stop a previously working reminder.
 
     Args:
@@ -60,7 +62,7 @@ async def test_invalid_dashboard_edit_preserves_job_and_schedule(cron_store, exp
     assert scheduled.next_run_time == next_run
 
     # The original scheduled callback still dispatches the original payload.
-    manager._run_active_agent_job = AsyncMock()
+    manager._run_active_agent_job = AsyncMock(return_value=None)
     await scheduled.func(*scheduled.args)
     executed = manager._run_active_agent_job.await_args.args[0]
     assert executed.name == job.name
@@ -79,7 +81,7 @@ async def test_invalid_dashboard_edit_preserves_job_and_schedule(cron_store, exp
 async def test_invalid_one_shot_edit_preserves_original_deadline(cron_store):
     """Reject malformed one-shot timestamps before mutating the saved task."""
     db, manager = cron_store
-    deadline = datetime(2099, 1, 1, 9, tzinfo=timezone.utc)
+    deadline = datetime(2099, 1, 1, 9, tzinfo=UTC)
     job = await manager.add_active_job(
         name="One-shot reminder",
         cron_expression=None,

@@ -145,7 +145,7 @@
     "cron": "Cron expression *",
     "cronPlaceholder": "0 9 * * *",
     "runAt": "Run at *",
-    "session": "Deliver to",
+    "session": "Deliver to (multiple, max 20) *",
     "noUmos": "No sessions available",
     "timezone": "Timezone (optional, e.g. Asia/Shanghai)",
     "enabled": "Enabled"
@@ -158,6 +158,7 @@
     "deleteFailed": "Failed to delete",
     "nameRequired": "Task name is required",
     "sessionRequired": "Delivery target is required",
+    "sessionLimit": "Select at most {max} delivery targets",
     "noteRequired": "Task requirements are required",
     "cronRequired": "Cron expression is required",
     "runAtRequired": "Please select run time",

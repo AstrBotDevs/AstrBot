@@ -7165,6 +7165,19 @@ components:
           type: string
         session:
           type: string
+          description: >-
+            Legacy single delivery session. Ignored when "sessions" is
+            provided and non-empty. A target is required through either field.
+        sessions:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+          description: >-
+            Up to 20 unique delivery sessions for the job. Required unless the
+            legacy "session" is supplied. The job wakes the agent once per
+            session and delivers the result to each of them. Takes precedence
+            over "session" when non-empty.
         note:
           type: string
         description:
