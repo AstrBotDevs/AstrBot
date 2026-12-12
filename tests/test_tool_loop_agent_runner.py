@@ -529,6 +529,54 @@ def runner():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_tool_call_history_preserves_multiple_reasoning_parts(
+    runner,
+    provider_request,
+    mock_tool_executor,
+    mock_hooks,
+    streaming,
+):
+    reasoning_parts = [
+        ThinkPart(think="think-A", encrypted="sig-A"),
+        ThinkPart(think="think-B", encrypted="sig-B"),
+    ]
+
+    class ReasoningProvider(MockProvider):
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            return LLMResponse(
+                role="assistant",
+                completion_text="I will check.",
+                tools_call_name=["test_tool"],
+                tools_call_args=[{"query": "test"}],
+                tools_call_ids=["call_123"],
+                reasoning_content="think-Athink-B",
+                reasoning_signature="sig-B",
+                reasoning_parts=reasoning_parts,
+            )
+
+    await runner.reset(
+        provider=ReasoningProvider(),
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=streaming,
+    )
+    await collect_events(runner.step())
+
+    assistant = next(
+        message
+        for message in runner.run_context.messages
+        if message.role == "assistant" and message.tool_calls
+    )
+    assert assistant.content == [
+        *reasoning_parts,
+        TextPart(text="I will check."),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_runner_skips_empty_unsigned_thinking_parts(
     runner, mock_provider, provider_request, mock_tool_executor, mock_hooks
 ):
