@@ -400,6 +400,9 @@ class TestPersistentNeoWorkspace:
                 sb = _make_sandbox_mock(["ready"])
                 sb.id, sb.profile, sb.cargo_id = f"sb-{seq[1]}", profile, cargo_id
                 sb.capabilities = ["python", "shell", "filesystem"]
+                sb.shell = SimpleNamespace(
+                    exec=AsyncMock(return_value={"success": True, "exit_code": 0})
+                )
                 sandboxes[sb.id] = sb
                 return sb
 
