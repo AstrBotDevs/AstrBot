@@ -10,6 +10,27 @@
 - 插件或 MCP 异常：启用失败、工具调用失败、依赖安装失败、MCP 服务无响应。
 - 任务卡顿或 CPU 异常：消息、主动任务、定时任务已经触发，但中间步骤很久才继续；或进程 CPU 长时间异常升高。
 
+## 通过 WebUI 导出诊断包
+
+当 WebUI 可以访问时，优先通过内置诊断导出功能一键打包排障信息。以下两个入口均提供 **导出诊断包** 按钮：
+
+- `数据与日志 → 日志` 页面右上角
+- `设置 → 维护 → 诊断`
+
+点击后可选择 **日志时间范围**（近 1 小时、近 12 小时、近 1 天、近 3 天，或按浏览器本地时间自定义起止时间）以及是否启用 **脱敏导出（推荐）**（默认开启）。日志控制台页面的筛选条件不会影响导出内容；即使当前关闭了文件日志或追踪功能，仍会导出磁盘上已有的日志与追踪历史。同一时间只能执行一次导出。
+
+导出的压缩包（`astrbot-diagnostics-*.zip`）包含以下内容：
+
+- `manifest.json`：导出时间、版本、时间范围、隐私提示、内存日志与追踪历史摘要，以及已纳入或截断的磁盘日志文件清单（和被跳过的条目）。
+- `environment.json`：AstrBot 版本、WebUI 版本、Git 提交、Python 版本、操作系统、架构及容器环境等信息。
+- `config.json`：各配置文件内容、配置元数据与会话路由映射。
+- `plugins.json`：已安装插件的启用/加载状态与加载失败记录。
+- `logs/`：磁盘及轮转日志文件（包含 `event_loop_watchdog.log`；单文件上限 64 MiB、总源数据预算 256 MiB，二进制文件、符号链接或超限文件会跳过并记入 `manifest.json`），以及 `logs/astrbot.in-memory.log`（最多 500 条内存缓存事件）。
+- `traces/`：`traces/history.jsonl`（若存在追踪数据库，按时间范围最多导出 50 条或 16 MiB 的追踪详情）与 `traces/history.in-memory.jsonl`。
+
+> [!WARNING]
+> 开启 **脱敏导出** 时，AstrBot 会自动将已识别的配置凭据（含插件配置）、认证请求头、Cookie、URL 认证信息、常见密钥/Token 赋值、私钥块替换为 `[REDACTED]`，并将公网 IP 替换为一致的占位别名（如 `[PUBLIC_IP_1]`）。但局域网地址、聊天记录、账号标识等个人数据仍可能保留在日志或追踪中，分享前请自行检查；关闭脱敏导出的诊断包包含原始凭据，切勿上传到公开 Issue 或群聊。
+
 ## 先看哪些日志
 
 WebUI 可访问时，进入 `数据与日志 → 日志` 查看实时日志。需要调整控制台或文件日志级别时，进入 `设置 → 常规 → 日志`，修改后保存。
@@ -55,13 +76,13 @@ data/logs/event_loop_watchdog.log.1
 - 多个平台或多个会话同时变慢。
 - CPU 长时间 100%，或 CPU 不高但请求一直等待外部服务返回。
 
-如果主日志出现以下内容，说明事件循环经历了明显延迟：
+如果主日志出现以下内容，说明事件循环经历了明显延迟（默认每 5 秒检测一次，延迟超过 15 秒时记录警告）：
 
 ```text
 Event loop lag detected: 18.432s (threshold 15.000s).
 ```
 
-如果事件循环长时间没有恢复，AstrBot 会把 Python 线程栈写入：
+如果事件循环持续无响应超过 30 秒（看门狗默认每 5 秒检查一次心跳），AstrBot 会把所有 Python 线程栈写入：
 
 ```text
 data/logs/event_loop_watchdog.log
@@ -77,8 +98,8 @@ data/logs/event_loop_watchdog.log
 - AstrBot 版本、部署方式（Docker、源码部署、桌面客户端等）、操作系统。
 - 触发方式：启动、普通聊天、群聊、平台回调、定时任务、MCP 工具、插件功能等。
 - 影响范围：所有会话、某个平台、某个群、某个用户，还是某个插件。
-- `data/logs/astrbot.log` 中问题发生前后 1 到 3 分钟的日志。
-- 如果存在卡顿或 CPU 异常，请附带 `data/logs/event_loop_watchdog.log` 和 `data/logs/event_loop_watchdog.log.1`。
+- 若 WebUI 可访问，优先附带脱敏导出的诊断包（检查并确认无敏感私聊信息后上传）；若无法访问 WebUI，则提供 `data/logs/astrbot.log` 中问题发生前后 1 到 3 分钟的日志。
+- 如果存在卡顿或 CPU 异常且未使用诊断包，请同时附带 `data/logs/event_loop_watchdog.log` 和 `data/logs/event_loop_watchdog.log.1`。
 - 如果使用 Docker，请附带对应时间段的 `docker logs`。
 - 已安装插件列表，以及问题是否在禁用第三方插件后仍然出现。
 

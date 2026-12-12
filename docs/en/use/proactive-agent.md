@@ -107,6 +107,11 @@ AstrBot includes the `send_message_to_user` tool for text, images, voice recordi
 
 The tool does not itself generate images or audio. Generation requires the appropriate model or tool. Files must be accessible to the Agent, and supported media types depend on the platform.
 
+Permission and file-scope limits:
+
+- **Cross-session delivery**: sending messages to a session other than the current one (passing a different `session` target) always requires **AstrBot administrator** privileges, even when the computer-use administrator restriction is disabled. Non-admin users can only send to their current session.
+- **Local file paths**: under the local runtime when full-host filesystem access is not enabled, local file sending is limited to the current session workspace, `data/temp/`, and `<system temp>/.astrbot/`. Under a third-party sandbox runtime, sandbox paths are downloaded automatically before sending.
+
 ## Verification and troubleshooting
 
 Create a one-off task a few minutes ahead that sends a short test reminder. Confirm it appears in the list, verify the time, and keep AstrBot running until delivery. Test complex tasks in an ordinary conversation before scheduling them.
