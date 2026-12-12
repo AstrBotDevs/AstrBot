@@ -4,6 +4,11 @@ import PluginSortControl from "@/components/extension/PluginSortControl.vue";
 import defaultPluginIcon from "/favicon.svg";
 import { computed, ref, watch } from "vue";
 import { normalizeTextInput } from "@/utils/inputValue";
+import {
+  DEFAULT_MARKET_UPDATED_WITHIN_DAYS,
+  MARKET_WINDOW_CUSTOM_INPUT,
+  MS_PER_DAY,
+} from "@/utils/pluginFreshness.mjs";
 
 const props = defineProps({
   state: {
@@ -76,6 +81,10 @@ const {
   randomPluginNames,
   marketCategoryFilter,
   marketCategoryItems,
+  marketUpdatedWithin,
+  marketUpdatedWithinOptions,
+  marketCustomDate,
+  hiddenMarketPlugins,
   getMarketPluginKey,
   normalizeStr,
   toPinyinText,
@@ -150,6 +159,102 @@ const marketSortItems = computed(() => [
   { title: tm("sort.author"), value: "author" },
   { title: tm("sort.updated"), value: "updated" },
 ]);
+
+// One explicit label per preset keeps each locale's wording natural; 0 is the
+// "all time" escape hatch that turns the filter off. The preset order still
+// comes from the shared list so the two never drift apart.
+const updatedWithinItems = computed(() => {
+  const titles = {
+    30: tm("market.updatedWithin.m1"),
+    90: tm("market.updatedWithin.m3"),
+    182: tm("market.updatedWithin.m6"),
+    365: tm("market.updatedWithin.y1"),
+    730: tm("market.updatedWithin.y2"),
+  };
+  const customDate = marketCustomDate.value;
+  const hiddenCount = hiddenMarketPlugins.value.length;
+  const selected = marketUpdatedWithin.value;
+  const suffix = hiddenCount
+    ? ` ${tm("market.updatedWithin.hiddenSuffix", { count: hiddenCount })}`
+    : "";
+  // Only the active entry reports how much it hides; the others would be
+  // guessing about a filter that is not applied.
+  const withCount = (value, title) =>
+    value === selected && suffix ? `${title}${suffix}` : title;
+
+  const presets = marketUpdatedWithinOptions.filter((days) => days > 0);
+  return [
+    {
+      title: withCount(
+        MARKET_WINDOW_CUSTOM_INPUT,
+        customDate
+          ? tm("market.updatedWithin.customWithDate", { date: customDate })
+          : tm("market.updatedWithin.custom"),
+      ),
+      value: MARKET_WINDOW_CUSTOM_INPUT,
+    },
+    ...presets.map((days) => ({
+      title: withCount(days, titles[days]),
+      value: days,
+    })),
+    { title: tm("market.updatedWithin.all"), value: 0 },
+  ];
+});
+
+// Format a timestamp as the `YYYY-MM-DD` value a native date field expects,
+// in the browser's time zone so the picked day matches the displayed one.
+const toDateInput = (timestamp) => {
+  const date = new Date(timestamp);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+};
+
+const todayDate = () => toDateInput(Date.now());
+
+// The custom entry opens its typed control straight away: choosing it in the
+// dropdown should land on the date field, not require a second click.
+const updatedWithinAnchor = ref(null);
+const customDateMenuOpen = ref(false);
+
+// Remembered so a custom range starts where the previous preset left off.
+const lastPresetDays = ref(DEFAULT_MARKET_UPDATED_WITHIN_DAYS);
+
+const openUpdatedWithinPicker = (value) => {
+  if (value !== MARKET_WINDOW_CUSTOM_INPUT) return;
+
+  if (!marketCustomDate.value) {
+    const days =
+      lastPresetDays.value > 0
+        ? lastPresetDays.value
+        : DEFAULT_MARKET_UPDATED_WITHIN_DAYS;
+    marketCustomDate.value = toDateInput(Date.now() - days * MS_PER_DAY);
+  }
+  customDateMenuOpen.value = true;
+};
+
+// Store whatever the field emits, including an empty value: clearing the field
+// has to drop the cutoff instead of silently keeping the previous date active.
+const applyCustomDate = (value) => {
+  marketCustomDate.value = typeof value === "string" ? value.trim() : "";
+};
+
+// Selecting a custom option in the dropdown opens its control immediately.
+const onUpdatedWithinChange = (value) => {
+  if (typeof value === "number") {
+    lastPresetDays.value = value;
+  }
+  marketUpdatedWithin.value = value;
+  openUpdatedWithinPicker(value);
+};
+
+// Re-picking the custom option that is already active does not change the
+// model, so the picker is reopened from the item click instead.
+const onUpdatedWithinItemClick = (value) => {
+  if (value === MARKET_WINDOW_CUSTOM_INPUT) {
+    openUpdatedWithinPicker(value);
+  }
+};
 
 // One scrollable chip row at every width; a toggle expands it into wrapped rows
 // when the categories do not fit on a single line.
@@ -391,6 +496,54 @@ const openMarketPluginDetail = (plugin) => {
         </div>
 
         <div class="market-category-row-sort">
+          <div ref="updatedWithinAnchor" class="market-updated-within">
+            <v-select
+              :model-value="marketUpdatedWithin"
+              :items="updatedWithinItems"
+              density="compact"
+              variant="outlined"
+              hide-details
+              :label="tm('market.updatedWithin.label')"
+              @update:model-value="onUpdatedWithinChange"
+            >
+              <template #prepend-inner>
+                <v-icon size="small">mdi-clock-outline</v-icon>
+              </template>
+              <!-- Re-picking the active custom entry must reopen its picker,
+                   which the model change alone cannot signal. -->
+              <template #item="{ props: itemProps, item }">
+                <v-list-item
+                  v-bind="itemProps"
+                  role="option"
+                  :title="item.title"
+                  @click="onUpdatedWithinItemClick(item.value)"
+                />
+              </template>
+            </v-select>
+
+            <v-menu
+              v-model="customDateMenuOpen"
+              :activator="updatedWithinAnchor"
+              :open-on-click="false"
+              location="bottom start"
+              :close-on-content-click="false"
+              offset="8"
+            >
+              <v-card class="market-date-popover pa-3">
+                <v-text-field
+                  :model-value="marketCustomDate"
+                  type="date"
+                  :max="todayDate()"
+                  :label="tm('market.updatedWithin.pickDate')"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details
+                  autofocus
+                  @update:model-value="applyCustomDate"
+                />
+              </v-card>
+            </v-menu>
+          </div>
           <PluginSortControl
             class="market-sort-control"
             v-model="sortBy"
@@ -405,7 +558,16 @@ const openMarketPluginDetail = (plugin) => {
         </div>
       </div>
 
-      <v-row style="min-height: 26rem" dense>
+      <div
+        v-if="paginatedPlugins.length === 0"
+        class="market-empty text-center"
+      >
+        <v-icon size="64" color="info" class="mb-4">mdi-puzzle-outline</v-icon>
+        <div class="text-h5 mb-2">{{ tm("empty.noPlugins") }}</div>
+        <div class="text-body-1">{{ tm("empty.noPluginsDesc") }}</div>
+      </div>
+
+      <v-row v-else style="min-height: 26rem" dense>
         <v-col
           v-for="plugin in paginatedPlugins"
           :key="getMarketPluginKey(plugin)"
@@ -530,9 +692,34 @@ const openMarketPluginDetail = (plugin) => {
   margin-bottom: 10px;
 }
 
+.market-empty {
+  padding: 48px 0;
+  color: rgba(var(--v-theme-on-surface), 0.7);
+}
+
 .market-category-row-sort {
   flex: 0 0 auto;
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Matches the sort control next to it so both fields read as one row. The
+   hidden-count suffix is kept short enough to fit at this width. */
+.market-updated-within {
+  width: 190px;
+  max-width: 220px;
+}
+
+.market-date-popover {
+  max-width: min(100vw - 24px, 360px);
+}
+
+.market-updated-within :deep(.v-field__input),
+.market-updated-within :deep(.v-field-label),
+.market-updated-within :deep(.v-select__selection-text) {
+  font-size: 0.875rem;
 }
 
 .market-category-chips {
@@ -639,12 +826,20 @@ const openMarketPluginDetail = (plugin) => {
   }
 
   .market-category-row-sort {
-    flex: 0 0 auto;
+    flex: 1 1 100%;
     margin-left: 0;
   }
 
   .market-category-row-sort :deep(.plugin-sort-control) {
     flex-wrap: nowrap;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .market-updated-within {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
   }
 
   .plugin-view-tab {

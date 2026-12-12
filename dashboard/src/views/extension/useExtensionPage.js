@@ -12,6 +12,13 @@ import {
   PLUGIN_INSTALL_QUERY_KEYS,
 } from "@/utils/pluginInstallLink.mjs";
 import {
+  DEFAULT_MARKET_UPDATED_WITHIN_DAYS,
+  MARKET_UPDATED_WITHIN_PRESETS,
+  MARKET_WINDOW_CUSTOM_INPUT,
+  MS_PER_DAY,
+  isMarketPluginReleasedBefore,
+} from "@/utils/pluginFreshness.mjs";
+import {
   buildSearchQuery,
   matchesPluginSearch,
   normalizeStr,
@@ -200,13 +207,67 @@ export const useExtensionPage = (initialTab = "installed") => {
   const sortOrder = ref("desc"); // desc (降序) or asc (升序)
   const randomPluginNames = ref([]);
   const marketCategoryFilter = ref("");
+  // Market entries older than this many days are hidden; 0 means all time.
+  // The custom option switches the window to a user-picked start date.
+  const marketUpdatedWithin = ref(DEFAULT_MARKET_UPDATED_WITHIN_DAYS);
+  const marketUpdatedWithinOptions = MARKET_UPDATED_WITHIN_PRESETS;
+  const marketCustomDate = ref("");
 
+  // A ticking reference time keeps the preset cutoffs moving while the page
+  // stays open; a computed alone would cache the moment it was first read.
+  const marketNow = ref(Date.now());
+  const marketNowTimer = setInterval(() => {
+    marketNow.value = Date.now();
+  }, 60 * 1000);
+
+  // Entries matching the search box before the staleness filter runs, so the
+  // category chips still report the size of the full result set.
   const searchedMarketPlugins = computed(() => {
     const query = buildSearchQuery(debouncedMarketSearch.value);
     if (!query) return pluginMarketData.value;
 
     return pluginMarketData.value.filter((plugin) =>
       matchesPluginSearch(plugin, query),
+    );
+  });
+
+  // Absolute cutoff for the current filter; null when nothing is filtered.
+  // The custom option reads the picked day directly, so it never drifts, and a
+  // future date is clamped to now instead of hiding everything.
+  const marketCutoffAt = computed(() => {
+    if (marketUpdatedWithin.value === MARKET_WINDOW_CUSTOM_INPUT) {
+      const pickedAt = new Date(`${marketCustomDate.value}T00:00:00`).getTime();
+      return Number.isNaN(pickedAt) ? null : Math.min(pickedAt, marketNow.value);
+    }
+
+    return marketUpdatedWithin.value > 0
+      ? marketNow.value - marketUpdatedWithin.value * MS_PER_DAY
+      : null;
+  });
+
+  const isOutsideMarketWindow = (plugin) =>
+    isMarketPluginReleasedBefore(plugin, marketCutoffAt.value);
+
+  // Pool for the random section: it follows the same rule as the list so a
+  // filtered-out plugin cannot resurface there.
+  const eligibleMarketPlugins = computed(() =>
+    pluginMarketData.value.filter((plugin) => !isOutsideMarketWindow(plugin)),
+  );
+
+  const visibleMarketPlugins = computed(() =>
+    searchedMarketPlugins.value.filter(
+      (plugin) => !isOutsideMarketWindow(plugin),
+    ),
+  );
+
+  // Entries the current window hides. The count follows the active search and
+  // category so it matches the gap between the filter and the visible list.
+  const hiddenMarketPlugins = computed(() => {
+    const targetCategory = marketCategoryFilter.value;
+    return searchedMarketPlugins.value.filter(
+      (plugin) =>
+        isOutsideMarketWindow(plugin) &&
+        (!targetCategory || plugin.market_category?.id === targetCategory),
     );
   });
 
@@ -227,7 +288,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       }
     }
 
-    for (const plugin of searchedMarketPlugins.value) {
+    for (const plugin of visibleMarketPlugins.value) {
       const category = plugin.market_category;
       const item = category && categories.get(category.id);
       if (item) item.count += 1;
@@ -237,7 +298,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       {
         value: "",
         label: tm("market.categories.all"),
-        count: searchedMarketPlugins.value.length,
+        count: visibleMarketPlugins.value.length,
       },
       ...[...categories.values()].sort((left, right) => left.order - right.order),
     ];
@@ -293,9 +354,9 @@ export const useExtensionPage = (initialTab = "installed") => {
   // 过滤后的插件市场数据（带搜索）
   const filteredMarketPlugins = computed(() => {
     const targetCategory = marketCategoryFilter.value;
-    if (!targetCategory) return searchedMarketPlugins.value;
+    if (!targetCategory) return visibleMarketPlugins.value;
 
-    return searchedMarketPlugins.value.filter(
+    return visibleMarketPlugins.value.filter(
       (plugin) => plugin.market_category?.id === targetCategory,
     );
   });
@@ -349,7 +410,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const RANDOM_PLUGINS_COUNT = 3;
 
   const randomPlugins = computed(() => {
-    const allPlugins = pluginMarketData.value;
+    const allPlugins = eligibleMarketPlugins.value;
     if (allPlugins.length === 0) return [];
 
     // Key by the unique market plugin key: metadata `name` is not unique and
@@ -381,7 +442,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   const refreshRandomPlugins = () => {
-    const shuffled = shufflePlugins(pluginMarketData.value);
+    const shuffled = shufflePlugins(eligibleMarketPlugins.value);
     randomPluginNames.value = shuffled
       .slice(0, Math.min(RANDOM_PLUGINS_COUNT, shuffled.length))
       .map((plugin) => getMarketPluginKey(plugin));
@@ -2188,6 +2249,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   onUnmounted(() => {
     window.removeEventListener("astrbot-locale-changed", handleLocaleChange);
     marketInstallLink.value = null;
+    clearInterval(marketNowTimer);
   });
 
   // 搜索防抖处理
@@ -2261,6 +2323,13 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   });
 
+  watch([marketUpdatedWithin, marketCustomDate], () => {
+    if (activeTab.value === "market") {
+      currentPage.value = 1;
+    }
+    refreshRandomPlugins();
+  });
+
   watch(marketCategoryItems, (newItems) => {
     if (!newItems.some((item) => item.value === marketCategoryFilter.value)) {
       marketCategoryFilter.value = "";
@@ -2309,6 +2378,10 @@ export const useExtensionPage = (initialTab = "installed") => {
     currentPage,
     marketCategoryFilter,
     marketCategoryItems,
+    marketUpdatedWithin,
+    marketUpdatedWithinOptions,
+    marketCustomDate,
+    hiddenMarketPlugins,
     dangerConfirmDialog,
     selectedDangerPlugin,
     selectedMarketInstallPlugin,

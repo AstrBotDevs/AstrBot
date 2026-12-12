@@ -180,7 +180,20 @@
     "sourceResolved": "プラグインソースを利用できます",
     "installPlugin": "プラグインをインストール",
     "randomPlugins": "🎲 ランダムプラグイン",
-    "sourceSafetyWarning": "デフォルトのプラグインソースであっても、プラグインの安定性と安全性を完全には保証できません。使用前に十分確認してください。"
+    "sourceSafetyWarning": "デフォルトのプラグインソースであっても、プラグインの安定性と安全性を完全には保証できません。使用前に十分確認してください。",
+    "updatedWithin": {
+      "label": "更新日時",
+      "all": "すべての期間",
+      "hiddenSuffix": "· {count} 件非表示",
+      "m1": "1 か月以内",
+      "m3": "3 か月以内",
+      "m6": "6 か月以内",
+      "y1": "1 年以内",
+      "y2": "2 年以内",
+      "pickDate": "開始日を選択",
+      "custom": "カスタム日付",
+      "customWithDate": "{date} 以降"
+    }
   },
   "sort": {
     "by": "並べ替え",

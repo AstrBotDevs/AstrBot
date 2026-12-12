@@ -180,7 +180,20 @@
     "sourceResolved": "Source resolved successfully",
     "installPlugin": "Install Plugin",
     "randomPlugins": "🎲 Random Plugins",
-    "sourceSafetyWarning": "Even with the default source, plugin stability and security cannot be fully guaranteed. Please verify carefully before use."
+    "sourceSafetyWarning": "Even with the default source, plugin stability and security cannot be fully guaranteed. Please verify carefully before use.",
+    "updatedWithin": {
+      "label": "Updated within",
+      "all": "Any time",
+      "hiddenSuffix": "· {count} hidden",
+      "m1": "Last month",
+      "m3": "Last 3 months",
+      "m6": "Last 6 months",
+      "y1": "Last year",
+      "y2": "Last 2 years",
+      "pickDate": "Pick a start date",
+      "custom": "Custom date",
+      "customWithDate": "since {date}"
+    }
   },
   "sort": {
     "by": "Sort by",
