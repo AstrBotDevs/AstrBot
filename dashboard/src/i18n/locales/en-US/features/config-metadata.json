@@ -1694,7 +1694,7 @@
       },
       "embedding_dimensions_mode": {
         "description": "Embedding dimensions mode",
-        "hint": "Controls whether to send the dimensions parameter in OpenAI-compatible embedding requests. auto sends it only for official OpenAI embedding-3 models; use always when a compatible API supports it, or never when it rejects the parameter."
+        "hint": "In auto mode, the provider and model determine whether dimensions is sent. OpenRouter sends it for the text-embedding-3, gemini-embedding, and qwen3-embedding families. Use always to send it or never to omit it."
       },
       "embedding_model": {
         "description": "Embedding model",
@@ -1914,6 +1914,22 @@
       "openai-tts-voice": {
         "description": "voice",
         "hint": "OpenAI TTS voice. OpenAI defaults: 'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'."
+      },
+      "openrouter-tts-voice": {
+        "description": "Voice",
+        "hint": "Model-specific OpenRouter TTS voice ID. Leave empty only when the provider supports a default voice."
+      },
+      "openrouter-tts-format": {
+        "description": "Output format",
+        "hint": "auto selects mp3 / wav / pcm from OpenRouter's speech model catalog (pcm is wrapped as WAV)."
+      },
+      "openrouter-tts-speed": {
+        "description": "Speed",
+        "hint": "Optional speech speed multiplier (e.g. 1.0) for supported models; leave empty to omit."
+      },
+      "openrouter-tts-instructions": {
+        "description": "Style instructions",
+        "hint": "Optional speaking style or emotion instructions for supported models (such as Gemini, Qwen, or Fish Audio); leave empty to omit."
       },
       "stepfun-tts-voice": {
         "description": "Voice ID"

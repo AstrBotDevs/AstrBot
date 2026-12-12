@@ -1715,7 +1715,7 @@
       },
       "embedding_dimensions_mode": {
         "description": "嵌入维度参数发送模式",
-        "hint": "控制是否在 OpenAI 兼容 Embedding 请求中发送 dimensions 参数。auto 会仅对官方 OpenAI embedding-3 模型自动发送；第三方兼容 API 如需该参数可改为 always，报错时改为 never。"
+        "hint": "auto 按提供商和模型决定是否发送 dimensions。OpenRouter 会对 text-embedding-3、gemini-embedding 和 qwen3-embedding 系列发送。always 始终发送，never 不发送。"
       },
       "embedding_model": {
         "description": "嵌入模型",
@@ -1935,6 +1935,22 @@
       "openai-tts-voice": {
         "description": "voice",
         "hint": "OpenAI TTS 的声音。OpenAI 默认支持：'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
+      },
+      "openrouter-tts-voice": {
+        "description": "音色",
+        "hint": "OpenRouter TTS 音色 ID，因模型而异；仅当提供商支持默认音色时可留空。"
+      },
+      "openrouter-tts-format": {
+        "description": "输出格式",
+        "hint": "auto 会按 OpenRouter 模型目录自动选择 mp3 / wav / pcm（pcm 会自动封装为 WAV）。"
+      },
+      "openrouter-tts-speed": {
+        "description": "语速",
+        "hint": "可选语速倍率（如 1.0），仅部分模型支持；留空则不发送。"
+      },
+      "openrouter-tts-instructions": {
+        "description": "风格指令",
+        "hint": "可选语音风格或情绪指令，仅部分模型（如 Gemini/Qwen/Fish Audio）支持；留空则不发送。"
       },
       "stepfun-tts-voice": {
         "description": "音色 ID"

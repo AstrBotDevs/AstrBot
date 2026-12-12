@@ -1798,7 +1798,7 @@
       },
       "embedding_dimensions_mode": {
         "description": "Embedding 次元数パラメーターの送信モード",
-        "hint": "OpenAI 互換の Embedding リクエストで dimensions パラメーターを送信するかどうかを制御します。auto は公式の OpenAI embedding-3 モデルにのみ自動送信します。サードパーティーの互換 API で必要な場合は always、エラーになる場合は never に変更してください。"
+        "hint": "auto ではプロバイダーとモデルに応じて dimensions を送信します。OpenRouter では text-embedding-3、gemini-embedding、qwen3-embedding 系列に送信します。always は常に送信し、never は送信しません。"
       },
       "embedding_model": {
         "description": "Embedding モデル",
@@ -2018,6 +2018,22 @@
       "openai-tts-voice": {
         "description": "voice",
         "hint": "OpenAI TTS のボイスです。OpenAI のデフォルト対応値: 'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
+      },
+      "openrouter-tts-voice": {
+        "description": "ボイス",
+        "hint": "モデル固有の OpenRouter TTS ボイス ID。プロバイダーがデフォルトのボイスを提供している場合のみ省略できます。"
+      },
+      "openrouter-tts-format": {
+        "description": "出力形式",
+        "hint": "auto は OpenRouter の音声モデルカタログから mp3 / wav / pcm を自動選択します（pcm は WAV に変換されます）。"
+      },
+      "openrouter-tts-speed": {
+        "description": "話速",
+        "hint": "対応モデル向けの任意の再生速度倍率（例: 1.0）。空欄の場合は送信しません。"
+      },
+      "openrouter-tts-instructions": {
+        "description": "スタイル指示",
+        "hint": "対応モデル（Gemini / Qwen / Fish Audio など）向けの任意の話し方・感情指示。空欄の場合は送信しません。"
       },
       "stepfun-tts-voice": {
         "description": "ボイス ID"

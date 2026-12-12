@@ -513,6 +513,10 @@ class ProviderManager:
                 from .sources.deepseek_stt_api_source import (
                     ProviderDeepSeekSTTAPI as ProviderDeepSeekSTTAPI,
                 )
+            case "openrouter_stt":
+                from .sources.openrouter_stt_source import (
+                    ProviderOpenRouterSTT as ProviderOpenRouterSTT,
+                )
             case "openai_whisper_selfhost":
                 from .sources.whisper_selfhosted_source import (
                     ProviderOpenAIWhisperSelfHost as ProviderOpenAIWhisperSelfHost,
@@ -536,6 +540,10 @@ class ProviderManager:
             case "mimo_tts_api":
                 from .sources.mimo_tts_api_source import (
                     ProviderMiMoTTSAPI as ProviderMiMoTTSAPI,
+                )
+            case "openrouter_tts":
+                from .sources.openrouter_tts_source import (
+                    ProviderOpenRouterTTS as ProviderOpenRouterTTS,
                 )
             case "genie_tts":
                 from .sources.genie_tts import (
@@ -584,6 +592,10 @@ class ProviderManager:
             case "openai_embedding":
                 from .sources.openai_embedding_source import (
                     OpenAIEmbeddingProvider as OpenAIEmbeddingProvider,
+                )
+            case "openrouter_embedding":
+                from .sources.openrouter_embedding_source import (
+                    OpenRouterEmbeddingProvider as OpenRouterEmbeddingProvider,
                 )
             case "gemini_embedding":
                 from .sources.gemini_embedding_source import (
