@@ -114,6 +114,9 @@ class ChatUIProjectService:
             description=payload.get("description"),
             workspace_type=workspace_type,
             workspace_path=workspace_path,
+            pinned=(
+                payload["pinned"] if isinstance(payload.get("pinned"), bool) else None
+            ),
         )
 
     async def delete_project(self, username: str, project_id: str | None) -> None:
@@ -462,6 +465,7 @@ class ChatUIProjectService:
             "workspace_type": workspace_type,
             "workspace_path": workspace_path,
             "resolved_workspace_path": resolved_workspace_path,
+            "pinned": project.pinned,
             "created_at": to_utc_isoformat(project.created_at),
             "updated_at": to_utc_isoformat(project.updated_at),
         }
@@ -473,6 +477,7 @@ class ChatUIProjectService:
             "platform_id": session.platform_id,
             "creator": session.creator,
             "display_name": session.display_name,
+            "pinned": session.pinned,
             "is_group": session.is_group,
             "created_at": to_utc_isoformat(session.created_at),
             "updated_at": to_utc_isoformat(session.updated_at),

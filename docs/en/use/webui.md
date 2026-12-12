@@ -104,6 +104,19 @@ ChatUI supports these common workflows:
 
 To return to the model configured in the selected profile, open the model selector and choose **Default model** (**Follow the selected profile's default model**). This clears the override for the current conversation; other conversations retain their saved model choices. Logging out clears all saved ChatUI model choices in this browser.
 
+### Sidebar right-click menus and pinning
+
+Right-clicking a conversation or a project in the chat sidebar (or pressing the context menu key on a focused row) opens ChatUI's own menu instead of the browser's default one:
+
+- Conversation: **Edit Session Name**, **Pin** / **Unpin**, **Delete this conversation**.
+- Project: **Edit Project**, **Pin** / **Unpin**, **Delete project**.
+
+On hover, a row shows **Pin** (**Unpin** when pinned) and **Delete** buttons; editing a conversation name or a project is in the right-click menu.
+
+Pinned conversations are listed in a **Pinned** group at the top of the sidebar. A pinned conversation inside a project is listed there too, followed by its project name, and also comes first in its project; pinned projects come first in the project list. A pinned conversation inside a project and a pinned project show a small pin mark at the right of their row. Pins are stored on the server, so they apply in every browser and on every device, and pinning does not change a conversation's last-activity time.
+
+Outside the sidebar (messages, the input box and so on) the browser's default right-click menu still applies.
+
 > [!NOTE]
 > To keep message delivery ordered, keep only one ChatUI page open for the same browser session. If you open chat in multiple tabs, the system may ask you to reconnect.
 

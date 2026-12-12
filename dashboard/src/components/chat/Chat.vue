@@ -126,6 +126,29 @@
         class="sidebar-content"
         @scroll.passive="loadMoreSessions"
       >
+        <section v-if="pinnedSessions.length" class="sidebar-section session-list">
+          <div class="sidebar-section-header pinned-section-header">
+            {{ tm("conversation.pinned") }}
+          </div>
+          <SidebarSessionRow
+            v-for="session in pinnedSessions"
+            :key="session.session_id"
+            :title="sessionTitle(session)"
+            :active="
+              !isProviderWorkspace &&
+              !isOnboardingWorkspace &&
+              currSessionId === session.session_id
+            "
+            :running="isSessionRunning(session.session_id)"
+            :note="session.project_title || ''"
+            :pinned="session.pinned"
+            @select="selectSession(session.session_id)"
+            @toggle-pin="toggleSessionPin(session)"
+            @delete="deleteSidebarSession(session)"
+            @menu="openSessionMenu($event, session)"
+          />
+        </section>
+
         <ProjectList
           ref="sidebarProjects"
           :projects="projects"
@@ -140,8 +163,16 @@
           @toggle-project="handleProjectToggle"
           @select-project="selectProject"
           @select-session="selectProjectSession"
-          @edit-session-title="editProjectSessionTitle"
           @delete-session="deleteProjectSession"
+          @pin-project="toggleProjectPin"
+          @pin-session="
+            (session, projectId) =>
+              toggleSessionPin({ ...session, project_id: projectId })
+          "
+          @session-menu="
+            (event, session, projectId) =>
+              openSessionMenu(event, { ...session, project_id: projectId })
+          "
         />
 
         <section class="sidebar-section session-list">
@@ -162,55 +193,23 @@
               <ChevronRight v-else :size="16" aria-hidden="true" />
             </button>
           </div>
-          <div
-            v-for="session in sidebarSessions"
+          <SidebarSessionRow
+            v-for="session in unpinnedSessions"
             v-show="sessionsExpanded"
             :key="session.session_id"
-            class="session-item"
-            :class="{
-              active:
-                !isProviderWorkspace &&
-                !isOnboardingWorkspace &&
-                currSessionId === session.session_id,
-              running: isSessionRunning(session.session_id),
-            }"
-            role="button"
-            tabindex="0"
-            @click="selectSession(session.session_id)"
-            @keydown.enter="selectSession(session.session_id)"
-            @keydown.space.prevent="selectSession(session.session_id)"
-          >
-            <span class="session-title">{{ sessionTitle(session) }}</span>
-            <div class="session-actions" @click.stop>
-              <v-btn
-                icon
-                size="x-small"
-                variant="text"
-                class="session-action-btn"
-                :title="tm('conversation.editDisplayName')"
-                @click="editSidebarSessionTitle(session)"
-              >
-                <Pencil :size="15" />
-              </v-btn>
-              <v-btn
-                icon
-                size="x-small"
-                variant="text"
-                class="session-action-btn"
-                :title="tm('actions.deleteChat')"
-                @click="deleteSidebarSession(session)"
-              >
-                <Trash2 :size="15" />
-              </v-btn>
-            </div>
-            <v-progress-circular
-              v-if="isSessionRunning(session.session_id)"
-              class="session-progress"
-              indeterminate
-              size="16"
-              width="2"
-            />
-          </div>
+            :title="sessionTitle(session)"
+            :active="
+              !isProviderWorkspace &&
+              !isOnboardingWorkspace &&
+              currSessionId === session.session_id
+            "
+            :running="isSessionRunning(session.session_id)"
+            :pinned="session.pinned"
+            @select="selectSession(session.session_id)"
+            @toggle-pin="toggleSessionPin(session)"
+            @delete="deleteSidebarSession(session)"
+            @menu="openSessionMenu($event, session)"
+          />
           <v-progress-linear
             v-if="sessionsExpanded && sessionsPagination.loading"
             color="primary"
@@ -265,6 +264,13 @@
         @keydown.right.prevent="setSidebarWidth(sidebarWidth + 24)"
       />
     </v-navigation-drawer>
+
+    <ChatContextMenu
+      v-model="sessionMenuOpen"
+      :position="sessionMenuPosition"
+      :items="sessionMenuItems"
+      @select="handleSessionMenu"
+    />
 
     <ChatSettingsDialog
       v-model="settingsOpen"
@@ -678,6 +684,8 @@ import {
   PanelLeft,
   PanelRightOpen,
   Pencil,
+  Pin,
+  PinOff,
   Settings,
   SquarePen,
   Trash2,
@@ -689,6 +697,8 @@ import ProjectDialog, {
   type ProjectFormData,
 } from "@/components/chat/ProjectDialog.vue";
 import ProjectList, { type Project } from "@/components/chat/ProjectList.vue";
+import ChatContextMenu from "@/components/chat/ChatContextMenu.vue";
+import SidebarSessionRow from "@/components/chat/SidebarSessionRow.vue";
 import ProjectView from "@/components/chat/ProjectView.vue";
 import ChatInput from "@/components/chat/ChatInput.vue";
 import ChatMessageList from "@/components/chat/ChatMessageList.vue";
@@ -780,6 +790,7 @@ const {
   createProject,
   updateProject,
   deleteProject: deleteProjectById,
+  setProjectPinned,
   addSessionToProject,
   getProjectSessions,
 } = useProjects();
@@ -1094,6 +1105,12 @@ const sidebarSessions = computed(() => {
   }
   return sessions.value;
 });
+const pinnedSessions = computed(() =>
+  sidebarSessions.value.filter((session) => session.pinned),
+);
+const unpinnedSessions = computed(() =>
+  sidebarSessions.value.filter((session) => !session.pinned),
+);
 const currentSessionTitle = computed(() =>
   currentSession.value ? sessionTitle(currentSession.value) : "",
 );
@@ -1473,7 +1490,16 @@ async function openProviderWorkspace(type = "chat_completion") {
   await router.push({ path: "/chat/models", query: { type } });
 }
 
-function sessionTitle(session: Session) {
+/** What the sidebar needs of a conversation, in a project or not. */
+type SidebarSession = {
+  session_id: string;
+  display_name?: string | null;
+  pinned?: boolean;
+  // The project the conversation is in, if any.
+  project_id?: string | null;
+};
+
+function sessionTitle(session: SidebarSession) {
   return session.display_name?.trim() || tm("conversation.newConversation");
 }
 
@@ -1635,21 +1661,90 @@ async function saveSessionTitleDialog() {
   }
 }
 
-function editSidebarSessionTitle(session: Session) {
-  openSessionTitleDialog(session.session_id, session.display_name || "");
+function editSidebarSessionTitle(session: SidebarSession) {
+  // A conversation in a project is also listed there, so refresh that list.
+  openSessionTitleDialog(
+    session.session_id,
+    session.display_name || "",
+    Boolean(session.project_id),
+  );
 }
 
-async function deleteSidebarSession(session: Session) {
+async function deleteSidebarSession(session: SidebarSession) {
   const title = sessionTitle(session);
   const message = tm("conversation.confirmDelete", { name: title });
   if (!(await askForConfirmation(message, confirmDialog))) return;
 
   const wasCurrent = currSessionId.value === session.session_id;
   await deleteSession(session.session_id);
+  if (session.project_id) await loadProjectSessions(session.project_id);
   if (wasCurrent) {
     selectedProjectId.value = null;
     await router.push("/chat");
   }
+}
+
+/** Pin a conversation, or unpin a pinned one, and reload the lists it is in. */
+async function toggleSessionPin(session: SidebarSession) {
+  try {
+    const response = await chatApi.updateSession(session.session_id, {
+      pinned: !session.pinned,
+    });
+    if (response.data.status !== "ok") throw new Error(response.data.message || "");
+  } catch (error) {
+    console.error("Failed to pin the conversation:", error);
+    toast.error(tm("conversation.pinFailed"));
+    return;
+  }
+  // A pinned conversation is listed at the top of the sidebar and, when it
+  // is in a project, first in that project as well.
+  await Promise.all([
+    getSessions(),
+    ...(session.project_id ? [loadProjectSessions(session.project_id)] : []),
+  ]);
+}
+
+async function toggleProjectPin(project: Project) {
+  if (!(await setProjectPinned(project.project_id, !project.pinned))) {
+    toast.error(tm("conversation.pinFailed"));
+  }
+}
+
+// The conversation whose right-click menu is open.
+const menuSession = ref<SidebarSession | null>(null);
+const sessionMenuOpen = ref(false);
+const sessionMenuPosition = ref<[number, number]>([0, 0]);
+const sessionMenuItems = computed(() => {
+  const session = menuSession.value;
+  if (!session) return [];
+  return [
+    { key: "edit", title: tm("conversation.editDisplayName"), icon: Pencil },
+    {
+      key: "pin",
+      title: tm(session.pinned ? "actions.unpin" : "actions.pin"),
+      icon: session.pinned ? PinOff : Pin,
+    },
+    {
+      key: "delete",
+      title: tm("actions.deleteChat"),
+      icon: Trash2,
+      danger: true,
+    },
+  ];
+});
+
+function openSessionMenu(event: MouseEvent, session: SidebarSession) {
+  menuSession.value = session;
+  sessionMenuPosition.value = [event.clientX, event.clientY];
+  sessionMenuOpen.value = true;
+}
+
+async function handleSessionMenu(key: string) {
+  const session = menuSession.value;
+  if (!session) return;
+  if (key === "edit") editSidebarSessionTitle(session);
+  if (key === "pin") await toggleSessionPin(session);
+  if (key === "delete") await deleteSidebarSession(session);
 }
 
 async function selectProjectSession(sessionId: string) {
@@ -2803,95 +2898,8 @@ async function stopCurrentSession() {
   gap: 2px;
 }
 
-.session-item {
-  width: 100%;
-  min-height: 30px;
-  border: 0;
-  border-radius: var(--astrbot-radius-navigation);
-  background: transparent;
-  color: inherit;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 10px;
-  position: relative;
-  box-sizing: border-box;
-  cursor: pointer;
-  text-align: left;
-}
-
-.session-item:hover {
-  background: var(--chat-session-active-bg);
-}
-
-/* Active session stays clearly highlighted (subtle in light mode otherwise). */
-.session-item.active {
-  background: rgba(var(--v-theme-primary), 0.22);
-}
-
-.session-item.running {
-  padding-right: 27px;
-}
-
-.session-item:hover,
-.session-item:focus-within {
-  padding-right: 56px;
-}
-
-.session-title {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.session-progress {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  flex-shrink: 0;
-  transition:
-    opacity 0.14s ease,
-    visibility 0.14s ease;
-}
-
-.session-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-  opacity: 0;
-  pointer-events: none;
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  visibility: hidden;
-}
-
-.session-item:hover .session-actions,
-.session-item:focus-within .session-actions {
-  opacity: 1;
-  pointer-events: auto;
-  visibility: visible;
-}
-
-.session-item:hover .session-progress,
-.session-item:focus-within .session-progress {
-  opacity: 0;
-  visibility: hidden;
-}
-
-.session-action-btn {
-  color: var(--chat-muted);
-}
-
-.session-action-btn:hover {
-  color: rgb(var(--v-theme-on-surface));
+.pinned-section-header {
+  min-height: 36px;
 }
 
 .sidebar-footer {

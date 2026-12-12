@@ -83,6 +83,8 @@
     "share": "共有",
     "newChat": "新しいチャット",
     "deleteChat": "この会話を削除",
+    "pin": "ピン留め",
+    "unpin": "ピン留めを解除",
     "editTitle": "タイトルを編集",
     "fullscreen": "全画面モード",
     "exitFullscreen": "全画面を終了",
@@ -124,6 +126,8 @@
     "displayName": "セッション名",
     "displayNameUpdated": "セッション名を更新しました",
     "displayNameUpdateFailed": "セッション名の更新に失敗しました",
+    "pinned": "ピン留め",
+    "pinFailed": "ピン留めを保存できませんでした",
     "confirmDelete": "「{name}」を削除しますか？この操作は元に戻せません。"
   },
   "modes": {
@@ -193,6 +197,7 @@
     "emoji": "アイコン（Emoji）",
     "description": "プロジェクトの説明（任意）",
     "moreSettings": "その他の設定",
+    "delete": "プロジェクトを削除",
     "workspace": {
       "type": "ワークスペース",
       "session": "セッションごとに分離",
