@@ -462,6 +462,23 @@
       sseHandlers.delete(subscriptionId);
       return makeRequest("sse:unsubscribe", { subscriptionId });
     },
+    navigatePluginView(plugin, page, query) {
+      if (context?.target && context.target !== "plugin_page") {
+        return Promise.reject(
+          Object.assign(
+            new Error(
+              "Cross-plugin navigation is only available in plugin pages.",
+            ),
+            { code: "UNSUPPORTED_CAPABILITY" },
+          ),
+        );
+      }
+      return makeRequest("navigate-plugin-view", {
+        plugin,
+        page,
+        ...(query !== undefined ? { query } : {}),
+      });
+    },
   };
 
   // "Views" is the preferred naming; AstrBotPluginPage stays as an alias.

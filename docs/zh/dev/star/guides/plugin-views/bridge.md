@@ -10,6 +10,7 @@
 | 主题 CSS tokens、国际化 | 支持 | 支持 | 支持 |
 | `view.subscribe`、`view.action` | — | 支持 | — |
 | `apiGet`、`apiPost`、上传下载、SSE | 支持 | — | 支持 |
+| `navigatePluginView` | 支持 | — | — |
 | `chat.fill`、`chat.send` | — | — | 支持 |
 
 未支持的操作返回 `UNSUPPORTED_CAPABILITY`。`AstrBotPluginPage` 是兼容别名，新代码使用 `AstrBotPluginView`。
@@ -308,6 +309,24 @@ await bridge.unsubscribeSSE(subscriptionId);
 ```js
 window.addEventListener("beforeunload", () => {
   bridge.unsubscribeSSE(subscriptionId);
+});
+```
+
+### `navigatePluginView(plugin, page, query)`
+
+```ts
+navigatePluginView(
+  plugin: string,
+  page: string,
+  query?: SSEParams,
+): Promise<NavigatePluginViewResult>
+```
+
+在独立插件页面（`target: "plugin_page"`）中请求宿主安全跳转到另一个已启用插件的已注册页面，无需放宽 iframe `sandbox` 权限。宿主会对 `plugin` 与 `page` 做路径穿越与特殊字符校验，验证目标插件已启用且目标视图已注册，并按白名单过滤 `query`（剔除 `theme`、`token`、`_t`、`bridge`、`session` 等保留键、危险协议、非标量或超长值），再通过宿主路由跳转并将过滤后的 `query` 透传到目标 iframe URL 与 `context.query`。
+
+```js
+await bridge.navigatePluginView("astrbot_plugin_other", "overview", {
+  tab: "details",
 });
 ```
 
