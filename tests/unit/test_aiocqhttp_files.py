@@ -60,3 +60,60 @@ async def test_each_file_segment_resolves_its_own_id(message_type, leading_text)
         ("first.pdf", "https://example.com/first"),
         ("second.xlsx", "https://example.com/second"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_at_segment_preserved_when_group_member_lookup_fails():
+    import asyncio
+
+    from aiocqhttp.exceptions import ActionFailed
+
+    from astrbot.core.message.components import At
+
+    event = Event.from_payload(
+        {
+            "post_type": "message",
+            "message_type": "group",
+            "self_id": 123,
+            "user_id": 456,
+            "group_id": 789,
+            "sender": {"user_id": 456, "nickname": "Tester"},
+            "message_id": 2,
+            "message": [
+                {"type": "at", "data": {"qq": "123"}},
+                {"type": "at", "data": {"qq": "999999"}},
+                {"type": "at", "data": {"qq": "888888"}},
+                {"type": "text", "data": {"text": " hello"}},
+            ],
+        }
+    )
+
+    async def fake_call_action(*, action, user_id=None, **kwargs):
+        if action == "get_group_member_info" and user_id in {123, 999999}:
+            raise ActionFailed({"status": "failed", "retcode": 1200})
+        if action == "get_group_member_info" and user_id == 888888:
+            return {"card": "", "nickname": "Alice"}
+        if action == "get_stranger_info" and user_id == 888888:
+            raise ActionFailed({"status": "failed", "retcode": 1200})
+        raise AssertionError(f"unexpected action {action} for {user_id}")
+
+    adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
+    adapter.bot = SimpleNamespace(call_action=AsyncMock(side_effect=fake_call_action))
+
+    result = await adapter._convert_handle_message_event(event)
+
+    ats = [part for part in result.message if isinstance(part, At)]
+    assert [(str(part.qq), part.name) for part in ats] == [
+        ("123", ""),
+        ("999999", ""),
+        ("888888", "Alice"),
+    ]
+    assert "hello" in result.message_str
+    assert "@Alice(888888)" in result.message_str
+
+    # Task cancellation must propagate rather than being swallowed.
+    adapter.bot = SimpleNamespace(
+        call_action=AsyncMock(side_effect=asyncio.CancelledError)
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await adapter._convert_handle_message_event(event)
