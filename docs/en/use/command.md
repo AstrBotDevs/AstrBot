@@ -7,7 +7,7 @@ Use `/help` to view currently enabled commands.
 Built-in command replies and command descriptions in `/help` use the session's system language. Select **🇨🇳 简体中文** or **🇺🇸 English** under **Platforms & Messages → General → System language**. Profile routing and session overrides can select a language per session. Command names stay unchanged, and help continues to reflect renamed or disabled commands.
 
 > [!NOTE]
-> 1. `/help`, `/set`, and `/unset` are not shown in the `/help` command list by default, but they are still available.
+> 1. `/help`, `/set`, `/unset`, and `/dashboard_update` are not shown in the `/help` command list by default, but they are still available.
 > 2. If you change the wake prefix and remove the default `/`, commands must use the new wake prefix as well. For example, after changing the wake prefix to `!`, use `!help` and `!reset` instead of `/help` and `/reset`.
 
 ## Core Built-in Commands
@@ -136,7 +136,7 @@ With no arguments, `/provider` lists all configured Providers grouped by LLM, TT
 - An index number for switching.
 - Provider ID and the model currently in use (LLM type).
 - Reachability status: `✅` means the connection is healthy, `❌` means a connection failure (with an error code).
-- The currently active Provider is marked with `(currently in use)` at the end.
+- The currently active Provider is marked with ` 👈` at the end.
 
 > [!NOTE]
 > Reachability checks must be enabled in WebUI by selecting the relevant profile in `Config`, using the search button at the top to search for `reachability_check`, enabling the setting, and saving the configuration. When disabled, reachability markers are not shown and the list loads faster.
@@ -148,6 +148,7 @@ Use `/provider <index>` to switch the current session's LLM Provider to the Prov
 - `/provider <index>`: Switch to the LLM Provider at the given index.
 - `/provider tts <index>`: Switch to the TTS Provider at the given index.
 - `/provider stt <index>`: Switch to the STT Provider at the given index.
+- `/provider --inherit`: Clear session-level LLM, TTS, and STT Provider overrides and inherit the configuration profile defaults again.
 
 This command requires admin permission.
 
@@ -157,11 +158,12 @@ Other commands that were previously shipped with the core have been moved to a s
 
 - [builtin_commands_extension](https://github.com/AstrBotDevs/builtin_commands_extension)
 
+You can search for and install it directly from the Plugin Marketplace.
+
 This plugin provides extended commands for plugin management, Provider management, model switching, Persona management, and conversation management. Examples include:
 
 - `/plugin`: View, enable, disable, or install plugins.
 - `/op`, `/deop`: Add or remove admins.
-- `/provider`: View or switch LLM Providers.
 - `/model`: View or switch models.
 - `/history`: View current conversation history.
 - `/ls`: View the conversation list.

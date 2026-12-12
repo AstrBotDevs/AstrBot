@@ -53,7 +53,7 @@ class FakeClient:
 import asyncio
 
 # AstrBot v4.30.0 之前的导入方式：
-# from astrbot.core.platform.astr_message_event import MessageSesion as MessageSession
+# from astrbot.core.platform.message_session import MessageSesion as MessageSession
 from astrbot.api.platform import (
     Platform,
     AstrBotMessage,
@@ -74,7 +74,9 @@ from .client import FakeClient
 from .fake_platform_event import FakePlatformEvent
 
 
-# 注册平台适配器。第一个参数为平台名，第二个为描述。第三个为默认配置。
+# Register the platform adapter. First param: platform name, second: description, third: default config.
+# Optional arguments also include adapter_display_name, logo_path, support_streaming_message,
+# i18n_resources, config_metadata, and support_ui_interaction.
 @register_platform_adapter(
     "fake",
     "fake 适配器",
@@ -84,7 +86,7 @@ class FakePlatformAdapter(Platform):
     def __init__(
         self, platform_config: dict, platform_settings: dict, event_queue: asyncio.Queue
     ) -> None:
-        super().__init__(event_queue)
+        super().__init__(platform_config, event_queue)
         self.config = platform_config  # 上面的默认配置，用户填写后会传到这里
         self.settings = platform_settings  # platform_settings 平台设置。
 
@@ -97,8 +99,9 @@ class FakePlatformAdapter(Platform):
     def meta(self) -> PlatformMetadata:
         # 必须实现，直接像下面一样返回即可。
         return PlatformMetadata(
-            "fake",
-            "fake 适配器",
+            name="fake",
+            description="fake 适配器",
+            id=self.config.get("id", "fake"),
         )
 
     async def run(self):
@@ -185,6 +188,8 @@ class FakePlatformEvent(AstrMessageEvent):
 
         await super().send(message)  # 需要最后加上这一段，执行父类的 send 方法。
 ```
+
+如果平台通过 HTTP 回调接收事件，可接入 AstrBot 的统一 Webhook 机制：在配置模板中提供 `unified_webhook_mode` 与 `webhook_uuid`，为每个适配器实例生成并持久化唯一且非空的 `webhook_uuid`（内置的 `ensure_platform_webhook_config()` 仅自动为内置平台生成 UUID，而 `Platform.unified_webhook()` 要求两者同时满足），并实现 `Platform.webhook_callback(self, request)` 处理 `/api/platform/webhook/{webhook_uuid}` 请求（详见 [统一 Webhook 模式](../use/unified-webhook.md)）。
 
 ## 媒体消息处理
 

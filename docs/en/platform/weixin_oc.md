@@ -5,9 +5,7 @@
 AstrBot supports connecting a personal WeChat account through the `Personal WeChat` adapter. This adapter is implemented on top of Tencent's official `openclaw-weixin` interface, uses QR-code login plus long polling, and does not require a Webhook callback URL.
 
 > [!NOTE]
-> Please upgrade your mobile WeChat to a recent version.
->
-> **iOS**: >= 4.0.70
+> Please upgrade your mobile WeChat to a recent version (iOS >= `8.0.70`, Android >= `8.0.69`) and make sure the `ClawBot` plugin is enabled in WeChat.
 
 ## Supported Message Types
 
@@ -58,6 +56,10 @@ After login succeeds and the bot is saved, AstrBot will automatically persist th
 After login succeeds, send a message from WeChat. If AstrBot replies normally, the integration is working.
 
 You can also watch `Data & Logs` -> `Logs` in the WebUI to confirm that the adapter has completed login and started polling messages.
+
+## Changing Avatar and Display Name
+
+Open the WeChat chat conversation, tap the gear icon in the upper-right corner, and then tap the `...` icon in the upper-right corner to update the avatar and display name.
 
 ## Media File Storage
 

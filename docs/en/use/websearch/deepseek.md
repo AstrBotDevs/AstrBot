@@ -75,7 +75,7 @@ Enter the `DeepSeek API Key` separately under `AI → Capabilities → Web Searc
 
 `402` indicates insufficient account balance, and `429` indicates a rate limit. Search and Fetch have separate account limits. Multiple keys under the same account do not increase those limits, and Fetch also has a per-domain limit. See the [official rate limits](https://api-docs.deepseek.com/guides/search#rate-limits) for current values.
 
-Multiple keys rotate between requests. AstrBot does not immediately retry a failed request with another key; reduce the request rate before trying again after a rate limit error.
+Multiple keys rotate between requests. When a request hits an invalid key (`401`), insufficient balance (`402`), or a rate limit (`429`), AstrBot automatically retries with the next configured key. For account-level rate limits, reduce the request rate or use keys from separate accounts.
 
 ### Search works, but page extraction fails
 

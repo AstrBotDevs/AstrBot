@@ -147,7 +147,7 @@ astrbot password
 
 ### 没有权限操作管理员指令
 
-1. `/name, /provider, /dashboard_update, /op, /deop, /persona, /llm, /plugin, /model, /groupnew` 等是默认的管理员指令。可以通过 `/sid` 指令得到用户的 ID，然后在 `配置文件` 中选择机器人使用的配置文件，在 `访问控制 → 管理员 → 管理员 ID` 中添加该 ID，并点击右下角的 `保存配置`。
+1. `/name`、`/provider`、`/dashboard_update` 是内置的管理员指令（安装 `builtin_commands_extension` 插件后，`/op`、`/deop`、`/persona`、`/llm`、`/plugin`、`/model`、`/groupnew` 等也属于管理员指令）。可以通过 `/sid` 指令拿到用户的 ID，然后在 `配置文件` 中选择机器人使用的配置文件，在 `访问控制 → 管理员 → 管理员 ID` 里加上该 ID，点击右下角 `保存配置`。
 
 ### 本地渲染 Markdown 图片（t2i）时中文乱码
 
@@ -155,14 +155,14 @@ astrbot password
 
 推荐 [Maple Mono](https://github.com/subframe7536/maple-font) 字体。
 
-### API 返回的 completion 无法解析
+### API 返回的 completion 无法解析（LLM 返回 `<empty content>`）
 
 这是由于供应商的 API 返回了空文本，尝试以下步骤：
 
 1. 检查 API Key 是否仍然有效
 2. 检查是否达到 API 调用限制或配额
 3. 检查网络连接
-4. 尝试 `reset`
+4. 尝试 `/reset`
 5. 降低最大对话次数设置
 6. 切换使用同一供应商的其他模型，或不同供应商的模型
 

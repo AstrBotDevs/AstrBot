@@ -73,6 +73,7 @@ Open the docs and check the left sidebar under Messaging Platforms.
 - LINE: [Connect to LINE](https://docs.astrbot.app/en/platform/line.html)
 - DingTalk: [Connect to DingTalk](https://docs.astrbot.app/en/platform/dingtalk.html)
 - WeCom: [Connect to WeCom](https://docs.astrbot.app/en/platform/wecom.html)
+- WeCom Customer Service: [Connect to WeCom Customer Service](https://docs.astrbot.app/en/platform/wecom.html)
 - WeChat Official Account: [Connect to WeChat Official Account](https://docs.astrbot.app/en/platform/weixin-official-account.html)
 - QQ Official Bot: [Connect to QQ Official API](https://docs.astrbot.app/en/platform/qqofficial/webhook.html)
 - KOOK: [Connect to KOOK](https://docs.astrbot.app/en/platform/kook.html)

@@ -6,7 +6,7 @@
 
 有两种更新方式，一种是应用内手动更新，一种是直接在 GitHub Releases 页手动更新。
 
-当 AstrBot 发布新版本时，您会客户端的右上角收到「AstrBot 有新版本！」的通知。点击这个通知，或从右上角功能菜单选择「更新」。确认安装并按提示重新打开应用即可完成更新。
+当 AstrBot 发布新版本时，您会在客户端的右上角收到「AstrBot 有新版本！」的通知。点击这个通知，或从右上角功能菜单选择「更新」。确认安装并按提示重新打开应用即可完成更新。
 
 当没有收到更新，或者应用内更新异常时，您还可以前往[桌面客户端发布页](https://github.com/AstrBotDevs/AstrBot-desktop/releases)手动下载更新。
 
@@ -16,7 +16,7 @@
 
 ## 官方安装脚本、uv 和 pip {#package}
 
-如果您是通过[官方安装脚本](https://docs.astrbot.app/deploy/astrbot/package.html)、uv 或者 pip 安装的 AstrBot，您将无法在应用内直接安装 AstrBot。更新时，请先停止当前 AstrBot 进程，然后参考以下简便的更新流程：
+如果您是通过[官方安装脚本](./astrbot/package.md)、uv 或者 pip 安装的 AstrBot，您将无法在应用内直接安装 AstrBot。更新时，请先停止当前 AstrBot 进程，然后参考以下简便的更新流程：
 
 通过官方安装脚本、uv 安装时，请直接在系统的终端执行以下指令来升级：
 
@@ -39,7 +39,7 @@ python -m pip install --upgrade astrbot
 
 如果您通过 Docker 部署 AstrBot，您可以直接在应用内升级 AstrBot，您会在 AstrBot 右上角收到「AstrBot 有新版本！」的通知，点击这个通知，或从右上角功能菜单选择「更新」。找到要安装到的新版本，点击 “切换” 按钮即可完成更新。
 
-相比在应用内更新 AstrBot，我们更建议您通过重新拉取新版本镜像的方式来升级 AstrBot 以获得更好的稳定性。详请参考下方内容。
+相比在应用内更新 AstrBot，我们更建议您通过重新拉取新版本镜像的方式来升级 AstrBot 以获得更好的稳定性。详情请参考下方内容。
 
 ### Docker Compose
 
