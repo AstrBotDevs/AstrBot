@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import AbstractAsyncContextManager, nullcontext
@@ -14,14 +15,17 @@ from uuid import uuid4
 
 from astrbot import logger
 from astrbot.core.agent.input import InputComponent
+from astrbot.core.platform.message_type import MessageType
 
 from .events import (
     AgentSessionRef,
+    MessageCompleted,
     OutputReady,
     RuntimeErrorInfo,
     RuntimeEvent,
     RuntimeEventPayload,
     RuntimeExecutionError,
+    TextDelta,
     TurnFinished,
     TurnResult,
     TurnStarted,
@@ -168,6 +172,9 @@ class AgentTurn:
         self._stop_task: asyncio.Task[None] | None = None
         self._execution_started = False
         self._cancel_requested = False
+        self._started_at: float | None = None
+        self._has_emitted_visible_text = False
+        self.steering_preempt_grace_seconds: float | None = None
 
     @property
     def done(self) -> bool:
@@ -178,6 +185,18 @@ class AgentTurn:
     def cancellation_requested(self) -> bool:
         """Whether the owner cancelled this turn, distinct from an agent stop."""
         return self._cancel_requested
+
+    @property
+    def elapsed_seconds(self) -> float:
+        """Monotonic seconds elapsed since this turn began executing."""
+        if self._started_at is None:
+            return 0.0
+        return max(0.0, time.monotonic() - self._started_at)
+
+    @property
+    def has_emitted_visible_text(self) -> bool:
+        """Whether this turn has already emitted user-visible output."""
+        return self._has_emitted_visible_text
 
     def emit(self, payload: RuntimeEventPayload) -> None:
         """Publish a detached fact without giving observers execution ownership.
@@ -190,6 +209,13 @@ class AgentTurn:
         """
         if self._events and self._events[-1].type == "turn.finished":
             raise RuntimeError("Cannot publish after turn.finished")
+        if isinstance(payload, TurnStarted) and self._started_at is None:
+            self._started_at = time.monotonic()
+        elif (isinstance(payload, TextDelta) and bool(payload.text)) or (
+            isinstance(payload, (MessageCompleted, OutputReady))
+            and any(not isinstance(part, ReasoningOutput) for part in payload.content)
+        ):
+            self._has_emitted_visible_text = True
         self._events.append(
             RuntimeEvent(
                 event_id=str(uuid4()),
@@ -312,7 +338,29 @@ class AgentTurn:
             or input.event.plugins_name != original.event.plugins_name
         ):
             return None
+        in_type_fn = getattr(input.event, "get_message_type", None)
+        orig_type_fn = getattr(original.event, "get_message_type", None)
+        if (callable(in_type_fn) and in_type_fn() != MessageType.FRIEND_MESSAGE) or (
+            callable(orig_type_fn) and orig_type_fn() != MessageType.FRIEND_MESSAGE
+        ):
+            incoming_sender = str(input.event.get_sender_id() or "").strip()
+            active_sender = str(original.event.get_sender_id() or "").strip()
+            if not incoming_sender or incoming_sender != active_sender:
+                return None
         return self.session.steer_turn(self, input)
+
+    def discard_pending_steer(self, message_id: str) -> bool:
+        """Remove an unconsumed steered input by platform message ID.
+
+        Args:
+            message_id: Platform message identifier to discard before consumption.
+
+        Returns:
+            True if a pending steered input was removed.
+        """
+        if self.done or self.session.active_turn is not self:
+            return False
+        return self.session.discard_pending_steer(self, message_id)
 
 
 class AgentSession(ABC):
@@ -509,6 +557,18 @@ class AgentSession(ABC):
             A durable-consumption receipt, or None when steering is unsupported.
         """
         return None
+
+    def discard_pending_steer(self, turn: AgentTurn, message_id: str) -> bool:
+        """Remove an unconsumed steered input before it is sent to the model.
+
+        Args:
+            turn: Exact active turn holding the steered input.
+            message_id: Platform message identifier to discard.
+
+        Returns:
+            True if a pending steered input was removed.
+        """
+        return False
 
     @abstractmethod
     async def history(self) -> list[dict]:

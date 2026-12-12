@@ -21,6 +21,7 @@ from astrbot.core.agent.runtime import (
 )
 from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
 from astrbot.core.message.mention_render import follow_up_text
+from astrbot.core.pipeline.process_stage.follow_up import has_non_text_steer_component
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.metrics import Metric
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     from astrbot.core.agent.runners.tool_loop_agent_runner import FollowUpTicket
     from astrbot.core.astr_agent_runtime.main_agent.builder import MainAgentBuildResult
     from astrbot.core.astr_agent_runtime.runner import AgentRunner
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
     from .runtime import AstrAgentRuntime
 
@@ -46,7 +48,7 @@ class NativeAgentSession(AgentSession):
         super().__init__(session_id, umo)
         self.runtime = runtime
         self._runner: AgentRunner | None = None
-        self._steering: list[tuple[FollowUpTicket, InputReceipt]] = []
+        self._steering: list[tuple[FollowUpTicket, InputReceipt, AstrMessageEvent]] = []
 
     def _build_config(self, turn: AgentTurn) -> MainAgentBuildConfig:
         """Resolve the native settings for the upcoming turn.
@@ -99,6 +101,7 @@ class NativeAgentSession(AgentSession):
         ):
             raise asyncio.CancelledError()
         config = self._build_config(turn)
+        turn.steering_preempt_grace_seconds = config.steering_preempt_grace_seconds
         result = await self._prepare_turn(turn, config)
         if result is None:
             return TurnResult(reason="skipped")
@@ -257,7 +260,7 @@ class NativeAgentSession(AgentSession):
             )
         finally:
             runner._resolve_unconsumed_follow_ups()
-            for ticket, receipt in self._steering:
+            for ticket, receipt, _ in self._steering:
                 if not receipt.done():
                     receipt.resolve(saved and ticket.consumed)
             self._steering.clear()
@@ -316,13 +319,52 @@ class NativeAgentSession(AgentSession):
             text = format_input_content(input.content)
             temp_text = None
         else:
+            if has_non_text_steer_component(input.event):
+                return None
             text, temp_text = follow_up_text(input.event)
-        ticket = self._runner.follow_up(message_text=text, temp_text=temp_text)
+        message_obj = getattr(input.event, "message_obj", None)
+        message_id = str(getattr(message_obj, "message_id", "") or "").strip() or None
+        ticket = self._runner.follow_up(
+            message_text=text,
+            temp_text=temp_text,
+            message_id=message_id,
+        )
         if ticket is None:
             return None
         receipt = InputReceipt()
-        self._steering.append((ticket, receipt))
+        self._steering.append((ticket, receipt, input.event))
         return receipt
+
+    def discard_pending_steer(self, turn: AgentTurn, message_id: str) -> bool:
+        """Discard a pending steered input before it is appended to model context.
+
+        Args:
+            turn: Exact active execution holding the pending steer.
+            message_id: Platform message identifier to discard.
+
+        Returns:
+            True if a pending steered input was removed.
+        """
+        if self.active_turn is not turn or self._runner is None:
+            return False
+        target = str(message_id or "").strip()
+        if not target or not self._runner.discard_pending_follow_up(target):
+            return False
+        remaining: list[tuple[FollowUpTicket, InputReceipt, AstrMessageEvent]] = []
+        for ticket, receipt, steer_event in self._steering:
+            if (
+                ticket.message_id == target
+                and not ticket.committing
+                and not ticket.consumed
+            ):
+                set_extra = getattr(steer_event, "set_extra", None)
+                if callable(set_extra):
+                    set_extra("_steer_discarded", True)
+                receipt.resolve(True)
+            else:
+                remaining.append((ticket, receipt, steer_event))
+        self._steering = remaining
+        return True
 
     async def history(self) -> list[dict]:
         """Read the committed history owned by this session.

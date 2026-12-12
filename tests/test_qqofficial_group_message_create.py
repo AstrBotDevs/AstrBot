@@ -1219,7 +1219,11 @@ async def test_group_message_without_tag_keeps_plain_text(platform):
         "group-1",
         None,
     )
-    assert follow_up_text(event) == ("plain group text", None)
+    assert follow_up_text(event) == (
+        "plain group text\n"
+        "<system_reminder>User ID: member-1, Nickname: N/A, Message ID: msg-1</system_reminder>",
+        None,
+    )
 
 
 @pytest.mark.asyncio
@@ -1246,7 +1250,11 @@ async def test_guild_channel_does_not_generate_placeholder_mention():
         "channel-1",
         None,
     )
-    assert follow_up_text(event) == ("channel text", None)
+    assert follow_up_text(event) == (
+        "channel text\n"
+        "<system_reminder>User ID: user-1, Nickname: User, Message ID: channel-message</system_reminder>",
+        None,
+    )
 
 
 @pytest.mark.asyncio

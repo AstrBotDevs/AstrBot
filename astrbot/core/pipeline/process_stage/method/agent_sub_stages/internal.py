@@ -113,6 +113,8 @@ class InternalAgentSubStage(Stage):
             if capture is not None:
                 consumed, activated = await prepare_follow_up_capture(capture)
                 if consumed:
+                    if event.get_extra("_steer_discarded"):
+                        return
                     follow_up = {"target_run_id": capture.target_run_id}
                     if active is not None and event.get_platform_name() == "webchat":
                         target = active.input.event
