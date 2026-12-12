@@ -401,6 +401,10 @@ class QQOfficialPlatformAdapter(Platform):
         message_chains = QQOfficialMessageEvent._split_message_chain_by_media(
             message_chain
         )
+        message_chains = QQOfficialMessageEvent._split_message_chain_by_length(
+            message_chains,
+            allow_at_everyone=session.message_type == MessageType.GROUP_MESSAGE,
+        )
         for chunk in message_chains:
             await QQOfficialPlatformAdapter._send_session_chunk(
                 self, session, chunk, msg_id

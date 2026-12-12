@@ -142,6 +142,9 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         self.bot = bot
         self.send_buffer = None
         source = getattr(message_obj, "raw_message", None)
+        self._allow_at_everyone = isinstance(
+            source, botpy.message.GroupMessage | botpy.message.Message
+        ) or (isinstance(source, Interaction) and source.scene in ("group", "guild"))
         if isinstance(source, (botpy.message.C2CMessage, botpy.message.GroupMessage)):
             avatar = getattr(source.author, "avatar", None)
             if isinstance(avatar, str) and avatar.strip():
@@ -464,6 +467,119 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         ret_id = getattr(ret, "id", None)
         return str(ret_id) if ret_id is not None else None
 
+    # QQ rejects text exceeding this limit with error code 40054007.
+    QQ_MAX_LENGTH = 4000
+
+    _SPLIT_PATTERNS = {
+        "paragraph": re.compile(r"\n\n"),
+        "line": re.compile(r"\n"),
+        "sentence": re.compile(r"[.!?。！？]"),
+        "word": re.compile(r"\s"),
+    }
+
+    @classmethod
+    def _split_message(
+        cls, text: str, *, first_chunk_limit: int | None = None
+    ) -> list[str]:
+        """Split text at paragraph, line, sentence, or word boundaries.
+
+        Args:
+            text: Text to split without dropping whitespace.
+            first_chunk_limit: Space left in an existing chunk, including zero.
+                Later chunks use the full QQ message limit.
+
+        Returns:
+            Ordered text chunks. The first may be empty when no space remains.
+        """
+        limit = cls.QQ_MAX_LENGTH if first_chunk_limit is None else first_chunk_limit
+        if len(text) <= limit:
+            return [text]
+
+        chunks = []
+        remaining = text
+        while remaining:
+            if len(remaining) <= limit:
+                chunks.append(remaining)
+                break
+
+            split_point = limit
+            segment = remaining[:limit]
+            for _, pattern in cls._SPLIT_PATTERNS.items():
+                if matches := list(pattern.finditer(segment)):
+                    split_point = matches[-1].end()
+                    break
+
+            chunks.append(remaining[:split_point])
+            remaining = remaining[split_point:]
+            limit = cls.QQ_MAX_LENGTH
+
+        return chunks
+
+    @classmethod
+    def _split_message_chain_by_length(
+        cls, message_chains: list[MessageChain], *, allow_at_everyone: bool = False
+    ) -> list[MessageChain]:
+        """Split serialized text while keeping mentions intact and ordered.
+
+        Args:
+            message_chains: Media-separated chains to fit within the QQ limit.
+            allow_at_everyone: Whether QQ renders group-wide mentions.
+
+        Returns:
+            Chains retaining media in the first chunk and the original send flags.
+
+        Raises:
+            ValueError: A single mention exceeds the entire message limit.
+        """
+        result: list[MessageChain] = []
+        for chain in message_chains:
+            text_components = []
+            for component in chain.chain:
+                if isinstance(component, Plain):
+                    text_components.append((component, component.text))
+                elif isinstance(component, At):
+                    mention_id = str(component.qq) if component.qq else ""
+                    # Match the mention serialization in _parse_to_qqofficial.
+                    if mention_id == "all":
+                        text = "<qqbot-at-everyone />" if allow_at_everyone else ""
+                    else:
+                        text = (
+                            f'<qqbot-at-user id="{mention_id}" />' if mention_id else ""
+                        )
+                    if len(text) > cls.QQ_MAX_LENGTH:
+                        raise ValueError("QQ mention exceeds the message length limit")
+                    text_components.append((component, text))
+            if sum(len(text) for _, text in text_components) <= cls.QQ_MAX_LENGTH:
+                result.append(chain)
+                continue
+
+            # Media stays in the first chunk; text and mentions keep their order.
+            current = [c for c in chain.chain if not isinstance(c, Plain | At)]
+            current_length = 0
+            for component, text in text_components:
+                if isinstance(component, At):
+                    if current_length + len(text) > cls.QQ_MAX_LENGTH:
+                        result.append(chain.derive(current))
+                        current = []
+                        current_length = 0
+                    current.append(component)
+                    current_length += len(text)
+                    continue
+                parts = cls._split_message(
+                    text, first_chunk_limit=cls.QQ_MAX_LENGTH - current_length
+                )
+                for index, part in enumerate(parts):
+                    if index:
+                        result.append(chain.derive(current))
+                        current = []
+                        current_length = 0
+                    if part:
+                        current.append(Plain(part))
+                        current_length += len(part)
+            if current:
+                result.append(chain.derive(current))
+        return result
+
     @staticmethod
     def _split_message_chain_by_media(message: MessageChain) -> list[MessageChain]:
         chunks: list[MessageChain] = []
@@ -490,13 +606,18 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         if not buffer:
             return None
 
-        message_chains = self._split_message_chain_by_media(buffer)
-        stream_for_chain = stream if len(message_chains) == 1 else None
-
         ret = None
         try:
-            for message_chain in message_chains:
-                ret = await self._post_send_one(message_chain, stream_for_chain)
+            media_chains = self._split_message_chain_by_media(buffer)
+            if len(media_chains) > 1:
+                stream = None
+            message_chains = self._split_message_chain_by_length(
+                media_chains, allow_at_everyone=self._allow_at_everyone
+            )
+            # Only the last text chunk continues or closes the C2C stream.
+            for index, message_chain in enumerate(message_chains):
+                chain_stream = stream if index == len(message_chains) - 1 else None
+                ret = await self._post_send_one(message_chain, chain_stream)
         finally:
             if self.send_buffer is buffer:
                 self.send_buffer = None
@@ -535,10 +656,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             file_name,
         ) = await QQOfficialMessageEvent._parse_to_qqofficial(
             message_to_send,
-            allow_at_everyone=isinstance(
-                source, botpy.message.GroupMessage | botpy.message.Message
-            )
-            or (isinstance(source, Interaction) and source.scene in ("group", "guild")),
+            allow_at_everyone=self._allow_at_everyone,
         )
         keyboard = None
         if any(isinstance(part, ActionRow) for part in message_to_send.chain):
