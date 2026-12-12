@@ -221,6 +221,7 @@ class ProviderRequest:
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
     _plugin_id: str | None = field(default=None, init=False, repr=False)
+    _image_original_paths: dict[str, str] = field(default_factory=dict, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -311,6 +312,11 @@ class ProviderRequest:
             content_blocks.append({"type": "text", "text": "[音频]"})
 
         # 2. 额外的内容块（系统提醒、指令等）
+        orig_map = (
+            self._image_original_paths
+            if isinstance(getattr(self, "_image_original_paths", None), dict)
+            else {}
+        )
         if self.extra_user_content_parts:
             for part in self.extra_user_content_parts:
                 dumped = (
@@ -322,6 +328,13 @@ class ProviderRequest:
                     image_url = dumped.get("image_url")
                     url = image_url.get("url") if isinstance(image_url, dict) else None
                     if isinstance(url, str) and url:
+                        original_path = (
+                            getattr(part, "_cas_original_path", None)
+                            if isinstance(part, ContentPart)
+                            else part.get("_cas_original_path")
+                            if isinstance(part, dict)
+                            else None
+                        ) or orig_map.get(url)
                         try:
                             resolved = await resolve_image_ref_to_base64_data(url)
                         except Exception as exc:
@@ -346,11 +359,19 @@ class ProviderRequest:
                                 "url": resolved.to_data_url(),
                             },
                         }
+                        if (
+                            isinstance(original_path, str)
+                            and original_path
+                            and original_path != url
+                            and not dumped.get("_no_save")
+                        ):
+                            dumped["_cas_original_path"] = original_path
                 content_blocks.append(dumped)
 
         # 3. Read image references without resizing or transcoding.
         if self.image_urls:
             for image_url in self.image_urls:
+                original_path = orig_map.get(image_url)
                 try:
                     image_data = await resolve_image_ref_to_base64_data(image_url)
                 except Exception as exc:
@@ -368,12 +389,17 @@ class ProviderRequest:
                     )
                     image_capture_failed = True
                     continue
-                content_blocks.append(
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": image_data.to_data_url()},
-                    },
-                )
+                block: dict[str, Any] = {
+                    "type": "image_url",
+                    "image_url": {"url": image_data.to_data_url()},
+                }
+                if (
+                    isinstance(original_path, str)
+                    and original_path
+                    and original_path != image_url
+                ):
+                    block["_cas_original_path"] = original_path
+                content_blocks.append(block)
 
         # 4. 音频内容
         if self.audio_urls:

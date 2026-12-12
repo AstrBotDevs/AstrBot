@@ -179,7 +179,6 @@ def reconcile_history(
     projected = []
     raw_history = []
     current_temporary = Counter()
-    raw_prefix_changed = False
     for message in history:
         effective = persistent_messages([message], detach=False)
         raw_history.append((message, effective[0] if effective else None, False))
@@ -193,19 +192,15 @@ def reconcile_history(
         if current_temporary[fingerprint] <= known_temporary[fingerprint]:
             continue
         if effective:
-            # A newly changed temporary part on an existing message requires a
-            # replacement, not an append that would duplicate its visible part.
-            raw_prefix_changed |= len(projected) <= len(entries)
+            # Temporary `_no_save` content parts on an already-tracked message
+            # do not alter its persistent baseline; keep history append-only
+            # rather than emitting a full `context.rebased` snapshot.
             continue
         raw_history[-1] = (message, None, True)
     # The projection can share data with the plugin until it is staged.
     previous_count = len(entries)
-    if (
-        not raw_prefix_changed
-        and len(projected) >= previous_count
-        and all(
-            entry["message"] == message for entry, message in zip(entries, projected)
-        )
+    if len(projected) >= previous_count and all(
+        entry["message"] == message for entry, message in zip(entries, projected)
     ):
         position = 0
         for original, message, new_temporary in raw_history:

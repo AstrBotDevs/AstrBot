@@ -347,52 +347,65 @@ class AiocqhttpAdapter(Platform):
                 at_parts = []
 
                 for m in m_group:
-                    try:
-                        if m["data"]["qq"] == "all":
-                            abm.message.append(At(qq="all", name="全体成员"))
-                            continue
+                    qq_raw = m.get("data", {}).get("qq")
+                    if qq_raw is None:
+                        continue
+                    qq = str(qq_raw)
+                    if qq == "all":
+                        abm.message.append(At(qq="all", name="全体成员"))
+                        continue
 
+                    nickname = ""
+                    lookup_failed = False
+                    at_info = None
+                    try:
                         at_info = await self.bot.call_action(
                             action="get_group_member_info",
                             group_id=event.group_id,
-                            user_id=int(m["data"]["qq"]),
+                            user_id=int(qq),
                             no_cache=False,
                             **routing_params,
                         )
                         if at_info:
                             nickname = at_info.get("card", "")
                             if nickname == "":
-                                at_info = await self.bot.call_action(
-                                    action="get_stranger_info",
-                                    user_id=int(m["data"]["qq"]),
-                                    no_cache=False,
-                                    **routing_params,
-                                )
-                                nickname = at_info.get("nick", "") or at_info.get(
-                                    "nickname",
-                                    "",
-                                )
-                            is_at_self = str(m["data"]["qq"]) in {abm.self_id, "all"}
+                                try:
+                                    stranger_info = await self.bot.call_action(
+                                        action="get_stranger_info",
+                                        user_id=int(qq),
+                                        no_cache=False,
+                                        **routing_params,
+                                    )
+                                    nickname = (
+                                        stranger_info.get("nick", "")
+                                        or stranger_info.get("nickname", "")
+                                        if stranger_info
+                                        else ""
+                                    ) or at_info.get("nickname", "")
+                                except Exception as e:
+                                    logger.warning(
+                                        f"获取 @ 用户陌生人信息失败: {e}，将回退使用群成员昵称。"
+                                    )
+                                    nickname = at_info.get("nickname", "")
+                    except Exception as e:
+                        lookup_failed = True
+                        logger.warning(
+                            f"获取 @ 用户信息失败: {e}，将回退保留 @ 消息段。"
+                        )
 
-                            abm.message.append(
-                                At(
-                                    qq=m["data"]["qq"],
-                                    name=nickname,
-                                ),
-                            )
+                    is_at_self = qq in {abm.self_id, "all"}
+                    display_name = nickname or (qq if lookup_failed else "")
+                    abm.message.append(At(qq=qq, name=display_name))
 
-                            if is_at_self and not first_at_self_processed:
-                                # 第一个@是机器人，不添加到message_str
-                                first_at_self_processed = True
-                            else:
-                                # 非第一个@机器人或@其他用户，添加到message_str
-                                at_parts.append(f" @{nickname}({m['data']['qq']}) ")
+                    if at_info or lookup_failed:
+                        if is_at_self and not first_at_self_processed:
+                            # 第一个@是机器人，不添加到message_str
+                            first_at_self_processed = True
                         else:
-                            abm.message.append(At(qq=str(m["data"]["qq"]), name=""))
-                    except ActionFailed as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
-                    except BaseException as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
+                            # 非第一个@机器人或@其他用户，添加到message_str
+                            at_parts.append(f" @{display_name}({qq}) ")
+                    elif is_at_self and not first_at_self_processed:
+                        first_at_self_processed = True
 
                 message_str += "".join(at_parts)
             elif t == "mface":

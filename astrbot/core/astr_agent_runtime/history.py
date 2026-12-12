@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from astrbot.core import logger
+from astrbot.core.agent.cas_store import offload_messages_for_history
 from astrbot.core.agent.message import (
     Message,
     dump_messages,
@@ -46,6 +47,7 @@ class ConversationHistoryObserver:
             history = dump_messages(
                 messages[1:] if messages and messages[0].role == "system" else messages,
                 include_temporary=True,
+                include_cas_source=True,
             )
         elif self.request is not None and self.request.conversation is not None:
             history = self.request.contexts
@@ -95,8 +97,12 @@ async def save_agent_history(
             continue
         messages_to_save.append(message)
 
-    message_to_save = dump_messages(
-        messages_to_save, include_temporary=writer is not None
+    message_to_save = offload_messages_for_history(
+        dump_messages(
+            messages_to_save,
+            include_temporary=writer is not None,
+            include_cas_source=True,
+        )
     )
     if not user_aborted and (llm_response is None or llm_response.role != "assistant"):
         if writer is not None and writer.turn_id:
