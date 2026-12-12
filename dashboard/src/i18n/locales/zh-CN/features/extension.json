@@ -204,8 +204,7 @@
       "checkConsole": "详情请检查平台日志"
     },
     "config": {
-      "title": "插件配置",
-      "noConfig": "这个插件没有其他配置项",
+      "title": "{name} 配置",
       "coreSettings": {
         "logLevel": "日志级别",
         "logLevelHint": "仅影响该插件的日志输出，立即生效，无需重启",
@@ -475,6 +474,28 @@
     "errors": {
       "confirmNotRegistered": "$confirm 未正确注册"
     }
+  },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ 官方机器人（Websocket）",
+    "qq_official_webhook": "QQ 官方机器人（Webhook）",
+    "lark": "飞书（Lark）",
+    "weixin_oc": "个人微信",
+    "wecom_ai_bot": "企业微信（智能机器人）",
+    "wecom": "企业微信应用 & 微信客服",
+    "weixin_official_account": "微信公众平台",
+    "dingtalk": "钉钉（DingTalk）",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "Line",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
   },
   "conflicts": {
     "title": "检测到指令冲突",

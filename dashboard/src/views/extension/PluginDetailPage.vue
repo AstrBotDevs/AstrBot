@@ -8,10 +8,9 @@ import {
   watch,
 } from "vue";
 import axios from "axios";
-import DOMPurify from "dompurify";
-import MarkdownIt from "markdown-it-ts";
 import defaultPluginIcon from "/favicon.svg";
 import { pluginApi } from "@/api/v1";
+import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useI18n } from "@/i18n/composables";
 import { usePluginI18n } from "@/utils/pluginI18n";
 import PluginPlatformChip from "@/components/shared/PluginPlatformChip.vue";
@@ -45,58 +44,19 @@ const {
   pluginViewDescription,
 } = usePluginI18n();
 
-const markdown = new MarkdownIt({
-  html: true,
-  linkify: true,
-  typographer: true,
-  breaks: false,
-});
-
-markdown.enable(["table", "strikethrough"]);
-
-const MARKDOWN_SANITIZE_OPTIONS = {
-  ALLOWED_TAGS: [
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "p",
-    "br",
-    "hr",
-    "ul",
-    "ol",
-    "li",
-    "blockquote",
-    "pre",
-    "code",
-    "a",
-    "img",
-    "table",
-    "thead",
-    "tbody",
-    "tr",
-    "th",
-    "td",
-    "strong",
-    "em",
-    "del",
-    "s",
-    "div",
-    "span",
-  ],
-  ALLOWED_ATTR: ["href", "src", "alt", "title", "target", "rel", "align"],
-};
-
 const readmeLoading = ref(false);
 const readmeError = ref("");
 const readmeEmpty = ref(false);
-const renderedReadme = ref("");
+const readmeContent = ref("");
 const changelogLoading = ref(false);
 const changelogError = ref("");
 const changelogEmpty = ref(false);
-const renderedChangelog = ref("");
+const changelogContent = ref("");
+// Responses from a previous plugin must never write into the current one, so
+// every fetch carries a sequence number and drops itself when it is stale.
+let detailRequestId = 0;
+let readmeRequestId = 0;
+let changelogRequestId = 0;
 const expandedCommandGroups = ref(new Set());
 const logoLoadFailed = ref(false);
 const detailPageRef = ref(null);
@@ -646,83 +606,6 @@ const goBack = () => {
   });
 };
 
-const renderMarkdown = (source) => {
-  const normalizedSource = String(source || "")
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'");
-  const rawHtml = markdown.render(normalizedSource);
-  const cleanHtml = DOMPurify.sanitize(rawHtml, MARKDOWN_SANITIZE_OPTIONS);
-  const container = document.createElement("div");
-  container.innerHTML = cleanHtml;
-
-  // Generate heading ids so README table-of-contents anchors can resolve.
-  const usedIds = new Set();
-  container.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach((heading) => {
-    if (heading.id) {
-      usedIds.add(heading.id);
-      return;
-    }
-
-    const base = (heading.textContent || "")
-      .trim()
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^\p{Letter}\p{Number}\s-]/gu, "")
-      .replace(/\s+/g, "-")
-      .replace(/-+/g, "-");
-    if (!base) return;
-
-    // Increment the suffix until the candidate no longer collides with any
-    // previously assigned id (including ids coming from raw HTML headings).
-    let slug = base;
-    let suffix = 1;
-    while (usedIds.has(slug)) {
-      slug = `${base}-${suffix}`;
-      suffix += 1;
-    }
-    usedIds.add(slug);
-    heading.id = slug;
-  });
-
-  container.querySelectorAll("a").forEach((link) => {
-    const href = link.getAttribute("href") || "";
-    if (href.startsWith("http") || href.startsWith("//")) {
-      link.setAttribute("target", "_blank");
-      link.setAttribute("rel", "noopener noreferrer");
-    }
-  });
-
-  return container.innerHTML;
-};
-
-const handleDocsClick = (event) => {
-  const target = event.target instanceof Element ? event.target : null;
-  const anchor = target?.closest('a[href^="#"]');
-  if (!anchor) return;
-
-  // Never let a local hash link reach the hash-mode router, even when the
-  // fragment is empty, malformed, or has no matching heading.
-  event.preventDefault();
-
-  const rawHref = anchor.getAttribute("href") || "";
-  let targetId = "";
-  try {
-    targetId = decodeURIComponent(rawHref.slice(1));
-  } catch {
-    return;
-  }
-  if (!targetId) return;
-
-  // Scope lookup to the rendered container so the hash router is never touched.
-  const scrollTarget = event.currentTarget.querySelector(
-    `#${CSS.escape(targetId)}`,
-  );
-  if (!scrollTarget) return;
-
-  scrollTarget.scrollIntoView({ behavior: "smooth", block: "start" });
-};
-
 const updateHeaderStuckState = () => {
   const headerEl = detailHeaderRef.value;
   const scrollTop = scrollContainer
@@ -752,11 +635,13 @@ const scrollToHashTarget = async () => {
 };
 
 const fetchPluginDetail = async () => {
+  const requestId = ++detailRequestId;
   pluginDetail.value = null;
   if (isMarketDetail.value || !props.plugin?.name) return;
 
   try {
     const res = await pluginApi.get(props.plugin.name);
+    if (requestId !== detailRequestId) return;
     if (res.data.status === "ok" && res.data.data) {
       pluginDetail.value = res.data.data;
       await scrollToHashTarget();
@@ -784,10 +669,13 @@ const fetchReadme = async () => {
   const plugin = pluginData.value || {};
   if (!plugin?.name) return;
 
+  const requestId = ++readmeRequestId;
+  const isCurrent = () => requestId === readmeRequestId;
+
   readmeLoading.value = true;
   readmeError.value = "";
   readmeEmpty.value = false;
-  renderedReadme.value = "";
+  readmeContent.value = "";
 
   if (isMarketDetail.value) {
     const readmeUrl = getDocumentUrl("readme_url");
@@ -799,15 +687,16 @@ const fetchReadme = async () => {
 
     try {
       const content = await fetchRemoteMarkdown(readmeUrl);
+      if (!isCurrent()) return;
       if (!content.trim()) {
         readmeEmpty.value = true;
         return;
       }
-      renderedReadme.value = renderMarkdown(content);
+      readmeContent.value = content;
     } catch (err) {
-      readmeError.value = err?.message || String(err);
+      if (isCurrent()) readmeError.value = err?.message || String(err);
     } finally {
-      readmeLoading.value = false;
+      if (isCurrent()) readmeLoading.value = false;
     }
     return;
   }
@@ -824,13 +713,14 @@ const fetchReadme = async () => {
     "";
 
   if (inlineReadme) {
-    renderedReadme.value = renderMarkdown(inlineReadme);
+    readmeContent.value = inlineReadme;
     readmeLoading.value = false;
     return;
   }
 
   try {
     const res = await pluginApi.readme(plugin.name);
+    if (!isCurrent()) return;
 
     if (res.data.status !== "ok") {
       readmeError.value = res.data.message || tm("messages.operationFailed");
@@ -843,11 +733,11 @@ const fetchReadme = async () => {
       return;
     }
 
-    renderedReadme.value = renderMarkdown(content);
+    readmeContent.value = content;
   } catch (err) {
-    readmeError.value = err?.message || String(err);
+    if (isCurrent()) readmeError.value = err?.message || String(err);
   } finally {
-    readmeLoading.value = false;
+    if (isCurrent()) readmeLoading.value = false;
   }
 };
 
@@ -855,10 +745,13 @@ const fetchChangelog = async () => {
   const plugin = pluginData.value || {};
   if (!plugin?.name) return;
 
+  const requestId = ++changelogRequestId;
+  const isCurrent = () => requestId === changelogRequestId;
+
   changelogLoading.value = true;
   changelogError.value = "";
   changelogEmpty.value = false;
-  renderedChangelog.value = "";
+  changelogContent.value = "";
 
   if (isMarketDetail.value) {
     const changelogUrl = getDocumentUrl("changelog_url");
@@ -870,21 +763,23 @@ const fetchChangelog = async () => {
 
     try {
       const content = await fetchRemoteMarkdown(changelogUrl);
+      if (!isCurrent()) return;
       if (!content.trim()) {
         changelogEmpty.value = true;
         return;
       }
-      renderedChangelog.value = renderMarkdown(content);
+      changelogContent.value = content;
     } catch (err) {
-      changelogError.value = err?.message || String(err);
+      if (isCurrent()) changelogError.value = err?.message || String(err);
     } finally {
-      changelogLoading.value = false;
+      if (isCurrent()) changelogLoading.value = false;
     }
     return;
   }
 
   try {
     const res = await pluginApi.changelog(plugin.name);
+    if (!isCurrent()) return;
 
     if (res.data.status !== "ok") {
       changelogError.value = res.data.message || tm("messages.operationFailed");
@@ -897,11 +792,11 @@ const fetchChangelog = async () => {
       return;
     }
 
-    renderedChangelog.value = renderMarkdown(content);
+    changelogContent.value = content;
   } catch (err) {
-    changelogError.value = err?.message || String(err);
+    if (isCurrent()) changelogError.value = err?.message || String(err);
   } finally {
-    changelogLoading.value = false;
+    if (isCurrent()) changelogLoading.value = false;
   }
 };
 
@@ -1243,12 +1138,12 @@ onBeforeUnmount(() => {
           <div v-else-if="readmeEmpty" class="text-medium-emphasis">
             {{ tm("detail.docsEmpty") }}
           </div>
-          <div
+          <MarkdownContent
             v-else
             class="docs-markdown"
-            v-html="renderedReadme"
-            @click="handleDocsClick"
-          ></div>
+            :content="readmeContent"
+            :base-url="repoUrl"
+          />
         </v-card-text>
       </v-card>
     </section>
@@ -1268,12 +1163,12 @@ onBeforeUnmount(() => {
           <div v-else-if="changelogEmpty" class="text-medium-emphasis">
             {{ tm("detail.changelogEmpty") }}
           </div>
-          <div
+          <MarkdownContent
             v-else
             class="docs-markdown"
-            v-html="renderedChangelog"
-            @click="handleDocsClick"
-          ></div>
+            :content="changelogContent"
+            :base-url="repoUrl"
+          />
         </v-card-text>
       </v-card>
     </section>
@@ -1535,8 +1430,6 @@ onBeforeUnmount(() => {
 
 .docs-markdown {
   color: rgba(var(--v-theme-on-surface), 0.9);
-  font-size: 0.95rem;
-  line-height: 1.65;
 }
 
 .docs-markdown :deep(h1),
@@ -1545,91 +1438,7 @@ onBeforeUnmount(() => {
 .docs-markdown :deep(h4),
 .docs-markdown :deep(h5),
 .docs-markdown :deep(h6) {
-  color: rgba(var(--v-theme-on-surface), 0.9);
-  font-weight: 700;
-  line-height: 1.3;
-  margin: 1.4em 0 0.6em;
   scroll-margin-top: calc(var(--v-layout-top, 64px) + 24px);
-}
-
-.docs-markdown :deep(h1:first-child),
-.docs-markdown :deep(h2:first-child),
-.docs-markdown :deep(h3:first-child) {
-  margin-top: 0;
-}
-
-.docs-markdown :deep(p),
-.docs-markdown :deep(ul),
-.docs-markdown :deep(ol),
-.docs-markdown :deep(blockquote),
-.docs-markdown :deep(pre),
-.docs-markdown :deep(table) {
-  margin-bottom: 1em;
-}
-
-.docs-markdown :deep(ul),
-.docs-markdown :deep(ol) {
-  list-style-position: inside;
-  padding-left: 0;
-}
-
-.docs-markdown :deep(li) {
-  margin: 0.25em 0;
-}
-
-.docs-markdown :deep(a) {
-  color: rgb(var(--v-theme-primary));
-  text-decoration: none;
-}
-
-.docs-markdown :deep(a:hover) {
-  text-decoration: underline;
-}
-
-.docs-markdown :deep(pre) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  border-radius: 8px;
-  overflow-x: auto;
-  padding: 12px;
-}
-
-.docs-markdown :deep(code) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  border-radius: 4px;
-  font-size: 0.9em;
-  padding: 0.15em 0.35em;
-}
-
-.docs-markdown :deep(pre code) {
-  background: transparent;
-  padding: 0;
-}
-
-.docs-markdown :deep(blockquote) {
-  border-left: 4px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  padding-left: 12px;
-}
-
-.docs-markdown :deep(img) {
-  max-width: 100%;
-}
-
-.docs-markdown :deep(table) {
-  border-collapse: collapse;
-  display: block;
-  overflow-x: auto;
-  width: 100%;
-}
-
-.docs-markdown :deep(th),
-.docs-markdown :deep(td) {
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  padding: 6px 10px;
-}
-
-.docs-markdown :deep(th) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
 }
 
 @media (max-width: 700px) {

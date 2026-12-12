@@ -7734,7 +7734,8 @@
             "type": "string",
             "enum": [
               "start",
-              "poll"
+              "poll",
+              "verify"
             ]
           },
           "platform_config": {
@@ -7745,6 +7746,10 @@
           },
           "device_code": {
             "type": "string"
+          },
+          "verify_code": {
+            "type": "string",
+            "description": "Digits shown by WeChat for the current QR challenge."
           },
           "qrcode": {
             "type": "string"
@@ -8181,6 +8186,32 @@
           "error": {
             "type": "string",
             "description": "The load error for a failed plugin."
+          },
+          "views": {
+            "type": "array",
+            "description": "The plugin's standalone views.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "icon_url": {
+                  "type": "string",
+                  "description": "Signed WebUI image URL for this view. Clients can use it directly as an image source."
+                }
+              },
+              "additionalProperties": true
+            }
           }
         },
         "additionalProperties": true

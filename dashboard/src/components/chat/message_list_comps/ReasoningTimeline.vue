@@ -26,22 +26,15 @@
               "
             ></button>
             <div class="thought-clip">
-              <MarkdownRender
+              <MarkdownContent
                 :content="entry.think"
+                custom-id="chat-message"
                 class="chat-markdown reasoning-text markdown-content"
                 :aria-hidden="!expandedThoughts[entry.key]"
                 :inert="expandedThoughts[entry.key] ? undefined : ''"
-                :final="!isStreaming"
-                :smooth-streaming="isStreaming ? 'auto' : false"
-                :fade="false"
-                :typewriter="false"
                 :is-dark="isDark"
-                :node-virtual="false"
-                :max-live-nodes="
-                  isStreaming ? MARKDOWN_RENDER_MAX_LIVE_NODES : 0
-                "
+                :streaming="isStreaming"
                 :style="{
-                  ...CHAT_MARKDOWN_HEADING_STYLE,
                   '--ms-text-body': '13.5px',
                   '--ms-leading-body': '22px',
                 }"
@@ -93,11 +86,8 @@
 import { computed, reactive } from "vue";
 import { MessageCircleMore, ChevronRight, CodeXml } from "@lucide/vue";
 import "@/components/chat/message_list_comps/processCollapse.css";
-import { MarkdownRender } from "markstream-vue";
-import {
-  CHAT_MARKDOWN_HEADING_STYLE,
-  MARKDOWN_RENDER_MAX_LIVE_NODES,
-} from "@/components/chat/markdownRenderConfig";
+import MarkdownContent from "@/components/shared/MarkdownContent.vue";
+import "@/components/chat/chatMarkdown.css";
 import IPythonToolBlock from "@/components/chat/message_list_comps/IPythonToolBlock.vue";
 import ToolCallCard from "@/components/chat/message_list_comps/ToolCallCard.vue";
 import ToolCallItem from "@/components/chat/message_list_comps/ToolCallItem.vue";

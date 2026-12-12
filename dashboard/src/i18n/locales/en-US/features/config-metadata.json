@@ -183,6 +183,10 @@
         "description": "Fusion Search Results Count",
         "hint": "Number of results returned after fusing search results from multiple knowledge bases"
       },
+      "kb_dense_weight": {
+        "description": "Dense Retrieval Weight",
+        "hint": "Fusion weight between dense and sparse (BM25) retrieval results, from 0 to 1 (default 0.9). Lowering to 0.4–0.5 improves exact keyword recall for corpora rich in proper nouns."
+      },
       "kb_final_top_k": {
         "description": "Final Results Count",
         "hint": "Number of results retrieved from the knowledge base. Higher values may provide more relevant information but could also introduce noise. Adjust based on actual needs"
@@ -386,7 +390,9 @@
           "none": "Disabled"
         },
         "networkAlwaysOn": "Always on",
+        "requiresIsolation": "Requires isolation",
         "windowsHostNetworkHint": "Windows cannot disable networking while executing code with entire-environment access. Switch to workspace access to disable networking.",
+        "isolationUnavailableNetworkHint": "Network access cannot be disabled during code execution while local isolation is unavailable. Enable local isolation to control networking in Workspace scope.",
         "runtimeUnknown": "Runtime information is unavailable.",
         "memberWarning": "Members have network access or file access across the entire environment.",
         "executionInactive": "Inactive",
@@ -398,6 +404,7 @@
           "sandbox": "Local isolation",
           "windowsUnavailable": "{backend} · Not ready",
           "windowsSetupHint": "Save the configuration and restart AstrBot. If prompted for administrator approval, allow it to initialize the sandbox.",
+          "isolationUnavailableNotice": "{reason} Workspace file access restrictions remain active, while workspace code execution and network restrictions are unavailable. For isolated execution, configure local isolation and restart AstrBot, or use a third-party sandbox.",
           "errorDetails": "View diagnostic details",
           "unavailableHint": "Sandbox startup failed, affecting restricted Shell/Python execution and workspace file search. Use the error below to check system security policies (such as Linux AppArmor and user namespace restrictions) or container restrictions, then restart AstrBot to check again.",
           "dialog": {

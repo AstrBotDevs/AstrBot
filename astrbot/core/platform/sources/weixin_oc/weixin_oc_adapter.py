@@ -44,7 +44,8 @@ from astrbot.core.utils.media_utils import (
     detect_image_mime_type_async,
 )
 
-from .weixin_oc_client import WeixinOCClient
+from .login_registration import poll_weixin_oc_login_once, request_weixin_oc_login_qr
+from .weixin_oc_client import ILINK_BASE_INFO, WeixinOCClient
 from .weixin_oc_event import WeixinOCMessageEvent
 
 if TYPE_CHECKING:  # pragma: no cover - typing-only helper
@@ -58,6 +59,10 @@ class OpenClawLoginSession:
     qrcode_img_content: str
     started_at: float
     status: str = "wait"
+    login_status: str = "pending"
+    redirect_host: str = ""
+    verify_code: str = field(default="", repr=False)
+    code_rejected: bool = False
     bot_token: str | None = None
     account_id: str | None = None
     base_url: str | None = None
@@ -138,7 +143,6 @@ class WeixinOCAdapter(Platform):
         self.base_url = str(
             platform_config.get("weixin_oc_base_url", "https://ilinkai.weixin.qq.com")
         ).rstrip("/")
-        self.bot_type = str(platform_config.get("weixin_oc_bot_type", "3"))
         self.qr_poll_interval = self._get_int_config(
             "weixin_oc_qr_poll_interval",
             1,
@@ -682,9 +686,7 @@ class WeixinOCAdapter(Platform):
                 "filesize": ciphertext_size,
                 "no_need_thumb": True,
                 "aeskey": aes_key_hex,
-                "base_info": {
-                    "channel_version": "astrbot",
-                },
+                "base_info": ILINK_BASE_INFO.copy(),
             },
             token_required=True,
             timeout_ms=self.api_timeout_ms,
@@ -912,9 +914,7 @@ class WeixinOCAdapter(Platform):
             "POST",
             "ilink/bot/sendmessage",
             payload={
-                "base_info": {
-                    "channel_version": "astrbot",
-                },
+                "base_info": ILINK_BASE_INFO.copy(),
                 "msg": {
                     "from_user_id": "",
                     "to_user_id": user_id,
@@ -1088,20 +1088,8 @@ class WeixinOCAdapter(Platform):
         return text_sent and media_sent
 
     async def _start_login_session(self) -> OpenClawLoginSession:
-        endpoint = "ilink/bot/get_bot_qrcode"
-        params = {"bot_type": self.bot_type}
-        logger.info("weixin_oc(%s): request QR code from %s", self.meta().id, endpoint)
-        data = await self.client.request_json(
-            "GET",
-            endpoint,
-            params=params,
-            token_required=False,
-            timeout_ms=15_000,
-        )
-        qrcode = str(data.get("qrcode", "")).strip()
-        qrcode_url = str(data.get("qrcode_img_content", "")).strip()
-        if not qrcode or not qrcode_url:
-            raise RuntimeError("qrcode response missing qrcode or qrcode_img_content")
+        registration = await request_weixin_oc_login_qr(self.config)
+        qrcode_url = registration.qrcode_img_content
         qr_console_url = (
             f"https://api.qrserver.com/v1/create-qr-code/?size=300x300&data="
             f"{quote(qrcode_url)}"
@@ -1130,61 +1118,89 @@ class WeixinOCAdapter(Platform):
             )
         login_session = OpenClawLoginSession(
             session_key=str(uuid.uuid4()),
-            qrcode=qrcode,
+            qrcode=registration.qrcode,
             qrcode_img_content=qrcode_url,
             started_at=time.time(),
         )
         self._login_session = login_session
-        self._qr_expired_count = 0
         self._last_inbound_error = ""
         return login_session
 
     async def _poll_qr_status(self, login_session: OpenClawLoginSession) -> None:
-        endpoint = "ilink/bot/get_qrcode_status"
-        logger.debug("weixin_oc(%s): poll qrcode status", self.meta().id)
-        data = await self.client.request_json(
-            "GET",
-            endpoint,
-            params={"qrcode": login_session.qrcode},
-            token_required=False,
-            timeout_ms=self.long_poll_timeout_ms,
-            headers={"iLink-App-ClientVersion": "1"},
-        )
-        status = str(data.get("status", "wait")).strip()
-        login_session.status = status
-        if status == "expired":
-            self._qr_expired_count += 1
-            if self._qr_expired_count > 3:
-                login_session.error = "二维码已过期，超过重试次数，等待下次重试"
-                self._login_session = None
-                return
-            logger.warning(
-                "weixin_oc(%s): qr expired, refreshing (%s/%s)",
-                self.meta().id,
-                self._qr_expired_count,
-                3,
-            )
-            new_session = await self._start_login_session()
-            self._login_session = new_session
+        if login_session.login_status == "verification_required":
             return
-
-        if status == "confirmed":
-            bot_token = data.get("bot_token")
-            account_id = data.get("ilink_bot_id")
-            base_url = data.get("baseurl")
-            user_id = data.get("ilink_user_id")
-            if not bot_token:
-                login_session.error = "登录返回成功但未返回 bot_token"
-                return
-            login_session.bot_token = str(bot_token)
-            login_session.account_id = str(account_id) if account_id else None
-            login_session.base_url = str(base_url) if base_url else self.base_url
-            login_session.user_id = str(user_id) if user_id else None
+        result = await poll_weixin_oc_login_once(
+            platform_config=self.config,
+            qrcode=login_session.qrcode,
+            redirect_host=login_session.redirect_host,
+            verify_code=login_session.verify_code,
+        )
+        status = result["status"]
+        if status == "retry":
+            # The server may have consumed the PIN even if the response was lost.
+            login_session.login_status = (
+                "verification_required" if login_session.verify_code else "pending"
+            )
+            login_session.verify_code = ""
+            login_session.code_rejected = False
+            login_session.error = (
+                "WeChat login temporarily unavailable. Please try again."
+            )
+            return
+        login_session.status = result["qr_status"]
+        login_session.login_status = status
+        login_session.error = result.get("message")
+        if "redirect_host" in result:
+            login_session.redirect_host = result["redirect_host"]
+        login_session.code_rejected = status == "verification_required" and bool(
+            login_session.verify_code
+        )
+        if status != "pending" or login_session.status == "scaned":
+            login_session.verify_code = ""
+        if status in {"expired", "verification_blocked"}:
+            self._qr_expired_count += 1
+            if self._qr_expired_count <= 3:
+                await self._start_login_session()
+            else:
+                login_session.login_status = "error"
+                login_session.error = (
+                    "QR login retry limit reached. Restart the adapter to try again."
+                )
+        elif status == "created":
+            login_session.bot_token = result["weixin_oc_token"]
+            login_session.account_id = result["weixin_oc_account_id"] or None
+            login_session.base_url = result["weixin_oc_base_url"]
+            login_session.user_id = result["weixin_oc_user_id"] or None
             self.token = login_session.bot_token
             self.account_id = login_session.account_id
-            if login_session.base_url:
-                self.base_url = login_session.base_url.rstrip("/")
+            self.base_url = login_session.base_url
             await self._save_account_state()
+
+    def submit_login_code(self, session_key: str, code: str) -> bool:
+        """Queue a PIN for the current QR challenge.
+
+        Args:
+            session_key: Identifier displayed with the challenged QR code.
+            code: Digits shown on the user's phone, including any leading zero.
+
+        Returns:
+            Whether the active session accepted the submission.
+        """
+        session = self._login_session
+        if (
+            not session
+            or session.session_key != session_key
+            or session.login_status != "verification_required"
+            or not self._is_login_session_valid(session)
+            or not code.isascii()
+            or not code.isdecimal()
+        ):
+            return False
+        session.verify_code = code
+        session.error = None
+        session.login_status = "verifying"
+        session.code_rejected = False
+        return True
 
     def _message_text_from_item_list(
         self,
@@ -1613,9 +1629,7 @@ class WeixinOCAdapter(Platform):
             "POST",
             "ilink/bot/getupdates",
             payload={
-                "base_info": {
-                    "channel_version": "astrbot",
-                },
+                "base_info": ILINK_BASE_INFO.copy(),
                 "get_updates_buf": self._sync_buf,
             },
             token_required=True,
@@ -1803,6 +1817,21 @@ class WeixinOCAdapter(Platform):
                         current_login.error = str(e)
                         await asyncio.sleep(2)
 
+                    if current_login.login_status in {
+                        "already_bound",
+                        "denied",
+                        "error",
+                    }:
+                        logger.warning(
+                            "weixin_oc(%s): QR login stopped: %s",
+                            self.meta().id,
+                            current_login.status,
+                        )
+                        self.record_error(
+                            current_login.error
+                            or f"WeChat QR login stopped: {current_login.status}"
+                        )
+                        return
                     if self.token:
                         logger.info(
                             "weixin_oc(%s): login confirmed, account=%s",
@@ -1853,6 +1882,8 @@ class WeixinOCAdapter(Platform):
             "configured": bool(self.token),
             "account_id": self.account_id,
             "base_url": self.base_url,
+            "login_status": login_session.login_status if login_session else None,
+            "code_rejected": login_session.code_rejected if login_session else False,
             "qr_session_key": login_session.session_key if login_session else None,
             "qr_status": login_session.status if login_session else None,
             "qrcode": login_session.qrcode if login_session else None,

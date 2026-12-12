@@ -316,6 +316,7 @@ DEFAULT_CONFIG = {
     "plugin_set": ["*"],  # "*" 表示使用所有可用的插件, 空列表表示不使用任何插件
     "kb_names": [],  # 默认知识库名称列表
     "kb_fusion_top_k": 20,  # 知识库检索融合阶段返回结果数量
+    "kb_dense_weight": 0.9,  # 知识库检索稠密权重, 稀疏权重为 1 - 该值
     "kb_final_top_k": 5,  # 知识库检索最终返回结果数量
     "kb_agentic_mode": False,
     "disable_builtin_commands": False,
@@ -340,7 +341,7 @@ CONFIG_METADATA_2 = {
                 "description": "消息平台适配器",
                 "type": "list",
                 "config_template": {
-                    "QQ 官方机器人(Websocket, 推荐)": {
+                    "QQ 官方机器人（Websocket, 推荐）": {
                         "id": "default",
                         "type": "qq_official",
                         "enable": True,
@@ -349,7 +350,7 @@ CONFIG_METADATA_2 = {
                         "enable_group_c2c": True,
                         "enable_guild_direct_message": True,
                     },
-                    "QQ 官方机器人(Webhook)": {
+                    "QQ 官方机器人（Webhook）": {
                         "id": "default",
                         "type": "qq_official_webhook",
                         "enable": True,
@@ -369,7 +370,7 @@ CONFIG_METADATA_2 = {
                         "ws_reverse_port": 6199,
                         "ws_reverse_token": "",
                     },
-                    "飞书(Lark)": {
+                    "飞书（Lark）": {
                         "id": "lark",
                         "type": "lark",
                         "enable": True,
@@ -391,7 +392,7 @@ CONFIG_METADATA_2 = {
                         "weixin_oc_long_poll_timeout_ms": 35_000,
                         "weixin_oc_api_timeout_ms": 120_000,
                     },
-                    "企业微信 (智能机器人)": {
+                    "企业微信（智能机器人）": {
                         "id": "wecom_ai_bot",
                         "type": "wecom_ai_bot",
                         "hint": "如果发现字段有异常，请重新创建",
@@ -443,7 +444,7 @@ CONFIG_METADATA_2 = {
                         "port": 6194,
                         "active_send_mode": False,
                     },
-                    "钉钉(DingTalk)": {
+                    "钉钉（DingTalk）": {
                         "id": "dingtalk",
                         "type": "dingtalk",
                         "enable": True,
@@ -3431,6 +3432,7 @@ CONFIG_METADATA_2 = {
             },
             "kb_names": {"type": "list", "items": {"type": "string"}},
             "kb_fusion_top_k": {"type": "int", "default": 20},
+            "kb_dense_weight": {"type": "float", "default": 0.9},
             "kb_final_top_k": {"type": "int", "default": 5},
             "kb_agentic_mode": {"type": "bool"},
         },
@@ -3811,6 +3813,12 @@ CONFIG_METADATA_3 = {
                         "description": "融合检索结果数",
                         "type": "int",
                         "hint": "多个知识库检索结果融合后的返回结果数量",
+                    },
+                    "kb_dense_weight": {
+                        "description": "稠密检索权重",
+                        "type": "float",
+                        "slider": {"min": 0, "max": 1, "step": 0.05},
+                        "hint": "稠密与稀疏检索结果的融合权重，取值 0~1，默认 0.9。知识库以精确专名（人名、技能名、型号）为主时，可调低至 0.4~0.5 以提升关键词精确命中率。",
                     },
                     "kb_final_top_k": {
                         "description": "最终返回结果数",

@@ -199,6 +199,10 @@
         "description": "融合检索结果数",
         "hint": "多个知识库检索结果融合后的返回结果数量"
       },
+      "kb_dense_weight": {
+        "description": "稠密检索权重",
+        "hint": "稠密与稀疏检索结果的融合权重，取值 0~1，默认 0.9。知识库以精确专名（人名、技能名、型号）为主时，可调低至 0.4~0.5 以提升关键词精确命中率。"
+      },
       "kb_final_top_k": {
         "description": "最终返回结果数",
         "hint": "从知识库中检索到的结果数量,越大可能获得越多相关信息,但也可能引入噪音。建议根据实际需求调整"
@@ -402,7 +406,9 @@
           "none": "关闭"
         },
         "networkAlwaysOn": "始终开启",
+        "requiresIsolation": "需本地隔离",
         "windowsHostNetworkHint": "Windows 暂不支持在“整个环境”执行代码时单独禁网。切换到“工作区”后可关闭联网。",
+        "isolationUnavailableNetworkHint": "本地隔离不可用时，执行代码无法单独禁网。启用本地隔离后可在“工作区”中控制联网。",
         "runtimeUnknown": "运行环境信息不可用。",
         "memberWarning": "普通成员已获得联网或整个环境访问权限。",
         "executionInactive": "未生效",
@@ -414,6 +420,7 @@
           "sandbox": "本地隔离",
           "windowsUnavailable": "{backend} · 尚未就绪",
           "windowsSetupHint": "请保存配置并重启 AstrBot；如出现管理员授权提示，请允许以完成沙盒初始化。",
+          "isolationUnavailableNotice": "{reason}「工作区」的文件读写限制仍生效，但工作区代码执行与联网限制暂不可用。如需隔离执行，请配置本地隔离环境后重启 AstrBot，或改用第三方沙箱环境。",
           "errorDetails": "查看诊断详情",
           "unavailableHint": "沙箱启动失败，受限 Shell/Python 执行及工作区文件搜索会受到影响。请根据下方错误检查系统安全策略（如 Linux 的 AppArmor、用户命名空间限制）或容器限制，修复后重启 AstrBot 重新检测。",
           "dialog": {

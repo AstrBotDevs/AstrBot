@@ -360,6 +360,38 @@ class TestContextManager:
         assert result[2].role == "assistant"
 
     @pytest.mark.asyncio
+    async def test_llm_compressor_preserves_active_tool_round(self):
+        from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+
+        tc = {"type": "function", "function": {"name": "ls", "arguments": "{}"}}
+        p = MockProvider()
+        m1 = [
+            Message(role="system", content="System prompt"),
+            Message(role="user", content="Inspect server"),
+            Message(role="assistant", content=None, tool_calls=[{"id": "c1", **tc}]),
+            Message(role="tool", content="x" * 1000, tool_call_id="c1"),
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[{"id": "c2", **tc}, {"id": "c3", **tc}],
+            ),
+            Message(role="tool", content="res2", tool_call_id="c2"),
+            Message(role="tool", content="res3", tool_call_id="c3"),
+        ]
+        r1 = await LLMSummaryCompressor(provider=p, keep_recent_ratio=0.15)(m1)  # type: ignore[arg-type]
+        assert r1[3] is m1[1] and r1[4:] == m1[4:]
+        assert p.last_text_chat_kwargs["contexts"][1]["role"] == "user"
+
+        m2 = [
+            Message(role="system", content="S" * 4000),
+            Message(role="user", content="Old"),
+            Message(role="assistant", content="Done"),
+            *m1[1:],
+        ]
+        r2 = await LLMSummaryCompressor(provider=p, keep_recent_ratio=0.3)(m2)  # type: ignore[arg-type]
+        assert r2[3:] == m2[3:]
+
+    @pytest.mark.asyncio
     async def test_llm_compressor_sanitizes_context_for_text_only_provider(self):
         from astrbot.core.agent.context.compressor import LLMSummaryCompressor
 
@@ -1122,3 +1154,32 @@ class TestContextManager:
         assert rounds[0][0] is messages[0]
         assert rounds[1][0] is messages[1]
         assert rounds[2][0] is messages[3]
+
+    @pytest.mark.asyncio
+    async def test_summary_compressor_retries_without_media_after_failure(self):
+        from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+
+        provider = MockProvider()
+        provider.text_chat = AsyncMock(
+            side_effect=[
+                TimeoutError(),
+                LLMResponse(role="assistant", completion_text="ok summary"),
+            ]
+        )
+        img = ImageURLPart(
+            image_url=ImageURLPart.ImageURL(url="data:image/png;base64,AA")
+        )
+        msgs = [
+            Message(role="system", content="sys"),
+            Message(role="user", content=[TextPart(text="hi"), img]),
+            Message(role="assistant", content="done"),
+        ]
+        result = await LLMSummaryCompressor(
+            provider=provider,  # type: ignore[arg-type]
+            keep_recent_ratio=0.0,
+        )(msgs)
+        assert [
+            "image_url" in str(call.kwargs["contexts"])
+            for call in provider.text_chat.await_args_list
+        ] == [True, False]
+        assert any("ok summary" in str(m.content) for m in result)

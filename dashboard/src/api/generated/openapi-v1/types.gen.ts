@@ -56,15 +56,19 @@ export type BotConfigRequest = {
 };
 
 export type BotRegistrationRequest = {
-    action: 'start' | 'poll';
+    action: 'start' | 'poll' | 'verify';
     platform_config?: DynamicConfig;
     registration_code?: string;
     device_code?: string;
+    /**
+     * Digits shown by WeChat for the current QR challenge.
+     */
+    verify_code?: string;
     qrcode?: string;
     [key: string]: unknown | string | DynamicConfig;
 };
 
-export type action = 'start' | 'poll';
+export type action = 'start' | 'poll' | 'verify';
 
 export type ChatChunkUploadRequest = {
     upload_id: string;
@@ -353,6 +357,19 @@ export type InstalledPlugin = {
      * The load error for a failed plugin.
      */
     error?: string;
+    /**
+     * The plugin's standalone views.
+     */
+    views?: Array<{
+        name: string;
+        title?: string;
+        description?: string;
+        /**
+         * Signed WebUI image URL for this view. Clients can use it directly as an image source.
+         */
+        icon_url?: string;
+        [key: string]: unknown | string;
+    }>;
     [key: string]: unknown | string | boolean;
 };
 

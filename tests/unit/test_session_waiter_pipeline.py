@@ -229,6 +229,45 @@ async def test_empty_mention_classification(empty_mention, tail, should_wait):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_prefix", "trigger", "should_greet"),
+    [
+        ("chat", At(qq="bot"), False),
+        ("/chat", At(qq="bot"), False),
+        ("chat", Plain("/"), False),
+        ("", At(qq="bot"), True),
+        ("/", At(qq="bot"), True),
+    ],
+)
+async def test_empty_mention_reply_respects_provider_wake_prefix(
+    empty_mention, provider_prefix, trigger, should_greet
+):
+    main, config, queue = empty_mention
+    config["wake_prefix"] = ["/"]
+    config["provider_settings"]["wake_prefix"] = provider_prefix
+    config["provider_ltm_settings"]["group_icl_enable"] = True
+    mention = make_group_event(
+        trigger, text=trigger.text if isinstance(trigger, Plain) else ""
+    )
+    follow_up = make_group_event(Plain("follow-up"), text="follow-up")
+
+    # The follow-up arrives as soon as the handler yields control to the loop.
+    async with asyncio.timeout(1), asyncio.TaskGroup() as tasks:
+        tasks.create_task(SessionWaiter.trigger(mention.unified_msg_origin, follow_up))
+        replies = [reply async for reply in main.handle_empty_mention(mention)]
+
+    if should_greet:
+        (greeting,) = replies
+        assert isinstance(greeting, ProviderRequest)
+        main.context.conversation_manager.get_curr_conversation_id.assert_awaited_once()
+    else:
+        assert replies == []
+        main.context.conversation_manager.get_curr_conversation_id.assert_not_awaited()
+    assert queue.get_nowait().message_str == "follow-up"
+    assert queue.empty()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("group_context_enabled", [False, True])
 async def test_empty_mention_captures_follow_up_during_greeting(
     empty_mention, group_context_enabled
