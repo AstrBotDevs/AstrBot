@@ -248,6 +248,25 @@ class PlatformService:
                 "interval": registration.interval,
             }
 
+        verify_code = str(payload.get("verify_code") or "").strip()
+        if verify_code and (not verify_code.isascii() or not verify_code.isdecimal()):
+            raise PlatformServiceError("Invalid WeChat verification code", 400)
+        if action == "verify":
+            from astrbot.core.platform.sources.weixin_oc.weixin_oc_adapter import (
+                WeixinOCAdapter,
+            )
+
+            session_key = str(payload.get("registration_code") or "")
+            platform_id = platform_config.get("id")
+            for adapter in self.platform_manager.platform_insts:
+                if adapter.meta().id == platform_id and isinstance(
+                    adapter, WeixinOCAdapter
+                ):
+                    if adapter.submit_login_code(session_key, verify_code):
+                        return {"status": "verifying"}
+                    break
+            raise PlatformServiceError("WeChat QR challenge is no longer active", 409)
+
         if action == "poll":
             qrcode = str(
                 payload.get("qrcode") or payload.get("registration_code") or ""
@@ -257,6 +276,8 @@ class PlatformService:
             result = await poll_weixin_oc_login_once(
                 platform_config=platform_config,
                 qrcode=qrcode,
+                redirect_host=str(payload.get("redirect_host") or ""),
+                verify_code=verify_code,
             )
             if result.get("status") == "created":
                 result["platform_id_suffix"] = random_platform_id_suffix()

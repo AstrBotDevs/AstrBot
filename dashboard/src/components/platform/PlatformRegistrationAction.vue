@@ -37,6 +37,18 @@
       </div>
     </div>
 
+    <WeixinVerificationForm
+      v-if="flow.status === 'verification_required'"
+      :rejected="flow.codeRejected"
+      @submit="submitCode"
+    />
+    <v-btn
+      v-if="platformConfig.type === 'weixin_oc' && ['expired', 'verification_blocked'].includes(flow.status)"
+      variant="tonal"
+      @click="startAction"
+    >
+      {{ tm('registrationAction.weixinOc.newQr') }}
+    </v-btn>
     <div v-if="flow.message" class="registration-action-message mt-2">
       {{ flow.message }}
     </div>
@@ -47,6 +59,7 @@
 import { botApi } from '@/api/v1';
 import { useModuleI18n } from '@/i18n/composables';
 import QrCodeViewer from '@/components/shared/QrCodeViewer.vue';
+import WeixinVerificationForm from './WeixinVerificationForm.vue';
 
 const FEISHU_DOMAIN = 'https://open.feishu.cn';
 
@@ -88,7 +101,7 @@ const REGISTRATION_ACTIONS = {
 
 export default {
   name: 'PlatformRegistrationAction',
-  components: { QrCodeViewer },
+  components: { QrCodeViewer, WeixinVerificationForm },
   emits: ['success', 'error', 'created'],
   props: {
     platformConfig: {
@@ -111,6 +124,8 @@ export default {
       },
       loading: false,
       pollTimer: null,
+      generation: 0,
+      pendingVerifyCode: '',
     };
   },
   computed: {
@@ -134,7 +149,7 @@ export default {
         if (active) {
           this.ensureStarted();
         } else {
-          this.stopPolling();
+          this.resetFlow();
         }
       },
     },
@@ -144,10 +159,13 @@ export default {
     },
   },
   beforeUnmount() {
-    this.stopPolling();
+    this.resetFlow();
   },
   methods: {
     resetFlow() {
+      this.generation++;
+      this.loading = false;
+      this.pendingVerifyCode = '';
       this.stopPolling();
       this.flow = { status: 'idle' };
     },
@@ -171,7 +189,8 @@ export default {
       if (!this.action || this.loading) {
         return;
       }
-      this.stopPolling();
+      this.resetFlow();
+      const generation = this.generation;
       this.loading = true;
       this.flow = { status: 'starting' };
       try {
@@ -179,6 +198,7 @@ export default {
           this.platformConfig.type,
           this.buildPayload('start'),
         );
+        if (generation !== this.generation) return;
         if (res.data.status !== 'ok') {
           throw new Error(res.data.message || this.tm('registrationAction.startFailed'));
         }
@@ -190,13 +210,14 @@ export default {
           this.schedulePoll(this.flow.interval || 5);
         }
       } catch (err) {
+        if (generation !== this.generation) return;
         this.flow = {
           status: 'error',
           message: err.response?.data?.message || err.message || this.tm('registrationAction.startFailed'),
         };
         this.$emit('error', this.flow.message);
       } finally {
-        this.loading = false;
+        if (generation === this.generation) this.loading = false;
       }
     },
     schedulePoll(intervalSeconds) {
@@ -212,13 +233,22 @@ export default {
         this.pollTimer = null;
       }
     },
+    submitCode(code) {
+      if (this.flow.status !== 'verification_required') return;
+      this.pendingVerifyCode = code;
+      this.flow.status = 'verifying';
+      this.pollAction();
+    },
     async pollAction() {
       if (!this.action || !this.flow.registration_code) {
         return;
       }
+      const generation = this.generation;
       const pollPayload = {
         registration_code: this.flow.registration_code,
       };
+      if (this.flow.redirect_host) pollPayload.redirect_host = this.flow.redirect_host;
+      if (this.pendingVerifyCode) pollPayload.verify_code = this.pendingVerifyCode;
       if (this.flow.task_id) {
         pollPayload.task_id = this.flow.task_id;
       }
@@ -230,6 +260,7 @@ export default {
           this.platformConfig.type,
           this.buildPayload('poll', pollPayload),
         );
+        if (generation !== this.generation) return;
         if (res.data.status !== 'ok') {
           throw new Error(res.data.message || this.tm('registrationAction.pollFailed'));
         }
@@ -239,6 +270,10 @@ export default {
           ...data,
           status: data.status || 'error',
         };
+        if (this.platformConfig.type === 'weixin_oc') {
+          this.flow.codeRejected = data.status === 'verification_required' && Boolean(this.pendingVerifyCode);
+          if (data.status !== 'pending' || data.qr_status === 'scaned') this.pendingVerifyCode = '';
+        }
         if (this.flow.status === 'created') {
           this.applyRegistrationResult(data);
           this.stopPolling();
@@ -256,6 +291,8 @@ export default {
         }
         this.stopPolling();
       } catch (err) {
+        if (generation !== this.generation) return;
+        this.pendingVerifyCode = '';
         this.flow = {
           ...this.flow,
           status: 'error',
