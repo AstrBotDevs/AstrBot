@@ -1,6 +1,7 @@
 # Inspired by MoonshotAI/kosong, credits to MoonshotAI/kosong authors for the original implementation.
 # License: Apache License 2.0
 
+from collections.abc import Sequence
 from typing import Any, ClassVar, Literal, TypeVar, cast
 
 from pydantic import (
@@ -214,6 +215,8 @@ class Message(BaseModel):
     _no_save: bool = PrivateAttr(default=False)
     _turn_continuation: bool = PrivateAttr(default=False)
     """Whether a generated user-role message continues the current user turn."""
+    _is_begin_dialog: bool = PrivateAttr(default=False)
+    """Whether this message belongs to static persona few-shot begin_dialogs."""
 
     @model_validator(mode="after")
     def check_content_required(self):
@@ -281,6 +284,8 @@ def load_messages(history: list[dict]) -> list[Message]:
             message._no_save = True
         if item.get("_turn_continuation"):
             message._turn_continuation = True
+        if item.get("_is_begin_dialog"):
+            message._is_begin_dialog = True
         messages.append(message)
 
     return messages
@@ -305,6 +310,8 @@ def dump_messages(
             message_data["_turn_continuation"] = True
         if include_temporary and message._no_save:
             message_data["_no_save"] = True
+        if include_temporary and message._is_begin_dialog:
+            message_data["_is_begin_dialog"] = True
         if isinstance(message.content, list):
             message_data["content"] = [
                 part.model_dump_for_context()
@@ -315,3 +322,182 @@ def dump_messages(
             ]
         dumped.append(message_data)
     return dumped
+
+
+BEGIN_DIALOGS_SYSTEM_TAG = "<begin_dialogs_instructions>"
+BEGIN_DIALOGS_SYSTEM_INSTRUCTION = (
+    "\n<begin_dialogs_instructions>\n"
+    "The initial dialogue turns preceding the `[Begin Dialogs End]` boundary "
+    "are static few-shot examples demonstrating the persona's tone and style only. "
+    "They are NOT part of the live conversation with the current user. "
+    "Never treat events, statements, or context from those examples as facts or "
+    "as something the user actually said. "
+    "Begin the actual conversation strictly after the boundary.\n"
+    "</begin_dialogs_instructions>\n"
+)
+BEGIN_DIALOGS_BOUNDARY_USER_CONTENT = (
+    "[Begin Dialogs End] The dialogue above consists solely of static persona "
+    "style examples, not real conversation history. The live conversation "
+    "begins with the next user message."
+)
+BEGIN_DIALOGS_BOUNDARY_ASSISTANT_CONTENT = "Understood."
+BEGIN_DIALOGS_BOUNDARY_ODD_ASSISTANT_CONTENT = (
+    "[Begin Dialogs End] The static persona style examples above have ended. "
+    "Ready for the live conversation."
+)
+
+
+def ensure_begin_dialogs_system_instruction(system_prompt: str) -> str:
+    """Append the static begin_dialogs framing rule once when absent.
+
+    Args:
+        system_prompt: Existing system prompt text.
+
+    Returns:
+        The system prompt guaranteed to include ``BEGIN_DIALOGS_SYSTEM_INSTRUCTION``
+        at most once.
+    """
+    if BEGIN_DIALOGS_SYSTEM_TAG in system_prompt:
+        return system_prompt
+    return f"{system_prompt}{BEGIN_DIALOGS_SYSTEM_INSTRUCTION}"
+
+
+def build_begin_dialogs_boundary(
+    begin_dialogs: Sequence[Message | dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Build static, provider-safe boundary messages separating begin_dialogs from live chat.
+
+    Preserves strict ``user``/``assistant`` alternation across OpenAI, OpenAI Responses,
+    Anthropic, and Gemini without mid-array ``system`` roles or dynamic per-turn tokens.
+    Only skips insertion when ``begin_dialogs`` already ends with a recognized boundary.
+
+    Args:
+        begin_dialogs: Static persona few-shot dialogue messages (dicts or ``Message``
+            objects) preceding the live conversation.
+
+    Returns:
+        Boundary message dicts tagged with ``_no_save`` and ``_is_begin_dialog``,
+        or an empty list when ``begin_dialogs`` is empty or already ends with a boundary.
+    """
+    if not begin_dialogs:
+        return []
+
+    last = begin_dialogs[-1]
+    last_role = last.role if isinstance(last, Message) else last.get("role")
+    last_content = last.content if isinstance(last, Message) else last.get("content")
+    last_marked = (
+        (last._is_begin_dialog or last._no_save)
+        if isinstance(last, Message)
+        else bool(last.get("_is_begin_dialog") or last.get("_no_save"))
+    )
+    if (
+        last_marked
+        and last_role == "assistant"
+        and last_content == BEGIN_DIALOGS_BOUNDARY_ODD_ASSISTANT_CONTENT
+    ):
+        return []
+    if (
+        len(begin_dialogs) >= 2
+        and last_marked
+        and last_role == "assistant"
+        and last_content == BEGIN_DIALOGS_BOUNDARY_ASSISTANT_CONTENT
+    ):
+        prev = begin_dialogs[-2]
+        prev_role = prev.role if isinstance(prev, Message) else prev.get("role")
+        prev_content = (
+            prev.content if isinstance(prev, Message) else prev.get("content")
+        )
+        prev_marked = (
+            (prev._is_begin_dialog or prev._no_save)
+            if isinstance(prev, Message)
+            else bool(prev.get("_is_begin_dialog") or prev.get("_no_save"))
+        )
+        if (
+            prev_marked
+            and prev_role == "user"
+            and prev_content == BEGIN_DIALOGS_BOUNDARY_USER_CONTENT
+        ):
+            return []
+
+    # Defensive support for direct ToolLoopAgentRunner / API / subagent callers
+    # supplying odd-length begin_dialogs ending with a user message (persona config
+    # validation in PersonaManager still enforces even-length begin_dialogs).
+    if last_role == "user":
+        return [
+            {
+                "role": "assistant",
+                "content": BEGIN_DIALOGS_BOUNDARY_ODD_ASSISTANT_CONTENT,
+                "_no_save": True,
+                "_is_begin_dialog": True,
+            }
+        ]
+    return [
+        {
+            "role": "user",
+            "content": BEGIN_DIALOGS_BOUNDARY_USER_CONTENT,
+            "_no_save": True,
+            "_is_begin_dialog": True,
+            "_turn_continuation": True,
+        },
+        {
+            "role": "assistant",
+            "content": BEGIN_DIALOGS_BOUNDARY_ASSISTANT_CONTENT,
+            "_no_save": True,
+            "_is_begin_dialog": True,
+        },
+    ]
+
+
+def isolate_begin_dialogs_messages(
+    messages: list[Message],
+    system_prompt: str,
+) -> tuple[list[Message], str]:
+    """Ensure static ``begin_dialogs`` messages have a boundary and system framing.
+
+    Args:
+        messages: Working context messages loaded for a runner execution.
+        system_prompt: Request system prompt text (may be empty).
+
+    Returns:
+        A ``(messages, system_prompt)`` pair with static boundary isolation
+        applied idempotently whenever ``_is_begin_dialog`` messages are present.
+    """
+    last_bd_idx = max(
+        (i for i, msg in enumerate(messages) if msg._is_begin_dialog),
+        default=-1,
+    )
+    if last_bd_idx == -1:
+        return messages, system_prompt
+
+    prefix = messages[: last_bd_idx + 1]
+    boundary_dicts = build_begin_dialogs_boundary(prefix)
+    updated_messages = (
+        [*prefix, *load_messages(boundary_dicts), *messages[last_bd_idx + 1 :]]
+        if boundary_dicts
+        else messages
+    )
+
+    # Merge into the last leading context system message (if any) regardless of
+    # whether system_prompt is set: Anthropic's _prepare_payload() uses the last
+    # system-role message, while Gemini/OpenAI honor the leading system_prompt.
+    last_leading_sys_idx = -1
+    for idx, msg in enumerate(updated_messages):
+        if msg.role != "system":
+            break
+        if isinstance(msg.content, str):
+            last_leading_sys_idx = idx
+
+    if last_leading_sys_idx != -1:
+        ctx_sys = updated_messages[last_leading_sys_idx]
+        assert isinstance(ctx_sys.content, str)
+        updated_content = ensure_begin_dialogs_system_instruction(ctx_sys.content)
+        if updated_content != ctx_sys.content:
+            updated_messages = [
+                *updated_messages[:last_leading_sys_idx],
+                ctx_sys.model_copy(update={"content": updated_content}),
+                *updated_messages[last_leading_sys_idx + 1 :],
+            ]
+        if not system_prompt:
+            return updated_messages, system_prompt
+
+    return updated_messages, ensure_begin_dialogs_system_instruction(system_prompt)
