@@ -235,6 +235,16 @@ def reconcile_history(
             retained_ids[json.dumps(entry["message"], sort_keys=True)].append(
                 entry["id"]
             )
+        if reason == "compaction":
+            # Compaction keeps recent turns, so discard the oldest surplus IDs.
+            kept_counts = Counter(
+                json.dumps(message, sort_keys=True)
+                for _, message, _ in raw_history
+                if message is not None
+            )
+            for body, ids in retained_ids.items():
+                for _ in range(len(ids) - kept_counts[body]):
+                    ids.popleft()
         entries = []
         raw_entries = []
         for original, message, _ in raw_history:
