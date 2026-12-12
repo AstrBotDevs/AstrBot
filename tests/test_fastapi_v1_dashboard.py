@@ -41,7 +41,11 @@ from astrbot.dashboard.asgi_runtime import (
 from astrbot.dashboard.responses import ok
 from astrbot.dashboard.services.api_key_service import ApiKeyService
 from astrbot.dashboard.services.auth_service import DASHBOARD_JWT_COOKIE_NAME
-from astrbot.dashboard.services.backup_service import BackupDownload, BackupService
+from astrbot.dashboard.services.backup_service import (
+    BackupDownload,
+    BackupService,
+    BackupServiceError,
+)
 from astrbot.dashboard.services.plugin_service import (
     PLUGIN_UPDATE_SOURCE_REQUIRED_MESSAGE,
     PluginServiceError,
@@ -1288,6 +1292,40 @@ async def test_v1_backup_path_rejects_traversal(asgi_client: httpx.AsyncClient):
     assert delete_response.json()["status"] == "error"
     assert "非法路径" in download_response.json()["message"]
     assert "非法路径" in delete_response.json()["message"]
+
+
+def test_v1_backup_settings_route_priority_and_filename_guard():
+    from starlette.routing import Match
+
+    from astrbot.dashboard.api import backups as backups_api
+
+    def _resolve_endpoint(method: str, path: str):
+        scope = {"type": "http", "method": method, "path": path, "headers": []}
+        for route in backups_api.router.routes:
+            match, _ = route.matches(scope)
+            if match is Match.FULL:
+                return route.endpoint
+        return None
+
+    assert (
+        _resolve_endpoint("GET", "/backups/settings") is backups_api.get_backup_settings
+    )
+    assert (
+        _resolve_endpoint("PUT", "/backups/settings")
+        is backups_api.update_backup_settings
+    )
+    assert _resolve_endpoint("GET", "/backups/demo.zip") is backups_api.download_backup
+
+    assert backups_api._safe_backup_filename("demo.zip") == "demo.zip"
+    for bad, pattern in (
+        ("settings", "保留"),
+        ("TASKS", "保留"),
+        ("upload", "保留"),
+        ("backup.tar", r"\.zip"),
+        ("plain", r"\.zip"),
+    ):
+        with pytest.raises(BackupServiceError, match=pattern):
+            backups_api._safe_backup_filename(bad)
 
 
 @pytest.mark.asyncio
