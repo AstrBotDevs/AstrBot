@@ -4,10 +4,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.api.message_components import Json, Plain
-from astrbot.api.provider import LLMResponse
+from astrbot.api.message_components import Image, Json, Plain
+from astrbot.api.provider import LLMResponse, Provider
 from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
 from astrbot.builtin_stars.astrbot.main import Main
+from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 
@@ -53,6 +54,46 @@ def make_event(
     event.get_extra.side_effect = get_extra
     event.set_extra.side_effect = set_extra
     return event
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("group_prompt", "expected"),
+    [
+        ("  \n", "detailed"),
+        (True, "detailed"),
+        ("brief\ncaption", "brief\ncaption"),
+    ],
+)
+async def test_group_image_caption_prompt(
+    group_prompt: str | bool, expected: str
+) -> None:
+    settings = {
+        **DEFAULT_CONFIG["provider_ltm_settings"],
+        "group_icl_enable": True,
+        "image_caption": True,
+        "image_caption_provider_id": "vision",
+        "image_caption_prompt": group_prompt,
+    }
+    provider = MagicMock(spec=Provider)
+    provider.text_chat = AsyncMock(
+        return_value=SimpleNamespace(completion_text="caption")
+    )
+    context = MagicMock()
+    context.get_provider_by_id.return_value = provider
+    context.get_config.return_value = {
+        "provider_ltm_settings": settings,
+        "provider_settings": {"image_caption_prompt": "detailed"},
+    }
+    event = make_event()
+    event.get_message_type.return_value = MessageType.GROUP_MESSAGE
+    event.message_obj.sender = SimpleNamespace(nickname="Alice")
+    event.get_messages.return_value = [Image.fromURL("https://example.com/image.png")]
+    group_chat = GroupChatContext(MagicMock(), context)
+
+    await group_chat.handle_message(event)
+
+    assert provider.text_chat.await_args.kwargs["prompt"] == expected
 
 
 @pytest.mark.asyncio
