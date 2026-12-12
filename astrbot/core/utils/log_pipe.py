@@ -92,4 +92,6 @@ class LogPipe(threading.Thread):
 
         Call this on the parent side once the child has been terminated.
         """
-        os.close(self.fd_write)
+        fd, self.fd_write = self.fd_write, None
+        if fd is not None:
+            os.close(fd)

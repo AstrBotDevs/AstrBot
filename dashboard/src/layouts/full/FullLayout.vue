@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RouterView, useRoute } from "vue-router";
-import { ref, onMounted, computed, defineAsyncComponent, watch } from "vue";
+import { ref, onMounted, onBeforeUnmount, computed, defineAsyncComponent, watch } from "vue";
 import VerticalSidebarVue from "./vertical-sidebar/VerticalSidebar.vue";
 import VerticalHeaderVue from "./vertical-header/VerticalHeader.vue";
 import { useCustomizerStore } from "@/stores/customizer";
@@ -8,7 +8,11 @@ import { useRouterLoadingStore } from "@/stores/routerLoading";
 import { useCommonStore } from "@/stores/common";
 import { useMobileDrawerStore } from "@/stores/mobileDrawer";
 import { statsApi } from "@/api/v1";
-import { ensurePlatformLogosLoaded } from "@/utils/platformUtils";
+import {
+  ensurePlatformLogosLoaded,
+  PLATFORM_LOGO_CHECK_INTERVAL_MS,
+  refreshPlatformLogosOnError,
+} from "@/utils/platformUtils";
 import { useDisplay } from "vuetify";
 import { useI18n } from "@/i18n/composables";
 
@@ -23,10 +27,8 @@ const mobileDrawer = useMobileDrawerStore();
 const { locale } = useI18n();
 const route = useRoute();
 const routerLoadingStore = useRouterLoadingStore();
-const isCurrentChatRoute = computed(
-  () => route.path === "/chat" || route.path.startsWith("/chat/"),
-);
-const isOnboardingRoute = computed(() => route.path === "/chat/onboarding");
+const isCurrentChatRoute = computed(() => Boolean(route.meta.chatWorkspace));
+const isOnboardingRoute = computed(() => route.meta.chatWorkspace === "onboarding");
 const isPluginViewRoute = computed(
   () => route.path.startsWith("/plugin-view/") || route.path.startsWith("/plugin-page/"),
 );
@@ -54,6 +56,7 @@ const showSidebar = computed(
 
 const hasFirstNotice = ref(false);
 const showFirstNoticeDialog = ref(false);
+let platformLogoTimer: number | undefined;
 
 watch(isCurrentChatRoute, (isChatRoute) => {
   if (isChatRoute) {
@@ -101,8 +104,20 @@ const onFirstNoticeDialogUpdate = (visible: boolean) => {
   }
 };
 
+const refreshVisiblePlatformLogos = () => {
+  if (!document.hidden) {
+    void ensurePlatformLogosLoaded();
+  }
+};
+
 onMounted(() => {
-  void ensurePlatformLogosLoaded();
+  document.addEventListener("error", refreshPlatformLogosOnError, true);
+  document.addEventListener("visibilitychange", refreshVisiblePlatformLogos);
+  refreshVisiblePlatformLogos();
+  platformLogoTimer = window.setInterval(
+    refreshVisiblePlatformLogos,
+    PLATFORM_LOGO_CHECK_INTERVAL_MS,
+  );
   setTimeout(async () => {
     try {
       const response = await statsApi.version();
@@ -117,6 +132,12 @@ onMounted(() => {
     }
     await maybeShowFirstNotice();
   }, 1000);
+});
+
+onBeforeUnmount(() => {
+  window.clearInterval(platformLogoTimer);
+  document.removeEventListener("error", refreshPlatformLogosOnError, true);
+  document.removeEventListener("visibilitychange", refreshVisiblePlatformLogos);
 });
 </script>
 

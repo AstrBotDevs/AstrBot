@@ -3,7 +3,7 @@
     <v-col
       :cols="compact || inline ? labelColumns : 12"
       :sm="labelColumns"
-      :class="compact ? 'mb-2 mb-sm-0' : $slots.label ? 'config-input' : 'property-info'"
+      :class="compact ? undefined : $slots.label ? 'config-input' : 'property-info'"
     >
       <slot name="label">
         <v-list-item density="compact" :class="{ 'pa-0': compact }">

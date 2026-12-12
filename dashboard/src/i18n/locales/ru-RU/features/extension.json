@@ -204,8 +204,7 @@
             "checkConsole": "Подробности смотрите в логах платформы"
         },
         "config": {
-            "title": "Настройка плагина",
-            "noConfig": "У этого плагина нет других настраиваемых параметров",
+            "title": "Настройка: {name}",
             "coreSettings": {
                 "logLevel": "Уровень логирования",
                 "logLevelHint": "Влияет только на логи этого плагина. Применяется сразу, перезапуск не требуется.",
@@ -475,6 +474,28 @@
         "errors": {
             "confirmNotRegistered": "$confirm не зарегистрирован"
         }
+    },
+    "platformTypes": {
+        "aiocqhttp": "OneBot v11",
+        "qq_official": "Официальный бот QQ (WebSocket)",
+        "qq_official_webhook": "Официальный бот QQ (Webhook)",
+        "lark": "Feishu (Lark)",
+        "weixin_oc": "Личный WeChat",
+        "wecom_ai_bot": "WeCom (умный бот)",
+        "wecom": "Приложение WeCom и обслуживание клиентов WeChat",
+        "weixin_official_account": "Официальный аккаунт WeChat",
+        "dingtalk": "DingTalk",
+        "telegram": "Telegram",
+        "discord": "Discord",
+        "misskey": "Misskey",
+        "slack": "Slack",
+        "line": "LINE",
+        "satori": "Satori",
+        "kook": "KOOK",
+        "mattermost": "Mattermost",
+        "vocechat": "VoceChat",
+        "matrix": "Matrix",
+        "webchat": "Web ChatUI"
     },
     "conflicts": {
         "title": "Конфликт команд",

@@ -169,3 +169,25 @@ async def test_connect_to_server_rejects_unsupported_mcp_major(monkeypatch):
         await client.connect_to_server({"command": "bash"}, "demo_server")
 
     assert client._connection_task is None
+
+
+@pytest.mark.asyncio
+async def test_stdio_connect_closes_log_pipe_on_teardown(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    pipes = []
+
+    @asynccontextmanager
+    async def fake_stdio(_params, errlog=None):
+        pipes.append(errlog)
+        raise RuntimeError("boom")
+        yield
+
+    monkeypatch.setattr(mcp_client.mcp, "stdio_client", fake_stdio)
+    client = mcp_client.MCPClient()
+    with pytest.raises(RuntimeError, match="boom"):
+        await client.connect_to_server({"command": "python"}, "demo")
+    await client.cleanup()
+    assert pipes and all(
+        (p.join(timeout=2) or not p.is_alive()) and p.fd_write is None for p in pipes
+    )

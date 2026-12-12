@@ -70,7 +70,7 @@ Saving configuration succeeds even when Local isolation is unavailable, includin
 - Saved permissions are not overwritten. After restoring isolation and restarting AstrBot, tools use the saved execution policy again.
 - The permission matrix preserves saved execution checkboxes and marks unavailable execution as **Inactive**. Hover over, focus, or select the **Inactive** badge to see the cause; the permission can still be unchecked. The LLM receives the explanation in rejected Shell, Python, and shell-session tool responses; it is not added to the system prompt. Missing dependencies, unsupported platforms, and startup failures have distinct messages; startup failures include the probe diagnostic.
 
-The permission matrix hides the network column when isolation is unavailable. The former isolation setup link in the bottom-left corner of the matrix has been removed; use the operating system and Docker instructions below instead.
+When isolation is unavailable, the permission matrix keeps all columns visible while reflecting actual availability: workspace code execution is disabled and labeled **Requires isolation**, network control is locked (showing **Always on** when entire-environment execution is active), and a warning banner explains why isolation is unavailable (with an expandable **View diagnostic details** section when a startup probe error is reported); use the operating system and Docker instructions below to configure isolation, or switch to a third-party sandbox.
 
 For example, if an administrator saved workspace-only execution and bubblewrap is missing, the LLM receives this Shell tool response:
 
@@ -145,7 +145,7 @@ If startup fails:
 - **AppArmor denial**: follow your distribution's instructions to permit user namespace creation for the actual runtime. Do not disable security policies across the entire machine merely to pass the check.
 - **Container deployment**: follow [Docker users](#local-docker). Installing `bwrap` on the host does not install it inside the container.
 
-Restart AstrBot after fixing the environment. Its startup check determines whether Workspace execution and network control are available. If **Allow network during execution** appears in the permission matrix, local isolation has been enabled successfully.
+Restart AstrBot after fixing the environment. Its startup check determines whether Workspace execution and network control are available. When the warning banner disappears and Workspace code execution and **Allow execution network access** can be toggled normally, local isolation has been enabled successfully.
 
 ### Docker users {#local-docker}
 

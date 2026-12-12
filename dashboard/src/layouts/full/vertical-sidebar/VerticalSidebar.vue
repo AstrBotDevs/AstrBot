@@ -11,6 +11,7 @@ import { useDisplay } from 'vuetify';
 import { ArrowLeft, ChevronDown, ChevronRight, MessageCircle, PanelLeft, Settings } from '@lucide/vue';
 import ChatUILogo from '@/components/chat/ChatUILogo.vue';
 import { useCommonStore } from '@/stores/common';
+import { resolveModeRoute } from '@/router/chatNavigation';
 
 const { t } = useI18n();
 
@@ -134,7 +135,7 @@ watch(pluginItems, () => {
 const { smAndDown: isMobile } = useDisplay();
 
 const isChatNavigation = computed(() => customizer.chatNavigationInSidebar &&
-  (route.path === '/chat' || route.path.startsWith('/chat/')));
+  Boolean(route.meta.chatWorkspace));
 const isRailSidebar = computed(
   () => !isMobile.value && (isChatNavigation.value || customizer.mini_sidebar),
 );
@@ -191,16 +192,13 @@ const botVersion = computed(() => commonStore.astrbotVersion ? `v${commonStore.a
 
 async function openChat() {
   if (isChatNavigation.value) {
-    const previousRoute = sessionStorage.getItem('astrbot:last_bot_route') || '/';
-    await router.push(previousRoute.startsWith('/chat') ? '/' : previousRoute);
+    await router.push(resolveModeRoute(router, 'bot'));
     return;
   }
-  sessionStorage.setItem('astrbot:last_bot_route', route.fullPath);
-  const sessionId = sessionStorage.getItem('astrbot:last_chat_route');
   customizer.SET_CHAT_SIDEBAR_COLLAPSED(false);
   // Load the chat chunk before changing the layout so both drawers start together.
   await import('@/components/chat/Chat.vue');
-  await router.push(sessionId ? `/chat/${sessionId}` : '/chat');
+  await router.push(resolveModeRoute(router, 'chat'));
   if (isMobile.value) mobileDrawer.SET(true);
 }
 
