@@ -8,6 +8,7 @@ All views use `window.AstrBotPluginView`. The host injects the SDK automatically
 | --- | --- | --- | --- |
 | `ready`, `getContext`, `onContext` | Supported | Supported | Supported |
 | Theme CSS tokens and localization | Supported | Supported | Supported |
+| `navigate` | Supported | — | — |
 | `view.subscribe`, `view.action` | — | Supported | — |
 | `apiGet`, `apiPost`, file transfers, SSE | Supported | — | Supported |
 | `chat.fill`, `chat.send` | — | — | Supported |
@@ -101,6 +102,25 @@ render();
 const off = bridge.onContext(render);
 window.addEventListener("beforeunload", off);
 ```
+
+## Page navigation {#page-navigation}
+
+A standalone page can open another view of the same plugin with `bridge.navigate(pageName)`, which keeps a plugin's views switchable from inside the page instead of sending the user back to the sidebar.
+
+```js
+await bridge.ready();
+
+document.querySelector("#open-settings").addEventListener("click", () => {
+  bridge.navigate("settings");
+});
+```
+
+- `pageName` is the directory name under `views/`, the same value the sidebar entry uses. A non-string, blank, `.`, `..`, or `/`/`\`-containing name throws `TypeError`.
+- Calling it before `ready()` throws `BRIDGE_NOT_READY`.
+- The host fills in the plugin name, so a page can only open views of its own plugin.
+- Navigation replaces the whole view and destroys the current document. `navigate()` returns `undefined` and does not report the outcome, so finish saving drafts or unsubscribing before calling it.
+- A view that does not exist shows the host's "Plugin view not found" error page instead of showing another view.
+- Message components, the message-created workbench, and the resident workbench do not support navigation; calling it there throws `UNSUPPORTED_CAPABILITY`.
 
 ## Plugin Web APIs
 
