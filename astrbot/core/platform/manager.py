@@ -13,6 +13,8 @@ from .platform import Platform, PlatformStatus
 from .register import platform_cls_map
 from .sources.webchat.webchat_adapter import WebChatAdapter
 
+PLATFORM_TASK_STOP_TIMEOUT = 5
+
 
 @dataclass
 class PlatformTasks:
@@ -81,7 +83,17 @@ class PlatformManager:
         for task in (tasks.run, tasks.wrapper):
             if not task.done():
                 task.cancel()
-        await asyncio.gather(tasks.run, tasks.wrapper, return_exceptions=True)
+        completion = asyncio.gather(tasks.run, tasks.wrapper, return_exceptions=True)
+        # Let adapter cleanup continue without blocking shutdown past the deadline.
+        _, pending = await asyncio.wait(
+            {completion}, timeout=PLATFORM_TASK_STOP_TIMEOUT
+        )
+        if pending:
+            logger.warning(
+                "Stopping platform task %s timed out after %s seconds.",
+                tasks.run.get_name(),
+                PLATFORM_TASK_STOP_TIMEOUT,
+            )
 
     async def _terminate_inst_and_tasks(self, inst: Platform) -> None:
         client_id = inst.client_self_id
