@@ -10,9 +10,10 @@
         {{ errorMessage }}
       </v-alert>
 
-      <div v-if="loading && !baseStats" class="loading-wrap">
-        <v-progress-circular indeterminate color="grey-darken-1" />
-      </div>
+      <StatsPageSkeleton
+        v-if="loading && !baseStats"
+        :pending="!showStatsSkeleton"
+      />
 
       <template v-else>
         <div class="overview-grid">
@@ -60,12 +61,17 @@
                 </div>
               </div>
             </div>
-            <VueApexCharts
-              type="area"
-              height="320"
-              :options="messageChartOptions"
-              :series="messageChartSeries"
-            />
+            <div class="chart-wrap">
+              <VueApexCharts
+                type="area"
+                height="320"
+                :options="messageChartOptions"
+                :series="messageChartSeries"
+              />
+              <div v-if="messageTrendEmpty" class="chart-empty-overlay">
+                {{ t('empty.messageTrend') }}
+              </div>
+            </div>
           </section>
 
           <section class="stat-card provider-list-card">
@@ -257,6 +263,8 @@ import { statsApi } from '@/api/v1'
 import { useI18n, useModuleI18n } from '@/i18n/composables'
 import { copyToClipboard } from '@/utils/clipboard'
 import { ensurePlatformLogosLoaded, getPlatformIcon } from '@/utils/platformUtils'
+import StatsPageSkeleton from './StatsPageSkeleton.vue'
+import { useDelayedLoading } from '@/composables/useDelayedLoading'
 
 type TokenRange = 1 | 3 | 7
 type ChartSeries = Array<{
@@ -339,6 +347,14 @@ const selectedRange = ref<TokenRange>(1)
 const currentTimeMs = ref(Date.now())
 const copiedUmo = ref('')
 const failedCopyUmo = ref('')
+
+// The skeleton keeps the shell in place while the first request runs; the delay
+// keeps fast responses from flashing it.
+const showStatsSkeleton = useDelayedLoading(
+  computed(() => loading.value && !baseStats.value),
+  150,
+)
+
 const isDark = computed(() => theme.global.current.value.dark)
 const themePalette = computed(() => {
   const colors = theme.global.current.value.colors as Record<string, string>
@@ -539,6 +555,13 @@ const messageChartSeries = computed<ChartSeries>(() => [
     ])
   }
 ])
+
+// A quiet day still yields hourly buckets, all zero, which draws as a flat line
+// along the axis. Say the range is empty instead of leaving the chart blank.
+const messageTrendEmpty = computed(() => {
+  const series = baseStats.value?.message_time_series ?? []
+  return series.length === 0 || series.every(([, value]) => value === 0)
+})
 
 const providerTrendSeries = computed<ChartSeries>(() =>
   aggregateOverflowSeries(providerStats.value?.trend.series ?? []).map((item) => ({
@@ -787,10 +810,19 @@ onBeforeUnmount(() => {
   color: var(--stats-muted);
 }
 
-.loading-wrap {
+.chart-wrap {
+  position: relative;
+}
+
+.chart-empty-overlay {
+  position: absolute;
+  inset: 0;
   display: flex;
+  align-items: center;
   justify-content: center;
-  padding: 80px 0;
+  color: var(--stats-muted);
+  font-size: 14px;
+  pointer-events: none;
 }
 
 .overview-grid {
