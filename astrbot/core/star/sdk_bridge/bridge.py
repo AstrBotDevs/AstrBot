@@ -6,7 +6,7 @@ import logging
 import os
 import tempfile
 from collections.abc import Iterator, Mapping
-from contextlib import aclosing, contextmanager
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,14 +17,12 @@ from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.chatui import ViewResult as SDKViewResult
 from astrbot_sdk.errors import InvalidRequest
 from astrbot_sdk.events import MessageEvent
-from astrbot_sdk.messages import MessageChain as SDKMessageChain
 from astrbot_sdk.runtime.metadata import load_metadata
 from astrbot_sdk.runtime.stdio_client import StdioPluginClient
 from astrbot_sdk.tools import ToolCallContext
 
 from astrbot.core import logger, sp
 from astrbot.core.config.astrbot_config import AstrBotConfig
-from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.register import llm_tools
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.star import StarMetadata, star_map, star_registry
@@ -39,9 +37,7 @@ from ..sdk_plugin_metadata import _BRIDGE_MODULE_PREFIX, is_sdk_plugin_dir
 from .convert import (
     SDK_EVENT_EXTRA_KEY,
     apply_sdk_result,
-    to_core_chain,
     to_core_view_result,
-    to_sdk_chain,
     to_sdk_event,
 )
 from .hooks import (
@@ -869,16 +865,7 @@ class SDKPluginBridge:
         """
         stage = str(descriptor.details.get("stage", ""))
         event_type = stage_event_type(stage)
-        if stage == "message_stream":
-            if not all(
-                self._grants.has(cap) for cap in ("message.observe", "message.modify")
-            ):
-                raise InvalidRequest(
-                    "Message stream filters require message.observe and message.modify"
-                )
-            stub = self._make_stream_stub(descriptor.id)
-        else:
-            stub = self._make_hook_stub(descriptor.id, stage)
+        stub = self._make_hook_stub(descriptor.id, stage)
 
         full_name = f"{self.module_path}_{descriptor.id}"
         handler_md = StarHandlerMetadata(
@@ -893,42 +880,6 @@ class SDKPluginBridge:
         )
         star_handlers_registry.append(handler_md)
         return full_name
-
-    def _make_stream_stub(self, handler_id: str) -> Any:
-        """Transform message content while keeping platform control frames local."""
-
-        async def stub(event, stream):
-            client = self._require_client()
-            store = self._require_asset_store()
-            template = MessageChain()
-
-            async def incoming():
-                nonlocal template
-                async for chain in stream:
-                    if chain.type and chain.type != "text":
-                        yield chain
-                        continue
-                    template = chain
-                    yield to_sdk_chain(chain.chain, asset_store=store)
-
-            with self._event_scope(
-                event, to_sdk_event(event, asset_store=store)
-            ) as source:
-                async with (
-                    aclosing(incoming()) as chunks,
-                    aclosing(
-                        client.invoke_message_stream(handler_id, source, chunks)
-                    ) as output,
-                ):
-                    async for item in output:
-                        if isinstance(item, SDKMessageChain):
-                            yield template.derive(
-                                to_core_chain(item, resolve_asset=store.resolve)
-                            )
-                        else:
-                            yield item
-
-        return stub
 
     def _make_hook_stub(self, handler_id: str, stage: str) -> Any:
         """Create the coroutine bridging core hook points to the Runner.

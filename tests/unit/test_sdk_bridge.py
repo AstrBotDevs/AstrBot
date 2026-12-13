@@ -864,7 +864,7 @@ class TestPlugin(Plugin):
 
 
 @pytest.mark.asyncio
-async def test_stream_filter_and_proactive_stream(tmp_path, monkeypatch):
+async def test_proactive_stream(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
     )
@@ -872,15 +872,8 @@ async def test_stream_filter_and_proactive_stream(tmp_path, monkeypatch):
         tmp_path / "streamer",
         """
 from astrbot_sdk import Plugin, on, MessageEvent
-from astrbot_sdk.messages import to_message_chain
 
 class TestPlugin(Plugin):
-    @on.message_stream()
-    async def edit(self, event, stream):
-        async for chunk in stream:
-            yield to_message_chain(chunk.text.upper())
-        event.set_extra("done", True)
-
     @on.command("live")
     async def live(self, event: MessageEvent):
         async def chunks():
@@ -888,9 +881,7 @@ class TestPlugin(Plugin):
             yield "two"
         await self.ctx.messages.send_streaming(chunks())
 """,
-        capabilities=[
-            {"id": cap} for cap in ("message.send", "message.observe", "message.modify")
-        ],
+        capabilities=[{"id": "message.send"}],
     )
     bridge = SDKPluginBridge(tmp_path / "streamer", MagicMock())
     sent = []
@@ -901,22 +892,9 @@ class TestPlugin(Plugin):
 
     event = FakeCoreEvent()
     event.send_streaming = capture
-    pulled = []
-
-    async def chunks():
-        for text in ("one", "two"):
-            pulled.append(text)
-            yield CoreMessageChain([core_comp.Plain(text)])
-
     try:
         await bridge.start()
         handlers = star_handlers_registry.star_handlers_map
-        output = handlers[f"{bridge.module_path}_edit"].handler(event, chunks())
-        assert (await anext(output)).chain[0].text == "ONE"
-        assert pulled == ["one"]
-        assert not to_sdk_event(event).get_extra("done")
-        assert [x.chain[0].text async for x in output] == ["TWO"]
-        assert to_sdk_event(event).get_extra("done")
         async for _ in handlers[f"{bridge.module_path}_live"].handler(event):
             pass
         assert sent == ["one", "two"]
