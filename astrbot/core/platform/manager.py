@@ -13,7 +13,7 @@ from .platform import Platform, PlatformStatus
 from .register import platform_cls_map
 from .sources.webchat.webchat_adapter import WebChatAdapter
 
-PLATFORM_TASK_STOP_TIMEOUT = 5
+PLATFORM_SHUTDOWN_TIMEOUT = 5
 
 
 @dataclass
@@ -76,7 +76,7 @@ class PlatformManager:
         with log_context(platform_id, meta.name):
             await inst.run()
 
-    async def _stop_platform_task(self, client_id: str) -> None:
+    async def _stop_platform_task(self, client_id: str, timeout: float | None) -> None:
         tasks = self._platform_tasks.pop(client_id, None)
         if not tasks:
             return
@@ -85,33 +85,51 @@ class PlatformManager:
                 task.cancel()
         completion = asyncio.gather(tasks.run, tasks.wrapper, return_exceptions=True)
         # Let adapter cleanup continue without blocking shutdown past the deadline.
-        _, pending = await asyncio.wait(
-            {completion}, timeout=PLATFORM_TASK_STOP_TIMEOUT
-        )
+        _, pending = await asyncio.wait({completion}, timeout=timeout)
         if pending:
             logger.warning(
-                "Stopping platform task %s timed out after %s seconds.",
+                "Stopping platform task %s timed out.",
                 tasks.run.get_name(),
-                PLATFORM_TASK_STOP_TIMEOUT,
             )
 
-    async def _terminate_inst_and_tasks(self, inst: Platform) -> None:
+    async def _terminate_inst_and_tasks(
+        self, inst: Platform, timeout: float | None
+    ) -> None:
         client_id = inst.client_self_id
+        loop = asyncio.get_running_loop()
+        deadline = None if timeout is None else loop.time() + timeout
         try:
-            if getattr(inst, "terminate", None):
-                try:
-                    await inst.terminate()
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:
-                    logger.error(
-                        "Failed to terminate platform adapter: client_id=%s, error=%s",
-                        client_id,
-                        e,
+            terminate = getattr(inst, "terminate", None)
+            if not terminate:
+                return
+            if timeout is None:
+                await terminate()
+                return
+
+            hook = asyncio.ensure_future(terminate())
+            completion = asyncio.gather(hook, return_exceptions=True)
+            try:
+                _, pending = await asyncio.wait({completion}, timeout=timeout)
+                if pending:
+                    logger.warning(
+                        "Terminating platform adapter %s timed out.",
+                        inst.config.get("id") or client_id,
                     )
-                    logger.error(traceback.format_exc())
+                else:
+                    hook.result()
+            finally:
+                if not hook.done():
+                    hook.cancel()
+        except Exception as e:
+            logger.error(
+                "Failed to terminate platform adapter: client_id=%s, error=%s",
+                client_id,
+                e,
+            )
+            logger.error(traceback.format_exc())
         finally:
-            await self._stop_platform_task(client_id)
+            remaining = None if deadline is None else max(0, deadline - loop.time())
+            await self._stop_platform_task(client_id, remaining)
 
     async def initialize(self) -> None:
         """初始化所有平台适配器"""
@@ -307,7 +325,16 @@ class PlatformManager:
             if key not in config_ids:
                 await self.terminate_platform(key)
 
-    async def terminate_platform(self, platform_id: str) -> None:
+    async def terminate_platform(
+        self, platform_id: str, *, timeout: float | None = None
+    ) -> None:
+        """Terminate a platform within the optional shutdown budget.
+
+        Args:
+            platform_id: Configured platform ID.
+            timeout: Optional shutdown budget in seconds for the hook and tasks.
+                With no budget, wait for cleanup to finish.
+        """
         if platform_id in self._inst_map:
             logger.info(f"Attempting to terminate platform adapter {platform_id} ...")
 
@@ -328,7 +355,7 @@ class PlatformManager:
                     f"Platform adapter {platform_id} may not have been fully removed."
                 )
 
-            await self._terminate_inst_and_tasks(inst)
+            await self._terminate_inst_and_tasks(inst, timeout)
 
     async def terminate(self) -> None:
         terminated_client_ids: set[str] = set()
@@ -336,13 +363,15 @@ class PlatformManager:
             info = self._inst_map.get(platform_id)
             if info:
                 terminated_client_ids.add(info["client_id"])
-            await self.terminate_platform(platform_id)
+            await self.terminate_platform(
+                platform_id, timeout=PLATFORM_SHUTDOWN_TIMEOUT
+            )
 
         for inst in list(self.platform_insts):
             client_id = inst.client_self_id
             if client_id in terminated_client_ids:
                 continue
-            await self._terminate_inst_and_tasks(inst)
+            await self._terminate_inst_and_tasks(inst, PLATFORM_SHUTDOWN_TIMEOUT)
 
         self.platform_insts.clear()
         self._inst_map.clear()
