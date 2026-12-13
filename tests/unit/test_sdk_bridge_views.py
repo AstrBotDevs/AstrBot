@@ -8,9 +8,9 @@ import yaml
 
 from astrbot.core.message.interactive_ui import ViewError, ViewSpec, resolve_view_spec
 from astrbot.core.platform.sources.webchat.message_parts_helper import resolve_view
-from astrbot.core.star.sdk_bridge import SDKPluginBridge
 from astrbot.core.star.star import StarMetadata, star_map
 from astrbot.dashboard.services.plugin_page_service import PluginPageService
+from tests.unit.sdk_runtime import SDKTestPlugin
 from tests.unit.test_sdk_bridge import FakeKVStore
 
 PLUGIN_SOURCE = """
@@ -95,16 +95,14 @@ async def test_bridge_views_served_via_pipeline(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
 
     context = MagicMock()
     context.registered_web_apis = []
-    bridge = SDKPluginBridge(plugin_root, context)
-    manager = MagicMock()
-    manager._sdk_plugin_manager = MagicMock()
-    manager._sdk_plugin_manager.bridges = {plugin_root.name: bridge}
+    bridge = SDKTestPlugin(plugin_root, context)
+    manager = bridge.manager
     manager.context.get_all_stars = lambda: [
         star_map[bridge.module_path],
     ]
@@ -117,7 +115,7 @@ async def test_bridge_views_served_via_pipeline(
             ("demo", "Demo Page")
         ]
         assert metadata.i18n == {"zh-CN": {"views": {"demo": {"title": "演示页"}}}}
-        assert bridge._views_manifest["pages"][0]["name"] == "demo"
+        assert manager.get_plugin_views(metadata).names == ("demo",)
 
         service = PluginPageService(manager)
         pages = await service.discover_plugin_pages(metadata)

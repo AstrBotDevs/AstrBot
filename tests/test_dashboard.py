@@ -26,7 +26,7 @@ from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
 from astrbot.core.message.interactive_ui import ViewSpec
 from astrbot.core.resource_settings import ResourceRef
 from astrbot.core.skills.skill_manager import SkillInfo
-from astrbot.core.star.star import StarMetadata, star_registry
+from astrbot.core.star.star import PluginRuntimeKind, StarMetadata, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.auth_password import (
     hash_dashboard_password,
@@ -1962,6 +1962,37 @@ async def test_plugin_get_excludes_scanned_pages(
     assert isinstance(plugin["pages"], list)
     assert PLUGIN_PAGE_DEMO_PAGE_NAME in plugin["pages"]
     assert "icon_url" not in plugin["views"][0]
+
+
+@pytest.mark.asyncio
+async def test_plugin_page_unavailable_runtime_never_serves_stale_files(
+    app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+):
+    """A valid view token cannot bypass the runtime after a plugin is replaced."""
+    pages = PluginPageService(core_lifecycle_td.plugin_manager)
+    registered_plugin_page.views = [
+        ViewSpec(
+            name=PLUGIN_PAGE_DEMO_PAGE_NAME,
+            icon=f"pages/{PLUGIN_PAGE_DEMO_PAGE_NAME}/images/logo.svg",
+        )
+    ]
+    client = app.test_client()
+    entry = await client.get(
+        f"/api/v1/plugins/{PLUGIN_PAGE_DEMO_NAME}/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}",
+        headers=authenticated_header,
+    )
+    assert entry.status_code == 200
+    view = (await entry.get_json())["data"]
+    assert (await client.get(view["content_path"])).status_code == 200
+    assert (await client.get(view["icon_url"])).status_code == 200
+
+    registered_plugin_page.runtime_kind = PluginRuntimeKind.SDK
+    assert await pages.discover_plugin_pages(registered_plugin_page) == []
+    assert (await client.get(view["content_path"])).status_code == 404
+    assert (await client.get(view["icon_url"])).status_code == 404
 
 
 @pytest.mark.asyncio

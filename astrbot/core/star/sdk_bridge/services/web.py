@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Any
 
 from astrbot_sdk.errors import InvalidRequest, NotFound
@@ -19,7 +19,9 @@ from astrbot_sdk.web import INLINE_BODY_LIMIT, WebRequestInfo
 from .base import HostService
 
 if TYPE_CHECKING:
-    from ..bridge import SDKPluginBridge
+    from astrbot_sdk.runtime.stdio_client import StdioPluginClient
+
+    from astrbot.core.star.context import RegisteredWebApi
 
 # Dashboard credentials stay on the Host.
 _STRIPPED_HEADERS = frozenset({"cookie", "authorization", "proxy-authorization"})
@@ -33,30 +35,58 @@ class WebRouteService(HostService):
 
     capability_id = "web.route"
 
-    def __init__(self, bridge: SDKPluginBridge) -> None:
-        self._bridge = bridge
+    def __init__(
+        self,
+        registered: list[RegisteredWebApi],
+        client: Callable[[], StdioPluginClient],
+    ) -> None:
+        self._registered = registered
+        self._client = client
+        self._owned: list[RegisteredWebApi] = []
         self._body_tokens: dict[str, tuple[bytes, float]] = {}
 
     def register_route(self, route: str, methods: list[str], description: str) -> None:
-        """Attach one plugin route to the dashboard registry."""
-        view_handler = self._make_view_handler(route)
-        registered = self._bridge.context.registered_web_apis
-        method_tuple = tuple(method.upper() for method in methods)
-        for idx, api in enumerate(registered):
-            if api[0] == route and list(method_tuple) == api[2]:
-                registered[idx] = (route, view_handler, list(method_tuple), description)
-                return
-        registered.append((route, view_handler, list(method_tuple), description))
-        self._bridge._web_routes.append((route, method_tuple))
+        """Attach a plugin route without replacing an existing handler.
+
+        Args:
+            route: Declared URL pattern.
+            methods: HTTP methods for this handler.
+            description: Dashboard description.
+
+        Raises:
+            InvalidRequest: The declaration is malformed or overlaps another route.
+        """
+        if (
+            not isinstance(route, str)
+            or not route.startswith("/")
+            or not isinstance(methods, list)
+            or not methods
+            or not all(isinstance(method, str) and method for method in methods)
+        ):
+            raise InvalidRequest("A web route requires a path and HTTP methods")
+        normalized = [method.upper() for method in methods]
+        for existing, _, allowed, _ in self._registered:
+            if route.strip() == "/" + existing.strip().lstrip("/") and any(
+                method.upper() in normalized for method in allowed
+            ):
+                raise InvalidRequest(f"Web route already registered: {route}")
+        api = (route, self._make_view_handler(route), normalized, description)
+        self._registered.append(api)
+        self._owned.append(api)
+
+    def clear_requests(self) -> None:
+        """Invalidate pending body tokens on Runner disconnect."""
+        self._body_tokens.clear()
 
     def unregister_all(self) -> None:
-        """Detach every route this plugin registered (bridge shutdown)."""
-        registered = self._bridge.context.registered_web_apis
-        owned = set(self._bridge._web_routes)
-        registered[:] = [
-            api for api in registered if (api[0], tuple(api[2])) not in owned
-        ]
-        self._bridge._web_routes.clear()
+        """Detach owned route instances, retaining any newer registrations."""
+        if self._owned:
+            owned = {id(api) for api in self._owned}
+            self._registered[:] = [
+                api for api in self._registered if id(api) not in owned
+            ]
+            self._owned.clear()
+        self.clear_requests()
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Serve runner-initiated operations."""
@@ -91,6 +121,7 @@ class WebRouteService(HostService):
                 if key.lower() not in _STRIPPED_HEADERS
             }
             body = await plugin_request.body()
+            client = service._client()
             inline_body = None
             body_token = None
             if len(body) <= INLINE_BODY_LIMIT:
@@ -117,18 +148,30 @@ class WebRouteService(HostService):
                 username=plugin_request.username,
                 client_host=plugin_request.client_host,
             )
-            client = service._bridge._require_client()
             stream = client.invoke_web(request)
-            first = await anext(stream)
-            info = first.get("info")
-            if info is None:
-                raise InvalidRequest("web route stream must start with response info")
+            try:
+                first = await anext(stream)
+                info = first.get("info")
+                if info is None:
+                    raise InvalidRequest(
+                        "web route stream must start with response info"
+                    )
+            except BaseException:
+                if body_token is not None:
+                    service._body_tokens.pop(body_token, None)
+                await stream.aclose()
+                raise
 
             async def chunks() -> AsyncIterator[bytes]:
-                async for item in stream:
-                    chunk = item.get("chunk")
-                    if chunk:
-                        yield chunk
+                try:
+                    async for item in stream:
+                        chunk = item.get("chunk")
+                        if chunk:
+                            yield chunk
+                finally:
+                    if body_token is not None:
+                        service._body_tokens.pop(body_token, None)
+                    await stream.aclose()
 
             from starlette.responses import StreamingResponse
 

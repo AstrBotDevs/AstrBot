@@ -12,6 +12,7 @@ from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.permission import (
     COMMAND_PERMISSION_TYPES,
     PermissionTypeFilter,
+    SenderRoleFilter,
 )
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import StarHandlerMetadata, star_handlers_registry
@@ -172,17 +173,7 @@ async def update_command_permission(
     await sp.global_put("alter_cmd", alter_cmd_cfg)
 
     # 2. Update Runtime Filter
-    found_permission_filter = False
-    target_perm_type = COMMAND_PERMISSION_TYPES[permission_type]
-
-    for filter_ in handler.event_filters:
-        if isinstance(filter_, PermissionTypeFilter):
-            filter_.permission_type = target_perm_type
-            found_permission_filter = True
-            break
-
-    if not found_permission_filter:
-        handler.event_filters.insert(0, PermissionTypeFilter(target_perm_type))
+    handler.set_command_permission(COMMAND_PERMISSION_TYPES[permission_type])
 
     # Re-build descriptor to reflect changes
     return _build_descriptor(handler) or descriptor
@@ -365,6 +356,8 @@ def _locate_primary_filter(
 
 def _determine_permission(handler: StarHandlerMetadata) -> str:
     for filter_ref in handler.event_filters:
+        if isinstance(filter_ref, SenderRoleFilter):
+            return filter_ref.role
         if isinstance(filter_ref, PermissionTypeFilter):
             return next(
                 (

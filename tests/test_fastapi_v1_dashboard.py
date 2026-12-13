@@ -715,7 +715,9 @@ def fake_core_lifecycle():
         if plugin_name == demo_plugin.name:
             demo_plugin.activated = True
 
-    async def reload_plugin(plugin_name: str | None = None):
+    async def reload_plugin(
+        plugin_name: str | None = None, *, config_only: bool = False
+    ):
         return True, f"reloaded {plugin_name or 'all'}"
 
     def validate_astrbot_version_specifier(version_spec: str):
@@ -3682,7 +3684,8 @@ async def test_v1_plugin_config_save_reports_reload_failure(
         [SimpleNamespace(name="demo", config=plugin_config)],
     )
 
-    async def reload_plugin(plugin_name):
+    async def reload_plugin(plugin_name, *, config_only):
+        assert config_only is True
         assert plugin_name == "demo"
         assert json.loads(config_path.read_text(encoding="utf-8-sig")) == {
             "endpoint": "new"

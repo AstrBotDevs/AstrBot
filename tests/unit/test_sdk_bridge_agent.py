@@ -7,8 +7,8 @@ import pytest
 import yaml
 
 from astrbot.core.provider.entities import LLMResponse
-from astrbot.core.star.sdk_bridge import SDKPluginBridge
 from astrbot.core.star.star_handler import star_handlers_registry
+from tests.unit.sdk_runtime import SDKTestPlugin
 from tests.unit.test_sdk_bridge import FakeCoreEvent, FakeKVStore
 
 
@@ -114,7 +114,7 @@ async def test_bridge_agent_run_end_to_end(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
 
@@ -146,7 +146,7 @@ async def test_bridge_agent_run_end_to_end(
         return_value=provider,
     )
 
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     try:
         await bridge.start()
         handler = star_handlers_registry.star_handlers_map[
@@ -175,7 +175,7 @@ async def test_bridge_agent_run_end_to_end(
         from astrbot.core.star.sdk_bridge.services.agent import AgentRunService
 
         provider.calls.clear()
-        service = AgentRunService(context, bridge._tool_names)
+        service = AgentRunService(context, bridge.module_path)
         with pytest.raises(Exception, match="final response"):
             # No tools offered, so the fake provider keeps demanding the
             # tool until max steps without a final answer.
@@ -204,13 +204,13 @@ async def test_agent_run_with_restricted_tools(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
 
     provider = FakeAgentProvider()
     context = _make_agent_context(provider)
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     try:
         await bridge.start()
 
@@ -219,7 +219,7 @@ async def test_agent_run_with_restricted_tools(
 
         from astrbot.core.star.sdk_bridge.services.agent import AgentRunService
 
-        service = AgentRunService(context, bridge._tool_names)
+        service = AgentRunService(context, bridge.module_path)
         result = await service.handle(
             "run",
             {

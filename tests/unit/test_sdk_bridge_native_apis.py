@@ -29,12 +29,12 @@ from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType as CoreMessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import DecisionBooleanAnswer
-from astrbot.core.star.sdk_bridge import SDKPluginBridge
 from astrbot.core.star.sdk_bridge.services.conversation import (
     ConversationReadService,
     ConversationWriteService,
 )
 from astrbot.core.star.star_handler import star_handlers_registry
+from tests.unit.sdk_runtime import SDKTestPlugin
 from tests.unit.test_sdk_bridge import write_sdk_plugin
 
 SOURCE = """
@@ -136,7 +136,7 @@ def native_bridge(tmp_path, monkeypatch, database):
     html.parent.mkdir(parents=True)
     html.write_text("<html></html>")
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
+        "astrbot.core.star.runtime.sdk._asset_root", lambda: tmp_path / "assets"
     )
     monkeypatch.setattr(
         interactive_ui, "view_store", interactive_ui.ViewStore(Path(database.db_path))
@@ -145,7 +145,7 @@ def native_bridge(tmp_path, monkeypatch, database):
     context.decision.ask = AsyncMock(return_value={"reply": DecisionBooleanAnswer(0.8)})
     context.get_locale = AsyncMock(return_value="en-US")
     context.registered_web_apis = []
-    return SDKPluginBridge(plugin_root, context)
+    return SDKTestPlugin(plugin_root, context)
 
 
 def core_event(text: str, *parts) -> AstrMessageEvent:
@@ -272,9 +272,10 @@ async def test_native_buttons_and_views(native_bridge):
             assert event.get_result().chain[0].text == "3"
 
         event = core_event("view")
-        _ = [value async for value in call_handler(event, view.handler)]
+        _ = [value async for value in call_handler(event, view)]
         emitted = event.send.await_args.args[0].chain[0]
         assert isinstance(emitted, components.InteractiveView)
+        assert emitted.module == view.handler_module_path
         record = interactive_ui.view_store.get(emitted.view_id)
         assert record["data"] == {"n": 1}
 
@@ -293,7 +294,7 @@ async def test_native_buttons_and_views(native_bridge):
             ),
         )
         assert increase.event_filters[0].filter(event, {})
-        updates = [item async for item in call_handler(event, increase.handler)]
+        updates = [item async for item in call_handler(event, increase)]
         assert (
             isinstance(updates[0], interactive_ui.ViewResult)
             and updates[0].name is None
@@ -320,14 +321,17 @@ async def test_conversation_event_storage_and_revision(database):
     assert message_id == await writer.handle("append_message", append)
     with pytest.raises(NotFound):
         await writer.handle(
-            "append_message", {**append, "unified_msg_origin": "webchat:FriendMessage:other"}
+            "append_message",
+            {**append, "unified_msg_origin": "webchat:FriendMessage:other"},
         )
     with pytest.raises(InvalidRequest):
         await writer.handle(
             "append_message",
             {
                 "cid": original.cid,
-                "content": [{"type": "image_url", "image_url": {"url": "/host/private.png"}}],
+                "content": [
+                    {"type": "image_url", "image_url": {"url": "/host/private.png"}}
+                ],
             },
         )
     await writer.handle(
@@ -336,7 +340,8 @@ async def test_conversation_event_storage_and_revision(database):
     )
     namespace = hashlib.sha256(b"tester/demo").hexdigest()
     events = await database.conversation_store.events(
-        original.cid, event_type=f"plugin.{namespace}.done",
+        original.cid,
+        event_type=f"plugin.{namespace}.done",
     )
     assert len(events) == 1 and events[0].payload == {"success": True}
     with pytest.raises(Conflict):
@@ -347,7 +352,9 @@ async def test_conversation_event_storage_and_revision(database):
     fork_id = await writer.handle(
         "fork_conversation", {"unified_msg_origin": umo, "source_event_id": message_id}
     )
-    fork = await reader.handle("get_conversation", {**payload, "conversation_id": fork_id})
+    fork = await reader.handle(
+        "get_conversation", {**payload, "conversation_id": fork_id}
+    )
     assert [part["content"] for part in json.loads(fork.history)] == ["hello"]
 
     await context.conversation_manager.append_message(

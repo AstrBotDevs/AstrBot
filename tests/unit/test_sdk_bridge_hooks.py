@@ -10,9 +10,10 @@ from astrbot.core.message.components import Plain as CorePlain
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.pipeline.context_utils import call_event_hook
 from astrbot.core.provider.entities import ProviderRequest
-from astrbot.core.star.sdk_bridge import SDKPluginBridge
 from astrbot.core.star.sdk_bridge.convert import to_sdk_event
+from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType
+from tests.unit.sdk_runtime import SDKTestPlugin
 from tests.unit.test_sdk_bridge import FakeCoreEvent, FakeKVStore
 
 
@@ -80,13 +81,13 @@ async def run_hooks(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
     plugin_root = tmp_path / "hook_e2e"
     write_hook_plugin(plugin_root, capabilities=capabilities, body=HOOK_PLUGIN)
     context = MagicMock()
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     await bridge.start()
     return plugin_root, bridge
 
@@ -158,7 +159,7 @@ async def test_lifecycle_and_error_hooks(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
     plugin_root = tmp_path / "lifecycle_hook_e2e"
@@ -170,7 +171,7 @@ async def test_lifecycle_and_error_hooks(
         ],
         body="""
 from astrbot_sdk import MessageEvent, Plugin, hooks
-from astrbot_sdk.context import PluginInfo
+from astrbot_sdk.context import PluginInfo, RuntimeMode
 from astrbot_sdk.hooks import PluginError
 
 class TestPlugin(Plugin):
@@ -189,10 +190,15 @@ class TestPlugin(Plugin):
     @hooks.plugin_loaded()
     async def on_loaded(self, info: PluginInfo) -> None:
         await self.ctx.storage.set("loaded_name", info.name)
+        await self.ctx.storage.set("loaded_isolated", info.runtime_mode is RuntimeMode.ISOLATED)
+
+    @hooks.plugin_unloaded()
+    async def on_unloaded(self, info: PluginInfo) -> None:
+        await self.ctx.storage.set("unloaded_mode", info.runtime_mode.name)
 """,
     )
     context = MagicMock()
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     kv = FakeKVStore()
     monkeypatch.setattr(
         "astrbot.core.star.sdk_bridge.services.storage.sp",
@@ -224,5 +230,16 @@ class TestPlugin(Plugin):
             kv.data.get(("plugin", bridge.plugin_id, "loaded_name"))
             == f"plugin_{plugin_root.name}"
         )
+        assert kv.data[("plugin", bridge.plugin_id, "loaded_isolated")] is True
+
+        # Keep the observer alive while reporting unloads from both runtimes.
+        for metadata, expected in (
+            (StarMetadata(name="local", author="test"), "IN_PROCESS"),
+            (bridge.runtime.metadata, "ISOLATED"),
+        ):
+            await bridge.manager._notify_lifecycle(
+                EventType.OnPluginUnloadedEvent, metadata
+            )
+            assert kv.data[("plugin", bridge.plugin_id, "unloaded_mode")] == expected
     finally:
         await bridge.stop()

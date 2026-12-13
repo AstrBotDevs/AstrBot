@@ -11,9 +11,9 @@ from astrbot_sdk.llm import ProviderKind
 
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
-from astrbot.core.star.sdk_bridge import SDKPluginBridge
 from astrbot.core.star.sdk_bridge.services.llm import LLMGenerateService
 from astrbot.core.star.star_handler import star_handlers_registry
+from tests.unit.sdk_runtime import SDKTestPlugin
 from tests.unit.test_sdk_bridge import FakeCoreEvent, FakeKVStore
 
 
@@ -177,7 +177,7 @@ async def test_bridge_llm_end_to_end(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
 
@@ -197,7 +197,7 @@ async def test_bridge_llm_end_to_end(
         )
 
     context._test_provider.text_chat.side_effect = text_chat
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     try:
         await bridge.start()
         handlers = star_handlers_registry.star_handlers_map

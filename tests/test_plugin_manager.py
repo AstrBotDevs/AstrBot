@@ -26,6 +26,7 @@ from astrbot.core.star.plugin_service import (
     PluginServiceRegistry,
     ServiceUnavailableError,
 )
+from astrbot.core.star.runtime.base import is_plugin_llm_tool
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.core.star.star_manager import (
@@ -1707,7 +1708,9 @@ async def test_reload_star_loads_a_new_plugin_from_its_matching_directory(
         assert await context.reload_star(name) == (True, None)
         assert context.get_registered_star(name).star_cls is not None
     finally:
-        manager._purge_modules(root_dir_name=name)
+        if plugin := context.get_registered_star(name):
+            await manager._terminate_plugin(plugin)
+            await manager._unbind_plugin(name, plugin.module_path)
         _clear_star_runtime_state()
 
 
@@ -1858,14 +1861,9 @@ def test_is_plugin_llm_tool_requires_module_boundary():
         handler_module_path="data.plugins.weather.main_extra.tools.search",
     )
 
-    assert PluginManager._is_plugin_llm_tool(plugin_tool, plugin_module_path) is True
-    assert (
-        PluginManager._is_plugin_llm_tool(child_module_tool, plugin_module_path) is True
-    )
-    assert (
-        PluginManager._is_plugin_llm_tool(prefixed_module_tool, plugin_module_path)
-        is False
-    )
+    assert is_plugin_llm_tool(plugin_tool, plugin_module_path) is True
+    assert is_plugin_llm_tool(child_module_tool, plugin_module_path) is True
+    assert is_plugin_llm_tool(prefixed_module_tool, plugin_module_path) is False
 
 
 @pytest.mark.asyncio
@@ -2061,7 +2059,7 @@ async def test_load_reports_unregistered_plugin_without_index_error(
 
     assert success is False
     assert error is not None
-    assert "未通过 Star 注册" in error
+    assert f"Plugin {plugin_name} did not register with Star" in error
     assert "list index out of range" not in error
     assert plugin_name in plugin_manager_pm.failed_plugin_dict
 

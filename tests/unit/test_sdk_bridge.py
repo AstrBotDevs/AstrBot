@@ -31,7 +31,7 @@ from astrbot.core.message.message_event_result import (
     MessageEventResult,
 )
 from astrbot.core.platform.message_type import MessageType as CoreMessageType
-from astrbot.core.star.sdk_bridge import SDKPluginBridge, is_sdk_plugin_dir
+from astrbot.core.star.sdk_bridge import is_sdk_plugin_dir
 from astrbot.core.star.sdk_bridge.convert import (
     SDK_EVENT_EXTRA_KEY,
     apply_sdk_result,
@@ -40,8 +40,9 @@ from astrbot.core.star.sdk_bridge.convert import (
     to_sdk_event,
 )
 from astrbot.core.star.sdk_bridge.services.assets import AssetStore
-from astrbot.core.star.star import star_map, star_registry
+from astrbot.core.star.star import PluginRuntimeKind, star_map, star_registry
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
+from tests.unit.sdk_runtime import SDKTestPlugin
 
 
 class FakeCoreEvent:
@@ -141,6 +142,8 @@ def test_is_sdk_plugin_dir(tmp_path: Path) -> None:
         "utf-8",
     )
     assert is_sdk_plugin_dir(sdk)
+    (sdk / "metadata.yaml").rename(sdk / "metadata.yml")
+    assert is_sdk_plugin_dir(sdk)
 
     assert not is_sdk_plugin_dir(tmp_path / "missing")
 
@@ -194,7 +197,6 @@ def test_to_sdk_event_converts_core_event(core_text: str) -> None:
 async def test_local_sdk_config_loads_and_applies_dashboard_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from astrbot.core.star.star_manager import PluginManager
     from astrbot.dashboard.services.config_service import ConfigFileService
 
     plugin_root = tmp_path / "sdk_config"
@@ -221,23 +223,23 @@ class TestPlugin(Plugin):
     )
     config_dir = tmp_path / "config"
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge.get_astrbot_config_path",
+        "astrbot.core.star.star_manager.get_astrbot_config_path",
         lambda: str(config_dir),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
+        "astrbot.core.star.runtime.sdk._asset_root", lambda: tmp_path / "assets"
     )
-    bridge = SDKPluginBridge(plugin_root, MagicMock())
-    manager = PluginManager.__new__(PluginManager)
-    manager._pm_lock = asyncio.Lock()
-    manager._sdk_plugin_manager = SimpleNamespace(bridges={plugin_root.name: bridge})
+    bridge = SDKTestPlugin(plugin_root, MagicMock())
+    manager = bridge.manager
     service = ConfigFileService(SimpleNamespace(plugin_manager=manager))
     try:
         await bridge.start()
         metadata = star_map[bridge.module_path]
         assert metadata.config == {"greeting": "Hello"}
         assert service.get_plugin_metadata_by_name(metadata.name) is metadata
-        handler = star_handlers_registry.star_handlers_map[f"{bridge.module_path}_greet"]
+        handler = star_handlers_registry.star_handlers_map[
+            f"{bridge.module_path}_greet"
+        ]
         original = FakeCoreEvent("greet")
         async for _ in handler.handler(original):
             pass
@@ -267,28 +269,37 @@ def test_external_sdk_config_imports_inline_values_once(
     }
     schema_path.write_text(json.dumps(schema), encoding="utf-8")
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge.get_astrbot_config_path",
+        "astrbot.core.star.star_manager.get_astrbot_config_path",
         lambda: str(tmp_path),
     )
-    bridge = SDKPluginBridge(
+    from astrbot.core.star.runtime.base import PluginLoadCandidate
+    from astrbot.core.star.star_manager import PluginManager
+
+    manager = PluginManager(MagicMock(), {})
+    candidate = PluginLoadCandidate(
+        "",
+        "sdk_bridge.external",
+        "external",
         tmp_path / "external",
-        MagicMock(),
+        False,
+        runtime_kind=PluginRuntimeKind.SDK,
         external={
             "config_schema_path": "schemas/_conf_schema.json",
             "config": {"greeting": "Imported"},
         },
     )
 
-    config, runner_values = bridge._load_config()
+    config, runner_values = manager._load_plugin_config(candidate)
     assert config.schema == schema
     assert runner_values == {"greeting": "Imported", "enabled": False}
     config.save_config({"greeting": "Saved"})
 
-    _, runner_values = bridge._load_config()
+    _, runner_values = manager._load_plugin_config(candidate)
     assert runner_values == {"greeting": "Saved", "enabled": False}
-    assert json.loads(
-        (tmp_path / "external_config.json").read_text(encoding="utf-8-sig")
-    ) == runner_values
+    assert (
+        json.loads((tmp_path / "external_config.json").read_text(encoding="utf-8-sig"))
+        == runner_values
+    )
 
 
 def test_to_sdk_chain_registers_local_media(tmp_path: Path) -> None:
@@ -378,7 +389,7 @@ class TestPlugin(Plugin):
     )
 
     context = MagicMock()
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     full_name = f"sdk_bridge.{plugin_root.name}_echo"
     try:
         await bridge.start()
@@ -445,7 +456,7 @@ class TestPlugin(Plugin):
     from astrbot.core.provider.register import llm_tools
 
     context = MagicMock()
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     try:
         await bridge.start()
 
@@ -493,7 +504,7 @@ class TestPlugin(Plugin):
 @pytest.mark.asyncio
 async def test_bridge_respects_persisted_inactivation(
     tmp_path: Path,
-    fake_bridge_sp,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A plugin disabled before a restart stays disabled, keeps its logo."""
     plugin_root = tmp_path / "disabled_e2e"
@@ -511,22 +522,33 @@ class TestPlugin(Plugin):
     )
     (plugin_root / "logo.png").write_bytes(b"png")
     module_path = f"sdk_bridge.{plugin_root.name}"
-    fake_bridge_sp.data["inactivated_plugins"] = [module_path]
-
-    context = MagicMock()
-    bridge = SDKPluginBridge(plugin_root, context)
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.sp",
+        SimpleNamespace(
+            global_get=AsyncMock(
+                side_effect=lambda key, default: (
+                    [module_path] if key == "inactivated_plugins" else default
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.legacy_setting", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.global_settings", AsyncMock(return_value={})
+    )
+    bridge = SDKTestPlugin(plugin_root, MagicMock())
+    bridge.manager.plugin_config_path = str(tmp_path / "config")
+    bridge.manager.reserved_plugin_path = str(tmp_path / "builtin")
     try:
-        await bridge.start()
+        assert await bridge.manager.load(module_path) == (True, None)
         metadata = star_map[module_path]
         assert metadata.activated is False
         assert metadata.logo_path == str(plugin_root / "logo.png")
 
-        # Handlers stay registered (dashboard parity with in-process plugins)
-        # but activation-filtered queries skip them.
-        registered = star_handlers_registry.get_handlers_by_module_name(
-            module_path,
-        )
-        assert registered
+        assert module_path not in bridge.manager._runtimes
+        assert not star_handlers_registry.get_handlers_by_module_name(module_path)
         visible = [
             handler
             for handler in star_handlers_registry.get_handlers_by_event_type(
@@ -582,7 +604,7 @@ class TestPlugin(Plugin):
     from astrbot.core.provider.register import llm_tools
 
     context = MagicMock()
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     try:
         await bridge.start()
 
@@ -594,6 +616,19 @@ class TestPlugin(Plugin):
 
         event = FakeCoreEvent("time?")
         assert await tool.handler(event, zone="UTC") == "noon in UTC"
+
+        # A replacement Runner must own a new reference with the same activation.
+        from tests.unit.test_sdk_bridge_supervisor import wait_for_client
+
+        tool.active = False
+        client = bridge.runtime.host.client()
+        client.kill_process()
+        await wait_for_client(bridge.runtime._supervisor, old_client=client)
+        replacement = llm_tools.get_func("server_time")
+        assert replacement is not None and replacement is not tool
+        assert not replacement.active
+        replacement.active = True
+        assert await replacement.handler(event, zone="UTC") == "noon in UTC"
 
         # Shutdown unregisters the tool from the core registry.
         await bridge.stop()
@@ -619,6 +654,7 @@ def test_in_process_loader_skips_sdk_plugin_dirs(tmp_path: Path) -> None:
 
     modules = PluginManager._get_modules(str(tmp_path))
     assert [m["pname"] for m in modules] == ["legacy_plugin"]
+    assert modules[0]["runtime_kind"] is PluginRuntimeKind.IN_PROCESS
 
 
 def write_sdk_plugin(plugin_root: Path, source: str, *, capabilities=None) -> None:
@@ -660,13 +696,17 @@ def test_sdk_dependency_orders_native_consumer(tmp_path):
     plan = manager._plan_plugin_loads(
         [
             {"pname": "consumer", "module": "main"},
-            {"pname": "provider", "module": "", "sdk": True},
+            {"pname": "provider", "module": "", "runtime_kind": PluginRuntimeKind.SDK},
         ],
         None,
         None,
         lambda path, plugin_id: False,
     )
     assert all(item.error is None for item in plan), plan
+    assert [item.runtime_kind for item in plan] == [
+        PluginRuntimeKind.SDK,
+        PluginRuntimeKind.IN_PROCESS,
+    ]
     assert [item.module_path for item in plan] == [
         "sdk_bridge.provider",
         "data.plugins.consumer.main",
@@ -678,10 +718,10 @@ async def test_reload_requires_host_grant_for_caller_and_target(tmp_path, monkey
     from astrbot_sdk.errors import CapabilityDenied
 
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
+        "astrbot.core.star.runtime.sdk._asset_root", lambda: tmp_path / "assets"
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge.get_astrbot_config_path",
+        "astrbot.core.star.star_manager.get_astrbot_config_path",
         lambda: str(tmp_path),
     )
     root = tmp_path / "caller"
@@ -702,9 +742,6 @@ class TestPlugin(Plugin):
     metadata["capabilities"]["optional"] = [{"id": "plugin.reload"}]
     path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
     ctx = MagicMock()
-    manager = ctx._star_manager = SimpleNamespace(
-        _pm_lock=asyncio.Lock(), reload=AsyncMock(return_value=(True, None))
-    )
     for installation in (None, "wrong", "caller"):
         if installation:
             (tmp_path / "sdk_bridge_grants.json").write_text(
@@ -718,12 +755,14 @@ class TestPlugin(Plugin):
                 ),
                 encoding="utf-8",
             )
-        bridge = SDKPluginBridge(root, ctx)
+        bridge = SDKTestPlugin(root, ctx)
+        manager = bridge.manager
+        manager.reload = AsyncMock(return_value=(True, None))
         try:
             await bridge.start()
-            service = bridge._services["plugin.reload"]
+            service = bridge.runtime.host.services["plugin.reload"]
             if installation != "caller":
-                assert not bridge._grants.has("plugin.reload")
+                assert not bridge.runtime.host.grants.has("plugin.reload")
                 with pytest.raises(CapabilityDenied):
                     await service.handle("reload", {"plugin_id": "acme/search"})
                 continue
@@ -747,14 +786,15 @@ class TestPlugin(Plugin):
 
 @pytest.mark.asyncio
 async def test_service_codec_and_provider_lifetime(tmp_path, monkeypatch):
+    from typing import Protocol
+
     from astrbot.core.star.plugin_service import (
         PluginServiceRegistry,
         ServiceUnavailableError,
     )
-    from astrbot.core.star.star import StarMetadata
     from astrbot.core.star.service_contract import service_contract
+    from astrbot.core.star.star import StarMetadata
     from astrbot.core.utils.plugin_scope import plugin_scope
-    from typing import Protocol
 
     @service_contract("echo")
     class Echo(Protocol):
@@ -771,7 +811,7 @@ async def test_service_codec_and_provider_lifetime(tmp_path, monkeypatch):
     with plugin_scope(native.plugin_id), registry._lifecycle(native):
         registry.provide((Echo, Native()))
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
+        "astrbot.core.star.runtime.sdk._asset_root", lambda: tmp_path / "assets"
     )
     write_sdk_plugin(
         tmp_path / "provider",
@@ -832,8 +872,8 @@ class TestPlugin(Plugin):
 """,
         capabilities=[{"id": "service.call"}],
     )
-    consumer = SDKPluginBridge(tmp_path / "consumer", ctx)
-    provider = SDKPluginBridge(tmp_path / "provider", ctx)
+    consumer = SDKTestPlugin(tmp_path / "consumer", ctx)
+    provider = SDKTestPlugin(tmp_path / "provider", ctx)
     try:
         await consumer.start()
         for _ in range(2):
@@ -866,7 +906,7 @@ class TestPlugin(Plugin):
 @pytest.mark.asyncio
 async def test_proactive_stream(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
+        "astrbot.core.star.runtime.sdk._asset_root", lambda: tmp_path / "assets"
     )
     write_sdk_plugin(
         tmp_path / "streamer",
@@ -883,7 +923,7 @@ class TestPlugin(Plugin):
 """,
         capabilities=[{"id": "message.send"}],
     )
-    bridge = SDKPluginBridge(tmp_path / "streamer", MagicMock())
+    bridge = SDKTestPlugin(tmp_path / "streamer", MagicMock())
     sent = []
 
     async def capture(stream, fallback):
@@ -946,11 +986,11 @@ class TestPlugin(Plugin):
 """,
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
-    writer = SDKPluginBridge(writer_root, MagicMock())
-    reader = SDKPluginBridge(reader_root, MagicMock())
+    writer = SDKTestPlugin(writer_root, MagicMock())
+    reader = SDKTestPlugin(reader_root, MagicMock())
     try:
         await writer.start()
         await reader.start()
@@ -1011,7 +1051,7 @@ class TestPlugin(Plugin):
     metadata["runtime"]["language"] = "go"
     metadata_path.write_text(_yaml.safe_dump(metadata), "utf-8")
 
-    bridge = SDKPluginBridge(plugin_root, MagicMock())
+    bridge = SDKTestPlugin(plugin_root, MagicMock())
     with pytest.raises(RuntimeError, match="runtime.language=go"):
         await bridge.start()
 
@@ -1044,7 +1084,7 @@ class TestPlugin(Plugin):
     context = MagicMock()
     context.send_message = AsyncMock(return_value=True)
 
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     full_name = f"sdk_bridge.{plugin_root.name}_greet"
     try:
         await bridge.start()
@@ -1105,7 +1145,7 @@ class TestPlugin(Plugin):
 """,
     )
     context = MagicMock()
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     with pytest.raises(Exception, match="parent path"):
         await bridge.start()
     await bridge.stop()

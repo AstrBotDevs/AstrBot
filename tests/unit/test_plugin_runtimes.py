@@ -1,0 +1,327 @@
+"""Exercise both plugin runtimes under a single PluginManager."""
+
+import asyncio
+import json
+import logging
+import sys
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import AsyncMock, patch
+
+import pytest
+import pytest_asyncio
+
+from astrbot.core.pipeline.context import PipelineContext
+from astrbot.core.pipeline.process_stage.method.star_request import StarRequestSubStage
+from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
+from astrbot.core.platform.message_type import MessageType
+from astrbot.core.provider.register import llm_tools
+from astrbot.core.star.star import PluginRuntimeKind, star_map, star_registry
+from astrbot.core.star.star_handler import star_handlers_registry
+from astrbot.core.star.star_manager import PluginDependencyError, PluginManager
+from astrbot.core.star.star_tools import StarTools
+from tests.test_plugin_manager import resource_preferences as resource_preferences
+from tests.unit.test_sdk_bridge import FakeCoreEvent, write_sdk_plugin
+from tests.unit.test_sdk_bridge_native_apis import core_event
+from tests.unit.test_sdk_bridge_ws import spawn_ws_runner
+
+
+@pytest_asyncio.fixture
+async def manager(temp_data_dir, monkeypatch, mock_context, resource_preferences):
+    """Isolate the shared Core registries while running real plugin instances."""
+    root = temp_data_dir / "plugins"
+    data = ModuleType("data")
+    data.__path__ = [str(root.parent)]
+    data.plugins = ModuleType("data.plugins")
+    data.plugins.__path__ = [str(root)]
+    monkeypatch.setitem(sys.modules, "data", data)
+    monkeypatch.setitem(sys.modules, "data.plugins", data.plugins)
+    monkeypatch.setattr(StarTools, "_context", None)
+    monkeypatch.setattr(logging.root, "handlers", [])
+    monkeypatch.setattr(llm_tools, "func_list", [])
+    monkeypatch.setattr(star_handlers_registry, "_handlers", [])
+    monkeypatch.setattr(star_handlers_registry, "star_handlers_map", {})
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.sync_command_configs", AsyncMock()
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.runtime.sdk._asset_root",
+        lambda: temp_data_dir / "assets",
+    )
+    pm = PluginManager(mock_context, {})
+    pm.plugin_store_path = str(root)
+    pm.plugin_config_path = str(temp_data_dir / "config")
+    pm.reserved_plugin_path = str(temp_data_dir / "builtin")
+    original = star_registry[:]
+    star_registry.clear()
+    with patch.dict(star_map, clear=True):
+        try:
+            yield pm
+        finally:
+            try:
+                for metadata in reversed(star_registry[:]):
+                    await pm._terminate_plugin(metadata)
+                    await pm._unbind_plugin(metadata.name, metadata.module_path)
+                assert not pm._runtimes
+                assert not star_registry and not star_map and not star_handlers_registry
+            finally:
+                star_registry[:] = original
+
+
+@pytest.mark.asyncio
+async def test_mixed_plugin_runtime_lifecycle(manager: PluginManager):
+    """Reload and disable each plugin without disturbing its peer's bindings."""
+    root = Path(manager.plugin_store_path)
+    directory = root / "native_consumer"
+    directory.mkdir()
+    (directory / "metadata.yaml").write_text(
+        "name: consumer\nauthor: Local\nversion: 1.0.0\ndesc: Native consumer\n"
+        "dependencies:\n  astrbot/plugin_sdk_provider: '>=1,<2'\n",
+        encoding="utf-8",
+    )
+    (directory / "main.py").write_text(
+        """from astrbot.api.event import filter
+from astrbot.api.star import Star
+
+class Main(Star):
+    @filter.command("native")
+    async def native(self, event):
+        yield event.plain_result("native")
+""",
+        encoding="utf-8",
+    )
+    write_sdk_plugin(
+        root / "sdk_provider",
+        """from astrbot_sdk import Plugin, on
+
+class TestPlugin(Plugin):
+    @on.command("ping")
+    async def ping(self, event):
+        yield event.reply("pong")
+""",
+        capabilities=[{"id": "message.receive"}],
+    )
+    sdk = "sdk_bridge.sdk_provider"
+    native = "data.plugins.native_consumer.main"
+    handlers = star_handlers_registry.get_handlers_by_module_name
+    assert await manager.load() == (True, None)
+    assert [plugin.module_path for plugin in star_registry] == [sdk, native]
+    assert all(plugin.initialized for plugin in star_registry)
+    provider, consumer = star_registry
+    assert provider.runtime_kind is PluginRuntimeKind.SDK
+    assert consumer.runtime_kind is PluginRuntimeKind.IN_PROCESS
+    assert await manager.load() == (True, None)
+    assert star_registry == [provider, consumer]
+    assert len(handlers(sdk)) == len(handlers(native)) == 1
+    with pytest.raises(PluginDependencyError, match="local/consumer"):
+        await manager.turn_off_plugin(provider.name)
+
+    assert await manager.reload(provider.name) == (True, None)
+    assert not provider.initialized and star_map[sdk].initialized
+    assert star_map[native] is consumer and consumer.initialized
+    (ping,) = handlers(sdk)
+    await manager.turn_off_plugin(consumer.name)
+    assert not consumer.activated and not consumer.initialized
+    event = FakeCoreEvent("ping")
+    async for _ in ping.handler(event):
+        pass
+    assert event.get_result().chain[0].text == "pong"
+
+    await manager.turn_off_plugin(provider.name)
+    assert not handlers(sdk)
+    await manager.turn_on_plugin(provider.name)
+    assert not star_map[native].activated
+    (restarted_ping,) = handlers(sdk)
+    assert restarted_ping is not ping
+    await manager.turn_on_plugin(consumer.name)
+    assert await manager.reload(consumer.name) == (True, None)
+    assert star_map[native].initialized and len(handlers(native)) == 1
+    assert handlers(sdk) == [restarted_ping]
+
+    await manager._terminate_plugin(star_map[native])
+    await manager._unbind_plugin(consumer.name, native)
+    assert not handlers(native) and native not in sys.modules
+    assert handlers(sdk) == [restarted_ping] and star_map[sdk].initialized
+
+
+@pytest.mark.asyncio
+async def test_handler_parity_through_pipeline(manager: PluginManager):
+    """Run equivalent native and SDK decorators through matching and invocation."""
+    root = Path(manager.plugin_store_path)
+    native = root / "native_filters"
+    native.mkdir()
+    (native / "metadata.yaml").write_text(
+        "name: native_filters\nauthor: Local\nversion: 1.0.0\ndesc: Native filters\n",
+        encoding="utf-8",
+    )
+    (native / "main.py").write_text(
+        """from astrbot.api.event import filter
+from astrbot.api.star import Star
+
+platforms = filter.PlatformAdapterType.WEBCHAT | filter.PlatformAdapterType.TELEGRAM
+
+class Main(Star):
+    @filter.command_group("team")
+    async def team(self, event): pass
+
+    @team.group("jobs")
+    async def jobs(self, event): pass
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.event_message_type(filter.EventMessageType.PRIVATE_MESSAGE)
+    @filter.platform_adapter_type(platforms)
+    @jobs.command("add", alias={"plus"})
+    async def add(self, event, left: int, right: int = 2):
+        yield event.plain_result(str(left + right))
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.event_message_type(filter.EventMessageType.PRIVATE_MESSAGE)
+    @filter.platform_adapter_type(platforms)
+    @filter.regex("^status$")
+    async def status(self, event):
+        yield event.plain_result("ready")
+""",
+        encoding="utf-8",
+    )
+    write_sdk_plugin(
+        root / "sdk_filters",
+        """from astrbot_sdk import Plugin, on
+from astrbot_sdk.events import MessageType, SenderRole
+from astrbot_sdk.results import message_result
+
+scope = dict(message_types=(MessageType.PRIVATE,), platforms=("webchat", "telegram"),
+             roles=(SenderRole.ADMIN,))
+
+class TestPlugin(Plugin):
+    @on.command("team jobs add", aliases=("team jobs plus",), **scope)
+    async def add(self, event, left: int, right: int = 2):
+        assert event.command.path == "team jobs add"
+        assert event.command.arguments == {"left": left, "right": right}
+        yield event.reply(str(left + right))
+
+    @on.message(regex="^status$", **scope)
+    async def status(self, event):
+        assert event.command is None
+        yield event.reply("ready")
+
+    @on.message(regex="^who$", roles=(SenderRole.ADMIN,), priority=10)
+    async def admin_only(self, event):
+        yield event.reply("admin")
+
+    @on.message(regex="^who$", roles=(SenderRole.MEMBER,))
+    async def member_only(self, event):
+        yield event.reply("member")
+
+    @on.command("next")
+    async def next_number(self, number: int = 4):
+        yield message_result(str(number + 1))
+""",
+        capabilities=[{"id": "message.receive"}],
+    )
+    assert await manager.load() == (True, None)
+    config = manager.context.get_config()
+    config["wake_prefix"] = ["/"]
+    config["admins_id"] = []
+    config["platform_settings"]["no_permission_reply"] = False
+    manager.context.astrbot_config_mgr.get_conf.return_value = config
+    ctx = PipelineContext(config, manager, "test")
+    wake, invoke = WakingCheckStage(), StarRequestSubStage()
+    await wake.initialize(ctx)
+    await invoke.initialize(ctx)
+
+    async def dispatch(
+        text, platform="webchat", role="admin", kind=MessageType.FRIEND_MESSAGE
+    ):
+        event = core_event(text)
+        event.platform_meta.name = platform
+        event.role = role
+        event.message_obj.type = event.session.message_type = kind
+        await wake.process(event)
+        event.send.assert_not_called()
+        if event.is_stopped():
+            return []
+        return [event.get_result().chain[0].text async for _ in invoke.process(event)]
+
+    # Give each plugin the same inputs, so a permission denial cannot mask the other.
+    for plugin in ("native_filters", "plugin_sdk_filters"):
+        config["plugin_set"] = [plugin]
+        assert await dispatch("/team jobs add 4") == ["6"], plugin
+        assert await dispatch("/team jobs plus 4 5", "telegram") == ["9"], plugin
+        assert await dispatch("/jobs add 4") == [], plugin
+        assert await dispatch("/team plus 4") == [], plugin
+        assert await dispatch("/status") == ["ready"], plugin
+        assert await dispatch("/status", "telegram") == ["ready"], plugin
+        assert await dispatch("/status-report") == [], plugin
+        for text in ("/team jobs add 4", "/status"):
+            assert await dispatch(text, "discord") == [], plugin
+            assert await dispatch(text, role="member") == [], plugin
+            assert await dispatch(text, kind=MessageType.GROUP_MESSAGE) == [], plugin
+        # Excluded events must never reach parameter validation or send usage errors.
+        assert await dispatch("/team jobs add", "discord") == [], plugin
+        assert await dispatch("/team jobs add", kind=MessageType.GROUP_MESSAGE) == [], (
+            plugin
+        )
+
+    config["plugin_set"] = ["plugin_sdk_filters"]
+    assert await dispatch("/who", role="member") == ["member"]
+    assert await dispatch("/who") == ["admin"]
+    assert await dispatch("/next") == ["5"]
+    assert await dispatch("/next 8") == ["9"]
+    handlers = star_handlers_registry.get_handlers_by_module_name(
+        "sdk_bridge.sdk_filters"
+    )
+    assert all(not hasattr(handler.handler, "__signature__") for handler in handlers)
+
+
+@pytest.mark.asyncio
+async def test_external_runtimes_share_listener_until_last_stop(
+    manager, tmp_path, monkeypatch
+):
+    """Verify ownership of a shared listener with two real remote Runners."""
+    from astrbot.core.star.sdk_bridge.supervisor import ExternalRunnerSupervisor
+
+    config = Path(manager.plugin_config_path) / "sdk_bridge_external.json"
+    slots = []
+    for name in ("first", "second"):
+        write_sdk_plugin(
+            tmp_path / name,
+            "from astrbot_sdk import Plugin\nclass TestPlugin(Plugin): pass\n",
+        )
+        slots.append(
+            {"name": name, "plugin_id": f"astrbot/plugin_{name}", "token": name}
+        )
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(
+        json.dumps({"listen": "127.0.0.1:0", "plugins": slots}), encoding="utf-8"
+    )
+    processes = []
+    connect = ExternalRunnerSupervisor._make_client
+
+    async def dial(supervisor):
+        # Dial only after the slot is registered, using the actual ephemeral port.
+        (listener,) = manager._sdk_listeners.values()
+        name = supervisor.plugin_root.name
+        processes.append(
+            await spawn_ws_runner(
+                tmp_path / name, f"ws://127.0.0.1:{listener.port}", name
+            )
+        )
+        return await connect(supervisor)
+
+    monkeypatch.setattr(ExternalRunnerSupervisor, "_make_client", dial)
+    try:
+        assert await asyncio.wait_for(manager.load(), timeout=15) == (True, None)
+        assert len(processes) == 2
+        first, second = star_registry
+        assert first.runtime_kind is second.runtime_kind is PluginRuntimeKind.SDK
+        await manager.turn_off_plugin(first.name)
+        assert len(manager._sdk_listeners) == 1
+        assert second.initialized
+        assert await manager._runtimes[second.module_path].host.client().ping()
+        await manager.turn_off_plugin(second.name)
+        assert not manager._sdk_listeners
+    finally:
+        for process in processes:
+            if process.returncode is None:
+                process.terminate()
+            await process.wait()

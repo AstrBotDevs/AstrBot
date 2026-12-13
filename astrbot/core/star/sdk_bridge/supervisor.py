@@ -235,6 +235,10 @@ class RunnerSupervisor:
                     self._client = client
                     if self.on_restart:
                         self.on_restart(handshake)
+            except asyncio.CancelledError:
+                # A reconnecting client is not owned by stop() until start returns.
+                await client.close()
+                raise
             except Exception as exc:  # noqa: BLE001 - any start failure counts
                 self.logger.error(
                     f"Plugin runner for {self.plugin_root.name} failed to "

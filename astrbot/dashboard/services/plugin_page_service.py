@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 from urllib.parse import quote, urlencode, urlunsplit
 
 import aiofiles
@@ -17,7 +17,8 @@ from aiofiles import ospath as aio_ospath
 
 from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
-from astrbot.core.star.star import StarMetadata
+from astrbot.core.star.runtime.base import PluginViews
+from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
 from astrbot.core.star.star_manager import PluginManager
 
 PLUGIN_PAGE_ASSET_TOKEN_TYPE = "plugin_page_asset"
@@ -93,18 +94,24 @@ class PluginPageService:
                 return plugin
         return None
 
-    def _bridge_for(self, plugin: StarMetadata) -> Any | None:
-        """Return the SDK bridge hosting this plugin, when bridge-hosted.
+    def _view_source(self, plugin: StarMetadata) -> PluginViews | None:
+        """Resolve the view source without falling back to stale installation files.
 
-        Bridge-hosted plugins serve views through the RPC pipeline; the
-        dashboard never reads their view files from disk.
+        Args:
+            plugin: Registered installation owning the requested views.
+
+        Returns:
+            Active runtime views, or None for filesystem-backed plugins.
+
+        Raises:
+            FileNotFoundError: A runtime-backed plugin has no live view source.
         """
-        if not (plugin.module_path or "").startswith("sdk_bridge."):
+        if plugin.runtime_kind is PluginRuntimeKind.IN_PROCESS:
             return None
-        manager = getattr(self.plugin_manager, "_sdk_plugin_manager", None)
-        if manager is None:
-            return None
-        return manager.bridges.get(plugin.root_dir_name or "")
+        source = self.plugin_manager.get_plugin_views(plugin)
+        if source is None:
+            raise FileNotFoundError("Plugin views are unavailable")
+        return source
 
     @staticmethod
     def get_by_path(source: dict | None, key: str):
@@ -195,13 +202,14 @@ class PluginPageService:
         if isinstance(token_locale, str):
             resolved_locale = token_locale
         plugin_i18n = plugin.i18n or {}
-        try:
-            plugin_root = self.get_plugin_root_dir(plugin)
-            fresh_i18n = PluginManager._load_plugin_i18n(str(plugin_root))
-            if fresh_i18n:
-                plugin_i18n = fresh_i18n
-        except (OSError, ValueError):
-            pass
+        if plugin.runtime_kind is PluginRuntimeKind.IN_PROCESS:
+            try:
+                plugin_root = self.get_plugin_root_dir(plugin)
+                fresh_i18n = PluginManager._load_plugin_i18n(str(plugin_root))
+                if fresh_i18n:
+                    plugin_i18n = fresh_i18n
+            except (OSError, ValueError):
+                pass
 
         locale_data = plugin_i18n.get(resolved_locale)
         display_name = (
@@ -380,49 +388,44 @@ class PluginPageService:
         if not plugin.activated:
             raise PluginPageServiceError("Plugin is disabled", status_code=403)
 
-        bridge = self._bridge_for(plugin)
-        if bridge is not None:
-            return await self._serve_bridge_page_content(
-                bridge,
-                plugin,
-                plugin_name=plugin_name,
-                page_name=view_name,
-                asset_path=asset_path,
-                asset_token=asset_token,
-                jwt_secret=jwt_secret,
-                username=username,
-                locale=locale,
-                theme=theme,
-            )
-
         try:
-            page = await self.get_plugin_page(plugin, view_name)
-            file_path = await self.resolve_plugin_page_file(
-                plugin,
-                page.name,
-                asset_path,
-            )
+            page_name = self.normalize_plugin_page_name(view_name)
+            source = self._view_source(plugin)
+            if source is None:
+                file_path = await self.resolve_plugin_page_file(
+                    plugin, page_name, asset_path
+                )
+                content_type = self.guess_plugin_page_mime_type(file_path)
+                content = await self.read_plugin_page_binary(file_path)
+                suffix = file_path.suffix.lower()
+            else:
+                if page_name not in source.names:
+                    raise FileNotFoundError("Plugin view entry not found")
+                path = (
+                    self.normalize_plugin_page_path(asset_path, allow_empty=True)
+                    or PLUGIN_PAGE_ENTRY_FILE_NAME
+                )
+                content_type, content = await source.read(page_name, path)
+                suffix = Path(path).suffix.lower()
         except (FileNotFoundError, ValueError) as exc:
             raise PluginPageServiceError(
                 "Plugin view asset not found",
                 status_code=404,
             ) from exc
 
-        extra_query_params = self.prepare_plugin_page_query_params(
-            plugin_name,
-            page.name,
-            asset_token=asset_token,
-            jwt_secret=jwt_secret,
-            username=username,
-            locale=locale,
-            theme=theme,
-        )
-        suffix = file_path.suffix.lower()
         if suffix == ".html":
-            html_text = await self.read_plugin_page_text(file_path)
+            extra_query_params = self.prepare_plugin_page_query_params(
+                plugin_name,
+                page_name,
+                asset_token=asset_token,
+                jwt_secret=jwt_secret,
+                username=username,
+                locale=locale,
+                theme=theme,
+            )
             return PluginPageContentPayload(
                 content=self.process_plugin_page_html(
-                    html_text,
+                    content.decode("utf-8", errors="replace"),
                     theme=theme,
                     extra_query_params=extra_query_params,
                 ),
@@ -430,13 +433,10 @@ class PluginPageService:
             )
         if suffix in {".css", ".js", ".mjs"}:
             return PluginPageContentPayload(
-                content=await self.read_plugin_page_text(file_path),
-                content_type=self.guess_plugin_page_mime_type(file_path),
+                content=content.decode("utf-8", errors="replace"),
+                content_type=content_type,
             )
-        return PluginPageContentPayload(
-            content=await self.read_plugin_page_binary(file_path),
-            content_type=self.guess_plugin_page_mime_type(file_path),
-        )
+        return PluginPageContentPayload(content=content, content_type=content_type)
 
     @staticmethod
     def build_security_headers() -> dict[str, str]:
@@ -505,6 +505,8 @@ class PluginPageService:
         return plugin_root
 
     async def resolve_plugin_pages_root(self, plugin: StarMetadata) -> Path:
+        if plugin.runtime_kind is PluginRuntimeKind.SDK:
+            raise FileNotFoundError("Plugin views are served by the runtime")
         plugin_root = self.get_plugin_root_dir(plugin)
         for dir_name in PLUGIN_PAGE_ROOT_DIR_NAMES:
             pages_root = (plugin_root / dir_name).resolve(strict=False)
@@ -516,19 +518,13 @@ class PluginPageService:
         raise FileNotFoundError("Plugin views root directory does not exist")
 
     async def discover_plugin_pages(self, plugin: StarMetadata) -> list[PluginPage]:
-        bridge = self._bridge_for(plugin)
-        if bridge is not None:
-            # Bridge-hosted plugins report pages through the pipeline.
-            return [
-                PluginPage(
-                    name=self.normalize_plugin_page_name(str(page.get("name", ""))),
-                    title=str(page.get("name", "")),
-                    entry_file=PLUGIN_PAGE_ENTRY_FILE_NAME,
-                )
-                for page in bridge._views_manifest.get("pages") or []
-                if page.get("name")
-            ]
         try:
+            source = self._view_source(plugin)
+            if source is not None:
+                return [
+                    PluginPage(name=self.normalize_plugin_page_name(name), title=name)
+                    for name in source.names
+                ]
             pages_root = await self.resolve_plugin_pages_root(plugin)
         except (FileNotFoundError, ValueError):
             return []
@@ -600,95 +596,6 @@ class PluginPageService:
         if not await aio_ospath.isfile(str(target_path)):
             raise FileNotFoundError("Plugin view asset not found")
         return target_path
-
-    async def _serve_bridge_page_content(
-        self,
-        bridge: Any,
-        plugin: StarMetadata,
-        *,
-        plugin_name: str,
-        page_name: str,
-        asset_path: str,
-        asset_token: str,
-        jwt_secret: str | None,
-        username: str | None,
-        locale: str,
-        theme: str | None,
-    ) -> PluginPageContentPayload:
-        """Serve one view asset for a bridge-hosted plugin via the pipeline."""
-        try:
-            page = await self.get_plugin_page(plugin, page_name)
-        except (FileNotFoundError, ValueError) as exc:
-            raise PluginPageServiceError(
-                "Plugin Page not found",
-                status_code=404,
-            ) from exc
-
-        served_asset_path = asset_path or page.entry_file
-        try:
-            content_type, content = await self._read_bridge_view_file(
-                bridge,
-                page.name,
-                served_asset_path,
-            )
-        except (FileNotFoundError, ValueError) as exc:
-            raise PluginPageServiceError(
-                "Plugin Page asset not found",
-                status_code=404,
-            ) from exc
-
-        extra_query_params = self.prepare_plugin_page_query_params(
-            plugin_name,
-            page.name,
-            asset_token=asset_token,
-            jwt_secret=jwt_secret,
-            username=username,
-            locale=locale,
-            theme=theme,
-        )
-        suffix = Path(served_asset_path).suffix.lower()
-        if suffix == ".html":
-            return PluginPageContentPayload(
-                content=self.process_plugin_page_html(
-                    content.decode("utf-8", errors="replace"),
-                    theme=theme,
-                    extra_query_params=extra_query_params,
-                ),
-                content_type="text/html; charset=utf-8",
-            )
-        # CSS/JS are served as-is: path-token URLs make relative references
-        # resolve correctly, same as the disk path.
-        if suffix in {".css", ".js", ".mjs"}:
-            return PluginPageContentPayload(
-                content=content.decode("utf-8", errors="replace"),
-                content_type=content_type,
-            )
-        return PluginPageContentPayload(
-            content=content,
-            content_type=content_type,
-        )
-
-    @staticmethod
-    async def _read_bridge_view_file(
-        bridge: Any,
-        page_name: str,
-        asset_path: str,
-    ) -> tuple[str, bytes]:
-        """Stream one view file from the Runner through the pipeline."""
-        client = bridge._require_client()
-        items = [
-            item
-            async for item in client.invoke_views(
-                "read",
-                page_name,
-                asset_path,
-            )
-        ]
-        if not items:
-            raise FileNotFoundError(asset_path)
-        info = items[0].get("info") or {}
-        content = b"".join(item.get("chunk") or b"" for item in items[1:])
-        return str(info.get("content_type") or "application/octet-stream"), content
 
     @staticmethod
     def build_plugin_page_view_content_path(
@@ -832,31 +739,14 @@ class PluginPageService:
             if ":" in declaration.icon:
                 raise ValueError("Expected a plugin-relative path")
             relative_path = self.normalize_plugin_page_path(declaration.icon)
-            bridge = self._bridge_for(plugin)
-            if bridge is not None and bridge._external is not None:
+            source = self._view_source(plugin)
+            if source is not None and source.external:
                 media_type = PLUGIN_PAGE_ICON_MEDIA_TYPES.get(
                     Path(relative_path).suffix.lower()
                 )
                 if not media_type:
                     raise not_found
-                try:
-                    client = bridge._require_client()
-                    data = bytearray()
-                    async for item in client.invoke_views(
-                        "icon", view_name, declaration.icon
-                    ):
-                        chunk = item.get("chunk")
-                        if (
-                            not isinstance(chunk, bytes)
-                            or len(data) + len(chunk) > 512 * 1024
-                        ):
-                            raise not_found
-                        data.extend(chunk)
-                    if not data:
-                        raise not_found
-                    return bytes(data), media_type
-                except Exception as exc:
-                    raise not_found from exc
+                return await source.icon(view_name, declaration.icon), media_type
             root = self.get_plugin_root_dir(plugin)
             path = (root / relative_path).resolve(strict=True)
             path.relative_to(root)
@@ -891,7 +781,7 @@ class PluginPageService:
             return None
         try:
             page = await self.get_plugin_page(plugin, view_name)
-            if self._bridge_for(plugin) is None:
+            if plugin.runtime_kind is PluginRuntimeKind.IN_PROCESS:
                 await self.resolve_plugin_page_file(plugin, page.name, "")
         except (FileNotFoundError, ValueError):
             return None

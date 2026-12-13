@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from astrbot.api.web import PluginRequest, bind_request_context
-from astrbot.core.star.sdk_bridge import SDKPluginBridge
+from tests.unit.sdk_runtime import SDKTestPlugin
 from tests.unit.test_sdk_bridge import FakeKVStore
 
 
@@ -88,13 +88,13 @@ async def test_bridge_web_route_replay(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
 
     context = MagicMock()
     context.registered_web_apis = []
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     try:
         await bridge.start()
         assert len(context.registered_web_apis) == 2
@@ -136,13 +136,13 @@ async def test_bridge_web_route_drops_dashboard_credentials(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
 
     context = MagicMock()
     context.registered_web_apis = []
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     try:
         await bridge.start()
         view_handler = next(

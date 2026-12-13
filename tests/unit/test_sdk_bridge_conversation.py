@@ -9,13 +9,13 @@ import pytest
 import yaml
 from astrbot_sdk.errors import CapabilityDenied, NotFound
 
-from astrbot.core.star.sdk_bridge import SDKPluginBridge
 from astrbot.core.star.sdk_bridge.services.conversation import (
     ConversationReadService,
     ConversationWriteService,
     to_sdk_conversation,
 )
 from astrbot.core.star.star_handler import star_handlers_registry
+from tests.unit.sdk_runtime import SDKTestPlugin
 from tests.unit.test_sdk_bridge import FakeCoreEvent, FakeKVStore
 
 
@@ -264,7 +264,7 @@ async def test_bridge_conversation_end_to_end(
     )
 
     context = make_context()
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     try:
         await bridge.start()
         handler = star_handlers_registry.star_handlers_map[

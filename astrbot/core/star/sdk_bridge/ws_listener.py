@@ -61,6 +61,11 @@ class ExternalRunnerListener:
         self._claims[token] = queue
         return queue
 
+    @property
+    def empty(self) -> bool:
+        """Whether the last installation released this listener."""
+        return not self._claims
+
     def unregister(self, token: str) -> None:
         """Release one plugin slot; new connections with its token get 401."""
         self._claims.pop(token, None)

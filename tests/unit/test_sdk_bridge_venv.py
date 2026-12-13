@@ -12,12 +12,12 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
-from astrbot.core.star.sdk_bridge import SDKPluginBridge
 from astrbot.core.star.sdk_bridge.venv import (
     ensure_plugin_venv,
     resolve_dependency_source,
 )
 from astrbot.core.star.star_handler import star_handlers_registry
+from tests.unit.sdk_runtime import SDKTestPlugin
 from tests.unit.test_sdk_bridge import FakeCoreEvent, FakeKVStore
 
 
@@ -196,12 +196,12 @@ async def test_bridge_runs_sdk_plugin_in_its_venv(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
 
     context = MagicMock()
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     full_name = f"sdk_bridge.{plugin_root.name}_depvalue"
     try:
         await bridge.start()
