@@ -1,11 +1,9 @@
 <script setup>
 import MarketPluginCard from "@/components/extension/MarketPluginCard.vue";
-import MarketPluginCardSkeleton from "@/components/extension/MarketPluginCardSkeleton.vue";
 import PluginSortControl from "@/components/extension/PluginSortControl.vue";
 import defaultPluginIcon from "/favicon.svg";
 import { computed, ref, watch } from "vue";
 import { normalizeTextInput } from "@/utils/inputValue";
-import { useDelayedLoading } from "@/composables/useDelayedLoading";
 
 const props = defineProps({
   state: {
@@ -134,13 +132,6 @@ const {
   handleLocaleChange,
   searchDebounceTimer,
 } = props.state;
-
-// Placeholders only cover the first paint: once the market has data, refreshes
-// and searches keep the rendered list instead of flashing skeletons.
-const marketFirstLoad = computed(
-  () => loading_.value && pluginMarketData.value.length === 0,
-);
-const showMarketSkeleton = useDelayedLoading(marketFirstLoad, 150);
 
 const currentSourceName = computed(() => {
   if (!selectedSource.value) {
@@ -414,22 +405,7 @@ const openMarketPluginDetail = (plugin) => {
         </div>
       </div>
 
-      <div
-        v-if="showMarketSkeleton"
-        class="market-skeleton"
-        aria-hidden="true"
-      >
-        <v-row dense>
-          <v-col v-for="n in 9" :key="n" cols="12" md="6" lg="4" class="pb-2">
-            <MarketPluginCardSkeleton />
-          </v-col>
-        </v-row>
-      </div>
-      <span v-if="showMarketSkeleton" class="d-sr-only" role="status">
-        {{ t("core.common.loading") }}
-      </span>
-
-      <v-row v-else style="min-height: 26rem" dense>
+      <v-row style="min-height: 26rem" dense>
         <v-col
           v-for="plugin in paginatedPlugins"
           :key="getMarketPluginKey(plugin)"
@@ -502,10 +478,6 @@ const openMarketPluginDetail = (plugin) => {
 </template>
 
 <style scoped>
-.market-skeleton {
-  min-height: 26rem;
-}
-
 .plugin-view-tabs {
   background: transparent;
   flex: 0 0 auto;

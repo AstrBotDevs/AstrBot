@@ -1,7 +1,5 @@
 <script setup>
 import ExtensionCard from "@/components/shared/ExtensionCard.vue";
-import ExtensionCardSkeleton from "@/components/extension/ExtensionCardSkeleton.vue";
-import { useDelayedLoading } from "@/composables/useDelayedLoading";
 import { normalizeTextInput } from "@/utils/inputValue";
 import {
   readPinnedExtensions,
@@ -45,7 +43,6 @@ const {
   updateAllConfirmDialog,
   changelogDialog,
   pluginSearch,
-  loading_,
   currentPage,
   dangerConfirmDialog,
   selectedDangerPlugin,
@@ -187,15 +184,6 @@ const sortedInstalledPlugins = computed(() => {
     return aIndex === bIndex ? 0 : aIndex - bIndex;
   });
 });
-
-// Placeholder only covers the first load; the list keeps its grid while the
-// request is in flight and never flashes the empty state beforehand.
-const showInstalledSkeleton = useDelayedLoading(
-  computed(
-    () => loading_.value && sortedInstalledPlugins.value.length === 0,
-  ),
-  150,
-);
 
 watch(
   pinnedExtensionNames,
@@ -356,18 +344,7 @@ const togglePinnedExtension = (extension) => {
 
     <v-fade-transition hide-on-leave>
       <div>
-        <v-row
-          v-if="loading_ && sortedInstalledPlugins.length === 0"
-          class="installed-skeleton"
-          :class="{ 'installed-skeleton--pending': !showInstalledSkeleton }"
-          aria-hidden="true"
-        >
-          <v-col v-for="n in 6" :key="`installed-skeleton-${n}`" cols="12" md="6" class="pb-2">
-            <ExtensionCardSkeleton />
-          </v-col>
-        </v-row>
-
-        <v-row v-else-if="sortedInstalledPlugins.length === 0" class="text-center">
+        <v-row v-if="sortedInstalledPlugins.length === 0" class="text-center">
           <v-col cols="12" class="pa-2">
             <v-icon size="64" color="info" class="mb-4"
               >mdi-puzzle-outline</v-icon
@@ -599,10 +576,6 @@ const togglePinnedExtension = (extension) => {
 </template>
 
 <style scoped>
-.installed-skeleton--pending {
-  visibility: hidden;
-}
-
 .plugin-view-tabs {
   background: transparent;
   flex: 0 0 auto;
