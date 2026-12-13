@@ -391,6 +391,7 @@ def _gemini_stream_provider():
     provider.model_name = "gemini-3.7-flash"
     provider.chosen_api_key = "unused"
     provider.safety_settings = []
+    provider._header_templates = {}
     provider.client = Mock(
         spec=AsyncClient,
         models=SimpleNamespace(generate_content_stream=lambda **kwargs: None),
@@ -459,22 +460,25 @@ async def test_gemini_stream_keeps_narration_emitted_before_tool_call(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_gemini_stream_keeps_conversation_header_until_consumed(
+async def test_gemini_stream_sends_request_headers_with_config(
     monkeypatch,
 ):
-    """The conversation header must stay attached to the streaming request."""
+    """Request headers travel with the stream config, not the shared client."""
     provider = _gemini_stream_provider()
     assert provider.client is not None
     shared_headers = provider.client._api_client._http_options.headers
     assert shared_headers is not None
-    observed_headers: list[str | None] = []
+    shared_headers["X-Existing"] = "1"
+    create_kwargs: list[dict] = []
+    observed_shared_headers: list[dict[str, str]] = []
 
     async def generate_content_stream(**kwargs):
-        observed_headers.append(
-            kwargs["config"].http_options.headers.get("x-astrbot-conversation-id")
-        )
+        create_kwargs.append(kwargs)
 
         async def fake_stream():
+            observed_shared_headers.append(
+                dict(provider.client._api_client._http_options.headers)
+            )
             yield _gemini_stream_chunk(text="ok")
 
         return fake_stream()
@@ -493,12 +497,22 @@ async def test_gemini_stream_keeps_conversation_header_until_consumed(
             },
             tools=None,
             conversation_id="conversation-1",
+            request_headers={
+                "x-astrbot-conversation-id": "conversation-1",
+                "X-Custom": "{umo}",
+            },
         )
     ]
 
     assert responses[-1].completion_text == "ok"
-    assert observed_headers == ["conversation-1"]
-    assert shared_headers == {}
+    config = create_kwargs[0]["config"]
+    assert config.http_options is not None
+    assert config.http_options.headers == {
+        "x-astrbot-conversation-id": "conversation-1",
+        "X-Custom": "{umo}",
+    }
+    assert observed_shared_headers == [{"X-Existing": "1"}]
+    assert shared_headers == {"X-Existing": "1"}
 
 
 @pytest.mark.asyncio
