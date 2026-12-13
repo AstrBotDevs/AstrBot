@@ -1,7 +1,9 @@
 """Route registered AI input to its runtime and present the resulting turn."""
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections import deque
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from functools import partial
 
@@ -30,6 +32,7 @@ from astrbot.core.persona_error_reply import (
 from astrbot.core.pipeline.stage import Stage
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.speech_output import stream_speech
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.plugin_scope import plugin_scope
@@ -60,6 +63,26 @@ class InternalAgentSubStage(Stage):
         )
         self.show_reasoning = settings.get("display_reasoning_text", False)
 
+        self._group_admissions: dict[str, deque[asyncio.Event]] = {}
+
+    @contextmanager
+    def _reserve_group_admission(self, origin: str) -> Iterator[asyncio.Event]:
+        """Keep preparation concurrent but submit independent turns in arrival order."""
+        queue = self._group_admissions.setdefault(origin, deque())
+        ready = asyncio.Event()
+        queue.append(ready)
+        if len(queue) == 1:
+            ready.set()
+        try:
+            yield ready
+        finally:
+            # A rejected or cancelled input can leave from any position.
+            queue.remove(ready)
+            if queue:
+                queue[0].set()
+            else:
+                del self._group_admissions[origin]
+
     async def process(
         self, event: AstrMessageEvent, provider_wake_prefix: str
     ) -> AsyncGenerator[None, None]:
@@ -72,6 +95,7 @@ class InternalAgentSubStage(Stage):
         Yields:
             Pipeline progress after setting a result for platform delivery.
         """
+        admission = ExitStack()
         capture = None
         consumed = activated = typing = False
         turn = None
@@ -121,6 +145,11 @@ class InternalAgentSubStage(Stage):
                         follow_up["_target_turn_id"] = target.get_extra("turn_id")
                     event.set_extra("_follow_up_captured", follow_up)
                     return
+            ready = None
+            if not is_wakeup and event.get_message_type() == MessageType.GROUP_MESSAGE:
+                ready = admission.enter_context(
+                    self._reserve_group_admission(event.unified_msg_origin)
+                )
             if not is_wakeup:
                 try:
                     typing = True
@@ -148,6 +177,8 @@ class InternalAgentSubStage(Stage):
             show_reasoning = self.show_reasoning
             if event.get_extra("enable_reasoning") is not None:
                 show_reasoning = bool(event.get_extra("enable_reasoning"))
+            if ready is not None:
+                await ready.wait()
             session = await runtime.open_session(
                 event.unified_msg_origin,
                 input=input,
@@ -165,6 +196,7 @@ class InternalAgentSubStage(Stage):
                         admit_agent_input, self.ctx.plugin_manager.context, input
                     ),
                 )
+            admission.close()
             active_event_registry.register_agent_stop_callback(event, turn.request_stop)
             stream_to_general = (
                 self.unsupported_streaming_strategy == "turn_off"
@@ -241,6 +273,7 @@ class InternalAgentSubStage(Stage):
                 await turn.cancel()
             raise
         except Exception as exc:
+            admission.close()
             if is_wakeup:
                 raise
             logger.exception("Error occurred while processing agent request")
@@ -267,6 +300,7 @@ class InternalAgentSubStage(Stage):
             else:
                 await event.send(MessageChain().message(str(error)))
         finally:
+            admission.close()
             if turn is not None:
                 active_event_registry.unregister_agent_stop_callback(
                     event, turn.request_stop

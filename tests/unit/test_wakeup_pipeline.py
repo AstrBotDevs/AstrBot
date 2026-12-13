@@ -31,6 +31,7 @@ from astrbot.core.astr_agent_runtime.runner import AgentRunner
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
 from astrbot.core.log import _log_context
+from astrbot.core.message.components import Plain
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.pipeline.context import PipelineContext
 from astrbot.core.pipeline.scheduler import PipelineScheduler
@@ -635,3 +636,45 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
         event.type == "message.appended" and event.payload["message"]["role"] == "user"
         for event in events
     ) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_first", [False, True])
+async def test_independent_group_inputs_keep_admission_order(runtime, cancel_first):
+    """A slow first input must not lose its place or strand later inputs on cancellation."""
+    runtime.context.get_config()["platform_settings"]["unique_session"] = False
+    platform = PlatformMetadata(id="target", name="aiocqhttp", description="Target")
+
+    def group_input(sender):
+        message = AstrBotMessage()
+        message.type = MessageType.GROUP_MESSAGE
+        message.group_id = "room"
+        message.self_id = "bot"
+        message.sender = MessageMember(user_id=sender)
+        message.message = [Plain(f"/llm {sender}")]
+        return AstrMessageEvent(f"/llm {sender}", message, platform, "room")
+
+    first, second = group_input("alice"), group_input("bob")
+    started = asyncio.get_running_loop().create_future()
+    resume, ready = asyncio.Event(), asyncio.Event()
+
+    async def slow_typing():
+        started.set_result(asyncio.current_task())
+        await resume.wait()
+
+    async def fast_typing():
+        ready.set()
+
+    first.send_typing = slow_typing
+    second.send_typing = fast_typing
+    queue = runtime.context.get_event_queue()
+    await queue.put(first)
+    first_task = await asyncio.wait_for(started, 2)
+    await queue.put(second)
+    await asyncio.wait_for(ready.wait(), 2)
+    if cancel_first:
+        first_task.cancel()
+    else:
+        resume.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    assert runtime.events == ([second] if cancel_first else [first, second])
