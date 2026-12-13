@@ -1,5 +1,9 @@
 <template>
-  <div class="kb-skeleton" aria-hidden="true">
+  <div
+    class="kb-skeleton"
+    :class="{ 'kb-skeleton--pending': pending }"
+    aria-hidden="true"
+  >
     <v-card
       v-for="n in 5"
       :key="n"
@@ -24,6 +28,11 @@
 <script setup>
 // Mirrors OutlinedActionListItem plus the KB row content (emoji, title,
 // description, trailing action) so the page keeps its height while loading.
+defineProps({
+  // Mounted but not shown yet: keeps the layout in place during the delay
+  // window so the empty state cannot flash before the placeholder appears.
+  pending: { type: Boolean, default: false },
+})
 </script>
 
 <style scoped>
@@ -31,6 +40,10 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.kb-skeleton--pending {
+  visibility: hidden;
 }
 
 .sk-row {

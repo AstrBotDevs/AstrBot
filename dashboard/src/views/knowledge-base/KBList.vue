@@ -1,6 +1,9 @@
 <template>
   <div class="kb-list-page">
-    <KBListSkeleton v-if="showListSkeleton" />
+    <KBListSkeleton
+      v-if="loading && kbList.length === 0"
+      :pending="!showListSkeleton"
+    />
 
     <div v-else-if="loadError && kbList.length === 0" class="empty-state">
       <v-icon size="72" color="error">mdi-alert-circle-outline</v-icon>
@@ -257,7 +260,9 @@ const { tm: t } = useModuleI18n('features/knowledge-base/index')
 const router = useRouter()
 
 // 状态
-const loading = ref(false)
+// The page loads on mount, so start in the loading state; otherwise the first
+// paint renders the empty state for one frame before the request begins.
+const loading = ref(true)
 const loadError = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
