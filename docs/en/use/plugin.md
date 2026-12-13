@@ -52,7 +52,7 @@ Search by plugin name or a keyword describing the feature you want. The **Catego
 
 If the description is incomplete, click the GitHub icon on the market card to open the repository and read its README and usage documentation. Stars, downloads, and update dates can help you browse, but they do not replace compatibility checks or usage instructions.
 
-Click a card to open its details. The former **Documentation** section is now under **Overview**. Select **Plugin Handlers** to see commands, tools, and hooks, or **Changelog** to review version changes. Tabs without content are hidden. Select **Back to Installed** or **Back to Plugin Market** to return to the list.
+Click a card to open its details. The former **Documentation** section is now under **Overview**. Select **Plugin Handlers** to see commands, tools, and hooks, or **Changelog** to review version changes. Tabs without content are hidden. If the overview or changelog fails to load, select **Retry** to reload that document. Select **Back to Installed** or **Back to Plugin Market** to return to the list.
 
 On the **Info** tab, click a contributor’s name to visit their public homepage or the envelope icon to send email when available. If no contributors are listed, **Author** shows the publisher. **Related links** groups the repository, homepage, issue tracker, documentation, and community links. Funding links appear separately.
 

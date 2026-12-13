@@ -111,6 +111,8 @@
     "backToInstalled": "返回已安装",
     "backToMarket": "返回插件市场",
     "overview": "简介",
+    "documentUnavailable": "文档加载失败。",
+    "retry": "重试",
     "changelogTitle": "更新日志",
     "subCommandsCount": "{count} 个子指令",
     "handlerGroups": {

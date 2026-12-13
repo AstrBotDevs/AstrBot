@@ -38,9 +38,7 @@ const {
 } = usePluginI18n();
 
 const selectedTab = ref("");
-const readmeContent = ref("");
-const changelogContent = ref("");
-const loadingOverview = ref(true);
+const documents = ref({});
 const expandedCommandGroups = ref(new Set());
 const logoLoadFailed = ref(false);
 const detailHeaderRef = ref(null);
@@ -620,25 +618,28 @@ const updateHeaderStuckState = () => {
 
 const detailTabs = computed(() => {
   const tabs = [];
-  if (readmeContent.value) {
+  const { overview, changelog } = documents.value;
+  if (overview?.content || overview?.failed) {
     tabs.push({ value: "overview", label: tm("detail.overview") });
   }
   if (groupedComponentSections.value.length) {
     tabs.push({ value: "handlers", label: tm("detail.contents") });
   }
   tabs.push({ value: "info", label: tm("detail.info.title") });
-  if (changelogContent.value) {
+  if (changelog?.content || changelog?.failed) {
     tabs.push({ value: "changelog", label: tm("detail.changelogTitle") });
   }
   return tabs;
 });
 
 const activeTab = computed(() => {
-  if (loadingOverview.value && !selectedTab.value) return null;
+  if (documents.value.overview?.loading && !selectedTab.value) return null;
   return detailTabs.value.some((tab) => tab.value === selectedTab.value)
     ? selectedTab.value
     : detailTabs.value[0].value;
 });
+
+const activeDocument = computed(() => documents.value[activeTab.value]);
 
 watch(
   [() => props.plugin.name, () => props.sourceTab, () => route.hash],
@@ -650,7 +651,7 @@ watch(
   { immediate: true },
 );
 
-const fetchMarkdown = async (kind) => {
+const fetchMarkdown = async (kind, signal) => {
   const plugin = pluginData.value;
   if (!plugin?.name) return "";
 
@@ -661,10 +662,14 @@ const fetchMarkdown = async (kind) => {
     ).trim();
     if (!url) return "";
     const res = await axios.get(url, {
+      signal,
+      timeout: 10_000,
+      validateStatus: (status) =>
+        (status >= 200 && status < 300) || status === 404 || status === 410,
       responseType: "text",
       transformResponse: [(data) => data],
     });
-    return res.data;
+    return [204, 404, 410].includes(res.status) ? "" : res.data;
   }
 
   if (kind === "readme") {
@@ -678,7 +683,27 @@ const fetchMarkdown = async (kind) => {
     }
   }
   const res = await pluginApi[kind](plugin.name);
-  return res.data.status === "ok" ? res.data.data?.content : "";
+  if (res.data.status === "ok") return res.data.data?.content;
+  // The installed README endpoint reports a missing file in its error envelope.
+  if (kind === "readme" && res.data.message?.endsWith("没有README文件")) {
+    return "";
+  }
+  throw new Error(res.data.message || "Failed to load plugin document");
+};
+
+const loadDocument = async (doc) => {
+  doc.loading = true;
+  try {
+    const text = await fetchMarkdown(doc.kind, doc.signal);
+    doc.content = typeof text === "string" && text.trim() ? text : "";
+    doc.failed = false;
+  } catch (err) {
+    if (doc.signal.aborted) return;
+    doc.failed = true;
+    console.debug(`Failed to fetch plugin ${doc.kind}:`, err);
+  } finally {
+    doc.loading = false;
+  }
 };
 
 watch(
@@ -689,44 +714,29 @@ watch(
     () => isMarketDetail.value && props.marketPlugin?.changelog_url,
   ],
   async ([name], _, onCleanup) => {
-    let stale = false;
-    onCleanup(() => {
-      stale = true;
-    });
+    const controller = new AbortController();
+    const { signal } = controller;
+    onCleanup(() => controller.abort());
     pluginDetail.value = null;
-    readmeContent.value = "";
-    changelogContent.value = "";
-    loadingOverview.value = true;
+    // Give each plugin its own state so late local responses cannot overwrite a new plugin.
+    documents.value = {
+      overview: { kind: "readme", signal, loading: true },
+      changelog: { kind: "changelog", signal, loading: true },
+    };
 
     if (!isMarketDetail.value && name) {
       try {
         const res = await pluginApi.get(name);
-        if (stale) return;
+        if (signal.aborted) return;
         if (res.data.status === "ok") pluginDetail.value = res.data.data;
       } catch (err) {
         console.debug("Failed to fetch plugin detail:", err);
       }
     }
-    if (stale) return;
+    if (signal.aborted) return;
 
-    // Load each document independently so a slow changelog never delays the overview.
-    for (const [kind, content] of [
-      ["readme", readmeContent],
-      ["changelog", changelogContent],
-    ]) {
-      fetchMarkdown(kind)
-        .then((text) => {
-          if (!stale && typeof text === "string" && text.trim()) {
-            content.value = text;
-          }
-        })
-        .catch((err) => {
-          console.debug(`Failed to fetch plugin ${kind}:`, err);
-        })
-        .finally(() => {
-          if (!stale && kind === "readme") loadingOverview.value = false;
-        });
-    }
+    void loadDocument(documents.value.overview);
+    void loadDocument(documents.value.changelog);
   },
   { immediate: true },
 );
@@ -815,12 +825,31 @@ onBeforeUnmount(() => {
       :aria-labelledby="activeTab ? `plugin-tab-${activeTab}` : undefined"
       class="detail-section"
     >
-      <v-progress-linear v-if="!activeTab" indeterminate color="primary" />
+      <v-progress-linear
+        v-if="!activeTab || activeDocument?.loading"
+        indeterminate
+        color="primary"
+      />
+      <v-alert
+        v-else-if="activeDocument?.failed"
+        type="warning"
+        variant="tonal"
+        density="compact"
+      >
+        {{ tm("detail.documentUnavailable") }}
+        <v-btn
+          variant="text"
+          size="small"
+          @click="loadDocument(activeDocument)"
+        >
+          {{ tm("detail.retry") }}
+        </v-btn>
+      </v-alert>
       <MarkdownContent
-        v-else-if="activeTab === 'overview' || activeTab === 'changelog'"
+        v-else-if="activeDocument"
         :key="activeTab"
         class="docs-markdown"
-        :content="activeTab === 'overview' ? readmeContent : changelogContent"
+        :content="activeDocument.content"
         :base-url="repoUrl"
       />
       <div

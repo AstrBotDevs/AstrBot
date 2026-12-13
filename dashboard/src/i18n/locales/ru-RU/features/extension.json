@@ -111,6 +111,8 @@
         "backToInstalled": "К установленным плагинам",
         "backToMarket": "К магазину плагинов",
         "overview": "Обзор",
+        "documentUnavailable": "Не удалось загрузить документ.",
+        "retry": "Повторить",
         "changelogTitle": "Журнал изменений",
         "subCommandsCount": "{count} подкоманд",
         "handlerGroups": {

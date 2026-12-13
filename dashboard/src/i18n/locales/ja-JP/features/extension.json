@@ -111,6 +111,8 @@
     "backToInstalled": "インストール済みに戻る",
     "backToMarket": "プラグインマーケットに戻る",
     "overview": "概要",
+    "documentUnavailable": "ドキュメントを読み込めませんでした。",
+    "retry": "再試行",
     "changelogTitle": "変更履歴",
     "subCommandsCount": "{count} 件のサブコマンド",
     "handlerGroups": {

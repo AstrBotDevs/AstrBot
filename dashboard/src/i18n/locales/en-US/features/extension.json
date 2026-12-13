@@ -111,6 +111,8 @@
     "backToInstalled": "Back to Installed",
     "backToMarket": "Back to Plugin Market",
     "overview": "Overview",
+    "documentUnavailable": "Could not load this document.",
+    "retry": "Retry",
     "changelogTitle": "Changelog",
     "subCommandsCount": "{count} sub-commands",
     "handlerGroups": {
