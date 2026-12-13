@@ -1,7 +1,8 @@
 <template>
   <div class="kb-list-page">
-    <KBListSkeleton
+    <OutlinedListSkeleton
       v-if="loading && kbList.length === 0"
+      :count="5"
       :pending="!showListSkeleton"
     />
 
@@ -254,7 +255,7 @@ import { useModuleI18n } from '@/i18n/composables'
 import OutlinedActionListItem from '@/components/shared/OutlinedActionListItem.vue'
 import EmojiPicker from '@/components/shared/EmojiPicker.vue'
 import { useDelayedLoading } from '@/composables/useDelayedLoading'
-import KBListSkeleton from './components/KBListSkeleton.vue'
+import OutlinedListSkeleton from '@/components/shared/OutlinedListSkeleton.vue'
 
 const { tm: t } = useModuleI18n('features/knowledge-base/index')
 const router = useRouter()
