@@ -348,6 +348,9 @@ const theme = useTheme()
 const loading = ref(true)
 const errorMessage = ref('')
 const baseStats = ref<BaseStatsResponse | null>(null)
+// Range the current baseStats belongs to; the empty-trend hint must not use
+// buckets from a range the user has already switched away from.
+const baseStatsRange = ref<TokenRange | null>(null)
 const providerStats = ref<ProviderTokenStatsResponse | null>(null)
 const selectedRange = ref<TokenRange>(1)
 const currentTimeMs = ref(Date.now())
@@ -474,12 +477,19 @@ function aggregateOverflowSeries(series: ProviderTrendItem[]): ProviderTrendItem
 }
 
 async function fetchBaseStats(): Promise<void> {
-  const response = await statsApi.get(selectedRange.value * 24 * 60 * 60, 'messages,process,instances')
+  const range = selectedRange.value
+  const response = await statsApi.get(range * 24 * 60 * 60, 'messages,process,instances')
+  // A range switch or a newer request may have landed while this one was in
+  // flight; keep only the response for the range still on screen.
+  if (range !== selectedRange.value) return
   baseStats.value = response.data.data
+  baseStatsRange.value = range
 }
 
 async function fetchProviderStats(): Promise<void> {
-  const response = await statsApi.providerTokens(selectedRange.value)
+  const range = selectedRange.value
+  const response = await statsApi.providerTokens(range)
+  if (range !== selectedRange.value) return
   providerStats.value = response.data.data
 }
 
@@ -565,6 +575,9 @@ const messageChartSeries = computed<ChartSeries>(() => [
 // A quiet day still yields hourly buckets, all zero, which draws as a flat line
 // along the axis. Say the range is empty instead of leaving the chart blank.
 const messageTrendEmpty = computed(() => {
+  if (!baseStats.value || baseStatsRange.value !== selectedRange.value) {
+    return false
+  }
   const series = baseStats.value?.message_time_series ?? []
   return series.length === 0 || series.every(([, value]) => value === 0)
 })
