@@ -492,7 +492,7 @@ const selectSourceByValue = (value) => {
     flex: 1;
   }
 
-  .provider-sources-list {
+  .provider-sources-list:not(.provider-sources-list--skeleton) {
     display: none;
   }
 
