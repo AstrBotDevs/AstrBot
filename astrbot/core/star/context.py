@@ -53,7 +53,6 @@ from astrbot.core.utils.plugin_scope import current_plugin_id
 
 from ..exceptions import ProviderNotFoundError
 from .filter.command import CommandFilter
-from .filter.regex import RegexFilter
 from .plugin_service import PluginServiceRegistry
 from .star import StarMetadata, star_map, star_registry
 from .star_handler import EventType, StarHandlerMetadata, star_handlers_registry
@@ -955,14 +954,8 @@ class Context:
             异步处理函数会接收到额外的关键词参数：event: AstrMessageEvent, context: Context。
             该方法已弃用，请使用新的注册方式。
         """
-        md = StarHandlerMetadata(
-            event_type=EventType.OnLLMRequestEvent,
-            handler_full_name=func_obj.__module__ + "_" + func_obj.__name__,
-            handler_name=func_obj.__name__,
-            handler_module_path=func_obj.__module__,
-            handler=func_obj,
-            event_filters=[],
-            desc=desc,
+        md = StarHandlerMetadata.create(
+            EventType.OnLLMRequestEvent, func_obj, desc=desc
         )
         star_handlers_registry.append(md)
         self.provider_manager.llm_tools.add_func(name, func_args, desc, func_obj)
@@ -1005,20 +998,14 @@ class Context:
         Note:
             推荐使用装饰器注册指令。该方法将在未来的版本中被移除。
         """
-        md = StarHandlerMetadata(
-            event_type=EventType.AdapterMessageEvent,
-            handler_full_name=awaitable.__module__ + "_" + awaitable.__name__,
-            handler_name=awaitable.__name__,
-            handler_module_path=awaitable.__module__,
-            handler=awaitable,
-            event_filters=[],
-            desc=desc,
+        md = StarHandlerMetadata.create(
+            EventType.AdapterMessageEvent, awaitable, desc=desc
         )
         if use_regex:
-            md.event_filters.append(RegexFilter(regex=command_name))
+            md.add_message_filters(regex=command_name)
         else:
-            md.event_filters.append(
-                CommandFilter(command_name=command_name, handler_md=md),
+            md.add_message_filters(
+                command=CommandFilter(command_name=command_name, handler_md=md)
             )
         star_handlers_registry.append(md)
 

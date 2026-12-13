@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 from functools import partial
-from types import SimpleNamespace
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, ServiceUnavailableError
 
 from astrbot.core.star.plugin_service import ServiceUnavailableError as CoreUnavailable
 from astrbot.core.star.service_contract import (
     ServiceRequirement,
-    requires_services,
-    service_contract,
+    validate_service_requirements,
 )
 from astrbot.core.utils.plugin_scope import plugin_scope
+
+if TYPE_CHECKING:
+    from astrbot_sdk.runtime.stdio_client import PluginHandshake
+
+    from astrbot.core.star.star import StarMetadata
+
+    from ..host import PluginHost
 
 
 def _descriptor(handle: Any) -> dict[str, Any]:
@@ -48,10 +53,10 @@ class ServiceCallService:
 
     capability_id = "service.call"
 
-    def __init__(self, bridge: Any) -> None:
-        self.bridge = bridge
+    def __init__(self, host: PluginHost) -> None:
+        self.host = host
 
-    def publish(self, owner: Any, handshake: Any) -> None:
+    def publish(self, owner: StarMetadata, handshake: PluginHandshake) -> None:
         """Stage a Runner's contracts and subscriptions in one lifecycle scope.
 
         Args:
@@ -60,14 +65,14 @@ class ServiceCallService:
         """
         if not handshake.services and not handshake.components:
             return
-        if owner.plugin_id != self.bridge.plugin_id:
+        if owner.plugin_id != self.host.plugin_id:
             raise InvalidRequest("Service owner does not match the installed plugin")
-        if handshake.services and not self.bridge._grants.has("service.provide"):
+        if handshake.services and not self.host.grants.has("service.provide"):
             raise CapabilityDenied("service.provide was not granted")
-        if handshake.components and not self.bridge._grants.has("service.call"):
+        if handshake.components and not self.host.grants.has("service.call"):
             raise CapabilityDenied("service.call was not granted")
-        registry = self.bridge.context.service
-        client = self.bridge._require_client()
+        registry = self.host.context.service
+        client = self.host.client()
 
         async def invoke(key: str, name: str, /, *args: Any, **kwargs: Any) -> Any:
             return await client.invoke_service(
@@ -75,43 +80,56 @@ class ServiceCallService:
             )
 
         with plugin_scope(owner.plugin_id), registry._lifecycle(owner):
+            services = []
             for key, names in handshake.services:
                 if (
                     not isinstance(names, list)
-                    or not names
-                    or any(
-                        not isinstance(name, str)
-                        or name.startswith("_")
-                        or not name.isidentifier()
-                        for name in names
-                    )
+                    or not all(isinstance(name, str) for name in names)
+                    or len(set(names)) != len(names)
                 ):
                     raise InvalidRequest("Invalid service methods")
-                contract = service_contract(key)(
-                    type("RunnerContract", (Protocol,), dict.fromkeys(names, invoke))
+                services.append(
+                    (key, {name: partial(invoke, key, name) for name in names})
                 )
-                methods = {name: partial(invoke, key, name) for name in names}
-                registry.provide((contract, SimpleNamespace(**methods)))
+            if services:
+                try:
+                    registry._provide_methods(services)
+                except ValueError as exc:
+                    raise InvalidRequest(str(exc)) from exc
+
             for index, items in enumerate(handshake.components):
-                fields = [item["field"] for item in items]
-                if len(set(fields)) != len(items) or not all(
-                    isinstance(name, str) for name in fields
+                if not isinstance(items, list) or not all(
+                    isinstance(item, dict) for item in items
                 ):
-                    raise InvalidRequest("Invalid component fields")
-                requirements = [
-                    ServiceRequirement(
-                        f"dependency_{i}", item["plugin_id"], item["service_id"]
-                    )
-                    for i, item in enumerate(items)
-                ]
-                component = requires_services(requirements)(
-                    type("RunnerComponent", (_Component,), {})
+                    raise InvalidRequest("Invalid service component")
+                try:
+                    requirements = [
+                        ServiceRequirement(
+                            item["field"], item["plugin_id"], item["service_id"]
+                        )
+                        for item in items
+                    ]
+                    validate_service_requirements(requirements)
+                except (KeyError, ValueError) as exc:
+                    raise InvalidRequest(f"Invalid service component: {exc}") from exc
+                # Keep untrusted field names separate from the Host object's
+                # attributes, including the client and its lifecycle callbacks.
+                component = _Component(
+                    client, index, [item.field for item in requirements]
                 )
-                registry.attach(component(client, index, fields))
+                registry._attach_component(
+                    component,
+                    [
+                        ServiceRequirement(
+                            f"dependency_{i}", item.plugin_id, item.service_id
+                        )
+                        for i, item in enumerate(requirements)
+                    ],
+                )
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Resolve each call against the live generation to reject stale handles."""
-        registry = self.bridge.context.service
+        registry = self.host.context.service
         plugin_id, key = payload.get("plugin_id"), payload.get("service_id")
         if (
             not isinstance(plugin_id, str)
@@ -126,7 +144,7 @@ class ServiceCallService:
             raise InvalidRequest("Invalid service operation")
         timeout = (
             payload.get("timeout", 5)
-            if operation == "require" and self.bridge._ready
+            if operation == "require" and self.host.ready
             else 0
         )
         try:

@@ -8,7 +8,7 @@ from astrbot.core.pipeline.process_stage.method import star_request
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.regex import RegexFilter
-from astrbot.core.star.star_handler import EventType
+from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.dashboard.services.plugin_service import PluginService
 
 
@@ -144,3 +144,22 @@ async def test_nested_command_details_preserve_handler_identity(monkeypatch):
     for command, child in zip(("first", "second"), group_component["subcommands"]):
         assert child["handler_full_name"] == f"test_plugin.handle_{command}"
         assert child["description"] == f"Description for {command}"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_pipeline_closes_suspended_handler_immediately():
+    closed = False
+
+    async def handler(event):
+        nonlocal closed
+        try:
+            yield "first"
+            pytest.fail("A closed handler must not resume after a yield")
+        finally:
+            closed = True
+
+    registration = StarHandlerMetadata.create(EventType.AdapterMessageEvent, handler)
+    stream = context_utils.call_handler(MagicMock(), registration)
+    assert await anext(stream) == "first"
+    await stream.aclose()
+    assert closed

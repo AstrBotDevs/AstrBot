@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from astrbot_sdk.assets import AssetRef
 from astrbot_sdk.chatui import ViewResult as SDKViewResult
+from astrbot_sdk.context import PluginInfo, RuntimeMode
 from astrbot_sdk.events import (
     UMO,
     CommandInvocation,
@@ -49,9 +50,14 @@ from astrbot.core.message.interactive_ui import ViewResult
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType as CoreMessageType
+from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
 
 SDK_EVENT_EXTRA_KEY = "_sdk_event_extra"
 
+_SDK_RUNTIME_MODES = {
+    PluginRuntimeKind.IN_PROCESS: RuntimeMode.IN_PROCESS,
+    PluginRuntimeKind.SDK: RuntimeMode.ISOLATED,
+}
 _SDK_TO_CORE_MESSAGE_TYPE = {
     MessageType.PRIVATE: CoreMessageType.FRIEND_MESSAGE,
     MessageType.GROUP: CoreMessageType.GROUP_MESSAGE,
@@ -60,6 +66,26 @@ _SDK_TO_CORE_MESSAGE_TYPE = {
 _CORE_TO_SDK_MESSAGE_TYPE = {
     value: key for key, value in _SDK_TO_CORE_MESSAGE_TYPE.items()
 }
+
+
+def to_sdk_plugin_info(metadata: StarMetadata) -> PluginInfo:
+    """Build the same plugin snapshot for inspection and lifecycle hooks.
+
+    Args:
+        metadata: Core registration of the plugin being described.
+
+    Returns:
+        Public plugin information with a transport-independent execution mode.
+    """
+    return PluginInfo(
+        id=metadata.plugin_id,
+        name=metadata.name or "",
+        version=metadata.version or "",
+        runtime_mode=_SDK_RUNTIME_MODES[metadata.runtime_kind],
+        author=metadata.author,
+        desc=metadata.desc,
+        activated=metadata.activated,
+    )
 
 
 def to_core_message_type(message_type: MessageType) -> CoreMessageType:

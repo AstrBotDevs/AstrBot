@@ -75,7 +75,7 @@ class StarRequestSubStage(Stage):
                 priority=handler.extras_configs.get("priority", 0),
             )
             try:
-                wrapper = call_handler(event, handler.handler, **params)
+                wrapper = call_handler(event, handler, **params)
                 async with aclosing(wrapper):
                     while True:
                         with plugin_scope(md.plugin_id):

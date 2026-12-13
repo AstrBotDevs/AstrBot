@@ -2,7 +2,15 @@ import asyncio
 import inspect
 import logging
 import math
-from collections.abc import Awaitable, Callable, Collection, Iterator
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -11,7 +19,12 @@ from uuid import uuid4
 
 from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 
-from .service_contract import component_requirements, declared_service_id
+from .service_contract import (
+    ServiceRequirement,
+    component_requirements,
+    declared_service_id,
+    validate_service_id,
+)
 from .star import StarMetadata
 
 _ServiceMethod = Callable[..., Awaitable[Any]]
@@ -67,7 +80,7 @@ class _LifecycleScope:
 
 
 class PluginServiceRegistry:
-    """Manage in-process services for one AstrBot plugin context."""
+    """Manage native and remote services for one AstrBot plugin context."""
 
     def __init__(self) -> None:
         self._services: dict[str, tuple[StarMetadata, _ServiceHandle]] = {}
@@ -148,6 +161,47 @@ class PluginServiceRegistry:
             RuntimeError: If called outside provider initialization or registered twice.
             ValueError: If the contract or the implementation is invalid.
         """
+
+        # Resolve implementations only after the registry has checked the owner.
+        def implementations() -> Iterator[tuple[str, dict[str, _ServiceMethod | None]]]:
+            for registration in registrations:
+                if not isinstance(registration, tuple) or len(registration) != 2:
+                    raise ValueError(
+                        "Pass each registration as (contract, implementation)"
+                    )
+                contract, implementation = registration
+                if not isinstance(contract, type):
+                    raise ValueError("The service contract must be a protocol class")
+                key = declared_service_id(contract)
+                methods: dict[str, _ServiceMethod | None] = {}
+                for name, declaration in vars(contract).items():
+                    if name.startswith("_") or not inspect.iscoroutinefunction(
+                        declaration
+                    ):
+                        continue
+                    method = getattr(implementation, name, None)
+                    # Inheriting the protocol stub does not implement the method.
+                    methods[name] = (
+                        None
+                        if getattr(method, "__func__", method) is declaration
+                        else method
+                    )
+                yield key, methods
+
+        self._provide_methods(implementations())
+
+    def _provide_methods(
+        self, registrations: Iterable[tuple[str, Mapping[str, _ServiceMethod | None]]]
+    ) -> None:
+        """Stage a batch of local methods or runtime proxies for the active owner.
+
+        Args:
+            registrations: Local service IDs and their public async methods.
+
+        Raises:
+            RuntimeError: Registration is outside initialization or duplicated.
+            ValueError: The owner, service ID or method map is invalid.
+        """
         scope = self._scope.get()
         if scope is None or scope.owner is None or scope.pending is None:
             raise RuntimeError("Plugin services must be provided during initialize()")
@@ -167,13 +221,9 @@ class PluginServiceRegistry:
             raise ValueError("Expected a plugin author and name without '/' or ':'")
 
         pending: dict[str, _ServiceHandle] = {}
-        for registration in registrations:
-            if not isinstance(registration, tuple) or len(registration) != 2:
-                raise ValueError("Pass each registration as (contract, implementation)")
-            contract, implementation = registration
-            if not isinstance(contract, type):
-                raise ValueError("The service contract must be a protocol class")
-            service_id = f"{owner_id}:{declared_service_id(contract)}"
+        for key, methods in registrations:
+            validate_service_id(key)
+            service_id = f"{owner_id}:{key}"
             if (
                 service_id in self._services
                 or service_id in scope.pending
@@ -182,21 +232,21 @@ class PluginServiceRegistry:
                 raise RuntimeError(
                     f"Plugin service {service_id!r} is already registered"
                 )
-
-            methods: dict[str, _ServiceMethod | None] = {}
-            for name, declaration in vars(contract).items():
-                if name.startswith("_") or not inspect.iscoroutinefunction(declaration):
-                    continue
-                method = getattr(implementation, name, None)
+            if not methods:
+                raise ValueError(
+                    f"Service {service_id!r} must declare public async methods"
+                )
+            for name, method in methods.items():
                 if (
-                    not inspect.iscoroutinefunction(method)
-                    or getattr(method, "__func__", method) is declaration
+                    not isinstance(name, str)
+                    or name.startswith("_")
+                    or not name.isidentifier()
+                    or not inspect.iscoroutinefunction(method)
                 ):
                     raise ValueError(
                         f"Service {service_id!r} must implement async method {name!r}"
                     )
-                methods[name] = method
-            pending[service_id] = _ServiceHandle(service_id, owner_id, methods)
+            pending[service_id] = _ServiceHandle(service_id, owner_id, dict(methods))
         scope.pending.update(pending)
 
     def attach(self, component: object) -> None:
@@ -209,6 +259,21 @@ class PluginServiceRegistry:
         Raises:
             RuntimeError: If called outside initialization or another owner attached it.
             ValueError: If the component or its hooks are invalid.
+        """
+        self._attach_component(component, component_requirements(type(component)))
+
+    def _attach_component(
+        self, component: object, requirements: Sequence[ServiceRequirement]
+    ) -> None:
+        """Stage an instance with requirements from a contract or runtime.
+
+        Args:
+            component: Target of handle injection and lifecycle callbacks.
+            requirements: Validated fields and the services they require.
+
+        Raises:
+            RuntimeError: The component is already attached or lacks an active owner.
+            ValueError: The component has no requirements or an invalid hook.
         """
         scope = self._scope.get()
         if (
@@ -228,7 +293,6 @@ class PluginServiceRegistry:
             if mounted.owner is scope.owner and mounted.attached:
                 return
             raise RuntimeError("Service component is already attached")
-        requirements = component_requirements(type(component))
         if not requirements:
             raise ValueError("Attach an instance with @requires_services declarations")
         ready = getattr(component, "on_services_ready", None)

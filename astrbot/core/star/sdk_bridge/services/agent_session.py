@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import fields, is_dataclass
 from datetime import datetime
 from enum import Enum
@@ -27,8 +27,9 @@ if TYPE_CHECKING:
     from astrbot.core.agent.runtime import InputReceipt
     from astrbot.core.agent_service import AgentRun
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.context import Context
 
-    from ..bridge import SDKPluginBridge
+    from .assets import AssetStore
 
 _MAX_RUNS = 128
 _MAX_STEERING_RECEIPTS = 128
@@ -39,8 +40,15 @@ class AgentSessionService:
 
     capability_id = "agent.run"
 
-    def __init__(self, bridge: SDKPluginBridge) -> None:
-        self._bridge = bridge
+    def __init__(
+        self,
+        context: Context,
+        assets: AssetStore,
+        sources: Mapping[str, AstrMessageEvent],
+    ) -> None:
+        self._context = context
+        self._assets = assets
+        self._sources = sources
         self._runs: dict[str, AgentRun] = {}
         self._receipts: dict[str, dict[str, InputReceipt]] = {}
         self._admission = asyncio.Lock()
@@ -80,9 +88,7 @@ class AgentSessionService:
                 raise InvalidRequest("unknown Agent input component")
             item = {"type": "image" if isinstance(value, sdk.ImageInput) else "file"}
             if isinstance(value.source, sdk.AssetRef):
-                item["path"] = str(
-                    self._bridge._require_asset_store().resolve(value.source)
-                )
+                item["path"] = str(self._assets.resolve(value.source))
             elif isinstance(value.source, str) and value.source.startswith(
                 ("http://", "https://")
             ):
@@ -118,7 +124,7 @@ class AgentSessionService:
                     try:
                         with path.open("rb") as file:
                             data = file.read(_MAX_ASSET_BYTES + 1)
-                        asset = self._bridge._require_asset_store().put(
+                        asset = self._assets.put(
                             data,
                             filename=path.name,
                             media_type=value.mime_type,
@@ -126,7 +132,7 @@ class AgentSessionService:
                     except OSError:
                         asset = None
                 else:
-                    asset = self._bridge._require_asset_store().put(
+                    asset = self._assets.put(
                         base64.b64decode(value.data),
                         filename=None,
                         media_type=value.mime_type,
@@ -214,10 +220,8 @@ class AgentSessionService:
                             if not isinstance(metadata, dict):
                                 raise ValueError("Agent metadata must be a JSON object")
                             json.dumps(metadata, allow_nan=False)
-                        source: AstrMessageEvent | None = (
-                            self._bridge._agent_sources.get(
-                                payload.get("source_event_id")
-                            )
+                        source: AstrMessageEvent | None = self._sources.get(
+                            payload.get("source_event_id")
                         )
                         if operation == "run_turn_from_event" and source is None:
                             raise InvalidRequest("source event is no longer active")
@@ -230,7 +234,7 @@ class AgentSessionService:
                         # Only a Host-issued event reference can attach caller identity.
                         ambient = current_message_event.set(None)
                         try:
-                            run = await self._bridge.context.agent.run_turn(
+                            run = await self._context.agent.run_turn(
                                 umo=target,
                                 input_message=content,
                                 send_to_user=True if delivery is None else delivery,

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 from typing import Any
 
 from astrbot_sdk.llm import ChatResponse
 
 from astrbot.core.star.star_handler import EventType
 
-from .convert import to_core_chain, to_sdk_chain
+from .convert import to_core_chain, to_sdk_chain, to_sdk_plugin_info
 from .services.assets import AssetStore
 
 _LLM_STAGES = frozenset(
@@ -128,15 +129,7 @@ def snapshot_stage(
         }
     if stage in _METADATA_STAGES:
         (metadata,) = args
-        return {
-            "id": metadata.plugin_id,
-            "name": metadata.name or "",
-            "version": metadata.version or "",
-            "runtime_mode": "in_process",
-            "author": metadata.author,
-            "desc": metadata.desc,
-            "activated": metadata.activated,
-        }
+        return asdict(to_sdk_plugin_info(metadata))
     return {}
 
 

@@ -60,19 +60,18 @@ class AgentRunService:
     def __init__(
         self,
         context: Context,
-        tool_names: list[str],
+        module_path: str,
         store: Any = None,
     ) -> None:
         """Initialize the service.
 
         Args:
             context: AstrBot star context.
-            tool_names: Tool names registered by the calling plugin, used as
-                the agent's toolset scope.
+            module_path: Owner of the registered tools available to this agent.
             store: Optional asset store for content part resolution.
         """
         self._context = context
-        self._tool_names = tool_names
+        self._module_path = module_path
         self._store = store
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
@@ -112,10 +111,13 @@ class AgentRunService:
         if tool_names:
             toolset = ToolSet()
             for name in tool_names:
-                if name in self._tool_names:
-                    tool = llm_tools.get_func(name)
-                    if tool is not None:
-                        toolset.add_tool(tool)
+                tool = llm_tools.get_func(name)
+                if (
+                    tool is not None
+                    and tool.active
+                    and tool.handler_module_path == self._module_path
+                ):
+                    toolset.add_tool(tool)
 
         from ..convert import to_core_context_message
 

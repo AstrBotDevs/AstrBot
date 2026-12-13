@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -9,10 +8,7 @@ from astrbot_sdk.errors import Conflict, InvalidRequest, NotFound
 from astrbot_sdk.events import UMO, MessageType
 
 import astrbot.core.star.sdk_bridge.services.sessions as bridge_sessions
-from astrbot.core.star.sdk_bridge.services.sessions import (
-    SessionWaitService,
-    purge_bridge_sessions,
-)
+from astrbot.core.star.sdk_bridge.services.sessions import SessionWaitService
 
 
 class FakeClient:
@@ -33,14 +29,6 @@ class FakeClient:
     async def session_timeout(self, waiter_id: str):
         self.timeouts.append(waiter_id)
         return {"ok": True}
-
-
-def make_bridge(plugin_id: str, client: FakeClient) -> Any:
-    """Build the minimal bridge surface the session service touches."""
-    return SimpleNamespace(
-        plugin_id=plugin_id,
-        _require_client=lambda: client,
-    )
 
 
 def make_umo() -> UMO:
@@ -74,7 +62,7 @@ def register_payload(**overrides: Any) -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_register_claims_key_and_arms_deadline() -> None:
-    service = SessionWaitService(make_bridge("a", FakeClient()))
+    service = SessionWaitService("a", FakeClient)
     result = await service.handle("register", register_payload())
     assert result == {"ok": True}
     entry = bridge_sessions._REGISTRY["webchat:FriendMessage:user-1"]
@@ -85,7 +73,7 @@ async def test_register_claims_key_and_arms_deadline() -> None:
 
 @pytest.mark.asyncio
 async def test_register_validates_payload() -> None:
-    service = SessionWaitService(make_bridge("a", FakeClient()))
+    service = SessionWaitService("a", FakeClient)
     with pytest.raises(InvalidRequest):
         await service.handle("register", register_payload(waiter_id=""))
     with pytest.raises(InvalidRequest):
@@ -98,10 +86,8 @@ async def test_register_validates_payload() -> None:
 
 @pytest.mark.asyncio
 async def test_register_conflicts_across_plugins() -> None:
-    await SessionWaitService(make_bridge("a", FakeClient())).handle(
-        "register", register_payload()
-    )
-    other = SessionWaitService(make_bridge("b", FakeClient()))
+    await SessionWaitService("a", FakeClient).handle("register", register_payload())
+    other = SessionWaitService("b", FakeClient)
     with pytest.raises(Conflict):
         await other.handle("register", register_payload(waiter_id="w2"))
 
@@ -109,7 +95,7 @@ async def test_register_conflicts_across_plugins() -> None:
 @pytest.mark.asyncio
 async def test_same_plugin_reregister_evicts_previous_waiter() -> None:
     client = FakeClient()
-    service = SessionWaitService(make_bridge("a", client))
+    service = SessionWaitService("a", lambda: client)
     await service.handle("register", register_payload())
     await service.handle("register", register_payload(waiter_id="w2"))
     entry = bridge_sessions._REGISTRY["webchat:FriendMessage:user-1"]
@@ -119,7 +105,7 @@ async def test_same_plugin_reregister_evicts_previous_waiter() -> None:
 
 @pytest.mark.asyncio
 async def test_rearm_resets_deadline() -> None:
-    service = SessionWaitService(make_bridge("a", FakeClient()))
+    service = SessionWaitService("a", FakeClient)
     await service.handle("register", register_payload())
     entry = bridge_sessions._REGISTRY["webchat:FriendMessage:user-1"]
     old_deadline = entry.deadline
@@ -135,17 +121,15 @@ async def test_rearm_resets_deadline() -> None:
 
 @pytest.mark.asyncio
 async def test_rearm_rejects_waiter_of_another_plugin() -> None:
-    await SessionWaitService(make_bridge("a", FakeClient())).handle(
-        "register", register_payload()
-    )
-    other = SessionWaitService(make_bridge("b", FakeClient()))
+    await SessionWaitService("a", FakeClient).handle("register", register_payload())
+    other = SessionWaitService("b", FakeClient)
     with pytest.raises(Conflict):
         await other.handle("rearm", {"waiter_id": "w1", "timeout": 5})
 
 
 @pytest.mark.asyncio
 async def test_stop_releases_claim_idempotently() -> None:
-    service = SessionWaitService(make_bridge("a", FakeClient()))
+    service = SessionWaitService("a", FakeClient)
     await service.handle("register", register_payload())
     await service.handle("stop", {"waiter_id": "w1"})
     assert bridge_sessions._REGISTRY == {}
@@ -156,7 +140,7 @@ async def test_stop_releases_claim_idempotently() -> None:
 @pytest.mark.asyncio
 async def test_deadline_expiry_pops_entry_and_notifies_runner() -> None:
     client = FakeClient()
-    service = SessionWaitService(make_bridge("a", client))
+    service = SessionWaitService("a", lambda: client)
     await service.handle("register", register_payload(timeout=0.05))
     await asyncio.sleep(0.15)
     assert bridge_sessions._REGISTRY == {}
@@ -164,15 +148,15 @@ async def test_deadline_expiry_pops_entry_and_notifies_runner() -> None:
 
 
 @pytest.mark.asyncio
-async def test_purge_bridge_sessions_drops_only_own_entries() -> None:
-    bridge_a = make_bridge("a", FakeClient())
-    bridge_b = make_bridge("b", FakeClient())
-    await SessionWaitService(bridge_a).handle("register", register_payload())
-    await SessionWaitService(bridge_b).handle(
+async def test_session_service_close_drops_only_own_entries() -> None:
+    service_a = SessionWaitService("a", FakeClient)
+    service_b = SessionWaitService("b", FakeClient)
+    await service_a.handle("register", register_payload())
+    await service_b.handle(
         "register",
         register_payload(waiter_id="w2", key="other:key", umo_scoped=False),
     )
-    purge_bridge_sessions(bridge_a)
+    service_a.close()
     assert list(bridge_sessions._REGISTRY) == ["other:key"]
 
 
@@ -183,7 +167,7 @@ async def test_interceptor_claims_match_and_stops_event() -> None:
     client = FakeClient(
         matches=[{"waiter_id": "w1", "key": "webchat:FriendMessage:user-1"}]
     )
-    service = SessionWaitService(make_bridge("a", client))
+    service = SessionWaitService("a", lambda: client)
     await service.handle("register", register_payload())
 
     event = FakeCoreEvent()
@@ -201,7 +185,7 @@ async def test_interceptor_skips_unrelated_umo() -> None:
     client = FakeClient(
         matches=[{"waiter_id": "w1", "key": "webchat:FriendMessage:user-1"}]
     )
-    service = SessionWaitService(make_bridge("a", client))
+    service = SessionWaitService("a", lambda: client)
     await service.handle("register", register_payload())
 
     event = FakeCoreEvent()
@@ -216,7 +200,7 @@ async def test_interceptor_without_match_leaves_event_alone() -> None:
     from tests.unit.test_sdk_bridge import FakeCoreEvent
 
     client = FakeClient(matches=[])
-    service = SessionWaitService(make_bridge("a", client))
+    service = SessionWaitService("a", lambda: client)
     await service.handle("register", register_payload())
 
     event = FakeCoreEvent()

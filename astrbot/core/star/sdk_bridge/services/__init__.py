@@ -14,7 +14,7 @@ from .llm import LLMGenerateService
 from .messages import MessageSendService
 from .plugins import PluginInspectService
 from .render import RenderImageService
-from .sessions import SessionLocaleService, SessionWaitService, purge_bridge_sessions
+from .sessions import SessionLocaleService, SessionWaitService
 from .speech import SpeechSynthesizeService, SpeechTranscribeService
 from .storage import StorageService
 from .tools import ToolRegisterService
@@ -42,5 +42,4 @@ __all__ = [
     "ToolRegisterService",
     "WebRouteService",
     "dispatch_capability",
-    "purge_bridge_sessions",
 ]

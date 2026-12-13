@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from types import ModuleType
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
@@ -26,6 +27,13 @@ class PluginContributor(TypedDict):
 
 
 type PluginFunding = dict[str, str | list[str]]
+
+
+class PluginRuntimeKind(StrEnum):
+    """Core runtime responsible for an installation, independent of transport."""
+
+    IN_PROCESS = "in_process"
+    SDK = "sdk"
 
 
 @dataclass
@@ -106,6 +114,9 @@ class StarMetadata:
 
     services: list[str] = field(default_factory=list)
     """Service names discovered from stubs or published during initialization."""
+
+    runtime_kind: PluginRuntimeKind = PluginRuntimeKind.IN_PROCESS
+    """Runtime selected for this installation, even while it is disabled."""
 
     @property
     def plugin_id(self) -> str:

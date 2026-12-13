@@ -9,12 +9,12 @@ from astrbot_sdk.context import RuntimeMode
 from astrbot_sdk.errors import NotFound
 from astrbot_sdk.render import RenderOptions, TextRenderOptions
 
-from astrbot.core.star.sdk_bridge import SDKPluginBridge
 from astrbot.core.star.sdk_bridge.services.assets import AssetStore
 from astrbot.core.star.sdk_bridge.services.plugins import PluginInspectService
 from astrbot.core.star.sdk_bridge.services.render import RenderImageService
-from astrbot.core.star.star import StarMetadata, star_registry
+from astrbot.core.star.star import PluginRuntimeKind, StarMetadata, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
+from tests.unit.sdk_runtime import SDKTestPlugin
 from tests.unit.test_sdk_bridge import FakeCoreEvent, FakeKVStore
 
 
@@ -34,6 +34,7 @@ async def test_plugin_inspect_lists_registry() -> None:
         desc="sdk plugin",
         version="0.1.0",
         module_path="sdk_bridge.sdk_one",
+        runtime_kind=PluginRuntimeKind.SDK,
         activated=True,
     )
     star_registry.extend([legacy, sdk])
@@ -150,7 +151,7 @@ async def test_bridge_plugins_render_end_to_end(
         FakeKVStore(),
     )
     monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        "astrbot.core.star.runtime.sdk._asset_root",
         lambda: tmp_path / "assets",
     )
 
@@ -159,7 +160,7 @@ async def test_bridge_plugins_render_end_to_end(
     context = MagicMock()
     context.html_renderer.render_t2i = AsyncMock(return_value=str(image))
 
-    bridge = SDKPluginBridge(plugin_root, context)
+    bridge = SDKTestPlugin(plugin_root, context)
     try:
         await bridge.start()
         handlers = star_handlers_registry.star_handlers_map

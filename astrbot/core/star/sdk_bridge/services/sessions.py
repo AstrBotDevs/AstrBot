@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from sys import maxsize
 from typing import TYPE_CHECKING, Any
@@ -14,10 +15,11 @@ from astrbot.core import logger
 from ..convert import to_sdk_event, to_umo_string
 
 if TYPE_CHECKING:
+    from astrbot_sdk.runtime.stdio_client import StdioPluginClient
+
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
 
-    from ..bridge import SDKPluginBridge
 
 # Round-trip budget for one consider call; it runs inside the inbound
 # message pipeline, so a stuck Runner must not stall message delivery.
@@ -32,16 +34,15 @@ class _WaitEntry:
     umo_str: str
     umo_scoped: bool
     waiter_id: str
-    bridge: SDKPluginBridge
+    owner: SessionWaitService
     timeout: float
     deadline: asyncio.Task[None] | None = None
 
 
-# Global session-key registry shared by all bridges. Waiters are scarce, so
+# Global session-key registry shared by all plugins. Waiters are scarce, so
 # linear scans over values are fine and keep claiming order deterministic.
 _REGISTRY: dict[str, _WaitEntry] = {}
 _CLAIM_LOCK = asyncio.Lock()
-_INTERCEPTOR_REGISTERED = False
 
 
 def ensure_interceptor_registered() -> None:
@@ -51,13 +52,7 @@ def ensure_interceptor_registered() -> None:
     empty. It is anchored on a pseudo star_map entry (never listed as a
     plugin) so the activation filter lets it run.
     """
-    global _INTERCEPTOR_REGISTERED
-    if _INTERCEPTOR_REGISTERED:
-        return
-    from astrbot.core.star.filter.event_message_type import (
-        EventMessageType,
-        EventMessageTypeFilter,
-    )
+    from astrbot.core.star.filter.event_message_type import EventMessageType
     from astrbot.core.star.star import StarMetadata, star_map
     from astrbot.core.star.star_handler import (
         EventType,
@@ -73,19 +68,23 @@ def ensure_interceptor_registered() -> None:
             reserved=True,
             activated=True,
         )
-    star_handlers_registry.append(
-        StarHandlerMetadata(
-            event_type=EventType.AdapterMessageEvent,
-            handler_full_name=f"{module_path}_session_wait",
-            handler_name="session_wait_interceptor",
-            handler_module_path=module_path,
-            handler=_session_wait_interceptor,
-            event_filters=[EventMessageTypeFilter(EventMessageType.ALL)],
-            desc="SDK session wait interceptor",
-            extras_configs={"priority": maxsize},
-        )
+    handler = StarHandlerMetadata.create(
+        EventType.AdapterMessageEvent,
+        _session_wait_interceptor,
+        module_path=module_path,
+        handler_id="session_wait",
+        name="session_wait_interceptor",
+        desc="SDK session wait interceptor",
+        extras={"priority": maxsize},
     )
-    _INTERCEPTOR_REGISTERED = True
+    # A full plugin reload clears the registry without unloading this module.
+    if (
+        star_handlers_registry.get_handler_by_full_name(handler.handler_full_name)
+        is not None
+    ):
+        return
+    handler.add_message_filters(message_types=EventMessageType.ALL)
+    star_handlers_registry.append(handler)
 
 
 async def _session_wait_interceptor(event: AstrMessageEvent, **_kwargs: Any) -> None:
@@ -102,33 +101,33 @@ async def _session_wait_interceptor(event: AstrMessageEvent, **_kwargs: Any) -> 
         if not candidates:
             return
         sdk_event = to_sdk_event(event)
-        bridges = {id(entry.bridge): entry.bridge for entry in candidates}
-        matched: dict[int, set[tuple[str, str]]] = {}
-        for bridge_id, bridge in bridges.items():
+        owners = dict.fromkeys(entry.owner for entry in candidates)
+        matched: dict[SessionWaitService, set[tuple[str, str]]] = {}
+        for owner in owners:
             try:
-                client = bridge._require_client()
+                client = owner.client()
                 result = await client.session_consider(
                     sdk_event,
                     timeout=_CONSIDER_TIMEOUT,
                 )
             except Exception:
-                # A bridge that cannot answer consider is gone or stuck; its
+                # A Runner that cannot answer consider is gone or stuck; its
                 # waiters can never be delivered, so drop them loudly.
                 logger.warning(
                     "session consider failed for SDK plugin %s; purging its waits",
-                    bridge.plugin_id,
+                    owner.plugin_id,
                     exc_info=True,
                 )
-                purge_bridge_sessions(bridge)
+                owner.close()
                 continue
-            matched[bridge_id] = {
+            matched[owner] = {
                 (str(item.get("waiter_id")), str(item.get("key")))
                 for item in result.get("matches", [])
             }
         for entry in candidates:
             if _REGISTRY.get(entry.key) is not entry:
                 continue  # expired or evicted while considers were in flight
-            if (entry.waiter_id, entry.key) in matched.get(id(entry.bridge), set()):
+            if (entry.waiter_id, entry.key) in matched.get(entry.owner, set()):
                 await _claim(entry, event, sdk_event)
                 return
 
@@ -140,7 +139,7 @@ async def _claim(
 ) -> None:
     """Deliver one inbound event to its session wait and stop propagation."""
     try:
-        await entry.bridge._require_client().session_matched(
+        await entry.owner.client().session_matched(
             entry.waiter_id,
             sdk_event,
         )
@@ -149,7 +148,7 @@ async def _claim(
         # untouched so the message still reaches normal handlers.
         logger.warning(
             "session delivery failed for SDK plugin %s; dropping the wait",
-            entry.bridge.plugin_id,
+            entry.owner.plugin_id,
             exc_info=True,
         )
         _remove(entry)
@@ -172,17 +171,6 @@ def _remove(entry: _WaitEntry) -> None:
         _REGISTRY.pop(entry.key, None)
 
 
-def purge_bridge_sessions(bridge: SDKPluginBridge) -> None:
-    """Drop every session wait owned by one bridge (stop/crash cleanup).
-
-    Args:
-        bridge: Bridge whose waiters should be removed.
-    """
-    for entry in list(_REGISTRY.values()):
-        if entry.bridge is bridge:
-            _remove(entry)
-
-
 async def _expire(key: str, entry: _WaitEntry, delay: float) -> None:
     """Expire one waiter after its deadline and notify the Runner."""
     try:
@@ -194,11 +182,11 @@ async def _expire(key: str, entry: _WaitEntry, delay: float) -> None:
     _REGISTRY.pop(key, None)
     logger.debug(
         "session wait expired: plugin=%s waiter=%s",
-        entry.bridge.plugin_id,
+        entry.owner.plugin_id,
         entry.waiter_id,
     )
     with contextlib.suppress(Exception):
-        await entry.bridge._require_client().session_timeout(entry.waiter_id)
+        await entry.owner.client().session_timeout(entry.waiter_id)
 
 
 class SessionLocaleService:
@@ -238,13 +226,15 @@ class SessionWaitService:
 
     capability_id = "message.wait"
 
-    def __init__(self, bridge: SDKPluginBridge) -> None:
-        """Initialize the service.
+    def __init__(self, plugin_id: str, client: Callable[[], StdioPluginClient]) -> None:
+        self.plugin_id = plugin_id
+        self.client = client
 
-        Args:
-            bridge: Owning bridge used to reach the calling Runner.
-        """
-        self._bridge = bridge
+    def close(self) -> None:
+        """Release every claim and timeout for this Runner connection."""
+        for entry in list(_REGISTRY.values()):
+            if entry.owner is self:
+                _remove(entry)
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Serve one session wait operation."""
@@ -257,10 +247,10 @@ class SessionWaitService:
         raise NotFound(f"unknown session operation: {operation}")
 
     def _find_entry(self, waiter_id: str) -> _WaitEntry:
-        """Look up one entry owned by this bridge or fail loudly."""
+        """Look up one entry owned by this service or fail loudly."""
         for entry in _REGISTRY.values():
             if entry.waiter_id == waiter_id:
-                if entry.bridge is not self._bridge:
+                if entry.owner is not self:
                     raise Conflict(
                         f"session waiter belongs to another plugin: {waiter_id}"
                     )
@@ -280,28 +270,28 @@ class SessionWaitService:
         ensure_interceptor_registered()
         existing = _REGISTRY.get(key)
         if existing is not None:
-            if existing.bridge is not self._bridge:
+            if existing.owner is not self:
                 raise Conflict(
                     f"session is already claimed by plugin "
-                    f"{existing.bridge.plugin_id}: {key}"
+                    f"{existing.owner.plugin_id}: {key}"
                 )
             # Same-plugin re-registration evicts the previous waiter, mirroring
             # the in-process waiter overwrite semantics.
             _remove(existing)
-            with contextlib.suppress(Exception):
-                await existing.bridge._require_client().session_timeout(
-                    existing.waiter_id
-                )
         entry = _WaitEntry(
             key=key,
             umo_str=to_umo_string(umo),
             umo_scoped=bool(payload.get("umo_scoped")),
             waiter_id=waiter_id,
-            bridge=self._bridge,
+            owner=self,
             timeout=float(timeout),
         )
         entry.deadline = asyncio.create_task(_expire(key, entry, entry.timeout))
         _REGISTRY[key] = entry
+        if existing is not None:
+            # Never leave the key unclaimed while notifying the previous waiter.
+            with contextlib.suppress(Exception):
+                await self.client().session_timeout(existing.waiter_id)
         return {"ok": True}
 
     async def _rearm(self, payload: dict[str, Any]) -> Any:
@@ -320,6 +310,6 @@ class SessionWaitService:
         """Release one waiter's session claim (idempotent)."""
         waiter_id = str(payload.get("waiter_id") or "")
         for entry in list(_REGISTRY.values()):
-            if entry.waiter_id == waiter_id and entry.bridge is self._bridge:
+            if entry.waiter_id == waiter_id and entry.owner is self:
                 _remove(entry)
         return {"ok": True}

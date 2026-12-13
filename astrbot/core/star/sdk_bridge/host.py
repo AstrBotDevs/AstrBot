@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from .convert import SDK_EVENT_EXTRA_KEY
+from .services import (
+    AgentRunService,
+    AgentSessionService,
+    AssetTransferService,
+    ConversationReadService,
+    ConversationWriteService,
+    DecisionModelService,
+    LLMEmbedService,
+    LLMGenerateService,
+    MessageSendService,
+    PluginInspectService,
+    RenderImageService,
+    SessionLocaleService,
+    SessionWaitService,
+    SpeechSynthesizeService,
+    SpeechTranscribeService,
+    StorageService,
+    dispatch_capability,
+)
+from .services.llm import RerankService
+from .services.plugin_service import ServiceCallService
+from .services.plugins import PluginReloadService
+
+if TYPE_CHECKING:
+    import logging
+
+    from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
+    from astrbot_sdk.events import MessageEvent
+    from astrbot_sdk.runtime.stdio_client import StdioPluginClient
+
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.context import Context
+
+    from .bindings import PluginBindings
+    from .services import AssetStore, HostService
+
+
+@dataclass(slots=True, kw_only=True, eq=False)
+class PluginHost:
+    """Provide one installation's capability services and invocation scopes.
+
+    The client accessor resolves the current connection after a restart. Source
+    tokens, waiters and Agent handles belong only to the Runner that created them.
+    """
+
+    plugin_id: str
+    module_path: str
+    context: Context
+    grants: CapabilitySet
+    assets: AssetStore
+    client: Callable[[], StdioPluginClient]
+    logger: logging.Logger
+    reload_plugin: Callable[[str], Awaitable[tuple[bool, str | None]]]
+    ready: bool = field(default=False, init=False)
+    services: dict[str, HostService] = field(default_factory=dict, init=False)
+    plugin_services: ServiceCallService = field(init=False)
+    _sources: dict[str, AstrMessageEvent] = field(default_factory=dict, init=False)
+
+    def build_services(self, bindings: PluginBindings) -> None:
+        """Wire services before the Runner invokes its startup hooks.
+
+        Args:
+            bindings: Registration services bound to this installation.
+        """
+        self.plugin_services = ServiceCallService(self)
+        services: tuple[HostService, ...] = (
+            self.plugin_services,
+            StorageService(self.plugin_id),
+            MessageSendService(self.context, self.assets, self._sources, self.client),
+            ConversationReadService(
+                self.context, allow_create=self.grants.has("conversation.write")
+            ),
+            ConversationWriteService(self.context, self.plugin_id, self.assets),
+            AssetTransferService(self.assets),
+            PluginInspectService(),
+            PluginReloadService(
+                self.plugin_id,
+                self.grants.get("plugin.reload"),
+                self.reload_plugin,
+                lambda: self.ready,
+            ),
+            RerankService(self.context),
+            RenderImageService(self.context, self.assets),
+            LLMGenerateService(self.context, self.assets, module_path=self.module_path),
+            LLMEmbedService(self.context),
+            SpeechTranscribeService(self.context, self.assets),
+            SpeechSynthesizeService(self.context, self.assets),
+            bindings.tools,
+            AgentRunService(self.context, self.module_path, self.assets),
+            AgentSessionService(self.context, self.assets, self._sources),
+            DecisionModelService(self.context),
+            SessionLocaleService(self.context),
+            SessionWaitService(self.plugin_id, self.client),
+            bindings.web,
+        )
+        self.services = {service.capability_id: service for service in services}
+
+    async def dispatch(
+        self,
+        grant: CapabilityGrant,
+        operation: str,
+        payload: dict[str, Any],
+    ) -> Any:
+        """Route an authorized call to its Host service.
+
+        Args:
+            grant: Grant verified by the client for the current connection.
+            operation: Operation within the capability namespace.
+            payload: Decoded operation input.
+
+        Returns:
+            Operation result encoded by the client.
+        """
+        return await dispatch_capability(
+            self.services,
+            grant.id,
+            operation,
+            payload,
+            plugin_id=self.plugin_id,
+            logger=self.logger,
+        )
+
+    @contextmanager
+    def event_scope(
+        self,
+        event: AstrMessageEvent,
+        sdk_event: MessageEvent | None,
+    ) -> Iterator[MessageEvent | None]:
+        """Bind an invocation-scoped source reference and commit public writes.
+
+        Args:
+            event: Host-owned event, including its effective privileges.
+            sdk_event: Portable event delivered to the Runner.
+
+        Yields:
+            The SDK event, with a temporary source reference if granted.
+        """
+        token = None
+        if sdk_event is not None and (
+            self.grants.has("agent.run") or self.grants.has("message.send")
+        ):
+            token = uuid4().hex
+            self._sources[token] = event
+            sdk_event = replace(sdk_event, _source_token=token)
+        try:
+            yield sdk_event
+        finally:
+            if token is not None:
+                self._sources.pop(token, None)
+            # Only terminal success frames carry writes. Keep public keys
+            # separate from AstrBot's internal event extras.
+            if sdk_event is not None and sdk_event._extra_writes:
+                event.set_extra(
+                    SDK_EVENT_EXTRA_KEY,
+                    {
+                        **event.get_extra(SDK_EVENT_EXTRA_KEY, {}),
+                        **sdk_event._extra_writes,
+                    },
+                )
+
+    async def clear_runner_state(self) -> None:
+        """Revoke connection-owned handles before reconnecting or shutting down."""
+        self.ready = False
+        self._sources.clear()
+        waits = self.services.get("message.wait")
+        if isinstance(waits, SessionWaitService):
+            waits.close()
+        agent = self.services.get("agent.run")
+        if isinstance(agent, AgentSessionService):
+            await agent.close()

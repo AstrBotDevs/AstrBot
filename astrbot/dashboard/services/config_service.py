@@ -1167,12 +1167,9 @@ class ConfigFileService:
         metadata.config.save_config(post_configs)
         try:
             plugin_manager = self.core_lifecycle.plugin_manager
-            if (getattr(metadata, "module_path", None) or "").startswith("sdk_bridge."):
-                success, error_message = await plugin_manager.reload(
-                    plugin_name, config_only=True
-                )
-            else:
-                success, error_message = await plugin_manager.reload(plugin_name)
+            success, error_message = await plugin_manager.reload(
+                plugin_name, config_only=True
+            )
         except Exception as exc:
             logger.exception(
                 f"Failed to reload plugin {plugin_name} after saving its configuration."

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 
@@ -12,6 +13,9 @@ from ..convert import to_core_chain, to_core_message_type
 from .assets import AssetStore
 
 if TYPE_CHECKING:
+    from astrbot_sdk.runtime.stdio_client import StdioPluginClient
+
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
 
 
@@ -24,27 +28,30 @@ class MessageSendService:
         self,
         context: Context,
         store: AssetStore,
-        bridge: Any = None,
+        sources: Mapping[str, AstrMessageEvent],
+        client: Callable[[], StdioPluginClient],
     ) -> None:
         """Initialize the service.
 
         Args:
             context: AstrBot star context used for platform access.
             store: Asset store used to resolve asset references.
-            bridge: Owner of the active event and stream tokens.
+            sources: Events associated with active invocation tokens.
+            client: Resolve the Runner owning the outbound stream.
         """
         self._context = context
         self._store = store
-        self._bridge = bridge
+        self._sources = sources
+        self._client = client
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Serve the send operation."""
-        if operation == "send_streaming" and self._bridge is not None:
-            source = self._bridge._agent_sources.get(payload.get("source_token"))
+        if operation == "send_streaming":
+            source = self._sources.get(payload.get("source_token"))
             token = payload.get("token")
             if source is None or not isinstance(token, str) or not token:
                 raise InvalidRequest("Missing or expired stream source")
-            client = self._bridge._require_client()
+            client = self._client()
 
             async def chunks():
                 async with aclosing(client.outbound_stream(token)) as stream:
