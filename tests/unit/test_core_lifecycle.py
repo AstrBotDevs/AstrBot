@@ -831,7 +831,7 @@ class TestAstrBotCoreLifecycleRestart:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "scenario", ["shutdown_first", "reload_first", "cancel_reload"]
+        "scenario", ["shutdown_first", "reload_first", "cancel_reload", "cancel_early"]
     )
     async def test_reload_overlapping_shutdown(self, monkeypatch, scenario):
         """Shutdown owns pending cleanup even if reload already removed the adapter."""
@@ -867,7 +867,12 @@ class TestAstrBotCoreLifecycleRestart:
             else manager.reload(config)
         )
         try:
-            await asyncio.wait_for(closing.wait(), timeout=2)
+            if scenario == "cancel_early":
+                # Cancel at the first suspension point in reload.
+                await asyncio.sleep(0)
+                first.cancel()
+            else:
+                await asyncio.wait_for(closing.wait(), timeout=2)
             if scenario == "shutdown_first":
                 await manager.reload(config)
                 await manager.load_platform({**config, "id": "new"})
@@ -882,11 +887,41 @@ class TestAstrBotCoreLifecycleRestart:
             assert not manager.get_insts()
         finally:
             release.set()
-            if scenario == "cancel_reload":
+            if scenario in {"cancel_reload", "cancel_early"}:
                 with pytest.raises(asyncio.CancelledError):
                     await first
             else:
                 await first
+
+    @pytest.mark.asyncio
+    async def test_restart_after_cancelled_shutdown(self, mock_log_broker, mock_db):
+        """A cancelled restart must not prevent the next request from rebooting."""
+        lifecycle = AstrBotCoreLifecycle(mock_log_broker, mock_db)
+        lifecycle.provider_manager = AsyncMock()
+        lifecycle.kb_manager = AsyncMock()
+        lifecycle.dashboard_shutdown_event = asyncio.Event()
+        manager = PlatformManager(
+            {"platform": [], "platform_settings": {}}, asyncio.Queue()
+        )
+        lifecycle.platform_manager = manager
+        closing = asyncio.Event()
+
+        async def terminate():
+            closing.set()
+            await asyncio.Event().wait()
+
+        manager.platform_insts.append(
+            SimpleNamespace(client_self_id="bot", terminate=terminate)
+        )
+        with patch("astrbot.core.core_lifecycle.threading") as threads:
+            restart = asyncio.create_task(lifecycle.restart())
+            await asyncio.wait_for(closing.wait(), timeout=2)
+            restart.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await restart
+            threads.Thread.return_value.start.assert_not_called()
+            await asyncio.wait_for(lifecycle.restart(), timeout=2)
+            threads.Thread.return_value.start.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_overlapping_shutdowns_close_webchat_once(self):
