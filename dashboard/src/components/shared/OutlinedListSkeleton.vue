@@ -18,8 +18,12 @@
             <div class="sk-block outlined-list-skeleton__title" />
           </div>
           <div class="sk-block outlined-list-skeleton__desc" />
+          <div class="sk-block outlined-list-skeleton__meta" />
         </div>
-        <div class="sk-block outlined-list-skeleton__action" />
+        <div class="outlined-list-skeleton__actions">
+          <div class="sk-block outlined-list-skeleton__icon" />
+          <div class="sk-block outlined-list-skeleton__control" />
+        </div>
       </div>
     </v-card>
   </div>
@@ -88,11 +92,31 @@ defineProps({
   width: 72%;
   max-width: 560px;
   height: 14px;
+  margin-bottom: 8px;
 }
 
-.outlined-list-skeleton__action {
+.outlined-list-skeleton__meta {
+  width: 38%;
+  max-width: 280px;
+  height: 12px;
+}
+
+.outlined-list-skeleton__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
-  width: 88px;
+}
+
+.outlined-list-skeleton__icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+.outlined-list-skeleton__control {
+  width: 44px;
   height: 32px;
+  border-radius: 6px;
 }
 </style>
