@@ -639,42 +639,95 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cancel_first", [False, True])
-async def test_independent_group_inputs_keep_admission_order(runtime, cancel_first):
-    """A slow first input must not lose its place or strand later inputs on cancellation."""
+@pytest.mark.parametrize(
+    "scenario", ["ordered", "cancel_head", "cancel_middle", "error", "other_group"]
+)
+async def test_independent_group_inputs_keep_admission_order(
+    runtime, monkeypatch, scenario
+):
+    """Exercise reservations for independent inputs arriving in an idle group."""
+    from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
+
     runtime.context.get_config()["platform_settings"]["unique_session"] = False
     platform = PlatformMetadata(id="target", name="aiocqhttp", description="Target")
+    queue = runtime.context.get_event_queue()
+    resume = asyncio.Event()
 
-    def group_input(sender):
+    async def submit(sender, room="room", *, pause=False):
         message = AstrBotMessage()
         message.type = MessageType.GROUP_MESSAGE
-        message.group_id = "room"
+        message.group_id = room
         message.self_id = "bot"
         message.sender = MessageMember(user_id=sender)
-        message.message = [Plain(f"/llm {sender}")]
-        return AstrMessageEvent(f"/llm {sender}", message, platform, "room")
+        text = f"/llm {sender}"
+        message.message = [Plain(text)]
+        event = AstrMessageEvent(text, message, platform, room)
+        started = asyncio.get_running_loop().create_future()
 
-    first, second = group_input("alice"), group_input("bob")
-    started = asyncio.get_running_loop().create_future()
-    resume, ready = asyncio.Event(), asyncio.Event()
+        async def typing():
+            started.set_result(asyncio.current_task())
+            if pause:
+                await resume.wait()
 
-    async def slow_typing():
-        started.set_result(asyncio.current_task())
-        await resume.wait()
+        event.send_typing = typing
+        await queue.put(event)
+        return event, await asyncio.wait_for(started, 2)
 
-    async def fast_typing():
-        ready.set()
+    first, head = await submit("alice", pause=True)
+    second, middle = await submit("bob")
+    expected = [first, second]
+    if scenario == "cancel_head":
+        head.cancel()
+        expected = [second]
+    elif scenario == "cancel_middle":
+        third, _ = await submit("carol")
+        middle.cancel()
+        await asyncio.wait_for(asyncio.gather(middle, return_exceptions=True), 2)
+        assert not runtime.events
+        expected = [first, third]
+    elif scenario == "error":
+        prepare = internal.prepare_agent_input
+        sending, release = asyncio.Event(), asyncio.Event()
 
-    first.send_typing = slow_typing
-    second.send_typing = fast_typing
-    queue = runtime.context.get_event_queue()
-    await queue.put(first)
-    first_task = await asyncio.wait_for(started, 2)
-    await queue.put(second)
-    await asyncio.wait_for(ready.wait(), 2)
-    if cancel_first:
-        first_task.cancel()
-    else:
+        async def fail_first(context, event, **kwargs):
+            if event is first:
+                raise RuntimeError("preparation failed")
+            return await prepare(context, event, **kwargs)
+
+        async def slow_error_reply(chain):
+            sending.set()
+            await release.wait()
+
+        monkeypatch.setattr(internal, "prepare_agent_input", fail_first)
+        first.send = slow_error_reply
         resume.set()
+        await asyncio.wait_for(sending.wait(), 2)
+        await asyncio.wait_for(runtime.started.wait(), 2)
+        assert runtime.events == [second]
+        release.set()
+        expected = [second]
+    elif scenario == "other_group":
+        # The fixture normally shares one conversation ID across all inputs.
+        manager = runtime.context.conversation_manager
+        rooms = {}
+
+        async def conversation_for(origin):
+            rooms.setdefault(
+                origin,
+                SimpleNamespace(
+                    cid=origin, user_id=origin, history="[]", token_usage=0
+                ),
+            )
+            return origin
+
+        manager.get_curr_conversation_id.side_effect = conversation_for
+        manager.get_conversation.side_effect = lambda source, cid: rooms[cid]
+        other, task = await submit("carol", "other")
+        await asyncio.wait_for(task, 2)
+        assert runtime.events == [other]
+        expected = [other, first, second]
+
+    resume.set()
     await asyncio.wait_for(runtime.drain(), 2)
-    assert runtime.events == ([second] if cancel_first else [first, second])
+    assert runtime.events == expected
+    assert not runtime.agent_stage._group_admissions
