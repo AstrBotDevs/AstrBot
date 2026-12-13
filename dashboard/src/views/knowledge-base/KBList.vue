@@ -1,10 +1,11 @@
 <template>
   <div class="kb-list-page">
-    <OutlinedListSkeleton
-      v-if="loading && kbList.length === 0"
-      :count="5"
-      :pending="!showListSkeleton"
-    />
+    <template v-if="loading && kbList.length === 0">
+      <OutlinedListSkeleton :count="5" :pending="!showListSkeleton" />
+      <span v-if="showListSkeleton" class="d-sr-only" role="status">
+        {{ sharedTm('loading') }}
+      </span>
+    </template>
 
     <div v-else-if="loadError && kbList.length === 0" class="empty-state">
       <v-icon size="72" color="error">mdi-alert-circle-outline</v-icon>
@@ -258,6 +259,7 @@ import { useDelayedLoading } from '@/composables/useDelayedLoading'
 import OutlinedListSkeleton from '@/components/shared/OutlinedListSkeleton.vue'
 
 const { tm: t } = useModuleI18n('features/knowledge-base/index')
+const { tm: sharedTm } = useModuleI18n('core.shared')
 const router = useRouter()
 
 // 状态

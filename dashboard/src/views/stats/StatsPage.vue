@@ -10,10 +10,12 @@
         {{ errorMessage }}
       </v-alert>
 
-      <StatsPageSkeleton
-        v-if="loading && !baseStats"
-        :pending="!showStatsSkeleton"
-      />
+      <template v-if="loading && !baseStats">
+        <StatsPageSkeleton :pending="!showStatsSkeleton" />
+        <span v-if="showStatsSkeleton" class="d-sr-only" role="status">
+          {{ sharedTm('loading') }}
+        </span>
+      </template>
 
       <template v-else>
         <div class="overview-grid">
@@ -68,7 +70,10 @@
                 :options="messageChartOptions"
                 :series="messageChartSeries"
               />
-              <div v-if="messageTrendEmpty" class="chart-empty-overlay">
+              <div
+                v-if="!errorMessage && baseStats && messageTrendEmpty"
+                class="chart-empty-overlay"
+              >
                 {{ t('empty.messageTrend') }}
               </div>
             </div>
@@ -338,6 +343,7 @@ interface ProviderTokenStatsResponse {
 
 const { locale, t: globalT } = useI18n()
 const { tm: t } = useModuleI18n('features/stats')
+const { tm: sharedTm } = useModuleI18n('core.shared')
 const theme = useTheme()
 const loading = ref(true)
 const errorMessage = ref('')

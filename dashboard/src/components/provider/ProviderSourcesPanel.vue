@@ -85,24 +85,26 @@
       />
     </div>
 
-    <div
-      v-if="loading && displayedProviderSources.length === 0"
-      class="provider-sources-list provider-sources-list--skeleton"
-      :class="{ 'provider-sources-list--pending': !showSkeleton }"
-      aria-hidden="true"
-    >
+    <template v-if="loading && displayedProviderSources.length === 0">
       <div
-        v-for="n in 5"
-        :key="`provider-skeleton-${n}`"
-        class="provider-source-item provider-source-item--skeleton"
+        class="provider-sources-list provider-sources-list--skeleton"
+        :class="{ 'provider-sources-list--pending': !showSkeleton }"
+        aria-hidden="true"
       >
-        <div class="sk-block provider-skeleton-avatar" />
-        <div class="provider-source-item__content">
-          <div class="sk-block provider-skeleton-title" />
-          <div class="sk-block provider-skeleton-sub" />
+        <div
+          v-for="n in 5"
+          :key="`provider-skeleton-${n}`"
+          class="provider-source-item provider-source-item--skeleton"
+        >
+          <div class="sk-block provider-skeleton-avatar" />
+          <div class="provider-source-item__content">
+            <div class="sk-block provider-skeleton-title" />
+            <div class="sk-block provider-skeleton-sub" />
+          </div>
         </div>
       </div>
-    </div>
+      <span v-if="showSkeleton" class="d-sr-only" role="status">{{ tm('providerSources.loading') }}</span>
+    </template>
 
     <div v-else-if="displayedProviderSources.length > 0" class="provider-sources-list">
       <button

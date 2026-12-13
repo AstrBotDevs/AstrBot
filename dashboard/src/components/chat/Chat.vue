@@ -172,6 +172,11 @@
               <div class="sk-block session-skeleton-line" />
             </div>
           </template>
+          <span
+            v-if="sessionsExpanded && showSessionSkeleton"
+            class="d-sr-only"
+            role="status"
+          >{{ tm("conversation.loading") }}</span>
           <div
             v-for="session in sidebarSessions"
             v-show="sessionsExpanded"

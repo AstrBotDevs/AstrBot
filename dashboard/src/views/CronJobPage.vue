@@ -41,11 +41,12 @@
         </div>
 
         <section class="task-surface">
-          <OutlinedListSkeleton
-            v-if="loading && !jobs.length"
-            :count="5"
-            :pending="!showJobsSkeleton"
-          />
+          <template v-if="loading && !jobs.length">
+            <OutlinedListSkeleton :count="5" :pending="!showJobsSkeleton" />
+            <span v-if="showJobsSkeleton" class="d-sr-only" role="status">
+              {{ sharedTm('loading') }}
+            </span>
+          </template>
 
           <div v-else-if="!jobs.length" class="text-center pa-8">
             <v-icon size="64" color="grey-lighten-1">
@@ -405,6 +406,7 @@ import StyledMenu from "@/components/shared/StyledMenu.vue";
 import UmoSelector from "@/components/shared/UmoSelector.vue";
 
 const { tm } = useModuleI18n("features/cron");
+const { tm: sharedTm } = useModuleI18n("core.shared");
 const theme = useTheme();
 
 const isDark = computed(() => theme.global.current.value.dark);

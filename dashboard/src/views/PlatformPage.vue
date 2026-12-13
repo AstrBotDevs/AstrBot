@@ -79,24 +79,28 @@
                 />
               </div>
 
-              <div
-                v-if="loadingPlatforms && !platforms.length"
-                class="bot-list bot-list--skeleton"
-                :class="{ 'bot-list--pending': !showPlatformSkeleton }"
-                aria-hidden="true"
-              >
+              <template v-if="loadingPlatforms && !platforms.length">
                 <div
-                  v-for="n in 5"
-                  :key="`platform-skeleton-${n}`"
-                  class="bot-list-item bot-list-item--skeleton"
+                  class="bot-list bot-list--skeleton"
+                  :class="{ 'bot-list--pending': !showPlatformSkeleton }"
+                  aria-hidden="true"
                 >
-                  <div class="sk-block platform-skeleton-icon" />
-                  <div class="bot-list-item__copy">
-                    <div class="sk-block platform-skeleton-title" />
-                    <div class="sk-block platform-skeleton-sub" />
+                  <div
+                    v-for="n in 5"
+                    :key="`platform-skeleton-${n}`"
+                    class="bot-list-item bot-list-item--skeleton"
+                  >
+                    <div class="sk-block platform-skeleton-icon" />
+                    <div class="bot-list-item__copy">
+                      <div class="sk-block platform-skeleton-title" />
+                      <div class="sk-block platform-skeleton-sub" />
+                    </div>
                   </div>
                 </div>
-              </div>
+                <span v-if="showPlatformSkeleton" class="d-sr-only" role="status">
+                  {{ sharedTm('loading') }}
+                </span>
+              </template>
 
               <div v-else-if="platforms.length" class="bot-list">
                 <div
@@ -362,6 +366,7 @@ import {
 } from "@/utils/platformUtils";
 
 const { tm } = useModuleI18n("features/platform");
+const { tm: sharedTm } = useModuleI18n("core.shared");
 
 const configData = ref({});
 const metadata = ref({});
