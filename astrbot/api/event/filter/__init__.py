@@ -30,9 +30,6 @@ from astrbot.core.star.register import register_on_llm_response as on_llm_respon
 from astrbot.core.star.register import (
     register_on_llm_tool_respond as on_llm_tool_respond,
 )
-from astrbot.core.star.register import (
-    register_on_message_stream as on_message_stream,
-)
 from astrbot.core.star.register import register_on_platform_loaded as on_platform_loaded
 from astrbot.core.star.register import register_on_plugin_error as on_plugin_error
 from astrbot.core.star.register import register_on_plugin_loaded as on_plugin_loaded
@@ -70,7 +67,6 @@ __all__ = [
     "on_agent_done",
     "on_astrbot_loaded",
     "on_decorating_result",
-    "on_message_stream",
     "on_llm_request",
     "on_llm_response",
     "on_plugin_error",
