@@ -1742,6 +1742,36 @@ async def test_reload_failed_plugin_dependency_install_flow(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["absolute", "directory_link", "metadata.yaml"])
+async def test_failed_reload_rejects_paths_outside_plugin(
+    plugin_manager_pm, tmp_path, monkeypatch, target
+):
+    manager = plugin_manager_pm
+    manager.plugin_config_path = str(tmp_path)
+    plugin = Path(manager.plugin_store_path) / TEST_PLUGIN_DIR
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    name = str(outside) if target == "absolute" else plugin.name
+    if target != "absolute":
+        link = plugin
+        if target == "metadata.yaml":
+            plugin.mkdir()
+            link, outside = plugin / target, outside / target
+            outside.touch()
+        try:
+            link.symlink_to(outside, target_is_directory=outside.is_dir())
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("Windows symlink privilege is unavailable")
+            raise
+    manager.failed_plugin_dict[name] = {"error": "init failed"}
+    monkeypatch.setattr(manager, "load", AsyncMock(return_value=(True, None)))
+
+    success, _ = await manager.reload_failed_plugin(name)
+    assert not success and name in manager.failed_plugin_dict
+
+
+@pytest.mark.asyncio
 async def test_reload_star_only_loads_the_named_star(plugin_manager_pm, monkeypatch):
     context = Context.__new__(Context)
     context._star_manager = plugin_manager_pm
