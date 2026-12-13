@@ -2,6 +2,7 @@ import asyncio
 import base64
 import copy
 import json
+import sys
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +16,10 @@ from astrbot.core.config.default import CONFIG_METADATA_2
 from astrbot.core.provider.entities import ProviderType
 from astrbot.core.provider.headers import DEFAULT_USER_AGENT
 from astrbot.core.provider.manager import ProviderManager
+from astrbot.core.provider.register import provider_cls_map
+from astrbot.core.provider.sources import openai_realtime_tts_api_source
 from astrbot.core.provider.sources.openai_realtime_tts_api_source import (
+    _VERBATIM_INSTRUCTIONS,
     OpenAIRealtimeTTSError,
     ProviderOpenAIRealtimeTTSAPI,
 )
@@ -138,10 +142,11 @@ async def test_realtime_tts_synthesizes_wav_and_sends_ga_protocol(
         captured["headers"] = request.headers
         ws, events = await _handshake_and_collect_client_events(request)
         captured["events"] = events
+        # Split across an odd byte boundary to verify incremental PCM16 stitching.
         await ws.send_json(
             {
                 "type": "response.output_audio.delta",
-                "delta": base64.b64encode(TEST_PCM_PART_1).decode("ascii"),
+                "delta": base64.b64encode(TEST_PCM_PART_1[:-1]).decode("ascii"),
             }
         )
         await ws.send_json(
@@ -150,7 +155,9 @@ async def test_realtime_tts_synthesizes_wav_and_sends_ga_protocol(
         await ws.send_json(
             {
                 "type": "response.output_audio.delta",
-                "delta": base64.b64encode(TEST_PCM_PART_2).decode("ascii"),
+                "delta": base64.b64encode(
+                    TEST_PCM_PART_1[-1:] + TEST_PCM_PART_2
+                ).decode("ascii"),
             }
         )
         await ws.send_json({"type": "response.output_audio.done"})
@@ -161,19 +168,22 @@ async def test_realtime_tts_synthesizes_wav_and_sends_ga_protocol(
         return ws
 
     api_base = await ws_server_factory(handle_ws)
+    passed_headers = copy.deepcopy(custom_headers)
     config_overrides = {
-        "api_base": f"{api_base}/",
+        "api_base": f"{api_base}/realtime?api-version=2025-04-01&model=stale-model",
         "openai-realtime-tts-voice": "marin",
-        "custom_headers": copy.deepcopy(custom_headers),
+        "custom_headers": passed_headers,
     }
-    original_headers = copy.deepcopy(custom_headers)
     provider = provider_factory(config_overrides)
 
     output_path = Path(await provider.get_audio("Hello Realtime TTS"))
 
-    assert custom_headers == original_headers
+    assert passed_headers == custom_headers
     assert captured["path"] == "/v1/realtime"
-    assert captured["query"] == {"model": "gpt-realtime-2.1-mini"}
+    assert captured["query"] == {
+        "api-version": "2025-04-01",
+        "model": "gpt-realtime-2.1-mini",
+    }
     assert captured["headers"]["Authorization"] == "Bearer sk-test-secret"
     assert captured["headers"].getall("User-Agent") == [expected_ua]
     assert "OpenAI-Beta" not in captured["headers"]
@@ -184,13 +194,13 @@ async def test_realtime_tts_synthesizes_wav_and_sends_ga_protocol(
     assert session_update["type"] == "session.update"
     assert session_update["session"]["type"] == "realtime"
     assert session_update["session"]["output_modalities"] == ["audio"]
+    assert session_update["session"]["instructions"] == _VERBATIM_INSTRUCTIONS
     assert session_update["session"]["audio"] == {
         "output": {
             "format": {"type": "audio/pcm", "rate": 24000},
             "voice": "marin",
         }
     }
-    assert "verbatim" in session_update["session"]["instructions"].lower()
     assert item_create == {
         "type": "conversation.item.create",
         "item": {
@@ -209,6 +219,36 @@ async def test_realtime_tts_synthesizes_wav_and_sends_ga_protocol(
         assert wav_file.getsampwidth() == 2
         assert wav_file.getframerate() == 24000
         assert wav_file.readframes(wav_file.getnframes()) == TEST_PCM_FULL
+
+
+@pytest.mark.parametrize(
+    "insecure_base",
+    [
+        "http://api.openai.com/v1",
+        "ws://gateway.example.com/v1/realtime",
+        "http://192.168.1.10:8080/v1",
+    ],
+)
+def test_realtime_tts_rejects_plaintext_non_loopback_api_base(
+    provider_factory, insecure_base
+):
+    with pytest.raises(ValueError, match="requires https:// or wss://"):
+        provider_factory({"api_base": insecure_base})
+
+
+@pytest.mark.parametrize(
+    "loopback_base",
+    [
+        "http://127.0.0.1:8080/v1",
+        "http://localhost:8080/v1",
+        "ws://[::1]:8080/v1/realtime",
+    ],
+)
+def test_realtime_tts_allows_loopback_plaintext_api_base(
+    provider_factory, loopback_base
+):
+    provider = provider_factory({"api_base": loopback_base})
+    assert provider._base_ws_url.startswith("ws://")
 
 
 @pytest.mark.asyncio
@@ -248,31 +288,55 @@ async def test_realtime_tts_handshake_http_error_raises_without_temp_file(
 
 
 @pytest.mark.asyncio
-async def test_realtime_tts_session_error_redacts_api_key_and_writes_no_file(
-    provider_factory, ws_server_factory, tmp_path
-):
-    async def handle_ws(request: web.Request):
-        ws = web.WebSocketResponse()
-        await ws.prepare(request)
-        await ws.send_json({"type": "session.created", "session": {"type": "realtime"}})
-        await ws.receive_str()
-        await ws.send_json(
+@pytest.mark.parametrize(
+    ("event_kind", "server_payload"),
+    [
+        (
+            "session_error",
             {
                 "type": "error",
                 "error": {
-                    "type": "invalid_request_error",
-                    "code": "invalid_voice",
-                    "message": "Invalid voice for key sk-test-secret",
+                    "type": "invalid_request_sk-test-secret",
+                    "code": "bad_sk-test-secret",
+                    "message": "Rejected key sk-test-secret",
                 },
-            }
-        )
+            },
+        ),
+        (
+            "status_reason",
+            {
+                "type": "response.done",
+                "response": {
+                    "status": "incomplete",
+                    "status_details": {"reason": "blocked_sk-test-secret"},
+                },
+            },
+        ),
+    ],
+)
+async def test_realtime_tts_redacts_api_key_in_all_server_error_fields(
+    provider_factory, ws_server_factory, tmp_path, event_kind, server_payload
+):
+    async def handle_ws(request: web.Request):
+        if event_kind == "session_error":
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            await ws.send_json(
+                {"type": "session.created", "session": {"type": "realtime"}}
+            )
+            await ws.receive_str()
+            await ws.send_json(server_payload)
+            await ws.close()
+            return ws
+        ws, _ = await _handshake_and_collect_client_events(request)
+        await ws.send_json(server_payload)
         await ws.close()
         return ws
 
     api_base = await ws_server_factory(handle_ws)
     provider = provider_factory({"api_base": api_base})
 
-    with pytest.raises(OpenAIRealtimeTTSError, match="invalid_voice") as exc_info:
+    with pytest.raises(OpenAIRealtimeTTSError) as exc_info:
         await provider.get_audio("hello")
     assert "sk-test-secret" not in str(exc_info.value)
     assert "[REDACTED]" in str(exc_info.value)
@@ -319,15 +383,20 @@ async def test_realtime_tts_timeout_raises_without_partial_wav(
         ("odd_pcm_bytes", "incomplete PCM16 audio"),
         ("invalid_base64", "invalid base64"),
         ("unsupported_format", "unsupported output audio format"),
+        ("oversized_audio", "exceeded maximum size"),
     ],
 )
 async def test_realtime_tts_rejects_incomplete_or_invalid_audio_without_partial_wav(
     provider_factory,
     ws_server_factory,
     tmp_path,
+    monkeypatch,
     scenario,
     error_match,
 ):
+    if scenario == "oversized_audio":
+        monkeypatch.setattr(openai_realtime_tts_api_source, "_MAX_AUDIO_BYTES", 32)
+
     async def handle_ws(request: web.Request):
         updated_payload = None
         if scenario == "unsupported_format":
@@ -403,6 +472,14 @@ async def test_realtime_tts_rejects_incomplete_or_invalid_audio_without_partial_
                 {"type": "response.output_audio.delta", "delta": "%%%not-base64%%%"}
             )
             await ws.close()
+        elif scenario == "oversized_audio":
+            await ws.send_json(
+                {
+                    "type": "response.output_audio.delta",
+                    "delta": base64.b64encode(TEST_PCM_PART_1).decode("ascii"),
+                }
+            )
+            await ws.close()
         return ws
 
     api_base = await ws_server_factory(handle_ws)
@@ -411,6 +488,36 @@ async def test_realtime_tts_rejects_incomplete_or_invalid_audio_without_partial_
     with pytest.raises(OpenAIRealtimeTTSError, match=error_match):
         await provider.get_audio("hello")
     assert _temp_wavs(tmp_path) == []
+
+
+@pytest.mark.asyncio
+async def test_realtime_tts_temp_dir_mkdir_oserror_raises_provider_error(
+    provider_factory, ws_server_factory, tmp_path, monkeypatch
+):
+    blocked_path = tmp_path / "blocked_temp_file"
+    blocked_path.write_text("not a directory", encoding="utf-8")
+    monkeypatch.setattr(
+        openai_realtime_tts_api_source,
+        "get_astrbot_temp_path",
+        lambda: str(blocked_path),
+    )
+
+    async def handle_ws(request: web.Request):
+        ws, _ = await _handshake_and_collect_client_events(request)
+        await ws.send_json(
+            {
+                "type": "response.output_audio.delta",
+                "delta": base64.b64encode(TEST_PCM_PART_1).decode("ascii"),
+            }
+        )
+        await ws.close()
+        return ws
+
+    api_base = await ws_server_factory(handle_ws)
+    provider = provider_factory({"api_base": api_base})
+
+    with pytest.raises(OpenAIRealtimeTTSError, match="Failed to write"):
+        await provider.get_audio("hello")
 
 
 @pytest.mark.asyncio
@@ -479,9 +586,13 @@ async def test_realtime_tts_cancellation_propagates_and_leaves_no_temp_file(
 
 
 @pytest.mark.asyncio
-async def test_realtime_tts_manager_loads_template_and_keeps_legacy_speech_provider(
-    monkeypatch,
+async def test_realtime_tts_manager_dynamic_import_terminate_and_legacy_warning(
+    ws_server_factory, monkeypatch, tmp_path
 ):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+
     provider_metadata = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"]
     realtime_template = provider_metadata["config_template"]["OpenAI Realtime TTS(API)"]
     legacy_template = provider_metadata["config_template"]["OpenAI TTS(API)"]
@@ -493,9 +604,20 @@ async def test_realtime_tts_manager_loads_template_and_keeps_legacy_speech_provi
     assert legacy_template["type"] == "openai_tts_api"
     assert legacy_template["model"] == "tts-1"
 
+    streaming_started = asyncio.Event()
+
+    async def handle_ws(request: web.Request):
+        ws, _ = await _handshake_and_collect_client_events(request)
+        streaming_started.set()
+        async for _ in ws:
+            pass
+        return ws
+
+    api_base = await ws_server_factory(handle_ws)
     realtime_config = copy.deepcopy(realtime_template)
     realtime_config["enable"] = True
     realtime_config["api_key"] = "test-key"
+    realtime_config["api_base"] = api_base
 
     config = {
         "provider": [realtime_config],
@@ -514,15 +636,35 @@ async def test_realtime_tts_manager_loads_template_and_keeps_legacy_speech_provi
     acm = SimpleNamespace(confs={"default": config}, get_conf=lambda _umo=None: config)
     manager = ProviderManager(acm, None, SimpleNamespace(default_persona="default"))
 
-    await manager.load_provider(copy.deepcopy(realtime_config))
+    # Remove pre-registered entry and module so load_provider must use dynamic_import_provider.
+    module_name = "astrbot.core.provider.sources.openai_realtime_tts_api_source"
+    saved_meta = provider_cls_map.pop("openai_realtime_tts_api", None)
+    saved_module = sys.modules.pop(module_name, None)
+    try:
+        assert "openai_realtime_tts_api" not in provider_cls_map
+        await manager.load_provider(copy.deepcopy(realtime_config))
 
-    provider = manager.inst_map["openai_realtime_tts"]
-    assert isinstance(provider, ProviderOpenAIRealtimeTTSAPI)
-    assert manager.tts_provider_insts == [provider]
-    assert (
-        await manager.get_using_provider_async(ProviderType.TEXT_TO_SPEECH) is provider
-    )
-    await provider.terminate()
+        provider = manager.inst_map["openai_realtime_tts"]
+        assert "openai_realtime_tts_api" in provider_cls_map
+        assert type(provider).__name__ == "ProviderOpenAIRealtimeTTSAPI"
+        assert manager.tts_provider_insts == [provider]
+        assert (
+            await manager.get_using_provider_async(ProviderType.TEXT_TO_SPEECH)
+            is provider
+        )
+
+        # Verify ProviderManager.terminate() closes active Realtime TTS WebSockets.
+        in_flight = asyncio.create_task(provider.get_audio("hello"))
+        await asyncio.wait_for(streaming_started.wait(), timeout=2)
+        await manager.terminate()
+        with pytest.raises(Exception, match="closed before audio completed"):
+            await in_flight
+        assert not provider._active_connections
+    finally:
+        if saved_module is not None:
+            sys.modules[module_name] = saved_module
+        if saved_meta is not None:
+            provider_cls_map["openai_realtime_tts_api"] = saved_meta
 
     warnings: list[tuple] = []
     monkeypatch.setattr(
@@ -540,6 +682,14 @@ async def test_realtime_tts_manager_loads_template_and_keeps_legacy_speech_provi
         },
         {},
     )
+    try:
+        assert len(warnings) == 1
+        assert "2027-01-06" in str(warnings[0])
+        assert "openai_realtime_tts_api" in str(warnings[0])
+    finally:
+        await official_legacy.terminate()
+
+    warnings.clear()
     gateway_legacy = ProviderOpenAITTSAPI(
         {
             "id": "legacy-gateway",
@@ -551,9 +701,6 @@ async def test_realtime_tts_manager_loads_template_and_keeps_legacy_speech_provi
         {},
     )
     try:
-        assert len(warnings) == 1
-        assert "2027-01-06" in str(warnings[0])
-        assert "openai_realtime_tts_api" in str(warnings[0])
+        assert warnings == []
     finally:
-        await official_legacy.terminate()
         await gateway_legacy.terminate()

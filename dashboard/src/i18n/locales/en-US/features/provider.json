@@ -41,7 +41,7 @@
       "model": "Speech model ID (e.g. tts-1). OpenAI is shutting down tts-1, tts-1-hd, and gpt-4o-mini-tts on 2027-01-06; use OpenAI Realtime TTS(API) with gpt-realtime-2.1-mini for OpenAI's official API."
     },
     "openaiRealtimeTtsHints": {
-      "apiBase": "OpenAI API base URL, https://api.openai.com/v1 by default (ws:// and wss:// URLs are also accepted). /realtime is appended unless the URL already ends with it.",
+      "apiBase": "OpenAI API base URL, https://api.openai.com/v1 by default (https:// or wss:// required for remote hosts; http:// and ws:// are only allowed for loopback addresses). /realtime is appended unless the URL already ends with it.",
       "model": "OpenAI Realtime model ID. Defaults to gpt-realtime-2.1-mini."
     },
     "deepseekTtsHints": {

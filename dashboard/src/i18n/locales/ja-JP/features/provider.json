@@ -41,7 +41,7 @@
       "model": "Speech モデル ID（例: tts-1）。OpenAI は 2027-01-06 に tts-1、tts-1-hd、gpt-4o-mini-tts を終了します。OpenAI 公式 API では OpenAI Realtime TTS(API)（gpt-realtime-2.1-mini）を使用してください。"
     },
     "openaiRealtimeTtsHints": {
-      "apiBase": "OpenAI API のベース URL（既定は https://api.openai.com/v1。ws://・wss:// も利用可能）。/realtime で終わらない場合は自動で追加されます。",
+      "apiBase": "OpenAI API のベース URL（既定は https://api.openai.com/v1。リモートホストは https:// または wss:// が必須で、http://・ws:// はループバックのみ許可）。/realtime で終わらない場合は自動で追加されます。",
       "model": "OpenAI Realtime のモデル ID。既定値は gpt-realtime-2.1-mini です。"
     },
     "deepseekTtsHints": {

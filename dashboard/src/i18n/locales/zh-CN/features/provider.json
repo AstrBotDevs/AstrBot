@@ -41,7 +41,7 @@
       "model": "语音模型 ID（如 tts-1）。OpenAI 将于 2027-01-06 下线 tts-1、tts-1-hd 和 gpt-4o-mini-tts；OpenAI 官方 API 请改用 OpenAI Realtime TTS(API)（默认 gpt-realtime-2.1-mini）。"
     },
     "openaiRealtimeTtsHints": {
-      "apiBase": "OpenAI API 基础地址，默认 https://api.openai.com/v1（也支持 ws:// 与 wss://）；自动补全 /realtime，已以 /realtime 结尾则按原样请求。",
+      "apiBase": "OpenAI API 基础地址，默认 https://api.openai.com/v1（远程地址需使用 https:// 或 wss://，仅本地回环地址允许 http:// 或 ws://）；自动补全 /realtime，已以 /realtime 结尾则按原样请求。",
       "model": "OpenAI Realtime 模型 ID，默认为 gpt-realtime-2.1-mini。"
     },
     "deepseekTtsHints": {

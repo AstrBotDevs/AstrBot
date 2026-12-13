@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import ipaddress
 import json
 import math
 import uuid
@@ -34,6 +35,8 @@ _PCM_SAMPLE_RATE = 24000
 _PCM_CHANNELS = 1
 _PCM_SAMPLE_WIDTH = 2
 _MAX_WS_MESSAGE_SIZE = 16 * 1024 * 1024
+# Cap streamed PCM16 output at 128 MiB (~46 minutes at 24 kHz mono PCM16).
+_MAX_AUDIO_BYTES = 128 * 1024 * 1024
 _WS_SCHEME_MAP = {
     "http": "ws",
     "https": "wss",
@@ -52,22 +55,22 @@ class OpenAIRealtimeTTSError(Exception):
     """Raised when OpenAI Realtime TTS cannot produce a complete WAV response."""
 
 
-def _format_error_payload(payload: Any, secret: str) -> str:
+def _redact_secrets(text: str, secrets: tuple[str, ...]) -> str:
+    redacted = text
+    for secret in secrets:
+        if secret and secret in redacted:
+            redacted = redacted.replace(secret, "[REDACTED]")
+    return redacted
+
+
+def _format_error_payload(payload: Any, secrets: tuple[str, ...]) -> str:
     if not isinstance(payload, dict):
         return ""
     parts: list[str] = []
-    err_type = payload.get("type")
-    err_code = payload.get("code")
-    err_message = payload.get("message")
-    if isinstance(err_type, str) and err_type.strip():
-        parts.append(err_type.strip())
-    if isinstance(err_code, str) and err_code.strip():
-        parts.append(err_code.strip())
-    if isinstance(err_message, str) and err_message.strip():
-        message = err_message.strip()
-        if secret and secret in message:
-            message = message.replace(secret, "[REDACTED]")
-        parts.append(message)
+    for field in ("type", "code", "message"):
+        value = payload.get(field)
+        if isinstance(value, str) and value.strip():
+            parts.append(_redact_secrets(value.strip(), secrets))
     return ": ".join(parts)
 
 
@@ -94,8 +97,21 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
         self.api_base = raw_api_base or _DEFAULT_API_BASE
         parsed_base = urlsplit(self.api_base)
         ws_scheme = _WS_SCHEME_MAP.get(parsed_base.scheme.lower())
-        if not ws_scheme or not parsed_base.netloc:
+        hostname = (parsed_base.hostname or "").strip().lower()
+        if not ws_scheme or not parsed_base.netloc or not hostname:
             raise ValueError(f"Invalid OpenAI Realtime API base URL: {self.api_base!r}")
+        if ws_scheme == "ws":
+            is_loopback = hostname == "localhost"
+            if not is_loopback:
+                try:
+                    is_loopback = ipaddress.ip_address(hostname).is_loopback
+                except ValueError:
+                    is_loopback = False
+            if not is_loopback:
+                raise ValueError(
+                    "OpenAI Realtime TTS requires https:// or wss:// for "
+                    f"non-loopback api_base URLs: {self.api_base!r}"
+                )
         base_path = parsed_base.path.rstrip("/")
         if not base_path.endswith("/realtime"):
             base_path = f"{base_path}/realtime"
@@ -122,6 +138,19 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("timeout must be finite and greater than 0")
 
+        secrets: list[str] = []
+        if self.chosen_api_key:
+            secrets.append(self.chosen_api_key)
+        for header_name, header_value in self.request_headers.items():
+            if header_name.lower() == "authorization" and header_value.strip():
+                raw_auth = header_value.strip()
+                secrets.append(raw_auth)
+                if raw_auth.lower().startswith("bearer "):
+                    token = raw_auth[7:].strip()
+                    if token:
+                        secrets.append(token)
+        # Redact longer values before shorter substrings.
+        self._redacted_secrets = tuple(sorted(set(secrets), key=len, reverse=True))
         self._active_connections: set[ClientConnection] = set()
 
     async def _recv_event(self, ws: ClientConnection) -> dict[str, Any]:
@@ -141,7 +170,7 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
                 "OpenAI Realtime TTS received a malformed server event"
             )
         if event.get("type") == "error":
-            detail = _format_error_payload(event.get("error"), self.chosen_api_key)
+            detail = _format_error_payload(event.get("error"), self._redacted_secrets)
             suffix = f": {detail}" if detail else ""
             raise OpenAIRealtimeTTSError(f"OpenAI Realtime TTS session error{suffix}")
         return event
@@ -172,9 +201,12 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
             raise ValueError("OpenAI Realtime TTS text must not be blank")
 
         parsed_ws = urlsplit(self._base_ws_url)
-        query_items = parse_qsl(parsed_ws.query, keep_blank_values=True)
-        if not any(key == "model" for key, _ in query_items):
-            query_items.append(("model", self.model_name))
+        query_items = [
+            (key, value)
+            for key, value in parse_qsl(parsed_ws.query, keep_blank_values=True)
+            if key != "model"
+        ]
+        query_items.append(("model", self.model_name))
         ws_url = urlunsplit(
             (
                 parsed_ws.scheme,
@@ -195,205 +227,261 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
         ):
             additional_headers["Authorization"] = f"Bearer {self.chosen_api_key}"
 
-        pcm_audio = bytearray()
+        temp_dir = Path(get_astrbot_temp_path())
+        output_path = temp_dir / f"openai_realtime_tts_api_{uuid.uuid4().hex}.wav"
+        raw_file = None
+        wav_file: wave.Wave_write | None = None
         sample_rate = _PCM_SAMPLE_RATE
+        total_pcm_bytes = 0
+        trailing_byte = b""
+        completed = False
+
         try:
-            async with asyncio.timeout(self.timeout):
-                async with connect(
-                    ws_url,
-                    additional_headers=additional_headers,
-                    user_agent_header=user_agent,
-                    proxy=self.proxy or True,
-                    open_timeout=self.timeout,
-                    close_timeout=min(self.timeout, 1.0),
-                    max_size=_MAX_WS_MESSAGE_SIZE,
-                ) as ws:
-                    self._active_connections.add(ws)
-                    try:
-                        await self._wait_for_event(ws, "session.created")
-                        await ws.send(
-                            json.dumps(
-                                {
-                                    "type": "session.update",
-                                    "session": {
-                                        "type": "realtime",
-                                        "output_modalities": ["audio"],
-                                        "instructions": _VERBATIM_INSTRUCTIONS,
-                                        "audio": {
-                                            "output": {
-                                                "format": {
-                                                    "type": "audio/pcm",
-                                                    "rate": _PCM_SAMPLE_RATE,
-                                                },
-                                                "voice": self.voice,
-                                            }
+            try:
+                async with asyncio.timeout(self.timeout):
+                    async with connect(
+                        ws_url,
+                        additional_headers=additional_headers,
+                        user_agent_header=user_agent,
+                        proxy=self.proxy or True,
+                        open_timeout=self.timeout,
+                        close_timeout=min(self.timeout, 1.0),
+                        max_size=_MAX_WS_MESSAGE_SIZE,
+                    ) as ws:
+                        self._active_connections.add(ws)
+                        try:
+                            await self._wait_for_event(ws, "session.created")
+                            await ws.send(
+                                json.dumps(
+                                    {
+                                        "type": "session.update",
+                                        "session": {
+                                            "type": "realtime",
+                                            "output_modalities": ["audio"],
+                                            "instructions": _VERBATIM_INSTRUCTIONS,
+                                            "audio": {
+                                                "output": {
+                                                    "format": {
+                                                        "type": "audio/pcm",
+                                                        "rate": _PCM_SAMPLE_RATE,
+                                                    },
+                                                    "voice": self.voice,
+                                                }
+                                            },
                                         },
                                     },
-                                },
-                                ensure_ascii=False,
+                                    ensure_ascii=False,
+                                )
                             )
-                        )
-                        updated_event = await self._wait_for_event(
-                            ws, "session.updated"
-                        )
-                        session_obj = updated_event.get("session")
-                        if isinstance(session_obj, dict):
-                            audio_obj = session_obj.get("audio")
-                            output_obj = (
-                                audio_obj.get("output")
-                                if isinstance(audio_obj, dict)
-                                else None
+                            updated_event = await self._wait_for_event(
+                                ws, "session.updated"
                             )
-                            fmt_obj = (
-                                output_obj.get("format")
-                                if isinstance(output_obj, dict)
-                                else None
-                            )
-                            if isinstance(fmt_obj, dict):
-                                fmt_type = fmt_obj.get("type")
-                                if fmt_type is not None and fmt_type != "audio/pcm":
-                                    raise OpenAIRealtimeTTSError(
-                                        "OpenAI Realtime TTS returned unsupported "
-                                        f"output audio format: {fmt_type!r}"
-                                    )
-                                fmt_rate = fmt_obj.get("rate")
-                                if fmt_rate is not None:
-                                    if (
-                                        isinstance(fmt_rate, bool)
-                                        or not isinstance(fmt_rate, int)
-                                        or fmt_rate <= 0
-                                    ):
+                            session_obj = updated_event.get("session")
+                            if isinstance(session_obj, dict):
+                                audio_obj = session_obj.get("audio")
+                                output_obj = (
+                                    audio_obj.get("output")
+                                    if isinstance(audio_obj, dict)
+                                    else None
+                                )
+                                fmt_obj = (
+                                    output_obj.get("format")
+                                    if isinstance(output_obj, dict)
+                                    else None
+                                )
+                                if isinstance(fmt_obj, dict):
+                                    fmt_type = fmt_obj.get("type")
+                                    if fmt_type is not None and fmt_type != "audio/pcm":
+                                        safe_type = _redact_secrets(
+                                            repr(fmt_type), self._redacted_secrets
+                                        )
                                         raise OpenAIRealtimeTTSError(
-                                            "OpenAI Realtime TTS returned invalid "
-                                            f"PCM sample rate: {fmt_rate!r}"
+                                            "OpenAI Realtime TTS returned unsupported "
+                                            f"output audio format: {safe_type}"
                                         )
-                                    sample_rate = fmt_rate
+                                    fmt_rate = fmt_obj.get("rate")
+                                    if fmt_rate is not None:
+                                        if (
+                                            isinstance(fmt_rate, bool)
+                                            or not isinstance(fmt_rate, int)
+                                            or fmt_rate <= 0
+                                        ):
+                                            safe_rate = _redact_secrets(
+                                                repr(fmt_rate), self._redacted_secrets
+                                            )
+                                            raise OpenAIRealtimeTTSError(
+                                                "OpenAI Realtime TTS returned invalid "
+                                                f"PCM sample rate: {safe_rate}"
+                                            )
+                                        sample_rate = fmt_rate
 
-                        await ws.send(
-                            json.dumps(
-                                {
-                                    "type": "conversation.item.create",
-                                    "item": {
-                                        "type": "message",
-                                        "role": "user",
-                                        "content": [
-                                            {
-                                                "type": "input_text",
-                                                "text": text,
-                                            }
-                                        ],
+                            await ws.send(
+                                json.dumps(
+                                    {
+                                        "type": "conversation.item.create",
+                                        "item": {
+                                            "type": "message",
+                                            "role": "user",
+                                            "content": [
+                                                {
+                                                    "type": "input_text",
+                                                    "text": text,
+                                                }
+                                            ],
+                                        },
                                     },
-                                },
-                                ensure_ascii=False,
+                                    ensure_ascii=False,
+                                )
                             )
-                        )
-                        await ws.send(
-                            json.dumps(
-                                {
-                                    "type": "response.create",
-                                    "response": {
-                                        "output_modalities": ["audio"],
+                            await ws.send(
+                                json.dumps(
+                                    {
+                                        "type": "response.create",
+                                        "response": {
+                                            "output_modalities": ["audio"],
+                                        },
                                     },
-                                },
-                                ensure_ascii=False,
+                                    ensure_ascii=False,
+                                )
                             )
-                        )
 
-                        while True:
-                            event = await self._recv_event(ws)
-                            event_type = event.get("type")
-                            if event_type == "response.output_audio.delta":
-                                delta = event.get("delta")
-                                if not isinstance(delta, str):
-                                    raise OpenAIRealtimeTTSError(
-                                        "OpenAI Realtime TTS received invalid audio delta"
-                                    )
-                                try:
-                                    pcm_audio.extend(
-                                        base64.b64decode(delta, validate=True)
-                                    )
-                                except (binascii.Error, ValueError) as exc:
-                                    raise OpenAIRealtimeTTSError(
-                                        "OpenAI Realtime TTS received invalid base64 "
-                                        "audio data"
-                                    ) from exc
-                            elif event_type == "response.done":
-                                response_obj = event.get("response")
-                                if not isinstance(response_obj, dict):
-                                    raise OpenAIRealtimeTTSError(
-                                        "OpenAI Realtime TTS returned a malformed "
-                                        "response.done event"
-                                    )
-                                status = response_obj.get("status")
-                                if status != "completed":
-                                    status_details = response_obj.get("status_details")
-                                    detail = ""
-                                    if isinstance(status_details, dict):
-                                        detail = _format_error_payload(
-                                            status_details.get("error"),
-                                            self.chosen_api_key,
+                            while True:
+                                event = await self._recv_event(ws)
+                                event_type = event.get("type")
+                                if event_type == "response.output_audio.delta":
+                                    delta = event.get("delta")
+                                    if not isinstance(delta, str):
+                                        raise OpenAIRealtimeTTSError(
+                                            "OpenAI Realtime TTS received invalid "
+                                            "audio delta"
                                         )
-                                        if not detail:
-                                            reason = status_details.get("reason")
-                                            if isinstance(reason, str) and reason:
-                                                detail = reason
-                                    suffix = f": {detail}" if detail else ""
-                                    raise OpenAIRealtimeTTSError(
-                                        "OpenAI Realtime TTS response did not "
-                                        f"complete (status={status!r}){suffix}"
+                                    try:
+                                        decoded = base64.b64decode(delta, validate=True)
+                                    except (binascii.Error, ValueError) as exc:
+                                        raise OpenAIRealtimeTTSError(
+                                            "OpenAI Realtime TTS received invalid "
+                                            "base64 audio data"
+                                        ) from exc
+                                    if not decoded:
+                                        continue
+                                    total_pcm_bytes += len(decoded)
+                                    if total_pcm_bytes > _MAX_AUDIO_BYTES:
+                                        raise OpenAIRealtimeTTSError(
+                                            "OpenAI Realtime TTS audio exceeded "
+                                            f"maximum size ({_MAX_AUDIO_BYTES} bytes)"
+                                        )
+                                    chunk = trailing_byte + decoded
+                                    even_len = len(chunk) - (
+                                        len(chunk) % _PCM_SAMPLE_WIDTH
                                     )
-                                break
-                    finally:
-                        self._active_connections.discard(ws)
-        except TimeoutError as exc:
-            raise OpenAIRealtimeTTSError(
-                f"OpenAI Realtime TTS timed out after {self.timeout:g}s"
-            ) from exc
-        except InvalidStatus as exc:
-            raise OpenAIRealtimeTTSError(
-                "OpenAI Realtime TTS handshake failed with HTTP "
-                f"{exc.response.status_code}"
-            ) from exc
-        except ConnectionClosed as exc:
-            raise OpenAIRealtimeTTSError(
-                "OpenAI Realtime TTS connection closed before audio completed"
-            ) from exc
-        except (InvalidHandshake, WebSocketException, OSError) as exc:
-            raise OpenAIRealtimeTTSError(
-                "OpenAI Realtime TTS connection failed"
-            ) from exc
+                                    trailing_byte = chunk[even_len:]
+                                    if even_len:
+                                        try:
+                                            if wav_file is None:
+                                                temp_dir.mkdir(
+                                                    parents=True, exist_ok=True
+                                                )
+                                                raw_file = output_path.open("wb")
+                                                wav_file = wave.open(raw_file, "wb")
+                                                wav_file.setnchannels(_PCM_CHANNELS)
+                                                wav_file.setsampwidth(_PCM_SAMPLE_WIDTH)
+                                                wav_file.setframerate(sample_rate)
+                                            wav_file.writeframes(chunk[:even_len])
+                                        except (OSError, wave.Error) as exc:
+                                            raise OpenAIRealtimeTTSError(
+                                                "Failed to write OpenAI Realtime TTS "
+                                                "WAV output"
+                                            ) from exc
+                                elif event_type == "response.done":
+                                    response_obj = event.get("response")
+                                    if not isinstance(response_obj, dict):
+                                        raise OpenAIRealtimeTTSError(
+                                            "OpenAI Realtime TTS returned a malformed "
+                                            "response.done event"
+                                        )
+                                    status = response_obj.get("status")
+                                    if status != "completed":
+                                        status_details = response_obj.get(
+                                            "status_details"
+                                        )
+                                        detail = ""
+                                        if isinstance(status_details, dict):
+                                            detail = _format_error_payload(
+                                                status_details.get("error"),
+                                                self._redacted_secrets,
+                                            )
+                                            if not detail:
+                                                reason = status_details.get("reason")
+                                                if (
+                                                    isinstance(reason, str)
+                                                    and reason.strip()
+                                                ):
+                                                    detail = _redact_secrets(
+                                                        reason.strip(),
+                                                        self._redacted_secrets,
+                                                    )
+                                        safe_status = _redact_secrets(
+                                            repr(status), self._redacted_secrets
+                                        )
+                                        suffix = f": {detail}" if detail else ""
+                                        raise OpenAIRealtimeTTSError(
+                                            "OpenAI Realtime TTS response did not "
+                                            f"complete (status={safe_status}){suffix}"
+                                        )
+                                    break
+                        finally:
+                            self._active_connections.discard(ws)
+            except TimeoutError as exc:
+                raise OpenAIRealtimeTTSError(
+                    f"OpenAI Realtime TTS timed out after {self.timeout:g}s"
+                ) from exc
+            except InvalidStatus as exc:
+                raise OpenAIRealtimeTTSError(
+                    "OpenAI Realtime TTS handshake failed with HTTP "
+                    f"{exc.response.status_code}"
+                ) from exc
+            except ConnectionClosed as exc:
+                raise OpenAIRealtimeTTSError(
+                    "OpenAI Realtime TTS connection closed before audio completed"
+                ) from exc
+            except (InvalidHandshake, WebSocketException, OSError) as exc:
+                raise OpenAIRealtimeTTSError(
+                    "OpenAI Realtime TTS connection failed"
+                ) from exc
 
-        if not pcm_audio:
-            raise OpenAIRealtimeTTSError(
-                "OpenAI Realtime TTS completed without audio output"
-            )
-        if len(pcm_audio) % _PCM_SAMPLE_WIDTH != 0:
-            raise OpenAIRealtimeTTSError(
-                "OpenAI Realtime TTS returned incomplete PCM16 audio"
-            )
+            if total_pcm_bytes == 0:
+                raise OpenAIRealtimeTTSError(
+                    "OpenAI Realtime TTS completed without audio output"
+                )
+            if trailing_byte:
+                raise OpenAIRealtimeTTSError(
+                    "OpenAI Realtime TTS returned incomplete PCM16 audio"
+                )
 
-        temp_dir = Path(get_astrbot_temp_path())
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        output_path = temp_dir / f"openai_realtime_tts_api_{uuid.uuid4().hex}.wav"
-        completed = False
-        try:
-            with output_path.open("wb") as raw_file:
-                with wave.open(raw_file, "wb") as wav_file:
-                    wav_file.setnchannels(_PCM_CHANNELS)
-                    wav_file.setsampwidth(_PCM_SAMPLE_WIDTH)
-                    wav_file.setframerate(sample_rate)
-                    wav_file.writeframes(pcm_audio)
+            try:
+                if wav_file is not None:
+                    wav_file.close()
+                    wav_file = None
+                if raw_file is not None:
+                    raw_file.close()
+                    raw_file = None
+            except (OSError, wave.Error) as exc:
+                raise OpenAIRealtimeTTSError(
+                    "Failed to finalize OpenAI Realtime TTS WAV output"
+                ) from exc
+
             completed = True
-        except OSError as exc:
-            raise OpenAIRealtimeTTSError(
-                "Failed to write OpenAI Realtime TTS WAV output"
-            ) from exc
+            return str(output_path)
         finally:
+            if wav_file is not None:
+                with suppress(OSError, wave.Error):
+                    wav_file.close()
+            if raw_file is not None:
+                with suppress(OSError):
+                    raw_file.close()
             if not completed:
                 with suppress(OSError):
                     output_path.unlink(missing_ok=True)
-
-        return str(output_path)
 
     async def terminate(self) -> None:
         """Close any active Realtime WebSocket connections."""

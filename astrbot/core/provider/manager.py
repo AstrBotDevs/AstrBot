@@ -1077,6 +1077,8 @@ class ProviderManager:
 
         for provider_inst in [
             *self.provider_insts,
+            *self.stt_provider_insts,
+            *self.tts_provider_insts,
             *self.embedding_provider_insts,
             *self.rerank_provider_insts,
             *self.decision_provider_insts,
