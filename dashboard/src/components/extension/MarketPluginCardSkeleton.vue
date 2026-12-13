@@ -99,35 +99,4 @@
   border-radius: 4px;
 }
 
-.sk-block {
-  position: relative;
-  overflow: hidden;
-  background: rgba(var(--v-theme-on-surface), 0.08);
-}
-
-.sk-block::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  transform: translateX(-100%);
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(var(--v-theme-on-surface), 0.07),
-    transparent
-  );
-  animation: sk-shimmer 1.4s ease-in-out infinite;
-}
-
-@keyframes sk-shimmer {
-  100% {
-    transform: translateX(100%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sk-block::after {
-    animation: none;
-  }
-}
 </style>

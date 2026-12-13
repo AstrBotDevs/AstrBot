@@ -1,9 +1,6 @@
 <template>
   <div class="kb-list-page">
-    <div v-if="loading && kbList.length === 0" class="loading-container">
-      <v-progress-circular indeterminate color="primary" size="64" />
-      <p class="mt-4 text-medium-emphasis">{{ t('list.loading') }}</p>
-    </div>
+    <KBListSkeleton v-if="showListSkeleton" />
 
     <div v-else-if="loadError && kbList.length === 0" class="empty-state">
       <v-icon size="72" color="error">mdi-alert-circle-outline</v-icon>
@@ -247,12 +244,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { knowledgeApi, providerApi } from '@/api/v1'
 import { useModuleI18n } from '@/i18n/composables'
 import OutlinedActionListItem from '@/components/shared/OutlinedActionListItem.vue'
 import EmojiPicker from '@/components/shared/EmojiPicker.vue'
+import { useDelayedLoading } from '@/composables/useDelayedLoading'
+import KBListSkeleton from './components/KBListSkeleton.vue'
 
 const { tm: t } = useModuleI18n('features/knowledge-base/index')
 const router = useRouter()
@@ -263,6 +262,13 @@ const loadError = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 const kbList = ref<any[]>([])
+
+// Placeholder only covers the first paint; refreshing keeps the rendered list.
+const showListSkeleton = useDelayedLoading(
+  computed(() => loading.value && kbList.value.length === 0),
+  150,
+)
+
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -592,15 +598,6 @@ onMounted(() => {
   justify-content: center;
   min-height: 400px;
   text-align: center;
-}
-
-/* 加载状态 */
-.loading-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 400px;
 }
 
 </style>
