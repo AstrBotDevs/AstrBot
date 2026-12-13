@@ -147,6 +147,7 @@
         }
     },
     "market": {
+        "itemsPerPage": "Элементов на странице",
         "recommended": "🥳 Рекомендуем",
         "category": "Категория",
         "expandCategories": "Показать все категории",
