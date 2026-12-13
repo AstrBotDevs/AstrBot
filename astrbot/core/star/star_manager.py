@@ -1308,25 +1308,79 @@ class PluginManager:
         await sp.global_put(PLUGIN_TOOL_STATE_MIGRATION_KEY, True)
         return updated_tools
 
-    async def reload_failed_plugin(self, dir_name):
-        """
-        重新加载未注册（加载失败）的插件
-        Args:
-            dir_name (str): 要重载的特定插件名称。
-        Returns:
-            tuple: 返回 load() 方法的结果，包含 (success, error_message)
-                - success (bool): 重载是否成功
-                - error_message (str|None): 错误信息，成功时为 None
-        """
+    def _find_reload_directory(
+        self, name: str, *, reserved: bool = False
+    ) -> Path | None:
+        """Select a local installation by name without using request data as a path.
 
+        Args:
+            name: Installation name to match against directory entries.
+            reserved: Search the built-in plugin store.
+
+        Returns:
+            The matching directory, or None if there is no local installation.
+
+        Raises:
+            ValueError: The installation or its dependency inputs escape the store.
+        """
+        store = Path(
+            self.reserved_plugin_path if reserved else self.plugin_store_path
+        ).resolve()
+        if not store.is_dir():
+            return None
+        for directory in store.iterdir():
+            if directory.name != name:
+                continue
+            if directory.resolve() != directory or not directory.is_dir():
+                raise ValueError(f"Invalid plugin directory: {name}")
+            for filename in (*PLUGIN_METADATA_FILENAMES, "requirements.txt"):
+                if not (directory / filename).resolve().is_relative_to(directory):
+                    raise ValueError(f"Invalid {filename} path for plugin {name}")
+            return directory
+        return None
+
+    async def reload_failed_plugin(self, dir_name: str) -> tuple[bool, str | None]:
+        """Retry a failed installation after validating its source.
+
+        Args:
+            dir_name: Installation name in the failure registry.
+
+        Returns:
+            Whether the reload succeeded and any error message.
+
+        Raises:
+            PluginDependencyInstallError: A local dependency could not be installed.
+        """
         async with self._pm_lock:
             if dir_name not in self.failed_plugin_dict:
                 return False, "插件不存在于失败列表中"
 
-            self._cleanup_plugin_state(dir_name)
+            record = self.failed_plugin_dict[dir_name]
+            reserved = isinstance(record, dict) and record.get("reserved", False)
+            try:
+                directory = self._find_reload_directory(dir_name, reserved=reserved)
+                # Only configured external runners can lack a local installation.
+                if directory is None and (
+                    reserved
+                    or not any(
+                        slot["pname"] == dir_name
+                        for slot in self._external_modules(set())
+                    )
+                ):
+                    return False, f"Plugin {dir_name} was not found."
+            except (
+                OSError,
+                RuntimeError,
+                ValueError,
+                TypeError,
+                KeyError,
+                AttributeError,
+            ) as exc:
+                return False, str(exc)
 
-            plugin_path = os.path.join(self.plugin_store_path, dir_name)
-            await self._ensure_plugin_requirements(plugin_path, dir_name)
+            self._cleanup_plugin_state(dir_name, reserved)
+            if directory is not None and not reserved:
+                await self._ensure_plugin_requirements(str(directory), directory.name)
 
             success, error = await self.load(specified_dir_name=dir_name)
             if success:
@@ -1391,20 +1445,8 @@ class PluginManager:
 
                 try:
                     self._validate_importable_name(name)
-                    store = Path(self.plugin_store_path).resolve()
-                    plugin_dir = next(
-                        (
-                            directory
-                            for directory in store.iterdir()
-                            if directory.name == name
-                        ),
-                        None,
-                    )
-                    if (
-                        plugin_dir is None
-                        or not plugin_dir.is_dir()
-                        or plugin_dir.resolve() != plugin_dir
-                    ):
+                    plugin_dir = self._find_reload_directory(name)
+                    if plugin_dir is None:
                         return False, f"Plugin {name} was not found in data/plugins."
                     metadata = self._load_plugin_metadata(str(plugin_dir))
                 except Exception as exc:

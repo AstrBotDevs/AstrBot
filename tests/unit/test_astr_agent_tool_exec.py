@@ -141,7 +141,7 @@ async def test_legacy_agent_registration_executes_nested_tool(monkeypatch):
     from astrbot.core.astr_agent_runtime import tool_executor as executor
     from astrbot.core.star.register import register_agent
     from astrbot.core.star.register import star_handler as registration
-    from astrbot.core.star.star_manager import PluginManager
+    from astrbot.core.star.runtime.base import iter_concrete_llm_tools
 
     assert agent is register_agent
     manager = FunctionToolManager()
@@ -164,7 +164,7 @@ async def test_legacy_agent_registration_executes_nested_tool(monkeypatch):
 
     handoff = manager.get_func("transfer_to_legacy_expert")
     assert isinstance(handoff, HandoffTool)
-    nested_tools = list(PluginManager._iter_concrete_llm_tools(handoff))
+    nested_tools = list(iter_concrete_llm_tools(handoff))
     assert [tool.name for tool in nested_tools] == ["legacy_lookup"]
     assert manager.get_func("legacy_lookup") is None
 
