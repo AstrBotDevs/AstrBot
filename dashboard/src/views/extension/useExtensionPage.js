@@ -126,9 +126,10 @@ export const useExtensionPage = (initialTab = "installed") => {
     force: false,
   });
 
-  // 更新全部插件确认对话框
+  // Track selected plugins for the batch update confirmation.
   const updateAllConfirmDialog = reactive({
     show: false,
+    selectedNames: [],
   });
 
   // 插件更新日志对话框（复用 ReadmeDialog）
@@ -854,6 +855,9 @@ export const useExtensionPage = (initialTab = "installed") => {
       toast(tm("messages.noUpdatesAvailable"), "info");
       return;
     }
+    updateAllConfirmDialog.selectedNames = updatableExtensions.value.map(
+      (ext) => ext.failed ? ext.root_dir_name : ext.name,
+    );
     updateAllError.value = "";
     updateAllConfirmDialog.show = true;
   };
@@ -864,7 +868,11 @@ export const useExtensionPage = (initialTab = "installed") => {
       updatingAll.value ||
       updateSubmitting.value
     ) return;
-    const targets = updatableExtensions.value;
+    const targets = updatableExtensions.value.filter((ext) =>
+      updateAllConfirmDialog.selectedNames.includes(
+        ext.failed ? ext.root_dir_name : ext.name,
+      ),
+    );
     if (targets.length === 0) return;
 
     updatingAll.value = true;

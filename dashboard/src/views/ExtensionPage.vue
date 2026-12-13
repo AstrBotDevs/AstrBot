@@ -559,7 +559,7 @@ const updateDialogPluginLogo = computed(() => {
     @confirm="handleUninstallConfirm"
   />
 
-  <!-- 更新全部插件确认对话框 -->
+  <!-- Batch plugin update confirmation -->
   <v-dialog
     v-model="updateAllConfirmDialog.show"
     :persistent="updatingAll"
@@ -583,10 +583,22 @@ const updateDialogPluginLogo = computed(() => {
         <p v-else class="text-body-1">
           {{
             tm("dialogs.updateAllConfirm.message", {
-              count: updatableExtensions.length,
+              count: updateAllConfirmDialog.selectedNames.length,
             })
           }}
         </p>
+        <div class="mt-4" style="max-height: 320px; overflow-y: auto">
+          <v-checkbox
+            v-for="extension in updatableExtensions"
+            :key="extension.failed ? extension.root_dir_name : extension.name"
+            v-model="updateAllConfirmDialog.selectedNames"
+            :value="extension.failed ? extension.root_dir_name : extension.name"
+            :disabled="updatingAll"
+            :label="pluginName(extension)"
+            density="compact"
+            hide-details
+          />
+        </div>
       </v-card-text>
       <v-card-actions class="pa-4">
         <v-spacer></v-spacer>
@@ -601,7 +613,9 @@ const updateDialogPluginLogo = computed(() => {
           color="warning"
           variant="tonal"
           :loading="updatingAll"
-          :disabled="updatingAll || updatableExtensions.length === 0"
+          :disabled="
+            updatingAll || updateAllConfirmDialog.selectedNames.length === 0
+          "
           @click="updateAllExtensions"
         >{{
           tm("dialogs.updateAllConfirm.confirm")
