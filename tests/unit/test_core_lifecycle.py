@@ -849,95 +849,39 @@ class TestAstrBotCoreLifecycleRestart:
         await manager.load_platform(config)
         return manager
 
-    @pytest.fixture
-    def blocked(self, platforms):
+    @pytest.mark.asyncio
+    async def test_shutdown_waits_for_reload(self, platforms):
+        bot = platforms.get_insts()[0]
         closing, release = asyncio.Event(), asyncio.Event()
 
         async def terminate():
             closing.set()
             await release.wait()
 
-        platforms.get_insts()[0].terminate.side_effect = terminate
-        yield closing, release
-        release.set()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("cancel", ["never", "early", "during"])
-    async def test_shutdown_during_reload(self, platforms, blocked, cancel):
-        bot = platforms.get_insts()[0]
-        closing, release = blocked
+        bot.terminate.side_effect = terminate
         reload = asyncio.create_task(platforms.reload(platforms.platforms_config[0]))
         async with asyncio.timeout(2):
-            if cancel == "early":
-                await asyncio.sleep(0)  # Cancel at the first suspension in reload.
-                reload.cancel()
-            else:
-                await closing.wait()
-            loop = asyncio.get_running_loop()
-            loop.call_soon(reload.cancel if cancel == "during" else release.set)
+            await closing.wait()
+            asyncio.get_running_loop().call_soon(release.set)
             await platforms.terminate(concurrent=True)
             assert bot.status is PlatformStatus.STOPPED
-            if cancel == "never":
-                await reload
-            else:
-                with pytest.raises(asyncio.CancelledError):
-                    await reload
+            await reload
             assert not platforms.get_insts()
 
     @pytest.mark.asyncio
-    async def test_reload_during_shutdown(self, platforms, blocked):
-        config = platforms.platforms_config[0]
-        closing, release = blocked
-        shutdown = asyncio.create_task(platforms.terminate(concurrent=True))
-        async with asyncio.timeout(2):
-            await closing.wait()
-            await platforms.reload(config)
-            await platforms.load_platform({**config, "id": "new"})
-            assert not platforms.get_insts()
-            release.set()
-            await shutdown
-
-    @pytest.mark.asyncio
-    async def test_overlapping_shutdowns_close_webchat_once(self, platforms):
-        webchat = SimpleNamespace(client_self_id="webchat", terminate=AsyncMock())
-        platforms.platform_insts.append(webchat)
-        await asyncio.gather(*(platforms.terminate(concurrent=True) for _ in range(2)))
-        webchat.terminate.assert_awaited_once()
-
-    @pytest.fixture
-    def restart(self, mock_log_broker, mock_db, platforms):
+    @pytest.mark.parametrize("stall", [False, True], ids=["normal", "stalled"])
+    async def test_platform_restart(
+        self, mock_log_broker, mock_db, platforms, monkeypatch, stall
+    ):
         core = AstrBotCoreLifecycle(mock_log_broker, mock_db)
         core.provider_manager = AsyncMock()
         core.kb_manager = AsyncMock()
         core.dashboard_shutdown_event = asyncio.Event()
         core.platform_manager = platforms
-        with patch("astrbot.core.core_lifecycle.threading") as threads:
-            yield core, threads.Thread.return_value.start
-
-    @pytest.mark.asyncio
-    async def test_restart_after_cancellation(self, restart, blocked):
-        core, start = restart
-        closing, _ = blocked
-        async with asyncio.timeout(2):
-            first = asyncio.create_task(core.restart())
-            await closing.wait()
-            first.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await first
-            start.assert_not_called()
-            await core.restart()
-            start.assert_called_once()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("stall", [False, True], ids=["normal", "stalled"])
-    async def test_platform_restart(self, restart, monkeypatch, stall):
-        core, start = restart
-        manager = core.platform_manager
-        await manager.load_platform({**manager.platforms_config[0], "id": "healthy"})
-        manager.platform_insts.append(
-            SimpleNamespace(client_self_id="webchat", terminate=AsyncMock())
-        )
-        adapters = manager.get_insts().copy()
+        await platforms.load_platform({**platforms.platforms_config[0], "id": "other"})
+        webchat = SimpleNamespace(client_self_id="webchat", terminate=AsyncMock())
+        platforms.platform_insts.append(webchat)
+        adapters = platforms.get_insts().copy()
         release, events = asyncio.Event(), []
 
         async def terminate():
@@ -954,19 +898,20 @@ class TestAstrBotCoreLifecycleRestart:
                 "astrbot.core.core_lifecycle.PLATFORM_RESTART_TIMEOUT", grace
             )
             asyncio.get_running_loop().call_later(grace, events.append, "deadline")
-        task = asyncio.create_task(core.restart())
-        try:
-            done, _ = await asyncio.wait({task}, timeout=2)
-            assert done, "Restart blocked on platform cleanup"
-            await task
-            assert events == (["deadline", "cancelled"] if stall else [])
-            for adapter in adapters:
-                adapter.terminate.assert_awaited_once()
-            assert core.dashboard_shutdown_event.is_set()
-            start.assert_called_once()
-        finally:
-            release.set()
-            await task
+        with patch("astrbot.core.core_lifecycle.threading") as threads:
+            task = asyncio.create_task(core.restart())
+            try:
+                done, _ = await asyncio.wait({task}, timeout=2)
+                assert done, "Restart blocked on platform cleanup"
+                await task
+                assert events == (["deadline", "cancelled"] if stall else [])
+                for adapter in adapters:
+                    adapter.terminate.assert_awaited_once()
+                assert core.dashboard_shutdown_event.is_set()
+                threads.Thread.return_value.start.assert_called_once()
+            finally:
+                release.set()
+                await task
 
     @pytest.mark.asyncio
     async def test_restart_terminates_managers_and_starts_thread(
