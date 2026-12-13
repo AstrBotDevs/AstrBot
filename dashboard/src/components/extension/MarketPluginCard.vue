@@ -234,7 +234,7 @@ const handleOpen = () => {
         class="market-action-btn"
         style="height: 32px"
       >
-        ✓ {{ tm("status.installed") }}
+        <span aria-hidden="true">✓</span> {{ tm("status.installed") }}
       </v-btn>
     </v-card-actions>
   </v-card>
