@@ -1,12 +1,5 @@
 <script setup>
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import defaultPluginIcon from "/favicon.svg";
 import { pluginApi } from "@/api/v1";
@@ -34,7 +27,7 @@ const props = defineProps({
   },
 });
 
-const { tm, router } = props.state;
+const { tm, router, route } = props.state;
 const { locale } = useI18n();
 const {
   categoryName,
@@ -44,22 +37,12 @@ const {
   pluginViewDescription,
 } = usePluginI18n();
 
-const readmeLoading = ref(false);
-const readmeError = ref("");
-const readmeEmpty = ref(false);
+const selectedTab = ref("");
 const readmeContent = ref("");
-const changelogLoading = ref(false);
-const changelogError = ref("");
-const changelogEmpty = ref(false);
 const changelogContent = ref("");
-// Responses from a previous plugin must never write into the current one, so
-// every fetch carries a sequence number and drops itself when it is stale.
-let detailRequestId = 0;
-let readmeRequestId = 0;
-let changelogRequestId = 0;
+const loadingOverview = ref(true);
 const expandedCommandGroups = ref(new Set());
 const logoLoadFailed = ref(false);
-const detailPageRef = ref(null);
 const detailHeaderRef = ref(null);
 const isHeaderStuck = ref(false);
 let scrollContainer = null;
@@ -71,10 +54,10 @@ const detailSourceTab = computed(() =>
   props.sourceTab === "market" ? "market" : "installed",
 );
 const isMarketDetail = computed(() => detailSourceTab.value === "market");
-const detailParentTitle = computed(() =>
+const backLabel = computed(() =>
   isMarketDetail.value
-    ? tm("tabs.market")
-    : tm("titles.installedAstrBotPlugins"),
+    ? tm("detail.backToMarket")
+    : tm("detail.backToInstalled"),
 );
 
 const pluginDesc = computed(() => {
@@ -625,213 +608,122 @@ const updateHeaderStuckState = () => {
       containerTop + containerPaddingTop + stickyTop + 1;
 };
 
-const scrollToHashTarget = async () => {
-  if (window.location.hash !== "#plugin-components") return;
-  await nextTick();
-  document.getElementById("plugin-components")?.scrollIntoView({
-    behavior: "smooth",
-    block: "start",
-  });
-};
-
-const fetchPluginDetail = async () => {
-  const requestId = ++detailRequestId;
-  pluginDetail.value = null;
-  if (isMarketDetail.value || !props.plugin?.name) return;
-
-  try {
-    const res = await pluginApi.get(props.plugin.name);
-    if (requestId !== detailRequestId) return;
-    if (res.data.status === "ok" && res.data.data) {
-      pluginDetail.value = res.data.data;
-      await scrollToHashTarget();
-    }
-  } catch (err) {
-    console.debug("Failed to fetch plugin detail:", err);
+const detailTabs = computed(() => {
+  const tabs = [];
+  if (readmeContent.value) {
+    tabs.push({ value: "overview", label: tm("detail.overview") });
   }
-};
-
-const getDocumentUrl = (fieldName) => {
-  const plugin = pluginData.value || {};
-  const marketPlugin = props.marketPlugin || {};
-  return String(plugin[fieldName] || marketPlugin[fieldName] || "").trim();
-};
-
-const fetchRemoteMarkdown = async (url) => {
-  const res = await axios.get(url, {
-    responseType: "text",
-    transformResponse: [(data) => data],
-  });
-  return typeof res.data === "string" ? res.data : String(res.data || "");
-};
-
-const fetchReadme = async () => {
-  const plugin = pluginData.value || {};
-  if (!plugin?.name) return;
-
-  const requestId = ++readmeRequestId;
-  const isCurrent = () => requestId === readmeRequestId;
-
-  readmeLoading.value = true;
-  readmeError.value = "";
-  readmeEmpty.value = false;
-  readmeContent.value = "";
-
-  if (isMarketDetail.value) {
-    const readmeUrl = getDocumentUrl("readme_url");
-    if (!readmeUrl) {
-      readmeEmpty.value = true;
-      readmeLoading.value = false;
-      return;
-    }
-
-    try {
-      const content = await fetchRemoteMarkdown(readmeUrl);
-      if (!isCurrent()) return;
-      if (!content.trim()) {
-        readmeEmpty.value = true;
-        return;
-      }
-      readmeContent.value = content;
-    } catch (err) {
-      if (isCurrent()) readmeError.value = err?.message || String(err);
-    } finally {
-      if (isCurrent()) readmeLoading.value = false;
-    }
-    return;
+  if (groupedComponentSections.value.length) {
+    tabs.push({ value: "handlers", label: tm("detail.contents") });
   }
-
-  const inlineReadme =
-    plugin.readme ||
-    plugin.README ||
-    plugin.readme_content ||
-    plugin.docs ||
-    props.marketPlugin?.readme ||
-    props.marketPlugin?.README ||
-    props.marketPlugin?.readme_content ||
-    props.marketPlugin?.docs ||
-    "";
-
-  if (inlineReadme) {
-    readmeContent.value = inlineReadme;
-    readmeLoading.value = false;
-    return;
+  tabs.push({ value: "info", label: tm("detail.info.title") });
+  if (changelogContent.value) {
+    tabs.push({ value: "changelog", label: tm("detail.changelogTitle") });
   }
+  return tabs;
+});
 
-  try {
-    const res = await pluginApi.readme(plugin.name);
-    if (!isCurrent()) return;
-
-    if (res.data.status !== "ok") {
-      readmeError.value = res.data.message || tm("messages.operationFailed");
-      return;
-    }
-
-    const content = res.data.data?.content || "";
-    if (!content) {
-      readmeEmpty.value = true;
-      return;
-    }
-
-    readmeContent.value = content;
-  } catch (err) {
-    if (isCurrent()) readmeError.value = err?.message || String(err);
-  } finally {
-    if (isCurrent()) readmeLoading.value = false;
-  }
-};
-
-const fetchChangelog = async () => {
-  const plugin = pluginData.value || {};
-  if (!plugin?.name) return;
-
-  const requestId = ++changelogRequestId;
-  const isCurrent = () => requestId === changelogRequestId;
-
-  changelogLoading.value = true;
-  changelogError.value = "";
-  changelogEmpty.value = false;
-  changelogContent.value = "";
-
-  if (isMarketDetail.value) {
-    const changelogUrl = getDocumentUrl("changelog_url");
-    if (!changelogUrl) {
-      changelogEmpty.value = true;
-      changelogLoading.value = false;
-      return;
-    }
-
-    try {
-      const content = await fetchRemoteMarkdown(changelogUrl);
-      if (!isCurrent()) return;
-      if (!content.trim()) {
-        changelogEmpty.value = true;
-        return;
-      }
-      changelogContent.value = content;
-    } catch (err) {
-      if (isCurrent()) changelogError.value = err?.message || String(err);
-    } finally {
-      if (isCurrent()) changelogLoading.value = false;
-    }
-    return;
-  }
-
-  try {
-    const res = await pluginApi.changelog(plugin.name);
-    if (!isCurrent()) return;
-
-    if (res.data.status !== "ok") {
-      changelogError.value = res.data.message || tm("messages.operationFailed");
-      return;
-    }
-
-    const content = res.data.data?.content || "";
-    if (!content) {
-      changelogEmpty.value = true;
-      return;
-    }
-
-    changelogContent.value = content;
-  } catch (err) {
-    if (isCurrent()) changelogError.value = err?.message || String(err);
-  } finally {
-    if (isCurrent()) changelogLoading.value = false;
-  }
-};
-
-const showDocsSection = computed(
-  () => !isMarketDetail.value || !!getDocumentUrl("readme_url"),
-);
-
-const showChangelogSection = computed(
-  () => !isMarketDetail.value || !!getDocumentUrl("changelog_url"),
-);
+const activeTab = computed(() => {
+  if (loadingOverview.value && !selectedTab.value) return null;
+  return detailTabs.value.some((tab) => tab.value === selectedTab.value)
+    ? selectedTab.value
+    : detailTabs.value[0].value;
+});
 
 watch(
-  () => [
-    props.plugin?.name,
-    props.sourceTab,
-    props.marketPlugin?.readme_url,
-    props.marketPlugin?.changelog_url,
-  ],
-  async () => {
+  [() => props.plugin.name, () => props.sourceTab, () => route.hash],
+  () => {
+    selectedTab.value = route.hash === "#plugin-components" ? "handlers" : "";
+    expandedCommandGroups.value = new Set();
     logoLoadFailed.value = false;
-    await fetchPluginDetail();
-    fetchReadme();
-    fetchChangelog();
-    scrollToHashTarget();
+  },
+  { immediate: true },
+);
+
+const fetchMarkdown = async (kind) => {
+  const plugin = pluginData.value;
+  if (!plugin?.name) return "";
+
+  if (isMarketDetail.value) {
+    const field = `${kind}_url`;
+    const url = String(
+      plugin[field] || props.marketPlugin?.[field] || "",
+    ).trim();
+    if (!url) return "";
+    const res = await axios.get(url, {
+      responseType: "text",
+      transformResponse: [(data) => data],
+    });
+    return res.data;
+  }
+
+  if (kind === "readme") {
+    for (const source of [plugin, props.marketPlugin]) {
+      const content =
+        source?.readme ||
+        source?.README ||
+        source?.readme_content ||
+        source?.docs;
+      if (typeof content === "string" && content.trim()) return content;
+    }
+  }
+  const res = await pluginApi[kind](plugin.name);
+  return res.data.status === "ok" ? res.data.data?.content : "";
+};
+
+watch(
+  [
+    () => props.plugin.name,
+    () => props.sourceTab,
+    () => isMarketDetail.value && props.marketPlugin?.readme_url,
+    () => isMarketDetail.value && props.marketPlugin?.changelog_url,
+  ],
+  async ([name], _, onCleanup) => {
+    let stale = false;
+    onCleanup(() => {
+      stale = true;
+    });
+    pluginDetail.value = null;
+    readmeContent.value = "";
+    changelogContent.value = "";
+    loadingOverview.value = true;
+
+    if (!isMarketDetail.value && name) {
+      try {
+        const res = await pluginApi.get(name);
+        if (stale) return;
+        if (res.data.status === "ok") pluginDetail.value = res.data.data;
+      } catch (err) {
+        console.debug("Failed to fetch plugin detail:", err);
+      }
+    }
+    if (stale) return;
+
+    // Load each document independently so a slow changelog never delays the overview.
+    for (const [kind, content] of [
+      ["readme", readmeContent],
+      ["changelog", changelogContent],
+    ]) {
+      fetchMarkdown(kind)
+        .then((text) => {
+          if (!stale && typeof text === "string" && text.trim()) {
+            content.value = text;
+          }
+        })
+        .catch((err) => {
+          console.debug(`Failed to fetch plugin ${kind}:`, err);
+        })
+        .finally(() => {
+          if (!stale && kind === "readme") loadingOverview.value = false;
+        });
+    }
   },
   { immediate: true },
 );
 
 onMounted(() => {
   let node = detailHeaderRef.value.parentElement;
-  while (
-    node &&
-    node !== document.body &&
-    node !== document.documentElement
-  ) {
+  while (node && node !== document.body && node !== document.documentElement) {
     if (/(auto|scroll|overlay)/.test(getComputedStyle(node).overflowY)) {
       scrollContainer = node;
       break;
@@ -840,7 +732,6 @@ onMounted(() => {
   }
 
   updateHeaderStuckState();
-  scrollToHashTarget();
   (scrollContainer || window).addEventListener(
     "scroll",
     updateHeaderStuckState,
@@ -858,43 +749,75 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="detailPageRef" class="plugin-detail-page">
+  <div class="plugin-detail-page">
     <div
       ref="detailHeaderRef"
       class="detail-header"
       :class="{ 'detail-header--stuck': isHeaderStuck }"
     >
-      <h2 class="detail-title">
-        <button class="detail-title__parent" type="button" @click="goBack">
-          {{ detailParentTitle }}
-        </button>
-        <v-icon icon="mdi-chevron-right" size="24" class="mx-1" />
-        <span class="detail-title__current">{{ displayName }}</span>
-      </h2>
+      <button class="detail-back" type="button" @click="goBack">
+        <v-icon icon="mdi-chevron-left" size="20" />
+        {{ backLabel }}
+      </button>
     </div>
 
-    <v-card class="plugin-summary-card rounded-lg" variant="outlined">
-      <v-card-text class="plugin-summary-card__body">
-        <img
-          :src="logoSrc"
-          :alt="displayName"
-          class="plugin-summary-card__icon"
-          @error="logoLoadFailed = true"
-        />
-        <h1 class="plugin-summary-card__title">{{ displayName }}</h1>
-        <p v-if="pluginDesc" class="plugin-summary-card__desc">
+    <div class="plugin-summary">
+      <img
+        :src="logoSrc"
+        alt=""
+        class="plugin-summary__icon"
+        @error="logoLoadFailed = true"
+      />
+      <div>
+        <h1 class="plugin-summary__title">{{ displayName }}</h1>
+        <p v-if="pluginDesc" class="plugin-summary__desc">
           {{ pluginDesc }}
         </p>
-      </v-card-text>
-    </v-card>
+      </div>
+    </div>
+
+    <v-tabs
+      :key="`${sourceTab}-${plugin.name}`"
+      :model-value="activeTab"
+      mandatory
+      color="primary"
+      class="detail-tabs"
+      :aria-label="displayName"
+      height="44"
+      @update:model-value="selectedTab = $event"
+    >
+      <v-tab
+        v-for="tab in detailTabs"
+        :id="`plugin-tab-${tab.value}`"
+        :key="tab.value"
+        :value="tab.value"
+        class="detail-tab text-none"
+        aria-controls="plugin-detail-panel"
+        :ripple="false"
+      >
+        {{ tab.label }}
+      </v-tab>
+    </v-tabs>
 
     <section
-      v-if="groupedComponentSections.length"
-      id="plugin-components"
+      id="plugin-detail-panel"
+      role="tabpanel"
+      :aria-labelledby="activeTab ? `plugin-tab-${activeTab}` : undefined"
       class="detail-section"
     >
-      <h3 class="detail-section__title">{{ tm("detail.contents") }}</h3>
-      <div class="handler-groups">
+      <v-progress-linear v-if="!activeTab" indeterminate color="primary" />
+      <MarkdownContent
+        v-else-if="activeTab === 'overview' || activeTab === 'changelog'"
+        :key="activeTab"
+        class="docs-markdown"
+        :content="activeTab === 'overview' ? readmeContent : changelogContent"
+        :base-url="repoUrl"
+      />
+      <div
+        v-else-if="activeTab === 'handlers'"
+        id="plugin-components"
+        class="handler-groups"
+      >
         <div
           v-for="group in groupedComponentSections"
           :key="group.key"
@@ -1030,11 +953,7 @@ onBeforeUnmount(() => {
           </v-card>
         </div>
       </div>
-    </section>
-
-    <section class="detail-section">
-      <h3 class="detail-section__title">{{ tm("detail.info.title") }}</h3>
-      <v-card class="rounded-lg" variant="outlined">
+      <v-card v-else class="rounded-lg" variant="outlined">
         <v-table class="detail-info-table">
           <tbody>
             <tr v-for="row in infoRows" :key="row.label">
@@ -1124,54 +1043,6 @@ onBeforeUnmount(() => {
         </v-table>
       </v-card>
     </section>
-
-    <section v-if="showDocsSection" class="detail-section">
-      <h3 class="detail-section__title">{{ tm("detail.docsTitle") }}</h3>
-      <v-card class="rounded-lg docs-card" variant="outlined">
-        <v-card-text>
-          <div v-if="readmeLoading" class="docs-state">
-            <v-progress-circular indeterminate color="primary" />
-          </div>
-          <v-alert v-else-if="readmeError" type="error" variant="tonal">
-            {{ readmeError }}
-          </v-alert>
-          <div v-else-if="readmeEmpty" class="text-medium-emphasis">
-            {{ tm("detail.docsEmpty") }}
-          </div>
-          <MarkdownContent
-            v-else
-            class="docs-markdown"
-            :content="readmeContent"
-            :base-url="repoUrl"
-          />
-        </v-card-text>
-      </v-card>
-    </section>
-
-    <section v-if="showChangelogSection" class="detail-section">
-      <h3 class="detail-section__title">
-        {{ tm("detail.changelogTitle") }}
-      </h3>
-      <v-card class="rounded-lg docs-card" variant="outlined">
-        <v-card-text>
-          <div v-if="changelogLoading" class="docs-state">
-            <v-progress-circular indeterminate color="primary" />
-          </div>
-          <v-alert v-else-if="changelogError" type="error" variant="tonal">
-            {{ changelogError }}
-          </v-alert>
-          <div v-else-if="changelogEmpty" class="text-medium-emphasis">
-            {{ tm("detail.changelogEmpty") }}
-          </div>
-          <MarkdownContent
-            v-else
-            class="docs-markdown"
-            :content="changelogContent"
-            :base-url="repoUrl"
-          />
-        </v-card-text>
-      </v-card>
-    </section>
   </div>
 </template>
 
@@ -1188,10 +1059,10 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   isolation: isolate;
-  margin-bottom: 28px;
-  padding: 10px 0;
+  margin-bottom: 16px;
+  padding: 4px 0;
   position: sticky;
-  top: calc(var(--v-layout-top, 64px));
+  top: 0;
   z-index: 20;
 }
 
@@ -1204,82 +1075,64 @@ onBeforeUnmount(() => {
   z-index: -1;
 }
 
-.detail-title {
+.detail-back {
+  display: inline-flex;
   align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  font-size: 1.5rem;
-  font-weight: 700;
-  gap: 2px;
-  letter-spacing: 0;
-  margin: 0;
-  min-width: 0;
+  min-height: 36px;
+  gap: 4px;
+  margin-inline-start: -5px;
+  font-weight: 500;
+  font-size: 0.9375rem;
+  color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
-.detail-title__parent {
-  background: transparent;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  padding: 0;
-}
-
-.detail-title__parent:hover {
+.detail-back:hover {
   color: rgb(var(--v-theme-primary));
 }
 
-.detail-title__current {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.plugin-summary-card {
-  background: rgb(var(--v-theme-surface));
-  color: rgba(var(--v-theme-on-surface), 0.9);
-}
-
-.plugin-summary-card__body {
-  align-items: flex-start;
+.plugin-summary {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 24px;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
 }
 
-.plugin-summary-card__icon {
-  border-radius: 16px;
-  height: 72px;
-  object-fit: cover;
+.plugin-summary__icon {
   width: 72px;
+  height: 72px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: var(--astrbot-radius-menu);
 }
 
-.plugin-summary-card__title {
-  font-size: 1.75rem;
+.plugin-summary__title {
+  font-size: 1.5rem;
   font-weight: 700;
-  letter-spacing: 0;
-  line-height: 1.25;
-  margin: 0;
+  line-height: 1.3;
 }
 
-.plugin-summary-card__desc {
-  color: rgba(var(--v-theme-on-surface), 0.62);
+.plugin-summary__desc {
+  color: rgba(var(--v-theme-on-surface), 0.64);
   font-size: 0.9rem;
   line-height: 1.6;
-  margin: 0;
-  max-width: 760px;
+  margin-top: 4px;
+}
+
+.detail-tabs {
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+}
+
+.detail-tabs .detail-tab {
+  min-width: 0;
+  padding-inline: 16px;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: normal;
 }
 
 .detail-section {
-  margin-top: 28px;
-}
-
-.detail-section__title {
-  font-size: 1.25rem;
-  font-weight: 700;
-  margin: 0 0 12px;
+  margin-top: 20px;
 }
 
 .handler-row__desc {
@@ -1416,18 +1269,6 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-.docs-card {
-  background: rgb(var(--v-theme-surface));
-  color: rgba(var(--v-theme-on-surface), 0.9);
-}
-
-.docs-state {
-  align-items: center;
-  display: flex;
-  justify-content: center;
-  min-height: 160px;
-}
-
 .docs-markdown {
   color: rgba(var(--v-theme-on-surface), 0.9);
 }
@@ -1445,6 +1286,24 @@ onBeforeUnmount(() => {
   .plugin-detail-page {
     padding-left: 16px;
     padding-right: 16px;
+  }
+
+  .plugin-summary {
+    gap: 12px;
+  }
+
+  .plugin-summary__icon {
+    width: 52px;
+    height: 52px;
+  }
+
+  .plugin-summary__title {
+    font-size: 1.25rem;
+  }
+
+  .detail-tabs .detail-tab {
+    font-size: 0.875rem;
+    padding-inline: 8px;
   }
 
   .detail-info-table__label {

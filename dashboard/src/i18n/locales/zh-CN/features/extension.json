@@ -108,10 +108,10 @@
     "contents": "插件行为",
     "noContents": "暂无行为",
     "notFound": "未找到该插件",
-    "docsTitle": "文档",
-    "docsEmpty": "暂无文档",
+    "backToInstalled": "返回已安装",
+    "backToMarket": "返回插件市场",
+    "overview": "简介",
     "changelogTitle": "更新日志",
-    "changelogEmpty": "暂无更新日志",
     "subCommandsCount": "{count} 个子指令",
     "handlerGroups": {
       "page": "页面",

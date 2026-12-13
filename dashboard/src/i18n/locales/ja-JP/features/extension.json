@@ -108,10 +108,10 @@
     "contents": "プラグインハンドラー",
     "noContents": "ハンドラーがありません",
     "notFound": "プラグインが見つかりません",
-    "docsTitle": "ドキュメント",
-    "docsEmpty": "ドキュメントはありません",
+    "backToInstalled": "インストール済みに戻る",
+    "backToMarket": "プラグインマーケットに戻る",
+    "overview": "概要",
     "changelogTitle": "変更履歴",
-    "changelogEmpty": "変更履歴はありません",
     "subCommandsCount": "{count} 件のサブコマンド",
     "handlerGroups": {
       "page": "ページ",

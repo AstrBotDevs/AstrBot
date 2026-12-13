@@ -108,10 +108,10 @@
         "contents": "Обработчики плагина",
         "noContents": "Нет обработчиков",
         "notFound": "Плагин не найден",
-        "docsTitle": "Документация",
-        "docsEmpty": "Документация отсутствует",
+        "backToInstalled": "К установленным плагинам",
+        "backToMarket": "К магазину плагинов",
+        "overview": "Обзор",
         "changelogTitle": "Журнал изменений",
-        "changelogEmpty": "Журнал изменений отсутствует",
         "subCommandsCount": "{count} подкоманд",
         "handlerGroups": {
             "page": "Pages",
