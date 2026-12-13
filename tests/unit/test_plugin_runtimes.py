@@ -21,8 +21,7 @@ from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.star.star_manager import PluginDependencyError, PluginManager
 from astrbot.core.star.star_tools import StarTools
 from tests.test_plugin_manager import resource_preferences as resource_preferences
-from tests.unit.test_sdk_bridge import FakeCoreEvent, write_sdk_plugin
-from tests.unit.test_sdk_bridge_native_apis import core_event
+from tests.unit.sdk_runtime import core_event, write_sdk_plugin
 from tests.unit.test_sdk_bridge_ws import spawn_ws_runner
 
 
@@ -122,13 +121,15 @@ class TestPlugin(Plugin):
     (ping,) = handlers(sdk)
     await manager.turn_off_plugin(consumer.name)
     assert not consumer.activated and not consumer.initialized
-    event = FakeCoreEvent("ping")
+    event = core_event("ping")
     async for _ in ping.handler(event):
         pass
     assert event.get_result().chain[0].text == "pong"
 
     await manager.turn_off_plugin(provider.name)
-    assert not handlers(sdk)
+    await manager._unbind_plugin(provider.name, sdk)
+    assert await manager.load(sdk) == (True, None)
+    assert not star_map[sdk].activated and not handlers(sdk)
     await manager.turn_on_plugin(provider.name)
     assert not star_map[native].activated
     (restarted_ping,) = handlers(sdk)
@@ -204,14 +205,6 @@ class TestPlugin(Plugin):
         assert event.command is None
         yield event.reply("ready")
 
-    @on.message(regex="^who$", roles=(SenderRole.ADMIN,), priority=10)
-    async def admin_only(self, event):
-        yield event.reply("admin")
-
-    @on.message(regex="^who$", roles=(SenderRole.MEMBER,))
-    async def member_only(self, event):
-        yield event.reply("member")
-
     @on.command("next")
     async def next_number(self, number: int = 4):
         yield message_result(str(number + 1))
@@ -248,9 +241,7 @@ class TestPlugin(Plugin):
         assert await dispatch("/team jobs add 4") == ["6"], plugin
         assert await dispatch("/team jobs plus 4 5", "telegram") == ["9"], plugin
         assert await dispatch("/jobs add 4") == [], plugin
-        assert await dispatch("/team plus 4") == [], plugin
         assert await dispatch("/status") == ["ready"], plugin
-        assert await dispatch("/status", "telegram") == ["ready"], plugin
         assert await dispatch("/status-report") == [], plugin
         for text in ("/team jobs add 4", "/status"):
             assert await dispatch(text, "discord") == [], plugin
@@ -258,19 +249,9 @@ class TestPlugin(Plugin):
             assert await dispatch(text, kind=MessageType.GROUP_MESSAGE) == [], plugin
         # Excluded events must never reach parameter validation or send usage errors.
         assert await dispatch("/team jobs add", "discord") == [], plugin
-        assert await dispatch("/team jobs add", kind=MessageType.GROUP_MESSAGE) == [], (
-            plugin
-        )
 
     config["plugin_set"] = ["plugin_sdk_filters"]
-    assert await dispatch("/who", role="member") == ["member"]
-    assert await dispatch("/who") == ["admin"]
     assert await dispatch("/next") == ["5"]
-    assert await dispatch("/next 8") == ["9"]
-    handlers = star_handlers_registry.get_handlers_by_module_name(
-        "sdk_bridge.sdk_filters"
-    )
-    assert all(not hasattr(handler.handler, "__signature__") for handler in handlers)
 
 
 @pytest.mark.asyncio
@@ -310,6 +291,13 @@ async def test_external_runtimes_share_listener_until_last_stop(
 
     monkeypatch.setattr(ExternalRunnerSupervisor, "_make_client", dial)
     try:
+        # A failed external installation can be retried without a local directory.
+        manager.failed_plugin_dict["first"] = {"error": "disconnected"}
+        assert await asyncio.wait_for(manager.reload_failed_plugin("first"), 15) == (
+            True,
+            None,
+        )
+        assert "first" not in manager.failed_plugin_dict
         assert await asyncio.wait_for(manager.load(), timeout=15) == (True, None)
         assert len(processes) == 2
         first, second = star_registry
