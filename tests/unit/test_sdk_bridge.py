@@ -133,7 +133,7 @@ def test_local_media_is_exchanged_only_as_asset_refs(tmp_path):
     chain = to_sdk_chain(parts, asset_store=store)
     assert isinstance(chain[0].source, AssetRef)
     result = to_core_chain(chain, resolve_asset=store.resolve)
-    assert result[0].file == f"file://{store.resolve(chain[0].source)}"
+    assert result[0].file == store.resolve(chain[0].source).resolve().as_uri()
 
 
 @pytest.mark.asyncio
