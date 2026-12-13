@@ -6,7 +6,7 @@ import logging
 import os
 import tempfile
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import aclosing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,12 +17,14 @@ from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
 from astrbot_sdk.chatui import ViewResult as SDKViewResult
 from astrbot_sdk.errors import InvalidRequest
 from astrbot_sdk.events import MessageEvent
+from astrbot_sdk.messages import MessageChain as SDKMessageChain
 from astrbot_sdk.runtime.metadata import load_metadata
 from astrbot_sdk.runtime.stdio_client import StdioPluginClient
 from astrbot_sdk.tools import ToolCallContext
 
 from astrbot.core import logger, sp
 from astrbot.core.config.astrbot_config import AstrBotConfig
+from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.register import llm_tools
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.star import StarMetadata, star_map, star_registry
@@ -34,7 +36,14 @@ from astrbot.core.star.star_handler import (
 from astrbot.core.utils.astrbot_path import get_astrbot_config_path
 
 from ..sdk_plugin_metadata import _BRIDGE_MODULE_PREFIX, is_sdk_plugin_dir
-from .convert import apply_sdk_result, to_core_view_result, to_sdk_event
+from .convert import (
+    SDK_EVENT_EXTRA_KEY,
+    apply_sdk_result,
+    to_core_chain,
+    to_core_view_result,
+    to_sdk_chain,
+    to_sdk_event,
+)
 from .hooks import (
     apply_hook_result,
     is_metadata_stage,
@@ -65,6 +74,9 @@ from .services import (
     dispatch_capability,
     purge_bridge_sessions,
 )
+from .services.llm import RerankService
+from .services.plugin_service import ServiceCallService
+from .services.plugins import PluginReloadService
 from .supervisor import ExternalRunnerSupervisor, RunnerSupervisor
 from .venv import ensure_plugin_venv
 from .ws_listener import ExternalRunnerListener
@@ -140,6 +152,8 @@ class SDKPluginBridge:
         # Activation state read from shared preferences during start(); tools
         # registered before start() default to active.
         self._activated = True
+        self._ready = False
+        self._attached = False
         self._inactivated_llm_tools: list = []
         self._web_routes: list[tuple[str, tuple[str, ...]]] = []
         self._views_manifest: dict = {}
@@ -159,7 +173,7 @@ class SDKPluginBridge:
             self.plugin_id = str(spec["plugin_id"])
             grants = CapabilitySet.from_ids(*(spec.get("capabilities") or ()))
             metadata = SimpleNamespace(
-                author=str(spec.get("author") or ""),
+                author=str(spec.get("author") or self.plugin_id.partition("/")[0]),
                 desc=str(spec.get("desc") or ""),
                 pages=spec.get("views", ()),
                 display_name=spec.get("display_name"),
@@ -171,8 +185,6 @@ class SDKPluginBridge:
         else:
             metadata = load_metadata(self.plugin_root)
             self.plugin_id = metadata.plugin_id
-            # The vertical slice grants every declared capability; the user
-            # authorization flow will replace this in a later step.
             grants = CapabilitySet.from_ids(*metadata.capabilities.all_ids)
             language = getattr(metadata.runtime, "language", "python")
             if str(language) != "python":
@@ -181,11 +193,35 @@ class SDKPluginBridge:
                     f"runtime.language={language}; only Python runners are "
                     "supported yet",
                 )
+        if grants.has("plugin.reload"):
+            allowed = [
+                grant for grant in grants.values() if grant.id != "plugin.reload"
+            ]
+            policy_file = Path(get_astrbot_config_path()) / "sdk_bridge_grants.json"
+            if policy_file.is_file():
+                policy = json.loads(policy_file.read_text(encoding="utf-8"))
+                caller = policy.get(self.plugin_id, {})
+                targets = caller.get("plugin.reload", [])
+                if (
+                    caller.get("installation") == self.root_dir_name
+                    and isinstance(targets, list)
+                    and targets
+                    and all(
+                        isinstance(item, str) and item.count("/") == 1
+                        for item in targets
+                    )
+                ):
+                    allowed.append(
+                        CapabilityGrant("plugin.reload", {"targets": tuple(targets)})
+                    )
+            grants = CapabilitySet(allowed)
         from astrbot.core.message.interactive_ui import ViewSpec
 
         views = [
             ViewSpec.model_validate(
-                {key: value for key, value in page.items() if key != "entry_file"}
+                {"name": page}
+                if isinstance(page, str)
+                else {key: value for key, value in page.items() if key != "entry_file"}
             )
             for page in metadata.pages or ()
         ]
@@ -204,6 +240,11 @@ class SDKPluginBridge:
                 error_message
                 or "The plugin does not support the current AstrBot version."
             )
+        manifest = PluginManager._load_plugin_metadata(
+            str(self.plugin_root), external=self._external
+        )
+        if manifest:
+            PluginManager._check_plugin_dependencies(manifest)
         plugin_config, runner_config = self._load_config()
         self._grants = grants
         python_executable = None
@@ -256,10 +297,10 @@ class SDKPluginBridge:
         except Exception:
             await self.stop()
             raise
-        if self._external is not None and handshake.plugin_id != self.plugin_id:
+        if handshake.plugin_id != self.plugin_id:
             await self.stop()
             raise RuntimeError(
-                f"external runner for {self.root_dir_name} presented "
+                f"runner for {self.root_dir_name} presented "
                 f"plugin_id {handshake.plugin_id!r}; expected {self.plugin_id!r}",
             )
 
@@ -319,6 +360,10 @@ class SDKPluginBridge:
             root_dir_name=self.root_dir_name,
             config=plugin_config,
             activated=self._activated,
+            contributors=manifest.contributors if manifest else [],
+            links=manifest.links if manifest else {},
+            dependencies=manifest.dependencies if manifest else {},
+            services=manifest.services if manifest else [],
             logo_path=logo_path,
             views=views,
             runner_view_names=view_names,
@@ -358,6 +403,26 @@ class SDKPluginBridge:
             full_name = registrar(descriptor)
             self._handler_full_names.append(full_name)
         star_metadata.star_handler_full_names = list(self._handler_full_names)
+
+        def publish(current: Any) -> None:
+            if (
+                current.plugin_id != self.plugin_id
+                or current.name != handshake.name
+                or current.version != handshake.version
+            ):
+                raise InvalidRequest("Unexpected Runner identity or version")
+            if star_metadata.activated:
+                self._services["service.call"].publish(star_metadata, current)
+                self._attached = bool(current.components)
+                star_metadata.initialized = True
+                self._ready = True
+
+        self._supervisor.on_restart = publish
+        try:
+            publish(handshake)
+        except Exception:
+            await self.stop()
+            raise
         await self._fire_lifecycle_hooks(EventType.OnPluginLoadedEvent, star_metadata)
 
     def _load_config(self) -> tuple[AstrBotConfig | None, Any]:
@@ -438,6 +503,11 @@ class SDKPluginBridge:
         """Unregister handlers and shut the Runner subprocess down."""
         metadata = star_map.get(self.module_path)
         if metadata is not None:
+            self._ready = False
+            metadata.initialized = False
+            if metadata.services or self._attached:
+                self.context.service._remove(metadata)
+                await self.context.service._drain_components()
             await self._fire_lifecycle_hooks(
                 EventType.OnPluginUnloadedEvent,
                 metadata,
@@ -470,6 +540,11 @@ class SDKPluginBridge:
 
     async def _clear_runner_state(self) -> None:
         """Retire handles owned by the exited Runner."""
+        self._ready = False
+        if metadata := star_map.get(self.module_path):
+            metadata.initialized = False
+            if metadata.services or self._attached:
+                self.context.service._remove(metadata)
         purge_bridge_sessions(self)
         self._agent_sources.clear()
         service = self._services.get("agent.run")
@@ -477,29 +552,42 @@ class SDKPluginBridge:
             await service.close()
 
     @contextmanager
-    def _agent_source(
+    def _event_scope(
         self,
         event: AstrMessageEvent,
         sdk_event: MessageEvent | None,
     ) -> Iterator[MessageEvent | None]:
-        """Bind a source event for the duration of its Runner invocation.
+        """Bind the source event and apply public writes on invocation completion.
 
         Args:
             event: Host-owned event, including its effective privileges.
             sdk_event: Portable event delivered to the Runner.
 
         Yields:
-            An event with an opaque reference scoped to this bridge.
+            The SDK event, with a temporary source reference if granted.
         """
-        if sdk_event is None or not self._grants.has("agent.run"):
-            yield sdk_event
-            return
-        token = uuid4().hex
-        self._agent_sources[token] = event
+        token = None
+        if sdk_event is not None and (
+            self._grants.has("agent.run") or self._grants.has("message.send")
+        ):
+            token = uuid4().hex
+            self._agent_sources[token] = event
+            sdk_event = replace(sdk_event, _source_token=token)
         try:
-            yield replace(sdk_event, _source_token=token)
+            yield sdk_event
         finally:
-            self._agent_sources.pop(token, None)
+            if token is not None:
+                self._agent_sources.pop(token, None)
+            # Only terminal success frames carry writes. Keep the plugin's
+            # public keys separate from AstrBot's internal event extras.
+            if sdk_event is not None and sdk_event._extra_writes:
+                event.set_extra(
+                    SDK_EVENT_EXTRA_KEY,
+                    {
+                        **event.get_extra(SDK_EVENT_EXTRA_KEY, {}),
+                        **sdk_event._extra_writes,
+                    },
+                )
 
     def _register_command(self, descriptor: Any) -> str:
         """Register one remote command handler as a pipeline stub.
@@ -699,7 +787,7 @@ class SDKPluginBridge:
         async def stub(event, **_kwargs):
             client = bridge._require_client()
             sdk_event = to_sdk_event(event, asset_store=bridge._asset_store)
-            with bridge._agent_source(event, sdk_event) as source:
+            with bridge._event_scope(event, sdk_event) as source:
                 async for result in client.invoke(handler_id, source):
                     if isinstance(result, SDKViewResult):
                         yield to_core_view_result(result)
@@ -781,7 +869,16 @@ class SDKPluginBridge:
         """
         stage = str(descriptor.details.get("stage", ""))
         event_type = stage_event_type(stage)
-        stub = self._make_hook_stub(descriptor.id, stage)
+        if stage == "message_stream":
+            if not all(
+                self._grants.has(cap) for cap in ("message.observe", "message.modify")
+            ):
+                raise InvalidRequest(
+                    "Message stream filters require message.observe and message.modify"
+                )
+            stub = self._make_stream_stub(descriptor.id)
+        else:
+            stub = self._make_hook_stub(descriptor.id, stage)
 
         full_name = f"{self.module_path}_{descriptor.id}"
         handler_md = StarHandlerMetadata(
@@ -796,6 +893,42 @@ class SDKPluginBridge:
         )
         star_handlers_registry.append(handler_md)
         return full_name
+
+    def _make_stream_stub(self, handler_id: str) -> Any:
+        """Transform message content while keeping platform control frames local."""
+
+        async def stub(event, stream):
+            client = self._require_client()
+            store = self._require_asset_store()
+            template = MessageChain()
+
+            async def incoming():
+                nonlocal template
+                async for chain in stream:
+                    if chain.type and chain.type != "text":
+                        yield chain
+                        continue
+                    template = chain
+                    yield to_sdk_chain(chain.chain, asset_store=store)
+
+            with self._event_scope(
+                event, to_sdk_event(event, asset_store=store)
+            ) as source:
+                async with (
+                    aclosing(incoming()) as chunks,
+                    aclosing(
+                        client.invoke_message_stream(handler_id, source, chunks)
+                    ) as output,
+                ):
+                    async for item in output:
+                        if isinstance(item, SDKMessageChain):
+                            yield template.derive(
+                                to_core_chain(item, resolve_asset=store.resolve)
+                            )
+                        else:
+                            yield item
+
+        return stub
 
     def _make_hook_stub(self, handler_id: str, stage: str) -> Any:
         """Create the coroutine bridging core hook points to the Runner.
@@ -818,7 +951,7 @@ class SDKPluginBridge:
             else:
                 payload = snapshot_stage(stage, event, args, store=bridge._asset_store)
                 sdk_event = to_sdk_event(event, asset_store=bridge._asset_store)
-            with bridge._agent_source(event, sdk_event) as source:
+            with bridge._event_scope(event, sdk_event) as source:
                 result = await client.invoke_hook(handler_id, source, stage, payload)
             apply_hook_result(
                 stage,
@@ -852,7 +985,7 @@ class SDKPluginBridge:
             unified = getattr(event, "unified_msg_origin", None)
             if isinstance(unified, str):
                 sdk_event = to_sdk_event(event, asset_store=bridge._asset_store)
-            with bridge._agent_source(event, sdk_event) as source:
+            with bridge._event_scope(event, sdk_event) as source:
                 call = ToolCallContext(
                     id=f"call_{uuid4().hex[:12]}",
                     umo=source.umo if source is not None else None,
@@ -891,7 +1024,7 @@ class SDKPluginBridge:
                 arguments=kwargs,
                 asset_store=bridge._asset_store,
             )
-            with bridge._agent_source(event, sdk_event) as source:
+            with bridge._event_scope(event, sdk_event) as source:
                 async for result in client.invoke(handler_id, source, **kwargs):
                     if isinstance(result, SDKViewResult):
                         yield to_core_view_result(result)
@@ -936,16 +1069,19 @@ class SDKPluginBridge:
         """Create the Host services available to this plugin."""
         store = self._require_asset_store()
         services: tuple[HostService, ...] = (
+            ServiceCallService(self),
             StorageService(self.plugin_id),
-            MessageSendService(self.context, store),
+            MessageSendService(self.context, store, self),
             ConversationReadService(
                 self.context, allow_create=self._grants.has("conversation.write")
             ),
             ConversationWriteService(self.context, self.plugin_id, store),
             AssetTransferService(store),
             PluginInspectService(),
+            PluginReloadService(self),
+            RerankService(self.context),
             RenderImageService(self.context, store),
-            LLMGenerateService(self.context, store),
+            LLMGenerateService(self.context, store, module_path=self.module_path),
             LLMEmbedService(self.context),
             SpeechTranscribeService(self.context, store),
             SpeechSynthesizeService(self.context, store),
@@ -1090,7 +1226,11 @@ class SDKPluginManager:
                 bridge = SDKPluginBridge(entry, self.context)
             else:
                 continue
-            await bridge.start()
+            try:
+                await bridge.start()
+            except BaseException:
+                await bridge.stop()
+                raise
             self.bridges[entry.name] = bridge
             loaded.append(entry.name)
             logger.info(f"Loaded SDK plugin {entry.name} (isolated)")
@@ -1137,7 +1277,11 @@ class SDKPluginManager:
                 external=plugin,
                 listener=listener,
             )
-            await bridge.start()
+            try:
+                await bridge.start()
+            except BaseException:
+                await bridge.stop()
+                raise
             self.bridges[name] = bridge
             loaded.append(name)
             logger.info(f"Loaded external SDK plugin {name} (websocket)")

@@ -2,6 +2,7 @@ import asyncio
 import math
 import random
 from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, aclosing
 
 import astrbot.core.message.components as Comp
 from astrbot.core import logger
@@ -11,12 +12,67 @@ from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
     streaming_response_event,
 )
-from astrbot.core.star.star_handler import EventType
+from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.utils.path_util import path_Mapping
+from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 from astrbot.core.utils.telemetry import bounded_text
 
 from ..context import PipelineContext, call_event_hook
 from ..stage import Stage, register_stage
+
+
+async def _filter_stream(handler, plugin_id, event, upstream):
+    """Run a filter in its own plugin scope without re-consuming upstream.
+
+    Args:
+        handler: Async generator registered for outgoing messages.
+        plugin_id: Identity of the filter owner.
+        event: Active platform event.
+        upstream: Single-pass stream from the previous stage.
+
+    Yields:
+        Filtered chains, or the remaining input if a filter fails.
+    """
+    original = current_plugin_id.get()
+    iterator = aiter(upstream)
+    source_error = None
+
+    async def source():
+        nonlocal source_error
+        while True:
+            try:
+                with plugin_scope(original):
+                    chunk = await anext(iterator)
+            except StopAsyncIteration:
+                return
+            except Exception as exc:
+                source_error = exc
+                raise
+            yield chunk
+
+    async with aclosing(source()) as incoming:
+        try:
+            with plugin_scope(plugin_id):
+                output = handler(event, incoming)
+            try:
+                while True:
+                    with plugin_scope(plugin_id):
+                        chain = await anext(output, None)
+                    if chain is None:
+                        return
+                    if not isinstance(chain, MessageChain):
+                        raise TypeError("Stream filter must yield MessageChain")
+                    yield chain
+            finally:
+                with plugin_scope(plugin_id):
+                    await output.aclose()
+        except Exception:
+            if source_error is not None:
+                raise source_error
+            logger.exception("Message stream filter failed: %s", plugin_id)
+            async for chain in incoming:
+                yield chain
+
 
 DEFAULT_LOG_BASE = 2.6
 
@@ -298,7 +354,23 @@ class RespondStage(Stage):
             # Adapter chunks and protocol closing frames share one final trace.
             stream_token = streaming_response_event.set(event)
             try:
-                await event.send_streaming(traced_stream(), realtime_segmenting)
+                async with AsyncExitStack() as stack:
+                    if hasattr(stream, "aclose"):
+                        await stack.enter_async_context(aclosing(stream))
+                    for handler in star_handlers_registry.get_handlers_by_event_type(
+                        EventType.OnMessageStreamEvent,
+                        plugins_name=getattr(event, "plugins_name", None),
+                    ):
+                        owner = star_map[handler.handler_module_path]
+                        stream = await stack.enter_async_context(
+                            aclosing(
+                                _filter_stream(
+                                    handler.handler, owner.plugin_id, event, stream
+                                )
+                            )
+                        )
+                    async with aclosing(traced_stream()) as output:
+                        await event.send_streaming(output, realtime_segmenting)
             finally:
                 streaming_response_event.reset(stream_token)
             outline = "".join(stream_outline)

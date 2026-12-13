@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from astrbot_sdk.context import PluginInfo, RuntimeMode
-from astrbot_sdk.errors import NotFound
+from astrbot_sdk.errors import CapabilityDenied, NotFound
 
 from astrbot.core.star.star import star_registry
 
@@ -26,6 +26,35 @@ def _to_plugin_info(metadata: Any) -> PluginInfo:
         desc=metadata.desc,
         activated=metadata.activated,
     )
+
+
+class PluginReloadService:
+    """Permit a Host-approved caller to reload a specific installed plugin."""
+
+    capability_id = "plugin.reload"
+
+    def __init__(self, bridge: Any) -> None:
+        self.bridge = bridge
+
+    async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
+        if operation != "reload":
+            raise NotFound(f"unknown plugin operation: {operation}")
+        target = payload.get("plugin_id")
+        grant = self.bridge._grants.get(self.capability_id)
+        if (
+            not grant
+            or not isinstance(target, str)
+            or target == self.bridge.plugin_id
+            or target not in grant.scope.get("targets", ())
+        ):
+            raise CapabilityDenied("plugin reload target is not permitted")
+        manager = self.bridge.context._star_manager
+        if manager is None:
+            raise NotFound("Plugin manager is unavailable")
+        if not self.bridge._ready or manager._pm_lock.locked():
+            raise CapabilityDenied("Cannot reload during a plugin lifecycle operation")
+        success, error = await manager.reload(authorized_plugin_id=target)
+        return {"success": success, "error": error}
 
 
 class PluginInspectService:

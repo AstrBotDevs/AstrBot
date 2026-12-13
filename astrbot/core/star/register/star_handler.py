@@ -778,6 +778,16 @@ def register_agent(
     return decorator
 
 
+def register_on_message_stream(**kwargs):
+    """Register an async generator transforming outgoing message chains."""
+
+    def decorator(handler):
+        get_handler_or_create(handler, EventType.OnMessageStreamEvent, **kwargs)
+        return handler
+
+    return decorator
+
+
 def register_on_decorating_result(**kwargs):
     """在发送消息前的事件"""
 

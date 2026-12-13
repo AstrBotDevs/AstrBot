@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import yaml
 from astrbot_sdk.assets import AssetRef
+from astrbot_sdk.errors import RemotePluginError
 from astrbot_sdk.events import MessageType
 from astrbot_sdk.message_components import (
     At,
@@ -32,6 +33,7 @@ from astrbot.core.message.message_event_result import (
 from astrbot.core.platform.message_type import MessageType as CoreMessageType
 from astrbot.core.star.sdk_bridge import SDKPluginBridge, is_sdk_plugin_dir
 from astrbot.core.star.sdk_bridge.convert import (
+    SDK_EVENT_EXTRA_KEY,
     apply_sdk_result,
     to_core_chain,
     to_sdk_chain,
@@ -430,6 +432,7 @@ class TestPlugin(Plugin):
         city: Annotated[str, "City name"],
         days: int = 1,
     ) -> str:
+        call.event.set_extra("weather_city", city)
         return f"{city}: sunny x{days} (call={bool(call.id)}, umo={call.umo is not None})"
 """,
         capabilities=[{"id": "llm.tool.register"}],
@@ -473,6 +476,7 @@ class TestPlugin(Plugin):
         event = FakeCoreEvent("weather?")
         result = await tool.handler(event, city="shanghai", days=3)
         assert result == "shanghai: sunny x3 (call=True, umo=True)"
+        assert to_sdk_event(event).get_extra("weather_city") == "shanghai"
     finally:
         await bridge.stop()
 
@@ -638,6 +642,374 @@ def write_sdk_plugin(plugin_root: Path, source: str, *, capabilities=None) -> No
         "utf-8",
     )
     (plugin_root / "main.py").write_text(source, "utf-8")
+
+
+def test_sdk_dependency_orders_native_consumer(tmp_path):
+    from astrbot.core.star.star_manager import PluginManager
+
+    write_sdk_plugin(tmp_path / "provider", "")
+    consumer = tmp_path / "consumer"
+    consumer.mkdir()
+    (consumer / "metadata.yaml").write_text(
+        "name: plugin_consumer\nauthor: AstrBot\nversion: 1.0.0\ndesc: consumer\n"
+        "dependencies:\n  astrbot/plugin_provider: '>=1,<2'\n",
+        encoding="utf-8",
+    )
+    manager = PluginManager(MagicMock(), {})
+    manager.plugin_store_path = str(tmp_path)
+    plan = manager._plan_plugin_loads(
+        [
+            {"pname": "consumer", "module": "main"},
+            {"pname": "provider", "module": "", "sdk": True},
+        ],
+        None,
+        None,
+        lambda path, plugin_id: False,
+    )
+    assert all(item.error is None for item in plan), plan
+    assert [item.module_path for item in plan] == [
+        "sdk_bridge.provider",
+        "data.plugins.consumer.main",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_reload_requires_host_grant_for_caller_and_target(tmp_path, monkeypatch):
+    from astrbot_sdk.errors import CapabilityDenied
+
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.bridge.get_astrbot_config_path",
+        lambda: str(tmp_path),
+    )
+    root = tmp_path / "caller"
+    write_sdk_plugin(
+        root,
+        """
+from astrbot_sdk import MessageEvent, Plugin, on
+
+class TestPlugin(Plugin):
+    @on.command("restart")
+    async def restart(self, event: MessageEvent):
+        ok, error = await self.ctx.plugins.reload("acme/search")
+        return event.reply("ok" if ok else error)
+""",
+    )
+    path = root / "metadata.yaml"
+    metadata = yaml.safe_load(path.read_text("utf-8"))
+    metadata["capabilities"]["optional"] = [{"id": "plugin.reload"}]
+    path.write_text(yaml.safe_dump(metadata), encoding="utf-8")
+    ctx = MagicMock()
+    manager = ctx._star_manager = SimpleNamespace(
+        _pm_lock=asyncio.Lock(), reload=AsyncMock(return_value=(True, None))
+    )
+    for installation in (None, "wrong", "caller"):
+        if installation:
+            (tmp_path / "sdk_bridge_grants.json").write_text(
+                json.dumps(
+                    {
+                        "astrbot/plugin_caller": {
+                            "installation": installation,
+                            "plugin.reload": ["acme/search", "astrbot/plugin_caller"],
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+        bridge = SDKPluginBridge(root, ctx)
+        try:
+            await bridge.start()
+            service = bridge._services["plugin.reload"]
+            if installation != "caller":
+                assert not bridge._grants.has("plugin.reload")
+                with pytest.raises(CapabilityDenied):
+                    await service.handle("reload", {"plugin_id": "acme/search"})
+                continue
+            for target in (bridge.plugin_id, "acme/other"):
+                with pytest.raises(CapabilityDenied):
+                    await service.handle("reload", {"plugin_id": target})
+            async with manager._pm_lock:
+                with pytest.raises(CapabilityDenied):
+                    await service.handle("reload", {"plugin_id": "acme/search"})
+            event = FakeCoreEvent("restart")
+            handler = star_handlers_registry.star_handlers_map[
+                f"{bridge.module_path}_restart"
+            ]
+            async for _ in handler.handler(event):
+                pass
+            assert event.get_result().chain[0].text == "ok"
+        finally:
+            await bridge.stop()
+    manager.reload.assert_awaited_once_with(authorized_plugin_id="acme/search")
+
+
+@pytest.mark.asyncio
+async def test_service_codec_and_provider_lifetime(tmp_path, monkeypatch):
+    from astrbot.core.star.plugin_service import (
+        PluginServiceRegistry,
+        ServiceUnavailableError,
+    )
+    from astrbot.core.star.star import StarMetadata
+    from astrbot.core.star.service_contract import service_contract
+    from astrbot.core.utils.plugin_scope import plugin_scope
+    from typing import Protocol
+
+    @service_contract("echo")
+    class Echo(Protocol):
+        async def echo(self, value): ...
+
+    class Native:
+        async def echo(self, value):
+            assert isinstance(value, MessageChain), type(value)
+            return value
+
+    ctx = MagicMock()
+    registry = ctx.service = PluginServiceRegistry()
+    native = StarMetadata(name="native", author="test")
+    with plugin_scope(native.plugin_id), registry._lifecycle(native):
+        registry.provide((Echo, Native()))
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
+    )
+    write_sdk_plugin(
+        tmp_path / "provider",
+        """
+from typing import Protocol
+from astrbot_sdk import Plugin, lifecycle, service_contract, UMO
+
+@service_contract("echo")
+class Echo(Protocol):
+    async def echo(self, value, *, origin): ...
+
+class TestPlugin(Plugin):
+    @lifecycle.startup
+    async def start(self):
+        self.ctx.service.provide((Echo, self))
+
+    async def echo(self, value, *, origin):
+        assert isinstance(origin, UMO), type(origin)
+        return {"value": value, "origin": origin}
+""",
+        capabilities=[{"id": "service.provide"}],
+    )
+    write_sdk_plugin(
+        tmp_path / "consumer",
+        """
+from astrbot_sdk import Plugin, on, lifecycle, MessageEvent, ServiceRequirement, requires_services, ServiceUnavailableError
+
+@requires_services([ServiceRequirement("remote", "astrbot/plugin_provider", "echo")])
+class TestPlugin(Plugin):
+    @lifecycle.startup
+    async def start(self):
+        self.ctx.service.attach(self)
+        self.count = 0
+
+    async def on_services_ready(self):
+        self.count += 1
+
+    async def on_services_lost(self):
+        self.count -= 1
+
+    @on.command("call")
+    async def call(self, event: MessageEvent):
+        assert self.count == 1 and self.ctx.astrbot_version, (self.count, self.ctx.astrbot_version)
+        assert await self.ctx.service.probe("test/native", "echo")
+        local = await self.ctx.service.require("test/native", "echo")
+        value = await local.echo(event.message)
+        if hasattr(self, "old"):
+            try:
+                await self.old.echo(value, origin=event.umo)
+            except ServiceUnavailableError:
+                pass
+            else:
+                raise AssertionError("old handle still active")
+        self.old = self.remote
+        result = await self.remote.echo(value, origin=event.umo)
+        assert result["origin"] == event.umo, result
+        return event.reply(result["value"].text)
+""",
+        capabilities=[{"id": "service.call"}],
+    )
+    consumer = SDKPluginBridge(tmp_path / "consumer", ctx)
+    provider = SDKPluginBridge(tmp_path / "provider", ctx)
+    try:
+        await consumer.start()
+        for _ in range(2):
+            await provider.start()
+            await asyncio.gather(
+                *(
+                    component.task
+                    for component in registry._components.values()
+                    if component.task
+                )
+            )
+            event = FakeCoreEvent("hello")
+            handler = star_handlers_registry.star_handlers_map[
+                f"{consumer.module_path}_call"
+            ]
+            async for _item in handler.handler(event):
+                pass
+            assert event.get_result().chain[0].text == "hello"
+            remote = await registry.require(provider.plugin_id, "echo", timeout=0)
+            umo = to_sdk_event(event).umo
+            assert (await remote.echo(b"bytes", origin=umo))["value"] == b"bytes"
+            await provider.stop()
+            with pytest.raises(ServiceUnavailableError):
+                await remote.echo(None, origin=umo)
+    finally:
+        await consumer.stop()
+        await provider.stop()
+
+
+@pytest.mark.asyncio
+async def test_stream_filter_and_proactive_stream(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.bridge._asset_root", lambda: tmp_path / "assets"
+    )
+    write_sdk_plugin(
+        tmp_path / "streamer",
+        """
+from astrbot_sdk import Plugin, on, MessageEvent
+from astrbot_sdk.messages import to_message_chain
+
+class TestPlugin(Plugin):
+    @on.message_stream()
+    async def edit(self, event, stream):
+        async for chunk in stream:
+            yield to_message_chain(chunk.text.upper())
+        event.set_extra("done", True)
+
+    @on.command("live")
+    async def live(self, event: MessageEvent):
+        async def chunks():
+            yield "one"
+            yield "two"
+        await self.ctx.messages.send_streaming(chunks())
+""",
+        capabilities=[
+            {"id": cap} for cap in ("message.send", "message.observe", "message.modify")
+        ],
+    )
+    bridge = SDKPluginBridge(tmp_path / "streamer", MagicMock())
+    sent = []
+
+    async def capture(stream, fallback):
+        async for chain in stream:
+            sent.append(chain.chain[0].text)
+
+    event = FakeCoreEvent()
+    event.send_streaming = capture
+    pulled = []
+
+    async def chunks():
+        for text in ("one", "two"):
+            pulled.append(text)
+            yield CoreMessageChain([core_comp.Plain(text)])
+
+    try:
+        await bridge.start()
+        handlers = star_handlers_registry.star_handlers_map
+        output = handlers[f"{bridge.module_path}_edit"].handler(event, chunks())
+        assert (await anext(output)).chain[0].text == "ONE"
+        assert pulled == ["one"]
+        assert not to_sdk_event(event).get_extra("done")
+        assert [x.chain[0].text async for x in output] == ["TWO"]
+        assert to_sdk_event(event).get_extra("done")
+        async for _ in handlers[f"{bridge.module_path}_live"].handler(event):
+            pass
+        assert sent == ["one", "two"]
+    finally:
+        await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_event_extras_reach_later_handlers_after_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer_root = tmp_path / "extra_writer"
+    write_sdk_plugin(
+        writer_root,
+        """
+from astrbot_sdk import MessageEvent, Plugin, on
+
+class TestPlugin(Plugin):
+    @on.command("write")
+    async def write(self, event: MessageEvent):
+        assert event.get_extra("agent_metadata") == {"trigger": "test"}
+        assert event.get_extra("agent_stop_requested") is None
+        event.set_extra("style", "short")
+        yield event.reply(event.get_extra("style"))
+        event.set_extra("agent_stop_requested", "plugin value")
+
+    @on.command("fail")
+    async def fail(self, event: MessageEvent):
+        event.set_extra("style", "discard")
+        yield event.reply("before failure")
+        raise ValueError("failed after yield")
+
+    @on.command("stop")
+    async def stop(self, event: MessageEvent):
+        event.set_extra("style", "stopped")
+        yield event.stop()
+""",
+    )
+    reader_root = tmp_path / "extra_reader"
+    write_sdk_plugin(
+        reader_root,
+        """
+from astrbot_sdk import MessageEvent, Plugin, on
+
+class TestPlugin(Plugin):
+    @on.command("read")
+    async def read(self, event: MessageEvent):
+        return event.reply(event.get_extra("style", "unset"))
+""",
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.bridge._asset_root",
+        lambda: tmp_path / "assets",
+    )
+    writer = SDKPluginBridge(writer_root, MagicMock())
+    reader = SDKPluginBridge(reader_root, MagicMock())
+    try:
+        await writer.start()
+        await reader.start()
+        handlers = star_handlers_registry.star_handlers_map
+        event = FakeCoreEvent("extras")
+        event.set_extra("agent_metadata", {"trigger": "test"})
+        event.set_extra("agent_stop_requested", False)
+
+        write = handlers[f"{writer.module_path}_write"].handler
+        async for _ in write(event):
+            assert event.get_result().chain[0].text == "short"
+            assert event.get_extra(SDK_EVENT_EXTRA_KEY) is None
+        assert event.get_extra("agent_stop_requested") is False
+        assert to_sdk_event(event).get_extra("agent_stop_requested") == "plugin value"
+
+        fail = handlers[f"{writer.module_path}_fail"].handler
+        with pytest.raises(RemotePluginError, match="failed after yield"):
+            async for _ in fail(event):
+                pass
+
+        read = handlers[f"{reader.module_path}_read"].handler
+        async for _ in read(event):
+            pass
+        assert event.get_result().chain[0].text == "short"
+        unrelated = FakeCoreEvent("another message")
+        async for _ in read(unrelated):
+            pass
+        assert unrelated.get_result().chain[0].text == "unset"
+
+        stop = handlers[f"{writer.module_path}_stop"].handler
+        async for _ in stop(event):
+            pass
+        assert event.is_stopped()
+        assert to_sdk_event(event).get_extra("style") == "stopped"
+    finally:
+        await reader.stop()
+        await writer.stop()
 
 
 @pytest.mark.asyncio

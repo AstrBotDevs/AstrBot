@@ -1192,19 +1192,20 @@ async def get_plugin_page(
 @router.get(
     "/plugins/{plugin_id}/views/{view_name}/icon/{token}", include_in_schema=False
 )
-def _get_plugin_view_icon(
+async def _get_plugin_view_icon(
     plugin_id: str,
     view_name: str,
     token: str,
     page_service: PluginPageService = Depends(get_page_service),
 ):
     try:
-        path, media_type = page_service.get_plugin_page_icon(
+        path, media_type = await page_service.get_plugin_page_icon(
             plugin_id, view_name, token
         )
     except PluginPageServiceError as exc:
         return _plugin_page_error_response(exc.status_code, exc.public_message)
-    return FileResponse(
+    response = Response if isinstance(path, bytes) else FileResponse
+    return response(
         path,
         media_type=media_type,
         headers={

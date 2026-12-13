@@ -390,7 +390,11 @@ class PluginManager:
             entry = module["module"]
             reserved = module.get("reserved", False)
             namespace = "astrbot.builtin_stars" if reserved else "data.plugins"
-            path = f"{namespace}.{name}.{entry}"
+            path = (
+                f"sdk_bridge.{name}"
+                if module.get("sdk")
+                else f"{namespace}.{name}.{entry}"
+            )
             if (module_path and module_path != path) or (dir_name and dir_name != name):
                 continue
             directory = (
@@ -401,9 +405,14 @@ class PluginManager:
             candidates[path] = candidate
             order.add(path)
             try:
-                candidate.manifest = self._load_plugin_metadata(
-                    plugin_path=str(directory)
-                )
+                if "external" in module:
+                    candidate.manifest = self._load_plugin_metadata(
+                        str(directory), external=module["external"]
+                    )
+                else:
+                    candidate.manifest = self._load_plugin_metadata(
+                        plugin_path=str(directory)
+                    )
             except Exception as exc:
                 candidate.error = exc
             if candidate.manifest and not is_disabled(
@@ -703,12 +712,15 @@ class PluginManager:
                 return __import__(path, fromlist=[module_str])
 
     @staticmethod
-    def _load_plugin_metadata(plugin_path: str, plugin_obj=None) -> StarMetadata | None:
+    def _load_plugin_metadata(
+        plugin_path: str, plugin_obj=None, *, external: dict | None = None
+    ) -> StarMetadata | None:
         """Load plugin metadata from metadata.yaml or metadata.yml.
 
         Args:
             plugin_path: Plugin directory path.
             plugin_obj: Deprecated compatibility argument; ignored.
+            external: Host-owned metadata for a remote SDK installation.
 
         Returns:
             Loaded plugin metadata, or None if no metadata file exists.
@@ -718,7 +730,16 @@ class PluginManager:
         metadata_label = "metadata.yaml"
         plugin_root = Path(plugin_path)
 
-        if not plugin_root.exists():
+        if external is not None:
+            author, _, name = external["plugin_id"].partition("/")
+            metadata = {
+                **external,
+                "name": name,
+                "author": author,
+                "desc": external.get("desc") or name,
+                "version": external.get("version") or "0.0.0",
+            }
+        elif not plugin_root.exists():
             raise Exception("插件不存在。")
 
         metadata_path = next(
@@ -729,7 +750,7 @@ class PluginManager:
             ),
             None,
         )
-        if metadata_path:
+        if metadata_path and external is None:
             metadata_label = metadata_path.name
             with metadata_path.open(encoding="utf-8") as f:
                 metadata = yaml.safe_load(f)
@@ -782,6 +803,22 @@ class PluginManager:
 
             try:
                 raw_views = metadata.get("views", metadata.get("pages", []))
+                if (
+                    isinstance(metadata.get("runtime"), dict)
+                    and metadata["runtime"].get("api") == "sdk"
+                ):
+                    if isinstance(raw_views, dict):
+                        raw_views = [raw_views]
+                    raw_views = [
+                        {
+                            key: value
+                            for key, value in view.items()
+                            if key != "entry_file"
+                        }
+                        if isinstance(view, dict)
+                        else view
+                        for view in raw_views
+                    ]
                 if not isinstance(raw_views, list):
                     raise ValueError("Plugin views must be a list of declarations.")
                 views = [
@@ -1353,7 +1390,12 @@ class PluginManager:
                 return False, error
 
     async def reload(
-        self, specified_plugin_name: str | None = None, *, load_if_missing: bool = False, config_only: bool = False
+        self,
+        specified_plugin_name: str | None = None,
+        *,
+        load_if_missing: bool = False,
+        config_only: bool = False,
+        authorized_plugin_id: str | None = None,
     ) -> tuple[bool, str | None]:
         """重新加载插件
 
@@ -1361,6 +1403,7 @@ class PluginManager:
             specified_plugin_name (str, optional): 要重载的特定插件名称。
                                                  如果为 None，则重载所有插件。
             config_only: Apply saved settings in place for an SDK Runner.
+            authorized_plugin_id: Restrict a delegated reload to one installed plugin.
             load_if_missing: Allow a first load from a matching third-party directory.
 
         Returns:
@@ -1371,6 +1414,23 @@ class PluginManager:
         """
         async with self._pm_lock:
             specified_module_path = None
+            if authorized_plugin_id is not None:
+                matches = [
+                    item
+                    for item in star_registry
+                    if item.plugin_id == authorized_plugin_id
+                ]
+                if (
+                    len(matches) != 1
+                    or matches[0].reserved
+                    or not matches[0].activated
+                    or not matches[0].initialized
+                    or not matches[0].module_path
+                    or star_map.get(matches[0].module_path) is not matches[0]
+                ):
+                    return False, "Expected one active, non-reserved plugin."
+                specified_module_path = matches[0].module_path
+                specified_plugin_name = None
             if specified_plugin_name:
                 for smd in star_registry:
                     if smd.name == specified_plugin_name:
@@ -1440,20 +1500,17 @@ class PluginManager:
             else:
                 # 只重载指定插件
                 smd = star_map.get(specified_module_path)
-                if smd is not None and specified_module_path.startswith(
-                    "sdk_bridge.",
+                if (
+                    config_only
+                    and smd is not None
+                    and specified_module_path.startswith("sdk_bridge.")
+                    and self._sdk_plugin_manager is not None
+                    and smd.config is not None
                 ):
-                    # The bridge owns SDK plugin reloads.
-                    if self._sdk_plugin_manager is not None:
-                        if config_only and smd.config is not None:
-                            bridge = self._sdk_plugin_manager.bridges.get(
-                                smd.root_dir_name
-                            )
-                            if bridge is not None:
-                                await bridge.reconfigure(smd.config)
-                                return True, None
-                        await self._sdk_plugin_manager.unload(smd.root_dir_name)
-                    return await self.load(specified_dir_name=smd.root_dir_name)
+                    bridge = self._sdk_plugin_manager.bridges.get(smd.root_dir_name)
+                    if bridge is not None:
+                        await bridge.reconfigure(smd.config)
+                        return True, None
                 if smd:
                     store = (
                         self.reserved_plugin_path
@@ -1461,7 +1518,38 @@ class PluginManager:
                         else self.plugin_store_path
                     )
                     replacement = None
-                    if smd.root_dir_name:
+                    if (
+                        smd.root_dir_name
+                        and specified_module_path.startswith("sdk_bridge.")
+                        and not (Path(store) / smd.root_dir_name).is_dir()
+                    ):
+                        config_path = (
+                            Path(get_astrbot_config_path()) / "sdk_bridge_external.json"
+                        )
+                        try:
+                            specs = json.loads(config_path.read_text(encoding="utf-8"))[
+                                "plugins"
+                            ]
+                            spec = next(
+                                item
+                                for item in specs
+                                if item["name"] == smd.root_dir_name
+                            )
+                            replacement = self._load_plugin_metadata(
+                                str(Path(store) / smd.root_dir_name), external=spec
+                            )
+                        except (
+                            ValueError,
+                            TypeError,
+                            KeyError,
+                            OSError,
+                            StopIteration,
+                        ):
+                            return (
+                                False,
+                                "External plugin configuration is unavailable.",
+                            )
+                    elif smd.root_dir_name:
                         try:
                             replacement = self._load_plugin_metadata(
                                 plugin_path=str(Path(store) / smd.root_dir_name)
@@ -1471,6 +1559,11 @@ class PluginManager:
                         except Exception:
                             # Load retains the legacy fallback for non-dependency metadata errors.
                             pass
+                    if authorized_plugin_id is not None and (
+                        replacement is None
+                        or replacement.plugin_id != authorized_plugin_id
+                    ):
+                        return False, "The installed plugin identity has changed."
                     try:
                         self._check_plugin_dependents(smd, replacement)
                         if replacement and smd.activated:
@@ -1485,11 +1578,20 @@ class PluginManager:
                             f"Plugin {smd.name} did not terminate cleanly: {e!s}. "
                             "The plugin may not work correctly.",
                         )
-                    if smd.name and smd.activated:
+                    if smd.name and (
+                        smd.activated or specified_module_path.startswith("sdk_bridge.")
+                    ):
                         await self._unbind_plugin(smd.name, specified_module_path)
 
             result = await self.load(specified_module_path)
-
+            if authorized_plugin_id is not None and result[0]:
+                loaded = star_map.get(specified_module_path)
+                if (
+                    not loaded
+                    or not loaded.initialized
+                    or loaded.plugin_id != authorized_plugin_id
+                ):
+                    return False, "The requested plugin did not restart."
             return result
 
     async def load(
@@ -1555,6 +1657,44 @@ class PluginManager:
             return False, "未找到任何插件模块"
 
         has_load_error = False
+        plugin_modules = list(plugin_modules)
+        store = Path(self.plugin_store_path)
+        if store.is_dir():
+            plugin_modules.extend(
+                {"pname": entry.name, "module": "", "sdk": True}
+                for entry in store.iterdir()
+                if not entry.name.startswith(
+                    (".plugin-install-", ".plugin-upload-", ".plugin-backup-")
+                )
+                and is_sdk_plugin_dir(entry)
+            )
+        external_names = set()
+        external_path = Path(get_astrbot_config_path()) / "sdk_bridge_external.json"
+        if external_path.is_file():
+            try:
+                installations = {module["pname"] for module in plugin_modules}
+                for spec in json.loads(external_path.read_text(encoding="utf-8")).get(
+                    "plugins", []
+                ):
+                    name = spec["name"]
+                    if (
+                        not name
+                        or name in {".", ".."}
+                        or "/" in name
+                        or "\\" in name
+                        or name in installations
+                    ):
+                        raise ValueError(
+                            f"Invalid or duplicate external plugin: {name!r}"
+                        )
+                    installations.add(name)
+                    external_names.add(name)
+                    plugin_modules.append(
+                        {"pname": name, "module": "", "sdk": True, "external": spec}
+                    )
+            except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+                logger.error("Invalid external SDK configuration: %s", exc)
+                has_load_error = True
 
         candidates = self._plan_plugin_loads(
             plugin_modules,
@@ -1583,6 +1723,23 @@ class PluginManager:
                     raise candidate.error
                 if metadata_yaml and path not in inactivated_plugins:
                     self._check_plugin_dependencies(metadata_yaml)
+                plugin_logger.info("Loading plugin %s ...", root_dir_name)
+                if path.startswith("sdk_bridge."):
+                    if candidate.error:
+                        raise candidate.error
+                    if metadata_yaml and path in inactivated_plugins:
+                        metadata_yaml.module_path = path
+                        metadata_yaml.root_dir_name = root_dir_name
+                        metadata_yaml.activated = False
+                        star_map[path] = metadata_yaml
+                        star_registry.append(metadata_yaml)
+                    elif root_dir_name in external_names:
+                        has_load_error |= await self._load_external_sdk_plugins(
+                            root_dir_name
+                        )
+                    else:
+                        has_load_error |= await self._load_sdk_plugins([root_dir_name])
+                    continue
 
                 module = None
                 if (
@@ -2009,30 +2166,6 @@ class PluginManager:
         except Exception as e:
             logger.error(f"Failed to synchronize command configuration: {e!s}")
             logger.error(traceback.format_exc())
-
-        if not specified_module_path:
-            sdk_dirs = []
-            if os.path.isdir(self.plugin_store_path):
-                # Iterate in raw os.listdir order to match the in-process
-                # loader (_get_modules): handler registration order follows
-                # plugin load order, so both runtimes must agree.
-                sdk_dirs = [
-                    d
-                    for d in os.listdir(self.plugin_store_path)
-                    if is_sdk_plugin_dir(
-                        os.path.join(self.plugin_store_path, d),
-                    )
-                ]
-            if specified_dir_name:
-                sdk_dirs = [d for d in sdk_dirs if d == specified_dir_name]
-            if sdk_dirs:
-                has_load_error = (
-                    await self._load_sdk_plugins(sdk_dirs) or has_load_error
-                )
-            has_load_error = (
-                await self._load_external_sdk_plugins(specified_dir_name)
-                or has_load_error
-            )
 
         self._rebuild_failed_plugin_info()
         if has_load_error:
@@ -2486,6 +2619,11 @@ class PluginManager:
             plugin_module_path: 插件的完整模块路径
 
         """
+        if plugin_module_path.startswith("sdk_bridge."):
+            metadata = star_map.pop(plugin_module_path, None)
+            if metadata in star_registry:
+                star_registry.remove(metadata)
+            return
         plugin = None
         del star_map[plugin_module_path]
         for i, p in enumerate(star_registry):
@@ -2620,6 +2758,13 @@ class PluginManager:
         star_metadata.initialized = False
         self.context.service._remove(star_metadata)
         logger.info(f"Terminating plugin {star_metadata.name} ...")
+        if (star_metadata.module_path or "").startswith("sdk_bridge."):
+            if self._sdk_plugin_manager is not None:
+                await self._sdk_plugin_manager.unload(star_metadata.root_dir_name)
+            if star_metadata.module_path not in star_map:
+                star_map[star_metadata.module_path] = star_metadata
+                star_registry.append(star_metadata)
+            return
 
         if not star_metadata.activated:
             # 说明之前已经被禁用了
