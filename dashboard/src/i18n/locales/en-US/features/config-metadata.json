@@ -1280,6 +1280,10 @@
           "description": "Group Chat Image Caption Model",
           "hint": "Used to understand images injected from group chat records, configured separately from the default image caption model."
         },
+        "image_caption_prompt": {
+          "description": "Group Chat Image Caption Prompt",
+          "hint": "Only affects image captions in group chat history. This field follows the default image caption prompt until edited. Clear it to use the default again."
+        },
         "group_message_history_enable": {
           "description": "Persist Group Chat Messages",
           "hint": "Persist all group messages and allow the model to query them using tools."

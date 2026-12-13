@@ -1301,6 +1301,10 @@
           "description": "群聊图片转述模型",
           "hint": "用于群聊记录注入上下文的图片理解，与图片转述模型分开配置。"
         },
+        "image_caption_prompt": {
+          "description": "群聊图片转述提示词",
+          "hint": "仅用于自动描述群聊记录中的图片。默认跟随通用图片转述提示词，清空后恢复跟随。"
+        },
         "group_message_history_enable": {
           "description": "持久化群聊消息记录",
           "hint": "将群内的所有消息都持久化保存，并允许模型通过工具来查询群内消息。"
