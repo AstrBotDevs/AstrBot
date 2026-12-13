@@ -65,7 +65,8 @@ from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES, PermissionTypeFilter
 from .sdk_plugin_metadata import is_sdk_plugin_dir
-from .star import star_map, star_registry
+from .service_contract import discover_service_names
+from .star import PluginContributor, PluginFunding, star_map, star_registry
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
@@ -1351,13 +1352,16 @@ class PluginManager:
             else:
                 return False, error
 
-    async def reload(self, specified_plugin_name=None, *, config_only: bool = False):
+    async def reload(
+        self, specified_plugin_name: str | None = None, *, load_if_missing: bool = False, config_only: bool = False
+    ) -> tuple[bool, str | None]:
         """重新加载插件
 
         Args:
             specified_plugin_name (str, optional): 要重载的特定插件名称。
                                                  如果为 None，则重载所有插件。
             config_only: Apply saved settings in place for an SDK Runner.
+            load_if_missing: Allow a first load from a matching third-party directory.
 
         Returns:
             tuple: 返回 load() 方法的结果，包含 (success, error_message)
