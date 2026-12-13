@@ -1733,11 +1733,13 @@ onUnmounted(() => {
 
 @media (max-width: 720px) {
     .settings-page {
-        padding: 32px 14px 8px;
+        height: auto;
+        min-height: 100%;
+        padding: 24px 14px 24px;
     }
 
     .settings-page__header {
-        margin-bottom: 22px;
+        margin-bottom: 18px;
     }
 
     .settings-page__title {
@@ -1746,19 +1748,32 @@ onUnmounted(() => {
 
     .settings-layout {
         grid-template-columns: 1fr;
-        grid-template-rows: auto minmax(0, 1fr);
-        gap: 22px;
+        grid-template-rows: auto auto;
+        gap: 18px;
+        flex: 0 0 auto;
+        min-height: auto;
+    }
+
+    .settings-main {
+        height: auto;
+        overflow-y: visible;
     }
 
     .settings-nav {
         position: static;
-        flex-flow: row wrap;
+        flex-flow: row nowrap;
         gap: 6px;
         height: auto;
+        overflow-x: auto;
         overflow-y: hidden;
+        padding-bottom: 4px;
+        -webkit-overflow-scrolling: touch;
     }
 
     .settings-nav__item {
+        flex: 0 0 auto;
+        width: auto;
+        white-space: nowrap;
         border: 1px solid var(--settings-border);
         background: rgb(var(--v-theme-surface));
     }
