@@ -139,7 +139,9 @@ export const useExtensionPage = (initialTab = "installed") => {
   });
 
   const pluginSearch = ref("");
-  const loading_ = ref(false);
+// The page loads on mount, so start in the loading state; otherwise the first
+// paint renders the "no plugins installed" empty state for one frame.
+const loading_ = ref(true);
 
   // 分页相关
   const currentPage = ref(1);

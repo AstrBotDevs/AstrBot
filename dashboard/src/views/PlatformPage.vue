@@ -20,7 +20,7 @@
                   {{ tm("addAdapter") }}
                 </v-btn>
                 <v-progress-linear
-                  v-if="loadingPlatforms"
+                  v-if="loadingPlatforms && platforms.length"
                   class="bot-list-panel__progress"
                   color="primary"
                   height="2"
@@ -79,7 +79,26 @@
                 />
               </div>
 
-              <div v-if="platforms.length" class="bot-list">
+              <div
+                v-if="loadingPlatforms && !platforms.length"
+                class="bot-list bot-list--skeleton"
+                :class="{ 'bot-list--pending': !showPlatformSkeleton }"
+                aria-hidden="true"
+              >
+                <div
+                  v-for="n in 5"
+                  :key="`platform-skeleton-${n}`"
+                  class="bot-list-item bot-list-item--skeleton"
+                >
+                  <div class="sk-block platform-skeleton-icon" />
+                  <div class="bot-list-item__copy">
+                    <div class="sk-block platform-skeleton-title" />
+                    <div class="sk-block platform-skeleton-sub" />
+                  </div>
+                </div>
+              </div>
+
+              <div v-else-if="platforms.length" class="bot-list">
                 <div
                   v-for="platform in platforms"
                   :key="platform.id"
@@ -334,6 +353,7 @@ import DeletePlatformDialog from "@/components/platform/DeletePlatformDialog.vue
 import PlatformEditor from "@/components/platform/PlatformEditor.vue";
 import WeixinVerificationForm from "@/components/platform/WeixinVerificationForm.vue";
 import QrCodeViewer from "@/components/shared/QrCodeViewer.vue";
+import { useDelayedLoading } from "@/composables/useDelayedLoading";
 import { mergeDynamicTranslations, useModuleI18n } from "@/i18n/composables";
 import { copyToClipboard } from "@/utils/clipboard";
 import {
@@ -362,6 +382,13 @@ const snackbar = ref({ show: false, message: "", color: "success" });
 let statsRefreshInterval = null;
 
 const platforms = computed(() => configData.value.platform || []);
+
+// Sidebar placeholders only cover the first load; an empty list must not flash
+// before the request has had a chance to answer.
+const showPlatformSkeleton = useDelayedLoading(
+  computed(() => loadingPlatforms.value && platforms.value.length === 0),
+  150,
+);
 
 const selectedPlatform = computed(
   () =>
@@ -716,6 +743,33 @@ function showError(error) {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px 12px 16px;
+}
+
+.bot-list--pending {
+  visibility: hidden;
+}
+
+.bot-list-item--skeleton {
+  gap: 10px;
+  padding: 6px 8px;
+}
+
+.platform-skeleton-icon {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.platform-skeleton-title {
+  width: 60%;
+  height: 14px;
+  margin-bottom: 6px;
+}
+
+.platform-skeleton-sub {
+  width: 40%;
+  height: 11px;
 }
 
 .bot-list-item {
