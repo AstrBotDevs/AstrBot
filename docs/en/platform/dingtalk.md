@@ -50,7 +50,7 @@ Go to Credentials & Basic Information, then copy `ClientID` and `ClientSecret`.
 
 Open AstrBot Dashboard -> `Platforms` -> `Add Adapter`, then create a DingTalk adapter.
 
-If you want AstrBot to create the app for you, select `One-click QR setup` and complete the scan. If you already created the app yourself, select `Manual setup`, fill in `ClientID` and `ClientSecret`, then click Save. AstrBot will request authorization from DingTalk Open Platform automatically.
+If you want AstrBot to create the app for you, select `One-click QR setup` and complete the scan. If you already created the app yourself, select `Manual setup`, fill in `ClientID` and `ClientSecret` (and optionally a `Card Template ID` if you want streaming replies via interactive cards), then click Save. AstrBot will request authorization from DingTalk Open Platform automatically.
 
 Back in DingTalk Open Platform, open Event Subscriptions, select `Stream mode push`, and click Save. If successful, you will see a connected status.
 

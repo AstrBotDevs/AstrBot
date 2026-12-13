@@ -84,6 +84,8 @@ The market is a place to discover and install community plugins. Installed plugi
 
 The market provides search and sorting. Category options come from the selected market source. Beginners can usually use the **default plugin source**. If needed, use plugin source management to add or switch custom sources. A source determines the plugin list you browse; adding a source does not install all its plugins.
 
+When browsing the [AstrBot Cloud Plugin Marketplace](https://cloud.astrbot.app), click **Install to AstrBot** to open your WebUI and confirm installation; if that plugin source has not been added yet, the WebUI prompts you to confirm adding it first.
+
 ::: warning Understand the source before installing
 Plugins run in AstrBot's Python environment. Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. Agent local isolation settings restrict agent execution; they do not automatically isolate arbitrary plugin code.
 :::
@@ -145,6 +147,8 @@ Plugins with an available update are listed first so you can handle them before 
 
 Pay attention to the options for deleting plugin configuration files and persistent data. Leave the corresponding option unchecked if you want to retain settings or business data.
 
+If other active plugins declare a dependency on a plugin, close those dependent plugins first before closing, deleting, or updating that provider plugin to an incompatible version.
+
 ## Plugins, MCP, and Skills
 
 | Extension | Main purpose | Learn more |
@@ -168,6 +172,7 @@ For URL installations, check the repository address. For file installations, che
 The **Failed to Load Plugins** panel at the top of **Installed** lists the affected plugins and their errors. You can also read the error on a card marked **Failed to load** or open **Data & Logs → Logs** for details.
 
 - **Missing Python dependency**: install the dependency as documented by the plugin. The logs page also provides a Pip package installation option. Install into the Python environment actually running AstrBot; with Docker, installing only on the host is insufficient.
+- **Missing or incompatible AstrBot plugin dependency**: the plugin declares a dependency on another AstrBot plugin in `metadata.yaml`, and that dependency is missing, closed, outside the required version range, or part of a dependency cycle. Install and open a compatible version of the dependency, then reload the plugin.
 - **Missing external program or service**: configure the required program, account, or service according to the plugin documentation.
 - **Code errors or incompatible versions**: check the plugin and AstrBot versions, review known issues, and contact the author if necessary.
 

@@ -31,7 +31,7 @@ message_id = await conversations.append_message(
 `content` accepts text or a list of AstrBot `ContentPart` objects:
 
 ```py
-from astrbot.core.agent.message import ImageURLPart, TextPart
+from astrbot.api.agents import ImageURLPart, TextPart
 
 await conversations.append_message(
     [
@@ -63,6 +63,11 @@ For mutable state that does not need an event history, use [plugin KV storage](.
 Both append methods require `cid` for an existing conversation and raise `ValueError` if it is invalid or missing from storage. Neither starts an agent turn.
 
 To change the current execution's context, edit the relevant hook's `ProviderRequest.contexts` or runtime messages. Direct conversation writes, including `update_conversation()` and `add_message_pair()`, do not update a running agent's context and can cause `ConversationConflictError` if its stored history changes concurrently.
+
+For branching or revision-checked writes, `conversations` also provides two advanced methods:
+
+- `fork_conversation(unified_msg_origin, source_event_id)`: Creates a side conversation with an independent context snapshot copied from the specified historical event, returning the new conversation ID without changing the active conversation selection.
+- `create_event_writer(conversation_id, ...)`: Creates an independent event writer bound to a conversation revision (supporting `expected_revision` / `snapshot` optimistic concurrency checks).
 
 ### Getting the Current LLM Conversation History for a Session
 

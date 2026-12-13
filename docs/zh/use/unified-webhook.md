@@ -6,11 +6,12 @@
 
 - Slack Webhook 模式
 - 微信公众平台
-- 企业微信客服机器人
+- 企业微信应用（含微信客服）
 - 企业微信智能机器人
-- 微信客服机器人
 - QQ 官方机器人 Webhook 模式
-- ...
+- 飞书（Webhook 模式）
+- LINE
+- Mattermost（交互回调）
 
 ## 如何使用统一 Webhook 模式
 

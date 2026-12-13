@@ -38,13 +38,15 @@ LLM compression adds a model request, which takes time and may incur a charge. S
 | Recent Context Token Ratio to Keep | Defaults to `0.15`: a budget of 15% of the current context's tokens is used to retain recent content unchanged. The range is `0–0.3`. AstrBot keeps whole turns rather than cutting at an exact token boundary; a positive ratio keeps at least the latest turn. |
 | Context Compression Instruction | Leave empty for the default prompt. A custom prompt can ask the summary to preserve the task goal, completed steps, key conclusions, file paths, and next actions. |
 
-The default summary focuses on the user's goal, task progress, conclusions, useful tool results, and materials already read so work can continue. If the selected compression model is unavailable, AstrBot tries the current chat model. If it cannot generate a summary, it falls back to removing older turns.
+The default summary focuses on the user's goal, task progress, conclusions, useful tool results, and materials already read so work can continue. If the selected compression model is unavailable, AstrBot tries the current chat model. When multimodal context containing images or audio fails to summarize on the first attempt, AstrBot strips media blocks and retries once with text only; if summary generation still fails, it falls back to removing older turns.
 
 ## When Context Is Processed
 
 ### 1. A Request Approaches the Model's Context Limit
 
 AstrBot checks context **before every model request**, including follow-up requests after an Agent calls tools. The selected strategy is triggered when context usage exceeds approximately **82%** of the model's context window.
+
+When a model provider reports thinking tokens separately (such as Gemini), internal thinking tokens are not counted toward the compression threshold, avoiding premature compression during long reasoning.
 
 AstrBot checks again after processing. If the context is still too long, it removes complete turns from the oldest first while keeping the latest turn. Tool calls and their results are handled together to avoid leaving incomplete call records.
 
