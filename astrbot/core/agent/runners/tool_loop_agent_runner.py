@@ -199,6 +199,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.final_llm_resp = llm_resp
         self.stats.end_time = time.time()
 
+        try:
+            await self.agent_hooks.on_llm_response(self.run_context, llm_resp)
+        except Exception as e:
+            logger.error(f"Error in on_llm_response hook: {e}", exc_info=True)
+
         parts = []
         if llm_resp.reasoning_content or llm_resp.reasoning_signature:
             parts.append(
@@ -226,11 +231,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         await self._append_context_messages(
             [Message(role="assistant", content=parts)], record_response=True
         )
-
-        try:
-            await self.agent_hooks.on_llm_response(self.run_context, llm_resp)
-        except Exception as e:
-            logger.error(f"Error in on_llm_response hook: {e}", exc_info=True)
 
         if self._is_stop_requested():
             await self._finalize_aborted_step()
