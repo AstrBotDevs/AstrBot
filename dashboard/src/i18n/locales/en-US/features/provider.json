@@ -113,6 +113,7 @@
     "title": "Provider Types"
   },
   "providerSources": {
+    "loading": "Loading provider sources...",
     "website": "Website",
     "setupGuide": "Setup guide",
     "selector": {

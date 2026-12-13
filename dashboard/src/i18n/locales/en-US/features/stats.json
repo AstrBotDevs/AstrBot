@@ -74,6 +74,7 @@
     "openConversation": "View conversation"
   },
   "empty": {
+    "messageTrend": "No messages in this range yet.",
     "platformStats": "No platform message statistics available.",
     "modelCalls": "No model call data for {range}.",
     "sessionCalls": "No session call data for {range}."

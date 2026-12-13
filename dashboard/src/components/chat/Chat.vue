@@ -162,6 +162,21 @@
               <ChevronRight v-else :size="16" aria-hidden="true" />
             </button>
           </div>
+          <template v-if="sessionsExpanded && showSessionSkeleton">
+            <div
+              v-for="n in 5"
+              :key="`session-skeleton-${n}`"
+              class="session-item session-item--skeleton"
+              aria-hidden="true"
+            >
+              <div class="sk-block session-skeleton-line" />
+            </div>
+          </template>
+          <span
+            v-if="sessionsExpanded && showSessionSkeleton"
+            class="d-sr-only"
+            role="status"
+          >{{ tm("conversation.loading") }}</span>
           <div
             v-for="session in sidebarSessions"
             v-show="sessionsExpanded"
@@ -212,7 +227,11 @@
             />
           </div>
           <v-progress-linear
-            v-if="sessionsExpanded && sessionsPagination.loading"
+            v-if="
+              sessionsExpanded &&
+              sessionsPagination.loading &&
+              !showSessionSkeleton
+            "
             color="primary"
             height="2"
             indeterminate
@@ -703,6 +722,7 @@ import { useChatWorkbench } from "@/composables/useChatWorkbench";
 import WorkspaceFilesPanel from "@/components/chat/WorkspaceFilesPanel.vue";
 import RefsSidebar from "@/components/chat/message_list_comps/RefsSidebar.vue";
 import { useSessions, type Session } from "@/composables/useSessions";
+import { useDelayedLoading } from "@/composables/useDelayedLoading";
 import {
   useMessages,
   type ChatRecord,
@@ -1094,6 +1114,15 @@ const sidebarSessions = computed(() => {
   }
   return sessions.value;
 });
+
+// Placeholder rows only cover the first load; appending pages keeps the list.
+const showSessionSkeleton = useDelayedLoading(
+  computed(
+    () => sessionsPagination.loading && sidebarSessions.value.length === 0,
+  ),
+  150,
+);
+
 const currentSessionTitle = computed(() =>
   currentSession.value ? sessionTitle(currentSession.value) : "",
 );
@@ -2818,6 +2847,15 @@ async function stopCurrentSession() {
   box-sizing: border-box;
   cursor: pointer;
   text-align: left;
+}
+
+.session-item--skeleton {
+  pointer-events: none;
+}
+
+.session-skeleton-line {
+  width: 62%;
+  height: 10px;
 }
 
 .session-item:hover {

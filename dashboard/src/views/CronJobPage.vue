@@ -41,11 +41,12 @@
         </div>
 
         <section class="task-surface">
-          <v-progress-linear
-            v-if="loading && !jobs.length"
-            indeterminate
-            color="primary"
-          />
+          <template v-if="loading && !jobs.length">
+            <OutlinedListSkeleton :count="5" :pending="!showJobsSkeleton" />
+            <span v-if="showJobsSkeleton" class="d-sr-only" role="status">
+              {{ sharedTm('loading') }}
+            </span>
+          </template>
 
           <div v-else-if="!jobs.length" class="text-center pa-8">
             <v-icon size="64" color="grey-lighten-1">
@@ -399,15 +400,27 @@ import { useTheme } from "vuetify";
 import { botApi, cronApi } from "@/api/v1";
 import { useModuleI18n } from "@/i18n/composables";
 import OutlinedActionListItem from "@/components/shared/OutlinedActionListItem.vue";
+import OutlinedListSkeleton from "@/components/shared/OutlinedListSkeleton.vue";
+import { useDelayedLoading } from "@/composables/useDelayedLoading";
 import StyledMenu from "@/components/shared/StyledMenu.vue";
 import UmoSelector from "@/components/shared/UmoSelector.vue";
 
 const { tm } = useModuleI18n("features/cron");
+const { tm: sharedTm } = useModuleI18n("core.shared");
 const theme = useTheme();
 
 const isDark = computed(() => theme.global.current.value.dark);
-const loading = ref(false);
+// The page loads on mount, so start in the loading state; otherwise the first
+// paint renders "no tasks" for one frame before the request begins.
+const loading = ref(true);
 const jobs = ref<any[]>([]);
+
+// Placeholder only covers the first load; refreshing keeps the rendered list.
+const showJobsSkeleton = useDelayedLoading(
+  computed(() => loading.value && jobs.value.length === 0),
+  150,
+);
+
 const taskSearch = ref("");
 const selectedUmoFilter = ref<string | null>(null);
 const proactivePlatforms = ref<
