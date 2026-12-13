@@ -213,6 +213,7 @@ class GroupChatContext:
                         parts.append(f" [Image: {caption}]")
                     except Exception as e:
                         logger.error(f"获取图片描述失败: {e}")
+                        parts.append(" [Image]")
                 else:
                     parts.append(" [Image]")
             elif isinstance(comp, Json):

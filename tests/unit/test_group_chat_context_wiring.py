@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.api.message_components import Json, Plain
+from astrbot.api.message_components import Image, Json, Plain
 from astrbot.api.provider import LLMResponse
 from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
 from astrbot.builtin_stars.astrbot.main import Main
@@ -300,3 +300,29 @@ async def test_format_message_truncates_long_json_card_fields():
     formatted = await context._format_message(event, {})
 
     assert f"Description: {'a' * 200}...]" in formatted
+
+
+@pytest.mark.asyncio
+async def test_format_message_preserves_image_when_captioning_fails():
+    context = GroupChatContext(MagicMock(), MagicMock())
+    context.get_image_caption = AsyncMock(
+        side_effect=[RuntimeError("Caption provider unavailable"), "A cat"]
+    )
+    event = MagicMock()
+    event.message_obj = SimpleNamespace(sender=SimpleNamespace(nickname="Alice"))
+    event.get_messages.return_value = [
+        Image.fromURL("https://example.com/first.jpg"),
+        Plain("Look at this"),
+        Image.fromURL("https://example.com/second.jpg"),
+    ]
+
+    formatted = await context._format_message(
+        event,
+        {
+            "image_caption": True,
+            "image_caption_provider_id": "vision",
+            "image_caption_prompt": "Describe the image.",
+        },
+    )
+
+    assert formatted.endswith(" [Image] Look at this [Image: A cat]")
