@@ -152,6 +152,7 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
         # Redact longer values before shorter substrings.
         self._redacted_secrets = tuple(sorted(set(secrets), key=len, reverse=True))
         self._active_connections: set[ClientConnection] = set()
+        self._terminated = False
 
     async def _recv_event(self, ws: ClientConnection) -> dict[str, Any]:
         raw_message = await ws.recv()
@@ -199,6 +200,8 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
         """
         if not text or not text.strip():
             raise ValueError("OpenAI Realtime TTS text must not be blank")
+        if self._terminated:
+            raise OpenAIRealtimeTTSError("OpenAI Realtime TTS provider is terminated")
 
         parsed_ws = urlsplit(self._base_ws_url)
         query_items = [
@@ -250,6 +253,11 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
                     ) as ws:
                         self._active_connections.add(ws)
                         try:
+                            # terminate() may run while the handshake is pending.
+                            if self._terminated:
+                                raise OpenAIRealtimeTTSError(
+                                    "OpenAI Realtime TTS provider is terminated"
+                                )
                             await self._wait_for_event(ws, "session.created")
                             await ws.send(
                                 json.dumps(
@@ -441,9 +449,19 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
                     f"{exc.response.status_code}"
                 ) from exc
             except ConnectionClosed as exc:
+                # Do not chain: the close reason is server-controlled and may
+                # echo credentials into formatted tracebacks.
+                close_frame = exc.rcvd
+                close_detail = ""
+                if close_frame is not None:
+                    safe_reason = _redact_secrets(
+                        close_frame.reason, self._redacted_secrets
+                    )
+                    close_detail = f" (code={close_frame.code}, reason={safe_reason!r})"
                 raise OpenAIRealtimeTTSError(
-                    "OpenAI Realtime TTS connection closed before audio completed"
-                ) from exc
+                    "OpenAI Realtime TTS connection closed before audio "
+                    f"completed{close_detail}"
+                ) from None
             except (InvalidHandshake, WebSocketException, OSError) as exc:
                 raise OpenAIRealtimeTTSError(
                     "OpenAI Realtime TTS connection failed"
@@ -484,7 +502,8 @@ class ProviderOpenAIRealtimeTTSAPI(TTSProvider):
                     output_path.unlink(missing_ok=True)
 
     async def terminate(self) -> None:
-        """Close any active Realtime WebSocket connections."""
+        """Close active Realtime WebSocket connections and reject new syntheses."""
+        self._terminated = True
         connections = list(self._active_connections)
         self._active_connections.clear()
         for ws in connections:

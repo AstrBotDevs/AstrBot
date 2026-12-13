@@ -3,6 +3,7 @@ import base64
 import copy
 import json
 import sys
+import traceback
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -312,6 +313,7 @@ async def test_realtime_tts_handshake_http_error_raises_without_temp_file(
                 },
             },
         ),
+        ("close_reason", None),
     ],
 )
 async def test_realtime_tts_redacts_api_key_in_all_server_error_fields(
@@ -329,6 +331,9 @@ async def test_realtime_tts_redacts_api_key_in_all_server_error_fields(
             await ws.close()
             return ws
         ws, _ = await _handshake_and_collect_client_events(request)
+        if event_kind == "close_reason":
+            await ws.close(code=1008, message=b"Rejected key sk-test-secret")
+            return ws
         await ws.send_json(server_payload)
         await ws.close()
         return ws
@@ -340,6 +345,8 @@ async def test_realtime_tts_redacts_api_key_in_all_server_error_fields(
         await provider.get_audio("hello")
     assert "sk-test-secret" not in str(exc_info.value)
     assert "[REDACTED]" in str(exc_info.value)
+    # Chained causes must not leak the secret into logged tracebacks either.
+    assert "sk-test-secret" not in "".join(traceback.format_exception(exc_info.value))
     assert _temp_wavs(tmp_path) == []
 
 
@@ -582,6 +589,39 @@ async def test_realtime_tts_cancellation_propagates_and_leaves_no_temp_file(
 
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert _temp_wavs(tmp_path) == []
+
+
+@pytest.mark.asyncio
+async def test_realtime_tts_terminate_during_handshake_stops_synthesis(
+    provider_factory, ws_server_factory, tmp_path
+):
+    handshake_started = asyncio.Event()
+    release_handshake = asyncio.Event()
+    client_events: list[str] = []
+
+    async def handle_ws(request: web.Request):
+        handshake_started.set()
+        await release_handshake.wait()
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({"type": "session.created", "session": {"type": "realtime"}})
+        async for msg in ws:
+            client_events.append(msg.data)
+        return ws
+
+    api_base = await ws_server_factory(handle_ws)
+    provider = provider_factory({"api_base": api_base})
+
+    task = asyncio.create_task(provider.get_audio("hello"))
+    await asyncio.wait_for(handshake_started.wait(), timeout=2)
+    await provider.terminate()
+    release_handshake.set()
+
+    with pytest.raises(OpenAIRealtimeTTSError, match="terminated"):
+        await task
+    assert client_events == []
+    assert not provider._active_connections
     assert _temp_wavs(tmp_path) == []
 
 
