@@ -318,20 +318,34 @@ class PlatformManager:
 
             await self._terminate_inst_and_tasks(inst)
 
-    async def terminate(self) -> None:
+    async def terminate(self, *, concurrent: bool = False) -> None:
+        """Shut down all adapters, including the built-in web chat adapter.
+
+        Args:
+            concurrent: Start all cleanups together to share the restart deadline.
+        """
+        tasks = []
         terminated_client_ids: set[str] = set()
         for platform_id in list(self._inst_map.keys()):
             info = self._inst_map.get(platform_id)
             if info:
                 terminated_client_ids.add(info["client_id"])
-            await self.terminate_platform(platform_id)
+            if concurrent:
+                tasks.append(asyncio.create_task(self.terminate_platform(platform_id)))
+            else:
+                await self.terminate_platform(platform_id)
 
         for inst in list(self.platform_insts):
             client_id = inst.client_self_id
             if client_id in terminated_client_ids:
                 continue
-            await self._terminate_inst_and_tasks(inst)
+            if concurrent:
+                tasks.append(asyncio.create_task(self._terminate_inst_and_tasks(inst)))
+            else:
+                await self._terminate_inst_and_tasks(inst)
 
+        if tasks:
+            await asyncio.gather(*tasks)
         self.platform_insts.clear()
         self._inst_map.clear()
         self._platform_tasks.clear()
