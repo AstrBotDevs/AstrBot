@@ -33,8 +33,7 @@ const platformDetails = computed(() => {
   <div class="d-inline-block">
     <v-chip
       v-if="platformDetails.length"
-      :color="size === 'x-small' ? undefined : 'info'"
-      :variant="size === 'x-small' ? 'tonal' : 'outlined'"
+      variant="tonal"
       :aria-label="tm('card.status.supportPlatformsCount', { count: platformDetails.length })"
       label
       :size="size"

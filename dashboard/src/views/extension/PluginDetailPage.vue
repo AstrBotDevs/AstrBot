@@ -101,11 +101,13 @@ const authorDisplay = computed(() => {
   return typeof author === "string" ? author.trim() : "";
 });
 
-const getHttpsHref = (value) => {
+const getWebHref = (value, allowHttp = false) => {
   if (typeof value !== "string") return "";
   try {
     const url = new URL(value);
-    return url.protocol === "https:" ? url.href : "";
+    return url.protocol === "https:" || (allowHttp && url.protocol === "http:")
+      ? url.href
+      : "";
   } catch {
     return "";
   }
@@ -122,8 +124,16 @@ const contributorsDisplay = computed(() => {
     const emailHref = /^[^\s@\uD800-\uDFFF]+@[^\s@\uD800-\uDFFF]+$/u.test(email)
       ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
       : "";
-    const homepageHref = getHttpsHref(contributor.contact?.homepage);
-    return [{ name: name.trim(), email, emailHref, homepageHref }];
+    const homepageHref = getWebHref(contributor.contact?.homepage);
+    return [
+      {
+        name: name.trim(),
+        initial: Array.from(name.trim())[0].toUpperCase(),
+        email,
+        emailHref,
+        homepageHref,
+      },
+    ];
   });
 });
 
@@ -142,13 +152,13 @@ const fundingDisplay = computed(() => {
     ko_fi: "Ko-fi",
   };
   const links = Object.entries(platformLabels).flatMap(([platform, label]) => {
-    const href = getHttpsHref(funding[platform]);
+    const href = getWebHref(funding[platform]);
     return href ? [{ label, href }] : [];
   });
 
   if (Array.isArray(funding.custom)) {
     for (const value of funding.custom) {
-      const href = getHttpsHref(value);
+      const href = getWebHref(value);
       if (href) links.push({ label: new URL(href).hostname, href });
     }
   }
@@ -255,89 +265,74 @@ const updatedAtDisplay = computed(() => {
   }).format(updatedAt);
 });
 
-const infoRows = computed(() => {
-  const rows = [
+const infoRows = computed(() =>
+  [
+    { label: tm("detail.info.version"), value: versionDisplay.value },
     {
-      label: tm("detail.info.version"),
-      value: versionDisplay.value,
-      optional: true,
+      label: tm("detail.info.author"),
+      value: contributorsDisplay.value.length
+        ? ""
+        : authorDisplay.value || tm("status.unknown"),
     },
-    contributorsDisplay.value.length
-      ? {
-          label: tm("detail.info.contributors"),
-          value: contributorsDisplay.value,
-          kind: "contributors",
-        }
-      : { label: tm("detail.info.author"), value: authorDisplay.value },
-    {
-      label: tm("detail.info.category"),
-      value: categoryDisplay.value,
-      optional: true,
-    },
+    { label: tm("detail.info.category"), value: categoryDisplay.value },
     {
       label: tm("detail.info.stars"),
       value: starsDisplay.value,
-      optional: true,
+      kind: "stars",
     },
-    {
-      label: tm("detail.info.updatedAt"),
-      value: updatedAtDisplay.value,
-      optional: true,
-    },
-    {
-      label: tm("detail.info.tags"),
-      value: tagsDisplay.value,
-      kind: "tags",
-      optional: true,
-    },
+    { label: tm("detail.info.updatedAt"), value: updatedAtDisplay.value },
     {
       label: tm("detail.info.astrbotVersion"),
       value: astrbotVersionDisplay.value,
-      optional: true,
     },
     {
       label: tm("detail.info.supportPlatforms"),
       value: supportPlatformsDisplay.value,
       kind: "platforms",
-      optional: true,
+    },
+    { label: tm("detail.info.tags"), value: tagsDisplay.value, kind: "tags" },
+  ].filter((row) => row.value.length),
+);
+
+const resourceLinks = computed(() => {
+  const links = pluginData.value?.links;
+  return [
+    {
+      label: tm("detail.info.repository"),
+      href: getWebHref(repoUrl.value, true),
+      icon: "mdi-source-branch",
+    },
+    {
+      label: tm("detail.info.pluginHomepage"),
+      href: getWebHref(links?.homepage),
+      icon: "mdi-home-outline",
     },
     {
       label: tm("detail.info.authorWebsite"),
-      value: authorWebsite.value,
-      href: authorWebsite.value,
-      optional: true,
+      href: getWebHref(authorWebsite.value, true),
+      icon: "mdi-account-outline",
     },
     {
-      label: tm("detail.info.repository"),
-      value: repoUrl.value,
-      href: repoUrl.value,
-      optional: true,
+      label: tm("detail.info.issues"),
+      href: getWebHref(links?.issues),
+      icon: "mdi-message-alert-outline",
     },
-  ];
-
-  const linkLabels = {
-    homepage: tm("detail.info.pluginHomepage"),
-    issues: tm("detail.info.issues"),
-    documentation: tm("detail.info.documentation"),
-    community: tm("detail.info.community"),
-  };
-  for (const [key, label] of Object.entries(linkLabels)) {
-    const value = pluginData.value?.links?.[key];
-    const href = getHttpsHref(value);
-    if (href) rows.push({ label, value: value.trim(), href });
-  }
-  rows.push({
-    label: tm("detail.info.funding"),
-    value: fundingDisplay.value,
-    kind: "funding",
-    optional: true,
-  });
-
-  return rows.filter(
-    (row) =>
-      !row.optional ||
-      (Array.isArray(row.value) ? row.value.length > 0 : row.value),
-  );
+    {
+      label: tm("detail.info.documentation"),
+      href: getWebHref(links?.documentation),
+      icon: "mdi-book-open-page-variant-outline",
+    },
+    {
+      label: tm("detail.info.community"),
+      href: getWebHref(links?.community),
+      icon: "mdi-forum-outline",
+    },
+  ]
+    .filter((link) => link.href)
+    .map((link) => ({
+      ...link,
+      host: new URL(link.href).hostname,
+    }));
 });
 
 const normalizeHandlerList = (source) => {
@@ -456,24 +451,6 @@ const components = computed(() => {
   return normalizeComponentList(props.marketPlugin);
 });
 
-const groupedComponentSections = computed(() => {
-  const groups = new Map(componentGroupOrder.map((key) => [key, []]));
-
-  components.value.forEach((component) => {
-    const key = getComponentGroupKey(component);
-    groups.get(key)?.push(component);
-  });
-
-  return componentGroupOrder
-    .map((key) => ({
-      key,
-      title: tm(`detail.handlerGroups.${key}`),
-      icon: componentGroupIcons[key],
-      components: groups.get(key) || [],
-    }))
-    .filter((group) => group.components.length > 0);
-});
-
 const getHandlerCommand = (handler) =>
   String(
     handler?.name ||
@@ -518,14 +495,14 @@ const toggleCommandGroup = (key) => {
 };
 
 const getComponentDescription = (component) => {
-  const fallback =
-    component?.description || component?.desc || tm("status.unknown");
-  if (getComponentGroupKey(component) === "page") {
-    return String(
-      pluginViewDescription(pluginData.value, component, fallback),
-    ).trim();
-  }
-  return String(fallback).trim();
+  const fallback = component?.description || component?.desc || "";
+  const description = String(
+    component.type === "page"
+      ? pluginViewDescription(pluginData.value, component, fallback)
+      : fallback,
+  ).trim();
+  // The dashboard API uses this placeholder for undocumented handlers.
+  return description === "无描述" ? "" : description;
 };
 
 const openComponentPage = (component) => {
@@ -558,12 +535,10 @@ const buildCommandComponentRows = (commandComponents) => {
       : [];
 
     rows.push({
-      kind:
-        children.length > 0 ? "group" : depth > 0 ? "subCommand" : "handler",
       key,
-      component,
-      displayCommand: name,
-      children,
+      name,
+      description: getComponentDescription(component),
+      childCount: children.length,
       depth,
     });
 
@@ -575,10 +550,45 @@ const buildCommandComponentRows = (commandComponents) => {
   return rows;
 };
 
-const openExternal = (url) => {
-  if (!url) return;
-  window.open(url, "_blank", "noopener,noreferrer");
-};
+const groupedComponentSections = computed(() => {
+  const groups = new Map(componentGroupOrder.map((key) => [key, []]));
+  for (const component of components.value) {
+    groups.get(component.type)?.push(component);
+  }
+  return componentGroupOrder.flatMap((key) => {
+    const items = groups.get(key);
+    if (!items.length) return [];
+    const rows =
+      key === "command"
+        ? buildCommandComponentRows(items)
+        : items.map((component) => ({
+            key:
+              component.handler_full_name ||
+              component.path ||
+              component.name ||
+              component.handler_name ||
+              component.cmd,
+            name: getHandlerDisplayName(component, key),
+            description: getComponentDescription(component),
+            timing: key === "hook" ? getHandlerTiming(component) : "",
+            component,
+          }));
+    return [
+      {
+        key,
+        title: tm(`detail.handlerGroups.${key}`),
+        icon: componentGroupIcons[key],
+        count: items.length,
+        rows,
+        compact:
+          key !== "page" &&
+          rows.every(
+            (row) => !row.description && !row.timing && !row.childCount,
+          ),
+      },
+    ];
+  });
+});
 
 const goBack = () => {
   router.push({
@@ -818,230 +828,187 @@ onBeforeUnmount(() => {
         id="plugin-components"
         class="handler-groups"
       >
-        <div
-          v-for="group in groupedComponentSections"
-          :key="group.key"
-          class="handler-group"
-        >
-          <div class="handler-group__title">
+        <section v-for="group in groupedComponentSections" :key="group.key">
+          <h3 class="section-title">
             <v-icon :icon="group.icon" size="20" />
             {{ group.title }}
-            <span class="handler-group__count">{{
-              group.components.length
-            }}</span>
-          </div>
-          <v-card class="rounded-lg handler-card" variant="outlined">
-            <v-table
-              v-if="group.key === 'command'"
-              class="detail-info-table detail-handler-table"
+            <span class="section-count">{{ group.count }}</span>
+          </h3>
+          <ul
+            class="handler-list"
+            :class="{ 'handler-list--compact': group.compact }"
+          >
+            <li
+              v-for="row in group.rows"
+              :key="row.key"
+              class="handler-row"
+              :style="
+                row.depth ? { '--indent': `${row.depth * 20}px` } : undefined
+              "
             >
-              <tbody>
-                <tr
-                  v-for="item in buildCommandComponentRows(group.components)"
-                  :key="item.key"
-                  :class="{
-                    'command-row--group': item.kind === 'group',
-                    'command-row--sub': item.kind === 'subCommand',
-                  }"
-                >
-                  <td
-                    class="detail-info-table__label detail-handler-table__name"
-                  >
-                    <div
-                      class="command-cell"
-                      :style="{ paddingLeft: `${item.depth * 18}px` }"
-                    >
-                      <v-btn
-                        v-if="item.kind === 'group'"
-                        icon
-                        variant="text"
-                        size="x-small"
-                        class="command-cell__toggle"
-                        @click="toggleCommandGroup(item.key)"
-                      >
-                        <v-icon size="18">
-                          {{
-                            isCommandGroupExpanded(item.key)
-                              ? "mdi-chevron-down"
-                              : "mdi-chevron-right"
-                          }}
-                        </v-icon>
-                      </v-btn>
-                      <span
-                        v-else-if="item.kind === 'subCommand'"
-                        class="command-cell__indent"
-                      ></span>
-                      <code
-                        :class="{
-                          'command-code--group': item.kind === 'group',
-                          'command-code--sub': item.kind === 'subCommand',
-                        }"
-                      >
-                        {{ item.displayCommand }}
-                      </code>
-                    </div>
-                  </td>
-                  <td>
-                    <div class="handler-row__desc">
-                      <template v-if="item.kind === 'group'">
-                        <span>{{
-                          getComponentDescription(item.component)
-                        }}</span>
-                        <span class="handler-row__timing">
-                          {{
-                            tm("detail.subCommandsCount", {
-                              count: item.children.length,
-                            })
-                          }}
-                        </span>
-                      </template>
-                      <template v-else>
-                        {{ getComponentDescription(item.component) }}
-                      </template>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </v-table>
-
-            <v-table v-else class="detail-info-table detail-handler-table">
-              <tbody>
-                <tr
-                  v-for="component in group.components"
-                  :key="
-                    component.handler_full_name ||
-                    component.path ||
-                    component.name ||
-                    component.handler_name ||
-                    component.cmd
+              <button
+                v-if="row.childCount"
+                type="button"
+                class="handler-name command-cell__toggle"
+                :aria-expanded="isCommandGroupExpanded(row.key)"
+                @click="toggleCommandGroup(row.key)"
+              >
+                <v-icon
+                  :icon="
+                    isCommandGroupExpanded(row.key)
+                      ? 'mdi-chevron-down'
+                      : 'mdi-chevron-right'
                   "
-                >
-                  <td
-                    class="detail-info-table__label detail-handler-table__name"
-                  >
-                    <div>
-                      {{ getHandlerDisplayName(component, group.key) }}
-                    </div>
-                  </td>
-                  <td>
-                    <div class="handler-row__desc">
-                      <span
-                        v-if="
-                          group.key === 'hook' && getHandlerTiming(component)
-                        "
-                        class="handler-row__timing"
-                      >
-                        {{ getHandlerTiming(component) }}
-                      </span>
-                      <span>{{ getComponentDescription(component) }}</span>
-                      <v-btn
-                        v-if="group.key === 'page'"
-                        color="primary"
-                        size="small"
-                        variant="tonal"
-                        prepend-icon="mdi-open-in-new"
-                        class="ml-2"
-                        @click="openComponentPage(component)"
-                      >
-                        {{ tm("buttons.openPage") }}
-                      </v-btn>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </v-table>
-          </v-card>
-        </div>
+                  size="18"
+                />
+                {{ row.name }}
+                <span class="handler-meta">{{
+                  tm("detail.subCommandsCount", { count: row.childCount })
+                }}</span>
+              </button>
+              <span v-else class="handler-name">{{ row.name }}</span>
+              <div
+                v-if="row.description || row.timing"
+                class="handler-description"
+              >
+                <span v-if="row.timing" class="handler-meta">{{
+                  row.timing
+                }}</span>
+                {{ row.description }}
+              </div>
+              <v-btn
+                v-if="group.key === 'page'"
+                color="primary"
+                size="small"
+                variant="tonal"
+                append-icon="mdi-open-in-new"
+                class="handler-open"
+                @click="openComponentPage(row.component)"
+              >
+                {{ tm("buttons.openPage") }}
+              </v-btn>
+            </li>
+          </ul>
+        </section>
       </div>
-      <v-card v-else class="rounded-lg" variant="outlined">
-        <v-table class="detail-info-table">
-          <tbody>
-            <tr v-for="row in infoRows" :key="row.label">
-              <td class="detail-info-table__label">{{ row.label }}</td>
-              <td>
-                <v-btn
-                  v-if="row.action"
-                  color="primary"
-                  variant="text"
-                  density="comfortable"
-                  prepend-icon="mdi-book-open-page-variant"
-                  @click="row.action"
+      <div v-else class="plugin-info">
+        <dl class="plugin-facts">
+          <div
+            v-for="row in infoRows"
+            :key="row.label"
+            :class="{
+              'fact-tags': row.kind === 'tags',
+              'fact-platforms': row.kind === 'platforms',
+            }"
+          >
+            <dt>{{ row.label }}</dt>
+            <dd>
+              <template v-if="row.kind === 'tags'">
+                <v-chip
+                  v-for="tag in row.value"
+                  :key="tag"
+                  :color="tag === 'danger' ? 'error' : undefined"
+                  size="small"
+                  variant="tonal"
                 >
-                  {{ row.actionText }}
-                </v-btn>
-                <ul
-                  v-else-if="row.kind === 'contributors'"
-                  class="detail-contributors"
-                >
-                  <li v-for="(contributor, index) in row.value" :key="index">
-                    <span>{{ contributor.name }}</span>
-                    <a
-                      v-if="contributor.emailHref"
-                      :href="contributor.emailHref"
-                    >
-                      {{ contributor.email }}
-                    </a>
-                    <a
-                      v-if="contributor.homepageHref"
-                      :href="contributor.homepageHref"
-                      rel="noopener noreferrer"
-                      target="_blank"
-                    >
-                      {{ contributor.homepageHref }}
-                    </a>
-                  </li>
-                </ul>
-                <div v-else-if="row.kind === 'tags'" class="detail-tags">
-                  <v-chip
-                    v-for="tag in row.value"
-                    :key="tag"
-                    :color="tag === 'danger' ? 'error' : 'primary'"
-                    label
-                    size="small"
-                    variant="tonal"
-                  >
-                    {{ tag === "danger" ? tm("tags.danger") : tag }}
-                  </v-chip>
-                </div>
-                <div v-else-if="row.kind === 'platforms'" class="detail-tags">
-                  <PluginPlatformChip :platforms="row.value" />
-                </div>
-                <div
-                  v-else-if="row.kind === 'funding'"
-                  class="d-flex flex-wrap ga-3"
-                >
-                  <a
-                    v-for="(link, index) in row.value"
-                    :key="index"
-                    :href="link.href"
-                    :title="link.href"
-                    class="detail-link"
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    <span>{{ link.label }}</span>
-                    <v-icon
-                      icon="mdi-open-in-new"
-                      size="16"
-                      aria-hidden="true"
-                    />
-                  </a>
-                </div>
-                <button
-                  v-else-if="row.href"
-                  class="detail-link"
-                  type="button"
-                  @click="openExternal(row.href)"
-                >
-                  <span>{{ row.value }}</span>
-                  <v-icon icon="mdi-open-in-new" size="16" />
-                </button>
-                <span v-else>{{ row.value || tm("status.unknown") }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </v-table>
-      </v-card>
+                  {{ tag === "danger" ? tm("tags.danger") : tag }}
+                </v-chip>
+              </template>
+              <PluginPlatformChip
+                v-else-if="row.kind === 'platforms'"
+                :platforms="row.value"
+              />
+              <template v-else>
+                <v-icon
+                  v-if="row.kind === 'stars'"
+                  icon="mdi-star"
+                  size="17"
+                  color="warning"
+                />
+                {{ row.value }}
+              </template>
+            </dd>
+          </div>
+        </dl>
+
+        <section v-if="contributorsDisplay.length">
+          <h3 class="section-title">
+            <v-icon icon="mdi-account-multiple-outline" size="20" />
+            {{ tm("detail.info.contributors") }}
+            <span class="section-count">{{ contributorsDisplay.length }}</span>
+          </h3>
+          <ul class="contributors">
+            <li v-for="(person, index) in contributorsDisplay" :key="index">
+              <component
+                :is="person.homepageHref ? 'a' : 'span'"
+                class="contributor"
+                :href="person.homepageHref || undefined"
+                :title="person.homepageHref || undefined"
+                :target="person.homepageHref ? '_blank' : undefined"
+                :rel="person.homepageHref ? 'noopener noreferrer' : undefined"
+              >
+                <span class="initial" aria-hidden="true">{{
+                  person.initial
+                }}</span>
+                {{ person.name }}
+              </component>
+              <a
+                v-if="person.emailHref"
+                :href="person.emailHref"
+                :title="person.email"
+                :aria-label="person.email"
+                class="email"
+              >
+                <v-icon icon="mdi-email-outline" size="17" />
+              </a>
+            </li>
+          </ul>
+        </section>
+
+        <section v-if="resourceLinks.length" class="resources">
+          <h3 class="section-title">
+            <v-icon icon="mdi-link-variant" size="20" />
+            {{ tm("detail.info.links") }}
+          </h3>
+          <div class="resource-links">
+            <a
+              v-for="link in resourceLinks"
+              :key="link.label"
+              :href="link.href"
+              :title="link.href"
+              rel="noopener noreferrer"
+              target="_blank"
+              class="resource-link"
+            >
+              <v-icon :icon="link.icon" size="18" />
+              {{ link.label }}
+              <span class="resource-host">{{ link.host }}</span>
+              <v-icon icon="mdi-arrow-top-right" size="16" />
+            </a>
+          </div>
+        </section>
+
+        <section v-if="fundingDisplay.length" class="funding">
+          <h3 class="section-title">
+            <v-icon icon="mdi-heart-outline" size="20" />
+            {{ tm("detail.info.funding") }}
+          </h3>
+          <div class="resource-links">
+            <a
+              v-for="(link, index) in fundingDisplay"
+              :key="index"
+              :href="link.href"
+              :title="link.href"
+              rel="noopener noreferrer"
+              target="_blank"
+              class="resource-link"
+            >
+              {{ link.label }}
+              <v-icon icon="mdi-arrow-top-right" size="16" />
+            </a>
+          </div>
+        </section>
+      </div>
     </section>
   </div>
 </template>
@@ -1133,140 +1100,277 @@ onBeforeUnmount(() => {
 
 .detail-section {
   margin-top: 20px;
+  container-type: inline-size;
 }
 
-.handler-row__desc {
-  align-items: baseline;
+.plugin-info,
+.handler-groups {
+  --soft-bg: rgba(var(--v-theme-on-surface), 0.04);
+  --muted: rgba(var(--v-theme-on-surface), 0.64);
+  display: grid;
+  gap: 28px 40px;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1rem;
+  font-weight: 650;
+  margin-bottom: 12px;
+}
+
+.section-title .v-icon {
+  color: rgb(var(--v-theme-primary));
+}
+
+.section-count {
+  font-weight: 500;
+  font-size: 0.8125rem;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--soft-bg);
+  color: var(--muted);
+}
+
+.plugin-facts,
+.funding {
+  grid-column: 1 / -1;
+}
+
+.plugin-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  background: var(--soft-bg);
+  border-radius: var(--astrbot-radius-card);
+  padding: 20px 24px;
+}
+
+.plugin-facts dt {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.plugin-facts dd {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 0px;
-  line-height: 1.5;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.handler-row__timing {
-  color: rgba(var(--v-theme-on-surface), 0.54);
-  flex-shrink: 0;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.handler-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.handler-group__title {
-  align-items: center;
-  display: flex;
-  font-size: 0.95rem;
-  font-weight: 700;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.handler-group__count {
-  color: rgba(var(--v-theme-on-surface), 0.48);
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.handler-card,
-.handler-card :deep(.v-table),
-.handler-card :deep(tbody),
-.handler-card :deep(tr),
-.handler-card :deep(td) {
-  background: rgb(var(--v-theme-surface));
-}
-
-.detail-info-table__label {
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-weight: 600;
-  width: 200px;
-}
-
-.detail-handler-table :deep(table) {
-  table-layout: fixed;
-}
-
-.detail-handler-table__name {
-  width: 220px;
-}
-
-.detail-handler-table__name div {
-  color: rgba(var(--v-theme-on-surface), 0.72);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.command-cell {
-  align-items: center;
-  display: flex;
-  min-width: 0;
-}
-
-.command-cell__toggle {
-  flex-shrink: 0;
-  margin-right: 4px;
-}
-
-.command-cell__indent {
-  flex-shrink: 0;
-  margin-left: 28px;
-}
-
-.command-cell code {
-  background-color: rgba(var(--v-theme-primary), 0.1);
-  border-radius: 4px;
-  font-size: 0.9em;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  padding: 2px 6px;
-  white-space: normal;
-}
-
-.command-cell code.command-code--group {
-  background-color: rgba(var(--v-theme-info), 0.12);
-}
-
-.command-cell code.command-code--sub {
-  background-color: rgba(var(--v-theme-secondary), 0.1);
-  color: rgb(var(--v-theme-secondary));
-}
-
-.detail-link {
-  align-items: center;
-  color: rgb(var(--v-theme-primary));
-  display: inline-flex;
   gap: 6px;
-  max-width: 100%;
+  align-items: center;
+  font-weight: 600;
+  min-height: 26px;
+  margin: 0;
 }
 
-.detail-link span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.fact-tags {
+  grid-column: 1 / -1;
 }
 
-.detail-contributors {
+.contributors,
+.handler-list {
   list-style: none;
-  overflow-wrap: anywhere;
   padding: 0;
 }
 
-.detail-contributors a {
-  color: rgb(var(--v-theme-primary));
-  margin-inline-start: 8px;
+.contributors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 14px 12px;
 }
 
-.detail-tags {
+.contributors li,
+.contributor,
+.email {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.contributor,
+.email,
+.resource-link {
+  color: inherit;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.email {
+  color: var(--muted);
+}
+
+.initial {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 0.875rem;
+  font-weight: 650;
+  background: rgba(var(--v-theme-primary), 0.14);
+  color: color-mix(in srgb, rgb(var(--v-theme-primary)), currentColor 35%);
+}
+
+.contributors li:nth-child(3n + 2) .initial {
+  background: rgba(var(--v-theme-success), 0.13);
+  color: color-mix(in srgb, rgb(var(--v-theme-success)), currentColor 45%);
+}
+
+.contributors li:nth-child(3n) .initial {
+  background: rgba(var(--v-theme-warning), 0.14);
+  color: color-mix(in srgb, rgb(var(--v-theme-warning)), currentColor 45%);
+}
+
+.resource-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 6px 16px;
+}
+
+.resource-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--astrbot-radius-control);
+  background: var(--soft-bg);
+  font-size: 0.875rem;
+}
+
+.resource-host {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  margin-inline-start: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.funding .resource-links {
   display: flex;
   flex-wrap: wrap;
+}
+
+a.contributor:hover,
+.email:hover,
+.command-cell__toggle:hover,
+.resource-link:hover {
+  color: rgb(var(--v-theme-primary));
+}
+
+.resource-link:hover {
+  background: rgba(var(--v-theme-primary), 0.08);
+}
+
+.handler-list:not(.handler-list--compact),
+.handler-list--compact .handler-row {
+  background: var(--soft-bg);
+  border-radius: var(--astrbot-radius-menu);
+}
+
+.handler-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.handler-list:not(.handler-list--compact) .handler-row + .handler-row {
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
+}
+
+.handler-name {
+  font-weight: 600;
+  min-width: 0;
+  flex: 0 0 min(32%, 300px);
+  padding-inline-start: min(var(--indent, 0px), 14%);
+}
+
+.command-cell__toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  text-align: start;
+  color: inherit;
+}
+
+.handler-description {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.handler-meta {
+  display: inline-block;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  padding: 2px 7px;
+  font-weight: 500;
+  background: rgba(var(--v-theme-primary), 0.09);
+  color: color-mix(
+    in srgb,
+    rgb(var(--v-theme-primary)),
+    rgb(var(--v-theme-on-surface)) 35%
+  );
+}
+
+.handler-open {
+  margin-inline-start: auto;
+}
+
+.handler-list--compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.handler-list--compact .handler-row {
+  padding: 9px 14px;
+  max-width: 100%;
+  border-radius: var(--astrbot-radius-control);
+}
+
+.handler-list--compact .handler-name {
+  flex: auto;
+}
+
+@container (min-width: 800px) {
+  .plugin-info:has(.contributors):has(.resources) {
+    grid-template-columns: minmax(0, 3fr) minmax(310px, 2fr);
+  }
+}
+
+@container (max-width: 760px) {
+  .plugin-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+    padding: 16px;
+  }
+
+  .fact-platforms {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 550px) {
+  .handler-row {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  .handler-name {
+    flex-basis: 100%;
+    padding-inline-start: 0;
+  }
+
+  .handler-list:not(.handler-list--compact) .handler-row {
+    padding-inline-start: calc(16px + min(var(--indent, 0px), 25%));
+  }
 }
 
 .docs-markdown {
@@ -1304,14 +1408,6 @@ onBeforeUnmount(() => {
   .detail-tabs .detail-tab {
     font-size: 0.875rem;
     padding-inline: 8px;
-  }
-
-  .detail-info-table__label {
-    width: 120px;
-  }
-
-  .detail-handler-table__name {
-    width: 140px;
   }
 }
 </style>

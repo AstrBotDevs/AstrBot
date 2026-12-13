@@ -4,3 +4,5 @@
 - WebUI plugin cards now use **Configure** and **Update to** in place of the gear and update icons. The pin moved to the top right. The GitHub icon replaces the market's Repository button.
 - 插件卡片的书本图标和详情页的文档区 → 详情页的 **简介** 标签。插件行为、信息和更新日志也分标签显示。顶部的面包屑导航 → **返回已安装** 或 **返回插件市场**。
 - The book icon and Documentation section moved to **Overview** on the plugin details page. Handlers, info, and changelogs now have separate tabs. The breadcrumb became **Back to Installed** or **Back to Plugin Market**.
+- 插件信息表中的仓库、主页和文档网址 → **信息 → 相关链接**。点击贡献者姓名可访问其主页。
+- Repository, homepage, and documentation URLs moved from the plugin info table to **Info → Related links**. Contributor names link to their homepages.
