@@ -77,6 +77,63 @@ test("grouping by plugin keeps one group per plugin with all of its views", () =
   );
 });
 
+test("views that would share a label stay distinguishable", () => {
+  const sameDisplayName = buildPluginViewItems(
+    [
+      {
+        name: "astrbot_plugin_one",
+        display_name: "Alpha",
+        activated: true,
+        pages: ["settings"],
+        views: [{ name: "settings", title: "Settings" }],
+      },
+      {
+        name: "astrbot_plugin_two",
+        display_name: "Alpha",
+        activated: true,
+        pages: ["settings"],
+        views: [{ name: "settings", title: "Settings" }],
+      },
+    ],
+    "en-US",
+  );
+  assert.deepEqual(
+    sameDisplayName.children.map((item) => item.title),
+    ["Settings (Alpha)", "Settings (Alpha / settings)"],
+  );
+
+  const suffixCollision = buildPluginViewItems(
+    [
+      {
+        name: "astrbot_plugin_one",
+        display_name: "Alpha",
+        activated: true,
+        pages: ["settings", "legacy"],
+        views: [
+          { name: "settings", title: "Settings" },
+          { name: "legacy", title: "Settings (Alpha)" },
+        ],
+      },
+      {
+        name: "astrbot_plugin_two",
+        display_name: "Beta",
+        activated: true,
+        pages: ["settings"],
+        views: [{ name: "settings", title: "Settings" }],
+      },
+    ],
+    "en-US",
+  );
+  assert.deepEqual(
+    suffixCollision.children.map((item) => item.title),
+    [
+      "Settings (Alpha)",
+      "Settings (Alpha) [astrbot_plugin_one]",
+      "Settings (Beta)",
+    ],
+  );
+});
+
 test("no active plugin with views yields no sidebar entries", () => {
   assert.equal(
     buildPluginViewItems(

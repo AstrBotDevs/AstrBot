@@ -5,7 +5,7 @@ const GROUP_I18N_KEY = "core.navigation.pluginView";
 const GROUP_ICON = "mdi-puzzle-outline";
 
 /** Plugin label: localized display name, then metadata, then the plugin name. */
-export function pluginDisplayName(plugin, locale) {
+function pluginDisplayName(plugin, locale) {
   const displayName = [
     resolvePluginI18n(plugin.i18n, locale, "metadata.display_name"),
     plugin.display_name,
@@ -46,31 +46,59 @@ function buildPageItem(plugin, page, locale) {
 
 /**
  * Sidebar items without plugin grouping: every view of every plugin, in plugin
- * order. View titles repeat across plugins ("settings", "config"), so ambiguous
- * titles carry the plugin name.
+ * order.
+ * @param {Array<object>} plugins - Plugin entries from the plugin list API.
+ * @param {string} locale - Active WebUI locale.
+ * @returns {import("@/layouts/full/vertical-sidebar/sidebarItem").menu | null} Extension group whose children are the flat view entries, or null when no active plugin has views.
  */
 export function buildPluginViewItems(plugins, locale) {
   const activePlugins = activePluginsWithPages(plugins);
   if (activePlugins.length === 0) return null;
 
-  const children = activePlugins.flatMap((plugin) =>
-    plugin.pages.map((page) => buildPageItem(plugin, page, locale)),
+  const rows = activePlugins.flatMap((plugin) =>
+    plugin.pages.map((page) => ({
+      item: buildPageItem(plugin, page, locale),
+      page,
+    })),
   );
 
   const titleCounts = new Map();
-  for (const item of children) {
+  for (const { item } of rows) {
     titleCounts.set(item.title, (titleCounts.get(item.title) || 0) + 1);
   }
-  for (const item of children) {
-    if (titleCounts.get(item.title) > 1) {
-      item.title = `${item.title} (${item.pluginInfo.displayName})`;
-    }
+
+  // Views that share a title carry the plugin name. A shared plugin name, or a
+  // title that already looks like another label, falls back to the view
+  // directory and then the plugin id, so every label stays distinguishable.
+  const taken = new Set();
+  for (const { item, page } of rows) {
+    const { displayName, id } = item.pluginInfo;
+    const candidates =
+      titleCounts.get(item.title) > 1
+        ? [
+            `${item.title} (${displayName})`,
+            `${item.title} (${displayName} / ${page})`,
+            `${item.title} (${id} / ${page})`,
+          ]
+        : [item.title, `${item.title} [${id}]`];
+    item.title =
+      candidates.find((title) => !taken.has(title)) ?? candidates.at(-1);
+    taken.add(item.title);
   }
 
-  return { title: GROUP_I18N_KEY, icon: GROUP_ICON, children };
+  return {
+    title: GROUP_I18N_KEY,
+    icon: GROUP_ICON,
+    children: rows.map(({ item }) => item),
+  };
 }
 
-/** Sidebar items grouped by plugin, one group per plugin with views. */
+/**
+ * Sidebar items grouped by plugin, one group per plugin with views.
+ * @param {Array<object>} plugins - Plugin entries from the plugin list API.
+ * @param {string} locale - Active WebUI locale.
+ * @returns {Array<import("@/layouts/full/vertical-sidebar/sidebarItem").menu>} One group per active plugin, in plugin order.
+ */
 export function buildPluginViewGroups(plugins, locale) {
   return activePluginsWithPages(plugins).map((plugin) => ({
     value: `plugin:${plugin.name}`,
