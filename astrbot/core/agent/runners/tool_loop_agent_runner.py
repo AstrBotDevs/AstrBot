@@ -189,6 +189,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         "Use a narrower window when reading large files."
     )
 
+    @staticmethod
+    def _assistant_content_parts(response: LLMResponse) -> list[ContentPart]:
+        parts: list[ContentPart] = [
+            part for part in response.reasoning_parts if part.think or part.encrypted
+        ]
+        if not parts and (response.reasoning_content or response.reasoning_signature):
+            parts.append(
+                ThinkPart(
+                    think=response.reasoning_content or "",
+                    encrypted=response.reasoning_signature,
+                )
+            )
+        if response.completion_text:
+            parts.append(TextPart(text=response.completion_text))
+        return parts
+
     async def _complete_with_assistant_response(self, llm_resp: LLMResponse) -> None:
         """Record a plain reply and continue if accepted steering is still pending.
 
@@ -198,16 +214,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.final_llm_resp = llm_resp
         self.stats.end_time = time.time()
 
-        parts = []
-        if llm_resp.reasoning_content or llm_resp.reasoning_signature:
-            parts.append(
-                ThinkPart(
-                    think=llm_resp.reasoning_content or "",
-                    encrypted=llm_resp.reasoning_signature,
-                )
-            )
-        if llm_resp.completion_text:
-            parts.append(TextPart(text=llm_resp.completion_text))
+        parts = self._assistant_content_parts(llm_resp)
         if len(parts) == 0:
             logger.warning("LLM returned empty assistant message with no tool calls.")
         await self._append_context_messages(
@@ -623,18 +630,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     code="provider_error", message=final.completion_text
                 )
             if self._conversation_event_sink is not None:
-                parts = []
                 if final is not None:
                     self._sanitize_malformed_tool_calls(final)
-                    if final.reasoning_content or final.reasoning_signature:
-                        parts.append(
-                            ThinkPart(
-                                think=final.reasoning_content or "",
-                                encrypted=final.reasoning_signature,
-                            )
-                        )
-                    if final.completion_text:
-                        parts.append(TextPart(text=final.completion_text))
+                    parts = self._assistant_content_parts(final)
                 else:
                     parts = [
                         ThinkPart(think=part.text or "")
@@ -1416,18 +1414,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                     llm_resp.reasoning_content = requery_resp.reasoning_content
                     llm_resp.reasoning_signature = requery_resp.reasoning_signature
+                    llm_resp.reasoning_parts = requery_resp.reasoning_parts
 
             # Persist the assistant decision before any tool side effects.
-            parts = []
-            if llm_resp.reasoning_content or llm_resp.reasoning_signature:
-                parts.append(
-                    ThinkPart(
-                        think=llm_resp.reasoning_content or "",
-                        encrypted=llm_resp.reasoning_signature,
-                    )
-                )
-            if llm_resp.completion_text:
-                parts.append(TextPart(text=llm_resp.completion_text))
+            parts = self._assistant_content_parts(llm_resp)
             if len(parts) == 0:
                 parts = None
             tool_call_message = AssistantMessageSegment(
