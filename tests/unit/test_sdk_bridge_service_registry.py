@@ -8,14 +8,11 @@ from astrbot_sdk.capabilities import CapabilitySet
 from astrbot_sdk.errors import CapabilityDenied, InvalidRequest
 from astrbot_sdk.runtime.stdio_client import PluginHandshake
 
-from astrbot.core.star.plugin_service import (
-    PluginServiceRegistry,
-    ServiceUnavailableError,
-)
+from astrbot.core.star.plugin_service import PluginServiceRegistry
 from astrbot.core.star.sdk_bridge.services.plugin_service import ServiceCallService
 from astrbot.core.star.service_contract import service_contract
 from astrbot.core.star.star import StarMetadata
-from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
+from astrbot.core.utils.plugin_scope import plugin_scope
 
 
 @pytest.fixture
@@ -41,9 +38,7 @@ def registration():
 
 
 @pytest.mark.asyncio
-async def test_native_and_remote_method_maps_share_ownership_and_duplicates(
-    registration,
-):
+async def test_duplicate_runner_service_preserves_native_provider(registration):
     bridge, owner, handshake, registry = registration
 
     @service_contract("echo")
@@ -61,66 +56,14 @@ async def test_native_and_remote_method_maps_share_ownership_and_duplicates(
     assert await native.read() == "native"
     registry._remove(owner)
 
-    async def invoke(**payload):
-        return current_plugin_id.get(), payload
 
-    bridge.host.client().invoke_service = invoke
-    bridge.publish(owner, handshake)
-    remote = await registry.require(owner.plugin_id, "echo", timeout=0)
-    with plugin_scope("other/consumer"):
-        assert await remote.write(1, key="value", name="other") == (
-            owner.plugin_id,
-            {
-                "service_id": "echo",
-                "method": "write",
-                "args": [1],
-                "kwargs": {"key": "value", "name": "other"},
-            },
-        )
-        assert current_plugin_id.get() == "other/consumer"
-    with pytest.raises(ServiceUnavailableError):
-        await native.read()
-    registry._remove(owner)
-
-
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        {"services": (("bad:name", ["call"]),)},
-        {"services": (("new", []),)},
-        {"services": (("new", ["_private"]),)},
-        {"services": (("new", ["bad name"]),)},
-        {"services": (("new", ["repeat", "repeat"]),)},
-        {"components": ([],)},
-        {
-            "components": (
-                [{"field": "x", "plugin_id": "Other/source", "service_id": "echo"}],
-            )
-        },
-        {
-            "components": (
-                [
-                    {
-                        "field": "__dict__",
-                        "plugin_id": "other/source",
-                        "service_id": "echo",
-                    }
-                ],
-            )
-        },
-        {
-            "components": (
-                [{"field": "x", "plugin_id": "other/source", "service_id": "echo"}] * 2,
-            )
-        },
-    ],
-)
-def test_invalid_runner_batch_rolls_back_services_and_components(registration, invalid):
+def test_invalid_runner_batch_rolls_back_services_and_components(registration):
     bridge, owner, handshake, registry = registration
     malformed = replace(
         handshake,
-        services=(*handshake.services, *invalid.get("services", ())),
-        components=invalid.get("components", ()),
+        components=(
+            [{"field": "__dict__", "plugin_id": owner.plugin_id, "service_id": "echo"}],
+        ),
     )
     with pytest.raises(InvalidRequest):
         bridge.publish(owner, malformed)

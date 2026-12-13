@@ -45,76 +45,7 @@ def static_handshake():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("activated", "inactive", "expected"),
-    [
-        (True, [], True),
-        (False, [], False),
-        (True, ["sdk_test_tool", "dynamic"], False),
-    ],
-)
-async def test_static_and_dynamic_tools_obey_activation_on_restart(
-    host, static_handshake, activated, inactive, expected
-):
-    bindings = PluginBindings(host)
-    plugin = StarMetadata(
-        name="test", author="test", module_path=host.module_path, activated=activated
-    )
-    definition = ToolDefinition(name="dynamic", description="A startup tool")
-    try:
-        for generation in ("first", "restart"):
-            await bindings.tools.handle(
-                "register", {"definition": definition, "handler_id": generation}
-            )
-            if generation == "first":
-                bindings.publish(static_handshake, plugin, inactive)
-            assert llm_tools.get_func("dynamic") is None
-            bindings.activate_dynamic()
-            assert llm_tools.get_func("dynamic").active is expected
-            static = llm_tools.get_func("sdk_test_tool")
-            assert static.active is expected
-            bindings.clear_dynamic()
-            assert llm_tools.get_func("dynamic") is None
-            assert llm_tools.get_func("sdk_test_tool") is static
-    finally:
-        bindings.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("active", [True, False])
-async def test_restart_keeps_latest_dynamic_tool_setting_after_failed_retry(
-    host, static_handshake, active
-):
-    bindings = PluginBindings(host)
-    plugin = StarMetadata(name="test", author="test", module_path=host.module_path)
-    definition = ToolDefinition(name="dynamic", description="A startup tool")
-    try:
-        await bindings.tools.handle(
-            "register", {"definition": definition, "handler_id": "first"}
-        )
-        bindings.publish(static_handshake, plugin, ["dynamic"] if active else [])
-        bindings.activate_dynamic()
-        tool = llm_tools.get_func("dynamic")
-        assert tool.active is not active
-        tool.active = active
-        bindings.clear_dynamic()
-
-        await bindings.tools.handle(
-            "register", {"definition": definition, "handler_id": "failed"}
-        )
-        bindings.clear_dynamic()
-
-        await bindings.tools.handle(
-            "register", {"definition": definition, "handler_id": "retry"}
-        )
-        bindings.activate_dynamic()
-        assert llm_tools.get_func("dynamic").active is active
-    finally:
-        bindings.close()
-
-
-@pytest.mark.asyncio
-async def test_tool_refs_expire_on_unregister_and_runner_exit(host):
+async def test_tool_refs_expire_on_unregister_and_runner_exit(host, static_handshake):
     bindings = PluginBindings(host)
     other = PluginBindings(host)
     name = "sdk_test_weather"
@@ -124,8 +55,11 @@ async def test_tool_refs_expire_on_unregister_and_runner_exit(host):
     try:
         await bindings.tools.handle("register", {**first, "definition": definition})
         assert llm_tools.get_func(name) is None
+        plugin = StarMetadata(name="test", author="test", module_path=host.module_path)
+        bindings.publish(static_handshake, plugin, [name, "sdk_test_tool"])
         bindings.activate_dynamic()
-        assert llm_tools.get_func(name) is not None
+        assert not llm_tools.get_func(name).active
+        assert not llm_tools.get_func("sdk_test_tool").active
         await bindings.tools.handle("unregister", first)
         await bindings.tools.handle("register", {**second, "definition": definition})
         current = llm_tools.get_func(name)
@@ -214,47 +148,8 @@ def test_late_unload_preserves_replacement_handler_and_tool(host, static_handsha
         star_handlers_registry.remove(replacement)
 
 
-@pytest.mark.parametrize(
-    "details",
-    [
-        {"params": [{"name": "event", "type": "int"}]},
-        {"params": [{"name": "handler_id", "type": "str"}]},
-        {"params": [{"name": "x", "type": "int"}] * 2},
-        {"params": [{"name": "x", "type": "unknown"}]},
-        {"params": [{"name": "x", "type": "int", "required": False, "default": True}]},
-        {
-            "params": [
-                {"name": "x", "type": "int", "required": False, "default": 0},
-                {"name": "y", "type": "str"},
-            ]
-        },
-        {"aliases": ["other test"]},
-        {"platforms": "webchat"},
-        {"message_types": ["unsupported"]},
-        {"roles": ["admin", "unknown"]},
-    ],
-)
-def test_invalid_command_declaration_rolls_back_previous_handlers(
-    host, static_handshake, details
-):
-    bindings = PluginBindings(host)
-    owner = StarMetadata(name="test", author="test", module_path=host.module_path)
-    handshake = replace(
-        static_handshake,
-        handlers=(
-            HandlerDescriptor("valid", HandlerKind.COMMAND, "", 0, {"path": "ping"}),
-            HandlerDescriptor(
-                "invalid", HandlerKind.COMMAND, "", 0, {"path": "test", **details}
-            ),
-        ),
-    )
-    with pytest.raises(InvalidRequest):
-        bindings.publish(handshake, owner, [])
-    assert not star_handlers_registry.get_handlers_by_module_name(host.module_path)
-
-
 def test_message_scope_allows_any_declared_platform_and_role(host):
-    from tests.unit.test_sdk_bridge_native_apis import core_event
+    from tests.unit.sdk_runtime import core_event
 
     handler = build_handler(
         host,

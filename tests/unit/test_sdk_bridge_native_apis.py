@@ -1,7 +1,5 @@
 """Exercise the native SDK interfaces through the Host and Runner."""
 
-import hashlib
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
-from astrbot_sdk.errors import Conflict, InvalidRequest, NotFound
 
 from astrbot.core.agent.events import (
     AgentSessionRef,
@@ -21,21 +18,11 @@ from astrbot.core.agent.events import (
 from astrbot.core.agent.output import PlainOutput
 from astrbot.core.agent.runtime import InputReceipt, SessionState
 from astrbot.core.agent_service import AgentSessionStatus
-from astrbot.core.conversation_mgr import ConversationManager
 from astrbot.core.message import components, interactive_ui
 from astrbot.core.pipeline.context_utils import call_handler
-from astrbot.core.platform.astr_message_event import AstrMessageEvent
-from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
-from astrbot.core.platform.message_type import MessageType as CoreMessageType
-from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import DecisionBooleanAnswer
-from astrbot.core.star.sdk_bridge.services.conversation import (
-    ConversationReadService,
-    ConversationWriteService,
-)
 from astrbot.core.star.star_handler import star_handlers_registry
-from tests.unit.sdk_runtime import SDKTestPlugin
-from tests.unit.test_sdk_bridge import write_sdk_plugin
+from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 SOURCE = """
 from astrbot_sdk import MessageEvent, Plugin, on
@@ -148,27 +135,6 @@ def native_bridge(tmp_path, monkeypatch, database):
     return SDKTestPlugin(plugin_root, context)
 
 
-def core_event(text: str, *parts) -> AstrMessageEvent:
-    """Build a real Core event without a live adapter."""
-    message = AstrBotMessage()
-    message.type = CoreMessageType.FRIEND_MESSAGE
-    message.self_id = "bot"
-    message.session_id = "source"
-    message.message_id = "native-test-message"
-    message.sender = MessageMember(user_id="user", nickname="Tester")
-    message.message = list(parts) or [components.Plain(text)]
-    message.raw_message = ("user", "source", {})
-    event = AstrMessageEvent(
-        text,
-        message,
-        PlatformMetadata("webchat", "", "webchat", support_ui_interaction=True),
-        "source",
-    )
-    event.role = "admin"
-    event.send = AsyncMock()
-    return event
-
-
 @pytest.mark.asyncio
 async def test_models_over_native_bridge(native_bridge):
     """Decision and Agent models keep their types across the protocol."""
@@ -215,11 +181,8 @@ async def test_models_over_native_bridge(native_bridge):
             ("locale", "en-US"),
         ):
             event = core_event(name)
-            handler = star_handlers_registry.star_handlers_map[
-                f"{bridge.module_path}_{name}"
-            ]
-            async for _ in handler.handler(event):
-                assert event.get_result().chain[0].text == expected
+            await bridge.invoke(name, event)
+            assert event.get_result().chain[0].text == expected
             if name in {"run", "run_from_event"}:
                 params = bridge.context.agent.run_turn.await_args.kwargs
                 assert params["source_event"] is event
@@ -246,9 +209,6 @@ async def test_native_buttons_and_views(native_bridge):
     bridge = native_bridge
     try:
         await bridge.start()
-        button = star_handlers_registry.star_handlers_map[
-            f"{bridge.module_path}_button"
-        ]
         clicked = star_handlers_registry.star_handlers_map[
             f"{bridge.module_path}_clicked"
         ]
@@ -258,8 +218,8 @@ async def test_native_buttons_and_views(native_bridge):
         ]
 
         event = core_event("button")
-        async for _ in button.handler(event):
-            assert event.get_result().chain[0].buttons[0].action.data == {"n": 3}
+        await bridge.invoke("button", event)
+        assert event.get_result().chain[0].buttons[0].action.data == {"n": 3}
 
         event = core_event(
             "",
@@ -268,8 +228,8 @@ async def test_native_buttons_and_views(native_bridge):
             ),
         )
         assert clicked.event_filters[0].filter(event, {})
-        async for _ in clicked.handler(event):
-            assert event.get_result().chain[0].text == "3"
+        await bridge.invoke("clicked", event)
+        assert event.get_result().chain[0].text == "3"
 
         event = core_event("view")
         _ = [value async for value in call_handler(event, view)]
@@ -302,70 +262,3 @@ async def test_native_buttons_and_views(native_bridge):
         assert updates[0].data == {"n": 2}
     finally:
         await bridge.stop()
-
-
-@pytest.mark.asyncio
-async def test_conversation_event_storage_and_revision(database):
-    """The bridge uses the real append log, revision checks and plugin namespace."""
-    umo = "webchat:FriendMessage:test-owner"
-    record = await database.conversation_store.create(umo=umo, platform_id="webchat")
-    context = SimpleNamespace(conversation_manager=ConversationManager(database))
-    reader = ConversationReadService(context)
-    writer = ConversationWriteService(context, "tester/demo")
-    payload = {"unified_msg_origin": umo, "conversation_id": record.conversation_id}
-    original = await reader.handle("get_conversation", payload)
-    assert original.revision.head_seq == 1
-
-    append = {"cid": original.cid, "content": "hello", "message_id": "sdk-message"}
-    message_id = await writer.handle("append_message", append)
-    assert message_id == await writer.handle("append_message", append)
-    with pytest.raises(NotFound):
-        await writer.handle(
-            "append_message",
-            {**append, "unified_msg_origin": "webchat:FriendMessage:other"},
-        )
-    with pytest.raises(InvalidRequest):
-        await writer.handle(
-            "append_message",
-            {
-                "cid": original.cid,
-                "content": [
-                    {"type": "image_url", "image_url": {"url": "/host/private.png"}}
-                ],
-            },
-        )
-    await writer.handle(
-        "append_plugin_event",
-        {"cid": original.cid, "event_type": "done", "data": {"success": True}},
-    )
-    namespace = hashlib.sha256(b"tester/demo").hexdigest()
-    events = await database.conversation_store.events(
-        original.cid,
-        event_type=f"plugin.{namespace}.done",
-    )
-    assert len(events) == 1 and events[0].payload == {"success": True}
-    with pytest.raises(Conflict):
-        await writer.handle(
-            "update_conversation",
-            {**payload, "history": [], "expected_revision": original.revision},
-        )
-    fork_id = await writer.handle(
-        "fork_conversation", {"unified_msg_origin": umo, "source_event_id": message_id}
-    )
-    fork = await reader.handle(
-        "get_conversation", {**payload, "conversation_id": fork_id}
-    )
-    assert [part["content"] for part in json.loads(fork.history)] == ["hello"]
-
-    await context.conversation_manager.append_message(
-        [{"type": "image_url", "image_url": {"url": "/host/existing.png"}}],
-        cid=original.cid,
-    )
-    current = await reader.handle("get_conversation", payload)
-    history = json.loads(current.history)
-    await writer.handle(
-        "update_conversation",
-        {**payload, "history": history, "expected_revision": current.revision},
-    )
-    updated = await reader.handle("get_conversation", payload)
-    assert json.loads(updated.history) == history

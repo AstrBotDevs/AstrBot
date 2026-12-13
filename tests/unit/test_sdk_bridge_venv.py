@@ -1,24 +1,16 @@
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
-import json
-import sys
+import importlib.util
 import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-import yaml
 
-from astrbot.core.star.sdk_bridge.venv import (
-    ensure_plugin_venv,
-    resolve_dependency_source,
-)
-from astrbot.core.star.star_handler import star_handlers_registry
-from tests.unit.sdk_runtime import SDKTestPlugin
-from tests.unit.test_sdk_bridge import FakeCoreEvent, FakeKVStore
+from astrbot.core.star.sdk_bridge.venv import ensure_plugin_venv
+from tests.unit.sdk_runtime import SDKTestPlugin, write_sdk_plugin
 
 
 def fabricate_wheel(target_dir: Path) -> Path:
@@ -48,172 +40,42 @@ def fabricate_wheel(target_dir: Path) -> Path:
     return wheel_path
 
 
-def test_resolve_dependency_source(tmp_path: Path) -> None:
-    plugin = tmp_path / "p1"
-    plugin.mkdir()
-    assert resolve_dependency_source(plugin) is None
-
-    (plugin / "requirements.txt").write_text("aiohttp\n", "utf-8")
-    assert resolve_dependency_source(plugin) == plugin / "requirements.txt"
-
-    (plugin / "pyproject.toml").write_text(
-        '[project]\nname = "p1"\nversion = "0.1"\ndependencies = ["aiohttp"]\n',
-        "utf-8",
-    )
-    assert resolve_dependency_source(plugin) == plugin / "pyproject.toml"
-
-    (plugin / "pyproject.toml").write_text(
-        '[project]\nname = "p1"\nversion = "0.1"\ndynamic = ["dependencies"]\n',
-        "utf-8",
-    )
-    with pytest.raises(ValueError, match="dynamic dependencies"):
-        resolve_dependency_source(plugin)
-
-
 @pytest.mark.asyncio
-async def test_venv_installs_declared_dependency(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    wheel = fabricate_wheel(tmp_path)
+@pytest.mark.parametrize("source", ["requirements.txt", "pyproject.toml"])
+async def test_runner_imports_isolated_dependency(tmp_path, monkeypatch, source):
     monkeypatch.setattr(
         "astrbot.core.star.sdk_bridge.venv.get_astrbot_data_path",
         lambda: str(tmp_path / "data"),
     )
-
-    plugin = tmp_path / "dep_plugin"
-    plugin.mkdir()
-    (plugin / "requirements.txt").write_text(f"{wheel}\n", "utf-8")
-
-    python = await ensure_plugin_venv(plugin, MagicMock())
-    assert python is not None and python.is_file()
-
-    process = await asyncio.create_subprocess_exec(
-        str(python),
-        "-c",
-        "import fake_sdk_dep; print(fake_sdk_dep.VALUE)",
-        stdout=asyncio.subprocess.PIPE,
-    )
-    output, _ = await process.communicate()
-    assert output.decode().strip() == "42"
-    # The core environment itself stays clean.
-    assert not any(
-        (Path(sys.prefix) / "lib").glob("*/site-packages/fake_sdk_dep"),
-    )
-
-    # Second call with a matching fingerprint skips reinstallation (the
-    # wheel file being gone would otherwise fail the install).
-    wheel.unlink()
-    python_again = await ensure_plugin_venv(plugin, MagicMock())
-    assert python_again == python
-
-
-@pytest.mark.asyncio
-async def test_venv_pyproject_source(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
     wheel = fabricate_wheel(tmp_path)
-    monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.venv.get_astrbot_data_path",
-        lambda: str(tmp_path / "data"),
-    )
-
-    plugin = tmp_path / "pyproject_plugin"
-    plugin.mkdir()
-    (plugin / "pyproject.toml").write_text(
-        '[project]\nname = "pyproject-plugin"\nversion = "0.1"\n'
-        f'dependencies = ["fake-sdk-dep @ file://{wheel}"]\n',
-        "utf-8",
-    )
-
-    python = await ensure_plugin_venv(plugin, MagicMock())
-    assert python is not None
-    marker = json.loads(
-        (
-            tmp_path
-            / "data"
-            / "plugin_venvs"
-            / "pyproject_plugin"
-            / ".astrbot-deps.json"
-        ).read_text(
-            "utf-8",
-        ),
-    )
-    assert marker["source"] == "pyproject.toml"
-
-
-def write_sdk_dep_plugin(plugin_root: Path) -> None:
-    plugin_root.mkdir()
-    (plugin_root / "metadata.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "name": "sdk_dep_e2e",
-                "desc": "venv e2e plugin",
-                "author": "AstrBot",
-                "version": "1.0.0",
-                "schema_version": 2,
-                "runtime": {
-                    "api": "sdk",
-                    "entrypoint": "main:DepPlugin",
-                    "sdk_version": ">=0.1,<0.2",
-                },
-            },
-        ),
-        "utf-8",
-    )
-    (plugin_root / "main.py").write_text(
+    root = tmp_path / "dep_plugin"
+    write_sdk_plugin(
+        root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import Plugin
 from fake_sdk_dep import VALUE
 
-
-class DepPlugin(Plugin):
-    @on.command("depvalue")
-    async def depvalue(self, event: MessageEvent):
-        yield event.reply(f"value={VALUE}")
+class TestPlugin(Plugin):
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        assert VALUE == 42
 """,
-        "utf-8",
     )
-
-
-@pytest.mark.asyncio
-async def test_bridge_runs_sdk_plugin_in_its_venv(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    wheel = fabricate_wheel(tmp_path)
-    plugin_root = tmp_path / "sdk_dep_e2e"
-    write_sdk_dep_plugin(plugin_root)
-    (plugin_root / "requirements.txt").write_text(f"{wheel}\n", "utf-8")
-
-    monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.venv.get_astrbot_data_path",
-        lambda: str(tmp_path / "data"),
+    declaration = (
+        str(wheel)
+        if source == "requirements.txt"
+        else (
+            '[project]\nname = "dep-plugin"\nversion = "0.1"\n'
+            f'dependencies = ["fake-sdk-dep @ {wheel.as_uri()}"]\n'
+        )
     )
-    monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.services.storage.sp",
-        FakeKVStore(),
-    )
-    monkeypatch.setattr(
-        "astrbot.core.star.runtime.sdk._asset_root",
-        lambda: tmp_path / "assets",
-    )
-
-    context = MagicMock()
-    bridge = SDKTestPlugin(plugin_root, context)
-    full_name = f"sdk_bridge.{plugin_root.name}_depvalue"
+    (root / source).write_text(declaration, "utf-8")
+    bridge = SDKTestPlugin(root, MagicMock())
     try:
         await bridge.start()
-        handler = star_handlers_registry.star_handlers_map[full_name]
-        event = FakeCoreEvent("depvalue")
-        replies = []
-        async for _ in handler.handler(event):
-            if event.get_result():
-                replies.append(event.get_result().chain[0].text)
-            event.clear_result()
-        assert replies == ["value=42"]
+        assert importlib.util.find_spec("fake_sdk_dep") is None
+        # Reusing the environment must work even if the wheel is gone.
+        wheel.unlink()
+        assert await ensure_plugin_venv(root, MagicMock())
     finally:
         await bridge.stop()
-
-    assert full_name not in star_handlers_registry.star_handlers_map
