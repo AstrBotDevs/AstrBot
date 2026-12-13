@@ -11,6 +11,7 @@ import pytest
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.log import LogBroker
 from astrbot.core.platform.manager import PlatformManager
+from astrbot.core.platform.register import platform_cls_map
 
 
 @pytest.fixture
@@ -829,10 +830,43 @@ class TestAstrBotCoreLifecycleRestart:
     """Tests for AstrBotCoreLifecycle.restart method."""
 
     @pytest.mark.asyncio
-    async def test_restart_proceeds_when_platform_shutdown_stalls(
-        self, mock_log_broker, mock_db, monkeypatch
+    async def test_reload_during_shutdown_cannot_start_a_replacement(self, monkeypatch):
+        """A dashboard reload must not leave an untracked adapter running."""
+        config = {"type": "test", "id": "bot", "enable": True}
+        manager = PlatformManager(
+            {"platform": [config], "platform_settings": {}}, asyncio.Queue()
+        )
+        closing = asyncio.Event()
+        release = asyncio.Event()
+
+        async def terminate():
+            closing.set()
+            await release.wait()
+
+        adapter = SimpleNamespace(
+            client_self_id="bot",
+            meta=lambda: SimpleNamespace(id="bot", name="test"),
+            run=release.wait,
+            terminate=terminate,
+        )
+        monkeypatch.setitem(platform_cls_map, "test", lambda *_: adapter)
+        await manager.load_platform(config)
+        shutdown = asyncio.create_task(manager.terminate(concurrent=True))
+        try:
+            await asyncio.wait_for(closing.wait(), timeout=2)
+            await manager.reload(config)
+            await manager.load_platform({**config, "id": "new"})
+            assert not manager.get_insts()
+        finally:
+            release.set()
+            await shutdown
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stall", [False, True], ids=["normal", "stalled"])
+    async def test_restart_cleans_up_adapters_and_webchat(
+        self, mock_log_broker, mock_db, monkeypatch, stall
     ):
-        """A stalled adapter must not block other adapters or process replacement."""
+        """Restart after normal cleanup or a stalled adapter's deadline."""
         lifecycle = AstrBotCoreLifecycle(mock_log_broker, mock_db)
         lifecycle.provider_manager = AsyncMock()
         lifecycle.kb_manager = AsyncMock()
@@ -840,7 +874,9 @@ class TestAstrBotCoreLifecycleRestart:
         release = asyncio.Event()
         cancelled = asyncio.Event()
 
-        async def stalled_shutdown():
+        async def shutdown():
+            if not stall:
+                return
             try:
                 await release.wait()
             except asyncio.CancelledError:
@@ -851,25 +887,29 @@ class TestAstrBotCoreLifecycleRestart:
             {"platform": [], "platform_settings": {}}, asyncio.Queue()
         )
         lifecycle.platform_manager = manager
-        stalled = SimpleNamespace(client_self_id="stalled", terminate=stalled_shutdown)
+        first = SimpleNamespace(
+            client_self_id="first", terminate=AsyncMock(side_effect=shutdown)
+        )
         healthy = SimpleNamespace(client_self_id="healthy", terminate=AsyncMock())
         webchat = SimpleNamespace(client_self_id="webchat", terminate=AsyncMock())
-        for inst in (stalled, healthy):
+        for inst in (first, healthy):
             manager._inst_map[inst.client_self_id] = {
                 "client_id": inst.client_self_id,
                 "inst": inst,
             }
-        manager.platform_insts.extend([stalled, healthy, webchat])
-        monkeypatch.setattr(
-            "astrbot.core.core_lifecycle.PLATFORM_RESTART_TIMEOUT", 0.01
-        )
+        manager.platform_insts.extend([first, healthy, webchat])
+        if stall:
+            monkeypatch.setattr(
+                "astrbot.core.core_lifecycle.PLATFORM_RESTART_TIMEOUT", 0.01
+            )
         with patch("astrbot.core.core_lifecycle.threading") as threads:
             restart = asyncio.create_task(lifecycle.restart())
             try:
                 done, _ = await asyncio.wait({restart}, timeout=2)
                 assert done, "Restart blocked on platform cleanup"
                 await restart
-                assert cancelled.is_set()
+                assert cancelled.is_set() is stall
+                first.terminate.assert_awaited_once()
                 healthy.terminate.assert_awaited_once()
                 webchat.terminate.assert_awaited_once()
                 assert lifecycle.dashboard_shutdown_event.is_set()

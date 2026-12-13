@@ -27,6 +27,7 @@ class PlatformManager:
 
         self._inst_map: dict[str, dict] = {}
         self._platform_tasks: dict[str, PlatformTasks] = {}
+        self._shutting_down = False
 
         self.astrbot_config = config
         self.platforms_config = config["platform"]
@@ -112,12 +113,18 @@ class PlatformManager:
                 logger.error(f"Failed to initialize platform adapter {platform}: {e}")
 
         # 网页聊天
+        if self._shutting_down:
+            return
         webchat_inst = WebChatAdapter({}, self.settings, self.event_queue)
         self.platform_insts.append(webchat_inst)
         self._start_platform_task("webchat", webchat_inst)
 
     async def load_platform(self, platform_config: dict) -> None:
         """实例化一个平台"""
+        # A reload may have been awaiting the old adapter when shutdown began.
+        if self._shutting_down:
+            return
+
         # 动态导入
         try:
             if not platform_config["enable"]:
@@ -285,6 +292,8 @@ class PlatformManager:
                     platform.record_error(error_msg, tb_str)
 
     async def reload(self, platform_config: dict) -> None:
+        if self._shutting_down:
+            return
         await self.terminate_platform(platform_config["id"])
         if platform_config["enable"]:
             await self.load_platform(platform_config)
@@ -324,6 +333,8 @@ class PlatformManager:
         Args:
             concurrent: Start all cleanups together to share the restart deadline.
         """
+        # Stop admitting new adapters before taking the shutdown snapshot.
+        self._shutting_down = True
         tasks = []
         terminated_client_ids: set[str] = set()
         for platform_id in list(self._inst_map.keys()):
