@@ -65,6 +65,32 @@ def test_responses_provider_templates_are_independent_and_stateless():
     assert "xai_native_search" not in templates["xAI"]
 
 
+def test_system_audio_is_replaced_with_a_placeholder():
+    provider = _make_provider()
+
+    response_input = provider._convert_chat_messages_to_response_input(
+        [
+            {
+                "role": "system",
+                "content": [
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": "UklGRg==", "format": "wav"},
+                    }
+                ],
+            }
+        ]
+    )
+
+    assert response_input == [
+        {
+            "type": "message",
+            "role": "system",
+            "content": [{"type": "input_text", "text": "[Audio]"}],
+        }
+    ]
+
+
 @pytest.mark.asyncio
 async def test_media_fallback_removes_materialized_audio():
     provider = _make_provider()

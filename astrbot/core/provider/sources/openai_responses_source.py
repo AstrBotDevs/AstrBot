@@ -184,7 +184,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                         continue
                     if part_type == "input_audio":
                         input_audio = part.get("input_audio")
-                        if role != "assistant" and isinstance(input_audio, dict):
+                        if role == "user" and isinstance(input_audio, dict):
                             content_parts.append(
                                 {"type": "input_audio", "input_audio": input_audio}
                             )
