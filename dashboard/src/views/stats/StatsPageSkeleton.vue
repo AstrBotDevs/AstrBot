@@ -42,6 +42,11 @@
         <div v-for="n in 3" :key="`model-${n}`" class="sk-block sk-row" />
       </section>
     </div>
+
+    <section class="stat-card list-card">
+      <div class="sk-block sk-head" />
+      <div v-for="n in 3" :key="`session-${n}`" class="sk-block sk-row" />
+    </section>
   </div>
 </template>
 
