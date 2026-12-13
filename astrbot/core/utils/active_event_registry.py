@@ -5,6 +5,8 @@ from collections import defaultdict
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from astrbot import logger
+
 if TYPE_CHECKING:
     from astrbot.core.platform import AstrMessageEvent
 
@@ -205,7 +207,10 @@ class ActiveEventRegistry:
             event.set_extra("agent_stop_requested", True)
             self.get_background_stop_signal(event).set()
             for callback in tuple(self._agent_stop_callbacks.get(event, ())):
-                callback()
+                try:
+                    callback()
+                except Exception:
+                    logger.exception("Agent stop callback failed")
         for task, event in list(tasks.items()):
             if event is not exclude:
                 self.cancel_background_task(task)

@@ -72,6 +72,7 @@
   },
   "actions": {
     "scrollToBottom": "回到底部",
+    "resizeSidebar": "调整侧边栏宽度",
     "copy": "复制",
     "regenerate": "重新生成",
     "retry": "重试",

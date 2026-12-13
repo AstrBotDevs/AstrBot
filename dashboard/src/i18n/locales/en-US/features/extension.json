@@ -69,9 +69,10 @@
     "system": "System",
     "loading": "Loading...",
     "installed": "Installed",
+    "loadFailed": "Failed to load",
     "preset": "Preset",
     "unknown": "Unknown",
-    "unsupported": "Unsupported"
+    "unsupported": "Incompatible version"
   },
   "tooltips": {
     "enable": "Click to Enable",
@@ -135,7 +136,14 @@
       "astrbotVersion": "AstrBot Version Requirement",
       "supportPlatforms": "Supported Platforms",
       "authorWebsite": "Author Website",
-      "repository": "Repository"
+      "pluginHomepage": "Plugin Homepage",
+      "funding": "Funding",
+      "fundingAfdian": "Afdian",
+      "repository": "Repository",
+      "contributors": "Contributors",
+      "issues": "Report issues",
+      "documentation": "Documentation",
+      "community": "Community"
     }
   },
   "market": {
@@ -196,8 +204,7 @@
       "checkConsole": "Please check console for details"
     },
     "config": {
-      "title": "Extension Configuration",
-      "noConfig": "This extension has no additional configuration",
+      "title": "{name} Configuration",
       "coreSettings": {
         "logLevel": "Log Level",
         "logLevelHint": "Only affects this plugin's log output. Takes effect immediately, no restart required.",
@@ -244,12 +251,6 @@
       "message": "This plugin has been flagged as containing security risks, including unsafe code or functionalities that may cause system malfunctions or data loss. Do you wish to proceed with the installation?",
       "confirm": "Continue",
       "cancel": "Cancel"
-    },
-    "versionSupport": {
-      "title": "Version Support Warning",
-      "message": "This plugin declares an AstrBot version range that does not match your current version. You can ignore this warning and continue installation, but it may not work correctly.",
-      "confirm": "Ignore Warning and Install",
-      "cancel": "Cancel Installation"
     },
     "forceUpdate": {
       "title": "No New Version Detected",
@@ -310,6 +311,7 @@
     "pluginDisabled": "This plugin is closed. Open it before accessing its view.",
     "pluginViewNotFound": "Plugin view not found",
     "pluginViewLoadFailed": "Failed to load the plugin view",
+    "incompatibleAstrbotVersion": "This plugin is incompatible with your current AstrBot version.",
     "missingMarketPluginId": "This source record is missing legal plugin identifiers, so it cannot be installed from the market",
     "sourceBindSuccess": "Plugin source updated",
     "validatingPlugin": "Validating plugin...",
@@ -472,6 +474,28 @@
     "errors": {
       "confirmNotRegistered": "$confirm not properly registered"
     }
+  },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ Official Bot (Websocket)",
+    "qq_official_webhook": "QQ Official Bot (Webhook)",
+    "lark": "Feishu (Lark)",
+    "weixin_oc": "Personal WeChat",
+    "wecom_ai_bot": "WeCom (Smart Bot)",
+    "wecom": "WeCom App & WeChat Customer Service",
+    "weixin_official_account": "WeChat Official Account",
+    "dingtalk": "DingTalk",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "line": "LINE",
+    "satori": "Satori",
+    "kook": "KOOK",
+    "mattermost": "Mattermost",
+    "vocechat": "VoceChat",
+    "matrix": "Matrix",
+    "webchat": "Web ChatUI"
   },
   "conflicts": {
     "title": "Command Conflicts Detected",

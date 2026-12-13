@@ -512,10 +512,11 @@ class BotConfigRequest(OpenModel):
 
 
 class BotRegistrationRequest(OpenModel):
-    action: Literal["start", "poll"] | str | None = None
+    action: Literal["start", "poll", "verify"] | str | None = None
     platform_config: dict[str, Any] | None = None
     registration_code: str | None = None
     device_code: str | None = None
+    verify_code: str | None = None
 
 
 class ProviderSourceRequest(OpenModel):
@@ -611,7 +612,11 @@ class PluginInstallRequest(OpenModel):
     url: str | None = None
     download_url: str | None = None
     proxy: str | None = None
-    ignore_version_check: bool | None = None
+    ignore_version_check: bool | None = Field(
+        default=None,
+        deprecated=True,
+        description="Accepted for compatibility. Installation always checks AstrBot version requirements.",
+    )
 
 
 class PluginValidateRepoRequest(OpenModel):

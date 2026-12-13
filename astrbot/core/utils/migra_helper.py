@@ -467,13 +467,16 @@ def migrate_config_on_load(config: dict[str, Any], config_path: Path) -> bool:
     platforms = config.get("platform")
     if isinstance(platforms, list):
         for platform_config in platforms:
+            if not isinstance(platform_config, dict):
+                continue
             if (
-                isinstance(platform_config, dict)
-                and platform_config.get("type")
-                in {"qq_official", "qq_official_webhook"}
+                platform_config.get("type") in {"qq_official", "qq_official_webhook"}
                 and "use_markdown" in platform_config
             ):
                 platform_config.pop("use_markdown")
+                changed = True
+            if "logo_token" in platform_config:
+                platform_config.pop("logo_token")
                 changed = True
     return changed
 

@@ -46,23 +46,12 @@ class TestTextCounting:
         assert counter.count_tokens([_msg("user", text)]) == expected
 
     def test_text_parts_are_rounded_independently(self):
-        assert counter.count_tokens(
-            [_msg("user", [TextPart(text="ab"), TextPart(text="cd")])]
-        ) == 0
-
-    def test_plain_string(self):
-        tokens = counter.count_tokens([_msg("user", "hello world")])
-        assert tokens > 0
-
-    def test_chinese(self):
-        # 中文字符权重更高
-        en = counter.count_tokens([_msg("user", "abc")])
-        zh = counter.count_tokens([_msg("user", "你好啊")])
-        assert zh > en
-
-    def test_text_part(self):
-        msg = _msg("user", [TextPart(text="hello")])
-        assert counter.count_tokens([msg]) > 0
+        assert (
+            counter.count_tokens(
+                [_msg("user", [TextPart(text="ab"), TextPart(text="cd")])]
+            )
+            == 0
+        )
 
 
 class TestMultimodalCounting:

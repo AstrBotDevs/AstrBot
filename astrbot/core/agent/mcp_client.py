@@ -733,15 +733,17 @@ class MCPClient:
                         log_msg = f"[{msg.level.upper()}] {str(msg.data)}"
                         self.server_errlogs.append(log_msg)
 
+            errlog = LogPipe(
+                level=logging.INFO,
+                logger=logger,
+                identifier=f"MCPServer-{name}",
+                callback=callback,
+            )
+            self.exit_stack.callback(errlog.close)
             stdio_transport = await self.exit_stack.enter_async_context(
                 mcp.stdio_client(
                     server_params,
-                    errlog=LogPipe(
-                        level=logging.INFO,
-                        logger=logger,
-                        identifier=f"MCPServer-{name}",
-                        callback=callback,
-                    ),  # type: ignore
+                    errlog=errlog,  # type: ignore
                 ),
             )
 
