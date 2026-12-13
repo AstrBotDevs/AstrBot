@@ -40,8 +40,7 @@ async def dispatch_capability(
 ) -> Any:
     """Route one authorized capability call to its Host service.
 
-    Authorization happens on the client connection before this point; this
-    pipeline owns auditing, service lookup, and error propagation.
+    The client and PluginHost both authorize the call before service lookup.
 
     Args:
         services: Registry keyed by capability ID.

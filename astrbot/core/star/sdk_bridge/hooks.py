@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
+from astrbot_sdk.errors import CapabilityDenied
 from astrbot_sdk.llm import ChatResponse
 
 from astrbot.core.star.star_handler import EventType
@@ -149,7 +151,7 @@ def apply_hook_result(
     args: tuple,
     result: dict[str, Any],
     *,
-    grants: Any,
+    authorize: Callable[[str], Any],
     store: AssetStore | None,
     logger: logging.Logger,
 ) -> None:
@@ -164,7 +166,9 @@ def apply_hook_result(
         return
 
     capability = stage_modify_capability(stage)
-    if not grants.has(capability):
+    try:
+        authorize(capability)
+    except CapabilityDenied:
         logger.warning(
             f"hook writes dropped for stage {stage}: {capability} not granted",
         )

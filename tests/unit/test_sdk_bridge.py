@@ -138,6 +138,9 @@ def test_local_media_is_exchanged_only_as_asset_refs(tmp_path):
 
 @pytest.mark.asyncio
 async def test_tool_ownership_across_runner_restart(tmp_path):
+    from astrbot_sdk.errors import HostUnavailable, NotFound
+    from astrbot_sdk.tools import ToolDefinition
+
     from astrbot.core.provider.register import llm_tools
     from tests.unit.test_sdk_bridge_supervisor import wait_for_client
 
@@ -178,8 +181,20 @@ class TestPlugin(Plugin):
         client = bridge.runtime.host.client()
         client.kill_process()
         await wait_for_client(bridge.runtime._supervisor, old_client=client)
+        with pytest.raises(HostUnavailable):
+            await client.capability_handler(
+                bridge.runtime.host.grants["llm.tool.register"],
+                "register",
+                {
+                    "definition": ToolDefinition(name="late", description="Late"),
+                    "handler_id": "old",
+                },
+            )
+        assert await tool.handler(event, city="beijing") == "beijing"
         replacement = llm_tools.get_func("server_time")
         assert replacement is not dynamic and not replacement.active
+        with pytest.raises(NotFound):
+            await dynamic.handler(event, zone="UTC")
         replacement.active = True
         assert await replacement.handler(event, zone="UTC") == "noon in UTC"
     finally:
@@ -190,6 +205,7 @@ class TestPlugin(Plugin):
 
 @pytest.mark.asyncio
 async def test_reload_requires_host_grant_for_caller_and_target(tmp_path):
+    from astrbot_sdk.capabilities import CapabilityGrant
     from astrbot_sdk.errors import CapabilityDenied
 
     root = tmp_path / "caller"
@@ -231,6 +247,10 @@ class TestPlugin(Plugin):
             service = bridge.runtime.host.services["plugin.reload"]
             if installation != "caller":
                 assert not bridge.runtime.host.grants.has("plugin.reload")
+                with pytest.raises(CapabilityDenied):
+                    await bridge.runtime.host.dispatch(
+                        CapabilityGrant("plugin.inspect"), "list", {}
+                    )
                 with pytest.raises(CapabilityDenied):
                     await service.handle("reload", {"plugin_id": "acme/search"})
                 continue

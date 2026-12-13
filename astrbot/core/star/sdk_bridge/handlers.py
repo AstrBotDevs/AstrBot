@@ -93,7 +93,7 @@ def _make_hook_stub(host: PluginHost, handler_id: str, stage: str) -> Any:
             event,
             args,
             result,
-            grants=host.grants,
+            authorize=host.authorize,
             store=host.assets,
             logger=host.logger,
         )

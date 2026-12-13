@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, ServiceUnavailableError
+from astrbot_sdk.errors import InvalidRequest, ServiceUnavailableError
 
 from astrbot.core.star.plugin_service import ServiceUnavailableError as CoreUnavailable
 from astrbot.core.star.service_contract import (
@@ -67,10 +67,10 @@ class ServiceCallService:
             return
         if owner.plugin_id != self.host.plugin_id:
             raise InvalidRequest("Service owner does not match the installed plugin")
-        if handshake.services and not self.host.grants.has("service.provide"):
-            raise CapabilityDenied("service.provide was not granted")
-        if handshake.components and not self.host.grants.has("service.call"):
-            raise CapabilityDenied("service.call was not granted")
+        if handshake.services:
+            self.host.authorize("service.provide")
+        if handshake.components:
+            self.host.authorize("service.call")
         registry = self.host.context.service
         client = self.host.client()
 

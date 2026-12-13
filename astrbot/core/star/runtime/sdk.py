@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import InvalidRequest
+from astrbot_sdk.errors import HostUnavailable, InvalidRequest
 
 from astrbot.core import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
@@ -22,7 +22,11 @@ from ..sdk_bridge.ws_listener import ExternalRunnerListener
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable, Mapping
 
-    from astrbot_sdk.runtime.stdio_client import PluginHandshake, StdioPluginClient
+    from astrbot_sdk.runtime.stdio_client import (
+        HostCapabilityHandler,
+        PluginHandshake,
+        StdioPluginClient,
+    )
 
     from astrbot.core.star.context import Context
 
@@ -94,12 +98,27 @@ class SDKPluginRuntime:
             raise RuntimeError(f"Plugin {self.metadata.plugin_id} is not running")
         return self._supervisor.require_client()
 
+    def _connection_handler(self) -> HostCapabilityHandler:
+        """Bind incoming requests to one Runner, including its startup hooks.
+
+        Returns:
+            A dispatcher valid until the supervisor rotates it or shuts down.
+        """
+
+        async def dispatch(grant, operation, payload):
+            supervisor = self._supervisor
+            if supervisor is None or supervisor.capability_handler is not dispatch:
+                raise HostUnavailable("Runner connection expired")
+            return await self.host.dispatch(grant, operation, payload)
+
+        return dispatch
+
     async def start(self) -> None:
         """Connect the Runner and publish the installation after verifying identity."""
         options: dict[str, Any] = {
             "grants": self.host.grants,
             "config": self._config,
-            "capability_handler": self.host.dispatch,
+            "capability_handler": self._connection_handler(),
             "logger": self.host.logger,
             "on_circuit_open": self._mark_circuit_open,
             "on_runner_exit": self._runner_exited,
@@ -145,24 +164,32 @@ class SDKPluginRuntime:
             # Only the Runner knows the original casing of its display name.
             self.metadata.name = handshake.name
         self.metadata.version = handshake.version
-        client = self._client()
         await self.views.load(self.metadata, handshake)
-        if self._client() is not client:
-            raise InvalidRequest("Runner disconnected while loading views")
-        self._handshake = handshake
-        self.bindings.publish(handshake, self.metadata, self._inactive_tools)
         self._publish_connection(handshake)
         self._supervisor.on_restart = self._publish_connection
 
     def _publish_connection(self, current: PluginHandshake) -> None:
         """Keep static bindings stable across restarts; refresh per-connection resources."""
-        previous = self._handshake
-        if previous != current:
+        # The Runner may have reconnected while its view manifest was loading.
+        # Equal declarations do not imply the same connection.
+        if self._client().handshake is not current:
+            raise HostUnavailable("Runner connection expired")
+        if self._handshake is None:
+            self.bindings.publish(current, self.metadata, self._inactive_tools)
+        elif self._handshake != current:
             raise InvalidRequest(
                 "Runner identity or declarations changed; reload the plugin"
             )
-        self.bindings.activate_dynamic()
-        self.host.plugin_services.publish(self.metadata, current)
+        try:
+            self.bindings.activate_dynamic()
+            self.host.plugin_services.publish(self.metadata, current)
+        except Exception:
+            if self._handshake is None:
+                self.bindings.close()
+            else:
+                self.bindings.clear_dynamic()
+            raise
+        self._handshake = current
         self.metadata.initialized = self.host.ready = True
 
     async def reconfigure(self, config: Mapping[str, Any]) -> bool:
@@ -181,6 +208,10 @@ class SDKPluginRuntime:
 
     async def _runner_exited(self) -> None:
         """Revoke only resources tied to the lost Runner generation."""
+        # Each client captures its dispatcher before sending startup requests.
+        # Invalidate that callback before cleanup yields to another task.
+        assert self._supervisor is not None
+        self._supervisor.capability_handler = self._connection_handler()
         self.metadata.initialized = self.host.ready = False
         self.host.context.service._remove(self.metadata)
         self.bindings.clear_dynamic()

@@ -1,5 +1,6 @@
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from astrbot_sdk.capabilities import CapabilitySet
@@ -11,6 +12,7 @@ from astrbot_sdk.tools import ToolDefinition
 from astrbot.core.provider.register import llm_tools
 from astrbot.core.star.sdk_bridge.bindings import PluginBindings
 from astrbot.core.star.sdk_bridge.handlers import build_handler
+from astrbot.core.star.sdk_bridge.host import PluginHost
 from astrbot.core.star.sdk_bridge.services.web import WebRouteService
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import star_handlers_registry
@@ -19,11 +21,15 @@ from astrbot.core.star.star_handler import star_handlers_registry
 @pytest.fixture
 def host(monkeypatch):
     monkeypatch.setattr(llm_tools, "func_list", [])
-    return SimpleNamespace(
+    return PluginHost(
+        plugin_id="test/test",
         module_path="sdk_bridge.binding_tests",
         context=SimpleNamespace(registered_web_apis=[]),
         grants=CapabilitySet.from_ids("llm.tool.register", "web.route"),
-        client=lambda: None,
+        client=Mock(),
+        assets=Mock(),
+        logger=Mock(),
+        reload_plugin=AsyncMock(),
     )
 
 
@@ -58,6 +64,7 @@ async def test_tool_refs_expire_on_unregister_and_runner_exit(host, static_hands
         plugin = StarMetadata(name="test", author="test", module_path=host.module_path)
         bindings.publish(static_handshake, plugin, [name, "sdk_test_tool"])
         bindings.activate_dynamic()
+        expired = llm_tools.get_func(name).handler
         assert not llm_tools.get_func(name).active
         assert not llm_tools.get_func("sdk_test_tool").active
         await bindings.tools.handle("unregister", first)
@@ -77,6 +84,9 @@ async def test_tool_refs_expire_on_unregister_and_runner_exit(host, static_hands
         await bindings.tools.handle("register", {**first, "definition": definition})
         assert llm_tools.get_func(name) is None
         bindings.activate_dynamic()
+        # Reusing a handler ID cannot revive an agent's cached callable.
+        with pytest.raises(NotFound):
+            await expired(None)
         with pytest.raises(NotFound):
             await bindings.tools.handle("unregister", second)
         assert llm_tools.get_func(name) is not None
