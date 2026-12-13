@@ -745,7 +745,7 @@ class LarkPlatformAdapter(Platform):
             abm.session_id = abm.sender.user_id
             if message.chat_type == "p2p" and message.chat_id:
                 try:
-                    await sp.put_async(
+                    await sp.ensure_string(
                         "lark",
                         f"{self.meta().id}:{self.appid}",
                         f"private_chat:{sender_open_id}",

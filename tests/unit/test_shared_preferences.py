@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import time
 
 import pytest
@@ -46,6 +47,78 @@ async def test_async_put_waits_for_persistence(preferences):
     persisted = await database.get_preference("global", "global", "theme")
     assert persisted is not None
     assert persisted.value == {"val": "dark"}
+
+
+@pytest.mark.asyncio
+async def test_ensured_string_preserves_commit_order_and_retries_failures(
+    preferences, monkeypatch, tmp_path
+):
+    store, database = preferences
+    key = ("lark", "test-app", "private_chat:user")
+    started = asyncio.Event()
+    release = asyncio.Event()
+    writes = []
+    persist = database.insert_preference_or_update
+
+    async def gated(scope, scope_id, name, value):
+        writes.append(value["val"])
+        if len(writes) == 1:
+            started.set()
+            await release.wait()
+            raise OSError("simulated failed commit")
+        await persist(scope, scope_id, name, value)
+
+    monkeypatch.setattr(database, "insert_preference_or_update", gated)
+    first = asyncio.create_task(store.ensure_string(*key, "room-a"))
+    await started.wait()
+    same = asyncio.create_task(store.ensure_string(*key, "room-a"))
+    await asyncio.sleep(0)
+    assert not same.done()
+    assert await database.get_preference(*key) is None
+    release.set()
+    failures = await asyncio.gather(first, same, return_exceptions=True)
+    assert all(isinstance(error, OSError) for error in failures)
+
+    await store.ensure_string(*key, "room-a")
+    await asyncio.gather(
+        *(
+            store.ensure_string(*key, value)
+            for value in ["room-a", "room-b", "room-b", "room-a", "room-c", "room-c"]
+        )
+    )
+    assert writes == ["room-a", "room-a", "room-b", "room-a", "room-c"]
+    assert (await database.get_preference(*key)).value == {"val": "room-c"}
+    assert await store.get_async(*key) == "room-c"
+
+    reopened = SharedPreferences(database, tmp_path / "preferences.json")
+    try:
+        assert await reopened.get_async(*key) == "room-c"
+        await reopened.ensure_string(*key, "room-c")
+        await reopened.remove_async(*key)
+        assert await database.get_preference(*key) is None
+        assert await reopened.get_async(*key) is None
+        writes_before_ensure = len(writes)
+        await reopened.ensure_string(*key, "room-c")
+        assert writes[writes_before_ensure:] == ["room-c"]
+        assert (await database.get_preference(*key)).value == {"val": "room-c"}
+    finally:
+        await reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_ensured_string_follows_a_write_submitted_from_a_thread(preferences):
+    store, database = preferences
+    key = ("lark", "test-app", "private_chat:user")
+    # Hold the loop until the synchronous caller has submitted its write.
+    worker = threading.Thread(target=store.put, args=(key[2], "room-b", *key[:2]))
+    with pytest.warns(DeprecationWarning):
+        worker.start()
+        worker.join()
+    await store.ensure_string(*key, "room-a")
+    await store.flush()
+    assert (await database.get_preference(*key)).value == {"val": "room-a"}
+    await store.ensure_string(*key, "room-a")
+    assert (await database.get_preference(*key)).value == {"val": "room-a"}
 
 
 @pytest.mark.asyncio
@@ -111,14 +184,14 @@ async def test_concurrent_sync_writes_keep_submission_order(
     monkeypatch,
 ):
     store, database = preferences
-    original_schedule_write = store._schedule_write
+    original_apply = store._apply_cache_operation
 
     def delay_first_write(operation):
+        original_apply(operation)
         if operation[4] == "first":
             time.sleep(0.05)
-        original_schedule_write(operation)
 
-    monkeypatch.setattr(store, "_schedule_write", delay_first_write)
+    monkeypatch.setattr(store, "_apply_cache_operation", delay_first_write)
 
     first = asyncio.create_task(
         asyncio.to_thread(
