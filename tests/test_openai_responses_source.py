@@ -66,6 +66,26 @@ def test_responses_provider_templates_are_independent_and_stateless():
 
 
 @pytest.mark.asyncio
+async def test_media_fallback_removes_materialized_audio():
+    provider = _make_provider()
+    contexts = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_audio",
+                    "input_audio": {"data": "UklGRg==", "format": "wav"},
+                }
+            ],
+        }
+    ]
+
+    result = await provider._remove_image_from_context(contexts)
+
+    assert result[0]["content"] == [{"type": "text", "text": "[音频]"}]
+
+
+@pytest.mark.asyncio
 async def test_convert_chat_history_keeps_materialized_audio(monkeypatch):
     provider = _make_provider()
 
