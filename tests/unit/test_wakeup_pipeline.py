@@ -640,7 +640,16 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "scenario", ["ordered", "cancel_head", "cancel_middle", "error", "other_group"]
+    "scenario",
+    [
+        "ordered",
+        "cancel_head",
+        "cancel_middle",
+        "error",
+        "other_group",
+        "typing_timeout",
+        "hook_timeout",
+    ],
 )
 async def test_independent_group_inputs_keep_admission_order(
     runtime, monkeypatch, scenario
@@ -673,10 +682,34 @@ async def test_independent_group_inputs_keep_admission_order(
         await queue.put(event)
         return event, await asyncio.wait_for(started, 2)
 
-    first, head = await submit("alice", pause=True)
+    if scenario == "typing_timeout":
+        monkeypatch.setattr(internal, "GROUP_TYPING_TIMEOUT", 0.1)
+    elif scenario == "hook_timeout":
+        from astrbot.core.pipeline import context_utils
+        from astrbot.core.star.star_handler import EventType
+
+        monkeypatch.setattr(internal, "GROUP_PREPARATION_TIMEOUT", 0.1)
+        original_hook = context_utils.call_event_hook
+
+        async def stall_hook(event, kind, *args, **kwargs):
+            if (
+                kind == EventType.OnWaitingLLMRequestEvent
+                and event.get_sender_id() == "alice"
+            ):
+                await resume.wait()
+            return await original_hook(event, kind, *args, **kwargs)
+
+        monkeypatch.setattr(context_utils, "call_event_hook", stall_hook)
+
+    first, head = await submit("alice", pause=scenario != "hook_timeout")
     second, middle = await submit("bob")
     expected = [first, second]
-    if scenario == "cancel_head":
+    if scenario in ("typing_timeout", "hook_timeout"):
+        # The second input must finish without unblocking the stalled operation.
+        await asyncio.wait_for(runtime.drain(), 2)
+        if scenario == "hook_timeout":
+            expected = [second]
+    elif scenario == "cancel_head":
         head.cancel()
         expected = [second]
     elif scenario == "cancel_middle":

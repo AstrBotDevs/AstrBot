@@ -44,6 +44,10 @@ from ...follow_up import (
     try_capture_follow_up,
 )
 
+# Only inputs holding a group reservation can block subsequent submissions.
+GROUP_TYPING_TIMEOUT = 5.0
+GROUP_PREPARATION_TIMEOUT = 120.0
+
 
 class InternalAgentSubStage(Stage):
     async def initialize(self, ctx: PipelineContext) -> None:
@@ -153,21 +157,34 @@ class InternalAgentSubStage(Stage):
             if not is_wakeup:
                 try:
                     typing = True
-                    await event.send_typing()
+                    async with asyncio.timeout(
+                        GROUP_TYPING_TIMEOUT if ready is not None else None
+                    ):
+                        await event.send_typing()
                 except Exception:
                     logger.warning("send_typing failed", exc_info=True)
             streaming = self.streaming_response
             if event.get_extra("enable_streaming") is not None:
                 streaming = bool(event.get_extra("enable_streaming"))
-            input = await prepare_agent_input(
-                self.ctx.plugin_manager.context,
-                event,
-                provider_wake_prefix=provider_wake_prefix,
-                streaming=streaming,
-                content=[PlainInput(text=event.message_str)]
-                if target is not None
-                else None,
+            # Bound each input's own work, never the time spent waiting its turn.
+            preparation = asyncio.timeout(
+                GROUP_PREPARATION_TIMEOUT if ready is not None else None
             )
+            try:
+                async with preparation:
+                    input = await prepare_agent_input(
+                        self.ctx.plugin_manager.context,
+                        event,
+                        provider_wake_prefix=provider_wake_prefix,
+                        streaming=streaming,
+                        content=[PlainInput(text=event.message_str)]
+                        if target is not None
+                        else None,
+                    )
+            except TimeoutError as exc:
+                if preparation.expired():
+                    raise TimeoutError("Group input preparation timed out") from exc
+                raise
             if input is None:
                 return
             # Waiting hooks may override this event's presentation preference.
