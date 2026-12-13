@@ -1,11 +1,12 @@
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.api.message_components import Json, Plain
-from astrbot.api.provider import LLMResponse
+from astrbot.api.message_components import Image, Json, Plain
+from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
 from astrbot.builtin_stars.astrbot.main import Main
 from astrbot.core.message.message_event_result import MessageChain
@@ -300,3 +301,101 @@ async def test_format_message_truncates_long_json_card_fields():
     formatted = await context._format_message(event, {})
 
     assert f"Description: {'a' * 200}...]" in formatted
+
+
+@pytest.mark.asyncio
+async def test_slow_image_caption_preserves_order_without_leaking_to_next_request():
+    umo = "aiocqhttp:GroupMessage:user_123_group_456"
+    context = MagicMock()
+    context.get_config.return_value = {
+        "provider_ltm_settings": {
+            "group_message_max_cnt": 200,
+            "image_caption": True,
+            "image_caption_provider_id": "caption-provider",
+            "active_reply": {
+                "enable": False,
+                "method": "possibility_reply",
+                "possibility_reply": 0,
+            },
+        },
+        "provider_settings": {
+            "image_caption_prompt": "describe image",
+        },
+    }
+    group_context = GroupChatContext(MagicMock(), context)
+    caption_started = asyncio.Event()
+    release_caption = asyncio.Event()
+
+    async def blocking_caption(*_args, **_kwargs):
+        caption_started.set()
+        await release_caption.wait()
+        return "caption"
+
+    group_context.get_image_caption = AsyncMock(side_effect=blocking_caption)
+
+    def make_group_event(nickname: str, parts: list):
+        event = MagicMock()
+        event.unified_msg_origin = umo
+        event.get_message_type.return_value = MessageType.GROUP_MESSAGE
+        event.message_obj = SimpleNamespace(
+            sender=SimpleNamespace(nickname=nickname),
+            message=parts,
+        )
+        event.get_messages.return_value = parts
+        store, get_extra, set_extra = _make_extras_store()
+        event.get_extra.side_effect = get_extra
+        event.set_extra.side_effect = set_extra
+        return event
+
+    event_a = make_group_event(
+        "UserA",
+        [Image(file="", url="https://example.invalid/image-a.png")],
+    )
+    event_q = make_group_event("UserQ", [Plain("question Q")])
+    event_q2 = make_group_event("UserQ2", [Plain("question Q2")])
+
+    task_a = asyncio.create_task(group_context.handle_message(event_a))
+    await asyncio.wait_for(caption_started.wait(), timeout=1)
+
+    await group_context.handle_message(event_q)
+    req_q = ProviderRequest(prompt="question Q")
+    await group_context.on_req_llm(event_q, req_q)
+
+    assert len(req_q.extra_user_content_parts) == 1
+    injected = req_q.extra_user_content_parts[0].text
+    assert "UserA" in injected and "[Image" in injected
+    assert event_a.get_extra("_group_context_record_id") is not None
+    assert list(group_context.raw_records[umo]) == []
+
+    release_caption.set()
+    await asyncio.wait_for(task_a, timeout=1)
+    assert list(group_context.raw_records[umo]) == []
+
+    await group_context.handle_message(event_q2)
+    req_q2 = ProviderRequest(prompt="question Q2")
+    await group_context.on_req_llm(event_q2, req_q2)
+    assert req_q2.extra_user_content_parts == []
+
+    # If the caption finishes before its record is consumed, the reserved slot
+    # is updated in place and remains available to the next request.
+    event_b = make_group_event(
+        "UserB",
+        [Image(file="", url="https://example.invalid/image-b.png")],
+    )
+    event_q3 = make_group_event("UserQ3", [Plain("question Q3")])
+    caption_started.clear()
+    release_caption.clear()
+    task_b = asyncio.create_task(group_context.handle_message(event_b))
+    await asyncio.wait_for(caption_started.wait(), timeout=1)
+    assert "[Image]" in group_context.raw_records[umo][0]
+
+    release_caption.set()
+    await asyncio.wait_for(task_b, timeout=1)
+    assert "[Image: caption]" in group_context.raw_records[umo][0]
+
+    await group_context.handle_message(event_q3)
+    req_q3 = ProviderRequest(prompt="question Q3")
+    await group_context.on_req_llm(event_q3, req_q3)
+    assert len(req_q3.extra_user_content_parts) == 1
+    assert "UserB" in req_q3.extra_user_content_parts[0].text
+    assert "[Image: caption]" in req_q3.extra_user_content_parts[0].text
