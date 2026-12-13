@@ -99,7 +99,9 @@
             <div class="card-grid" aria-hidden="true">
               <PersonaCardSkeleton v-for="n in 4" :key="n" />
             </div>
-            <span class="d-sr-only" role="status">{{ sharedTm("loading") }}</span>
+            <span v-if="showSkeleton" class="d-sr-only" role="status">
+              {{ sharedTm("loading") }}
+            </span>
           </div>
         </v-fade-transition>
 
