@@ -22,7 +22,7 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Gear and update icons on plugin cards | Installed → **Configure** or **Update to** at the bottom of the card |
 | Book icon on installed plugin cards or the Documentation section | Click the card → **Overview** (when documentation is available) |
 | Installed or AstrBot Plugin Market breadcrumb on plugin details | **Back to Installed** or **Back to Plugin Market** |
-| Repository and documentation URLs in the plugin info table | **Info → Related links**. Select a contributor’s name for their homepage or the envelope icon for email |
+| Repository and documentation URLs in the plugin info table | On **Info**, a single link appears with the plugin details. Multiple links appear under **Related links**. Select a contributor’s name for their homepage or the envelope icon for email |
 | Repository button in the plugin market | GitHub icon at the bottom right of the market card |
 | Commands / Command Management | Extensions → Handlers → Command |
 | Standalone MCP / Skills entries | Extensions → MCP Servers / Skills |

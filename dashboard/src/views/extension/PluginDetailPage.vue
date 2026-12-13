@@ -288,8 +288,9 @@ const infoRows = computed(() =>
       value: supportPlatformsDisplay.value,
       kind: "platforms",
     },
+    ...(resourceLinks.value.length === 1 ? resourceLinks.value : []),
     { label: tm("detail.info.tags"), value: tagsDisplay.value, kind: "tags" },
-  ].filter((row) => row.value.length),
+  ].filter((row) => row.href || row.value.length),
 );
 
 const resourceLinks = computed(() => {
@@ -932,7 +933,18 @@ onBeforeUnmount(() => {
           >
             <dt>{{ row.label }}</dt>
             <dd>
-              <template v-if="row.kind === 'tags'">
+              <a
+                v-if="row.href"
+                class="fact-link"
+                :href="row.href"
+                :title="row.href"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {{ row.host }}
+                <v-icon icon="mdi-arrow-top-right" size="16" />
+              </a>
+              <template v-else-if="row.kind === 'tags'">
                 <v-chip
                   v-for="tag in row.value"
                   :key="tag"
@@ -994,7 +1006,7 @@ onBeforeUnmount(() => {
           </ul>
         </section>
 
-        <section v-if="resourceLinks.length" class="resources">
+        <section v-if="resourceLinks.length > 1" class="resources">
           <h3 class="section-title">
             <v-icon icon="mdi-link-variant" size="20" />
             {{ tm("detail.info.links") }}
@@ -1173,10 +1185,10 @@ onBeforeUnmount(() => {
 .plugin-facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  gap: 14px 20px;
   background: var(--soft-bg);
   border-radius: var(--astrbot-radius-card);
-  padding: 20px 24px;
+  padding: 16px 20px;
 }
 
 .plugin-facts dt {
@@ -1193,6 +1205,14 @@ onBeforeUnmount(() => {
   font-weight: 600;
   min-height: 26px;
   margin: 0;
+}
+
+.fact-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit;
+  text-decoration: none;
 }
 
 .fact-tags {
@@ -1255,16 +1275,17 @@ onBeforeUnmount(() => {
 }
 
 .resource-links {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: 6px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .resource-link {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  max-width: 100%;
+  padding: 8px 12px;
   border-radius: var(--astrbot-radius-control);
   background: var(--soft-bg);
   font-size: 0.875rem;
@@ -1280,11 +1301,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.funding .resource-links {
-  display: flex;
-  flex-wrap: wrap;
-}
-
+.fact-link:hover,
 a.contributor:hover,
 .email:hover,
 .command-cell__toggle:hover,
@@ -1369,6 +1386,10 @@ a.contributor:hover,
 }
 
 @container (min-width: 800px) {
+  .plugin-info:has(.contributors) .resources .resource-link {
+    width: 100%;
+  }
+
   .plugin-info:has(.contributors):has(.resources) {
     grid-template-columns: minmax(0, 3fr) minmax(310px, 2fr);
   }
