@@ -7,6 +7,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 
@@ -27,6 +28,7 @@ class _ServiceHandle:
     _service_id: str
     _provider_id: str
     _methods: dict[str, _ServiceMethod | None]
+    _generation: str = field(default_factory=lambda: uuid4().hex, init=False)
 
     def __getattr__(self, name: str) -> _ServiceMethod:
         if name.startswith("_") or name not in self._methods:

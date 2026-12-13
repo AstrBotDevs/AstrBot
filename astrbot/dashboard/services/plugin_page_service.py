@@ -777,9 +777,9 @@ class PluginPageService:
     def guess_plugin_page_mime_type(file_path: Path) -> str:
         return mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
 
-    def get_plugin_page_icon(
+    async def get_plugin_page_icon(
         self, plugin_name: str, view_name: str, token: str
-    ) -> tuple[Path, str]:
+    ) -> tuple[Path | bytes, str]:
         """Resolve the image declared by a standalone view.
 
         Args:
@@ -788,7 +788,7 @@ class PluginPageService:
             token: Signed token issued for this view's icon.
 
         Returns:
-            The image file path and its media type.
+            The local path or remote image bytes, and the media type.
 
         Raises:
             PluginPageServiceError: If the token or image is unavailable.
@@ -832,6 +832,31 @@ class PluginPageService:
             if ":" in declaration.icon:
                 raise ValueError("Expected a plugin-relative path")
             relative_path = self.normalize_plugin_page_path(declaration.icon)
+            bridge = self._bridge_for(plugin)
+            if bridge is not None and bridge._external is not None:
+                media_type = PLUGIN_PAGE_ICON_MEDIA_TYPES.get(
+                    Path(relative_path).suffix.lower()
+                )
+                if not media_type:
+                    raise not_found
+                try:
+                    client = bridge._require_client()
+                    data = bytearray()
+                    async for item in client.invoke_views(
+                        "icon", view_name, declaration.icon
+                    ):
+                        chunk = item.get("chunk")
+                        if (
+                            not isinstance(chunk, bytes)
+                            or len(data) + len(chunk) > 512 * 1024
+                        ):
+                            raise not_found
+                        data.extend(chunk)
+                    if not data:
+                        raise not_found
+                    return bytes(data), media_type
+                except Exception as exc:
+                    raise not_found from exc
             root = self.get_plugin_root_dir(plugin)
             path = (root / relative_path).resolve(strict=True)
             path.relative_to(root)

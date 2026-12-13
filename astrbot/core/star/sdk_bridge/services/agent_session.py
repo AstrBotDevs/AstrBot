@@ -18,6 +18,7 @@ from astrbot_sdk.events import UMO, MessageType
 from astrbot.core.agent import input as core_input
 from astrbot.core.agent.events import OutputReady
 from astrbot.core.agent.output import InlineMedia, PathMedia, URLMedia
+from astrbot.core.platform.astr_message_event import current_message_event
 
 from ..convert import to_umo_string
 from .assets import _MAX_ASSET_BYTES
@@ -205,9 +206,9 @@ class AgentSessionService:
                         raise ValueError("send_to_user must be a boolean")
                     if operation != "follow_up":
                         umo = payload.get("umo")
-                        if not isinstance(umo, UMO):
-                            raise ValueError("run_turn requires a UMO")
-                        target = to_umo_string(umo)
+                        if umo is not None and not isinstance(umo, UMO):
+                            raise ValueError("run_turn requires a valid UMO")
+                        target = to_umo_string(umo) if umo is not None else None
                         metadata = payload.get("metadata")
                         if metadata is not None:
                             if not isinstance(metadata, dict):
@@ -220,16 +221,25 @@ class AgentSessionService:
                         )
                         if operation == "run_turn_from_event" and source is None:
                             raise InvalidRequest("source event is no longer active")
-                        if source is not None and source.unified_msg_origin != target:
+                        if (
+                            source is not None
+                            and target is not None
+                            and source.unified_msg_origin != target
+                        ):
                             raise ValueError("source event belongs to another UMO")
-                        run = await self._bridge.context.agent.run_turn(
-                            umo=target,
-                            input_message=content,
-                            send_to_user=True if delivery is None else delivery,
-                            source_event=source,
-                            session_id=payload.get("session_id"),
-                            metadata=metadata,
-                        )
+                        # Only a Host-issued event reference can attach caller identity.
+                        ambient = current_message_event.set(None)
+                        try:
+                            run = await self._bridge.context.agent.run_turn(
+                                umo=target,
+                                input_message=content,
+                                send_to_user=True if delivery is None else delivery,
+                                source_event=source,
+                                conversation_id=payload.get("session_id"),
+                                metadata=metadata,
+                            )
+                        finally:
+                            current_message_event.reset(ambient)
                     else:
                         parent = self._runs.get(payload.get("run_id"))
                         if parent is None:

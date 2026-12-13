@@ -20,9 +20,11 @@ from typing import Any
 
 from astrbot_sdk.capabilities import CapabilitySet
 from astrbot_sdk.errors import HostUnavailable
-from astrbot_sdk.runtime.stdio_client import StdioPluginClient
+from astrbot_sdk.runtime.stdio_client import PluginHandshake, StdioPluginClient
 from astrbot_sdk.runtime.transport import WebSocketTransport
 from astrbot_sdk.runtime.ws_client import WSPluginClient
+
+from astrbot.api.util import get_astrbot_version
 
 
 class CircuitOpenError(RuntimeError):
@@ -87,6 +89,7 @@ class RunnerSupervisor:
         self.logger = logger
         self.on_circuit_open = on_circuit_open
         self.on_runner_exit = on_runner_exit
+        self.on_restart: Callable[[PluginHandshake], None] | None = None
         self.timing = timing or SupervisorTiming()
         self._client: StdioPluginClient | None = None
         self._stopping = False
@@ -120,6 +123,7 @@ class RunnerSupervisor:
         restarts after a successful first start are supervised.
         """
         self._client = await self._make_client()
+        self._client.astrbot_version = get_astrbot_version()
         self._started_at = time.monotonic()
         async with self._config_lock:
             handshake = await self._client.start(
@@ -220,14 +224,17 @@ class RunnerSupervisor:
             if self._stopping:
                 return
             client = await self._make_client()
+            client.astrbot_version = get_astrbot_version()
             try:
                 async with self._config_lock:
                     self._started_at = time.monotonic()
-                    await client.start(
+                    handshake = await client.start(
                         granted_capabilities=self.grants,
                         config=self.config,
                     )
                     self._client = client
+                    if self.on_restart:
+                        self.on_restart(handshake)
             except Exception as exc:  # noqa: BLE001 - any start failure counts
                 self.logger.error(
                     f"Plugin runner for {self.plugin_root.name} failed to "

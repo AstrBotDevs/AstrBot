@@ -11,6 +11,7 @@ from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.pipeline.context_utils import call_event_hook
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.sdk_bridge import SDKPluginBridge
+from astrbot.core.star.sdk_bridge.convert import to_sdk_event
 from astrbot.core.star.star_handler import EventType
 from tests.unit.test_sdk_bridge import FakeCoreEvent, FakeKVStore
 
@@ -51,6 +52,8 @@ from astrbot_sdk.message_components import Plain
 class TestPlugin(Plugin):
     @hooks.llm_request()
     async def catify(self, event: MessageEvent | None, request: LLMRequest) -> None:
+        if event is not None:
+            event.set_extra("visited_llm_hook", True)
         request.system_prompt += " Answer like a cat."
 
     @hooks.message_result()
@@ -140,6 +143,7 @@ async def test_hook_writes_dropped_without_modify_grant(
         await call_event_hook(event, EventType.OnLLMRequestEvent, req)
         # The handler ran (observe), but its writes were not applied.
         assert req.system_prompt == "Base."
+        assert to_sdk_event(event).get_extra("visited_llm_hook") is True
     finally:
         await bridge.stop()
 

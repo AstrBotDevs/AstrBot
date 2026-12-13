@@ -29,6 +29,7 @@ _STAGE_EVENT_TYPES = {
     "tool_call": EventType.OnUsingLLMToolEvent,
     "tool_result": EventType.OnLLMToolRespondEvent,
     "message_result": EventType.OnDecoratingResultEvent,
+    "message_stream": EventType.OnMessageStreamEvent,
     "message_sent": EventType.OnAfterMessageSentEvent,
     "agent_start": EventType.OnAgentBeginEvent,
     "agent_end": EventType.OnAgentDoneEvent,

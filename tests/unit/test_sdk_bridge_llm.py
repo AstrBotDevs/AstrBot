@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -8,6 +9,7 @@ import yaml
 from astrbot_sdk.errors import NotFound
 from astrbot_sdk.llm import ProviderKind
 
+from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
 from astrbot.core.star.sdk_bridge import SDKPluginBridge
 from astrbot.core.star.sdk_bridge.services.llm import LLMGenerateService
@@ -73,7 +75,7 @@ async def test_llm_service_provider_queries() -> None:
 
 
 @pytest.mark.asyncio
-async def test_llm_service_generate_and_stream() -> None:
+async def test_llm_service_generate_and_stream(monkeypatch) -> None:
     context = make_context(chunks=("hel", "lo"))
     service = LLMGenerateService(context)
 
@@ -85,6 +87,21 @@ async def test_llm_service_generate_and_stream() -> None:
     kwargs = context._test_provider.text_chat.await_args.kwargs
     assert kwargs["prompt"] == "hi"
     assert kwargs["system_prompt"] == "be brief"
+
+    foreign_tool = FunctionTool(
+        name="foreign",
+        description="A tool owned by another plugin",
+        parameters={"type": "object", "properties": {}},
+        handler_module_path="other.plugin",
+    )
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.services.llm.llm_tools",
+        SimpleNamespace(get_func=lambda name: foreign_tool),
+    )
+    plugin_service = LLMGenerateService(context, module_path="sdk_bridge.plugin")
+    with pytest.raises(NotFound, match="active plugin tool not found"):
+        await plugin_service.handle("generate", {"tools": ["foreign"]})
+    context._test_provider.text_chat.assert_awaited_once()
 
     stream = await service.handle("generate_stream", {"prompt": "hi"})
     deltas = [chunk.delta async for chunk in stream]
@@ -106,7 +123,9 @@ def write_llm_plugin(plugin_root: Path) -> None:
                     "entrypoint": "main:TestPlugin",
                     "sdk_version": ">=0.1,<0.2",
                 },
-                "capabilities": {"required": [{"id": "llm.generate"}]},
+                "capabilities": {
+                    "required": [{"id": "llm.generate"}, {"id": "llm.tool.register"}],
+                },
             },
         ),
         "utf-8",
@@ -116,10 +135,24 @@ def write_llm_plugin(plugin_root: Path) -> None:
 from astrbot_sdk import MessageEvent, Plugin, on
 
 class TestPlugin(Plugin):
+    @on.tool("sdk_test_weather", description="Get the weather for a city")
+    async def weather(self, city: str):
+        raise AssertionError("generate executed the tool")
+
     @on.command("ask")
     async def ask(self, event: MessageEvent, question: str):
         response = await self.ctx.llm.generate(question)
         yield event.reply(f"once:{response.content}")
+
+    @on.command("ask_tool")
+    async def ask_tool(self, event: MessageEvent, question: str):
+        response = await self.ctx.llm.generate(
+            question, tools=("sdk_test_weather",),
+        )
+        assert response.content == ""
+        [call] = response.tool_calls
+        assert call.extra_content == {"google": {"thought_signature": "c2ln"}}
+        yield event.reply(f"{call.id}:{call.name}:{call.arguments['city']}")
 
     @on.command("flow")
     async def flow(self, event: MessageEvent, question: str):
@@ -149,6 +182,21 @@ async def test_bridge_llm_end_to_end(
     )
 
     context = make_context(chunks=("hel", "lo", "!"))
+
+    async def text_chat(**kwargs):
+        tools = kwargs.get("func_tool")
+        if tools is None:
+            return LLMResponse(role="assistant", completion_text="one-shot")
+        assert [tool.name for tool in tools.tools] == ["sdk_test_weather"]
+        return LLMResponse(
+            role="tool",
+            tools_call_ids=["call-1"],
+            tools_call_name=["sdk_test_weather"],
+            tools_call_args=[{"city": "Shanghai"}],
+            tools_call_extra_content={"call-1": {"google": {"thought_signature": "c2ln"}}},
+        )
+
+    context._test_provider.text_chat.side_effect = text_chat
     bridge = SDKPluginBridge(plugin_root, context)
     try:
         await bridge.start()
@@ -156,6 +204,7 @@ async def test_bridge_llm_end_to_end(
 
         for command, expected in [
             ("ask hello", "once:one-shot"),
+            ("ask_tool Shanghai", "call-1:sdk_test_weather:Shanghai"),
             ("flow hello", "streamed:hel|lo|!"),
         ]:
             name = command.split()[0]

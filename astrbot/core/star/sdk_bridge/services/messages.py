@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import aclosing
 from typing import TYPE_CHECKING, Any
 
 from astrbot_sdk.errors import InvalidRequest, NotFound
@@ -23,18 +24,38 @@ class MessageSendService:
         self,
         context: Context,
         store: AssetStore,
+        bridge: Any = None,
     ) -> None:
         """Initialize the service.
 
         Args:
             context: AstrBot star context used for platform access.
             store: Asset store used to resolve asset references.
+            bridge: Owner of the active event and stream tokens.
         """
         self._context = context
         self._store = store
+        self._bridge = bridge
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Serve the send operation."""
+        if operation == "send_streaming" and self._bridge is not None:
+            source = self._bridge._agent_sources.get(payload.get("source_token"))
+            token = payload.get("token")
+            if source is None or not isinstance(token, str) or not token:
+                raise InvalidRequest("Missing or expired stream source")
+            client = self._bridge._require_client()
+
+            async def chunks():
+                async with aclosing(client.outbound_stream(token)) as stream:
+                    async for item in stream:
+                        yield MessageChain(
+                            chain=to_core_chain(item, resolve_asset=self._store.resolve)
+                        )
+
+            async with aclosing(chunks()) as output:
+                await source.send_streaming(output, payload.get("use_fallback") is True)
+            return None
         if operation != "send":
             raise NotFound(f"unknown message operation: {operation}")
         umo = payload.get("umo")

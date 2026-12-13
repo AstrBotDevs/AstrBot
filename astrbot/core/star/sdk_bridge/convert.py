@@ -50,6 +50,8 @@ from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType as CoreMessageType
 
+SDK_EVENT_EXTRA_KEY = "_sdk_event_extra"
+
 _SDK_TO_CORE_MESSAGE_TYPE = {
     MessageType.PRIVATE: CoreMessageType.FRIEND_MESSAGE,
     MessageType.GROUP: CoreMessageType.GROUP_MESSAGE,
@@ -336,7 +338,10 @@ def to_sdk_event(
         timestamp=timestamp,
         command=command,
         is_wake=event.is_wake,
-        agent_metadata=event.get_extra("agent_metadata", {}) or {},
+        _extra={
+            "agent_metadata": event.get_extra("agent_metadata", {}) or {},
+            **event.get_extra(SDK_EVENT_EXTRA_KEY, {}),
+        },
         _message_str=event.get_message_str(),
     )
 

@@ -8,9 +8,14 @@ from astrbot_sdk.errors import InvalidRequest, NotFound
 from astrbot_sdk.llm import (
     ChatChunk,
     ChatResponse,
+    ChatToolCall,
     ProviderInfo,
     ProviderKind,
+    RerankResult,
 )
+
+from astrbot.core.agent.tool import ToolSet
+from astrbot.core.provider.register import llm_tools
 
 from ..convert import to_core_context_message, to_umo_string
 
@@ -20,6 +25,8 @@ if TYPE_CHECKING:
 _KIND_TO_PROVIDER_TYPE = {
     ProviderKind.CHAT: "CHAT_COMPLETION",
     ProviderKind.EMBEDDING: "EMBEDDING",
+    ProviderKind.RERANK: "RERANK",
+    ProviderKind.DECISION: "DECISION",
     ProviderKind.SPEECH_TO_TEXT: "SPEECH_TO_TEXT",
     ProviderKind.TEXT_TO_SPEECH: "TEXT_TO_SPEECH",
 }
@@ -42,10 +49,54 @@ async def _resolve_provider(
     umo = payload.get("umo")
     from astrbot.core.provider.entities import ProviderType as CoreProviderType
 
-    return await manager.get_using_provider_async(
-        provider_type=CoreProviderType[_KIND_TO_PROVIDER_TYPE[kind]],
-        umo=to_umo_string(umo) if umo is not None else None,
-    )
+    try:
+        return await manager.get_using_provider_async(
+            provider_type=CoreProviderType[_KIND_TO_PROVIDER_TYPE[kind]],
+            umo=to_umo_string(umo) if umo is not None else None,
+        )
+    except ValueError:
+        if kind not in (ProviderKind.RERANK, ProviderKind.EMBEDDING):
+            raise
+        return next(iter(getattr(manager, f"{kind.value}_provider_insts", ())), None)
+
+
+class RerankService:
+    """Rank documents with a Host rerank provider."""
+
+    capability_id = "llm.rerank"
+
+    def __init__(self, context: Context) -> None:
+        self._context = context
+
+    async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
+        if operation != "rerank":
+            raise NotFound(f"unknown rerank operation: {operation}")
+        query = payload.get("query")
+        documents = payload.get("documents")
+        top_n = payload.get("top_n")
+        if not isinstance(query, str) or not query.strip():
+            raise InvalidRequest("query must be a nonempty string")
+        if (
+            not isinstance(documents, (list, tuple))
+            or not documents
+            or not all(isinstance(doc, str) for doc in documents)
+        ):
+            raise InvalidRequest("documents must be a nonempty list of strings")
+        if top_n is not None and (type(top_n) is not int or top_n < 1):
+            raise InvalidRequest("top_n must be a positive integer")
+        provider = await _resolve_provider(
+            self._context.provider_manager,
+            {"provider_id": payload.get("provider_id")},
+            default_kind=ProviderKind.RERANK,
+        )
+        if provider is None or provider.meta().provider_type.name != "RERANK":
+            raise NotFound("no matching rerank provider available")
+        ranked = await provider.rerank(query, list(documents), top_n=top_n)
+        return {
+            "results": [
+                RerankResult(item.index, item.relevance_score) for item in ranked
+            ]
+        }
 
 
 class LLMGenerateService:
@@ -53,15 +104,19 @@ class LLMGenerateService:
 
     capability_id = "llm.generate"
 
-    def __init__(self, context: Context, store: Any = None) -> None:
+    def __init__(
+        self, context: Context, store: Any = None, *, module_path: str | None = None
+    ) -> None:
         """Initialize the service.
 
         Args:
             context: AstrBot star context with the provider manager.
             store: Optional asset store for content part resolution.
+            module_path: Bridge module that owns the requested tools.
         """
         self._context = context
         self._store = store
+        self._module_path = module_path
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Serve provider queries and chat completions."""
@@ -80,26 +135,63 @@ class LLMGenerateService:
             kind = _parse_kind(payload)
             manager = self._context.provider_manager
             insts = {
-                ProviderKind.CHAT: manager.provider_insts,
-                ProviderKind.EMBEDDING: manager.embedding_provider_insts,
-                ProviderKind.SPEECH_TO_TEXT: manager.stt_provider_insts,
-                ProviderKind.TEXT_TO_SPEECH: manager.tts_provider_insts,
+                ProviderKind.CHAT: "provider_insts",
+                ProviderKind.EMBEDDING: "embedding_provider_insts",
+                ProviderKind.RERANK: "rerank_provider_insts",
+                ProviderKind.DECISION: "decision_provider_insts",
+                ProviderKind.SPEECH_TO_TEXT: "stt_provider_insts",
+                ProviderKind.TEXT_TO_SPEECH: "tts_provider_insts",
             }[kind]
             return {
-                "providers": [_to_provider_info(provider) for provider in insts],
+                "providers": [
+                    _to_provider_info(provider) for provider in getattr(manager, insts)
+                ],
             }
         if operation == "generate":
-            provider = await self._resolve_chat_provider(payload)
-            response = await provider.text_chat(
-                **_text_chat_kwargs(
-                    payload,
-                    resolve_asset=self._store.resolve if self._store else None,
-                ),
+            kwargs = _text_chat_kwargs(
+                payload, resolve_asset=self._store.resolve if self._store else None
             )
+            names = payload.get("tools")
+            if names is not None:
+                if not isinstance(names, (list, tuple)) or not all(
+                    isinstance(name, str) and name for name in names
+                ):
+                    raise InvalidRequest("tools must contain nonempty tool names")
+                tools = ToolSet()
+                for name in names:
+                    tool = llm_tools.get_func(name)
+                    if (
+                        tool is None
+                        or not tool.active
+                        or self._module_path is None
+                        or tool.handler_module_path != self._module_path
+                    ):
+                        raise NotFound(f"active plugin tool not found: {name}")
+                    tools.add_tool(tool)
+                if not tools.empty():
+                    kwargs["func_tool"] = tools
+            provider = await self._resolve_chat_provider(payload)
+            response = await provider.text_chat(**kwargs)
             return {
                 "response": ChatResponse(
-                    content=response.completion_text,
+                    content=response.completion_text or "",
                     reasoning_content=response.reasoning_content or None,
+                    tool_calls=tuple(
+                        ChatToolCall(
+                            id=call_id,
+                            name=name,
+                            arguments=arguments,
+                            extra_content=response.tools_call_extra_content.get(
+                                call_id
+                            ),
+                        )
+                        for call_id, name, arguments in zip(
+                            response.tools_call_ids,
+                            response.tools_call_name,
+                            response.tools_call_args,
+                            strict=True,
+                        )
+                    ),
                 ),
             }
         if operation == "generate_stream":
