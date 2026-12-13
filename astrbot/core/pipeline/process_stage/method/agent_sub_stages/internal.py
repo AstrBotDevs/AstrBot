@@ -2,8 +2,8 @@
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncGenerator, Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from copy import deepcopy
 from functools import partial
 
@@ -47,6 +47,47 @@ from ...follow_up import (
 # Only inputs holding a group reservation can block subsequent submissions.
 GROUP_TYPING_TIMEOUT = 5.0
 GROUP_PREPARATION_TIMEOUT = 120.0
+GROUP_CANCEL_GRACE = 1.0
+
+
+@asynccontextmanager
+async def _group_deadline(
+    admission: ExitStack, seconds: float | None
+) -> AsyncIterator[asyncio.Timeout]:
+    """Release a stalled reservation even if the operation suppresses cancellation."""
+    timeout = asyncio.timeout(seconds)
+    deadline = timeout.when()
+    if deadline is None:
+        async with timeout:
+            yield timeout
+        return
+
+    owner = asyncio.current_task()
+    assert owner is not None
+    abandoned = False
+
+    def abandon() -> None:
+        nonlocal abandoned
+        abandoned = True
+        admission.close()
+        owner.cancel()
+
+    # Keep plugin work in the event task. Give normal timeout cleanup a chance
+    # to finish before revoking the slot and retrying cancellation once.
+    timer = asyncio.get_running_loop().call_at(deadline + GROUP_CANCEL_GRACE, abandon)
+    try:
+        async with timeout:
+            yield timeout
+    except Exception:
+        if not abandoned:
+            raise
+    finally:
+        timer.cancel()
+    # Neither a late result nor a late typing error may resume submission.
+    if abandoned:
+        raise asyncio.CancelledError
+    if timeout.expired():
+        raise TimeoutError
 
 
 class InternalAgentSubStage(Stage):
@@ -157,8 +198,8 @@ class InternalAgentSubStage(Stage):
             if not is_wakeup:
                 try:
                     typing = True
-                    async with asyncio.timeout(
-                        GROUP_TYPING_TIMEOUT if ready is not None else None
+                    async with _group_deadline(
+                        admission, GROUP_TYPING_TIMEOUT if ready is not None else None
                     ):
                         await event.send_typing()
                 except Exception:
@@ -167,11 +208,10 @@ class InternalAgentSubStage(Stage):
             if event.get_extra("enable_streaming") is not None:
                 streaming = bool(event.get_extra("enable_streaming"))
             # Bound each input's own work, never the time spent waiting its turn.
-            preparation = asyncio.timeout(
-                GROUP_PREPARATION_TIMEOUT if ready is not None else None
-            )
             try:
-                async with preparation:
+                async with _group_deadline(
+                    admission, GROUP_PREPARATION_TIMEOUT if ready is not None else None
+                ) as preparation:
                     input = await prepare_agent_input(
                         self.ctx.plugin_manager.context,
                         event,

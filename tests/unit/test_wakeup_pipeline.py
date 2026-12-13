@@ -649,6 +649,10 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
         "other_group",
         "typing_timeout",
         "hook_timeout",
+        "typing_swallow",
+        "hook_swallow",
+        "typing_late",
+        "hook_late",
     ],
 )
 async def test_independent_group_inputs_keep_admission_order(
@@ -661,6 +665,22 @@ async def test_independent_group_inputs_keep_admission_order(
     platform = PlatformMetadata(id="target", name="aiocqhttp", description="Target")
     queue = runtime.context.get_event_queue()
     resume = asyncio.Event()
+
+    interrupted = asyncio.Event()
+
+    async def stall():
+        try:
+            await resume.wait()
+        except asyncio.CancelledError:
+            if not scenario.endswith(("_swallow", "_late")):
+                raise
+            interrupted.set()
+            try:
+                await resume.wait()
+            except asyncio.CancelledError:
+                if not scenario.endswith("_late"):
+                    raise
+                await resume.wait()
 
     async def submit(sender, room="room", *, pause=False):
         message = AstrBotMessage()
@@ -676,15 +696,17 @@ async def test_independent_group_inputs_keep_admission_order(
         async def typing():
             started.set_result(asyncio.current_task())
             if pause:
-                await resume.wait()
+                await stall()
 
         event.send_typing = typing
         await queue.put(event)
         return event, await asyncio.wait_for(started, 2)
 
-    if scenario == "typing_timeout":
+    if scenario.endswith(("_swallow", "_late")):
+        monkeypatch.setattr(internal, "GROUP_CANCEL_GRACE", 0.1)
+    if scenario.startswith("typing_"):
         monkeypatch.setattr(internal, "GROUP_TYPING_TIMEOUT", 0.1)
-    elif scenario == "hook_timeout":
+    elif scenario.startswith("hook_"):
         from astrbot.core.pipeline import context_utils
         from astrbot.core.star.star_handler import EventType
 
@@ -696,15 +718,25 @@ async def test_independent_group_inputs_keep_admission_order(
                 kind == EventType.OnWaitingLLMRequestEvent
                 and event.get_sender_id() == "alice"
             ):
-                await resume.wait()
+                await stall()
             return await original_hook(event, kind, *args, **kwargs)
 
         monkeypatch.setattr(context_utils, "call_event_hook", stall_hook)
 
-    first, head = await submit("alice", pause=scenario != "hook_timeout")
+    first, head = await submit("alice", pause=not scenario.startswith("hook_"))
     second, middle = await submit("bob")
     expected = [first, second]
-    if scenario in ("typing_timeout", "hook_timeout"):
+    if scenario.endswith(("_swallow", "_late")):
+        await asyncio.wait_for(interrupted.wait(), 2)
+        await asyncio.wait_for(asyncio.shield(middle), 2)
+        assert runtime.events == [second]
+        assert not runtime.agent_stage._group_admissions
+        if scenario.endswith("_late"):
+            assert not head.done()
+            resume.set()
+        await asyncio.wait_for(asyncio.gather(head, return_exceptions=True), 2)
+        expected = [second]
+    elif scenario in ("typing_timeout", "hook_timeout"):
         # The second input must finish without unblocking the stalled operation.
         await asyncio.wait_for(runtime.drain(), 2)
         if scenario == "hook_timeout":
