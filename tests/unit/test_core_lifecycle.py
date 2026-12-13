@@ -830,14 +830,24 @@ class TestAstrBotCoreLifecycleRestart:
     """Tests for AstrBotCoreLifecycle.restart method."""
 
     @pytest.mark.asyncio
-    async def test_reload_during_shutdown_cannot_start_a_replacement(self, monkeypatch):
-        """A dashboard reload must not leave an untracked adapter running."""
+    @pytest.mark.parametrize(
+        "scenario", ["shutdown_first", "reload_first", "cancel_reload"]
+    )
+    async def test_reload_overlapping_shutdown(self, monkeypatch, scenario):
+        """Shutdown owns pending cleanup even if reload already removed the adapter."""
         config = {"type": "test", "id": "bot", "enable": True}
         manager = PlatformManager(
             {"platform": [config], "platform_settings": {}}, asyncio.Queue()
         )
         closing = asyncio.Event()
         release = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def run():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
 
         async def terminate():
             closing.set()
@@ -846,20 +856,50 @@ class TestAstrBotCoreLifecycleRestart:
         adapter = SimpleNamespace(
             client_self_id="bot",
             meta=lambda: SimpleNamespace(id="bot", name="test"),
-            run=release.wait,
+            run=run,
             terminate=terminate,
         )
         monkeypatch.setitem(platform_cls_map, "test", lambda *_: adapter)
         await manager.load_platform(config)
-        shutdown = asyncio.create_task(manager.terminate(concurrent=True))
+        first = asyncio.create_task(
+            manager.terminate(concurrent=True)
+            if scenario == "shutdown_first"
+            else manager.reload(config)
+        )
         try:
             await asyncio.wait_for(closing.wait(), timeout=2)
-            await manager.reload(config)
-            await manager.load_platform({**config, "id": "new"})
+            if scenario == "shutdown_first":
+                await manager.reload(config)
+                await manager.load_platform({**config, "id": "new"})
+            else:
+                loop = asyncio.get_running_loop()
+                loop.call_soon(
+                    first.cancel if scenario == "cancel_reload" else release.set
+                )
+                async with asyncio.timeout(2):
+                    await manager.terminate(concurrent=True)
+                assert stopped.is_set()
             assert not manager.get_insts()
         finally:
             release.set()
-            await shutdown
+            if scenario == "cancel_reload":
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+            else:
+                await first
+
+    @pytest.mark.asyncio
+    async def test_overlapping_shutdowns_close_webchat_once(self):
+        """WebChat has no platform ID entry to claim during shutdown."""
+        manager = PlatformManager(
+            {"platform": [], "platform_settings": {}}, asyncio.Queue()
+        )
+        webchat = SimpleNamespace(client_self_id="webchat", terminate=AsyncMock())
+        manager.platform_insts.append(webchat)
+        await asyncio.gather(
+            manager.terminate(concurrent=True), manager.terminate(concurrent=True)
+        )
+        webchat.terminate.assert_awaited_once()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("stall", [False, True], ids=["normal", "stalled"])
@@ -872,7 +912,7 @@ class TestAstrBotCoreLifecycleRestart:
         lifecycle.kb_manager = AsyncMock()
         lifecycle.dashboard_shutdown_event = asyncio.Event()
         release = asyncio.Event()
-        cancelled = asyncio.Event()
+        events = []
 
         async def shutdown():
             if not stall:
@@ -880,7 +920,7 @@ class TestAstrBotCoreLifecycleRestart:
             try:
                 await release.wait()
             except asyncio.CancelledError:
-                cancelled.set()
+                events.append("cancelled")
                 await release.wait()
 
         manager = PlatformManager(
@@ -899,16 +939,18 @@ class TestAstrBotCoreLifecycleRestart:
             }
         manager.platform_insts.extend([first, healthy, webchat])
         if stall:
+            grace = 0.05
             monkeypatch.setattr(
-                "astrbot.core.core_lifecycle.PLATFORM_RESTART_TIMEOUT", 0.01
+                "astrbot.core.core_lifecycle.PLATFORM_RESTART_TIMEOUT", grace
             )
+            asyncio.get_running_loop().call_later(grace, events.append, "deadline")
         with patch("astrbot.core.core_lifecycle.threading") as threads:
             restart = asyncio.create_task(lifecycle.restart())
             try:
                 done, _ = await asyncio.wait({restart}, timeout=2)
                 assert done, "Restart blocked on platform cleanup"
                 await restart
-                assert cancelled.is_set() is stall
+                assert events == (["deadline", "cancelled"] if stall else [])
                 first.terminate.assert_awaited_once()
                 healthy.terminate.assert_awaited_once()
                 webchat.terminate.assert_awaited_once()
