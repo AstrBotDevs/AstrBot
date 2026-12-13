@@ -88,7 +88,7 @@ class AgentSessionService:
                 raise InvalidRequest("unknown Agent input component")
             item = {"type": "image" if isinstance(value, sdk.ImageInput) else "file"}
             if isinstance(value.source, sdk.AssetRef):
-                item["path"] = str(self._assets.resolve(value.source))
+                item["path"] = str(self._assets.resolve(value.source, retain=True))
             elif isinstance(value.source, str) and value.source.startswith(
                 ("http://", "https://")
             ):

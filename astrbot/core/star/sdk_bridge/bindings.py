@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
-from astrbot_sdk.errors import CapabilityDenied, InvalidRequest
+from astrbot_sdk.errors import InvalidRequest
 from astrbot_sdk.registration import HandlerKind, HandlerSpec
 
 from astrbot.core.star.star_handler import StarHandlerMetadata, star_handlers_registry
@@ -55,8 +55,8 @@ class PluginBindings:
         self.tools.enabled = metadata.activated
         self.tools.inactive_names = set(inactive_tools)
         try:
-            if handshake.web_routes and not self._host.grants.has("web.route"):
-                raise CapabilityDenied("web.route was not granted")
+            if handshake.web_routes:
+                self._host.authorize("web.route")
             for route in handshake.web_routes:
                 self.web.register_route(
                     route["route"],
@@ -68,8 +68,8 @@ class PluginBindings:
                 if descriptor.kind.value.startswith("lifecycle."):
                     continue
                 required = HandlerSpec(descriptor.kind).required_capability
-                if required and not self._host.grants.has(required):
-                    raise CapabilityDenied(f"{required} was not granted")
+                if required:
+                    self._host.authorize(required)
                 handler = build_handler(self._host, descriptor)
                 key = handler.handler_full_name
                 if star_handlers_registry.get_handler_by_full_name(key) is not None:

@@ -9,6 +9,7 @@ from astrbot_sdk.errors import CapabilityDenied, InvalidRequest
 from astrbot_sdk.runtime.stdio_client import PluginHandshake
 
 from astrbot.core.star.plugin_service import PluginServiceRegistry
+from astrbot.core.star.sdk_bridge.host import PluginHost
 from astrbot.core.star.sdk_bridge.services.plugin_service import ServiceCallService
 from astrbot.core.star.service_contract import service_contract
 from astrbot.core.star.star import StarMetadata
@@ -19,11 +20,16 @@ from astrbot.core.utils.plugin_scope import plugin_scope
 def registration():
     owner = StarMetadata(author="Example", name="provider")
     registry = PluginServiceRegistry()
-    host = Mock(
+    host = PluginHost(
         plugin_id=owner.plugin_id,
+        module_path="sdk_bridge.provider",
+        context=Mock(service=registry),
         grants=CapabilitySet.from_ids("service.provide", "service.call"),
+        client=Mock(),
+        assets=Mock(),
+        logger=Mock(),
+        reload_plugin=AsyncMock(),
     )
-    host.context.service = registry
     handshake = PluginHandshake(
         protocol_version=1,
         plugin_id=owner.plugin_id,

@@ -1,10 +1,15 @@
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, RateLimited
 
-from astrbot.core.star.sdk_bridge.services.assets import AssetStore
+from astrbot.core.platform.astr_message_event import event_context
+from astrbot.core.star.sdk_bridge.services.assets import (
+    AssetStore,
+    AssetTransferService,
+)
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 
@@ -19,19 +24,52 @@ def test_store_chunked_upload_lifecycle(tmp_path: Path, monkeypatch) -> None:
 
     with pytest.raises(CapabilityDenied):
         AssetStore(tmp_path, "other/plugin").resolve(asset)
+    with pytest.raises(InvalidRequest):
+        bad = store.begin_pending({"size": 100})
+        store.append_pending(bad, 0, b"short")
+        store.commit_pending(bad)
     monkeypatch.setattr(
         "astrbot.core.star.sdk_bridge.services.assets._MAX_ASSET_BYTES", 4
     )
     with pytest.raises(RateLimited):
         store.put(b"large", filename=None, media_type=None)
-    with pytest.raises(InvalidRequest):
-        bad = store.begin_pending({"size": 100})
-        store.append_pending(bad, 0, b"short")
-        store.commit_pending(bad)
+    with pytest.raises(RateLimited):
+        store.begin_pending({"size": 5})
 
     orphan = store.begin_pending({"size": 1})
     store.abort_pending(orphan)
     assert not list((tmp_path / "author_plugin" / "pending").glob("*"))
+
+
+@pytest.mark.asyncio
+async def test_asset_cleanup_respects_delivery_and_history(tmp_path):
+    store = AssetStore(tmp_path, "author/plugin")
+    event = core_event()
+    service = AssetTransferService(store, {"live": event})
+    with pytest.raises(InvalidRequest):
+        await service.handle(
+            "upload_scoped", {"data": "YQ==", "source_token": "expired"}
+        )
+    with event_context(event):
+        result = await service.handle(
+            "upload_scoped", {"data": "YQ==", "source_token": "live"}
+        )
+        reply = store.resolve(result["asset"])
+        asset = store.put(b"b", filename=None, media_type=None, ttl_seconds=3600)
+        await service.handle("release", {"asset_id": asset.id, "source_token": "live"})
+        released = store.resolve(asset)
+        history = store.resolve(asset, retain=True)
+        assert reply.read_bytes() == b"a" and released.read_bytes() == b"b"
+    assert not reply.exists() and not released.exists()
+    assert history.read_bytes() == b"b"
+
+    asset = store.put(b"c", filename=None, media_type=None, ttl_seconds=0.05)
+    path = store.resolve(asset)
+    with store.call_scope():
+        reader = store.resolve(asset)
+        await asyncio.sleep(0.1)
+        assert not path.exists() and reader.read_bytes() == b"c"
+    assert not reader.exists()
 
 
 @pytest.mark.asyncio

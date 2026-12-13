@@ -6,6 +6,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from astrbot_sdk.errors import CapabilityDenied
+
 from .convert import SDK_EVENT_EXTRA_KEY
 from .services import (
     AgentRunService,
@@ -80,7 +82,7 @@ class PluginHost:
                 self.context, allow_create=self.grants.has("conversation.write")
             ),
             ConversationWriteService(self.context, self.plugin_id, self.assets),
-            AssetTransferService(self.assets),
+            AssetTransferService(self.assets, self._sources),
             PluginInspectService(),
             PluginReloadService(
                 self.plugin_id,
@@ -104,6 +106,23 @@ class PluginHost:
         )
         self.services = {service.capability_id: service for service in services}
 
+    def authorize(self, capability_id: str) -> CapabilityGrant:
+        """Check an invocation or registration against this installation's policy.
+
+        Args:
+            capability_id: Requested capability identifier.
+
+        Returns:
+            Grant and scope issued by the Host.
+
+        Raises:
+            CapabilityDenied: The installation has no such grant.
+        """
+        grant = self.grants.get(capability_id)
+        if grant is None:
+            raise CapabilityDenied(f"{capability_id} was not granted")
+        return grant
+
     async def dispatch(
         self,
         grant: CapabilityGrant,
@@ -120,14 +139,16 @@ class PluginHost:
         Returns:
             Operation result encoded by the client.
         """
-        return await dispatch_capability(
-            self.services,
-            grant.id,
-            operation,
-            payload,
-            plugin_id=self.plugin_id,
-            logger=self.logger,
-        )
+        grant = self.authorize(grant.id)
+        with self.assets.call_scope():
+            return await dispatch_capability(
+                self.services,
+                grant.id,
+                operation,
+                payload,
+                plugin_id=self.plugin_id,
+                logger=self.logger,
+            )
 
     @contextmanager
     def event_scope(
@@ -146,7 +167,9 @@ class PluginHost:
         """
         token = None
         if sdk_event is not None and (
-            self.grants.has("agent.run") or self.grants.has("message.send")
+            self.grants.has("agent.run")
+            or self.grants.has("message.send")
+            or self.grants.has("assets.transfer")
         ):
             token = uuid4().hex
             self._sources[token] = event
@@ -156,6 +179,7 @@ class PluginHost:
         finally:
             if token is not None:
                 self._sources.pop(token, None)
+                self.assets.abort_all_pending(token)
             # Only terminal success frames carry writes. Keep public keys
             # separate from AstrBot's internal event extras.
             if sdk_event is not None and sdk_event._extra_writes:
@@ -171,6 +195,7 @@ class PluginHost:
         """Revoke connection-owned handles before reconnecting or shutting down."""
         self.ready = False
         self._sources.clear()
+        self.assets.abort_all_pending()
         waits = self.services.get("message.wait")
         if isinstance(waits, SessionWaitService):
             waits.close()

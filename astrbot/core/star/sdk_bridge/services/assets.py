@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
+import shutil
 import time
 import uuid
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+from contextvars import Context, ContextVar
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +21,17 @@ from astrbot_sdk.errors import (
     RateLimited,
 )
 
+from astrbot.core.platform.astr_message_event import (
+    AstrMessageEvent,
+    current_message_event,
+)
+
+# Reloading a plugin must not collect assets from an active event in this Host.
+_HOST_ID = uuid.uuid4().hex
+# There can be several stores for a path over its lifetime, but only one timer.
+_EXPIRY_TIMERS: dict[Path, asyncio.TimerHandle] = {}
+_CALL_FILES: ContextVar[ExitStack | None] = ContextVar("sdk_call_files", default=None)
+_CHUNK_BYTES = 256 * 1024
 _MAX_ASSET_BYTES = 50 * 1024 * 1024
 _MAX_TOTAL_BYTES = 256 * 1024 * 1024
 _PENDING_TTL_SECONDS = 3600
@@ -30,27 +47,84 @@ class AssetStore:
             root: Asset root directory shared by all plugins.
             plugin_id: Owning plugin; every asset lives below its namespace.
         """
+        self._plugin_id = plugin_id
         self._dir = root / plugin_id.replace("/", "_")
         self._pending_dir = self._dir / "pending"
         self._dir.mkdir(parents=True, exist_ok=True)
         self._pending_dir.mkdir(parents=True, exist_ok=True)
 
-    def resolve(self, asset: AssetRef) -> Path:
-        """Resolve an asset reference to its local file.
+        self._pending: dict[str, dict[str, Any]] = {}
+        # Staged uploads and reader links cannot survive their Host process.
+        # A plugin reload in this process may still have an active reader.
+        for part in self._pending_dir.iterdir():
+            if (
+                part.name.startswith(("up_", "read_"))
+                and part.suffix in {".part", ".json", ".bin"}
+                and not part.stem.endswith(f"_{_HOST_ID}")
+            ):
+                part.unlink(missing_ok=True)
+        # Restore timers after a Host restart without expiring legacy uploads.
+        for path in self._dir.glob("ast_*.json"):
+            try:
+                meta = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(meta, dict) or meta.get("owner") != plugin_id:
+                continue
+            if meta.get("event_host", _HOST_ID) != _HOST_ID:
+                self._delete(path.with_suffix(".bin"))
+            elif "expires_at" in meta:
+                self._schedule(path.with_suffix(".bin"), meta["expires_at"])
+
+    @staticmethod
+    @contextmanager
+    def call_scope() -> Iterator[None]:
+        """Keep temporary files in use until the Host operation finishes."""
+        with ExitStack() as files:
+            token = _CALL_FILES.set(files)
+            try:
+                yield
+            finally:
+                _CALL_FILES.reset(token)
+
+    def resolve(self, asset: AssetRef, *, retain: bool = False) -> Path:
+        """Resolve an asset and protect consumers that may outlive its reference.
 
         Args:
-            asset: Reference received from the plugin.
+            asset: Plugin-owned attachment.
+            retain: Preserve the path for Core history or an independent turn.
 
         Returns:
-            Local file path of the asset payload.
-
-        Raises:
-            CapabilityDenied: The asset does not belong to this plugin.
+            A stable path for the operation, event, or Core record.
         """
-        path = self._dir / f"{_safe_name(asset.id)}.bin"
-        if not path.is_file():
-            raise CapabilityDenied(f"unknown or foreign asset: {asset.id}")
-        return path
+        path, meta = self._lookup(asset.id)
+        if retain and "owner" in meta:
+            target = self._dir / "retained" / path.name
+            if target.is_file():
+                return target
+            target.parent.mkdir(exist_ok=True)
+        elif "expires_at" in meta or "event_host" in meta:
+            # A timer can expire while an adapter or provider is awaiting I/O.
+            files = _CALL_FILES.get()
+            event = current_message_event.get()
+            if files is None and (event is None or "event_host" in meta):
+                return path
+            target = self._pending_dir / f"read_{uuid.uuid4().hex}_{_HOST_ID}.bin"
+            if files is not None:
+                files.callback(target.unlink, missing_ok=True)
+            elif event is not None:
+                event.track_temporary_local_file(str(target))
+        else:
+            return path
+        try:
+            target.hardlink_to(path)
+        except OSError:
+            try:
+                shutil.copyfile(path, target)
+            except OSError:
+                target.unlink(missing_ok=True)
+                raise
+        return target
 
     def stat(self, asset_id: str) -> dict[str, Any]:
         """Read asset metadata."""
@@ -63,6 +137,8 @@ class AssetStore:
 
     def read(self, asset_id: str, offset: int, length: int) -> bytes:
         """Read one byte range of an asset."""
+        if offset < 0 or not 0 < length <= _CHUNK_BYTES:
+            raise InvalidRequest("invalid asset read range")
         path, _ = self._lookup(asset_id)
         with path.open("rb") as handle:
             handle.seek(offset)
@@ -70,75 +146,178 @@ class AssetStore:
 
     def put(
         self,
-        data: bytes,
+        data: bytes | Path,
         *,
         filename: str | None,
         media_type: str | None,
+        ttl_seconds: float | None = None,
+        event: AstrMessageEvent | None = None,
     ) -> AssetRef:
-        """Store a complete payload and return its reference."""
-        self._check_quota(len(data))
+        """Commit bytes or a completed upload and bind its cleanup to the Host.
+
+        Args:
+            data: Inline payload or a staged file owned by this store.
+            filename: Display name, never used to construct a path.
+            media_type: Declared media type.
+            ttl_seconds: Time after commit until the asset expires.
+            event: Event that owns the file until delivery completes.
+
+        Returns:
+            A plugin-scoped asset reference.
+        """
+        size = len(data) if isinstance(data, bytes) else data.stat().st_size
+        self._check_quota(size)
         asset_id = f"ast_{uuid.uuid4().hex[:16]}"
         path = self._dir / f"{asset_id}.bin"
-        path.write_bytes(data)
-        self._dir.joinpath(f"{asset_id}.json").write_text(
-            json.dumps({"filename": filename, "media_type": media_type}),
-            encoding="utf-8",
-        )
+        meta = {
+            "owner": self._plugin_id,
+            "filename": filename,
+            "media_type": media_type,
+        }
+        if event is not None:
+            meta["event_host"] = _HOST_ID
+        elif ttl_seconds is not None:
+            meta["expires_at"] = time.time() + ttl_seconds
+        try:
+            if isinstance(data, bytes):
+                path.write_bytes(data)
+            else:
+                data.replace(path)
+            path.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+            if event is not None:
+                event.track_temporary_local_file(str(path))
+                event.track_temporary_local_file(str(path.with_suffix(".json")))
+            elif ttl_seconds is not None:
+                self._schedule(path, meta["expires_at"])
+        except Exception:
+            self._delete(path)
+            raise
         return AssetRef(
-            id=asset_id,
-            filename=filename,
-            media_type=media_type,
-            size=len(data),
+            id=asset_id, filename=filename, media_type=media_type, size=size
         )
 
-    def begin_pending(self, meta: dict[str, Any]) -> str:
-        """Start a chunked upload and sweep stale pending files."""
-        self._sweep_pending()
-        upload_id = f"up_{uuid.uuid4().hex[:16]}"
-        self._pending_dir.joinpath(f"{upload_id}.json").write_text(
-            json.dumps(meta),
-            encoding="utf-8",
+    def release(self, asset_id: str, event: AstrMessageEvent | None = None) -> None:
+        """Release an upload after a pending reply can consume it.
+
+        Args:
+            asset_id: Reference owned by this installation.
+            event: Current Host event, if called from a handler.
+
+        Raises:
+            CapabilityDenied: The reference is foreign or predates ownership records.
+        """
+        path, meta = self._lookup(asset_id)
+        if "owner" not in meta:
+            raise CapabilityDenied("legacy assets may still belong to Core history")
+        if "event_host" in meta:
+            return
+        if event is None:
+            self._delete(path)
+        else:
+            # A handler may return a reply after its async context manager exits.
+            meta.pop("expires_at", None)
+            meta["event_host"] = _HOST_ID
+            path.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+            if timer := _EXPIRY_TIMERS.pop(path, None):
+                timer.cancel()
+            event.track_temporary_local_file(str(path))
+            event.track_temporary_local_file(str(path.with_suffix(".json")))
+
+    def _schedule(self, path: Path, expires_at: float) -> None:
+        """Recover an expiry timer or collect an already expired file."""
+        delay = expires_at - time.time()
+        if delay <= 0:
+            self._delete(path)
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # Synchronous store access still enforces expiry in _lookup.
+            return
+        if previous := _EXPIRY_TIMERS.pop(path, None):
+            previous.cancel()
+        # A long deadline must not keep the invocation's context alive.
+        _EXPIRY_TIMERS[path] = loop.call_later(
+            delay, self._delete, path, context=Context()
         )
-        self._pending_dir.joinpath(f"{upload_id}.part").touch()
+
+    @staticmethod
+    def _delete(path: Path) -> None:
+        """Remove a validated Host asset and cancel any pending expiry."""
+        if timer := _EXPIRY_TIMERS.pop(path, None):
+            timer.cancel()
+        path.unlink(missing_ok=True)
+        path.with_suffix(".json").unlink(missing_ok=True)
+
+    def begin_pending(self, meta: dict[str, Any]) -> str:
+        """Reserve quota and keep the upload scoped to this Runner connection."""
+        size = meta.get("size")
+        if type(size) is not int or size < 0:
+            raise InvalidRequest("invalid upload size")
+        self._check_quota(size)
+        upload_id = f"up_{uuid.uuid4().hex[:16]}"
+        part = self._pending_dir / f"{upload_id}_{_HOST_ID}.part"
+        part.touch(exist_ok=False)
+        self._pending[upload_id] = {**meta, "seq": 0, "part": part}
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return upload_id
+        self._pending[upload_id]["timer"] = loop.call_later(
+            _PENDING_TTL_SECONDS, self.abort_pending, upload_id, context=Context()
+        )
         return upload_id
 
     def append_pending(self, upload_id: str, seq: int, data: bytes) -> None:
-        """Append one chunk to a pending upload in sequence order."""
-        part = self._pending_dir / f"{_safe_name(upload_id)}.part"
-        if not part.is_file():
+        """Reject out-of-order chunks and data beyond the reserved size."""
+        meta = self._pending.get(upload_id)
+        if meta is None:
             raise NotFound(f"unknown upload: {upload_id}")
-        expected = part.stat().st_size
+        part = meta["part"]
+        if (
+            seq != meta["seq"]
+            or not 0 < len(data) <= _CHUNK_BYTES
+            or part.stat().st_size + len(data) > meta["size"]
+        ):
+            self.abort_pending(upload_id)
+            raise InvalidRequest("invalid upload sequence or size")
         with part.open("ab") as handle:
             handle.write(data)
-        _ = seq, expected  # sequence integrity is enforced at commit size
+        meta["seq"] += 1
 
     def commit_pending(self, upload_id: str) -> AssetRef:
-        """Finalize a pending upload into a stored asset."""
-        safe = _safe_name(upload_id)
-        part = self._pending_dir / f"{safe}.part"
-        meta_path = self._pending_dir / f"{safe}.json"
-        if not part.is_file() or not meta_path.is_file():
+        """Commit a complete upload, removing its staging file even on error."""
+        meta = self._pending.pop(upload_id, None)
+        if meta is None:
             raise NotFound(f"unknown upload: {upload_id}")
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        data = part.read_bytes()
-        declared = meta.get("size")
-        if declared is not None and int(declared) != len(data):
-            self.abort_pending(upload_id)
-            raise InvalidRequest("uploaded size does not match declaration")
-        asset = self.put(
-            data,
-            filename=meta.get("filename"),
-            media_type=meta.get("media_type"),
-        )
-        part.unlink(missing_ok=True)
-        meta_path.unlink(missing_ok=True)
-        return asset
+        if timer := meta.get("timer"):
+            timer.cancel()
+        part = meta["part"]
+        try:
+            if part.stat().st_size != meta["size"]:
+                raise InvalidRequest("uploaded size does not match declaration")
+            return self.put(
+                part,
+                filename=meta.get("filename"),
+                media_type=meta.get("media_type"),
+                event=meta.get("event"),
+                ttl_seconds=meta.get("ttl_seconds"),
+            )
+        finally:
+            part.unlink(missing_ok=True)
 
     def abort_pending(self, upload_id: str) -> None:
-        """Discard a pending upload."""
-        safe = _safe_name(upload_id)
-        self._pending_dir.joinpath(f"{safe}.part").unlink(missing_ok=True)
-        self._pending_dir.joinpath(f"{safe}.json").unlink(missing_ok=True)
+        """Discard only a pending upload belonging to this connection."""
+        if meta := self._pending.pop(upload_id, None):
+            if timer := meta.get("timer"):
+                timer.cancel()
+            meta["part"].unlink(missing_ok=True)
+
+    def abort_all_pending(self, source_token: str | None = None) -> None:
+        """Discard unfinished transfers on invocation end or Runner disconnect."""
+        for upload_id, meta in list(self._pending.items()):
+            if source_token is None or meta.get("source_token") == source_token:
+                self.abort_pending(upload_id)
 
     def _lookup(self, asset_id: str) -> tuple[Path, dict[str, Any]]:
         safe = _safe_name(asset_id)
@@ -151,26 +330,32 @@ class AssetStore:
             if meta_path.is_file()
             else {}
         )
+        if meta.get("owner", self._plugin_id) != self._plugin_id:
+            raise CapabilityDenied(f"unknown or foreign asset: {asset_id}")
+        if "expires_at" in meta and meta["expires_at"] <= time.time():
+            self._delete(path)
+            raise CapabilityDenied(f"expired asset: {asset_id}")
         return path, meta
 
     def _check_quota(self, incoming: int) -> None:
         if incoming > _MAX_ASSET_BYTES:
             raise RateLimited("asset exceeds the single-file size limit")
-        total = sum(path.stat().st_size for path in self._dir.glob("*.bin"))
+        # A retained link and its live SDK reference share a single quota entry.
+        sizes = {path.name: path.stat().st_size for path in self._dir.glob("*.bin")}
+        sizes.update(
+            (path.name, path.stat().st_size)
+            for path in (self._dir / "retained").glob("*.bin")
+        )
+        total = sum(sizes.values())
+        total += sum(meta["size"] for meta in self._pending.values())
         if total + incoming > _MAX_TOTAL_BYTES:
             raise RateLimited("plugin asset quota exceeded")
-
-    def _sweep_pending(self) -> None:
-        cutoff = time.time() - _PENDING_TTL_SECONDS
-        for part in self._pending_dir.glob("*.part"):
-            if part.stat().st_mtime < cutoff:
-                self.abort_pending(part.stem)
 
 
 def _safe_name(value: str) -> str:
     """Restrict identifiers to safe filename characters."""
     safe = "".join(char for char in value if char.isalnum() or char in "_-")
-    if not safe:
+    if not safe or value != safe:
         raise InvalidRequest("invalid asset identifier")
     return safe
 
@@ -180,33 +365,60 @@ class AssetTransferService:
 
     capability_id = "assets.transfer"
 
-    def __init__(self, store: AssetStore) -> None:
+    def __init__(
+        self, store: AssetStore, sources: Mapping[str, AstrMessageEvent]
+    ) -> None:
         """Initialize the service.
 
         Args:
             store: Plugin-namespaced asset store.
+            sources: Active events bound to the calling Runner.
         """
         self._store = store
+        self._sources = sources
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
-        """Serve upload, stat, and read operations."""
-        if operation == "upload":
-            data = _decode_chunk(payload, "data")
-            asset = self._store.put(
-                data,
-                filename=payload.get("filename"),
-                media_type=payload.get("media_type"),
-            )
-            return {"asset": asset}
-        if operation == "upload_begin":
+        """Serve transfers, resolving all lifetime claims on the Host."""
+        if operation in {
+            "upload",
+            "upload_begin",
+            "upload_scoped",
+            "upload_begin_scoped",
+            "release",
+        }:
+            token = payload.get("source_token")
+            ttl = payload.get("ttl_seconds")
+            event = self._sources.get(token) if isinstance(token, str) else None
+            if operation == "release":
+                # Background tasks can inherit a token after its invocation ended.
+                self._store.release(str(payload["asset_id"]), event)
+                return {}
+            if token is not None and event is None:
+                raise InvalidRequest("missing or expired asset source")
+            if operation.endswith("_scoped"):
+                if (event is None) == (ttl is None):
+                    raise InvalidRequest("expected one asset lifetime")
+                if ttl is not None and (
+                    type(ttl) not in (int, float)
+                    or not 0 < ttl <= timedelta.max.total_seconds()
+                ):
+                    raise InvalidRequest("invalid asset lifetime")
+            elif event is not None or ttl is not None:
+                raise InvalidRequest("use a scoped upload for temporary assets")
+            metadata = {
+                "filename": payload.get("filename"),
+                "media_type": payload.get("media_type"),
+                "event": event,
+                "ttl_seconds": ttl,
+            }
+            if operation.startswith("upload_begin"):
+                return {
+                    "upload_id": self._store.begin_pending(
+                        {**metadata, "size": payload.get("size"), "source_token": token}
+                    ),
+                }
             return {
-                "upload_id": self._store.begin_pending(
-                    {
-                        "filename": payload.get("filename"),
-                        "media_type": payload.get("media_type"),
-                        "size": payload.get("size"),
-                    },
-                ),
+                "asset": self._store.put(_decode_chunk(payload, "data"), **metadata)
             }
         if operation == "upload_chunk":
             self._store.append_pending(
@@ -238,6 +450,6 @@ def _decode_chunk(payload: dict[str, Any], key: str) -> bytes:
     if not isinstance(raw, str):
         raise InvalidRequest(f"missing chunk field: {key}")
     try:
-        return base64.b64decode(raw)
+        return base64.b64decode(raw, validate=True)
     except ValueError as exc:
         raise InvalidRequest("invalid base64 chunk") from exc

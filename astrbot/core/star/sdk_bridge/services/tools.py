@@ -53,6 +53,15 @@ class ToolRegisterService:
             raise InvalidRequest(f"Tool name already registered: {name}")
         # add_func() would remove other owners' tools by name.
         tool = llm_tools.spec_to_func(name, params, description, handler)
+        if handler_id is not None:
+            # A running agent may retain a callable even after the Runner has
+            # re-registered a tool with the same name and handler ID.
+            async def invoke(event, **kwargs):
+                if llm_tools.get_func(name) is not tool:
+                    raise NotFound(f"Unknown or stale tool reference: {name}")
+                return await handler(event, **kwargs)
+
+            tool.handler = invoke
         tool.handler_module_path = self._module_path
         self._owned[name] = (handler_id, tool)
         if handler_id is None or not self._staging:

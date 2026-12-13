@@ -13,7 +13,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import InvalidRequest, NotFound
+from astrbot_sdk.errors import HostUnavailable, InvalidRequest, NotFound
 from astrbot_sdk.web import INLINE_BODY_LIMIT, WebRequestInfo
 
 from .base import HostService
@@ -120,8 +120,10 @@ class WebRouteService(HostService):
                 for key, value in plugin_request.headers.items()
                 if key.lower() not in _STRIPPED_HEADERS
             }
-            body = await plugin_request.body()
             client = service._client()
+            body = await plugin_request.body()
+            if service._client() is not client:
+                raise HostUnavailable("Runner disconnected while reading request body")
             inline_body = None
             body_token = None
             if len(body) <= INLINE_BODY_LIMIT:

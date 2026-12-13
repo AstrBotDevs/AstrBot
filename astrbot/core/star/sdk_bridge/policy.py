@@ -3,7 +3,11 @@
 import json
 from pathlib import Path
 
-from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
+from astrbot_sdk.capabilities import (
+    DEFAULT_CAPABILITY_IDS,
+    CapabilityGrant,
+    CapabilitySet,
+)
 from astrbot_sdk.runtime.metadata import parse_metadata
 
 from astrbot.core.star.star import StarMetadata
@@ -45,6 +49,10 @@ def resolve_grants(
         capabilities = local.capabilities.all_ids
 
     grants = [CapabilityGrant(item) for item in capabilities if item != "plugin.reload"]
+    grants.extend(
+        CapabilityGrant(item)
+        for item in sorted(DEFAULT_CAPABILITY_IDS.difference(capabilities))
+    )
     policy_file = config_dir / "sdk_bridge_grants.json"
     if "plugin.reload" in capabilities and policy_file.is_file():
         policy = json.loads(policy_file.read_text(encoding="utf-8"))

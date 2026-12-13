@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from astrbot_sdk.conversations import Conversation, ConversationRevision
@@ -168,7 +169,9 @@ class ConversationWriteService(ConversationServiceBase):
     ) -> None:
         super().__init__(context)
         self._event_namespace = hashlib.sha256(plugin_id.encode()).hexdigest()
-        self._resolve_asset = store.resolve if store is not None else None
+        self._resolve_asset = (
+            partial(store.resolve, retain=True) if store is not None else None
+        )
 
     def _content(
         self, content: Any, existing_media: set[tuple[str, str]] | None = None
