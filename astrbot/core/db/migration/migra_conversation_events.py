@@ -254,7 +254,8 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
         await session.execute(
             text("""CREATE INDEX IF NOT EXISTS ix_context_rebased_live
             ON conversation_events(conversation_ref,seq)
-            WHERE type='context.rebased' AND payload IS NOT NULL""")
+            WHERE type='context.rebased' AND payload IS NOT NULL
+              AND json_extract(payload,'$.origin') IS NOT 'user'""")
         )
         await session.execute(
             text("""CREATE INDEX IF NOT EXISTS ix_context_snapshot_source
@@ -274,6 +275,7 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
                 ON conversation_events(conversation_ref,json_extract(payload,'$.{field_name}'))
                 WHERE type='{kind}'""")
             )
+        await store.prune_superseded_context(session)
         exists = (
             await session.execute(
                 text(
