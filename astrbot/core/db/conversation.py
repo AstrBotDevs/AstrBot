@@ -996,8 +996,8 @@ class ConversationStore:
                 raise ConversationConflictError("Execution already finished")
             batch_finishes.add((kind, payload[key]))
 
-    async def _prune_plugin_context(self, session, conv) -> None:
-        """Reclaim superseded plugin bodies while retaining active execution baselines.
+    async def _prune_superseded_context(self, session, conv) -> None:
+        """Reclaim superseded baseline bodies while retaining active execution baselines.
 
         Args:
             session: The append transaction, including its new lifecycle events.
@@ -1009,10 +1009,10 @@ class ConversationStore:
         # Unary + removes VARCHAR affinity so JSON expression indexes can match
         # the reference value, rather than only their conversation prefix.
         await session.execute(
-            text("""UPDATE conversation_events AS old INDEXED BY ix_context_plugin_live
+            text("""UPDATE conversation_events AS old INDEXED BY ix_context_rebased_live
             SET payload=NULL
             WHERE old.conversation_ref=:owner AND old.type='context.rebased'
-              AND json_extract(old.payload,'$.origin')='plugin' AND old.payload IS NOT NULL
+              AND old.payload IS NOT NULL
               AND old.seq < (SELECT seq FROM conversation_events
                   WHERE conversation_ref=:owner AND type='context.rebased'
                   ORDER BY seq DESC LIMIT 1)
@@ -1089,12 +1089,11 @@ class ConversationStore:
             metadata_columns = (
                 *conversation_revision_columns(),
                 text("""EXISTS (
-                    SELECT 1 FROM conversation_events INDEXED BY ix_context_plugin_live
+                    SELECT 1 FROM conversation_events INDEXED BY ix_context_rebased_live
                     WHERE conversation_ref=conversations_v3.id
                       AND type='context.rebased'
-                      AND json_extract(payload,'$.origin')='plugin'
                       AND payload IS NOT NULL
-                ) AS has_plugin_baseline"""),
+                ) AS has_live_rebase"""),
             )
             if len(event_ids) == 1:
                 metadata_rows = (
@@ -1113,7 +1112,7 @@ class ConversationStore:
                 ).all()
                 if not metadata_rows:
                     raise ValueError("Conversation not found")
-                conv, _, head_seq, leaf_event_id, has_plugin_baseline = metadata_rows[0]
+                conv, _, head_seq, leaf_event_id, has_live_rebase = metadata_rows[0]
                 existing_by_id = {
                     event.event_id: event
                     for _, event, *_ in metadata_rows
@@ -1129,7 +1128,7 @@ class ConversationStore:
                 ).one_or_none()
                 if metadata is None:
                     raise ValueError("Conversation not found")
-                conv, head_seq, leaf_event_id, has_plugin_baseline = metadata
+                conv, head_seq, leaf_event_id, has_live_rebase = metadata
                 existing_by_id = {}
                 if event_ids:
                     stored_events = await session.scalars(
@@ -1242,8 +1241,8 @@ class ConversationStore:
                 committed.append(event)
                 if kind in CONTEXT_TYPES:
                     leaf_event_id = event.event_id
-                if kind == "context.rebased" and payload.get("origin") == "plugin":
-                    has_plugin_baseline = True
+                if kind == "context.rebased":
+                    has_live_rebase = True
             if rows:
                 await session.execute(insert(ConversationEvent).values(rows))
             # Execution progress only appends events. Refresh the conversation
@@ -1257,11 +1256,11 @@ class ConversationStore:
             # Display links are a derived projection, committed with the events.
             if link_display:
                 await project_webchat_event_links(session, committed)
-            if has_plugin_baseline and any(
-                event.type in {"context.rebased", "turn.finished"}
+            if has_live_rebase and any(
+                event.type in {"context.rebased", "turn.finished", "request.finished"}
                 for event in committed
             ):
-                await self._prune_plugin_context(session, conv)
+                await self._prune_superseded_context(session, conv)
             return ConversationAppendResult(committed)
 
     async def events(

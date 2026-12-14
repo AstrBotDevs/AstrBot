@@ -248,13 +248,13 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
             ON conversation_events(conversation_ref,seq)
             WHERE type IN ('message.appended', 'context.rebased')""")
         )
-        # Partial indexes contain only live plugin baselines and lifecycle
+        # Partial indexes contain only live baselines and lifecycle
         # references, so cleanup need not inspect historical event payloads.
+        await session.execute(text("DROP INDEX IF EXISTS ix_context_plugin_live"))
         await session.execute(
-            text("""CREATE INDEX IF NOT EXISTS ix_context_plugin_live
+            text("""CREATE INDEX IF NOT EXISTS ix_context_rebased_live
             ON conversation_events(conversation_ref,seq)
-            WHERE type='context.rebased' AND json_extract(payload,'$.origin')='plugin'
-                AND payload IS NOT NULL""")
+            WHERE type='context.rebased' AND payload IS NOT NULL""")
         )
         await session.execute(
             text("""CREATE INDEX IF NOT EXISTS ix_context_snapshot_source
