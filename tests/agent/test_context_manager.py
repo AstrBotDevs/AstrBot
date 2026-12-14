@@ -1183,3 +1183,28 @@ class TestContextManager:
             for call in provider.text_chat.await_args_list
         ] == [True, False]
         assert any("ok summary" in str(m.content) for m in result)
+
+
+@pytest.mark.asyncio
+async def test_compression_failure_drops_old_rounds_instead_of_resending_history():
+    class FailingCompressor:
+        async def __call__(self, messages):
+            raise RuntimeError("413 payload too large")
+
+        def should_compress(self, messages, tokens, max_tokens):
+            return tokens > max_tokens
+
+    manager = ContextManager(
+        ContextConfig(max_context_tokens=50, custom_compressor=FailingCompressor())
+    )
+    messages = [
+        Message(role=role, content=role[0] * 40)
+        for _ in range(5)
+        for role in ("user", "assistant")
+    ]
+
+    result = await manager.process(messages)
+
+    assert result is not messages
+    assert result[-2:] == messages[-2:]
+    assert len(result) < len(messages)

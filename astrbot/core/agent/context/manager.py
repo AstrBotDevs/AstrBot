@@ -89,7 +89,10 @@ class ContextManager:
             raise
         except Exception as e:
             logger.error(f"Error during context processing: {e}", exc_info=True)
-            return messages
+            # Keep the turn truncation already applied above. Returning the
+            # original list here re-sends the oversized history that triggered
+            # compression in the first place.
+            return result
 
     async def _run_compression(
         self, messages: list[Message], prev_tokens: int
@@ -111,7 +114,14 @@ class ContextManager:
         """
         logger.debug("Compress triggered, starting compression...")
 
-        messages = await self.compressor(messages)
+        try:
+            messages = await self.compressor(messages)
+        except Exception as e:
+            logger.error(
+                "Context compression failed, dropping the oldest rounds instead: %s",
+                e,
+                exc_info=True,
+            )
 
         # double check
         tokens_after_summary = self.token_counter.count_tokens(messages)
