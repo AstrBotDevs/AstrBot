@@ -1188,14 +1188,19 @@ class TestContextManager:
 @pytest.mark.asyncio
 async def test_compression_failure_drops_old_rounds_instead_of_resending_history():
     class FailingCompressor:
+        def __init__(self):
+            self.calls = 0
+
         async def __call__(self, messages):
+            self.calls += 1
             raise RuntimeError("413 payload too large")
 
         def should_compress(self, messages, tokens, max_tokens):
             return tokens > max_tokens
 
+    compressor = FailingCompressor()
     manager = ContextManager(
-        ContextConfig(max_context_tokens=50, custom_compressor=FailingCompressor())
+        ContextConfig(max_context_tokens=50, custom_compressor=compressor)
     )
     messages = [
         Message(role=role, content=role[0] * 40)
@@ -1205,6 +1210,7 @@ async def test_compression_failure_drops_old_rounds_instead_of_resending_history
 
     result = await manager.process(messages)
 
+    assert compressor.calls == 1
     assert result is not messages
     assert result[-2:] == messages[-2:]
     assert len(result) < len(messages)
