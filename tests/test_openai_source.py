@@ -1509,6 +1509,11 @@ async def test_parse_openai_completion_reads_nested_data_choices():
         await provider.terminate()
 
 
+def test_normalize_content_keeps_text_when_literal_eval_raises_type_error():
+    raw = '[ {{"topic": "a"}} ]'
+    assert ProviderOpenAIOfficial._normalize_content(raw) == raw
+
+
 @pytest.mark.asyncio
 async def test_query_stream_extracts_usage_from_empty_choices_chunk(
     monkeypatch, temp_db

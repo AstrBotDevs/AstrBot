@@ -78,7 +78,7 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
     const adapterType = selectedProviderSource.value?.type || providerEditData.value?.type
     if (extraBody?.template_schema) {
       extraBody.render_type = 'inline'
-      extraBody.inline_advanced_title = 'features.config.sections.advanced'
+      extraBody.inline_advanced_title = 'features.provider.providerSources.advancedConfig'
       extraBody.inline_primary_fields = ['reasoning_effort']
       const { reasoning_effort } = extraBody.template_schema
       // Older backends may still include sampling and output presets in the schema.

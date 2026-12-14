@@ -3,7 +3,6 @@ import {
   EXTENSION_ROUTE_NAME
 } from './routeConstants.mjs';
 import type { RouteLocationNormalized } from 'vue-router';
-import { chatWorkspaceRoutes } from './chatNavigation';
 
 const ChatPage = () => import('@/views/ChatPage.vue');
 
@@ -307,11 +306,18 @@ const MainRoutes = {
       component: ChatPage,
       meta: { chatWorkspace: 'chat' as const },
       children: [
-        ...chatWorkspaceRoutes.map((workspace) => ({
-          ...workspace,
-          name: `Chat${workspace.name}`,
+        {
+          path: 'models',
+          name: 'ChatModels',
           component: ChatPage,
-        })),
+          meta: { chatWorkspace: 'providers' as const }
+        },
+        {
+          path: 'onboarding',
+          name: 'ChatOnboarding',
+          component: ChatPage,
+          meta: { chatWorkspace: 'onboarding' as const }
+        },
         {
           path: ':conversationId',
           name: 'ChatDetail',

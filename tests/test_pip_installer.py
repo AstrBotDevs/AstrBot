@@ -1005,13 +1005,16 @@ def test_ensure_plugin_dependencies_preferred_skips_desktop_core_lock_modules(
     assert preferred_calls == [{"cua_agent"}]
 
 
-def test_iter_requirement_lines_expands_nested_requirement_files(tmp_path):
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_iter_requirement_lines_expands_nested_requirement_files(
+    tmp_path: Path, encoding: str
+) -> None:
     base_requirements = tmp_path / "base.txt"
-    base_requirements.write_text("demo-package==1.0\n", encoding="utf-8")
+    base_requirements.write_text("demo-package==1.0\n", encoding=encoding)
     requirements_path = tmp_path / "requirements.txt"
     requirements_path.write_text(
         "# comment\n-r base.txt\n--extra-index-url https://example.com/simple\n",
-        encoding="utf-8",
+        encoding=encoding,
     )
 
     lines = list(requirements_utils._iter_requirement_lines(str(requirements_path)))

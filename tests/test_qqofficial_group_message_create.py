@@ -3,7 +3,7 @@ import base64
 import re
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import botpy
 import botpy.message
@@ -13,7 +13,7 @@ from PIL import Image as PILImage
 
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import At, Image, Plain, Reply
-from astrbot.api.platform import AstrBotMessage, Group, PlatformMetadata
+from astrbot.api.platform import AstrBotMessage, Group, MessageMember, PlatformMetadata
 from astrbot.core.message.mention_render import follow_up_text
 from astrbot.core.message.message_event_result import (
     MessageEventResult,
@@ -1247,3 +1247,50 @@ async def test_guild_channel_does_not_generate_placeholder_mention():
         None,
     )
     assert follow_up_text(event) == ("channel text", None)
+
+
+@pytest.mark.asyncio
+async def test_qqofficial_none_raw_message_raises_and_suppresses_after_send_hook(
+    monkeypatch,
+):
+    """#11725: unroutable raw_message=None must fail loudly and skip OnAfterMessageSent."""
+    abm = AstrBotMessage()
+    abm.type = MessageType.FRIEND_MESSAGE
+    abm.self_id, abm.session_id, abm.message_id = "bot", "u1", "m1"
+    abm.sender = MessageMember("u1", "User")
+    abm.message, abm.message_str, abm.raw_message = [Plain("hi")], "hi", None
+    event = QQOfficialMessageEvent(
+        "hi", abm, SimpleNamespace(name="qq_official", id="qq"), "u1", MagicMock()
+    )
+    event.trace = MagicMock()
+
+    with pytest.raises(ValueError):
+        await event.send(MessageChain([Plain("reply")]))
+    assert event.send_buffer is None and event._has_send_oper is False
+
+    stage = RespondStage()
+    stage.config, stage.platform_settings = {"provider_settings": {}}, {}
+    stage.enable_seg, stage.only_llm_result = False, False
+    hook = AsyncMock(return_value=False)
+    monkeypatch.setattr("astrbot.core.pipeline.respond.stage.call_event_hook", hook)
+
+    event.set_result(MessageEventResult(chain=[Plain("reply")]))
+    send_spy = AsyncMock(wraps=event.send)
+    event.send = send_spy
+    await stage.process(event)
+    assert send_spy.await_count == 1
+    hook.assert_not_awaited()
+    assert event.get_result() is None
+
+    async def stream():
+        yield MessageChain([Plain("chunk")])
+
+    event.set_result(
+        MessageEventResult()
+        .set_result_content_type(ResultContentType.STREAMING_RESULT)
+        .set_async_stream(stream())
+    )
+    with pytest.raises(ValueError):
+        await stage.process(event)
+    assert event.send_buffer is None
+    event.trace.record.assert_not_called()
