@@ -140,6 +140,7 @@ class AstrBotExporter:
         sqlite_db_path: Path | None = None
         if (
             type(self)._export_main_database is AstrBotExporter._export_main_database
+            and "_export_main_database" not in self.__dict__
             and isinstance(db_path, (str, Path))
             and (raw_db_path := str(db_path))
             and raw_db_path != ":memory:"
@@ -327,7 +328,9 @@ class AstrBotExporter:
                     try:
                         os.remove(zip_path)
                     except OSError as remove_err:
-                        logger.warning(f"清理失败的备份文件出错: {remove_err}")
+                        logger.warning(
+                            f"Failed to remove partial backup archive: {remove_err}"
+                        )
                 if isinstance(e, Exception):
                     logger.error(f"备份导出失败: {e}")
                 raise
@@ -336,7 +339,9 @@ class AstrBotExporter:
                 try:
                     snapshot_dir.cleanup()
                 except OSError as cleanup_err:
-                    logger.warning(f"清理临时 FAISS 快照目录出错: {cleanup_err}")
+                    logger.warning(
+                        f"Failed to clean up temporary FAISS snapshot directory: {cleanup_err}"
+                    )
 
     def _export_all_sync(
         self,
@@ -553,11 +558,11 @@ class AstrBotExporter:
                                 result.close()
                             session.expunge_all()
                         except Exception as e:
-                            logger.warning(f"导出表 {table_name} 失败: {e}")
+                            logger.warning(f"Failed to export table {table_name}: {e}")
                             raise
                         write_bytes(b"\n  ]" if row_count else b"]")
                         table_counts[table_name] = row_count
-                        logger.debug(f"导出表 {table_name}: {row_count} 条记录")
+                        logger.debug(f"Exported table {table_name}: {row_count} rows")
                     write_bytes(b"\n}\n")
         finally:
             sync_engine.dispose()
