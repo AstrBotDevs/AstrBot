@@ -364,12 +364,17 @@ class AiocqhttpAdapter(Platform):
                 at_parts = []
 
                 for m in m_group:
-                    qq_raw = (m.get("data") or {}).get("qq")
+                    data = m.get("data")
+                    qq_raw = data.get("qq") if isinstance(data, dict) else None
                     if qq_raw in (None, ""):
                         continue
                     qq = str(qq_raw)
                     if qq == "all":
                         abm.message.append(At(qq="all", name="全体成员"))
+                        continue
+                    try:
+                        user_id = int(qq)
+                    except ValueError:
                         continue
 
                     nickname = ""
@@ -378,7 +383,7 @@ class AiocqhttpAdapter(Platform):
                         at_info = await self.bot.call_action(
                             action="get_group_member_info",
                             group_id=event.group_id,
-                            user_id=int(qq),
+                            user_id=user_id,
                             no_cache=False,
                             **routing_params,
                         )
@@ -389,7 +394,7 @@ class AiocqhttpAdapter(Platform):
                                     stranger_info = (
                                         await self.bot.call_action(
                                             action="get_stranger_info",
-                                            user_id=int(qq),
+                                            user_id=user_id,
                                             no_cache=False,
                                             **routing_params,
                                         )

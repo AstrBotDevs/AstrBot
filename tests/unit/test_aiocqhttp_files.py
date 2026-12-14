@@ -101,7 +101,8 @@ async def test_at_segment_preserved_when_group_member_lookup_fails():
             "sender": {"user_id": 456, "nickname": "Tester"},
             "message_id": 2,
             "message": [
-                {"type": "at", "data": None},
+                {"type": "at", "data": "bad"},
+                {"type": "at", "data": {"qq": "abc"}},
                 {"type": "at", "data": {"qq": "123"}},
                 {"type": "at", "data": {"qq": "999999"}},
                 {"type": "at", "data": {"qq": "888888"}},
@@ -125,7 +126,7 @@ async def test_at_segment_preserved_when_group_member_lookup_fails():
         ("999999", ""),
         ("888888", "Alice"),
     ]
-    assert "hello" in result.message_str and "@Alice(888888)" in result.message_str
+    assert result.message_str == " @Alice(888888) hello"
 
     adapter.bot = SimpleNamespace(
         call_action=AsyncMock(side_effect=asyncio.CancelledError)
