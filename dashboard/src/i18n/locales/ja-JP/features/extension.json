@@ -134,8 +134,9 @@
       "kind": "実行方式",
       "native": "プロセス内",
       "uptime": "稼働時間",
+      "abnormal": "異常あり",
       "states": {
-        "ready": "実行中",
+        "ready": "正常稼働",
         "starting": "起動中",
         "stopped": "停止中",
         "failed": "読み込み失敗",

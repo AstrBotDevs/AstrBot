@@ -8,6 +8,7 @@ const props = defineProps<{ pluginId: string }>();
 const { locale } = useI18n();
 const { tm } = useModuleI18n("features/extension");
 const status = ref<PluginRuntimeStatus>();
+const expanded = ref(false);
 const loading = ref(false);
 const unavailable = ref(false);
 const controller = new AbortController();
@@ -47,10 +48,21 @@ const colors = {
   stopped: "secondary",
   starting: "info",
   restarting: "warning",
-  disconnected: "warning",
+  disconnected: "error",
   circuit_open: "error",
   failed: "error",
 };
+const stateLabel = computed(() => {
+  const state = status.value?.state;
+  if (!state || unavailable.value) return tm("status.unknown");
+  if (
+    !expanded.value &&
+    ["failed", "disconnected", "circuit_open"].includes(state)
+  ) {
+    return tm("detail.runtime.abnormal");
+  }
+  return tm(`detail.runtime.states.${state}`);
+});
 const metrics = ["active", "total", "failed", "cancelled"] as const;
 const runner = computed(() => status.value?.runner);
 const error = computed(() => status.value?.last_error);
@@ -90,34 +102,31 @@ function duration(seconds: number) {
 
 <template>
   <section class="runtime">
-    <div class="d-flex align-center flex-wrap ga-2 mb-3">
-      <v-icon color="primary" icon="mdi-pulse" size="20" />
-      <h3 class="text-subtitle-1 font-weight-bold">
-        {{ tm("detail.runtime.title") }}
-      </h3>
-      <v-chip
-        v-if="status && !unavailable"
-        size="small"
-        :color="colors[status.state]"
+    <h3 class="text-subtitle-1 font-weight-bold" :class="{ 'mb-3': expanded }">
+      <button
+        type="button"
+        class="d-flex align-center ga-2 w-100"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
       >
-        {{ tm(`detail.runtime.states.${status.state}`) }}
-      </v-chip>
-      <v-spacer />
-      <v-btn
-        icon="mdi-refresh"
-        size="small"
-        variant="text"
-        :title="tm('detail.runtime.refresh')"
-        :aria-label="tm('detail.runtime.refresh')"
-        :loading="loading"
-        @click="refresh"
-      />
-    </div>
-    <p v-if="unavailable" role="status">
-      {{ tm("detail.runtime.unavailable") }}
-    </p>
-    <v-progress-linear v-else-if="!status" indeterminate color="primary" />
-    <template v-else>
+        <v-icon color="primary" icon="mdi-pulse" size="20" />
+        {{ tm("detail.runtime.title") }}
+        <v-chip
+          v-if="status || unavailable"
+          size="small"
+          :color="status && !unavailable ? colors[status.state] : 'secondary'"
+        >
+          {{ stateLabel }}
+        </v-chip>
+        <v-progress-circular v-else indeterminate size="16" width="2" />
+        <v-spacer />
+        <v-icon
+          :icon="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+          size="20"
+        />
+      </button>
+    </h3>
+    <template v-if="expanded && status && !unavailable">
       <p
         v-if="['circuit_open', 'disconnected'].includes(status.state)"
         class="mb-3"
@@ -230,8 +239,26 @@ function duration(seconds: number) {
           <time>{{ dateFormat.format(error.at * 1000) }}</time>
         </div>
       </div>
-      <p class="note mt-3">{{ tm("detail.runtime.sampling") }}</p>
     </template>
+    <div
+      v-if="expanded && (status || unavailable)"
+      class="d-flex align-center ga-2 mt-3"
+    >
+      <p v-if="unavailable" role="status">
+        {{ tm("detail.runtime.unavailable") }}
+      </p>
+      <p v-else class="note">{{ tm("detail.runtime.sampling") }}</p>
+      <v-spacer />
+      <v-btn
+        icon="mdi-refresh"
+        size="small"
+        variant="text"
+        :title="tm('detail.runtime.refresh')"
+        :aria-label="tm('detail.runtime.refresh')"
+        :loading="loading"
+        @click="refresh"
+      />
+    </div>
   </section>
 </template>
 
@@ -239,6 +266,11 @@ function duration(seconds: number) {
 .runtime {
   grid-column: 1 / -1;
   font-variant-numeric: tabular-nums;
+}
+button {
+  min-height: 40px;
+  color: inherit;
+  font: inherit;
 }
 .facts,
 .runner {

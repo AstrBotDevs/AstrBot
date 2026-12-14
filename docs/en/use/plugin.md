@@ -133,7 +133,7 @@ The following settings control different things:
 
 ### Check plugin runtime status
 
-Open a plugin under **Plugins → Installed**, then select **Info → Runtime**. The page refreshes the snapshot from Core every five seconds. You can also use the refresh button.
+Open a plugin under **Plugins → Installed** and select **Info**. The **Runtime** row is collapsed by default and refreshes every five seconds. Expand it to view call counts and versions or to refresh manually. If the badge says **Unhealthy**, expand the row to see whether the plugin failed to load, is waiting to reconnect, or has an open circuit.
 
 ![Plugin runtime status and SDK versions](./images/plugin-runtime-en.png)
 
