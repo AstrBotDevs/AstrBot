@@ -1,3 +1,4 @@
+import asyncio
 import random
 import re
 import time
@@ -17,6 +18,8 @@ from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ..context import PipelineContext
 from ..stage import Stage, register_stage, registered_stages
+
+_DUAL_OUTPUT_RENDER_TIMEOUT = 3.0
 
 
 @register_stage
@@ -329,7 +332,7 @@ class ResultDecorateStage(Stage):
                         ),
                     )
 
-            has_dual_output = False
+            dual_audio_indices: set[int] = set()
             tts_failed = False
             if should_tts and tts_provider:
                 dual_output = self.ctx.astrbot_config["provider_tts_settings"][
@@ -374,8 +377,8 @@ class ResultDecorateStage(Stage):
                                 ),
                             )
                             if dual_output:
+                                dual_audio_indices.add(len(new_chain) - 1)
                                 new_chain.append(comp)
-                                has_dual_output = True
                         except Exception:
                             tts_failed = True
                             logger.error(traceback.format_exc())
@@ -392,13 +395,14 @@ class ResultDecorateStage(Stage):
                 else result.use_t2i_
             )
             # Leave the fallback text intact if any segment failed to synthesize.
+            has_dual_output = bool(dual_audio_indices)
             if use_t2i and not tts_failed and (not should_tts or has_dual_output):
                 parts = []
                 records = []
-                for comp in result.chain:
+                for index, comp in enumerate(result.chain):
                     if isinstance(comp, Plain):
                         parts.append("\n\n" + comp.text)
-                    elif has_dual_output and isinstance(comp, Record):
+                    elif index in dual_audio_indices and isinstance(comp, Record):
                         records.append(comp)
                     else:
                         break
@@ -407,7 +411,7 @@ class ResultDecorateStage(Stage):
                     render_start = time.time()
                     image = None
                     try:
-                        url = await html_renderer.render_t2i(
+                        render = html_renderer.render_t2i(
                             plain_str,
                             return_url=True,
                             use_network=self.t2i_use_network,
@@ -415,6 +419,18 @@ class ResultDecorateStage(Stage):
                             endpoint=self.ctx.astrbot_config.get("t2i_endpoint")
                             or None,
                         )
+                        if has_dual_output and self.t2i_use_network:
+                            try:
+                                url = await asyncio.wait_for(
+                                    render, timeout=_DUAL_OUTPUT_RENDER_TIMEOUT
+                                )
+                            except TimeoutError:
+                                logger.warning(
+                                    "Remote rendering timed out. Sending audio and text."
+                                )
+                                url = None
+                        else:
+                            url = await render
                         if url:
                             callback_api_base = self.ctx.astrbot_config[
                                 "callback_api_base"
@@ -438,13 +454,17 @@ class ResultDecorateStage(Stage):
                         # Dual output still needs the normal long-message forwarding check.
                         if not has_dual_output:
                             return
-                    if time.time() - render_start > 3:
-                        logger.warning(
-                            "Text-to-image rendering took more than 3 seconds. Disable "
-                            "text-to-image mode in the WebUI if it is too slow.",
-                        )
                     if image is not None:
+                        if time.time() - render_start > 3:
+                            logger.warning(
+                                "Text-to-image rendering took more than 3 seconds. Disable "
+                                "text-to-image mode in the WebUI if it is too slow.",
+                            )
                         if has_dual_output:
+                            # KOOK displays the TTS source text as the audio card title.
+                            if event.get_platform_name() == "kook":
+                                for record in records:
+                                    record.text = None
                             # Keep audio and any attachments after the rendered text.
                             result.chain[: len(records) + len(parts)] = [
                                 *records,
