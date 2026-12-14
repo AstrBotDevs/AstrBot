@@ -1216,3 +1216,27 @@ async def test_compression_failure_drops_old_rounds_instead_of_resending_history
     assert result[0].role == "user"
     assert result == messages[-len(result):]
     assert manager.token_counter.count_tokens(result) <= 50
+
+
+@pytest.mark.asyncio
+async def test_compression_failure_keeps_trusted_usage_for_fallback_drop():
+    class FailingCompressor:
+        async def __call__(self, messages):
+            raise RuntimeError("413 payload too large")
+
+        def should_compress(self, messages, tokens, max_tokens):
+            return tokens > max_tokens
+
+    manager = ContextManager(
+        ContextConfig(max_context_tokens=50, custom_compressor=FailingCompressor())
+    )
+    messages = [
+        Message(role=role, content=role[0] * 4)
+        for _ in range(5)
+        for role in ("user", "assistant")
+    ]
+
+    result = await manager.process(messages, trusted_token_usage=1000)
+
+    assert result == messages[-2:]
+    assert manager.token_counter.count_tokens(result) <= 50

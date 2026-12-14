@@ -114,9 +114,12 @@ class ContextManager:
         """
         logger.debug("Compress triggered, starting compression...")
 
+        local_tokens_before = self.token_counter.count_tokens(messages)
+        compression_failed = False
         try:
             messages = await self.compressor(messages)
         except Exception as e:
+            compression_failed = True
             logger.error(
                 "Context compression failed, dropping the oldest rounds instead: %s",
                 e,
@@ -125,6 +128,14 @@ class ContextManager:
 
         # double check
         tokens_after_summary = self.token_counter.count_tokens(messages)
+        trusted_gap = 0
+        if compression_failed:
+            # The compression call did not produce a smaller list, so the local
+            # estimate can be far below the trusted provider usage that
+            # triggered this path. Carry that gap through every recount or the
+            # fallback would stop dropping while the provider still rejects it.
+            trusted_gap = max(0, prev_tokens - local_tokens_before)
+            tokens_after_summary += trusted_gap
 
         # calculate compress rate
         compress_rate = (tokens_after_summary / self.config.max_context_tokens) * 100
@@ -172,7 +183,7 @@ class ContextManager:
                 messages = system_messages + [
                     msg for rnd in rounds[dropped_rounds:] for msg in rnd
                 ]
-                tokens = self.token_counter.count_tokens(messages)
+                tokens = self.token_counter.count_tokens(messages) + trusted_gap
         if incremental_tokens and dropped_rounds:
             messages = system_messages + [
                 msg for rnd in rounds[dropped_rounds:] for msg in rnd
