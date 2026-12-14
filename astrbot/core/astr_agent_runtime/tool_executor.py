@@ -42,6 +42,7 @@ from astrbot.core.message.message_event_result import (
 )
 from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
 from astrbot.core.provider.register import llm_tools
+from astrbot.core.star.agent_capabilities import filter_tools
 from astrbot.core.star.tool_execution import call_local_llm_tool
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
@@ -328,6 +329,8 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 toolset.add_tool(registered_tool)
         for runtime_tool in runtime_computer_tools.values():
             toolset.add_tool(runtime_tool)
+        # The session's plugin selection must bound delegated tools too.
+        toolset = filter_tools(event, toolset)
         return None if toolset.empty() else toolset
 
     @classmethod

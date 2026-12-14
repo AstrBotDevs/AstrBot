@@ -264,6 +264,52 @@ def test_build_handoff_toolset_keeps_permission_guards_for_default_tools(runtime
     )
 
 
+def test_build_handoff_toolset_respects_session_plugin_policy(monkeypatch):
+    """A handoff subagent must not inherit tools from disabled or unselected plugins."""
+    from astrbot.core.star.star import star_map
+
+    mgr = FunctionToolManager()
+    disabled_tool = FunctionTool(
+        name="plugin_write",
+        description="write a file",
+        parameters={"type": "object", "properties": {}},
+        handler_module_path="plugins.file_tools.main",
+    )
+    enabled_tool = FunctionTool(
+        name="plugin_read",
+        description="read a file",
+        parameters={"type": "object", "properties": {}},
+        handler_module_path="plugins.other.main",
+    )
+    handoff = HandoffTool(Agent(name="child"))
+    mgr.func_list = [disabled_tool, enabled_tool, handoff]
+
+    monkeypatch.setitem(
+        star_map,
+        "plugins.file_tools.main",
+        SimpleNamespace(name="file_tools", plugin_id="file_tools", reserved=False),
+    )
+    monkeypatch.setitem(
+        star_map,
+        "plugins.other.main",
+        SimpleNamespace(name="other_plugin", plugin_id="other_plugin", reserved=False),
+    )
+
+    event = _DummyEvent()
+    event.plugins_name = ["other_plugin"]
+    context = SimpleNamespace(
+        get_config=lambda **_kwargs: {"provider_settings": {}},
+        get_llm_tool_manager=lambda: mgr,
+    )
+    run_context = ContextWrapper(context=SimpleNamespace(event=event, context=context))
+
+    toolset = FunctionToolExecutor._build_handoff_toolset(run_context, tools=None)
+
+    assert toolset is not None
+    assert toolset.get_tool("plugin_write") is None
+    assert toolset.get_tool("plugin_read") is not None
+
+
 @pytest.mark.asyncio
 async def test_collect_handoff_image_urls_normalizes_filters_and_appends_event_image(
     monkeypatch: pytest.MonkeyPatch,
