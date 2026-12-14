@@ -192,6 +192,8 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 if active_event_registry.get_background_stop_signal(event).is_set():
                     return
             task_id = uuid.uuid4().hex
+            # The SDK may reuse the run context before the background task starts.
+            run_context = copy(run_context)
 
             async def _run_in_background() -> None:
                 try:
