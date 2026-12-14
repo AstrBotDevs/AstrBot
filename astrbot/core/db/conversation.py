@@ -996,54 +996,58 @@ class ConversationStore:
                 raise ConversationConflictError("Execution already finished")
             batch_finishes.add((kind, payload[key]))
 
-    async def _prune_superseded_context(self, session, conv) -> None:
-        """Reclaim superseded baseline bodies while retaining active execution baselines.
+    async def prune_superseded_context(self, session, conv=None) -> None:
+        """Reclaim superseded non-user baseline bodies while retaining active execution baselines.
 
         Args:
-            session: The append transaction, including its new lifecycle events.
-            conv: Conversation with its updated baseline pointer.
+            session: The active transaction, including any new lifecycle events.
+            conv: Optional conversation to scope cleanup to; None prunes across all conversations.
         """
         await session.flush()
         # A baseline owns [seq, next rebase). Restrict reference checks to that
         # segment and use the partial indexes instead of scanning execution history.
         # Unary + removes VARCHAR affinity so JSON expression indexes can match
         # the reference value, rather than only their conversation prefix.
+        owner_filter = "old.conversation_ref=:owner AND " if conv is not None else ""
+        owner_ref = ":owner" if conv is not None else "old.conversation_ref"
+        params = {"owner": conv.id} if conv is not None else {}
         await session.execute(
-            text("""UPDATE conversation_events AS old INDEXED BY ix_context_rebased_live
+            text(f"""UPDATE conversation_events AS old INDEXED BY ix_context_rebased_live
             SET payload=NULL
-            WHERE old.conversation_ref=:owner AND old.type='context.rebased'
+            WHERE {owner_filter}old.type='context.rebased'
               AND old.payload IS NOT NULL
+              AND json_extract(old.payload,'$.origin') IS NOT 'user'
               AND old.seq < (SELECT seq FROM conversation_events
-                  WHERE conversation_ref=:owner AND type='context.rebased'
+                  WHERE conversation_ref={owner_ref} AND type='context.rebased'
                   ORDER BY seq DESC LIMIT 1)
               AND NOT EXISTS (
                   SELECT 1 FROM conversation_events AS context
                   JOIN conversation_events AS started INDEXED BY ix_context_turn_started
-                    ON started.conversation_ref=:owner AND started.type='turn.started'
+                    ON started.conversation_ref={owner_ref} AND started.type='turn.started'
                    AND json_extract(started.payload,'$.base_leaf_event_id')=+context.event_id
-                  WHERE context.conversation_ref=:owner AND context.seq >= old.seq
+                  WHERE context.conversation_ref={owner_ref} AND context.seq >= old.seq
                     AND context.seq < (SELECT seq FROM conversation_events
-                        WHERE conversation_ref=:owner AND type='context.rebased'
+                        WHERE conversation_ref={owner_ref} AND type='context.rebased'
                           AND seq > old.seq ORDER BY seq LIMIT 1)
                     AND NOT EXISTS (
                         SELECT 1 FROM conversation_events AS finished
-                        WHERE finished.conversation_ref=:owner AND finished.type='turn.finished'
+                        WHERE finished.conversation_ref={owner_ref} AND finished.type='turn.finished'
                           AND json_extract(finished.payload,'$.turn_id')=+started.event_id))
               AND NOT EXISTS (
                   SELECT 1 FROM conversation_events AS context
                   JOIN conversation_events AS started INDEXED BY ix_context_request_started
-                    ON started.conversation_ref=:owner AND started.type='request.started'
+                    ON started.conversation_ref={owner_ref} AND started.type='request.started'
                    AND json_extract(started.payload,'$.context_leaf_event_id')=+context.event_id
-                  WHERE context.conversation_ref=:owner AND context.seq >= old.seq
+                  WHERE context.conversation_ref={owner_ref} AND context.seq >= old.seq
                     AND context.seq < (SELECT seq FROM conversation_events
-                        WHERE conversation_ref=:owner AND type='context.rebased'
+                        WHERE conversation_ref={owner_ref} AND type='context.rebased'
                           AND seq > old.seq ORDER BY seq LIMIT 1)
                     AND NOT EXISTS (
                         SELECT 1 FROM conversation_events AS finished
-                        WHERE finished.conversation_ref=:owner AND finished.type='request.finished'
+                        WHERE finished.conversation_ref={owner_ref} AND finished.type='request.finished'
                           AND json_extract(finished.payload,'$.request_id')=+started.event_id))
             """),
-            {"owner": conv.id},
+            params,
         )
 
     async def append(
@@ -1093,6 +1097,7 @@ class ConversationStore:
                     WHERE conversation_ref=conversations_v3.id
                       AND type='context.rebased'
                       AND payload IS NOT NULL
+                      AND json_extract(payload,'$.origin') IS NOT 'user'
                 ) AS has_live_rebase"""),
             )
             if len(event_ids) == 1:
@@ -1241,7 +1246,7 @@ class ConversationStore:
                 committed.append(event)
                 if kind in CONTEXT_TYPES:
                     leaf_event_id = event.event_id
-                if kind == "context.rebased":
+                if kind == "context.rebased" and payload.get("origin") != "user":
                     has_live_rebase = True
             if rows:
                 await session.execute(insert(ConversationEvent).values(rows))
@@ -1260,7 +1265,7 @@ class ConversationStore:
                 event.type in {"context.rebased", "turn.finished", "request.finished"}
                 for event in committed
             ):
-                await self._prune_superseded_context(session, conv)
+                await self.prune_superseded_context(session, conv)
             return ConversationAppendResult(committed)
 
     async def events(
@@ -1435,6 +1440,7 @@ class ConversationStore:
                     )
             conv.updated_at = datetime.now(UTC)
             session.add(conv)
+            await self.prune_superseded_context(session, conv)
 
     async def rewind_webchat(
         self, cid: str, message_id: int, *, expected_head, expected_leaf, content=None
@@ -1542,6 +1548,7 @@ class ConversationStore:
                 turn_id=new_event_id(),
             )
             session.add_all([conv, replacement])
+            await self.prune_superseded_context(session, conv)
             return replacement
 
     async def has_records(self, *, umo: str, cid: str | None = None) -> bool:

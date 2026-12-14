@@ -190,7 +190,11 @@ class ConversationEventWriter:
                 return acknowledged
             previous_context_seq = self._context_seq
             await self._acknowledge(committed)
-            if context_change and acknowledged.seq > previous_context_seq:
+            if (
+                context_change
+                and acknowledged.seq > previous_context_seq
+                and acknowledged.payload is not None
+            ):
                 # Direct appends bypass staging. Remember their raw temporary
                 # bodies too, so a later history save does not record them again.
                 messages = (
