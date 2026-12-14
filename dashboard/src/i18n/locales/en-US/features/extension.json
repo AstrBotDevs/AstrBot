@@ -134,8 +134,9 @@
       "kind": "Runtime type",
       "native": "In process",
       "uptime": "Uptime",
+      "abnormal": "Unhealthy",
       "states": {
-        "ready": "Running",
+        "ready": "Healthy",
         "starting": "Starting",
         "stopped": "Stopped",
         "failed": "Load failed",

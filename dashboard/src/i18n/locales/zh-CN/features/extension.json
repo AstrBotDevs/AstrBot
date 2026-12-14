@@ -134,8 +134,9 @@
       "kind": "运行方式",
       "native": "进程内",
       "uptime": "运行时长",
+      "abnormal": "运行异常",
       "states": {
-        "ready": "运行中",
+        "ready": "运行正常",
         "starting": "启动中",
         "stopped": "已停止",
         "failed": "加载失败",
