@@ -467,7 +467,10 @@ def test_qq_interaction_falls_back_to_native_button_fields() -> None:
     "client_class",
     [QQOfficialBotClient, QQOfficialWebhookBotClient],
 )
-async def test_qq_clients_acknowledge_and_dispatch_button_clicks(client_class) -> None:
+@pytest.mark.parametrize("accepted", [True, False, None])
+async def test_qq_clients_acknowledge_and_dispatch_button_clicks(
+    client_class, accepted
+) -> None:
     client = client_class(
         intents=botpy.Intents(interaction=True),
         bot_log=False,
@@ -477,13 +480,15 @@ async def test_qq_clients_acknowledge_and_dispatch_button_clicks(client_class) -
         platform = SimpleNamespace(
             remember_session_scene=Mock(),
             create_event=Mock(side_effect=lambda message: message),
-            commit_event=Mock(),
+            commit_event=Mock(return_value=accepted),
         )
         client.set_platform(platform)
 
         await client.on_interaction_create(_make_interaction())
 
-        client.api.on_interaction_result.assert_awaited_once_with("interaction-1", 0)
+        client.api.on_interaction_result.assert_awaited_once_with(
+            "interaction-1", 1 if accepted is False else 0
+        )
         platform.remember_session_scene.assert_called_once_with("group-1", "group")
         event = platform.commit_event.call_args.args[0]
         assert isinstance(event.message[0], ButtonInteraction)

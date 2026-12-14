@@ -44,6 +44,29 @@ from astrbot.core.platform.sources.qqofficial_webhook.qo_webhook_adapter import 
 )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("client_class", [QQOfficialBotClient, QQOfficialWebhookBotClient])
+async def test_qq_rejected_message_sends_terminal_without_breaking_callback(client_class):
+    event = MagicMock()
+    event.send = AsyncMock()
+    event.plain_result.return_value = MessageChain().message("busy")
+    platform = SimpleNamespace(
+        remember_session_message_id=MagicMock(),
+        create_event=MagicMock(return_value=event),
+        commit_event=MagicMock(return_value=False),
+    )
+    client = client_class(intents=botpy.Intents(), bot_log=False)
+    client.set_platform(platform)
+    message = SimpleNamespace(session_id="group-1", message_id="message-1")
+    try:
+        await client._commit(message)
+        event.send.assert_awaited_once_with(event.plain_result.return_value)
+        event.send.side_effect = RuntimeError("send unavailable")
+        await client._commit(message)
+    finally:
+        await client.close()
+
+
 def _make_group_payload(
     *,
     message_id: str = "msg-1",

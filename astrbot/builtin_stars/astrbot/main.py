@@ -121,10 +121,11 @@ class Main(star.Star):
                 new_event.is_wake = False
                 new_event.is_at_or_wake_command = False
                 new_event._extras = dict(event.get_extra())
+                new_event.set_extra("_event_bus_control", True)
                 if prepare_group_context:
                     pending_follow_up = new_event
                 else:
-                    self.context.get_event_queue().put_nowait(new_event)
+                    await self.context.get_event_queue().put(new_event)
                 event.stop_event()
                 controller.stop()
 
@@ -185,7 +186,7 @@ class Main(star.Star):
                     finally:
                         prepare_group_context = False
                         if pending_follow_up is not None:
-                            self.context.get_event_queue().put_nowait(pending_follow_up)
+                            await self.context.get_event_queue().put(pending_follow_up)
                     yield reply
                 await completion
             except TimeoutError:

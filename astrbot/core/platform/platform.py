@@ -8,6 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
+from astrbot.core import logger
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.utils.metrics import Metric
 
@@ -147,9 +148,33 @@ class Platform(abc.ABC):
             )
         )
 
-    def commit_event(self, event: AstrMessageEvent) -> None:
-        """提交一个事件到事件队列。"""
-        self._event_queue.put_nowait(event)
+    def commit_event(self, event: AstrMessageEvent) -> bool:
+        """Submit an event without letting queue overload break an adapter.
+
+        Returns whether the event was accepted. Legacy synchronous callers may
+        continue to ignore the return value; rejected events are traced and
+        logged, and callers that can respond to users can surface a terminal.
+        """
+        try:
+            self._event_queue.put_nowait(event)
+        except asyncio.QueueFull:
+            queue_closed = bool(getattr(self._event_queue, "closed", False))
+            error = (
+                "AstrBot is stopping; the event was not accepted."
+                if queue_closed
+                else "AstrBot is busy; the event queue is full. Please try again."
+            )
+            event.trace.record(
+                "pipeline_end",
+                status="cancelled" if queue_closed else "overloaded",
+                error=error,
+            )
+            logger.warning(
+                f"Rejected event from platform {event.get_platform_id()} "
+                f"({event.unified_msg_origin}): {error}"
+            )
+            return False
+        return True
 
     def create_event(self, message: AstrBotMessage) -> AstrMessageEvent:
         """Creates a message event for this platform.

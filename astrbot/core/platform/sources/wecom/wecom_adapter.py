@@ -86,7 +86,7 @@ class WecomServer:
             config["corpid"].strip(),
         )
 
-        self.callback: Callable[[BaseMessage], Awaitable[None]] | None = None
+        self.callback: Callable[[BaseMessage], Awaitable[bool | None]] | None = None
         self.shutdown_event = asyncio.Event()
 
     async def verify(self, request):
@@ -121,7 +121,7 @@ class WecomServer:
         """内部服务器的 POST 回调入口"""
         return await self.handle_callback(request)
 
-    async def handle_callback(self, request) -> str:
+    async def handle_callback(self, request) -> str | FastAPIResponse:
         """处理回调请求，可被统一 webhook 入口复用
 
         Args:
@@ -143,8 +143,12 @@ class WecomServer:
             msg = cast(BaseMessage, parse_message(xml))
             logger.info(f"解析成功: {msg}")
 
-            if self.callback:
-                await self.callback(msg)
+            if self.callback is not None and await self.callback(msg) is False:
+                return FastAPIResponse(
+                    content="AstrBot is busy processing messages. Please try again shortly.",
+                    status_code=503,
+                    media_type="text/plain",
+                )
 
         return "success"
 
@@ -210,7 +214,7 @@ class WecomPlatformAdapter(Platform):
 
         self.client.__setattr__("API_BASE_URL", self.api_base_url)
 
-        async def callback(msg: BaseMessage) -> None:
+        async def callback(msg: BaseMessage) -> bool | None:
             if msg.type == "unknown" and msg._data["Event"] == "kf_msg_or_event":
 
                 def get_latest_msg_item() -> dict | None:
@@ -231,9 +235,13 @@ class WecomPlatformAdapter(Platform):
                     get_latest_msg_item,
                 )
                 if msg_new:
-                    await self.convert_wechat_kf_message(msg_new)
-                return
-            await self.convert_message(msg)
+                    result = await self.convert_wechat_kf_message(
+                        msg_new, report_admission=True
+                    )
+                    return result is not False
+                return None
+            result = await self.convert_message(msg, report_admission=True)
+            return result is not False
 
         self.server.callback = callback
 
@@ -350,7 +358,9 @@ class WecomPlatformAdapter(Platform):
         else:
             return await self.server.handle_callback(request)
 
-    async def convert_message(self, msg: BaseMessage) -> AstrBotMessage | None:
+    async def convert_message(
+        self, msg: BaseMessage, *, report_admission: bool = False
+    ) -> AstrBotMessage | bool | None:
         abm = AstrBotMessage()
         if isinstance(msg, TextMessage):
             abm.message_str = msg.content
@@ -456,10 +466,14 @@ class WecomPlatformAdapter(Platform):
 
         self.agent_id = abm.self_id
         logger.info(f"abm: {abm}")
-        await self.handle_msg(abm)
+        accepted = await self.handle_msg(abm)
+        if report_admission and not accepted:
+            return False
         return abm
 
-    async def convert_wechat_kf_message(self, msg: dict) -> AstrBotMessage | None:
+    async def convert_wechat_kf_message(
+        self, msg: dict, *, report_admission: bool = False
+    ) -> AstrBotMessage | bool | None:
         msgtype = msg.get("msgtype")
         external_userid = cast(str, msg.get("external_userid"))
         abm = AstrBotMessage()
@@ -501,7 +515,9 @@ class WecomPlatformAdapter(Platform):
                         )
                     ]
                     abm.message_str = action_id
-                    await self.handle_msg(abm)
+                    accepted = await self.handle_msg(abm)
+                    if report_admission and not accepted:
+                        return False
                     return abm
             if self._is_duplicate_wechat_kf_text_message(abm.session_id, text):
                 logger.debug(
@@ -578,7 +594,9 @@ class WecomPlatformAdapter(Platform):
         else:
             logger.warning(f"未实现的微信客服消息事件: {msg}")
             return
-        await self.handle_msg(abm)
+        accepted = await self.handle_msg(abm)
+        if report_admission and not accepted:
+            return False
         return abm
 
     def create_event(self, message: AstrBotMessage) -> WecomPlatformEvent:
@@ -598,8 +616,8 @@ class WecomPlatformAdapter(Platform):
             client=self.client,
         )
 
-    async def handle_msg(self, message: AstrBotMessage) -> None:
-        self.commit_event(self.create_event(message))
+    async def handle_msg(self, message: AstrBotMessage) -> bool:
+        return self.commit_event(self.create_event(message))
 
     def get_client(self) -> WeChatClient:
         return self.client
