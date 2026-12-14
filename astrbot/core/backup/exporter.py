@@ -44,6 +44,8 @@ EXCLUDED_CACHE_DIR_NAMES = frozenset(
 )
 # Temporary/media cache directory names under plugins and plugin_data
 EXCLUDED_PLUGIN_CACHE_DIR_NAMES = frozenset({"cache", ".cache"})
+# Bytecode and transient runtime PID files skipped during directory export
+EXCLUDED_TRANSIENT_FILE_SUFFIXES = (".pyc", ".pyo", ".pid")
 # Maximum number of skipped-file samples included in the summary warning
 SKIPPED_FILE_SAMPLE_LIMIT = 5
 
@@ -492,8 +494,8 @@ class AstrBotExporter:
                     ]
 
                     for file in files:
-                        # Skip .pyc / .pyo bytecode files
-                        if file.endswith((".pyc", ".pyo")):
+                        # Skip bytecode and transient runtime PID files
+                        if file.endswith(EXCLUDED_TRANSIENT_FILE_SUFFIXES):
                             continue
 
                         file_path = root_path / file
@@ -504,6 +506,13 @@ class AstrBotExporter:
                             file_size = file_path.stat().st_size
                             zf.write(str(file_path), archive_path)
                         except Exception as e:
+                            if isinstance(e, PermissionError) and file.endswith(
+                                ".lock"
+                            ):
+                                logger.debug(
+                                    f"Skipped locked runtime file during backup export {file_path}: {e}"
+                                )
+                                continue
                             skipped_files += 1
                             if len(skipped_samples) < SKIPPED_FILE_SAMPLE_LIMIT:
                                 skipped_samples.append(f"{file_path} ({e})")

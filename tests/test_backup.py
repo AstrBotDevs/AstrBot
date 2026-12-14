@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import warnings
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -187,6 +188,41 @@ class TestAstrBotExporter:
 
         result = exporter._model_to_dict(mock_record)
         assert result["created_at"] == now.isoformat()
+
+    def test_platform_message_history_list_content_serialization(self):
+        content = [{"type": "Plain", "text": "hello"}]
+        record = po.PlatformMessageHistory(
+            platform_id="test", user_id="user", content=content
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            dumped = record.model_dump(mode="python")
+        assert dumped["content"] == content
+        assert not any(
+            issubclass(warning.category, UserWarning)
+            and "PydanticSerializationUnexpectedValue" in str(warning.message)
+            for warning in caught
+        )
+
+    @pytest.mark.asyncio
+    async def test_export_lock_files(self, tmp_path, monkeypatch, caplog):
+        for name in ("uv.lock", "runtime.lock", "runtime.pid", "module.pyc"):
+            (tmp_path / name).write_text(name)
+        monkeypatch.setattr(
+            "astrbot.core.backup.exporter.get_backup_directories",
+            lambda: {"test": tmp_path},
+        )
+
+        def write(path, _):
+            if str(path).endswith("runtime.lock"):
+                raise PermissionError("locked")
+
+        zf = MagicMock(write=MagicMock(side_effect=write))
+        caplog.set_level("WARNING")
+        await AstrBotExporter(MagicMock())._export_directories(zf)
+        written = {Path(call.args[0]).name for call in zf.write.call_args_list}
+        assert written == {"uv.lock", "runtime.lock"}
+        assert not caplog.records
 
     def test_add_checksum(self):
         """测试添加校验和"""
