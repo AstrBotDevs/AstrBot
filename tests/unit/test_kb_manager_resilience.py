@@ -1,8 +1,8 @@
 """
 Unit tests for knowledge base manager resilience behavior.
 
-Tests update helper swap behavior and vector database resource cleanup under
-concurrent initialization and termination.
+Tests database upgrades, helper swaps, and vector database resource cleanup
+under concurrent initialization and termination.
 """
 
 import asyncio
@@ -80,6 +80,50 @@ def mock_embedding_provider():
     provider = MagicMock()
     provider.get_embeddings_batch = AsyncMock(return_value=[[0.1, 0.2, 0.3]])
     return provider
+
+
+@pytest.mark.asyncio
+async def test_kb_startup_migrates_dense_weight_and_preserves_override(
+    tmp_path,
+    monkeypatch,
+    stub_provider_manager_module,
+    mock_provider_manager,
+    mock_knowledge_base,
+):
+    """Upgraded KBs inherit the default and retain an explicit zero on restart."""
+    from astrbot.core.knowledge_base import kb_mgr
+
+    monkeypatch.setattr(kb_mgr, "DB_PATH", tmp_path / "kb.db")
+    manager = kb_mgr.KnowledgeBaseManager(mock_provider_manager)
+    kb_id = mock_knowledge_base.kb_id
+
+    try:
+        await manager._init_kb_database()
+        async with manager.kb_db.get_db() as session, session.begin():
+            session.add(mock_knowledge_base)
+
+        # Recreate the previous schema in the populated temporary database.
+        async with manager.kb_db.engine.begin() as conn:
+            await conn.exec_driver_sql(
+                "ALTER TABLE knowledge_bases DROP COLUMN dense_weight"
+            )
+        await manager.kb_db.close()
+
+        await manager._init_kb_database()
+        kb = await manager.kb_db.get_kb_by_id(kb_id)
+        assert kb is not None
+        assert kb.kb_name == mock_knowledge_base.kb_name
+        assert kb.dense_weight is None
+        async with manager.kb_db.get_db() as session, session.begin():
+            kb.dense_weight = 0.0
+            session.add(kb)
+        await manager.kb_db.close()
+
+        await manager._init_kb_database()
+        reloaded = await manager.kb_db.get_kb_by_id(kb_id)
+        assert reloaded is not None and reloaded.dense_weight == 0.0
+    finally:
+        await manager.terminate()
 
 
 @pytest.mark.asyncio

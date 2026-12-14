@@ -175,6 +175,17 @@ class KBSQLiteDatabase:
 
                 await session.commit()
 
+    async def migrate_to_v2(self) -> None:
+        """Add the nullable dense weight so existing KBs inherit the default."""
+        async with self.engine.begin() as conn:
+            # Serialize the column check and ALTER across concurrent startups.
+            await conn.execute(text("BEGIN IMMEDIATE"))
+            result = await conn.execute(text("PRAGMA table_info(knowledge_bases)"))
+            if "dense_weight" not in {row[1] for row in result}:
+                await conn.execute(
+                    text("ALTER TABLE knowledge_bases ADD COLUMN dense_weight FLOAT")
+                )
+
     async def close(self) -> None:
         """关闭数据库连接"""
         await self.engine.dispose()
