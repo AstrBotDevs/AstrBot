@@ -121,6 +121,8 @@ class ContextManager:
             # A custom compressor may mutate the list before raising. Give it
             # its own list so the fallback still has the latest turn.
             messages = await self.compressor(list(original_messages))
+        except ConversationPersistenceError:
+            raise
         except Exception as e:
             compression_failed = True
             messages = original_messages

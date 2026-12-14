@@ -1265,3 +1265,22 @@ async def test_compression_failure_keeps_latest_turn_after_mutating_compressor()
     result = await manager.process(messages)
 
     assert result[-2:] == latest
+
+
+@pytest.mark.asyncio
+async def test_compression_persistence_error_is_not_treated_as_fallback():
+    from astrbot.core.exceptions import ConversationPersistenceError
+
+    class PersistenceFailingCompressor:
+        async def __call__(self, messages):
+            raise ConversationPersistenceError("summary event not acknowledged")
+
+        def should_compress(self, messages, tokens, max_tokens):
+            return tokens > max_tokens
+
+    manager = ContextManager(
+        ContextConfig(max_context_tokens=50, custom_compressor=PersistenceFailingCompressor())
+    )
+
+    with pytest.raises(ConversationPersistenceError):
+        await manager.process([Message(role="user", content="x" * 400)])
