@@ -44,6 +44,7 @@ from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
+from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils import trace as trace_module
 
 
@@ -57,6 +58,11 @@ async def runtime(monkeypatch):
     Yields:
         Controls for provider execution, delivery, and pipeline completion.
     """
+    # Test modules that import a plugin at module level (for example the builtin
+    # star in test_session_waiter_pipeline.py) leave unbound handlers in the
+    # global registry, and the respond stage would call them as event hooks.
+    monkeypatch.setattr(star_handlers_registry, "star_handlers_map", {})
+    monkeypatch.setattr(star_handlers_registry, "_handlers", [])
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["provider_settings"]["streaming_response"] = False
     config["provider_settings"]["wake_prefix"] = "/llm "
