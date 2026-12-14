@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING
 
@@ -46,7 +47,9 @@ class NativeAgentSession(AgentSession):
         super().__init__(session_id, umo)
         self.runtime = runtime
         self._runner: AgentRunner | None = None
-        self._steering: list[tuple[FollowUpTicket, InputReceipt]] = []
+        self._steering: list[
+            tuple[FollowUpTicket, InputReceipt, Callable[[], None] | None]
+        ] = []
 
     def _build_config(self, turn: AgentTurn) -> MainAgentBuildConfig:
         """Resolve the native settings for the upcoming turn.
@@ -257,9 +260,17 @@ class NativeAgentSession(AgentSession):
             )
         finally:
             runner._resolve_unconsumed_follow_ups()
-            for ticket, receipt in self._steering:
+            for ticket, receipt, on_consumed in self._steering:
                 if not receipt.done():
-                    receipt.resolve(saved and ticket.consumed)
+                    consumed = saved and ticket.consumed
+                    # Retire the group observation before releasing session ownership.
+                    # The pipeline awaiting the receipt may resume after the next turn.
+                    if consumed and on_consumed is not None:
+                        try:
+                            on_consumed()
+                        except Exception:
+                            logger.exception("Failed to retire consumed group input")
+                    receipt.resolve(consumed)
             self._steering.clear()
             if self.is_main:
                 if self.runtime._active_main.get(self.umo) is turn:
@@ -321,7 +332,14 @@ class NativeAgentSession(AgentSession):
         if ticket is None:
             return None
         receipt = InputReceipt()
-        self._steering.append((ticket, receipt))
+        on_consumed = (
+            input.event.get_extra("_on_follow_up_consumed")
+            if input.content is None and self.is_main
+            else None
+        )
+        self._steering.append(
+            (ticket, receipt, on_consumed if callable(on_consumed) else None)
+        )
         return receipt
 
     async def history(self) -> list[dict]:

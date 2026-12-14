@@ -44,6 +44,7 @@ from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
+from astrbot.core.star.star import star_map
 from astrbot.core.utils import trace as trace_module
 
 
@@ -57,6 +58,9 @@ async def runtime(monkeypatch):
     Yields:
         Controls for provider execution, delivery, and pipeline completion.
     """
+    # Other test modules can register unbound built-in handlers at collection.
+    # This offline host has no plugin loader to bind them to a Main instance.
+    monkeypatch.delitem(star_map, "astrbot.builtin_stars.astrbot.main", raising=False)
     config = copy.deepcopy(DEFAULT_CONFIG)
     config["provider_settings"]["streaming_response"] = False
     config["provider_settings"]["wake_prefix"] = "/llm "
@@ -635,3 +639,69 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
         event.type == "message.appended" and event.payload["message"]["role"] == "user"
         for event in events
     ) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delayed_capture", [False, True])
+async def test_group_steering_does_not_replay_in_next_context(runtime, monkeypatch, delayed_capture):
+    """Keep surrounding group observations when a follow-up joins a live turn."""
+    from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
+    from astrbot.core.message.components import Plain
+    from astrbot.core.provider.entities import ProviderRequest
+
+    from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
+
+    committed = asyncio.Event()
+    resume = asyncio.Event()
+    if delayed_capture:
+        original = internal.prepare_follow_up_capture
+
+        async def delayed(capture):
+            result = await original(capture)
+            committed.set()
+            await resume.wait()
+            return result
+
+        monkeypatch.setattr(internal, "prepare_follow_up_capture", delayed)
+
+    group = GroupChatContext(runtime.context.astrbot_config_mgr, runtime.context)
+    config = runtime.context.get_config()
+    config["provider_ltm_settings"]["group_icl_enable"] = True
+    config["platform_settings"]["unique_session"] = False
+    platform = PlatformMetadata(id="target", name="aiocqhttp", description="Target")
+
+    def incoming(text):
+        message = AstrBotMessage()
+        message.type = MessageType.GROUP_MESSAGE
+        message.self_id = "bot"
+        message.sender = MessageMember(user_id="alice", nickname="Alice")
+        message.message = [Plain(text)]
+        return AstrMessageEvent(text, message, platform, "room")
+
+    runtime.gate.clear()
+    queue = runtime.context.get_event_queue()
+    await queue.put(incoming("/llm First input"))
+    await asyncio.wait_for(runtime.started.wait(), 2)
+    await group.handle_message(incoming("earlier chatter"))
+    follow_up = incoming("/llm correction")
+    await group.handle_message(follow_up)
+    await queue.put(follow_up)
+    await asyncio.wait_for(runtime.cleaned.wait(), 2)
+    await group.handle_message(incoming("later chatter"))
+    runtime.gate.set()
+    if delayed_capture:
+        await asyncio.wait_for(committed.wait(), 2)
+    else:
+        await asyncio.wait_for(runtime.drain(), 2)
+    assert "correction" in runtime.conversation.history
+
+    next_event = incoming("next")
+    await group.handle_message(next_event)
+    req = ProviderRequest()
+    await group.on_req_llm(next_event, req)
+    resume.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    assert follow_up.get_extra("_follow_up_captured")
+    history = req.extra_user_content_parts[0].text
+    assert history.index("earlier chatter") < history.index("later chatter")
+    assert "correction" not in history
