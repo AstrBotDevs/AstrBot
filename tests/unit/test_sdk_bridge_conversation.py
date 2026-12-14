@@ -35,7 +35,7 @@ class TestPlugin(Star):
         )
         assert await conversations.get_curr_conversation_id(umo) == cid
         current = await conversations.get_conversation(umo, cid)
-        yield event.reply(current.history)
+        yield event.plain_result(current.history)
 """,
         capabilities=[{"id": "conversation.read"}, {"id": "conversation.write"}],
     )

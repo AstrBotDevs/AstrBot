@@ -6,6 +6,7 @@ from astrbot_sdk.errors import NotFound
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.provider.entities import LLMResponse, ProviderMeta, ProviderType
 from astrbot.core.star.sdk_bridge.services.llm import LLMGenerateService
+from astrbot.core.utils.llm_metadata import LLM_METADATAS
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 
@@ -28,13 +29,29 @@ async def test_generate_rejects_foreign_tools(monkeypatch, mock_context, mock_pr
 
 
 @pytest.mark.asyncio
-async def test_bridge_llm_end_to_end(tmp_path, mock_context, mock_provider):
+async def test_bridge_llm_end_to_end(
+    tmp_path, mock_context, mock_provider, monkeypatch
+):
     mock_provider.meta.return_value = ProviderMeta(
         id="test-provider",
         model="fake",
         type="fake",
         provider_type=ProviderType.CHAT_COMPLETION,
     )
+    mock_provider.provider_config.update(
+        modalities=["image", "tool_use"], max_context_tokens=4096
+    )
+    monkeypatch.setitem(
+        LLM_METADATAS, "fake", {"limit": {"context": 8192, "output": 1024}}
+    )
+    mock_context.provider_manager.embedding_provider_insts = [
+        SimpleNamespace(
+            meta=lambda: ProviderMeta(
+                "embed", "vector", "fake", ProviderType.EMBEDDING
+            ),
+            get_dim=lambda: 768,
+        )
+    ]
     mock_provider.text_chat.return_value = LLMResponse(
         role="tool",
         tools_call_ids=["call-1"],
@@ -53,6 +70,7 @@ async def test_bridge_llm_end_to_end(tmp_path, mock_context, mock_provider):
         root,
         """
 from astrbot_sdk import MessageEvent, Star, on
+from astrbot_sdk.llm import ProviderKind
 
 class TestPlugin(Star):
     @on.tool("sdk_test_weather", description="Get the weather for a city")
@@ -61,11 +79,17 @@ class TestPlugin(Star):
 
     @on.command("ask")
     async def ask(self, event: MessageEvent):
+        chat = await self.context.llm.current_provider(ProviderKind.CHAT)
+        assert chat.modalities == ("image", "tool_use")
+        assert (chat.max_context_tokens, chat.max_output_tokens) == (4096, 1024)
+        assert chat.dimension is None
+        [embed] = await self.context.llm.list_providers(ProviderKind.EMBEDDING)
+        assert embed.dimension == 768 and embed.modalities == ()
         response = await self.context.llm.generate("weather?", tools=("sdk_test_weather",))
         [call] = response.tool_calls
         assert call.extra_content == {"google": {"thought_signature": "c2ln"}}
         chunks = [chunk.delta async for chunk in self.context.llm.stream("hello")]
-        yield event.reply(f"{call.id}:{call.name}:{call.arguments['city']}:{'|'.join(chunks)}")
+        yield event.plain_result(f"{call.id}:{call.name}:{call.arguments['city']}:{'|'.join(chunks)}")
 """,
         capabilities=[{"id": "llm.generate"}, {"id": "llm.tool.register"}],
     )

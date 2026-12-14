@@ -83,6 +83,7 @@ def snapshot_stage(
             "image_urls": list(req.image_urls or []),
             "audio_urls": list(req.audio_urls or []),
             "model": req.model,
+            "provider_id": req.provider_id,
         }
     if stage == "llm_response":
         (resp,) = args
@@ -218,10 +219,12 @@ def _apply_write(
 
 
 def _apply_field(target: Any, field: str, op: dict[str, Any]) -> None:
-    """Apply one write op to a plain-object field (set/list operations)."""
+    """Apply only writable request fields, including for external Runners."""
     name = op["op"]
-    if name == "set" and field not in {"contexts", "image_urls", "audio_urls"}:
+    if name == "set" and field in {"prompt", "system_prompt", "model"}:
         setattr(target, field, op["value"])
+        return
+    if field not in {"contexts", "image_urls", "audio_urls"}:
         return
     current = getattr(target, field, None)
     if current is None:

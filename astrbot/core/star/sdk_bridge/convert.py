@@ -54,6 +54,7 @@ from astrbot.core.platform.message_type import MessageType as CoreMessageType
 from astrbot.core.star.star import StarMetadata
 
 SDK_EVENT_EXTRA_KEY = "_sdk_event_extra"
+_MAX_CHAIN_DEPTH = 8
 
 _SDK_TO_CORE_MESSAGE_TYPE = {
     MessageType.PRIVATE: CoreMessageType.FRIEND_MESSAGE,
@@ -106,9 +107,10 @@ def _json_safe(value: Any) -> Any:
     return str(value)
 
 
-def _http_source(*candidates: Any) -> str | None:
-    """Return the first public URL among candidate media references."""
-    for candidate in candidates:
+def _http_source(component: Any) -> str | None:
+    """Prefer an existing URL before accessing File.file, which can download it."""
+    for field in ("url", "file"):
+        candidate = getattr(component, field, None)
         if isinstance(candidate, str) and candidate.startswith(("http://", "https://")):
             return candidate
     return None
@@ -145,16 +147,30 @@ def _local_media_payload(component: Any) -> tuple[bytes, str | None] | None:
     return None
 
 
-def to_sdk_chain(components: list, *, asset_store: Any = None) -> MessageChain:
+def to_sdk_chain(
+    components: list,
+    *,
+    asset_store: Any = None,
+    _ancestors: tuple[int, ...] = (),
+) -> MessageChain:
     """Convert core inbound components into an SDK message chain.
 
     Args:
         components: Core message components.
         asset_store: Optional AssetStore; local media is registered into it
             and surfaces as an AssetRef the plugin can echo back or download.
+        _ancestors: Object identities on the current path through quoted and
+            forwarded messages, allowing repeated siblings but stopping cycles.
+
+    Returns:
+        An immutable snapshot with deeply nested bodies truncated.
     """
+    if len(_ancestors) > _MAX_CHAIN_DEPTH:
+        return MessageChain()
     segments = []
     for component in components:
+        if id(component) in _ancestors:
+            continue
         if isinstance(component, core_comp.AtAll):
             segments.append(AtAll())
         elif isinstance(component, core_comp.At):
@@ -174,6 +190,11 @@ def to_sdk_chain(components: list, *, asset_store: Any = None) -> MessageChain:
                     sender_id=str(component.sender_id),
                     sender_name=component.sender_nickname or None,
                     text=component.message_str or None,
+                    chain=to_sdk_chain(
+                        component.chain or [],
+                        asset_store=asset_store,
+                        _ancestors=(*_ancestors, id(component)),
+                    ).segments,
                 ),
             )
         elif isinstance(component, core_comp.Nodes):
@@ -184,6 +205,7 @@ def to_sdk_chain(components: list, *, asset_store: Any = None) -> MessageChain:
                     content=to_sdk_chain(
                         getattr(node, "content", []) or [],
                         asset_store=asset_store,
+                        _ancestors=(*_ancestors, id(component)),
                     ),
                 )
                 for node in component.nodes
@@ -197,6 +219,7 @@ def to_sdk_chain(components: list, *, asset_store: Any = None) -> MessageChain:
                     content=to_sdk_chain(
                         component.content or [],
                         asset_store=asset_store,
+                        _ancestors=(*_ancestors, id(component)),
                     ),
                 ),
             )
@@ -204,10 +227,7 @@ def to_sdk_chain(components: list, *, asset_store: Any = None) -> MessageChain:
             component,
             core_comp.Image | core_comp.Record | core_comp.Video | core_comp.File,
         ):
-            source: Any = _http_source(
-                getattr(component, "url", None),
-                getattr(component, "file", None),
-            )
+            source: Any = _http_source(component)
             if source is None and asset_store is not None:
                 payload = _local_media_payload(component)
                 if payload is not None:
@@ -262,7 +282,11 @@ def to_sdk_chain(components: list, *, asset_store: Any = None) -> MessageChain:
         elif isinstance(component, core_comp.ActionRow):
             segments.append(
                 ActionRow(
-                    buttons=tuple(to_sdk_chain(component.buttons)),
+                    buttons=to_sdk_chain(
+                        component.buttons,
+                        asset_store=asset_store,
+                        _ancestors=(*_ancestors, id(component)),
+                    ).segments,
                     fallback_text=component.fallback_text,
                     action_timeout=component.action_timeout,
                 )
@@ -377,12 +401,17 @@ def to_core_chain(
     chain: MessageChain,
     *,
     resolve_asset: Any = None,
+    quote_event: AstrMessageEvent | None = None,
 ) -> list:
     """Convert an SDK outbound chain into core components.
 
     Args:
         chain: SDK chain to convert.
         resolve_asset: Optional resolver mapping AssetRef to a local file.
+        quote_event: Reference this event unless the chain already has a quote.
+
+    Returns:
+        Core components ready for delivery.
 
     Raises:
         ValueError: The chain contains segments the Host cannot send yet.
@@ -400,6 +429,7 @@ def to_core_chain(
         elif isinstance(segment, Forward):
             components.append(core_comp.Forward(id=segment.id))
         elif isinstance(segment, Reply):
+            # A quote references the original message. Never send its body again.
             components.append(
                 core_comp.Reply(
                     id=segment.id,
@@ -489,6 +519,12 @@ def to_core_chain(
             )
         else:
             raise ValueError(f"unsupported outbound segment: {type(segment)!r}")
+    if quote_event is not None and not any(
+        isinstance(part, core_comp.Reply) for part in components
+    ):
+        message_id = getattr(quote_event.message_obj, "message_id", None)
+        if message_id:
+            components.insert(0, core_comp.Reply(id=message_id))
     return components
 
 
@@ -579,7 +615,11 @@ def apply_sdk_result(
     if isinstance(result, MessageResult):
         event.set_result(
             MessageEventResult(
-                chain=to_core_chain(result.message, resolve_asset=resolve_asset),
+                chain=to_core_chain(
+                    result.message,
+                    resolve_asset=resolve_asset,
+                    quote_event=event if result.quote else None,
+                ),
             ),
         )
     if result.propagation is Propagation.STOP:

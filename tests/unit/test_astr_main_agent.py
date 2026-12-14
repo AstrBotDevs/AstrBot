@@ -197,7 +197,7 @@ def test_append_system_reminders_includes_weekday(mock_event):
         8,
         12,
         34,
-        tzinfo=datetime.timezone.utc,
+        tzinfo=datetime.UTC,
     )
 
     class FixedDateTime(datetime.datetime):
@@ -2399,6 +2399,7 @@ class TestBuildMainAgent:
 
         assert result is not None
         assert result.provider is image_provider
+        assert result.provider_request.provider_id == "image-provider"
         assert result.provider_request.image_urls == [valid_image_path]
         assert result.provider_request.model is None
         assert mock_runner.reset.call_args.kwargs["provider"] is image_provider

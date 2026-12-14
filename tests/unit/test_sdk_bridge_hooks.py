@@ -37,7 +37,7 @@ class TestPlugin(Star):
     @hooks.llm_request()
     async def catify(self, event: MessageEvent | None, request: LLMRequest) -> None:
         if event is not None:
-            event.set_extra("visited_llm_hook", True)
+            event.set_extra("hook_provider_id", request.provider_id)
         request.system_prompt += " Answer like a cat."
 
     @hooks.before_message_send()
@@ -51,8 +51,9 @@ class TestPlugin(Star):
         await bridge.start()
         event = core_event("hi")
         req = ProviderRequest(prompt="hi", system_prompt="Base.")
+        req.provider_id = "image-provider"
         await call_event_hook(event, EventType.OnLLMRequestEvent, req)
-        assert to_sdk_event(event).get_extra("visited_llm_hook") is True
+        assert to_sdk_event(event).get_extra("hook_provider_id") == "image-provider"
         assert req.system_prompt == ("Base. Answer like a cat." if modify else "Base.")
         event.set_result(MessageEventResult(chain=[CorePlain("hello")]))
         await call_event_hook(event, EventType.OnDecoratingResultEvent)

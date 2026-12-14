@@ -84,7 +84,7 @@ async def test_bridge_assets_end_to_end(tmp_path, monkeypatch):
         root,
         """
 from astrbot_sdk import MessageEvent, Star, on
-from astrbot_sdk.message_components import File, Image
+from astrbot_sdk.message_components import File
 
 class TestPlugin(Star):
     @on.command("roundtrip")
@@ -95,7 +95,7 @@ class TestPlugin(Star):
             event.umo,
             File.from_bytes(path.read_bytes(), media_type="text/plain", filename="r.txt"),
         )
-        yield event.reply(Image.from_bytes(b"fake-png-data", media_type="image/png"))
+        yield event.image_result(b"fake-png-data")
 """,
         capabilities=[{"id": "message.send"}],
     )
@@ -103,8 +103,11 @@ class TestPlugin(Star):
     try:
         await bridge.start()
         event = core_event("roundtrip")
-        await bridge.invoke("roundtrip", event)
-        assert Path(event.get_result().chain[0].path).read_bytes() == b"fake-png-data"
+        with event_context(event):
+            await bridge.invoke("roundtrip", event)
+            image = Path(event.get_result().chain[0].path)
+            assert image.read_bytes() == b"fake-png-data"
+        assert not image.exists()
         sent_chain = context.send_message.await_args.args[1]
         assert Path(sent_chain.chain[0].file).read_bytes() == b"report-body"
     finally:

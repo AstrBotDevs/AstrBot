@@ -16,6 +16,7 @@ from astrbot_sdk.llm import (
 
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.provider.register import llm_tools
+from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
 from ..convert import to_core_context_message, to_umo_string
 
@@ -245,7 +246,14 @@ def _parse_kind(
 
 
 def _to_provider_info(provider: Any) -> ProviderInfo:
-    """Convert a core provider into the public DTO."""
+    """Read only public metadata without probing the provider.
+
+    Args:
+        provider: An initialized Core provider instance.
+
+    Returns:
+        A snapshot shared by provider listing and current-provider queries.
+    """
     meta = provider.meta()
     kind = next(
         (
@@ -255,11 +263,40 @@ def _to_provider_info(provider: Any) -> ProviderInfo:
         ),
         ProviderKind.CHAT,
     )
+    modalities: tuple[str, ...] = ()
+    dimension = max_context_tokens = max_output_tokens = None
+    if kind is ProviderKind.CHAT:
+        config = provider.provider_config
+        declared = config.get("modalities")
+        if isinstance(declared, list):
+            modalities = tuple(item for item in declared if isinstance(item, str))
+        # Match the runner's explicit context limit before consulting the cache.
+        model_info = LLM_METADATAS.get(meta.model) if meta.model else None
+        limits = (model_info.get("limit") or {}) if model_info else {}
+        context = config.get("max_context_tokens")
+        if type(context) is not int or context <= 0:
+            context = limits.get("context")
+        if type(context) is int and context > 0:
+            max_context_tokens = context
+        output = limits.get("output")
+        if type(output) is int and output > 0:
+            max_output_tokens = output
+    elif kind is ProviderKind.EMBEDDING:
+        try:
+            size = provider.get_dim()
+        except (ValueError, TypeError, NotImplementedError):
+            size = None
+        if type(size) is int and size > 0:
+            dimension = size
     return ProviderInfo(
         id=str(meta.id),
         kind=kind,
         model=meta.model,
         provider_type=str(meta.type),
+        modalities=modalities,
+        dimension=dimension,
+        max_context_tokens=max_context_tokens,
+        max_output_tokens=max_output_tokens,
     )
 
 

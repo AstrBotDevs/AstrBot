@@ -51,7 +51,7 @@ class TestPlugin(Star):
         assert transcript.text == "heard"
         response = await self.context.llm.embed((transcript.text, "second"))
         assert response.embeddings == ((0.1, 0.2), (0.3, 0.4))
-        yield event.reply(Record(source=asset))
+        yield event.chain_result(Record(source=asset))
 """,
         capabilities=[
             {"id": "llm.embed"},
