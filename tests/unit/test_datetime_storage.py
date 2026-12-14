@@ -160,12 +160,8 @@ def test_kb_models_evaluate_updated_at_on_each_update(
         tmp_path: Temporary directory for the isolated SQLite database.
         monkeypatch: Fixture used to supply a deterministic advancing UTC clock.
     """
-    ticks = iter(
-        [
-            datetime(2030, 1, 1, 0, minute, tzinfo=timezone.utc)
-            for minute in range(1, 10)
-        ]
-    )
+    base_time = datetime.now(timezone.utc)
+    ticks = iter([base_time + timedelta(minutes=minute) for minute in range(1, 10)])
 
     class AdvancingDateTime(datetime):
         @classmethod
@@ -195,7 +191,7 @@ def test_kb_models_evaluate_updated_at_on_each_update(
                 doc_name="guide.md",
                 file_type="md",
                 file_size=42,
-                file_path="/tmp/guide.md",
+                file_path=str(tmp_path / "guide.md"),
             )
             session.add(doc)
             session.commit()
