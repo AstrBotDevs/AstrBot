@@ -77,7 +77,7 @@ class PluginHost:
         services: tuple[HostService, ...] = (
             self.plugin_services,
             StorageService(self.plugin_id),
-            MessageSendService(self.context, self.assets, self._sources, self.client),
+            MessageSendService(self.context, self.assets),
             ConversationReadService(
                 self.context, allow_create=self.grants.has("conversation.write")
             ),
@@ -167,9 +167,7 @@ class PluginHost:
         """
         token = None
         if sdk_event is not None and (
-            self.grants.has("agent.run")
-            or self.grants.has("message.send")
-            or self.grants.has("assets.transfer")
+            self.grants.has("agent.run") or self.grants.has("assets.transfer")
         ):
             token = uuid4().hex
             self._sources[token] = event

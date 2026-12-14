@@ -17,7 +17,11 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
-from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
+from astrbot.core.utils.plugin_scope import (
+    PluginInvocation,
+    current_plugin_id,
+    plugin_scope,
+)
 
 from .service_contract import (
     ServiceRequirement,
@@ -54,7 +58,10 @@ class _ServiceHandle:
                 raise ServiceUnavailableError(
                     f"Plugin service {self._service_id!r} was unloaded"
                 )
-            with plugin_scope(self._provider_id):
+            invocation = PluginInvocation(
+                self._provider_id, f"{self._service_id}.{name}"
+            )
+            with invocation, invocation.scope():
                 return await method(*args, **kwargs)
 
         return call
@@ -372,7 +379,11 @@ class PluginServiceRegistry:
 
                 if hook is not None:
                     try:
-                        await hook()
+                        call = PluginInvocation(
+                            component.owner.plugin_id, hook_name, component.owner
+                        )
+                        with call, call.scope():
+                            await hook()
                     except asyncio.CancelledError:
                         # A lost hook may await a background task it just cancelled.
                         task = asyncio.current_task()

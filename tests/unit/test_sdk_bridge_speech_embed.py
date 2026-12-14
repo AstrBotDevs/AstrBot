@@ -40,16 +40,16 @@ async def test_bridge_speech_embed_end_to_end(tmp_path, monkeypatch):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 from astrbot_sdk.message_components import Record
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("speech")
     async def speech(self, event: MessageEvent):
-        asset = await self.ctx.llm.synthesize("hello")
-        transcript = await self.ctx.llm.transcribe(asset)
+        asset = await self.context.llm.synthesize("hello")
+        transcript = await self.context.llm.transcribe(asset)
         assert transcript.text == "heard"
-        response = await self.ctx.llm.embed((transcript.text, "second"))
+        response = await self.context.llm.embed((transcript.text, "second"))
         assert response.embeddings == ((0.1, 0.2), (0.3, 0.4))
         yield event.reply(Record(source=asset))
 """,

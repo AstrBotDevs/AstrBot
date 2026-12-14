@@ -45,13 +45,21 @@ class WebRouteService(HostService):
         self._owned: list[RegisteredWebApi] = []
         self._body_tokens: dict[str, tuple[bytes, float]] = {}
 
-    def register_route(self, route: str, methods: list[str], description: str) -> None:
+    def register_route(
+        self,
+        route: str,
+        methods: list[str],
+        description: str,
+        *,
+        module_path: str | None = None,
+    ) -> None:
         """Attach a plugin route without replacing an existing handler.
 
         Args:
             route: Declared URL pattern.
             methods: HTTP methods for this handler.
             description: Dashboard description.
+            module_path: Registration owner used for dashboard dispatch.
 
         Raises:
             InvalidRequest: The declaration is malformed or overlaps another route.
@@ -70,7 +78,10 @@ class WebRouteService(HostService):
                 method.upper() in normalized for method in allowed
             ):
                 raise InvalidRequest(f"Web route already registered: {route}")
-        api = (route, self._make_view_handler(route), normalized, description)
+        handler = self._make_view_handler(route)
+        if module_path:
+            handler.__module__ = module_path
+        api = (route, handler, normalized, description)
         self._registered.append(api)
         self._owned.append(api)
 

@@ -762,6 +762,9 @@ def fake_core_lifecycle():
         platform_message_history_manager=SimpleNamespace(),
         plugin_manager=SimpleNamespace(
             context=SimpleNamespace(get_all_stars=lambda: [demo_plugin]),
+            get_runtime_status=lambda plugin: plugin._activity.snapshot(
+                plugin.runtime_kind, "ready"
+            ),
             failed_plugin_info=None,
             failed_plugin_dict={},
             turn_off_plugin=turn_off_plugin,
@@ -2392,6 +2395,7 @@ async def test_dashboard_alias_route_still_works_through_asgi_app(
 async def test_v1_plugins_accept_api_key(
     asgi_client: httpx.AsyncClient,
     fake_db: FakeDb,
+    fake_core_lifecycle,
 ):
     raw_key = "abk_fastapi_v1_plugin"
     fake_db.add_api_key(raw_key, scopes=["plugin"])
@@ -2405,6 +2409,17 @@ async def test_v1_plugins_accept_api_key(
     data = response.json()
     assert data["status"] == "ok"
     assert [item["name"] for item in data["data"]] == ["astrbot_plugin_demo"]
+
+    manager = fake_core_lifecycle.plugin_manager
+    manager.context.get_registered_star = Mock(return_value=None)
+    runtime = await asgi_client.get(
+        "/api/v1/plugins/astrbot_plugin_demo/runtime",
+        headers={"X-API-Key": raw_key},
+    )
+    assert runtime.status_code == 200
+    status = runtime.json()["data"]
+    assert status["kind"] == "in_process"
+    assert "runner" not in status
 
 
 @pytest.mark.asyncio

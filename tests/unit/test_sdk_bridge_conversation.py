@@ -20,13 +20,13 @@ async def test_bridge_conversation_end_to_end(tmp_path, database):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("remember")
     async def remember(self, event: MessageEvent):
-        umo = event.unified_msg_origin
-        conversations = self.ctx.conversations
+        umo = str(event.umo)
+        conversations = self.context.conversations
         cid = await conversations.new_conversation(umo, title="notes")
         await conversations.add_message_pair(
             cid,

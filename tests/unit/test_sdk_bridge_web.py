@@ -16,13 +16,13 @@ async def test_web_route_forwards_identity_without_dashboard_credentials(tmp_pat
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import Plugin
+from astrbot_sdk import Star
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     def __init__(self, ctx):
         super().__init__(ctx)
 
-        @self.ctx.web.route("/plugin/items/<item_id>", methods=["GET"])
+        @self.context.web.route("/plugin/items/<item_id>", methods=["GET"])
         async def get_item(request, item_id: str):
             return {"id": item_id, "user": request.username, "headers": dict(request.headers)}
 """,

@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from astrbot.core.config import AstrBotConfig
 
+from .runtime.status import PluginActivity
+
 PLUGIN_METADATA_FILENAMES = ("metadata.yaml", "metadata.yml")
 
 star_registry: list[StarMetadata] = []
@@ -114,6 +116,10 @@ class StarMetadata:
 
     runtime_kind: PluginRuntimeKind = PluginRuntimeKind.IN_PROCESS
     """Runtime selected for this installation, even while it is disabled."""
+
+    _activity: PluginActivity = field(
+        default_factory=PluginActivity, init=False, repr=False, compare=False
+    )
 
     @property
     def plugin_id(self) -> str:

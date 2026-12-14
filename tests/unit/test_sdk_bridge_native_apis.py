@@ -25,17 +25,17 @@ from astrbot.core.star.star_handler import star_handlers_registry
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 SOURCE = """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 from astrbot_sdk.agents import PlainInput, TextDelta
 from astrbot_sdk.decision import DecisionBooleanQuestion
 from astrbot_sdk.errors import InvalidRequest
 from astrbot_sdk.message_components import ActionRow, Button, CallbackAction
 
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("decide")
     async def decide(self, event: MessageEvent):
-        answers = await self.ctx.decision.ask(
+        answers = await self.context.decision.ask(
             {"reply": DecisionBooleanQuestion("Should we reply?")},
             state={"messages": ["hi"]},
         )
@@ -44,7 +44,7 @@ class TestPlugin(Plugin):
     @on.command("run")
     async def run(self, event: MessageEvent):
         self.previous_event = event
-        turn = await self.ctx.agent.run_turn(
+        turn = await self.context.agent.run_turn(
             input_message=[PlainInput("work")], send_to_user=False,
             metadata={"marker": True},
         )
@@ -62,7 +62,7 @@ class TestPlugin(Plugin):
     @on.command("run_from_event")
     async def run_from_event(self, event: MessageEvent):
         try:
-            await self.ctx.agent.run_turn(
+            await self.context.agent.run_turn(
                 input_message=[PlainInput("expired")],
                 source_event=self.previous_event,
             )
@@ -70,7 +70,7 @@ class TestPlugin(Plugin):
             pass
         else:
             raise AssertionError("expired source event was accepted")
-        turn = await self.ctx.agent.run_turn(
+        turn = await self.context.agent.run_turn(
             input_message=[PlainInput("explicit")],
             source_event=event,
             send_to_user=False,
@@ -79,7 +79,7 @@ class TestPlugin(Plugin):
 
     @on.command("locale")
     async def locale(self, event: MessageEvent):
-        yield event.reply(await self.ctx.get_locale())
+        yield event.reply(await self.context.get_locale())
 
     @on.command("button")
     async def button(self, event: MessageEvent):

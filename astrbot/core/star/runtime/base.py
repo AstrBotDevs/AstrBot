@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from astrbot.core.agent.handoff import FunctionTool, HandoffTool
 
@@ -56,6 +56,9 @@ class PluginRuntime(Protocol):
 
     @property
     def views(self) -> PluginViews | None: ...
+
+    def get_status(self) -> dict[str, Any]:
+        """Report a local snapshot without calling the plugin."""
 
     async def start(self) -> None:
         """Initialize the plugin and publish its handlers."""

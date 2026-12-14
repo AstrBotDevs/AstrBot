@@ -127,6 +127,49 @@
       "functionTools": "Function Tools",
       "eventListeners": "Event Listeners"
     },
+    "runtime": {
+      "title": "Runtime",
+      "refresh": "Refresh runtime status",
+      "unavailable": "Runtime status is unavailable. Try again shortly.",
+      "kind": "Runtime type",
+      "native": "In process",
+      "uptime": "Uptime",
+      "states": {
+        "ready": "Running",
+        "starting": "Starting",
+        "stopped": "Stopped",
+        "failed": "Load failed",
+        "restarting": "Restarting",
+        "disconnected": "Waiting for reconnection",
+        "circuit_open": "Circuit open"
+      },
+      "hints": {
+        "disconnected": "The external Runner disconnected. Check the remote process and network. Core is waiting for it to reconnect.",
+        "circuit_open": "Repeated Runner failures paused retries. Check the logs, then reload the plugin."
+      },
+      "calls": {
+        "active": "In progress",
+        "total": "Total calls",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
+      },
+      "versions": "Runner versions",
+      "supported": "SDK API supported by Core",
+      "heartbeat": "Last heartbeat",
+      "missed": "{count} missed in a row",
+      "restarts": "Automatic restarts",
+      "reconnects": "Reconnections",
+      "retry": "Next retry",
+      "exitCode": "Last exit code",
+      "oldest": "Longest running calls (up to 5)",
+      "lastError": "Last error",
+      "heartbeat_timeout": "Runner heartbeat timed out",
+      "runner_exited": "Runner exited unexpectedly",
+      "runner_disconnected": "External Runner disconnected",
+      "UNSUPPORTED_SDK_PACKAGE": "The Runner SDK does not meet the plugin’s runtime.sdk_version requirement.",
+      "UNSUPPORTED_SDK_VERSION": "Incompatible SDK API. Check the Runner SDK and Core versions.",
+      "sampling": "Updates every 5 seconds. Call counters reset when the plugin reloads."
+    },
     "info": {
       "title": "Info",
       "version": "Version",

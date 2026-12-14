@@ -26,17 +26,17 @@ async def test_bridge_agent_end_to_end(tmp_path, mock_context, mock_provider):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 from astrbot_sdk.llm import AgentRequest
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.tool(name="get_weather", description="Get weather for a city")
     async def get_weather(self, city: str) -> str:
         return f"sunny in {city}"
 
     @on.command("research")
     async def research(self, event: MessageEvent):
-        response = await self.ctx.llm.run_agent(
+        response = await self.context.llm.run_agent(
             AgentRequest(input="weather?", tools=("get_weather",)),
         )
         yield event.reply(response.text)

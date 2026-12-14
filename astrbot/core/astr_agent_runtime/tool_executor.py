@@ -45,7 +45,7 @@ from astrbot.core.star.tool_execution import call_local_llm_tool
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.image_ref_utils import is_supported_image_ref
-from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
+from astrbot.core.utils.plugin_scope import PluginInvocation, plugin_id_for_callback
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
 BACKGROUND_TASK_RESULT_WOKE_USER_PROMPT = (
@@ -626,60 +626,62 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
             **tool_args,
         )
         plugin_id = plugin_id_for_callback(awaitable, tool.handler_module_path)
-        async with aclosing(wrapper):
-            while True:
-                try:
-                    with plugin_scope(plugin_id):
-                        resp = await asyncio.wait_for(
-                            anext(wrapper),
-                            timeout=effective_timeout,
-                        )
-                    if resp is not None:
-                        if isinstance(resp, ViewResult):
-                            if resp.name is None:
-                                raise ValueError(
-                                    "Tools must create named views, not update a UI action."
+        call = PluginInvocation(plugin_id, tool.name)
+        with call:
+            async with aclosing(wrapper):
+                while True:
+                    try:
+                        with call.scope():
+                            resp = await asyncio.wait_for(
+                                anext(wrapper),
+                                timeout=effective_timeout,
+                            )
+                        if resp is not None:
+                            if isinstance(resp, ViewResult):
+                                if resp.name is None:
+                                    raise ValueError(
+                                        "Tools must create named views, not update a UI action."
+                                    )
+                                await emit_view(
+                                    event,
+                                    tool.handler_module_path
+                                    or getattr(awaitable, "func", awaitable).__module__,
+                                    resp,
                                 )
-                            await emit_view(
-                                event,
-                                tool.handler_module_path
-                                or getattr(awaitable, "func", awaitable).__module__,
-                                resp,
-                            )
-                            resp = resp.text
-                        if isinstance(resp, mcp.types.CallToolResult):
-                            yield resp
+                                resp = resp.text
+                            if isinstance(resp, mcp.types.CallToolResult):
+                                yield resp
+                            else:
+                                text_content = mcp.types.TextContent(
+                                    type="text",
+                                    text=str(resp),
+                                )
+                                yield mcp.types.CallToolResult(content=[text_content])
                         else:
-                            text_content = mcp.types.TextContent(
-                                type="text",
-                                text=str(resp),
-                            )
-                            yield mcp.types.CallToolResult(content=[text_content])
-                    else:
-                        # NOTE: Tool 在这里直接请求发送消息给用户
-                        # TODO: 是否需要判断 event.get_result() 是否为空?
-                        # 如果为空,则说明没有发送消息给用户,并且返回值为空,将返回一个特殊的 TextContent,其内容如"工具没有返回内容"
-                        if res := run_context.context.event.get_result():
-                            if res.chain:
-                                try:
-                                    await event.send(
-                                        MessageChain(
-                                            chain=res.chain,
-                                            type="tool_direct_result",
+                            # NOTE: Tool 在这里直接请求发送消息给用户
+                            # TODO: 是否需要判断 event.get_result() 是否为空?
+                            # 如果为空,则说明没有发送消息给用户,并且返回值为空,将返回一个特殊的 TextContent,其内容如"工具没有返回内容"
+                            if res := run_context.context.event.get_result():
+                                if res.chain:
+                                    try:
+                                        await event.send(
+                                            MessageChain(
+                                                chain=res.chain,
+                                                type="tool_direct_result",
+                                            )
                                         )
-                                    )
-                                except Exception as e:
-                                    logger.error(
-                                        f"Tool 直接发送消息失败: {e}",
-                                        exc_info=True,
-                                    )
-                        yield None
-                except TimeoutError:
-                    raise Exception(
-                        f"tool {tool.name} execution timeout after {effective_timeout} seconds.",
-                    )
-                except StopAsyncIteration:
-                    break
+                                    except Exception as e:
+                                        logger.error(
+                                            f"Tool 直接发送消息失败: {e}",
+                                            exc_info=True,
+                                        )
+                            yield None
+                    except TimeoutError:
+                        raise Exception(
+                            f"tool {tool.name} execution timeout after {effective_timeout} seconds.",
+                        )
+                    except StopAsyncIteration:
+                        break
 
     @classmethod
     async def _execute_mcp(

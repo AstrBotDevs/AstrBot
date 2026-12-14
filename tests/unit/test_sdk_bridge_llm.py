@@ -52,19 +52,19 @@ async def test_bridge_llm_end_to_end(tmp_path, mock_context, mock_provider):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.tool("sdk_test_weather", description="Get the weather for a city")
     async def weather(self, city: str):
         raise AssertionError("generate executed the tool")
 
     @on.command("ask")
     async def ask(self, event: MessageEvent):
-        response = await self.ctx.llm.generate("weather?", tools=("sdk_test_weather",))
+        response = await self.context.llm.generate("weather?", tools=("sdk_test_weather",))
         [call] = response.tool_calls
         assert call.extra_content == {"google": {"thought_signature": "c2ln"}}
-        chunks = [chunk.delta async for chunk in self.ctx.llm.stream("hello")]
+        chunks = [chunk.delta async for chunk in self.context.llm.stream("hello")]
         yield event.reply(f"{call.id}:{call.name}:{call.arguments['city']}:{'|'.join(chunks)}")
 """,
         capabilities=[{"id": "llm.generate"}, {"id": "llm.tool.register"}],

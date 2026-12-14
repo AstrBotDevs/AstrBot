@@ -13,7 +13,7 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
-from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.plugin_scope import PluginInvocation
 
 from ..context import PipelineContext
 from ..stage import Stage, register_stage, registered_stages
@@ -171,7 +171,9 @@ class ResultDecorateStage(Stage):
                         "Plugins that depend on the pre-send event hook may not work "
                         "correctly when streaming output is enabled.",
                     )
-                with plugin_scope(star_map[handler.handler_module_path].plugin_id):
+                owner = star_map[handler.handler_module_path]
+                call = PluginInvocation(owner.plugin_id, handler.handler_name, owner)
+                with call, call.scope():
                     await handler.handler(event)
 
                 if (result := event.get_result()) is None or not result.chain:

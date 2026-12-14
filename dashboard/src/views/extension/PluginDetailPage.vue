@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import defaultPluginIcon from "/favicon.svg";
 import { pluginApi } from "@/api/v1";
+import PluginRuntimeInfo from "@/components/extension/PluginRuntimeInfo.vue";
 import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useI18n } from "@/i18n/composables";
 import { usePluginI18n } from "@/utils/pluginI18n";
@@ -971,6 +972,12 @@ onBeforeUnmount(() => {
             </dd>
           </div>
         </dl>
+
+        <PluginRuntimeInfo
+          v-if="!isMarketDetail && (plugin.root_dir_name || plugin.name)"
+          :key="plugin.root_dir_name || plugin.name"
+          :plugin-id="plugin.root_dir_name || plugin.name"
+        />
 
         <section v-if="contributorsDisplay.length">
           <h3 class="section-title">

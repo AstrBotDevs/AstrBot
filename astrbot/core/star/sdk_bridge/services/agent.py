@@ -34,16 +34,16 @@ def _build_event(umo: Any, sdk_event: Any, context: Context) -> Any:
         context=context,
         session=session,
         platform_meta=PlatformMetadata(
-            name=sdk_event.platform_type if sdk_event else session.platform_id,
+            name=sdk_event.platform.type if sdk_event else session.platform_id,
             description="SDK plugin agent run",
             id=session.platform_id,
         ),
-        prompt=sdk_event.text if sdk_event else "",
+        prompt=sdk_event.message.chain.text if sdk_event else "",
         source="plugin",
     )
     if sdk_event is not None:
         event.message_obj.sender = MessageMember(
-            user_id=sdk_event.sender.id, nickname=sdk_event.sender.name
+            user_id=sdk_event.message.sender.id, nickname=sdk_event.message.sender.name
         )
     return event
 

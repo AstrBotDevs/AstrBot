@@ -258,6 +258,25 @@ class PluginService:
             serialize_pages=serialize_pages,
         )
 
+    def get_plugin_runtime(self, plugin_id: str) -> dict:
+        """Read one installation without loading its views, assets, or config.
+
+        Args:
+            plugin_id: Installation directory or registered plugin name.
+
+        Returns:
+            Local lifecycle and activity snapshot.
+
+        Raises:
+            PluginServiceError: The installation is missing or ambiguous.
+        """
+        plugin, failed_key = self.resolve_installed_plugin(plugin_id)
+        if plugin is None:
+            raise PluginServiceError("插件不存在。")
+        if failed_key:
+            return self.plugin_manager.failed_plugin_dict[failed_key]["runtime"]
+        return self.plugin_manager.get_runtime_status(plugin)
+
     async def get_plugin_detail(
         self,
         *,

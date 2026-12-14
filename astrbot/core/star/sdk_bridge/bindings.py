@@ -62,6 +62,7 @@ class PluginBindings:
                     route["route"],
                     route["methods"],
                     str(route.get("description") or ""),
+                    module_path=metadata.module_path,
                 )
 
             for descriptor in handshake.handlers:

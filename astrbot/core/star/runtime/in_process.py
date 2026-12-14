@@ -171,6 +171,14 @@ class InProcessPluginRuntime:
                 ):
                     await metadata.star_cls.initialize()
             metadata.initialized = True
+            metadata._activity.ready()
+
+    def get_status(self) -> dict:
+        """Report the current in-process plugin status."""
+        return self.metadata._activity.snapshot(
+            self.metadata.runtime_kind,
+            "ready" if self.metadata.initialized else "stopped",
+        )
 
     def _bind_decorators(self) -> None:
         """Restore raw handlers on disable and bind each active instance once.

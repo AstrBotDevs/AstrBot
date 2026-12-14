@@ -83,15 +83,15 @@ async def test_bridge_assets_end_to_end(tmp_path, monkeypatch):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 from astrbot_sdk.message_components import File, Image
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("roundtrip")
     async def roundtrip(self, event: MessageEvent):
-        asset = await self.ctx.assets.upload(b"report-body", filename="r.txt")
-        path = await self.ctx.assets.download(asset)
-        await self.ctx.messages.send(
+        asset = await self.context.assets.upload(b"report-body", filename="r.txt")
+        path = await self.context.assets.download(asset)
+        await self.context.messages.send(
             event.umo,
             File.from_bytes(path.read_bytes(), media_type="text/plain", filename="r.txt"),
         )

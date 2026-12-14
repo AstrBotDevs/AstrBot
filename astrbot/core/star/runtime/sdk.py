@@ -14,7 +14,11 @@ from ..sdk_bridge.bindings import PluginBindings
 from ..sdk_bridge.host import PluginHost
 from ..sdk_bridge.policy import resolve_grants
 from ..sdk_bridge.services.assets import AssetStore
-from ..sdk_bridge.supervisor import ExternalRunnerSupervisor, RunnerSupervisor
+from ..sdk_bridge.supervisor import (
+    SUPPORTED_SDK_API_VERSIONS,
+    ExternalRunnerSupervisor,
+    RunnerSupervisor,
+)
 from ..sdk_bridge.venv import ensure_plugin_venv
 from ..sdk_bridge.views import SDKViews
 from ..sdk_bridge.ws_listener import ExternalRunnerListener
@@ -191,6 +195,48 @@ class SDKPluginRuntime:
             raise
         self._handshake = current
         self.metadata.initialized = self.host.ready = True
+        self.metadata._activity.ready()
+
+    def get_status(self) -> dict[str, Any]:
+        """Describe the last verified handshake and current supervised connection.
+
+        Returns:
+            Host-side activity and lifecycle information, even after a disconnect.
+        """
+        supervisor = self._supervisor
+        external = self._external is not None
+        if supervisor is None:
+            return self.metadata._activity.snapshot(
+                self.metadata.runtime_kind, "stopped"
+            )
+        if supervisor.failed:
+            state = "circuit_open"
+        elif self.host.ready:
+            state = "ready"
+        elif external:
+            state = "disconnected"
+        else:
+            state = "restarting" if self._handshake else "starting"
+        status = self.metadata._activity.snapshot(self.metadata.runtime_kind, state)
+        handshake = self._handshake
+        status["runner"] = {
+            "transport": "websocket" if external else "stdio",
+            "protocol_version": handshake.protocol_version if handshake else None,
+            "sdk_version": getattr(handshake, "sdk_version", None),
+            "sdk_api_version": getattr(handshake, "sdk_api_version", None),
+            "supported_sdk_api_versions": SUPPORTED_SDK_API_VERSIONS,
+            "last_heartbeat_at": supervisor.last_heartbeat_at,
+            "missed_heartbeats": supervisor.missed_heartbeats,
+            "restart_count": supervisor.restart_count,
+            "next_retry_at": supervisor.next_retry_at,
+            "last_exit_code": supervisor.last_exit_code,
+        }
+        error = supervisor.last_error
+        if error and (
+            not status["last_error"] or error["at"] > status["last_error"]["at"]
+        ):
+            status["last_error"] = error.copy()
+        return status
 
     async def reconfigure(self, config: Mapping[str, Any]) -> bool:
         """Apply saved configuration without replacing static registrations.

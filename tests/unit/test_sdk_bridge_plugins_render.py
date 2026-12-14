@@ -19,16 +19,19 @@ async def test_bridge_plugins_render_end_to_end(tmp_path, monkeypatch):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
-from astrbot_sdk.context import RuntimeMode
+from astrbot_sdk import MessageEvent, Star, on
+from astrbot_sdk.context import PluginRuntimeKind
 from astrbot_sdk.message_components import Image
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("draw")
     async def draw(self, event: MessageEvent):
-        me = await self.ctx.plugins.get("astrbot/" + self.ctx.plugin.name)
-        assert me.runtime_mode == RuntimeMode.ISOLATED
-        asset = await self.ctx.t2i.text("hello render")
+        me = await self.context.plugins.get("astrbot/" + self.context.plugin.name)
+        plugins = await self.context.plugins.list()
+        listed = next(p for p in plugins if p.id == me.id)
+        for info in (me, listed, self.context.plugin):
+            assert info.runtime_kind is PluginRuntimeKind.SDK
+        asset = await self.context.t2i.text("hello render")
         yield event.reply(Image(source=asset))
 """,
         capabilities=[{"id": "plugin.inspect"}, {"id": "render.image"}],

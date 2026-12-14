@@ -25,6 +25,10 @@ from astrbot_sdk.runtime.transport import WebSocketTransport
 from astrbot_sdk.runtime.ws_client import WSPluginClient
 
 from astrbot.api.util import get_astrbot_version
+from astrbot.core.utils.plugin_scope import current_invocation_id, plugin_failure
+
+# Host API levels implemented by the bridge, independent of SDK patch releases.
+SUPPORTED_SDK_API_VERSIONS = ">=0.1,<0.2"
 
 
 class CircuitOpenError(RuntimeError):
@@ -95,6 +99,12 @@ class RunnerSupervisor:
         self._stopping = False
         self._failed = False
         self._started_at = 0.0
+        self.restart_count = 0
+        self.next_retry_at: float | None = None
+        self.last_heartbeat_at: float | None = None
+        self.missed_heartbeats = 0
+        self.last_exit_code: int | None = None
+        self.last_error: dict[str, Any] | None = None
         self._consecutive = 0
         self._crashes: list[float] = []
         self._lifecycle_task: asyncio.Task | None = None
@@ -124,6 +134,8 @@ class RunnerSupervisor:
         """
         self._client = await self._make_client()
         self._client.astrbot_version = get_astrbot_version()
+        self._client.sdk_api_versions = SUPPORTED_SDK_API_VERSIONS
+        self._client.invocation_id_provider = current_invocation_id.get
         self._started_at = time.monotonic()
         async with self._config_lock:
             handshake = await self._client.start(
@@ -194,6 +206,11 @@ class RunnerSupervisor:
             if self._stopping or self._client is not client:
                 return
             self._client = None
+            if client is not None:
+                self.last_exit_code = code
+                if self.missed_heartbeats < self.timing.ping_max_misses:
+                    reason = "runner_disconnected" if code is None else "runner_exited"
+                    self.last_error = {"at": time.time(), "code": reason}
             if self.on_runner_exit is not None:
                 await self.on_runner_exit()
             if code is not None:
@@ -216,15 +233,19 @@ class RunnerSupervisor:
                 self.timing.base_backoff * (2 ** (self._consecutive - 1)),
             )
             delay *= 0.5 + random.random() * 0.5
+            self.next_retry_at = time.time() + delay
             self.logger.info(
                 f"Restarting plugin runner for {self.plugin_root.name} "
                 f"in {delay:.1f}s (attempt {self._consecutive})",
             )
             await asyncio.sleep(delay)
+            self.next_retry_at = None
             if self._stopping:
                 return
             client = await self._make_client()
             client.astrbot_version = get_astrbot_version()
+            client.sdk_api_versions = SUPPORTED_SDK_API_VERSIONS
+            client.invocation_id_provider = current_invocation_id.get
             try:
                 async with self._config_lock:
                     self._started_at = time.monotonic()
@@ -235,11 +256,15 @@ class RunnerSupervisor:
                     self._client = client
                     if self.on_restart:
                         self.on_restart(handshake)
+                    self.restart_count += 1
+                    self.last_heartbeat_at = None
+                    self.missed_heartbeats = 0
             except asyncio.CancelledError:
                 # A reconnecting client is not owned by stop() until start returns.
                 await client.close()
                 raise
             except Exception as exc:  # noqa: BLE001 - any start failure counts
+                self.last_error = plugin_failure(exc)
                 self.logger.error(
                     f"Plugin runner for {self.plugin_root.name} failed to "
                     f"restart: {exc}",
@@ -254,7 +279,6 @@ class RunnerSupervisor:
 
     async def _health_loop(self) -> None:
         """Kill runners that stop answering protocol pings."""
-        misses = 0
         while not self._stopping:
             await asyncio.sleep(self.timing.ping_interval)
             client = self._client
@@ -265,16 +289,20 @@ class RunnerSupervisor:
                     client.ping(),
                     timeout=self.timing.ping_timeout,
                 )
-                misses = 0
+                if client is self._client:
+                    self.last_heartbeat_at = time.time()
+                    self.missed_heartbeats = 0
             except Exception:  # noqa: BLE001 - any ping failure is a miss
-                misses += 1
-                if misses >= self.timing.ping_max_misses:
+                if client is not self._client or self._stopping:
+                    continue
+                self.missed_heartbeats += 1
+                if self.missed_heartbeats >= self.timing.ping_max_misses:
+                    self.last_error = {"at": time.time(), "code": "heartbeat_timeout"}
                     self.logger.error(
                         f"Plugin runner for {self.plugin_root.name} is "
                         "unresponsive; killing it",
                     )
                     client.kill_process()
-                    misses = 0
 
 
 class ExternalRunnerSupervisor(RunnerSupervisor):

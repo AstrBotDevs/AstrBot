@@ -13,7 +13,7 @@ from astrbot.api.web import PluginRequest, bind_request_context
 from astrbot.core import logger
 from astrbot.core.log import LogManager
 from astrbot.core.star.star_manager import PluginDependencyError
-from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
+from astrbot.core.utils.plugin_scope import PluginInvocation, plugin_id_for_callback
 from astrbot.dashboard.asgi_runtime import (
     DashboardRequestState,
     call_request_view,
@@ -253,9 +253,13 @@ async def _call_plugin_extension(
         username=username,
     )
     app_adapter = getattr(request.app.state, "dashboard_app_adapter", None)
+    call = PluginInvocation(
+        plugin_id_for_callback(view_handler), "web." + request.method
+    )
     with (
         bind_request_context(plugin_request),
-        plugin_scope(plugin_id_for_callback(view_handler)),
+        call,
+        call.scope(),
     ):
         if app_adapter is None:
             return await run_maybe_async(lambda: view_handler(**path_values))
@@ -967,6 +971,15 @@ async def reload_failed_plugin(
         service.reload_failed_plugin({"dir_name": plugin_id}),
         log_label="/api/plugin/reload-failed",
     )
+
+
+@router.get("/plugins/{plugin_id}/runtime")
+async def get_plugin_runtime(
+    plugin_id: str,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _run_service(lambda: (service.get_plugin_runtime(plugin_id), ""))
 
 
 @router.get("/plugins/{plugin_id}/config")

@@ -127,6 +127,49 @@
       "functionTools": "函数工具",
       "eventListeners": "事件监听器"
     },
+    "runtime": {
+      "title": "运行状态",
+      "refresh": "刷新运行状态",
+      "unavailable": "暂时无法获取运行状态，请稍后刷新。",
+      "kind": "运行方式",
+      "native": "进程内",
+      "uptime": "运行时长",
+      "states": {
+        "ready": "运行中",
+        "starting": "启动中",
+        "stopped": "已停止",
+        "failed": "加载失败",
+        "restarting": "重启中",
+        "disconnected": "等待重连",
+        "circuit_open": "已熔断"
+      },
+      "hints": {
+        "disconnected": "外部 Runner 已断开。请检查远端进程和网络，Core 正在等待它重新连接。",
+        "circuit_open": "Runner 连续失败，Core 已暂停重试。排查日志后可重载插件。"
+      },
+      "calls": {
+        "active": "执行中",
+        "total": "调用总数",
+        "failed": "失败",
+        "cancelled": "取消"
+      },
+      "versions": "Runner 版本",
+      "supported": "Core 支持的 SDK API",
+      "heartbeat": "最近一次心跳",
+      "missed": "连续丢失 {count} 次",
+      "restarts": "自动重启次数",
+      "reconnects": "重连次数",
+      "retry": "下次重试时间",
+      "exitCode": "上次退出码",
+      "oldest": "等待最久的调用（最多 5 条）",
+      "lastError": "最近一次错误",
+      "heartbeat_timeout": "Runner 心跳超时",
+      "runner_exited": "Runner 意外退出",
+      "runner_disconnected": "外部 Runner 断开连接",
+      "UNSUPPORTED_SDK_PACKAGE": "Runner 安装的 SDK 版本不满足插件的 runtime.sdk_version 要求。",
+      "UNSUPPORTED_SDK_VERSION": "SDK API 版本不兼容，请检查 Runner 的 SDK 和 Core 版本。",
+      "sampling": "每 5 秒刷新。调用从插件加载时开始统计，重载后清零。"
+    },
     "info": {
       "title": "信息",
       "version": "版本",
