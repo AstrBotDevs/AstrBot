@@ -44,7 +44,24 @@ from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
+from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils import trace as trace_module
+
+
+@pytest.fixture(autouse=True)
+def isolate_star_handlers():
+    """Keep handlers registered by other test modules out of the offline pipeline.
+
+    Importing a star class in a test registers its unbound handlers globally;
+    without plugin activation the pipeline must not dispatch them.
+    """
+    handlers = list(star_handlers_registry)
+    star_handlers_registry.clear()
+    try:
+        yield
+    finally:
+        for handler in handlers:
+            star_handlers_registry.append(handler)
 
 
 @pytest_asyncio.fixture
