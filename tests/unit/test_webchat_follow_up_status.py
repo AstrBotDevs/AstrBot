@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from PIL import Image as PILImage
 
 from astrbot.core import html_renderer
 from astrbot.core.config import AstrBotConfig
@@ -161,76 +162,86 @@ async def test_default_reply_segmentation(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("platform", "timeout"),
+    ("platform", "failure"),
     [
-        pytest.param("webchat", False, id="webchat"),
-        pytest.param("kook", False, id="kook"),
-        pytest.param("webchat", True, id="remote-timeout"),
+        pytest.param("webchat", None, id="webchat"),
+        pytest.param("kook", None, id="kook"),
+        pytest.param("webchat", "download", id="download-failure"),
+        pytest.param("kook", "timeout", id="shared-timeout"),
     ],
 )
 async def test_tts_dual_output_preserves_audio_and_attachments(
-    segmented_reply_context: PipelineContext, monkeypatch, platform: str, timeout: bool
+    segmented_reply_context: PipelineContext,
+    monkeypatch,
+    platform: str,
+    failure: str | None,
 ):
     config = segmented_reply_context.astrbot_config
     config.update(t2i=True, t2i_word_threshold=50, t2i_strategy="remote")
     config["provider_tts_settings"].update(enable=True, dual_output=True)
     context = segmented_reply_context.plugin_manager.context
     context.get_using_tts_provider_async.return_value = Mock(
-        get_audio=AsyncMock(side_effect=["first.wav", "second.wav"])
+        get_audio=AsyncMock(side_effect=["first.wav", "second.wav", "third.wav"])
     )
-    rendered = "https://example.com/rendered.png"
     rendered_text = []
-    pending = asyncio.get_running_loop().create_future()
+    images = []
+    loop = asyncio.get_running_loop()
+    now = loop.time
 
     async def render(text, **kwargs):
         rendered_text.append(text.split())
-        if timeout:
-            await pending
-        return rendered
+        return f"https://example.com/{len(rendered_text)}.png"
+
+    async def download(url, path):
+        if failure == "download" and url.endswith("2.png"):
+            raise OSError("Image unavailable")
+        if failure == "timeout":
+            # Each download fits the three-second budget, but together they exceed it.
+            elapsed = 2 * len(rendered_text)
+            monkeypatch.setattr(loop, "time", lambda: now() + elapsed)
+            await asyncio.sleep(0.001)
+        PILImage.new("RGB", (1, 1), len(images)).save(path, format="PNG")
+        images.append(Image.fromBytes(Path(path).read_bytes()))
 
     monkeypatch.setattr(html_renderer.network_strategy, "render", render)
-    if timeout:
-        monkeypatch.setattr(
-            "astrbot.core.pipeline.result_decorate.stage._DUAL_OUTPUT_RENDER_TIMEOUT",
-            0.01,
-        )
-        monkeypatch.setattr(
-            html_renderer.local_strategy, "render", AsyncMock(return_value=rendered)
-        )
+    monkeypatch.setattr("astrbot.core.utils.media_utils.download_file", download)
 
     event = _event("tts-dual-output")
     event.platform_meta.name = platform
-    first, second = "A" * 30, "B" * 30
+    first, second, third = "A" * 30, "B" * 30, "C" * 60
     existing = Record(file="existing.wav", text="original caption")
     attachment = Image.fromURL("https://example.com/attachment.png")
     event.set_result(
         MessageEventResult(
-            chain=[Plain(first), Plain(second), existing, attachment],
+            chain=[attachment, Plain(first), Plain(second), existing, Plain(third)],
             result_content_type=ResultContentType.LLM_RESULT,
         )
     )
     decorate = ResultDecorateStage()
     await decorate.initialize(segmented_reply_context)
-    async with asyncio.timeout(1):
-        async for _ in decorate.process(event):
-            pass
+    async for _ in decorate.process(event):
+        pass
 
     result = event.get_result()
     assert result is not None
-    assert rendered_text == [[first, second]]
-    assert result.chain[-2:] == [existing, attachment]
-    assert existing.text == "original caption"
-    if timeout:
-        assert pending.cancelled()
-        audio1, text1, audio2, text2 = result.chain[:-2]
-        assert [text1, text2] == [Plain(first), Plain(second)]
+    assert rendered_text == [[first, second], [third]]
+    leading, *middle, original, audio3, tail = result.chain
+    assert leading == attachment
+    assert original == existing and original.text == "original caption"
+    if failure:
+        assert len(images) == 1
+        audio1, text1, audio2, text2 = middle
+        assert [text1, text2, tail] == [Plain(first), Plain(second), Plain(third)]
     else:
-        audio1, audio2, image = result.chain[:-2]
-        assert image == Image.fromURL(rendered)
+        audio1, audio2, image = middle
+        assert [image, tail] == images
     assert isinstance(audio1, Record) and audio1.file == "first.wav"
     assert isinstance(audio2, Record) and audio2.file == "second.wav"
-    assert audio1.text == (None if platform == "kook" else first)
-    assert audio2.text == (None if platform == "kook" else second)
+    assert isinstance(audio3, Record) and audio3.file == "third.wav"
+    captions = [audio1.text, audio2.text, audio3.text]
+    assert captions == (
+        [None] * 3 if platform == "kook" and not failure else [first, second, third]
+    )
 
 
 @pytest.mark.asyncio
