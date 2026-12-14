@@ -10,7 +10,7 @@ import pytest
 import yaml
 from astrbot_sdk.assets import AssetRef
 from astrbot_sdk.errors import RemotePluginError
-from astrbot_sdk.message_components import UnknownSegment
+from astrbot_sdk.message_components import File, Image, Record, Reply, UnknownSegment
 from astrbot_sdk.messages import MessageChain
 
 from astrbot.core.message import components as core_comp
@@ -66,7 +66,7 @@ class TestPlugin(Star):
 
     @on.command("greet")
     async def greet(self, event):
-        yield event.reply(f"{self.previous}:{self.config['greeting']}")
+        yield event.plain_result(f"{self.previous}:{self.config['greeting']}")
 """,
     )
     (plugin_root / "_conf_schema.json").write_text(
@@ -134,6 +134,87 @@ def test_local_media_is_exchanged_only_as_asset_refs(tmp_path):
     assert isinstance(chain[0].source, AssetRef)
     result = to_core_chain(chain, resolve_asset=store.resolve)
     assert result[0].file == store.resolve(chain[0].source).resolve().as_uri()
+
+
+def test_reply_preserves_quoted_media_without_resending_it(tmp_path):
+    store = AssetStore(tmp_path / "assets", "plugin.test")
+    quote = core_comp.Reply(
+        id="original",
+        chain=[
+            core_comp.Image.fromBytes(b"png"),
+            core_comp.Record.fromURL("https://example.org/audio.mp3"),
+            core_comp.File(name="a.txt", url="https://example.org/a.txt"),
+        ],
+    )
+    quote.chain.append(quote)
+    reply = to_sdk_chain([quote], asset_store=store)[0]
+    assert isinstance(reply, Reply)
+    image, record, file = reply.chain
+    assert isinstance(image, Image) and isinstance(image.source, AssetRef)
+    assert store.resolve(image.source).read_bytes() == b"png"
+    assert record == Record("https://example.org/audio.mp3")
+    assert file == File("https://example.org/a.txt", filename="a.txt")
+    outbound = to_core_chain(MessageChain(reply))[0]
+    assert outbound.id == "original"
+    assert not outbound.chain
+
+
+@pytest.mark.asyncio
+async def test_tool_and_hook_reply_only_to_the_active_event(tmp_path):
+    from astrbot_sdk.errors import InvalidRequest
+    from astrbot_sdk.message_components import Plain
+
+    from astrbot.core.pipeline.context_utils import call_event_hook
+    from astrbot.core.provider.register import llm_tools
+    from astrbot.core.star.star_handler import EventType
+
+    root = tmp_path / "active_reply"
+    write_sdk_plugin(
+        root,
+        """
+from astrbot_sdk import MessageEvent, Star, hooks, on
+from astrbot_sdk.message_components import Image
+from astrbot_sdk.tools import ToolCallContext
+
+class TestPlugin(Star):
+    @on.tool(name="sdk_reply_check", description="Send a preview")
+    async def preview(self, call: ToolCallContext) -> str:
+        await call.event.reply(Image.from_bytes(b"preview", media_type="image/png"))
+        return "ok"
+
+    @hooks.after_message_send()
+    async def sent(self, event: MessageEvent):
+        await event.reply("sent")
+""",
+        capabilities=[
+            {"id": "llm.tool.register"},
+            {"id": "message.observe"},
+            {"id": "message.send"},
+        ],
+    )
+    bridge = SDKTestPlugin(root, MagicMock())
+    try:
+        await bridge.start()
+        event = core_event("preview")
+        assert await llm_tools.get_func("sdk_reply_check").handler(event) == "ok"
+        await call_event_hook(event, EventType.OnAfterMessageSentEvent)
+        preview, sent = event.send.await_args_list
+        assert isinstance(preview.args[0].chain[0], core_comp.Image)
+        assert sent.args[0].chain[0].text == "sent"
+        assert event.get_result() is None
+
+        host = bridge.runtime.host
+        with host.event_scope(event, to_sdk_event(event)) as source:
+            token = source._source_token
+        with pytest.raises(InvalidRequest, match="active source event"):
+            await host.dispatch(
+                host.grants["message.send"],
+                "reply",
+                {"source_token": token, "message": MessageChain(Plain("late"))},
+            )
+        assert event.send.await_count == 2
+    finally:
+        await bridge.stop()
 
 
 @pytest.mark.asyncio
@@ -218,7 +299,7 @@ class TestPlugin(Star):
     @on.command("restart")
     async def restart(self, event: MessageEvent):
         ok, error = await self.context.plugins.reload("acme/search")
-        return event.reply("ok" if ok else error)
+        return event.plain_result("ok" if ok else error)
 """,
     )
     path = root / "metadata.yaml"
@@ -349,7 +430,7 @@ class TestPlugin(Star):
         self.old = self.remote
         result = await self.remote.echo(value, origin=event.umo)
         assert result["origin"] == event.umo, result
-        return event.reply(result["value"].text)
+        return event.plain_result(result["value"].text)
 """,
         capabilities=[{"id": "service.call"}],
     )
@@ -394,13 +475,13 @@ class TestPlugin(Star):
         assert event.get_extra("agent_metadata") == {"trigger": "test"}
         assert event.get_extra("agent_stop_requested") is None
         event.set_extra("style", "short")
-        yield event.reply(event.get_extra("style"))
+        yield event.plain_result(event.get_extra("style"))
         event.set_extra("agent_stop_requested", "plugin value")
 
     @on.command("fail")
     async def fail(self, event: MessageEvent):
         event.set_extra("style", "discard")
-        yield event.reply("before failure")
+        yield event.plain_result("before failure")
         raise ValueError("failed after yield")
 
     @on.command("stop")
@@ -418,7 +499,7 @@ from astrbot_sdk import MessageEvent, Star, on
 class TestPlugin(Star):
     @on.command("read")
     async def read(self, event: MessageEvent):
-        return event.reply(event.get_extra("style", "unset"))
+        return event.plain_result(event.get_extra("style", "unset"))
 """,
     )
     writer = SDKTestPlugin(writer_root, MagicMock())
@@ -468,10 +549,11 @@ class TestPlugin(Star):
         assert event.platform.id == event.platform.type == "webchat"
         assert event.message.chain.text == "greet 2"
         assert event.is_wake
+        await event.reply("working", quote=True)
         count = await self.context.storage.get("count", 0) + 1
         await self.context.storage.set("count", count)
         for index in range(times):
-            yield event.reply(f"{prefix} {event.message.sender.name} #{count}.{index}")
+            yield event.plain_result(f"{prefix} {event.message.sender.name} #{count}.{index}", quote=True)
         await self.context.messages.send(event.umo, "done")
 """,
         capabilities=[{"id": "message.send"}],
@@ -503,15 +585,21 @@ class TestPlugin(Star):
         outputs = []
         async for _ in handler.handler(event, **parsed):
             result = event.get_result()
-            outputs.append(result.chain[0].text if result else None)
+            assert result.chain[0].id == "m-1"
+            outputs.append(result.chain[1].text)
             event.clear_result()
         assert outputs == ["hi Moon #1.0", "hi Moon #1.1"]
+        event.send.assert_awaited_once()
+        quote, text = event.send.await_args.args[0].chain
+        assert isinstance(quote, core_comp.Reply) and quote.id == "m-1"
+        assert text.text == "working"
 
         assert (
             await resource_preferences.get_async("plugin", bridge.plugin_id, "count")
             == 1
         )
 
+        context.send_message.assert_awaited_once()
         session, chain = context.send_message.await_args.args
         assert session.platform_id == "webchat"
         assert session.message_type is CoreMessageType.FRIEND_MESSAGE

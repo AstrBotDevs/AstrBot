@@ -39,7 +39,7 @@ class TestPlugin(Star):
             {"reply": DecisionBooleanQuestion("Should we reply?")},
             state={"messages": ["hi"]},
         )
-        yield event.reply(str(answers["reply"].probability))
+        yield event.plain_result(str(answers["reply"].probability))
 
     @on.command("run")
     async def run(self, event: MessageEvent):
@@ -57,7 +57,7 @@ class TestPlugin(Star):
         assert (await turn.get_session()).id == "session"
         following = await turn.follow_up(input_message=[PlainInput("next")])
         await following.cancel()
-        yield event.reply(f"{''.join(observed)}:{(await turn.result()).text}")
+        yield event.plain_result(f"{''.join(observed)}:{(await turn.result()).text}")
 
     @on.command("run_from_event")
     async def run_from_event(self, event: MessageEvent):
@@ -75,19 +75,19 @@ class TestPlugin(Star):
             source_event=event,
             send_to_user=False,
         )
-        yield event.reply((await turn.result()).text)
+        yield event.plain_result((await turn.result()).text)
 
     @on.command("locale")
     async def locale(self, event: MessageEvent):
-        yield event.reply(await self.context.get_locale())
+        yield event.plain_result(await self.context.get_locale())
 
     @on.command("button")
     async def button(self, event: MessageEvent):
-        yield event.reply(ActionRow((Button("go", "Go", CallbackAction({"n": 3})),)))
+        yield event.chain_result(ActionRow((Button("go", "Go", CallbackAction({"n": 3})),)))
 
     @on.button_action("go")
     async def clicked(self, event: MessageEvent):
-        yield event.reply(str(event.get_button_interaction().data["n"]))
+        yield event.plain_result(str(event.get_button_interaction().data["n"]))
 
     @on.command("view")
     async def view(self, event: MessageEvent):

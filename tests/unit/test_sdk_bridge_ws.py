@@ -90,7 +90,7 @@ from astrbot_sdk import MessageEvent, Star, on
 class TestPlugin(Star):
     @on.command("ok")
     async def ok(self, event: MessageEvent):
-        yield event.reply(self.config["greeting"])
+        yield event.plain_result(self.config["greeting"])
 """,
     )
     listener = ExternalRunnerListener("127.0.0.1", 0)

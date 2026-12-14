@@ -39,7 +39,7 @@ class TestPlugin(Star):
         response = await self.context.llm.run_agent(
             AgentRequest(input="weather?", tools=("get_weather",)),
         )
-        yield event.reply(response.text)
+        yield event.plain_result(response.text)
 """,
         capabilities=[
             {"id": "llm.generate"},

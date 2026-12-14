@@ -32,7 +32,7 @@ class TestPlugin(Star):
         for info in (me, listed, self.context.plugin):
             assert info.runtime_kind is PluginRuntimeKind.SDK
         asset = await self.context.t2i.text("hello render")
-        yield event.reply(Image(source=asset))
+        yield event.chain_result(Image(source=asset))
 """,
         capabilities=[{"id": "plugin.inspect"}, {"id": "render.image"}],
     )

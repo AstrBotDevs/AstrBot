@@ -96,7 +96,7 @@ class Main(Star):
 class TestPlugin(Star):
     @on.command("ping")
     async def ping(self, event):
-        yield event.reply("pong")
+        yield event.plain_result("pong")
 """,
         capabilities=[{"id": "message.receive"}],
     )
@@ -201,12 +201,12 @@ class TestPlugin(Star):
     async def add(self, event, left: int, right: int = 2):
         assert event.command.path == "team jobs add"
         assert event.command.arguments == {"left": left, "right": right}
-        yield event.reply(str(left + right))
+        yield event.plain_result(str(left + right))
 
     @on.message(regex="^status$", **scope)
     async def status(self, event):
         assert event.command is None
-        yield event.reply("ready")
+        yield event.plain_result("ready")
 
     @on.command("next")
     async def next_number(self, number: int = 4):

@@ -60,7 +60,7 @@ class TestPlugin(Star):
     @on.command("wedge")
     async def wedge(self, event: MessageEvent):
         time.sleep(60)
-        yield event.reply("unreachable")
+        yield event.plain_result("unreachable")
 """,
     )
     opened = asyncio.Event()

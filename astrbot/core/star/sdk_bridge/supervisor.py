@@ -28,7 +28,7 @@ from astrbot.api.util import get_astrbot_version
 from astrbot.core.utils.plugin_scope import current_invocation_id, plugin_failure
 
 # Host API levels implemented by the bridge, independent of SDK patch releases.
-SUPPORTED_SDK_API_VERSIONS = ">=0.1,<0.2"
+SUPPORTED_SDK_API_VERSIONS = ">=0.1,<0.3"
 
 
 class CircuitOpenError(RuntimeError):

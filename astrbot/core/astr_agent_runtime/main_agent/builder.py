@@ -203,6 +203,7 @@ async def build_main_agent(
         provider = selected_provider
         req.model = None
         fallbacks = [item for item in fallbacks if item is not provider]
+    req.provider_id = provider.provider_config.get("id")
     await prepare_request_images(
         req,
         event,
