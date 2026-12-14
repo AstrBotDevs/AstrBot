@@ -329,7 +329,12 @@ class ResultDecorateStage(Stage):
                         ),
                     )
 
+            has_dual_output = False
+            tts_failed = False
             if should_tts and tts_provider:
+                dual_output = self.ctx.astrbot_config["provider_tts_settings"][
+                    "dual_output"
+                ]
                 new_chain = []
                 for comp in result.chain:
                     if isinstance(comp, Plain) and len(comp.text) > 1:
@@ -338,6 +343,7 @@ class ResultDecorateStage(Stage):
                             audio_path = await tts_provider.get_audio(comp.text)
                             logger.info(f"TTS result: {audio_path}")
                             if not audio_path:
+                                tts_failed = True
                                 logger.error(
                                     "Failed to convert the message segment to speech "
                                     f"because no TTS audio file was found: {comp.text}",
@@ -351,9 +357,6 @@ class ResultDecorateStage(Stage):
                             callback_api_base = self.ctx.astrbot_config[
                                 "callback_api_base"
                             ]
-                            dual_output = self.ctx.astrbot_config[
-                                "provider_tts_settings"
-                            ]["dual_output"]
 
                             url = None
                             if use_file_service and callback_api_base:
@@ -372,7 +375,9 @@ class ResultDecorateStage(Stage):
                             )
                             if dual_output:
                                 new_chain.append(comp)
+                                has_dual_output = True
                         except Exception:
+                            tts_failed = True
                             logger.error(traceback.format_exc())
                             logger.error("TTS failed; sending text instead.")
                             new_chain.append(comp)
@@ -381,18 +386,26 @@ class ResultDecorateStage(Stage):
                 result.chain = new_chain
 
             # 文本转图片
-            elif (
-                result.use_t2i_ is None and self.ctx.astrbot_config["t2i"]
-            ) or result.use_t2i_:
+            use_t2i = (
+                self.ctx.astrbot_config["t2i"]
+                if result.use_t2i_ is None
+                else result.use_t2i_
+            )
+            # Leave the fallback text intact if any segment failed to synthesize.
+            if use_t2i and not tts_failed and (not should_tts or has_dual_output):
                 parts = []
+                records = []
                 for comp in result.chain:
                     if isinstance(comp, Plain):
                         parts.append("\n\n" + comp.text)
+                    elif has_dual_output and isinstance(comp, Record):
+                        records.append(comp)
                     else:
                         break
                 plain_str = "".join(parts)
                 if plain_str and len(plain_str) > self.t2i_word_threshold:
                     render_start = time.time()
+                    image = None
                     try:
                         url = await html_renderer.render_t2i(
                             plain_str,
@@ -402,29 +415,43 @@ class ResultDecorateStage(Stage):
                             endpoint=self.ctx.astrbot_config.get("t2i_endpoint")
                             or None,
                         )
-                    except BaseException:
-                        logger.error(
-                            "Text-to-image rendering failed; sending text instead."
+                        if url:
+                            callback_api_base = self.ctx.astrbot_config[
+                                "callback_api_base"
+                            ]
+                            if url.startswith("http"):
+                                image = Image.fromURL(url)
+                            elif (
+                                self.ctx.astrbot_config["t2i_use_file_service"]
+                                and callback_api_base
+                            ):
+                                token = await file_token_service.register_file(url)
+                                image = Image.fromURL(
+                                    f"{callback_api_base}/api/file/{token}"
+                                )
+                            else:
+                                image = Image.fromFileSystem(url)
+                    except Exception:
+                        logger.exception(
+                            "Text-to-image conversion failed. Keeping the original reply."
                         )
-                        return
+                        # Dual output still needs the normal long-message forwarding check.
+                        if not has_dual_output:
+                            return
                     if time.time() - render_start > 3:
                         logger.warning(
                             "Text-to-image rendering took more than 3 seconds. Disable "
                             "text-to-image mode in the WebUI if it is too slow.",
                         )
-                    if url:
-                        if url.startswith("http"):
-                            result.chain = [Image.fromURL(url)]
-                        elif (
-                            self.ctx.astrbot_config["t2i_use_file_service"]
-                            and self.ctx.astrbot_config["callback_api_base"]
-                        ):
-                            token = await file_token_service.register_file(url)
-                            url = f"{self.ctx.astrbot_config['callback_api_base']}/api/file/{token}"
-                            logger.debug(f"Registered: {url}")
-                            result.chain = [Image.fromURL(url)]
+                    if image is not None:
+                        if has_dual_output:
+                            # Keep audio and any attachments after the rendered text.
+                            result.chain[: len(records) + len(parts)] = [
+                                *records,
+                                image,
+                            ]
                         else:
-                            result.chain = [Image.fromFileSystem(url)]
+                            result.chain = [image]
 
             # 触发转发消息
             if event.get_platform_name() == "aiocqhttp":

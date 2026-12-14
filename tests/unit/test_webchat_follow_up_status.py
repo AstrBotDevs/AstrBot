@@ -6,7 +6,7 @@ import pytest
 
 from astrbot.core.config import AstrBotConfig
 from astrbot.core.config.default import DEFAULT_CONFIG
-from astrbot.core.message.components import Plain
+from astrbot.core.message.components import Image, Plain, Record
 from astrbot.core.message.message_event_result import (
     MessageEventResult,
     ResultContentType,
@@ -155,6 +155,50 @@ async def test_default_reply_segmentation(
     result = event.get_result()
     assert result is not None
     assert result.chain == [Plain(text) for text in expected]
+
+
+@pytest.mark.asyncio
+async def test_tts_dual_output_renders_long_text_and_keeps_audio_and_attachments(
+    segmented_reply_context: PipelineContext, monkeypatch
+):
+    config = segmented_reply_context.astrbot_config
+    config.update(t2i=True, t2i_word_threshold=50)
+    config["provider_tts_settings"].update(enable=True, dual_output=True)
+    context = segmented_reply_context.plugin_manager.context
+    context.get_using_tts_provider_async.return_value = Mock(
+        get_audio=AsyncMock(side_effect=["first.wav", "second.wav"])
+    )
+    rendered = "https://example.com/rendered.png"
+    rendered_text = []
+
+    async def render(text, **kwargs):
+        rendered_text.append(text.split())
+        return rendered
+
+    monkeypatch.setattr("astrbot.core.html_renderer.render_t2i", render)
+    event = _event("tts-dual-output")
+    attachment = Image.fromURL("https://example.com/attachment.png")
+    first, second = "A" * 30, "B" * 30
+    event.set_result(
+        MessageEventResult(
+            chain=[Plain(first), Plain(second), attachment],
+            result_content_type=ResultContentType.LLM_RESULT,
+        )
+    )
+    decorate = ResultDecorateStage()
+    await decorate.initialize(segmented_reply_context)
+
+    async for _ in decorate.process(event):
+        pass
+
+    result = event.get_result()
+    assert result is not None
+    assert rendered_text == [[first, second]]
+    audio1, audio2, image, original = result.chain
+    assert isinstance(audio1, Record) and audio1.file == "first.wav"
+    assert isinstance(audio2, Record) and audio2.file == "second.wav"
+    assert image == Image.fromURL(rendered)
+    assert original == attachment
 
 
 @pytest.mark.asyncio
