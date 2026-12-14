@@ -1240,3 +1240,28 @@ async def test_compression_failure_keeps_trusted_usage_for_fallback_drop():
 
     assert result == messages[-2:]
     assert manager.token_counter.count_tokens(result) <= 50
+
+
+@pytest.mark.asyncio
+async def test_compression_failure_keeps_latest_turn_after_mutating_compressor():
+    class MutatingFailingCompressor:
+        async def __call__(self, messages):
+            messages.pop()
+            raise RuntimeError("compressor failed after mutating the list")
+
+        def should_compress(self, messages, tokens, max_tokens):
+            return tokens > max_tokens
+
+    manager = ContextManager(
+        ContextConfig(max_context_tokens=50, custom_compressor=MutatingFailingCompressor())
+    )
+    messages = [
+        Message(role=role, content=f"{role}-{index}")
+        for index in range(5)
+        for role in ("user", "assistant")
+    ]
+    latest = list(messages[-2:])
+
+    result = await manager.process(messages)
+
+    assert result[-2:] == latest

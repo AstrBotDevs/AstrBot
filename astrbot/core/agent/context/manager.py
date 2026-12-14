@@ -114,12 +114,16 @@ class ContextManager:
         """
         logger.debug("Compress triggered, starting compression...")
 
-        local_tokens_before = self.token_counter.count_tokens(messages)
+        original_messages = list(messages)
+        local_tokens_before = self.token_counter.count_tokens(original_messages)
         compression_failed = False
         try:
-            messages = await self.compressor(messages)
+            # A custom compressor may mutate the list before raising. Give it
+            # its own list so the fallback still has the latest turn.
+            messages = await self.compressor(list(original_messages))
         except Exception as e:
             compression_failed = True
+            messages = original_messages
             logger.error(
                 "Context compression failed, dropping the oldest rounds instead: %s",
                 e,
