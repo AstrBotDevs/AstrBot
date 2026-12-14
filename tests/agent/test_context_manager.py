@@ -1212,5 +1212,7 @@ async def test_compression_failure_drops_old_rounds_instead_of_resending_history
 
     assert compressor.calls == 1
     assert result is not messages
-    assert result[-2:] == messages[-2:]
-    assert len(result) < len(messages)
+    assert len(result) % 2 == 0
+    assert result[0].role == "user"
+    assert result == messages[-len(result):]
+    assert manager.token_counter.count_tokens(result) <= 50
