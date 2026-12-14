@@ -336,8 +336,23 @@ def provider_request():
     )
 
 
-@pytest_asyncio.fixture
-async def database(temp_db):
-    """Provide an initialized SQLite database for event-storage tests."""
-    await temp_db.initialize()
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def _initialized_sqlite_image(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    from astrbot.core.db.sqlite import SQLiteDatabase
+
+    path = tmp_path_factory.mktemp("sqlite") / "template.db"
+    db = SQLiteDatabase(str(path))
+    try:
+        await db.initialize()
+    finally:
+        await db.engine.dispose()
+    return path.read_bytes()
+
+
+@pytest.fixture
+def database(temp_db, _initialized_sqlite_image: bytes):
+    """Provide an initialized SQLite database."""
+    with Path(temp_db.db_path).open("xb") as db_file:
+        db_file.write(_initialized_sqlite_image)
+    temp_db.inited = True
     return temp_db
