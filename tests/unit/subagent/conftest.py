@@ -91,6 +91,7 @@ class MemoryAgentRuntime(AgentRuntime):
 
 @pytest.fixture
 def temp_db_file(tmp_path: Path) -> Path:
+    """Keep the database outside data/ so the migration test can create data/config."""
     return tmp_path / "agents.db"
 
 

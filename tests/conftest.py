@@ -338,6 +338,11 @@ def provider_request():
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def _initialized_sqlite_image(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """Snapshot the empty, migrated database once per test session.
+
+    Closing the last connection checkpoints the write-ahead log into the
+    main database file before we read it.
+    """
     from astrbot.core.db.sqlite import SQLiteDatabase
 
     path = tmp_path_factory.mktemp("sqlite") / "template.db"
@@ -351,7 +356,12 @@ async def _initialized_sqlite_image(tmp_path_factory: pytest.TempPathFactory) ->
 
 @pytest.fixture
 def database(temp_db, _initialized_sqlite_image: bytes):
-    """Provide an initialized SQLite database."""
+    """Give each test a private copy of the migrated database.
+
+    Setting inited lets get_db() skip lazy initialization because the image
+    already includes all schema migrations. The new engine still applies
+    connection-specific PRAGMAs on each connection.
+    """
     with Path(temp_db.db_path).open("xb") as db_file:
         db_file.write(_initialized_sqlite_image)
     temp_db.inited = True
