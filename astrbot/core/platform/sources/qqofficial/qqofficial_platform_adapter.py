@@ -202,7 +202,9 @@ async def _handle_interaction_create(client: Any, interaction: Interaction) -> N
 
     client.platform.remember_session_scene(abm.session_id, interaction.scene)
     accepted = client.platform.commit_event(client.platform.create_event(abm))
-    await client.api.on_interaction_result(interaction.id, 1 if accepted is False else 0)
+    await client.api.on_interaction_result(
+        interaction.id, 1 if accepted is False else 0
+    )
 
 
 class ManagedBotWebSocket(BotWebSocket):
@@ -308,7 +310,9 @@ class botClient(Client):
                     )
                 )
             except Exception:
-                logger.exception("[QQOfficial] Failed to send event rejection response.")
+                logger.exception(
+                    "[QQOfficial] Failed to send event rejection response."
+                )
 
     async def bot_connect(self, session) -> None:
         logger.info("[QQOfficial] Websocket session starting.")
