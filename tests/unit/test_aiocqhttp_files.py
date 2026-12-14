@@ -1,11 +1,13 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import pytest
 from aiocqhttp import Event
+from aiocqhttp.exceptions import ActionFailed
 
 import astrbot.api  # noqa: F401  # Initialize API before platform adapters.
-from astrbot.core.message.components import File
+from astrbot.core.message.components import At, File
 from astrbot.core.platform.sources.aiocqhttp import (
     aiocqhttp_platform_adapter as adapter_mod,
 )
@@ -89,12 +91,6 @@ def test_wsr_reconnect_old_disconnect_does_not_evict_new_api_client(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_at_segment_preserved_when_group_member_lookup_fails():
-    import asyncio
-
-    from aiocqhttp.exceptions import ActionFailed
-
-    from astrbot.core.message.components import At
-
     event = Event.from_payload(
         {
             "post_type": "message",
@@ -115,29 +111,22 @@ async def test_at_segment_preserved_when_group_member_lookup_fails():
     )
 
     async def fake_call_action(*, action, user_id=None, **kwargs):
-        if action == "get_group_member_info" and user_id in {123, 999999}:
-            raise ActionFailed({"status": "failed", "retcode": 1200})
         if action == "get_group_member_info" and user_id == 888888:
             return {"card": "", "nickname": "Alice"}
-        if action == "get_stranger_info" and user_id == 888888:
-            raise ActionFailed({"status": "failed", "retcode": 1200})
-        raise AssertionError(f"unexpected action {action} for {user_id}")
+        raise ActionFailed({"status": "failed", "retcode": 1200})
 
     adapter = AiocqhttpAdapter.__new__(AiocqhttpAdapter)
     adapter.bot = SimpleNamespace(call_action=AsyncMock(side_effect=fake_call_action))
-
     result = await adapter._convert_handle_message_event(event)
 
-    ats = [part for part in result.message if isinstance(part, At)]
-    assert [(str(part.qq), part.name) for part in ats] == [
+    assert adapter.bot.call_action.await_count == 4
+    assert [(str(p.qq), p.name) for p in result.message if isinstance(p, At)] == [
         ("123", ""),
         ("999999", ""),
         ("888888", "Alice"),
     ]
-    assert "hello" in result.message_str
-    assert "@Alice(888888)" in result.message_str
+    assert "hello" in result.message_str and "@Alice(888888)" in result.message_str
 
-    # Task cancellation must propagate rather than being swallowed.
     adapter.bot = SimpleNamespace(
         call_action=AsyncMock(side_effect=asyncio.CancelledError)
     )

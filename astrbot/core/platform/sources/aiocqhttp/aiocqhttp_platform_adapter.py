@@ -365,7 +365,7 @@ class AiocqhttpAdapter(Platform):
 
                 for m in m_group:
                     qq_raw = (m.get("data") or {}).get("qq")
-                    if qq_raw is None or qq_raw == "":
+                    if qq_raw in (None, ""):
                         continue
                     qq = str(qq_raw)
                     if qq == "all":
@@ -383,43 +383,39 @@ class AiocqhttpAdapter(Platform):
                             **routing_params,
                         )
                         if at_info:
-                            nickname = at_info.get("card", "")
-                            if nickname == "":
+                            nickname = at_info.get("card") or ""
+                            if not nickname:
                                 try:
-                                    stranger_info = await self.bot.call_action(
-                                        action="get_stranger_info",
-                                        user_id=int(qq),
-                                        no_cache=False,
-                                        **routing_params,
+                                    stranger_info = (
+                                        await self.bot.call_action(
+                                            action="get_stranger_info",
+                                            user_id=int(qq),
+                                            no_cache=False,
+                                            **routing_params,
+                                        )
+                                        or {}
                                     )
-                                    nickname = (
-                                        stranger_info.get("nick", "")
-                                        or stranger_info.get("nickname", "")
-                                        if stranger_info
-                                        else ""
-                                    ) or at_info.get("nickname", "")
                                 except Exception as e:
                                     logger.warning(
                                         f"Failed to fetch stranger info for @ mention ({qq}): {e}; falling back to group member nickname."
                                     )
-                                    nickname = at_info.get("nickname", "")
+                                    stranger_info = {}
+                                nickname = (
+                                    stranger_info.get("nick")
+                                    or stranger_info.get("nickname")
+                                    or at_info.get("nickname")
+                                    or ""
+                                )
                     except Exception as e:
                         logger.warning(
                             f"Failed to fetch member info for @ mention ({qq}): {e}; keeping @ segment without nickname."
                         )
 
-                    is_at_self = qq in {abm.self_id, "all"}
                     abm.message.append(At(qq=qq, name=nickname))
-
-                    if at_info:
-                        if is_at_self and not first_at_self_processed:
-                            # 第一个@是机器人，不添加到message_str
-                            first_at_self_processed = True
-                        else:
-                            # 非第一个@机器人或@其他用户，添加到message_str
-                            at_parts.append(f" @{nickname}({qq}) ")
-                    elif is_at_self and not first_at_self_processed:
+                    if qq == abm.self_id and not first_at_self_processed:
                         first_at_self_processed = True
+                    elif at_info:
+                        at_parts.append(f" @{nickname}({qq}) ")
 
                 message_str += "".join(at_parts)
             elif t == "mface":
