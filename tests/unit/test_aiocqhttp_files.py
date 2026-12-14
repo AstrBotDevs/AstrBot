@@ -6,6 +6,9 @@ from aiocqhttp import Event
 
 import astrbot.api  # noqa: F401  # Initialize API before platform adapters.
 from astrbot.core.message.components import File
+from astrbot.core.platform.sources.aiocqhttp import (
+    aiocqhttp_platform_adapter as adapter_mod,
+)
 from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_platform_adapter import (
     AiocqhttpAdapter,
 )
@@ -62,6 +65,28 @@ async def test_each_file_segment_resolves_its_own_id(message_type, leading_text)
     ]
 
 
+def test_wsr_reconnect_old_disconnect_does_not_evict_new_api_client(monkeypatch):
+    import asyncio
+
+    bot = AiocqhttpAdapter(
+        {"id": "t", "ws_reverse_host": "127.0.0.1", "ws_reverse_port": 6199},
+        {},
+        asyncio.Queue(),
+    ).bot
+    old_ws, new_ws = object(), object()
+    bot._wsr_api_clients["123"] = new_ws
+    for ws, expected in ((old_ws, new_ws), (new_ws, None)):
+        monkeypatch.setattr(
+            adapter_mod,
+            "websocket",
+            SimpleNamespace(
+                _get_current_object=lambda w=ws: w, headers={"X-Self-ID": "123"}
+            ),
+        )
+        bot._remove_wsr_api_client()
+        assert bot._wsr_api_clients.get("123") is expected
+
+
 @pytest.mark.asyncio
 async def test_at_segment_preserved_when_group_member_lookup_fails():
     import asyncio
@@ -80,6 +105,7 @@ async def test_at_segment_preserved_when_group_member_lookup_fails():
             "sender": {"user_id": 456, "nickname": "Tester"},
             "message_id": 2,
             "message": [
+                {"type": "at", "data": None},
                 {"type": "at", "data": {"qq": "123"}},
                 {"type": "at", "data": {"qq": "999999"}},
                 {"type": "at", "data": {"qq": "888888"}},

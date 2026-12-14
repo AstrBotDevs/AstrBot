@@ -1456,6 +1456,7 @@ async def test_plugin_updater_inspects_github_repository_source(
                     "description: Demo plugin",
                     "version: 2.0.0",
                     "author: AstrBotDevs",
+                    'astrbot_version: ">=4.16,<5"',
                 ]
             ),
         )
@@ -1476,6 +1477,7 @@ async def test_plugin_updater_inspects_github_repository_source(
 
     assert result["name"] == "astrbot_plugin_demo"
     assert result["desc"] == "Demo plugin"
+    assert result["astrbot_version"] == ">=4.16,<5"
     assert requested_urls == [
         "https://proxy.example/https://raw.githubusercontent.com/AstrBotDevs/"
         "astrbot-plugin-demo/HEAD/metadata.yaml",

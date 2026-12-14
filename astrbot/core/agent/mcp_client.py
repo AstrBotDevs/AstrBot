@@ -394,7 +394,25 @@ def _normalize_mcp_input_schema(schema: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(node, dict):
             return node
 
-        normalized = {key: _normalize(value) for key, value in node.items()}
+        normalized = {}
+        for key, value in node.items():
+            if key in {"const", "enum", "default", "examples"}:
+                # Instance data can itself contain keys like properties and required.
+                normalized[key] = value
+            elif key in {
+                "properties",
+                "patternProperties",
+                "$defs",
+                "definitions",
+                "dependentSchemas",
+                "dependencies",
+            } and isinstance(value, dict):
+                # The keys here are names, even when a property is called "default".
+                normalized[key] = {
+                    name: _normalize(subschema) for name, subschema in value.items()
+                }
+            else:
+                normalized[key] = _normalize(value)
 
         properties = normalized.get("properties")
         if isinstance(properties, dict):
@@ -733,15 +751,17 @@ class MCPClient:
                         log_msg = f"[{msg.level.upper()}] {str(msg.data)}"
                         self.server_errlogs.append(log_msg)
 
+            errlog = LogPipe(
+                level=logging.INFO,
+                logger=logger,
+                identifier=f"MCPServer-{name}",
+                callback=callback,
+            )
+            self.exit_stack.callback(errlog.close)
             stdio_transport = await self.exit_stack.enter_async_context(
                 mcp.stdio_client(
                     server_params,
-                    errlog=LogPipe(
-                        level=logging.INFO,
-                        logger=logger,
-                        identifier=f"MCPServer-{name}",
-                        callback=callback,
-                    ),  # type: ignore
+                    errlog=errlog,  # type: ignore
                 ),
             )
 

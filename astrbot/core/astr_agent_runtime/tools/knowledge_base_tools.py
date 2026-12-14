@@ -45,6 +45,7 @@ async def retrieve_knowledge_base(
     top_k = config.get("kb_final_top_k", 5)
 
     top_k_fusion = config.get("kb_fusion_top_k", 20)
+    dense_weight = config.get("kb_dense_weight", 0.9)
     if not kb_names:
         return None
 
@@ -59,6 +60,7 @@ async def retrieve_knowledge_base(
         kb_names=kb_names,
         top_k_fusion=top_k_fusion,
         top_m_final=top_k,
+        dense_weight=dense_weight,
     )
     if not kb_context:
         return None

@@ -418,19 +418,21 @@
     </v-card>
   </v-overlay>
 
-  <v-dialog v-model="showProviderEditDialog" width="800">
+  <v-dialog v-model="showProviderEditDialog" width="700">
     <v-card>
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">
         {{ providerEditDialogTitle }}
       </v-card-title>
       <v-card-text class="py-4 config-form">
-        <AstrBotConfig
-          v-if="providerEditData"
-          :iterable="providerEditData"
-          :metadata="providerModelConfigSchema"
-          metadata-key="provider"
-          :is-editing="true"
-        />
+        <v-form ref="providerEditForm" @submit.prevent="saveEditedProvider">
+          <AstrBotConfig
+            v-if="providerEditData"
+            :iterable="providerEditData"
+            :metadata="providerModelConfigSchema"
+            metadata-key="provider"
+            :is-editing="true"
+          />
+        </v-form>
       </v-card-text>
       <v-card-actions class="pa-4">
         <v-spacer />
@@ -538,6 +540,7 @@ const editingProviderId = ref("");
 const configSchema = ref<Record<string, any>>({});
 const selectedProviderSource = ref<any | null>(null);
 const {
+  providerEditForm,
   showProviderEditDialog,
   providerEditData,
   savingProviders,
@@ -548,6 +551,7 @@ const {
 } = useProviderModelConfigDialog({
   selectedProviderSource,
   configSchema,
+  getModelMetadata: (modelId) => modelMetadata.value[modelId],
   loadConfig: () => loadProviderConfigs(true),
   tm: providerTm,
   showMessage: (message, color) =>
@@ -827,6 +831,10 @@ async function editProvider(provider: ProviderConfig) {
       throw new Error(providerTm("providerSources.saveError"));
     }
     configSchema.value = data.config_schema || {};
+    modelMetadata.value = {
+      ...modelMetadata.value,
+      ...(data.model_metadata as Record<string, ProviderModelMetadata> | undefined),
+    };
     selectedProviderSource.value =
       data.provider_sources?.find(
         (source) => source.id === storedProvider.provider_source_id,

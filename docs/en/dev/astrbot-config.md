@@ -96,6 +96,7 @@ The default AstrBot configuration is as follows:
         "group_icl_enable": False,
         "group_message_max_cnt": 1000,
         "image_caption": False,
+        "image_caption_prompt": "",
         "active_reply": {
             "enable": False,
             "method": "possibility_reply",
@@ -165,7 +166,7 @@ General settings for message platform adapters.
 
 Whether to enable **Isolate Conversation**. Defaults to `false`. On supported platforms, each group member has a separate conversation context when enabled. Unsupported platforms retain their existing context. Access to `/new` and `/reset` is controlled by [command permissions](../use/command.md), which follow conversation isolation by default.
 
-The setting also rewrites the session identifier of group messages, but **only on supported platforms** (unsupported ones are left unchanged): `session_id` becomes a platform-specific composite ID (on QQ, `sender ID_group ID`; on DingTalk, the `sender ID` alone), and `unified_msg_origin` changes along with it. Plugins that store or query data per group should use `event.get_group_id()` to get the raw group ID; see [Handling Message Events](./star/guides/listen-message-event).
+The setting also rewrites the session identifier of group messages, but **only on supported platforms** (unsupported ones are left unchanged): `session_id` becomes a platform-specific composite ID (on QQ, `sender ID_group ID`; on DingTalk, the `sender ID` alone), and `unified_msg_origin` changes along with it. Plugins that store or query data per group should use `event.get_group_id()` to get the raw group ID; see [Handling Message Events](./star/guides/listen-message-event.md).
 
 #### `platform_settings.rate_limit`
 
@@ -444,6 +445,10 @@ Maximum number of group chat messages retained for context injection. Default is
 
 Whether to automatically describe group chat images and inject the descriptions into context. Default is `false`. This only applies when group chat record injection is enabled. Use with caution as it can significantly increase API calls and token usage.
 
+#### `provider_ltm_settings.image_caption_prompt`
+
+Prompt for captioning images in group chat history. Default is empty. If empty, the WebUI displays the current value of `provider_settings.image_caption_prompt` and the model uses it for captioning.
+
 #### `provider_ltm_settings.active_reply`
 
 - `enable`: Whether to enable active replies. Default is `false`.
@@ -509,7 +514,7 @@ Whether to enable the file service. Default is `false`. When enabled, the bot pr
 
 ### `http_proxy`
 
-HTTP proxy. E.g., `http://localhost:7890`. When AstrBot runs in Docker, use an address reachable from the AstrBot container. See [Deploy with Docker](/en/deploy/astrbot/docker.md).
+HTTP proxy. E.g., `http://localhost:7890`. When AstrBot runs in Docker, use an address reachable from the AstrBot container. See [Deploy with Docker](../deploy/astrbot/docker.md).
 
 ### `no_proxy`
 

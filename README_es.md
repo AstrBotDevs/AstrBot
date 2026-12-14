@@ -45,14 +45,11 @@ AstrBot es una plataforma de chatbot Agent todo en uno de código abierto que se
 ## Características principales
 
 1. 💯 Gratis y de código abierto.
-2. ✨ Conversaciones con LLM de IA, multimodal, Agent, MCP, habilidades, base de conocimiento, configuración de personalidad, compresión automática de contexto.
-3. 🤖 Soporta integración con Dify, Alibaba Cloud Bailian, Coze y otras plataformas de Agent.
-4. 🌐 Multiplataforma: QQ, WeChat Work, Feishu, DingTalk, cuentas oficiales de WeChat, Telegram, Slack y [más](#plataformas-de-mensajería-soportadas).
-5. 📦 Extensiones mediante plugins con más de 1000 plugins disponibles para instalación en un clic.
-6. 🛡️ [Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html) para ejecución aislada y segura de código, llamadas a shell y reutilización de recursos a nivel de sesión.
-7. 💻 Soporte de WebUI.
-8. 🌈 Soporte de Web ChatUI con Agent Sandbox integrado y búsqueda web.
-9. 🌐 Soporte de internacionalización (i18n).
+2. ✨ Excelente entorno integrado de ejecución de agentes (Agent Harness).
+3. 🧩 [Más de 3000 plugins](https://cloud.astrbot.app/) disponibles para instalar en un clic.
+4. 🌐 Integración con QQ, WeChat, Feishu, DingTalk, Telegram, Slack y [más plataformas](#plataformas-de-mensajería-soportadas).
+5. 🛡️ [Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html) para ejecutar código y llamar a la shell de forma segura en un entorno aislado, con reutilización de recursos dentro de la sesión.
+6. 🌈 Compatibilidad con Web ChatUI.
 
 ## Inicio rápido
 
@@ -64,39 +61,35 @@ Para usuarios que desean desplegar AstrBot con un clic, mantenerlo en línea las
 
 ### Despliegue en un clic
 
-> [!NOTE]
-> Requiere tener [uv](https://docs.astral.sh/uv/) instalado.
-> Para usuarios de macOS: debido a las comprobaciones de seguridad de macOS, la primera ejecución del comando `astrbot` puede tardar más (aproximadamente 10-20s).
-
-Para los usuarios que quieran experimentar AstrBot rápidamente, estén familiarizados con el uso de la línea de comandos y puedan instalar un entorno `uv` por su cuenta, recomendamos el método de despliegue en un clic con `uv` ⚡️:
+**macOS / Linux / WSL**
 
 ```bash
-uv tool install astrbot --python 3.12
-astrbot init # Ejecuta este comando solo la primera vez para inicializar el entorno
-astrbot run
+curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-Actualizar `astrbot`:
+**Windows (PowerShell)**
 
-```bash
-uv tool upgrade astrbot --python 3.12
+```powershell
+irm https://docs.astrbot.app/install.ps1 | iex
 ```
+
+Para futuras actualizaciones, ejecuta `uv tool upgrade astrbot --python 3.12`.
 
 ### Despliegue con Docker
 
-Para usuarios familiarizados con contenedores y que buscan un método de despliegue más estable y listo para producción, recomendamos desplegar AstrBot con Docker / Docker Compose.
+Para quienes ya trabajan con contenedores y buscan un despliegue más estable y apto para producción.
 
 Consulta la documentación oficial: [Desplegar AstrBot con Docker](https://docs.astrbot.app/deploy/astrbot/docker.html#%E4%BD%BF%E7%94%A8-docker-%E9%83%A8%E7%BD%B2-astrbot).
 
 ### Despliegue como aplicación de escritorio
 
-Para usuarios que quieran usar AstrBot en el escritorio y principalmente usen ChatUI, recomendamos AstrBot App.
+Para quienes quieren usar AstrBot en el escritorio principalmente a través de ChatUI.
 
 Visita [AstrBot-desktop](https://github.com/AstrBotDevs/AstrBot-desktop) para descargar e instalar; este método está diseñado para uso en escritorio y no se recomienda para escenarios de servidor.
 
 ### Despliegue con Launcher
 
-Para usuarios de escritorio que también desean un despliegue rápido y uso aislado de múltiples instancias, recomendamos AstrBot Launcher.
+Para quienes quieren un despliegue rápido en el escritorio y ejecutar varias instancias en entornos aislados.
 
 Visita [AstrBot Launcher](https://github.com/Raven95676/astrbot-launcher) para descargar e instalar.
 

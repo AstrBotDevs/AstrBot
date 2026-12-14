@@ -9,6 +9,7 @@ from typing import Any, cast
 
 from aiocqhttp import CQHttp, Event
 from aiocqhttp.exceptions import ActionFailed
+from quart import websocket
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
@@ -25,6 +26,22 @@ from astrbot.core.platform.astr_message_event import MessageSesion
 from ...register import register_platform_adapter
 from .aiocqhttp_message_event import *
 from .aiocqhttp_message_event import AiocqhttpMessageEvent
+
+
+class _SafeCQHttp(CQHttp):
+    """CQHttp subclass that removes reverse-WS API clients only by connection identity.
+
+    Upstream aiocqhttp deletes ``self._wsr_api_clients[self_id]`` unconditionally on
+    disconnect. During a half-open reconnect where the new connection registers before
+    the old handler exits, that evicts the active connection and leaves outbound API
+    calls failing with ``ApiNotAvailable`` until restart or another reconnect.
+    """
+
+    def _remove_wsr_api_client(self) -> None:
+        ws = websocket._get_current_object()
+        self_id = websocket.headers["X-Self-ID"]
+        if self._wsr_api_clients.get(self_id) is ws:
+            del self._wsr_api_clients[self_id]
 
 
 @register_platform_adapter(
@@ -52,7 +69,7 @@ class AiocqhttpAdapter(Platform):
             support_streaming_message=False,
         )
 
-        self.bot = CQHttp(
+        self.bot = _SafeCQHttp(
             use_ws_reverse=True,
             import_name="aiocqhttp",
             api_timeout_sec=180,
@@ -347,8 +364,8 @@ class AiocqhttpAdapter(Platform):
                 at_parts = []
 
                 for m in m_group:
-                    qq_raw = m.get("data", {}).get("qq")
-                    if qq_raw is None:
+                    qq_raw = (m.get("data") or {}).get("qq")
+                    if qq_raw is None or qq_raw == "":
                         continue
                     qq = str(qq_raw)
                     if qq == "all":
@@ -383,12 +400,12 @@ class AiocqhttpAdapter(Platform):
                                     ) or at_info.get("nickname", "")
                                 except Exception as e:
                                     logger.warning(
-                                        f"获取 @ 用户陌生人信息失败: {e}，将回退使用群成员昵称。"
+                                        f"Failed to fetch stranger info for @ mention ({qq}): {e}; falling back to group member nickname."
                                     )
                                     nickname = at_info.get("nickname", "")
                     except Exception as e:
                         logger.warning(
-                            f"获取 @ 用户信息失败: {e}，将回退保留 @ 消息段。"
+                            f"Failed to fetch member info for @ mention ({qq}): {e}; keeping @ segment without nickname."
                         )
 
                     is_at_self = qq in {abm.self_id, "all"}

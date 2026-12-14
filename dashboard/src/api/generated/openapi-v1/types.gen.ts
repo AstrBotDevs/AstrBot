@@ -56,15 +56,19 @@ export type BotConfigRequest = {
 };
 
 export type BotRegistrationRequest = {
-    action: 'start' | 'poll';
+    action: 'start' | 'poll' | 'verify';
     platform_config?: DynamicConfig;
     registration_code?: string;
     device_code?: string;
+    /**
+     * Digits shown by WeChat for the current QR challenge.
+     */
+    verify_code?: string;
     qrcode?: string;
     [key: string]: unknown | string | DynamicConfig;
 };
 
-export type action = 'start' | 'poll';
+export type action = 'start' | 'poll' | 'verify';
 
 export type ChatChunkUploadRequest = {
     upload_id: string;
@@ -332,6 +336,34 @@ export type ImMessageRequest = {
     message: (string | Array<MessagePart>);
 };
 
+export type InstalledPlugin = {
+    name: (string) | null;
+    root_dir_name: (string) | null;
+    activated: boolean;
+    /**
+     * Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
+     */
+    failed: boolean;
+    /**
+     * The load error for a failed plugin.
+     */
+    error?: string;
+    /**
+     * The plugin's standalone views.
+     */
+    views?: Array<{
+        name: string;
+        title?: string;
+        description?: string;
+        /**
+         * Signed WebUI image URL for this view. Clients can use it directly as an image source.
+         */
+        icon_url?: string;
+        [key: string]: unknown | string;
+    }>;
+    [key: string]: unknown | string | boolean;
+};
+
 export type JsonSchema = {
     [key: string]: unknown;
 };
@@ -556,6 +588,10 @@ export type PluginRepositoryInstallRequest = {
      */
     download_url?: string;
     proxy?: string;
+    /**
+     * Accepted for compatibility. Installation always checks AstrBot version requirements.
+     * @deprecated
+     */
     ignore_version_check?: boolean;
     install_method?: string;
     registry_url?: (string) | null;
@@ -589,6 +625,10 @@ export type PluginUrlInstallRequest = {
      */
     download_url?: string;
     proxy?: string;
+    /**
+     * Accepted for compatibility. Installation always checks AstrBot version requirements.
+     * @deprecated
+     */
     ignore_version_check?: boolean;
     install_method?: string;
     registry_url?: (string) | null;
@@ -1939,7 +1979,11 @@ export type ListPluginsData = {
     };
 };
 
-export type ListPluginsResponse = (SuccessEnvelope);
+export type ListPluginsResponse = ({
+    status: "ok";
+    message?: (string) | null;
+    data: Array<InstalledPlugin>;
+});
 
 export type ListPluginsError = unknown;
 

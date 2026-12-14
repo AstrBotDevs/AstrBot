@@ -1,5 +1,4 @@
 import asyncio
-import copy
 import inspect
 import json
 import random
@@ -570,26 +569,49 @@ class ProviderOpenAIOfficial(Provider):
             return value.strip().lower() in {"1", "true", "yes", "on"}
         return bool(value)
 
+    def _unwrap_nested_extra_body(self, extra_body: dict[str, Any]) -> None:
+        """Unwrap accidental ``extra_body`` double-wrapping from ``custom_extra_body``.
+
+        OpenAI SDK examples (such as Google's Gemini OpenAI-compatible docs) pass
+        ``extra_body={"google": ...}`` as a keyword argument. When users copy that
+        outer key verbatim into AstrBot's ``custom_extra_body`` (which is already
+        forwarded as ``extra_body``), the wire JSON becomes
+        ``{"extra_body": {"google": ...}}`` and upstream endpoints ignore or reject
+        it. Promote nested keys to top-level ``extra_body`` without overwriting
+        explicit sibling keys.
+        """
+        unwrapped = False
+        for _ in range(4):
+            nested = extra_body.get("extra_body")
+            if not isinstance(nested, dict):
+                break
+            extra_body.pop("extra_body", None)
+            for key, value in nested.items():
+                if key == "extra_body" and isinstance(value, dict):
+                    extra_body["extra_body"] = value
+                else:
+                    extra_body.setdefault(key, value)
+            unwrapped = True
+
+        if unwrapped and not getattr(self, "_warned_nested_extra_body", False):
+            self._warned_nested_extra_body = True
+            provider_id = getattr(self, "provider_config", {}).get("id") or getattr(
+                self, "model_name", "unknown"
+            )
+            logger.warning(
+                "Detected nested 'extra_body' in custom_extra_body for provider %s; "
+                "unwrapping it into top-level request parameters. Place those keys "
+                "directly in custom_extra_body instead.",
+                provider_id,
+            )
+
     def _apply_provider_specific_request_overrides(
         self,
-        payloads: dict[str, Any],
         extra_body: dict[str, Any],
     ) -> None:
-        provider = self.provider_config.get("provider")
-        model = str(payloads.get("model", "")).lower()
+        self._unwrap_nested_extra_body(extra_body)
 
-        # NVIDIA's hosted MiniMax M3 endpoint can return empty choices when
-        # max_tokens is omitted (#9206). Scope the compatibility default to
-        # that model; other NVIDIA models have different token limits.
-        if (
-            provider == "nvidia"
-            and model == "minimaxai/minimax-m3"
-            and "max_tokens" not in payloads
-            and "max_tokens" not in extra_body
-        ):
-            payloads["max_tokens"] = 8192
-
-        if provider != "ollama":
+        if self.provider_config.get("provider") != "ollama":
             return
         if not self._ollama_disable_thinking_enabled():
             return
@@ -762,7 +784,8 @@ class ProviderOpenAIOfficial(Provider):
             if role == "assistant" and msg.get("tool_calls"):
                 pending_assistant = msg
                 pending_tool_call_ids = {}
-                for tc in msg["tool_calls"]:
+                tool_calls_copied = False
+                for tc_idx, tc in enumerate(msg["tool_calls"]):
                     original_id = tc["id"]
                     call_id = original_id
                     if (
@@ -777,7 +800,10 @@ class ProviderOpenAIOfficial(Provider):
                         ):
                             suffix += 1
                             call_id = f"call_astrbot_{msg_index}_{suffix}"
-                        tc["id"] = call_id
+                        if not tool_calls_copied:
+                            msg["tool_calls"] = list(msg["tool_calls"])
+                            tool_calls_copied = True
+                        msg["tool_calls"][tc_idx] = {**tc, "id": call_id}
                     used_tool_call_ids.add(call_id)
                     if original_id in unresolved_original_ids:
                         # An earlier call with this original ID went unanswered or
@@ -836,7 +862,7 @@ class ProviderOpenAIOfficial(Provider):
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
-        self._apply_provider_specific_request_overrides(payloads, extra_body)
+        self._apply_provider_specific_request_overrides(extra_body)
 
         self._sanitize_assistant_messages(payloads)
 
@@ -899,7 +925,7 @@ class ProviderOpenAIOfficial(Provider):
                 to_del.append(key)
         for key in to_del:
             del payloads[key]
-        self._apply_provider_specific_request_overrides(payloads, extra_body)
+        self._apply_provider_specific_request_overrides(extra_body)
 
         self._sanitize_assistant_messages(payloads)
 
@@ -1150,7 +1176,9 @@ class ProviderOpenAIOfficial(Provider):
                         import ast
 
                         parsed = ast.literal_eval(check_content)
-                    except (ValueError, SyntaxError):
+                    except (ValueError, SyntaxError, TypeError):
+                        # TypeError: unhashable set elements / dict keys,
+                        # e.g. "[ {{...}} ]" is parsed as a set containing a dict
                         parsed = None
 
                 if isinstance(parsed, list):
@@ -1317,7 +1345,7 @@ class ProviderOpenAIOfficial(Provider):
                 audio_urls,
                 extra_user_content_parts,
             )
-        context_query = copy.deepcopy(self._ensure_message_to_dicts(contexts))
+        context_query = [dict(m) for m in self._ensure_message_to_dicts(contexts)]
         if new_record:
             context_query.append(new_record)
         if system_prompt:
