@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from astrbot.core import html_renderer
 from astrbot.core.config import AstrBotConfig
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.message.components import Image, Plain, Record
@@ -159,12 +160,19 @@ async def test_default_reply_segmentation(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("platform", ["webchat", "kook"])
-async def test_tts_dual_output_renders_long_text_and_keeps_audio_and_attachments(
-    segmented_reply_context: PipelineContext, monkeypatch, platform: str
+@pytest.mark.parametrize(
+    ("platform", "timeout"),
+    [
+        pytest.param("webchat", False, id="webchat"),
+        pytest.param("kook", False, id="kook"),
+        pytest.param("webchat", True, id="remote-timeout"),
+    ],
+)
+async def test_tts_dual_output_preserves_audio_and_attachments(
+    segmented_reply_context: PipelineContext, monkeypatch, platform: str, timeout: bool
 ):
     config = segmented_reply_context.astrbot_config
-    config.update(t2i=True, t2i_word_threshold=50)
+    config.update(t2i=True, t2i_word_threshold=50, t2i_strategy="remote")
     config["provider_tts_settings"].update(enable=True, dual_output=True)
     context = segmented_reply_context.plugin_manager.context
     context.get_using_tts_provider_async.return_value = Mock(
@@ -172,17 +180,29 @@ async def test_tts_dual_output_renders_long_text_and_keeps_audio_and_attachments
     )
     rendered = "https://example.com/rendered.png"
     rendered_text = []
+    pending = asyncio.get_running_loop().create_future()
 
     async def render(text, **kwargs):
         rendered_text.append(text.split())
+        if timeout:
+            await pending
         return rendered
 
-    monkeypatch.setattr("astrbot.core.html_renderer.render_t2i", render)
+    monkeypatch.setattr(html_renderer.network_strategy, "render", render)
+    if timeout:
+        monkeypatch.setattr(
+            "astrbot.core.pipeline.result_decorate.stage._DUAL_OUTPUT_RENDER_TIMEOUT",
+            0.01,
+        )
+        monkeypatch.setattr(
+            html_renderer.local_strategy, "render", AsyncMock(return_value=rendered)
+        )
+
     event = _event("tts-dual-output")
-    monkeypatch.setattr(event, "get_platform_name", lambda: platform)
+    event.platform_meta.name = platform
+    first, second = "A" * 30, "B" * 30
     existing = Record(file="existing.wav", text="original caption")
     attachment = Image.fromURL("https://example.com/attachment.png")
-    first, second = "A" * 30, "B" * 30
     event.set_result(
         MessageEventResult(
             chain=[Plain(first), Plain(second), existing, attachment],
@@ -191,75 +211,26 @@ async def test_tts_dual_output_renders_long_text_and_keeps_audio_and_attachments
     )
     decorate = ResultDecorateStage()
     await decorate.initialize(segmented_reply_context)
-
-    async for _ in decorate.process(event):
-        pass
+    async with asyncio.timeout(1):
+        async for _ in decorate.process(event):
+            pass
 
     result = event.get_result()
     assert result is not None
     assert rendered_text == [[first, second]]
-    audio1, audio2, image, original, trailing = result.chain
+    assert result.chain[-2:] == [existing, attachment]
+    assert existing.text == "original caption"
+    if timeout:
+        assert pending.cancelled()
+        audio1, text1, audio2, text2 = result.chain[:-2]
+        assert [text1, text2] == [Plain(first), Plain(second)]
+    else:
+        audio1, audio2, image = result.chain[:-2]
+        assert image == Image.fromURL(rendered)
     assert isinstance(audio1, Record) and audio1.file == "first.wav"
     assert isinstance(audio2, Record) and audio2.file == "second.wav"
     assert audio1.text == (None if platform == "kook" else first)
     assert audio2.text == (None if platform == "kook" else second)
-    assert image == Image.fromURL(rendered)
-    assert original == existing and original.text == "original caption"
-    assert trailing == attachment
-
-
-@pytest.mark.asyncio
-async def test_remote_render_timeout_keeps_dual_output_audio_and_text(
-    segmented_reply_context: PipelineContext, monkeypatch
-):
-    config = segmented_reply_context.astrbot_config
-    config.update(t2i=True, t2i_word_threshold=50, t2i_strategy="remote")
-    config["provider_tts_settings"].update(enable=True, dual_output=True)
-    context = segmented_reply_context.plugin_manager.context
-    context.get_using_tts_provider_async.return_value = Mock(
-        get_audio=AsyncMock(return_value="voice.wav")
-    )
-
-    cancelled = asyncio.Event()
-
-    async def slow_render(*args, **kwargs):
-        try:
-            await asyncio.sleep(0.1)
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
-        return "https://example.com/late.png"
-
-    monkeypatch.setattr(
-        "astrbot.core.pipeline.result_decorate.stage._DUAL_OUTPUT_RENDER_TIMEOUT",
-        0.01,
-    )
-    monkeypatch.setattr(
-        "astrbot.core.html_renderer.network_strategy.render", slow_render
-    )
-    monkeypatch.setattr(
-        "astrbot.core.html_renderer.local_strategy.render",
-        AsyncMock(return_value="https://example.com/local.png"),
-    )
-    event = _event("tts-timeout")
-    text = "A" * 60
-    event.set_result(
-        MessageEventResult()
-        .message(text)
-        .set_result_content_type(ResultContentType.LLM_RESULT)
-    )
-    decorate = ResultDecorateStage()
-    await decorate.initialize(segmented_reply_context)
-
-    async for _ in decorate.process(event):
-        pass
-
-    result = event.get_result()
-    assert result is not None
-    assert cancelled.is_set()
-    audio, original = result.chain
-    assert isinstance(audio, Record) and audio.file == "voice.wav"
-    assert original == Plain(text)
 
 
 @pytest.mark.asyncio
