@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import httpx
 import pytest
@@ -339,10 +339,89 @@ async def test_gemini_get_models_retries_transient_request_error(monkeypatch):
 
     models = FakeModels()
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.vertexai = False
     provider.client = Mock(spec=AsyncClient, models=models)
 
     assert await provider.get_models() == ["gemini-a"]
     assert models.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key,project", [("test-key", ""), ("test-key", "p"), ("", "p")]
+)
+async def test_vertex_client_routing(monkeypatch, key, project):
+    monkeypatch.setattr(
+        gemini_source.genai, "__version__", "2.15.0" if key and project else "1.56.0"
+    )
+    client = MagicMock()
+    client.return_value.aio.aclose = AsyncMock()
+    monkeypatch.setattr(gemini_source.genai, "Client", client)
+    provider = ProviderGoogleGenAI(
+        {
+            "id": "vertex",
+            "key": [key],
+            "gm_vertexai": True,
+            "gm_vertex_project": project,
+        },
+        {},
+    )
+    try:
+        options = client.call_args.kwargs.copy()
+        http = options.pop("http_options")
+        assert http.base_url is None and http.api_version is None
+        expected = {"vertexai": True, "api_key": key or None}
+        if project:
+            expected.update(project=project, location="global")
+        assert options == expected
+    finally:
+        await provider.terminate()
+
+
+def test_project_bound_key_explains_old_sdk(monkeypatch):
+    monkeypatch.setattr(gemini_source.genai, "__version__", "2.14.0")
+    with pytest.raises(ValueError, match=r"google-genai>=2\.15\.0"):
+        ProviderGoogleGenAI(
+            {
+                "id": "vertex",
+                "key": ["key"],
+                "gm_vertexai": True,
+                "gm_vertex_project": "p",
+            },
+            {},
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "image,expected", [(False, ["new-model"]), (True, ["image-model"])]
+)
+async def test_vertex_discovery_checks_candidates_with_source_client(
+    monkeypatch, image, expected
+):
+    monkeypatch.setattr(
+        gemini_source,
+        "VERTEX_GEMINI_OUTPUTS",
+        {
+            "new-model": ["text"],
+            "denied": ["text"],
+            "retired": ["text"],
+            "image-model": ["text", "image"],
+            "tts": ["audio"],
+        },
+    )
+
+    async def count_tokens(*, model, contents):
+        if model in ("denied", "retired"):
+            raise gemini_source.APIError(
+                403 if model == "denied" else 404, {"error": {"message": "Unavailable"}}
+            )
+
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.vertexai = True
+    provider.provider_config = {"gm_resp_image_modal": image}
+    provider.client = SimpleNamespace(models=SimpleNamespace(count_tokens=count_tokens))
+    assert await provider.get_models() == expected
 
 
 def _gemini_part(*, text=None, thought=None, function_call=None):

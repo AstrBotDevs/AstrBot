@@ -12,6 +12,7 @@ import httpx
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
+from packaging.version import Version
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
@@ -23,6 +24,7 @@ from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.func_tool_manager import ToolSet
+from astrbot.core.utils.llm_metadata import VERTEX_GEMINI_OUTPUTS, update_llm_metadata
 from astrbot.core.utils.media_utils import (
     describe_media_ref,
     is_recoverable_image_error,
@@ -128,7 +130,12 @@ class ProviderGoogleGenAI(Provider):
         self.chosen_api_key: str = self.api_keys[0] if len(self.api_keys) > 0 else ""
         self.timeout: int = int(provider_config.get("timeout", 180))
 
-        self.api_base: str | None = provider_config.get("api_base", None)
+        self.vertexai: bool = bool(provider_config.get("gm_vertexai", False))
+        # An empty API base lets the SDK pick the default endpoint (required for
+        # Vertex AI, whose endpoint depends on the configured location).
+        self.api_base: str | None = (
+            provider_config.get("api_base") or ""
+        ).strip() or None
         if self.api_base and self.api_base.endswith("/"):
             self.api_base = self.api_base[:-1]
 
@@ -139,9 +146,26 @@ class ProviderGoogleGenAI(Provider):
 
     def _init_client(self) -> None:
         """初始化Gemini客户端"""
+        options = {}
+        if self.vertexai:
+            project = (self.provider_config.get("gm_vertex_project") or "").strip()
+            if (
+                project
+                and self.chosen_api_key
+                and Version(genai.__version__) < Version("2.15.0")
+            ):
+                raise ValueError(
+                    "Project-bound Vertex AI API keys require google-genai>=2.15.0."
+                )
+            if project or not self.chosen_api_key:
+                options["project"] = project or None
+                options["location"] = (
+                    self.provider_config.get("gm_vertex_location") or ""
+                ).strip() or "global"
+
         proxy = self.provider_config.get("proxy", "")
         http_options = types.HttpOptions(
-            api_version=gemini_api_version(),
+            api_version=None if self.vertexai else gemini_api_version(),
             headers=self.request_headers,
             base_url=self.api_base,
             timeout=self.timeout * 1000,  # 毫秒
@@ -150,7 +174,7 @@ class ProviderGoogleGenAI(Provider):
         # 强制使用 httpx 作为异步 HTTP 后端，避免 aiohttp 响应类型兼容问题 (#7564)
         # httpx.AsyncClient 的 timeout 单位为秒（与 HttpOptions 的毫秒不同）
         async_client_kwargs: dict = {
-            "base_url": self.api_base,
+            "base_url": self.api_base or "",
             "timeout": self.timeout,
         }
         if proxy:
@@ -166,8 +190,10 @@ class ProviderGoogleGenAI(Provider):
         http_options.httpx_async_client = self._http_client
 
         self.client = genai.Client(
-            api_key=self.chosen_api_key,
+            vertexai=True if self.vertexai else None,
+            api_key=self.chosen_api_key or None,
             http_options=http_options,
+            **options,
         ).aio
         # Keep only AstrBot's UA across SDK versions that merge header case variants.
         http_options = self.client._api_client._http_options
@@ -1337,6 +1363,40 @@ class ProviderGoogleGenAI(Provider):
         client = self.client
         if client is None:
             raise RuntimeError("Gemini client is closed.")
+        if self.vertexai:
+            if not VERTEX_GEMINI_OUTPUTS:
+                await update_llm_metadata()
+            if not VERTEX_GEMINI_OUTPUTS:
+                raise RuntimeError(
+                    "Vertex model catalog unavailable. Retry Fetch Models."
+                )
+            image_output = self.provider_config.get("gm_resp_image_modal", False)
+            candidates = [
+                model
+                for model, outputs in VERTEX_GEMINI_OUTPUTS.items()
+                if "text" in outputs and ("image" in outputs) == image_output
+            ]
+
+            async def check(model: str) -> str | None:
+                try:
+                    await client.models.count_tokens(model=model, contents="Hi")
+                except APIError as exc:
+                    if exc.code in (403, 404):
+                        return None
+                    raise
+                return model
+
+            available = []
+            for i in range(0, len(candidates), 4):
+                results = await asyncio.gather(
+                    *(check(m) for m in candidates[i : i + 4]), return_exceptions=True
+                )
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
+                    if result is not None:
+                        available.append(result)
+            return sorted(available)
         try:
             models = await retry_provider_request(
                 "Gemini",

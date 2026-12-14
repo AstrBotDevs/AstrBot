@@ -28,6 +28,7 @@ class LLMMetadata(TypedDict):
 
 
 LLM_METADATAS: dict[str, LLMMetadata] = {}
+VERTEX_GEMINI_OUTPUTS: dict[str, list[str]] = {}
 LLM_METADATA_URLS = (
     "https://models.dev/api.json",
     "https://models.opencode.ai/api.json",
@@ -68,6 +69,17 @@ async def update_llm_metadata() -> None:
                         open_weights=model.get("open_weights", False),
                         limit=model.get("limit", {"context": 0, "output": 0}),
                     )
+            vertex_models = data.get("google-vertex", {}).get("models", {})
+            if vertex_models:
+                VERTEX_GEMINI_OUTPUTS.clear()
+                VERTEX_GEMINI_OUTPUTS.update(
+                    {
+                        name: info.get("modalities", {}).get("output", [])
+                        for name, info in vertex_models.items()
+                        if name.startswith("gemini-")
+                        and not name.startswith("gemini-embedding")
+                    }
+                )
             # Replace the global cache in-place so references remain valid
             LLM_METADATAS.clear()
             LLM_METADATAS.update(models)

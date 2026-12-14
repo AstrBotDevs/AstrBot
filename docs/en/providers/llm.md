@@ -9,3 +9,7 @@ Open **Config**, select the profile to use, and go to **AI → Model**. Set **Ch
 See [Connecting Model Services](./start.md) for detailed steps.
 
 > Provider connection settings are stored in `provider_sources` in `data/cmd_config.json`; individual model configurations are stored in `provider`.
+
+## Google Vertex AI
+
+Select **Google Vertex AI**. Leave the project empty for an express-mode key, or set the project and location for a project-bound key (requires `google-genai>=2.15.0`). Leave the key empty to use Application Default Credentials (including `GOOGLE_APPLICATION_CREDENTIALS`). **Fetch Models** checks the Vertex Gemini entries in AstrBot’s model catalog using Google’s free `countTokens` API with this source’s credentials and location. Image-output sources check image models. Use **Test Model** to verify generation or **Custom Model** for IDs missing from the catalog.
