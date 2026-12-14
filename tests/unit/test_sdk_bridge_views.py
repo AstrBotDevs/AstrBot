@@ -34,7 +34,7 @@ def test_runner_view_resolution_uses_the_manifest(
 async def test_bridge_views_served_via_pipeline(tmp_path):
     plugin_root = tmp_path / "views_bridge_test"
     write_sdk_plugin(
-        plugin_root, "from astrbot_sdk import Plugin\nclass TestPlugin(Plugin): pass\n"
+        plugin_root, "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n"
     )
     with (plugin_root / "metadata.yaml").open("a", encoding="utf-8") as manifest:
         manifest.write("pages: [{name: demo, title: Demo Page}]\n")

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import asdict
 from typing import Any
 
 from astrbot_sdk.errors import CapabilityDenied
 from astrbot_sdk.llm import ChatResponse
+from astrbot_sdk.protocol.codec import encode_value
 
 from astrbot.core.star.star_handler import EventType
 
@@ -131,7 +131,8 @@ def snapshot_stage(
         }
     if stage in _METADATA_STAGES:
         (metadata,) = args
-        return asdict(to_sdk_plugin_info(metadata))
+        # Hooks carry the same v1 snapshot as plugin.inspect without its envelope.
+        return encode_value(to_sdk_plugin_info(metadata))["value"]
     return {}
 
 

@@ -9,13 +9,14 @@ from uuid import uuid4
 
 from astrbot_sdk.assets import AssetRef
 from astrbot_sdk.chatui import ViewResult as SDKViewResult
-from astrbot_sdk.context import PluginInfo, RuntimeMode
+from astrbot_sdk.context import PluginInfo, PluginRuntimeKind
 from astrbot_sdk.events import (
     UMO,
     CommandInvocation,
+    IncomingMessage,
     MessageEvent,
-    MessageRef,
     MessageType,
+    PlatformInfo,
     Sender,
     SenderRole,
 )
@@ -50,14 +51,10 @@ from astrbot.core.message.interactive_ui import ViewResult
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType as CoreMessageType
-from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
+from astrbot.core.star.star import StarMetadata
 
 SDK_EVENT_EXTRA_KEY = "_sdk_event_extra"
 
-_SDK_RUNTIME_MODES = {
-    PluginRuntimeKind.IN_PROCESS: RuntimeMode.IN_PROCESS,
-    PluginRuntimeKind.SDK: RuntimeMode.ISOLATED,
-}
 _SDK_TO_CORE_MESSAGE_TYPE = {
     MessageType.PRIVATE: CoreMessageType.FRIEND_MESSAGE,
     MessageType.GROUP: CoreMessageType.GROUP_MESSAGE,
@@ -75,13 +72,13 @@ def to_sdk_plugin_info(metadata: StarMetadata) -> PluginInfo:
         metadata: Core registration of the plugin being described.
 
     Returns:
-        Public plugin information with a transport-independent execution mode.
+        Public plugin information with the same runtime kind as Core.
     """
     return PluginInfo(
-        id=metadata.plugin_id,
-        name=metadata.name or "",
-        version=metadata.version or "",
-        runtime_mode=_SDK_RUNTIME_MODES[metadata.runtime_kind],
+        metadata.plugin_id,
+        metadata.name or "",
+        metadata.version or "",
+        PluginRuntimeKind(metadata.runtime_kind),
         author=metadata.author,
         desc=metadata.desc,
         activated=metadata.activated,
@@ -343,25 +340,29 @@ def to_sdk_event(
     # AstrMessageEvent has no message_id attribute of its own; the platform
     # message id lives on the wrapped AstrBotMessage.
     message_id = str(getattr(event.message_obj, "message_id", "") or uuid4().hex)
-    created_at = getattr(event, "created_at", None)
-    timestamp = (
-        datetime.fromtimestamp(created_at, UTC)
-        if isinstance(created_at, int | float)
-        else datetime.now(UTC)
-    )
+    sent_at = getattr(event.message_obj, "timestamp", None)
+    if not isinstance(sent_at, int | float):
+        sent_at = event.created_at
+    try:
+        timestamp = datetime.fromtimestamp(sent_at, UTC)
+    except (OSError, OverflowError, ValueError):
+        timestamp = datetime.fromtimestamp(event.created_at, UTC)
 
     return MessageEvent(
-        id=message_id,
         umo=UMO(platform_id, sdk_message_type, session_id),
-        platform_type=event.get_platform_name(),
-        message_ref=MessageRef(message_id),
-        message=to_sdk_chain(event.get_messages(), asset_store=asset_store),
-        sender=Sender(
-            id=event.get_sender_id(),
-            name=event.get_sender_name(),
-            role=(SenderRole.ADMIN if event.role == "admin" else SenderRole.MEMBER),
+        message=IncomingMessage(
+            id=message_id,
+            chain=to_sdk_chain(event.get_messages(), asset_store=asset_store),
+            sender=Sender(id=event.get_sender_id(), name=event.get_sender_name()),
+            timestamp=timestamp,
+            type=_CORE_TO_SDK_MESSAGE_TYPE.get(
+                event.get_message_type(), sdk_message_type
+            ),
+            role=SenderRole.ADMIN if event.role == "admin" else SenderRole.MEMBER,
         ),
-        timestamp=timestamp,
+        platform=PlatformInfo(
+            id=event.get_platform_id(), type=event.get_platform_name()
+        ),
         command=command,
         is_wake=event.is_wake,
         _extra={

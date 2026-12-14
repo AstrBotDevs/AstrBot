@@ -91,9 +91,9 @@ class Main(Star):
     )
     write_sdk_plugin(
         root / "sdk_provider",
-        """from astrbot_sdk import Plugin, on
+        """from astrbot_sdk import Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("ping")
     async def ping(self, event):
         yield event.reply("pong")
@@ -109,6 +109,8 @@ class TestPlugin(Plugin):
     provider, consumer = star_registry
     assert provider.runtime_kind is PluginRuntimeKind.SDK
     assert consumer.runtime_kind is PluginRuntimeKind.IN_PROCESS
+    assert manager.get_runtime_status(provider)["runner"]["transport"] == "stdio"
+    assert manager.get_runtime_status(consumer)["state"] == "ready"
     assert await manager.load() == (True, None)
     assert star_registry == [provider, consumer]
     assert len(handlers(sdk)) == len(handlers(native)) == 1
@@ -117,6 +119,7 @@ class TestPlugin(Plugin):
 
     assert await manager.reload(provider.name) == (True, None)
     assert not provider.initialized and star_map[sdk].initialized
+    assert manager.get_runtime_status(provider)["state"] == "stopped"
     assert star_map[native] is consumer and consumer.initialized
     (ping,) = handlers(sdk)
     await manager.turn_off_plugin(consumer.name)
@@ -130,6 +133,7 @@ class TestPlugin(Plugin):
     await manager._unbind_plugin(provider.name, sdk)
     assert await manager.load(sdk) == (True, None)
     assert not star_map[sdk].activated and not handlers(sdk)
+    assert manager.get_runtime_status(star_map[sdk])["state"] == "stopped"
     await manager.turn_on_plugin(provider.name)
     assert not star_map[native].activated
     (restarted_ping,) = handlers(sdk)
@@ -186,14 +190,13 @@ class Main(Star):
     )
     write_sdk_plugin(
         root / "sdk_filters",
-        """from astrbot_sdk import Plugin, on
+        """from astrbot_sdk import Star, on
 from astrbot_sdk.events import MessageType, SenderRole
-from astrbot_sdk.results import message_result
 
 scope = dict(message_types=(MessageType.PRIVATE,), platforms=("webchat", "telegram"),
              roles=(SenderRole.ADMIN,))
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("team jobs add", aliases=("team jobs plus",), **scope)
     async def add(self, event, left: int, right: int = 2):
         assert event.command.path == "team jobs add"
@@ -207,7 +210,7 @@ class TestPlugin(Plugin):
 
     @on.command("next")
     async def next_number(self, number: int = 4):
-        yield message_result(str(number + 1))
+        yield str(number + 1)
 """,
         capabilities=[{"id": "message.receive"}],
     )
@@ -249,9 +252,24 @@ class TestPlugin(Plugin):
             assert await dispatch(text, kind=MessageType.GROUP_MESSAGE) == [], plugin
         # Excluded events must never reach parameter validation or send usage errors.
         assert await dispatch("/team jobs add", "discord") == [], plugin
+        owner = next(p for p in star_registry if p.name == plugin)
+        calls = manager.get_runtime_status(owner)["calls"]
+        assert calls["total"] == 3
+        assert calls["failed"] == calls["active"] == 0
 
     config["plugin_set"] = ["plugin_sdk_filters"]
     assert await dispatch("/next") == ["5"]
+    event = core_event("/next")
+    await wake.process(event)
+    ongoing = invoke.process(event)
+    await anext(ongoing)
+    sdk = next(p for p in star_registry if p.name == "plugin_sdk_filters")
+    active = manager.get_runtime_status(sdk)["calls"]
+    assert active["active"] == len(active["oldest"]) == 1
+    await ongoing.aclose()
+    closed = manager.get_runtime_status(sdk)["calls"]
+    assert closed["active"] == 0 and closed["cancelled"] == 1
+    assert closed["total"] == active["total"]
 
 
 @pytest.mark.asyncio
@@ -266,7 +284,7 @@ async def test_external_runtimes_share_listener_until_last_stop(
     for name in ("first", "second"):
         write_sdk_plugin(
             tmp_path / name,
-            "from astrbot_sdk import Plugin\nclass TestPlugin(Plugin): pass\n",
+            "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
         )
         slots.append(
             {"name": name, "plugin_id": f"astrbot/plugin_{name}", "token": name}
@@ -302,6 +320,7 @@ async def test_external_runtimes_share_listener_until_last_stop(
         assert len(processes) == 2
         first, second = star_registry
         assert first.runtime_kind is second.runtime_kind is PluginRuntimeKind.SDK
+        assert manager.get_runtime_status(first)["runner"]["transport"] == "websocket"
         await manager.turn_off_plugin(first.name)
         assert len(manager._sdk_listeners) == 1
         assert second.initialized

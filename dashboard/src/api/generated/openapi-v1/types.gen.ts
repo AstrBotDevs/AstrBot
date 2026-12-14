@@ -605,6 +605,57 @@ export type PluginRepositoryInstallRequest = {
     market_plugin_id?: string;
 };
 
+/**
+ * Timestamps use Unix seconds. Durations use monotonic seconds. Counters reset on plugin reload.
+ */
+export type PluginRuntimeStatus = {
+    kind: 'in_process' | 'sdk';
+    state: 'starting' | 'ready' | 'restarting' | 'disconnected' | 'circuit_open' | 'stopped' | 'failed';
+    started_at: (number) | null;
+    uptime_seconds: (number) | null;
+    calls: {
+        total: number;
+        failed: number;
+        cancelled: number;
+        active: number;
+        oldest: Array<{
+            id: string;
+            operation: string;
+            elapsed_seconds: number;
+        }>;
+    };
+    last_error: {
+        at: number;
+        code: string;
+        operation?: string;
+        invocation_id?: string;
+    } | null;
+    /**
+     * Present when a supervisor exists. Version information reflects the last verified connection.
+     */
+    runner?: {
+        transport: 'stdio' | 'websocket';
+        protocol_version: (number) | null;
+        sdk_version: (string) | null;
+        sdk_api_version: (string) | null;
+        supported_sdk_api_versions: string;
+        last_heartbeat_at: (number) | null;
+        missed_heartbeats: number;
+        /**
+         * Successful restarts or redials since the first connection.
+         */
+        restart_count: number;
+        next_retry_at: (number) | null;
+        last_exit_code: (number) | null;
+    };
+};
+
+export type kind = 'in_process' | 'sdk';
+
+export type state = 'starting' | 'ready' | 'restarting' | 'disconnected' | 'circuit_open' | 'stopped' | 'failed';
+
+export type transport2 = 'stdio' | 'websocket';
+
 export type PluginSourceBindRequest = {
     install_method?: string;
     registry_url?: (string) | null;
@@ -762,7 +813,7 @@ export type SourceSelectionGroup = {
     items: Array<(string)> | null;
 };
 
-export type kind = 'tool' | 'skill';
+export type kind2 = 'tool' | 'skill';
 
 export type source = 'plugin' | 'mcp' | 'local' | 'astrbot';
 
@@ -2156,6 +2207,18 @@ export type UninstallPluginData = {
 export type UninstallPluginResponse = (SuccessEnvelope);
 
 export type UninstallPluginError = unknown;
+
+export type GetPluginRuntimeData = {
+    path: {
+        plugin_id: string;
+    };
+};
+
+export type GetPluginRuntimeResponse = (((SuccessEnvelope & {
+    data?: PluginRuntimeStatus;
+}) | ErrorEnvelope));
+
+export type GetPluginRuntimeError = unknown;
 
 export type GetPluginConfigData = {
     path: {

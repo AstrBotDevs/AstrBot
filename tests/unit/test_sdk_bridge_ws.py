@@ -84,10 +84,10 @@ async def test_external_supervisor_waits_for_redial(tmp_path: Path) -> None:
     write_sdk_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("ok")
     async def ok(self, event: MessageEvent):
         yield event.reply(self.config["greeting"])

@@ -54,9 +54,9 @@ async def test_wedged_runner_restarts_then_repeated_crashes_open_circuit(tmp_pat
         plugin_root,
         """
 import time
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("wedge")
     async def wedge(self, event: MessageEvent):
         time.sleep(60)
@@ -91,9 +91,13 @@ class TestPlugin(Plugin):
             wedged.cancel()
             await asyncio.gather(wedged, return_exceptions=True)
         replacement = supervisor.require_client()
+        assert supervisor.restart_count == 1
+        assert supervisor.last_error["code"] == "heartbeat_timeout"
+        assert supervisor.missed_heartbeats == 0
         assert await replacement.ping()
         replacement.kill_process()
         await asyncio.wait_for(opened.wait(), timeout=15)
+        assert supervisor.failed and supervisor.next_retry_at is None
         with pytest.raises(CircuitOpenError):
             supervisor.require_client()
     finally:

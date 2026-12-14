@@ -29,18 +29,18 @@ async def test_hook_changes_require_modify_grant(tmp_path, modify):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Plugin, hooks
+from astrbot_sdk import MessageEvent, Star, hooks
 from astrbot_sdk.hooks import LLMRequest, MessageResult
 from astrbot_sdk.message_components import Plain
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @hooks.llm_request()
     async def catify(self, event: MessageEvent | None, request: LLMRequest) -> None:
         if event is not None:
             event.set_extra("visited_llm_hook", True)
         request.system_prompt += " Answer like a cat."
 
-    @hooks.message_result()
+    @hooks.before_message_send()
     async def sign(self, event: MessageEvent | None, result: MessageResult) -> None:
         result.chain.append(Plain(" [signed]"))
 """,
@@ -68,22 +68,23 @@ async def test_lifecycle_and_error_hooks(tmp_path, monkeypatch, resource_prefere
     write_sdk_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, hooks
-from astrbot_sdk.context import PluginInfo, RuntimeMode
+from astrbot_sdk import MessageEvent, Star, hooks
+from astrbot_sdk.context import PluginInfo
 from astrbot_sdk.hooks import PluginError
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @hooks.plugin_error()
     async def on_error(self, event: MessageEvent | None, error: PluginError) -> None:
-        await self.ctx.storage.set("error_plugin", error.plugin_name)
+        await self.context.storage.set("error_plugin", error.plugin_name)
 
     @hooks.plugin_loaded()
     async def on_loaded(self, info: PluginInfo) -> None:
-        await self.ctx.storage.set("loaded_isolated", info.runtime_mode is RuntimeMode.ISOLATED)
+        assert self.context.plugin.runtime_kind.name == "SDK"
+        await self.context.storage.set("loaded_kind", info.runtime_kind.name)
 
     @hooks.plugin_unloaded()
     async def on_unloaded(self, info: PluginInfo) -> None:
-        await self.ctx.storage.set("unloaded_mode", info.runtime_mode.name)
+        await self.context.storage.set("unloaded_kind", info.runtime_kind.name)
 """,
         capabilities=[{"id": "plugin.inspect"}, {"id": "llm.observe"}],
     )
@@ -92,7 +93,7 @@ class TestPlugin(Plugin):
     monkeypatch.setattr("astrbot.core.star.sdk_bridge.services.storage.sp", kv)
     try:
         await bridge.start()
-        assert await kv.get_async("plugin", bridge.plugin_id, "loaded_isolated") is True
+        assert await kv.get_async("plugin", bridge.plugin_id, "loaded_kind") == "SDK"
         await call_event_hook(
             core_event("hi"),
             EventType.OnPluginErrorEvent,
@@ -108,13 +109,13 @@ class TestPlugin(Plugin):
         # Keep the observer alive while reporting unloads from both runtimes.
         for metadata, expected in (
             (StarMetadata(name="local", author="test"), "IN_PROCESS"),
-            (bridge.runtime.metadata, "ISOLATED"),
+            (bridge.runtime.metadata, "SDK"),
         ):
             await bridge.manager._notify_lifecycle(
                 EventType.OnPluginUnloadedEvent, metadata
             )
             assert (
-                await kv.get_async("plugin", bridge.plugin_id, "unloaded_mode")
+                await kv.get_async("plugin", bridge.plugin_id, "unloaded_kind")
                 == expected
             )
     finally:

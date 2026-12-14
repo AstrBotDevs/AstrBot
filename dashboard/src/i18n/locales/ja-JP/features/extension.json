@@ -127,6 +127,49 @@
       "functionTools": "関数ツール",
       "eventListeners": "イベントリスナー"
     },
+    "runtime": {
+      "title": "実行状況",
+      "refresh": "実行状況を更新",
+      "unavailable": "実行状況を取得できません。しばらくしてから更新してください。",
+      "kind": "実行方式",
+      "native": "プロセス内",
+      "uptime": "稼働時間",
+      "states": {
+        "ready": "実行中",
+        "starting": "起動中",
+        "stopped": "停止中",
+        "failed": "読み込み失敗",
+        "restarting": "再起動中",
+        "disconnected": "再接続待ち",
+        "circuit_open": "再試行停止"
+      },
+      "hints": {
+        "disconnected": "外部 Runner が切断されました。リモートのプロセスとネットワークを確認してください。Core は再接続を待っています。",
+        "circuit_open": "Runner の失敗が続いたため、再試行を停止しました。ログを確認してプラグインを再読み込みしてください。"
+      },
+      "calls": {
+        "active": "処理中",
+        "total": "総呼び出し数",
+        "failed": "失敗",
+        "cancelled": "キャンセル"
+      },
+      "versions": "Runner のバージョン",
+      "supported": "Core 対応 SDK API",
+      "heartbeat": "最終ハートビート",
+      "missed": "連続 {count} 回失敗",
+      "restarts": "自動再起動回数",
+      "reconnects": "再接続回数",
+      "retry": "次回の再試行",
+      "exitCode": "前回の終了コード",
+      "oldest": "実行時間の長い呼び出し（最大 5 件）",
+      "lastError": "直近のエラー",
+      "heartbeat_timeout": "Runner のハートビートがタイムアウトしました",
+      "runner_exited": "Runner が予期せず終了しました",
+      "runner_disconnected": "外部 Runner が切断されました",
+      "UNSUPPORTED_SDK_PACKAGE": "Runner の SDK がプラグインの runtime.sdk_version 要件を満たしていません。",
+      "UNSUPPORTED_SDK_VERSION": "SDK API に互換性がありません。Runner の SDK と Core のバージョンを確認してください。",
+      "sampling": "5 秒ごとに更新します。呼び出し回数はプラグインの再読み込み時にリセットされます。"
+    },
     "info": {
       "title": "情報",
       "version": "バージョン",

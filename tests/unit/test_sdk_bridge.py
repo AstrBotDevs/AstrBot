@@ -55,9 +55,9 @@ async def test_local_sdk_config_loads_and_applies_dashboard_changes(
     write_sdk_plugin(
         plugin_root,
         """
-from astrbot_sdk import Plugin, lifecycle, on
+from astrbot_sdk import Star, lifecycle, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     previous = ""
 
     @lifecycle.config_changed
@@ -148,10 +148,10 @@ async def test_tool_ownership_across_runner_restart(tmp_path):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import Plugin, lifecycle, on
+from astrbot_sdk import Star, lifecycle, on
 from astrbot_sdk.tools import ToolCallContext, ToolDefinition
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.tool(name="get_weather", description="Get weather")
     async def weather(self, call: ToolCallContext, city: str) -> str:
         call.event.set_extra("city", city)
@@ -161,7 +161,7 @@ class TestPlugin(Plugin):
     async def startup(self):
         async def server_time(zone: str) -> str:
             return f"noon in {zone}"
-        await self.ctx.tools.register(
+        await self.context.tools.register(
             ToolDefinition(name="server_time", description="Server time"), server_time
         )
 """,
@@ -212,12 +212,12 @@ async def test_reload_requires_host_grant_for_caller_and_target(tmp_path):
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("restart")
     async def restart(self, event: MessageEvent):
-        ok, error = await self.ctx.plugins.reload("acme/search")
+        ok, error = await self.context.plugins.reload("acme/search")
         return event.reply("ok" if ok else error)
 """,
     )
@@ -298,16 +298,16 @@ async def test_service_codec_and_provider_lifetime(tmp_path):
         tmp_path / "provider",
         """
 from typing import Protocol
-from astrbot_sdk import Plugin, lifecycle, service_contract, UMO
+from astrbot_sdk import Star, lifecycle, service_contract, UMO
 
 @service_contract("echo")
 class Echo(Protocol):
     async def echo(self, value, *, origin): ...
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @lifecycle.startup
     async def start(self):
-        self.ctx.service.provide((Echo, self))
+        self.context.service.provide((Echo, self))
 
     async def echo(self, value, *, origin):
         assert isinstance(origin, UMO), type(origin)
@@ -318,13 +318,13 @@ class TestPlugin(Plugin):
     write_sdk_plugin(
         tmp_path / "consumer",
         """
-from astrbot_sdk import Plugin, on, lifecycle, MessageEvent, ServiceRequirement, requires_services, ServiceUnavailableError
+from astrbot_sdk import Star, on, lifecycle, MessageEvent, ServiceRequirement, requires_services, ServiceUnavailableError
 
 @requires_services([ServiceRequirement("remote", "astrbot/plugin_provider", "echo")])
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @lifecycle.startup
     async def start(self):
-        self.ctx.service.attach(self)
+        self.context.service.attach(self)
         self.count = 0
 
     async def on_services_ready(self):
@@ -335,10 +335,10 @@ class TestPlugin(Plugin):
 
     @on.command("call")
     async def call(self, event: MessageEvent):
-        assert self.count == 1 and self.ctx.astrbot_version, (self.count, self.ctx.astrbot_version)
-        assert await self.ctx.service.probe("test/native", "echo")
-        local = await self.ctx.service.require("test/native", "echo")
-        value = await local.echo(event.message)
+        assert self.count == 1 and self.context.astrbot_version, (self.count, self.context.astrbot_version)
+        assert await self.context.service.probe("test/native", "echo")
+        local = await self.context.service.require("test/native", "echo")
+        value = await local.echo(event.message.chain)
         if hasattr(self, "old"):
             try:
                 await self.old.echo(value, origin=event.umo)
@@ -386,9 +386,9 @@ async def test_event_extras_reach_later_handlers_after_success(tmp_path: Path) -
     write_sdk_plugin(
         writer_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("write")
     async def write(self, event: MessageEvent):
         assert event.get_extra("agent_metadata") == {"trigger": "test"}
@@ -413,9 +413,9 @@ class TestPlugin(Plugin):
     write_sdk_plugin(
         reader_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("read")
     async def read(self, event: MessageEvent):
         return event.reply(event.get_extra("style", "unset"))
@@ -456,20 +456,23 @@ async def test_bridge_end_to_end(tmp_path, monkeypatch, resource_preferences):
     write_sdk_plugin(
         plugin_root,
         """
-from astrbot_sdk import MessageEvent, Plugin, on
+from astrbot_sdk import MessageEvent, Star, on
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     @on.command("greet")
     async def greet(self, event: MessageEvent, times: int, prefix: str = "hi"):
-        count = await self.ctx.storage.get("count", 0) + 1
-        await self.ctx.storage.set("count", count)
+        assert event.message.id == "m-1"
+        assert event.message.timestamp.timestamp() == 1735689600
+        assert event.message.type == "private"
+        assert event.message.role == "admin"
+        assert event.platform.id == event.platform.type == "webchat"
+        assert event.message.chain.text == "greet 2"
+        assert event.is_wake
+        count = await self.context.storage.get("count", 0) + 1
+        await self.context.storage.set("count", count)
         for index in range(times):
-            yield event.reply(f"{prefix} {event.sender.name} #{count}.{index}")
-        async def chunks():
-            yield "one"
-            yield "two"
-        await self.ctx.messages.send_streaming(chunks())
-        await self.ctx.messages.send(event.umo, "done")
+            yield event.reply(f"{prefix} {event.message.sender.name} #{count}.{index}")
+        await self.context.messages.send(event.umo, "done")
 """,
         capabilities=[{"id": "message.send"}],
     )
@@ -488,14 +491,10 @@ class TestPlugin(Plugin):
 
         handler = star_handlers_registry.star_handlers_map[full_name]
         event = core_event("greet 2")
+        event.message_obj.timestamp = 1735689600
+        event.role = "admin"
+        event.is_wake = True
         event.is_at_or_wake_command = True
-        streamed = []
-
-        async def capture(stream, fallback):
-            async for chunk in stream:
-                streamed.append(chunk.chain[0].text)
-
-        event.send_streaming = capture
         command_filter = handler.event_filters[0]
         assert command_filter.filter(event, {})
         parsed = event.get_extra("parsed_params")
@@ -508,7 +507,6 @@ class TestPlugin(Plugin):
             event.clear_result()
         assert outputs == ["hi Moon #1.0", "hi Moon #1.1"]
 
-        assert streamed == ["one", "two"]
         assert (
             await resource_preferences.get_async("plugin", bridge.plugin_id, "count")
             == 1

@@ -52,10 +52,10 @@ async def test_runner_imports_isolated_dependency(tmp_path, monkeypatch, source)
     write_sdk_plugin(
         root,
         """
-from astrbot_sdk import Plugin
+from astrbot_sdk import Star
 from fake_sdk_dep import VALUE
 
-class TestPlugin(Plugin):
+class TestPlugin(Star):
     def __init__(self, ctx):
         super().__init__(ctx)
         assert VALUE == 42

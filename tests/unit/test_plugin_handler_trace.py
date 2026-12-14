@@ -8,6 +8,7 @@ from astrbot.core.pipeline.process_stage.method import star_request
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.regex import RegexFilter
+from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.dashboard.services.plugin_service import PluginService
 
@@ -83,15 +84,10 @@ async def test_event_hook_trace_category(monkeypatch, hook_type, category, fails
         "get_handlers_by_event_type",
         MagicMock(return_value=[handler]),
     )
-    monkeypatch.setitem(
-        context_utils.star_map,
-        "test_plugin",
-        SimpleNamespace(
-            name="test_plugin",
-            display_name="Test Plugin",
-            plugin_id="author/test_plugin",
-        ),
+    plugin = StarMetadata(
+        name="test_plugin", author="author", display_name="Test Plugin"
     )
+    monkeypatch.setitem(context_utils.star_map, "test_plugin", plugin)
     extras = {}
     event = MagicMock()
     event._extras = extras
@@ -108,6 +104,14 @@ async def test_event_hook_trace_category(monkeypatch, hook_type, category, fails
         assert record.kwargs["handler_type"] == hook_type.name
         assert "module" not in record.kwargs
     assert records[-1].kwargs["status"] == ("error" if fails else "success")
+    status = plugin._activity.snapshot(plugin.runtime_kind, "ready")
+    assert status["calls"]["failed"] == int(fails)
+    assert status["calls"]["active"] == 0
+    if fails:
+        assert (
+            status["last_error"]["invocation_id"] == records[0].kwargs["invocation_id"]
+        )
+        assert "test failure" not in str(status)
     assert extras == {}
 
 

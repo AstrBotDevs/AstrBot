@@ -3432,6 +3432,53 @@
         "description": "**Required scope:** `plugin`"
       }
     },
+    "/api/v1/plugins/{plugin_id}/runtime": {
+      "get": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Get plugin runtime status",
+        "description": "Read a local snapshot by installation directory or registered name. Does not contact the plugin.\n\n**Required scope:** `plugin`",
+        "operationId": "getPluginRuntime",
+        "x-astrbot-scope": "plugin",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PluginId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current runtime state, or a plugin lookup error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/SuccessEnvelope"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "$ref": "#/components/schemas/PluginRuntimeStatus"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/plugins/{plugin_id}/config": {
       "get": {
         "tags": [
@@ -7532,6 +7579,193 @@
           "stats"
         ]
       },
+      "PluginRuntimeStatus": {
+        "type": "object",
+        "description": "Timestamps use Unix seconds. Durations use monotonic seconds. Counters reset on plugin reload.",
+        "required": [
+          "kind",
+          "state",
+          "started_at",
+          "uptime_seconds",
+          "calls",
+          "last_error"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "in_process",
+              "sdk"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "starting",
+              "ready",
+              "restarting",
+              "disconnected",
+              "circuit_open",
+              "stopped",
+              "failed"
+            ]
+          },
+          "started_at": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "uptime_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "calls": {
+            "type": "object",
+            "required": [
+              "total",
+              "failed",
+              "cancelled",
+              "active",
+              "oldest"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "cancelled": {
+                "type": "integer"
+              },
+              "active": {
+                "type": "integer"
+              },
+              "oldest": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "operation",
+                    "elapsed_seconds"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "operation": {
+                      "type": "string"
+                    },
+                    "elapsed_seconds": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "last_error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "at",
+              "code"
+            ],
+            "properties": {
+              "at": {
+                "type": "number"
+              },
+              "code": {
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              },
+              "invocation_id": {
+                "type": "string"
+              }
+            }
+          },
+          "runner": {
+            "type": "object",
+            "description": "Present when a supervisor exists. Version information reflects the last verified connection.",
+            "required": [
+              "transport",
+              "protocol_version",
+              "sdk_version",
+              "sdk_api_version",
+              "supported_sdk_api_versions",
+              "last_heartbeat_at",
+              "missed_heartbeats",
+              "restart_count",
+              "next_retry_at",
+              "last_exit_code"
+            ],
+            "properties": {
+              "transport": {
+                "type": "string",
+                "enum": [
+                  "stdio",
+                  "websocket"
+                ]
+              },
+              "protocol_version": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "sdk_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sdk_api_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "supported_sdk_api_versions": {
+                "type": "string"
+              },
+              "last_heartbeat_at": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "missed_heartbeats": {
+                "type": "integer"
+              },
+              "restart_count": {
+                "type": "integer",
+                "description": "Successful restarts or redials since the first connection."
+              },
+              "next_retry_at": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "last_exit_code": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
       "SuccessEnvelope": {
         "type": "object",
         "required": [
@@ -7542,6 +7776,24 @@
           "status": {
             "type": "string",
             "const": "ok"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {}
+        },
+        "additionalProperties": false
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "status",
+          "message"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "error"
           },
           "message": {
             "type": "string"

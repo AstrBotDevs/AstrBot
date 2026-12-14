@@ -13,7 +13,7 @@ from astrbot.core.star.star_handler import (
     StarHandlerMetadata,
     star_handlers_registry,
 )
-from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
+from astrbot.core.utils.plugin_scope import PluginInvocation, plugin_id_for_callback
 
 
 async def call_handler(
@@ -126,9 +126,18 @@ async def call_event_hook(
             handler_category = (
                 "llm_tool" if hook_type == EventType.OnCallingFuncToolEvent else "hook"
             )
+            plugin_id = (
+                plugin.plugin_id
+                if plugin
+                else plugin_id_for_callback(
+                    handler.handler, handler.handler_module_path
+                )
+            )
+            call = PluginInvocation(plugin_id, handler.handler_name, plugin)
             event.trace.record(
                 "handler_start",
                 kind="plugin_handler",
+                invocation_id=call.id,
                 status="running",
                 plugin=plugin_name,
                 plugin_display_name=plugin_display_name or plugin_name,
@@ -143,20 +152,14 @@ async def call_event_hook(
                 logger.debug(
                     f"hook({hook_type.name}) -> {plugin_name} - {handler.handler_name}",
                 )
-                plugin_id = (
-                    plugin.plugin_id
-                    if plugin
-                    else plugin_id_for_callback(
-                        handler.handler, handler.handler_module_path
-                    )
-                )
-                with plugin_scope(plugin_id):
+                with call, call.scope():
                     await handler.handler(event, *args, **kwargs)
             except BaseException as exc:
                 logger.error(traceback.format_exc(), extra={"plugin_name": plugin_name})
                 event.trace.record(
                     "handler_end",
                     kind="plugin_handler",
+                    invocation_id=call.id,
                     status="error",
                     plugin=plugin_name,
                     plugin_display_name=plugin_display_name or plugin_name,
@@ -172,6 +175,7 @@ async def call_event_hook(
                 event.trace.record(
                     "handler_end",
                     kind="plugin_handler",
+                    invocation_id=call.id,
                     status="success",
                     plugin=plugin_name,
                     plugin_display_name=plugin_display_name or plugin_name,

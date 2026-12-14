@@ -284,6 +284,7 @@ outline: deep
 | `GET` | `/api/v1/plugins/{plugin_id}/pages/{view_name}` | — |
 | `GET` | `/api/v1/plugins/{plugin_id}/readme` | — |
 | `POST` | `/api/v1/plugins/{plugin_id}/reload` | — |
+| `GET` | `/api/v1/plugins/{plugin_id}/runtime` | — |
 | `POST` | `/api/v1/plugins/{plugin_id}/source` | — |
 | `POST` | `/api/v1/plugins/{plugin_id}/update` | — |
 | `GET` | `/api/v1/plugins/{plugin_id}/views` | — |

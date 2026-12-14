@@ -49,7 +49,7 @@ from astrbot.core.utils.astrbot_path import (
 )
 from astrbot.core.utils.io import remove_dir
 from astrbot.core.utils.metrics import Metric
-from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.plugin_scope import PluginInvocation, plugin_failure
 from astrbot.core.utils.requirements_utils import (
     MissingRequirementsPlan,
     plan_missing_requirements_install,
@@ -67,6 +67,7 @@ from .runtime.base import (
     iter_concrete_llm_tools,
 )
 from .runtime.in_process import InProcessPluginRuntime
+from .runtime.status import PluginActivity
 from .sdk_plugin_metadata import (
     _BRIDGE_MODULE_PREFIX,
     is_sdk_plugin_dir,
@@ -1194,6 +1195,7 @@ class PluginManager:
         reserved: bool,
         error: BaseException | str,
         error_trace: str,
+        runtime_kind: PluginRuntimeKind | None = None,
     ) -> dict:
         record: dict = {
             "name": root_dir_name,
@@ -1204,6 +1206,7 @@ class PluginManager:
         try:
             metadata = self._load_plugin_metadata(plugin_path=plugin_dir_path)
             if metadata:
+                runtime_kind = runtime_kind or metadata.runtime_kind
                 record.update(
                     {
                         "name": metadata.name,
@@ -1224,6 +1227,9 @@ class PluginManager:
                 f"{metadata_error!s}",
             )
 
+        record["runtime"] = PluginActivity(last_error=plugin_failure(error)).snapshot(
+            runtime_kind or PluginRuntimeKind.IN_PROCESS, "failed"
+        )
         return record
 
     def _rebuild_failed_plugin_info(self) -> None:
@@ -1705,6 +1711,7 @@ class PluginManager:
                         reserved=reserved,
                         error=e,
                         error_trace=errors,
+                        runtime_kind=candidate.runtime_kind,
                     )
                 )
                 self._cleanup_plugin_state(root_dir_name, reserved)
@@ -1927,6 +1934,25 @@ class PluginManager:
             return None, json.loads(config_path.read_text(encoding="utf-8-sig"))
         return None, None
 
+    def get_runtime_status(self, metadata: StarMetadata) -> dict:
+        """Read runtime health without invoking any plugin code.
+
+        Args:
+            metadata: The installation being inspected.
+
+        Returns:
+            A snapshot limited to the matching runtime generation.
+        """
+        runtime = self._runtimes.get(metadata.module_path or "")
+        if runtime is not None and runtime.metadata is metadata:
+            return runtime.get_status()
+        state = (
+            "starting"
+            if metadata.activated and not metadata._activity.started_at
+            else "stopped"
+        )
+        return metadata._activity.snapshot(metadata.runtime_kind, state)
+
     def get_plugin_views(self, metadata: StarMetadata) -> PluginViews | None:
         """Get the active runtime's view source, if it serves its own files.
 
@@ -1967,8 +1993,12 @@ class PluginManager:
         for handler in star_handlers_registry.get_handlers_by_event_type(event_type):
             owner = star_map.get(handler.handler_module_path)
             try:
+                call = PluginInvocation(
+                    owner.plugin_id if owner else None, handler.handler_name, owner
+                )
                 with (
-                    plugin_scope(owner.plugin_id if owner else None),
+                    call,
+                    call.scope(),
                     self.context.service._lifecycle(),
                 ):
                     await handler.handler(metadata)

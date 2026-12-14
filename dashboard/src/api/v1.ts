@@ -46,6 +46,7 @@ import {
   type PluginVersionSupportRequest,
   type PluginValidateRepoRequest,
   type PluginConfigFileDeleteRequest,
+  type PluginRuntimeStatus,
   type PluginSourceRequest,
   type ProviderConfigRequest,
   type PypiIndexTestRequest,
@@ -1274,6 +1275,11 @@ export const pluginApi = {
   get(pluginId: string) {
     return typed<OpenConfig>(
       openApiV1.getPluginById({ query: { plugin_id: pluginId } }),
+    );
+  },
+  runtime(pluginId: string, signal?: AbortSignal) {
+    return typed<PluginRuntimeStatus>(
+      openApiV1.getPluginRuntime({ path: { plugin_id: pluginId }, signal }),
     );
   },
   reloadFailed(pluginId: string) {

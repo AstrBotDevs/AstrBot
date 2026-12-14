@@ -131,6 +131,16 @@ The following settings control different things:
 
 **First check that the plugin is open, then check the profile and persona used by the current conversation.** Selecting a closed plugin in a profile does not open it. If you route platforms or conversations to different profiles, edit the one that actually applies.
 
+### Check plugin runtime status
+
+Open a plugin under **Plugins → Installed**, then select **Info → Runtime**. The page refreshes the snapshot from Core every five seconds. You can also use the refresh button.
+
+![Plugin runtime status and SDK versions](./images/plugin-runtime-en.png)
+
+- **In progress** counts unfinished calls. The page shows up to five of the longest running calls. Elapsed time includes waits between generator yields. Search the logs for a call ID to investigate.
+- **Failed** and **Cancelled** are counted separately. Automatic restarts and reconnections preserve the counts. Reloading the plugin resets them. The last error includes the error category, time, and call identifiers when available.
+- **SDK plugins** also show the SDK package, API level and protocol from the last successful connection, along with heartbeat information. If an external Runner disconnects, check its process and network. If the circuit opens after repeated failures, check the logs before reloading the plugin.
+
 ### Update, reload, close, or delete
 
 On the **Installed** page, you can:
