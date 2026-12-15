@@ -14,7 +14,7 @@ from astrbot.core.provider.register import llm_tools
 from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ..star import StarMetadata, star_map, star_registry
-from ..star_handler import star_handlers_registry
+from ..star_handler import EventType, StarHandlerMetadata, star_handlers_registry
 from .base import is_plugin_llm_tool, iter_concrete_llm_tools
 
 if TYPE_CHECKING:
@@ -76,8 +76,11 @@ class InProcessPluginRuntime:
         )
         manifest = candidate.manifest
         metadata = star_map.get(path)
-        legacy = metadata is None
-        if metadata is None:
+        # A deferred native consumer already has its manifest in the registry.
+        legacy = metadata is None or (
+            metadata is manifest and metadata.star_cls_type is None
+        )
+        if legacy:
             # Before Star registration, plugins exported a Main or *Plugin class.
             plugin_type = next(
                 (
@@ -100,8 +103,9 @@ class InProcessPluginRuntime:
                 raise ValueError(f"无法找到插件 {candidate.directory} 的元数据。")
             metadata = manifest
             metadata.star_cls_type = plugin_type
-            star_map[path] = metadata
-            star_registry.append(metadata)
+            if path not in star_map:
+                star_map[path] = metadata
+                star_registry.append(metadata)
         elif manifest is not None:
             # Decorators and other Core registries may retain this exact object.
             metadata.name = manifest.name
@@ -177,8 +181,41 @@ class InProcessPluginRuntime:
         """Report the current in-process plugin status."""
         return self.metadata._activity.snapshot(
             self.metadata.runtime_kind,
-            "ready" if self.metadata.initialized else "stopped",
+            self.metadata.startup_state
+            or ("ready" if self.metadata.initialized else "stopped"),
         )
+
+    def missed_startup_hooks(self, core_started: bool) -> list[StarHandlerMetadata]:
+        """Snapshot startup hooks for a native consumer that waited for an SDK.
+
+        Args:
+            core_started: Whether Core already took its startup hook snapshot.
+
+        Returns:
+            Notifications for currently loaded adapters, followed by Core startup.
+        """
+        handlers = star_handlers_registry.get_handlers_by_module_name(
+            self.metadata.module_path
+        )
+        platform_hooks = [
+            handler
+            for handler in handlers
+            if handler.enabled and handler.event_type is EventType.OnPlatformLoadedEvent
+        ]
+        missed = []
+        if platform_hooks:
+            # PlatformManager adds WebChat separately, without a platform-loaded event.
+            for platform in self.context.platform_manager.get_insts():
+                if platform.meta().name != "webchat":
+                    missed.extend(platform_hooks)
+        if core_started:
+            missed.extend(
+                handler
+                for handler in handlers
+                if handler.enabled
+                and handler.event_type is EventType.OnAstrBotLoadedEvent
+            )
+        return missed
 
     def _bind_decorators(self) -> None:
         """Restore raw handlers on disable and bind each active instance once.
@@ -243,7 +280,7 @@ class InProcessPluginRuntime:
                         else handler
                     )
                 if is_plugin_llm_tool(tool, module_path):
-                    tool.active = metadata.activated
+                    tool.active = metadata.activated and not metadata.startup_state
 
     async def reconfigure(self, config: AstrBotConfig) -> bool:
         """Request a full reload for plugins that read configuration at construction.

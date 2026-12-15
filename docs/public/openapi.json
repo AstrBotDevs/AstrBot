@@ -7896,6 +7896,8 @@
             "type": "string",
             "enum": [
               "starting",
+              "waiting_connection",
+              "waiting_dependency",
               "ready",
               "restarting",
               "disconnected",

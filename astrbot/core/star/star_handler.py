@@ -171,7 +171,7 @@ class StarHandlerRegistry(Generic[T]):
             # 过滤启用状态
             if only_activated:
                 plugin = star_map.get(handler.handler_module_path)
-                if not (plugin and plugin.activated):
+                if not (plugin and plugin.activated) or plugin.startup_state:
                     continue
             # 过滤插件白名单
             if plugins_name is not None and plugins_name != ["*"]:

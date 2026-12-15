@@ -43,9 +43,9 @@ async def spawn_ws_runner(plugin_root: Path, url: str, token: str):
 
 
 @pytest.mark.asyncio
-async def test_listener_routes_connections_by_token() -> None:
-    listener = ExternalRunnerListener("127.0.0.1", 0)
-    await listener.start()
+async def test_listener_routes_connections_by_token(unused_tcp_port: int) -> None:
+    listener = ExternalRunnerListener("127.0.0.1", unused_tcp_port)
+    await asyncio.gather(listener.start(), listener.start())
     url = f"ws://127.0.0.1:{listener.port}"
     try:
         claims_a = listener.register("token-a")
@@ -64,8 +64,16 @@ async def test_listener_routes_connections_by_token() -> None:
         await asyncio.wait_for(transport.wait_closed(), timeout=5)
         assert transport.closed
 
+        # Cancelling a slot also releases sockets queued before the first claim.
+        async with websockets.connect(
+            url,
+            additional_headers={"Authorization": "Bearer token-a"},
+            proxy=None,
+        ) as pending:
+            await listener.unregister("token-a")
+            await asyncio.wait_for(pending.wait_closed(), timeout=5)
+
         # After unregister the same token is rejected again.
-        listener.unregister("token-a")
         with pytest.raises(websockets.exceptions.InvalidStatus) as exc_info:
             async with websockets.connect(
                 url,
@@ -75,6 +83,41 @@ async def test_listener_routes_connections_by_token() -> None:
                 pass
         assert exc_info.value.response.status_code == 401
     finally:
+        await listener.stop()
+
+
+@pytest.mark.asyncio
+async def test_cancelling_initial_handshake_releases_external_connection() -> None:
+    """An unresponsive first connection must not stall plugin shutdown."""
+    listener = ExternalRunnerListener("127.0.0.1", 0)
+    await listener.start()
+    supervisor = ExternalRunnerSupervisor(
+        "pending",
+        claims=listener.register("pending"),
+        grants=CapabilitySet(),
+        config=None,
+        capability_handler=no_capabilities,
+        logger=logging.getLogger(__name__),
+    )
+    startup = asyncio.create_task(supervisor.start())
+    try:
+        assert supervisor.waiting_for_connection
+        async with websockets.connect(
+            f"ws://127.0.0.1:{listener.port}",
+            additional_headers={"Authorization": "Bearer pending"},
+            proxy=None,
+        ) as runner:
+            await asyncio.wait_for(runner.recv(), timeout=5)
+            assert not supervisor.waiting_for_connection
+            startup.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await startup
+            await asyncio.wait_for(supervisor.stop(), timeout=5)
+            await asyncio.wait_for(runner.wait_closed(), timeout=5)
+    finally:
+        startup.cancel()
+        await asyncio.gather(startup, return_exceptions=True)
+        await supervisor.stop()
         await listener.stop()
 
 

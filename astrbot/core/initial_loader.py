@@ -47,13 +47,15 @@ class InitialLoader:
 
             try:
                 await core_lifecycle.initialize()
-            except asyncio.CancelledError:
-                logger.info("🌈 Shutting down AstrBot...")
+            except (asyncio.CancelledError, Exception) as exc:
+                # SDK startup can overlap provider and platform initialization.
+                if manager := getattr(core_lifecycle, "plugin_manager", None):
+                    await manager.cancel_pending_starts()
+                if isinstance(exc, asyncio.CancelledError):
+                    logger.info("🌈 Shutting down AstrBot...")
+                else:
+                    logger.exception("Failed to initialize AstrBot")
                 await self.db.engine.dispose()
-                return
-            except Exception as e:
-                logger.critical(traceback.format_exc())
-                logger.critical(f"😭 Failed to initialize AstrBot: {e} !!!")
                 return
 
             core_task = core_lifecycle.start()
