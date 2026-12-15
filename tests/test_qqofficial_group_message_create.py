@@ -167,6 +167,33 @@ async def test_group_self_id_survives_missing_mentions_without_inventing_an_at()
 
 
 @pytest.mark.asyncio
+async def test_slow_quoted_attachment_cannot_roll_back_group_self_id(monkeypatch):
+    bot = SimpleNamespace(api=SimpleNamespace(_http=SimpleNamespace(request=AsyncMock(return_value={}))))
+
+    async def parse(**fields):
+        _, message = _dispatch_group_message(_make_group_payload(**fields))
+        return await QQOfficialPlatformAdapter._parse_from_qqofficial(
+            message, MessageType.GROUP_MESSAGE, bot=cast(Client, bot)
+        )
+
+    async def receive_newer_mention(chain, attachments):
+        if not attachments:
+            return
+        newer = await parse(message_id="new", mentions=[{"id": "new-id", "is_you": True}])
+        assert newer.self_id == "new-id"
+
+    monkeypatch.setattr(QQOfficialPlatformAdapter, "_append_attachments", receive_newer_mention)
+    older = await parse(
+        message_id="old",
+        mentions=[{"id": "old-id", "is_you": True}],
+        message_type=103,
+        msg_elements=[{"content": "quoted", "attachments": [{"url": "image"}]}],
+    )
+    assert older.self_id == "old-id"
+    assert (await parse(message_id="plain")).self_id == "new-id"
+
+
+@pytest.mark.asyncio
 async def test_parse_group_message_create_quoted_context():
     _, message = _dispatch_group_message(
         _make_group_payload(
