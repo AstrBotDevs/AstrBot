@@ -172,8 +172,6 @@ Plugins with an available update are listed first so you can handle them before 
 
 Local SDK updates require confirmation for new permissions, scope changes, or optional permissions that become required. You can skip individual plugins during batch updates. The old version continues running while AstrBot prepares the new dependencies. If calls are still active at switch time, retry when the plugin is idle. If the new version fails to load, AstrBot attempts to restore the original version and settings.
 
-After a successful update, open **Installed → Plugin details → Info** and choose **Roll back to {version}** to restore the previous code, dependencies and settings. This overwrites subsequent settings changes but retains current plugin data. Back up your data and check that the previous version can still read its format. AstrBot retains one recovery point per plugin and removes it after rollback or uninstall.
-
 Pay attention to the options for deleting plugin configuration files and persistent data. Leave the corresponding option unchecked if you want to retain settings or business data.
 
 ## Plugins, MCP, and Skills
