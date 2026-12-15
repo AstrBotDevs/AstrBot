@@ -101,6 +101,19 @@ A successful upload does not enable the knowledge base in chat. First open the k
 
 This page tests retrieval, not a chat model's generated answer. If no relevant passage appears, check the documents and chunks first.
 
+### Adjust fusion weights for a knowledge base
+
+New knowledge bases and existing ones without an override default to `Use global`. In chat, they use the `Dense Retrieval Weight` from the active conversation profile. When a search spans several knowledge bases, each passage uses the weights of its own knowledge base.
+
+1. Open `Knowledge Base` in the sidebar, select a knowledge base, and go to `Settings → Retrieval Settings`.
+2. Under `Fusion weights`, select `Customize`. Drag the slider to adjust the semantic and keyword weights in steps of 5 percentage points. The two weights always add up to 100%.
+3. Click `Save Settings`, return to `Retrieval`, and repeat the same query to compare passage rankings.
+4. To restore inheritance, select `Use global` and save again. Check the result in the intended conversation because the retrieval panel has no access to that conversation's profile.
+
+![Semantic and keyword weights in Retrieval Settings](./images/knowledge-base-weights-en.png)
+
+Give semantic matching more weight when people often paraphrase the source text. Favor keyword matching for exact terms such as error codes or model numbers. Weights affect the fusion score only. Both searches still run even at 0%. Changing the weights requires no document uploads or reindexing. A reranker can change the final order.
+
 ## Step 5: Use it in a conversation {#using-the-knowledge-base}
 
 1. Open `Config` and choose the profile your bot or ChatUI actually uses.

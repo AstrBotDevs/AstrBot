@@ -151,7 +151,7 @@
 
         <!-- 设置 -->
         <v-window-item value="settings">
-          <SettingsTab :kb="kb" @updated="loadKB" />
+          <SettingsTab :kb="kb" @updated="showSnackbar(t('settings.saveSuccess')); loadKB()" />
         </v-window-item>
       </v-window>
     </div>
