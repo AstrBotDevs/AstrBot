@@ -47,8 +47,7 @@ import {
   type PluginValidateRepoRequest,
   type PluginConfigFileDeleteRequest,
   type PluginRuntimeStatus,
-  type PluginPermissionReview,
-  type PluginRepositoryInstallRequest,
+  type StagedPlugin,
   type PluginSourceRequest,
   type ProviderConfigRequest,
   type PypiIndexTestRequest,
@@ -1323,9 +1322,9 @@ export const pluginApi = {
       }),
     );
   },
-  decideInstall(token: string, approve: boolean) {
+  install(token: string, approve: boolean) {
     return typed<OpenConfig>(
-      openApiV1.decidePluginInstall({ body: { token, approve } }),
+      openApiV1.installPlugin({ body: { token, approve } }),
     );
   },
   rollback(pluginId: string, version: string) {
@@ -1428,16 +1427,6 @@ export const pluginApi = {
       openApiV1.replacePluginSources({ body: { sources: sources as any } }),
     );
   },
-  previewInstall(body: PluginRepositoryInstallRequest) {
-    return typed<{ permission_review: PluginPermissionReview }>(
-      openApiV1.previewPluginInstall({ body }),
-    );
-  },
-  previewUpload(file: File) {
-    return typed<{ permission_review: PluginPermissionReview }>(
-      openApiV1.previewPluginUpload({ body: { file } }),
-    );
-  },
   installGithub(body: OpenConfig) {
     return typed<OpenConfig>(
       openApiV1.installPluginFromGithub({ body: body as any }),
@@ -1446,6 +1435,11 @@ export const pluginApi = {
   validateRepo(body: PluginValidateRepoRequest) {
     return typed<OpenConfig>(
       openApiV1.validatePluginRepo({ body }),
+    );
+  },
+  validateUpload(file: File) {
+    return typed<StagedPlugin>(
+      openApiV1.validatePluginUpload({ body: { file } }),
     );
   },
   bindSource(pluginId: string, body: OpenConfig) {

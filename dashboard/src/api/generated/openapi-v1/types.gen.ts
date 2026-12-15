@@ -709,6 +709,14 @@ export type PluginValidateRepoRequest = {
     repository?: string;
     url?: string;
     proxy?: string;
+    /**
+     * Retain the validated package for confirmation instead of only inspecting metadata.
+     */
+    stage?: boolean;
+    download_url?: string;
+    install_method?: string;
+    registry_url?: (string) | null;
+    market_plugin_id?: string;
 };
 
 export type PluginVersionSupportRequest = {
@@ -828,6 +836,13 @@ export type SourceSelectionGroup = {
 export type kind2 = 'tool' | 'skill';
 
 export type source = 'plugin' | 'mcp' | 'local' | 'astrbot';
+
+/**
+ * The package is held for ten minutes. In-process plugins have an empty SDK permission list.
+ */
+export type StagedPlugin = {
+    permission_review: PluginPermissionReview;
+};
 
 export type StatsDailyUsage = {
     tokens: number;
@@ -2413,9 +2428,28 @@ export type ValidatePluginRepoData = {
     body: PluginValidateRepoRequest;
 };
 
-export type ValidatePluginRepoResponse = (SuccessEnvelope);
+export type ValidatePluginRepoResponse = (((SuccessEnvelope & {
+    data?: (StagedPlugin | {
+    name: string;
+    version: string;
+    author?: string;
+    repo?: string;
+    astrbot_version_supported: boolean;
+    astrbot_support_message?: (string) | null;
+});
+}) | ErrorEnvelope));
 
 export type ValidatePluginRepoError = unknown;
+
+export type ValidatePluginUploadData = {
+    body: PluginUploadInstallRequest;
+};
+
+export type ValidatePluginUploadResponse = (((SuccessEnvelope & {
+    data?: StagedPlugin;
+}) | ErrorEnvelope));
+
+export type ValidatePluginUploadError = unknown;
 
 export type ListFailedPluginsResponse = (SuccessEnvelope);
 
@@ -2446,40 +2480,16 @@ export type ReloadFailedPluginResponse = (SuccessEnvelope);
 
 export type ReloadFailedPluginError = unknown;
 
-export type PreviewPluginInstallData = {
-    body: PluginRepositoryInstallRequest;
-};
-
-export type PreviewPluginInstallResponse = (((SuccessEnvelope & {
-    data?: {
-        permission_review: PluginPermissionReview;
-    };
-}) | ErrorEnvelope));
-
-export type PreviewPluginInstallError = unknown;
-
-export type PreviewPluginUploadData = {
-    body: PluginUploadInstallRequest;
-};
-
-export type PreviewPluginUploadResponse = (((SuccessEnvelope & {
-    data?: {
-        permission_review: PluginPermissionReview;
-    };
-}) | ErrorEnvelope));
-
-export type PreviewPluginUploadError = unknown;
-
-export type DecidePluginInstallData = {
+export type InstallPluginData = {
     body: {
         token: string;
         approve: boolean;
     };
 };
 
-export type DecidePluginInstallResponse = (SuccessEnvelope);
+export type InstallPluginResponse = ((SuccessEnvelope | ErrorEnvelope));
 
-export type DecidePluginInstallError = unknown;
+export type InstallPluginError = unknown;
 
 export type RollbackPluginData = {
     body: {

@@ -4,7 +4,7 @@ import { confirmPluginPermissions } from "@/components/extension/pluginPermissio
 
 export async function decidePluginReview(review: PluginPermissionReview) {
   const approved = await confirmPluginPermissions(review);
-  const response = await pluginApi.decideInstall(review.token, approved);
+  const response = await pluginApi.install(review.token, approved);
   return approved ? response : null;
 }
 

@@ -2506,11 +2506,15 @@ async def test_v1_plugin_validate_repo_uses_service(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("upload_route", "runtime_kind"),
-    [("upload", "sdk"), ("preview/upload", "in_process")],
+    ("route", "runtime_kind"),
+    [
+        ("install/upload", "sdk"),
+        ("validate/upload", "in_process"),
+        ("validate/repo", "sdk"),
+    ],
 )
-async def test_plugin_upload_decision_is_bound_to_staging_and_single_use(
-    asgi_client, asgi_app, tmp_path, monkeypatch, upload_route, runtime_kind
+async def test_plugin_install_is_bound_to_staging_and_single_use(
+    asgi_client, asgi_app, tmp_path, monkeypatch, route, runtime_kind
 ):
     """Keep both runtimes staged until an unexpired, single-use approval."""
     from astrbot.core.star.star_tools import StarTools
@@ -2532,14 +2536,27 @@ async def test_plugin_upload_decision_is_bound_to_staging_and_single_use(
     with zipfile.ZipFile(archive, "w") as package:
         package.writestr("demo/metadata.yaml", metadata)
         package.writestr("demo/main.py", "raise AssertionError('must never run')")
-    endpoint = "/api/v1/plugins/install/decision"
+    if route == "validate/repo":
+        async def download(_url, path):
+            Path(path).write_bytes(archive.getvalue())
+
+        monkeypatch.setattr(manager._updater, "_download_file", download)
+        request = {
+            "json": {
+                "repository": "https://github.com/example/demo",
+                "download_url": "https://example.com/demo.zip",
+                "stage": True,
+            }
+        }
+    else:
+        request = {"files": {"file": ("demo.zip", archive.getvalue())}}
+
+    endpoint = "/api/v1/plugins/install"
     for action in ("cancel", "tamper", "expire"):
         reply = await asgi_client.post(
-            f"/api/v1/plugins/install/{upload_route}",
-            files={"file": ("demo.zip", archive.getvalue())},
-            headers=_jwt_headers(),
+            f"/api/v1/plugins/{route}", headers=_jwt_headers(), **request
         )
-        if upload_route == "preview/upload":
+        if route.startswith("validate/"):
             assert reply.json()["status"] == "ok"
         review = reply.json()["data"]["permission_review"]
         assert review["runtime_kind"] == runtime_kind

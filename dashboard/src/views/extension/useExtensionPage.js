@@ -152,12 +152,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const marketInstallLink = ref(null);
   const installSubmitting = ref(false);
   const installReview = ref(null);
-  const installUrlValidation = reactive({
-    validating: false,
-    status: "idle",
-    message: "",
-    version: "",
-  });
+  const installUrlError = ref("");
 
   // 卸载插件确认对话框（列表模式用）
   const showUninstallDialog = ref(false);
@@ -1114,7 +1109,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     installReview.value = null;
     if (review && !installSubmitting.value) {
       // A pending decision also expires on the host if the page goes offline.
-      void pluginApi.decideInstall(review.token, false).catch((error) => {
+      void pluginApi.install(review.token, false).catch((error) => {
         console.debug("Failed to discard the staged plugin:", error);
       });
     }
@@ -1169,13 +1164,6 @@ export const useExtensionPage = (initialTab = "installed") => {
       isGithubArchiveUrl(extension_url.value),
   );
 
-  const resetInstallUrlValidation = () => {
-    installUrlValidation.validating = false;
-    installUrlValidation.status = "idle";
-    installUrlValidation.message = "";
-    installUrlValidation.version = "";
-  };
-
   const validatePluginRepo = async (payload) => {
     const res = await pluginApi.validateRepo(payload);
     if (res.data.status === "error") {
@@ -1184,17 +1172,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     return {
       data: res.data.data || {},
       message: res.data.message || tm("messages.pluginValidateSuccess"),
-    };
-  };
-
-  const buildInstallRepoValidationPayload = () => {
-    const url = String(extension_url.value || "").trim();
-    if (!url) {
-      return null;
-    }
-    return {
-      url,
-      proxy: getRepositoryProxy(url),
     };
   };
 
@@ -1317,7 +1294,6 @@ export const useExtensionPage = (initialTab = "installed") => {
       }
 
       resetInstallDialogState();
-      resetInstallUrlValidation();
       cancelDangerInstall();
       if (link.repository) {
         extension_url.value = link.repository;
@@ -1967,7 +1943,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     if (!review || installSubmitting.value) return;
     installSubmitting.value = true;
     try {
-      const res = await pluginApi.decideInstall(review.token, true);
+      const res = await pluginApi.install(review.token, true);
       if (res.data.status !== "ok") {
         toast(res.data.message, "error");
         await refreshExtensionsAfterInstallFailure();
@@ -2002,54 +1978,20 @@ export const useExtensionPage = (initialTab = "installed") => {
       toast(tm("messages.dontFillBoth"), "error");
       return;
     }
-    const source = upload_file.value !== null ? "file" : "url";
+    const manualRepo = !upload_file.value && !selectedMarketInstallPlugin.value;
+    if (manualRepo && !installUsesRepositorySource.value) {
+      toast(tm("messages.invalidRepositoryUrl"), "error");
+      return;
+    }
+
+    installUrlError.value = "";
     installSubmitting.value = true;
-
     try {
-      if (source === "url" && !selectedMarketInstallPlugin.value) {
-        if (!installUsesRepositorySource.value) {
-          toast(tm("messages.invalidRepositoryUrl"), "error");
-          return;
-        }
-
-        const validationPayload = buildInstallRepoValidationPayload();
-        if (!validationPayload) {
-          toast(tm("messages.fillUrlOrFile"), "error");
-          return;
-        }
-        installUrlValidation.validating = true;
-        installUrlValidation.status = "loading";
-        installUrlValidation.message = tm("messages.validatingPlugin");
-        installUrlValidation.version = "";
-        try {
-          const { data, message } = await validatePluginRepo(validationPayload);
-          if (data.astrbot_version_supported === false) {
-            installUrlValidation.status = "incompatible";
-            installUrlValidation.message = data.astrbot_support_message || "";
-            return;
-          }
-          installUrlValidation.status = "valid";
-          installUrlValidation.message = message;
-          installUrlValidation.version = data.version || "";
-        } catch (error) {
-          const message = resolveErrorMessage(
-            error,
-            tm("messages.pluginValidateFailed"),
-          );
-          installUrlValidation.status = "error";
-          installUrlValidation.message = message;
-          toast(message, "error");
-          return;
-        } finally {
-          installUrlValidation.validating = false;
-        }
-      }
-
-      if (!dialog.value) return;
-      const res = source === "file"
-        ? await pluginApi.previewUpload(upload_file.value)
-        : await pluginApi.previewInstall({
-            repository: extension_url.value,
+      const res = upload_file.value
+        ? await pluginApi.validateUpload(upload_file.value)
+        : await pluginApi.validateRepo({
+            stage: true,
+            repository: extension_url.value.trim(),
             download_url: selectedInstallDownloadUrl.value,
             proxy: selectedInstallDownloadUrl.value
               ? ""
@@ -2057,12 +1999,13 @@ export const useExtensionPage = (initialTab = "installed") => {
             ...getMarketInstallSourcePayload(),
           });
       if (res.data.status !== "ok" || !res.data.data?.permission_review) {
-        toast(res.data.message || tm("messages.pluginValidateFailed"), "error");
-        return;
+        throw new Error(res.data.message || tm("messages.pluginValidateFailed"));
       }
       installReview.value = res.data.data.permission_review;
     } catch (err) {
-      toast(resolveErrorMessage(err, tm("messages.pluginValidateFailed")), "error");
+      const message = resolveErrorMessage(err, tm("messages.pluginValidateFailed"));
+      if (manualRepo) installUrlError.value = message;
+      else toast(message, "error");
     } finally {
       installSubmitting.value = false;
       if (!dialog.value) discardInstallReview();
@@ -2244,7 +2187,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   watch(
     [() => dialog.value, () => extension_url.value, () => uploadTab.value],
     ([dialogOpen]) => {
-      resetInstallUrlValidation();
+      installUrlError.value = "";
       if (!dialogOpen) {
         selectedMarketInstallPlugin.value = null;
       }
@@ -2355,7 +2298,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     discardInstallReview,
     confirmInstall,
     resolveMarketInstallLink,
-    installUrlValidation,
+    installUrlError,
     showUninstallDialog,
     uninstallTarget,
     showSourceDialog,
