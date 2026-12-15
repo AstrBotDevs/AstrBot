@@ -58,11 +58,15 @@ const toggleOrder = () => {
       </template>
     </v-select>
 
+    <!-- The control keeps the full panel width; the toggle takes its own space
+         from the select only while it is shown. -->
     <v-btn
       v-if="showOrder"
       icon
       variant="text"
       density="compact"
+      class="plugin-sort-control__order"
+      :aria-label="order === 'desc' ? descendingLabel : ascendingLabel"
       @click="toggleOrder"
     >
       <v-icon>{{
@@ -80,13 +84,18 @@ const toggleOrder = () => {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  width: 100%;
 }
 
+/* Full width on its own; gives up exactly the toggle's width when it appears. */
 .plugin-sort-control__select {
-  min-width: 180px;
-  width: 190px;
-  max-width: 220px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Same button as upstream; only its placement inside the panel changed. */
+.plugin-sort-control__order {
+  flex: 0 0 auto;
 }
 
 .plugin-sort-control__select :deep(.v-field__input),
