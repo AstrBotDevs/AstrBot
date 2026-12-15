@@ -161,16 +161,21 @@ class MarkdownChunker(BaseChunker):
         return ""
 
     def _apply_heading_context(
-        self, heading_path: list[str], content: str, is_continuation: bool
+        self,
+        heading_path: list[str],
+        content: str,
+        is_continuation: bool,
+        chunk_size: int,
     ) -> str:
-        """为 chunk 内容添加标题上下文"""
+        """Add heading context if it fits the chunk budget."""
         if not self.include_heading_context or not heading_path:
             return content.strip()
 
         title = " > ".join(heading_path)
         if is_continuation:
-            return f"{self.continuation_prefix} {title}\n\n{content}".strip()
-        return f"{title}\n\n{content}".strip()
+            title = f"{self.continuation_prefix} {title}"
+        rendered = f"{title}\n\n{content}".strip()
+        return rendered if len(rendered) <= chunk_size else content.strip()
 
     def _merge_heading_only_chunks(
         self,
@@ -211,7 +216,7 @@ class MarkdownChunker(BaseChunker):
                         merged.append((pending_prefix + pending).strip())
                         merged.append(
                             self._apply_heading_context(
-                                heading_path, chunk_text, is_continuation
+                                heading_path, chunk_text, is_continuation, chunk_size
                             )
                         )
                     pending = ""
@@ -220,7 +225,7 @@ class MarkdownChunker(BaseChunker):
                 else:
                     merged.append(
                         self._apply_heading_context(
-                            heading_path, chunk_text, is_continuation
+                            heading_path, chunk_text, is_continuation, chunk_size
                         )
                     )
 
