@@ -37,8 +37,9 @@ from astrbot.core.star.filter.regex import RegexFilter
 from astrbot.core.star.plugin_installation import (
     PendingPluginInstall,
     PluginInstallError,
+    rollback_version,
 )
-from astrbot.core.star.star import StarMetadata
+from astrbot.core.star.star import PluginRuntimeKind, StarMetadata
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.core.star.star_manager import (
     PluginDependencyError,
@@ -316,7 +317,20 @@ class PluginService:
                 continue
 
             logo_url = await self.resolve_plugin_logo_url(plugin, logo_token_resolver)
+            previous = None
+            if (
+                plugin.runtime_kind is PluginRuntimeKind.SDK
+                and plugin.root_dir_name
+                and not plugin.reserved
+            ):
+                backup = (
+                    Path(self.plugin_manager.plugin_store_path).parent
+                    / "plugin_backups"
+                    / plugin.root_dir_name
+                )
+                previous = rollback_version(backup, plugin)
             return {
+                **({"rollback_version": previous} if previous else {}),
                 **self.serialize_plugin_base(
                     plugin,
                     logo_url=logo_url,
@@ -1879,7 +1893,32 @@ class PluginService:
         elif pending.source:
             await self.persist_plugin_install_source(info, **pending.source)
         await self.sync_skills_after_plugin_change()
+        if pending.package.rollback:
+            return info or {}, "已回退到上一版本。"
         return info or {}, "更新成功。" if pending.update else "安装成功。"
+
+    async def rollback_plugin(self, plugin_id: str, version: str) -> tuple[dict, str]:
+        """Restore the selected SDK version and recheck its permissions.
+
+        Args:
+            plugin_id: Installed plugin name or directory.
+            version: Version shown in the rollback prompt.
+
+        Returns:
+            Restored plugin details and status message.
+
+        Raises:
+            PluginServiceError: No matching installation could be restored.
+        """
+        self._ensure_not_demo()
+        plugin, failed = self.resolve_installed_plugin(plugin_id)
+        if not plugin or failed:
+            raise PluginServiceError("找不到可回退的插件。")
+        info = await self.plugin_manager.rollback_plugin(plugin, version)
+        if isinstance(info, PendingPluginInstall):
+            self._request_permission(info)
+        await self.sync_skills_after_plugin_change()
+        return info or {}, "已回退到上一版本。"
 
     async def install_plugin(
         self, data: object, *, preview: bool = False

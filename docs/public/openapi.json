@@ -4101,6 +4101,47 @@
         }
       }
     },
+    "/api/v1/plugins/{plugin_id}/rollback": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Restore the last local SDK plugin version without reverting plugin data",
+        "operationId": "rollbackPlugin",
+        "x-astrbot-scope": "plugin",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PluginId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/PluginInstallResult"
+          }
+        },
+        "description": "**Required scope:** `plugin`"
+      }
+    },
     "/api/v1/plugins/install/github": {
       "post": {
         "tags": [

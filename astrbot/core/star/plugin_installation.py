@@ -1,15 +1,17 @@
-"""Stage reviewed plugin packages and protect settings during upgrades."""
+"""Stage reviewed plugin packages and retain one local SDK recovery point."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from astrbot.core import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
 
 from .sdk_plugin_metadata import read_sdk_manifest
@@ -55,6 +57,7 @@ class PendingPluginInstall:
     installation: str
     previous: StarMetadata | None
     failed_dir_name: str | None
+    rollback: bool
 
     @property
     def package(self) -> Path:
@@ -74,6 +77,7 @@ async def review_plugin_install(
     plugin: StarMetadata | None,
     failed_dir_name: str | None,
     approved: PendingPluginInstall | None,
+    rollback: bool,
     *,
     preview: bool = False,
 ) -> PendingPluginInstall | None:
@@ -82,11 +86,12 @@ async def review_plugin_install(
     Args:
         config_dir: Directory containing Host grant settings.
         target: Final installation path.
-        source: Downloaded package in private staging.
+        source: Downloaded or recovered package in private staging.
         metadata: Validated metadata with the final installation name.
         plugin: Current installation, if loaded.
         failed_dir_name: Failed installation being repaired, if any.
         approved: Original package and permissions on a confirmation request.
+        rollback: Whether this is a manual restore.
         preview: Always stage the package for explicit confirmation.
 
     Returns:
@@ -142,7 +147,7 @@ async def review_plugin_install(
             staging.cleanup()
             raise
         return PendingPluginInstall(
-            staging, review, digest, directory, plugin, failed_dir_name
+            staging, review, digest, directory, plugin, failed_dir_name, rollback
         )
 
     if declaration is None:
@@ -167,6 +172,30 @@ async def review_plugin_install(
     return None
 
 
+def rollback_version(backup: Path, plugin: StarMetadata) -> str | None:
+    """Offer a backup only to the installation generation that created it.
+
+    Args:
+        backup: Host-managed backup directory.
+        plugin: Current local installation.
+
+    Returns:
+        Previous version, or None if the recovery point is unavailable.
+    """
+    if not (backup / "code").is_dir() or backup.is_symlink():
+        return None
+    try:
+        record = json.loads((backup / "versions.json").read_text("utf-8"))
+        if (
+            record["plugin_id"] == plugin.plugin_id
+            and record["current"] == plugin.version
+        ):
+            return record["previous"]
+    except (ValueError, KeyError, OSError, TypeError):
+        logger.warning("Cannot read SDK recovery point: %s", backup)
+    return None
+
+
 def restore_sdk_config(snapshot: Path, config: Path) -> None:
     """Restore host-managed configuration without touching plugin business data.
 
@@ -185,3 +214,47 @@ def restore_sdk_config(snapshot: Path, config: Path) -> None:
             path.unlink(missing_ok=True)
     else:
         config.unlink(missing_ok=True)
+
+
+def retain_sdk_backup(
+    snapshot: Path,
+    recovery: Path,
+    previous: StarMetadata,
+    current: str,
+    *,
+    rollback: bool,
+) -> bool:
+    """Rotate the last known working package after successful activation.
+
+    Args:
+        snapshot: Private copy of the outgoing code and configuration.
+        recovery: Persistent recovery directory for this installation.
+        previous: Outgoing plugin.
+        current: Newly installed version.
+        rollback: Consume the backup instead of creating a roll-forward action.
+
+    Returns:
+        Whether the original snapshot must remain for manual recovery.
+    """
+    try:
+        if not rollback:
+            (snapshot / "versions.json").write_text(
+                json.dumps(
+                    {
+                        "plugin_id": previous.plugin_id,
+                        "previous": previous.version,
+                        "current": current,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        if recovery.exists():
+            shutil.rmtree(recovery)
+        if not rollback:
+            snapshot.rename(recovery)
+        return False
+    except OSError:
+        logger.exception(
+            "Failed to rotate SDK recovery point for %s", previous.plugin_id
+        )
+        return True

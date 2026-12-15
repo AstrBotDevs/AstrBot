@@ -373,8 +373,10 @@ async def test_in_process_preview_waits_for_confirmation(
 
 
 @pytest.mark.asyncio
-async def test_sdk_upload_approval_and_upgrade(manager: PluginManager, tmp_path):
-    """Approve the archive once, then upgrade with the same permissions."""
+async def test_sdk_upload_approval_upgrade_and_rollback(
+    manager: PluginManager, tmp_path
+):
+    """Approve the archive once, then update and restore both code and settings."""
     source = tmp_path / "approved"
     marker = tmp_path / "imported"
     write_sdk_plugin(
@@ -382,6 +384,9 @@ async def test_sdk_upload_approval_and_upgrade(manager: PluginManager, tmp_path)
         f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
         "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
         capabilities=[{"id": "message.receive"}, {"id": "plugin.reload"}],
+    )
+    (source / "_conf_schema.json").write_text(
+        json.dumps({"greeting": {"type": "string", "default": "hello"}}), "utf-8"
     )
     archive = shutil.make_archive(
         str(tmp_path / "release"), "zip", tmp_path, source.name
@@ -398,6 +403,8 @@ async def test_sdk_upload_approval_and_upgrade(manager: PluginManager, tmp_path)
     host = manager._runtimes[original.module_path].host
     assert host.grants["plugin.reload"].scope["targets"] == ()
 
+    config = Path(manager.plugin_config_path) / "plugin_approved_config.json"
+    config.write_text('{"greeting": "custom"}', "utf-8")
     manifest = source / "metadata.yaml"
     manifest.write_text(manifest.read_text("utf-8").replace("1.0.0", "2.0.0"), "utf-8")
     archive = shutil.make_archive(
@@ -416,6 +423,12 @@ async def test_sdk_upload_approval_and_upgrade(manager: PluginManager, tmp_path)
     assert result["name"] == original.name
     (current,) = star_registry
     assert current.initialized and current.version == "2.0.0"
+
+    config.write_text('{"greeting": "newer"}', "utf-8")
+    await manager.rollback_plugin(current, "1.0.0")
+    (restored,) = star_registry
+    assert restored.initialized and restored.version == "1.0.0"
+    assert restored.config["greeting"] == "custom"
 
 
 @pytest.mark.asyncio

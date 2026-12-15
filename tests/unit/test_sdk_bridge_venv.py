@@ -108,8 +108,8 @@ async def test_failed_upgrade_preserves_previous_environment(tmp_path, monkeypat
     assert previous.is_file()
     assert list(previous.parents[2].iterdir()) == [previous.parents[1]]
 
-    # Keep the installed version's environment after the failed upgrade.
-    prune_plugin_venvs(plugin.name, [backup])
+    # The backup keeps its environment until it is no longer a rollback target.
+    prune_plugin_venvs(plugin.name, [plugin, backup])
     assert previous.is_file()
     prune_plugin_venvs(plugin.name, [plugin])
     assert not previous.exists()
