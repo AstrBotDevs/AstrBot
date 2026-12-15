@@ -6894,6 +6894,13 @@ components:
           type: integer
         top_m_final:
           type: integer
+        dense_weight:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: >-
+            Dense retrieval weight. Set to null to inherit the global weight.
+            Omit on update to keep the current setting.
       additionalProperties: false
 
     KnowledgeBaseCreateRequest:

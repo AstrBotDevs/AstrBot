@@ -384,6 +384,10 @@ export type KnowledgeBaseRequest = {
     top_k_dense?: number;
     top_k_sparse?: number;
     top_m_final?: number;
+    /**
+     * Dense retrieval weight. Set to null to inherit the global weight. Omit on update to keep the current setting.
+     */
+    dense_weight?: (number) | null;
 };
 
 export type KnowledgeDocumentImportRequest = {

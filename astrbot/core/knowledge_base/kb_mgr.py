@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import EllipsisType
 
 from sqlalchemy.exc import IntegrityError  # type: ignore
 
@@ -98,6 +99,7 @@ class KnowledgeBaseManager:
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        dense_weight: float | None = None,
     ) -> KBHelper:
         """创建新的知识库实例"""
         if embedding_provider_id is None:
@@ -118,6 +120,7 @@ class KnowledgeBaseManager:
             top_k_dense=top_k_dense if top_k_dense is not None else 50,
             top_k_sparse=top_k_sparse if top_k_sparse is not None else 50,
             top_m_final=top_m_final if top_m_final is not None else 5,
+            dense_weight=dense_weight,
         )
         try:
             async with self.kb_db.get_db() as session:
@@ -132,7 +135,11 @@ class KnowledgeBaseManager:
                     chunker=CHUNKER,
                 )
                 await kb_helper.initialize()
-                await session.commit()
+                try:
+                    await session.commit()
+                except BaseException:
+                    await kb_helper.terminate()
+                    raise
                 self.kb_insts[kb.kb_id] = kb_helper
                 return kb_helper
         except IntegrityError as e:
@@ -199,26 +206,17 @@ class KnowledgeBaseManager:
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        dense_weight: float | None | EllipsisType = ...,
     ) -> KBHelper | None:
         """更新知识库实例"""
         kb_helper = await self.get_kb(kb_id)
         if not kb_helper:
             return None
 
-        kb = kb_helper.kb
-        previous_state = {
-            "kb_name": kb.kb_name,
-            "description": kb.description,
-            "emoji": kb.emoji,
-            "embedding_provider_id": kb.embedding_provider_id,
-            "rerank_provider_id": kb.rerank_provider_id,
-            "chunk_size": kb.chunk_size,
-            "chunk_overlap": kb.chunk_overlap,
-            "top_k_dense": kb.top_k_dense,
-            "top_k_sparse": kb.top_k_sparse,
-            "top_m_final": kb.top_m_final,
-        }
-        previous_init_error = kb_helper.init_error
+        # Keep uncommitted changes off the live helper, even while awaiting I/O.
+        kb = await self.kb_db.get_kb_by_id(kb_id)
+        if kb is None:
+            return None
 
         if kb_name is not None:
             kb.kb_name = kb_name
@@ -239,6 +237,9 @@ class KnowledgeBaseManager:
             kb.top_k_sparse = top_k_sparse
         if top_m_final is not None:
             kb.top_m_final = top_m_final
+        # Omission preserves the override. Explicit None restores inheritance.
+        if dense_weight is not ...:
+            kb.dense_weight = dense_weight
 
         # Build a new helper first. Keep current vec_db alive until new init succeeds.
         new_helper = KBHelper(
@@ -252,28 +253,21 @@ class KnowledgeBaseManager:
         try:
             await new_helper.initialize()
         except Exception as e:
-            # Roll back in-memory settings and keep current helper available.
-            kb.kb_name = previous_state["kb_name"]
-            kb.description = previous_state["description"]
-            kb.emoji = previous_state["emoji"]
-            kb.embedding_provider_id = previous_state["embedding_provider_id"]
-            kb.rerank_provider_id = previous_state["rerank_provider_id"]
-            kb.chunk_size = previous_state["chunk_size"]
-            kb.chunk_overlap = previous_state["chunk_overlap"]
-            kb.top_k_dense = previous_state["top_k_dense"]
-            kb.top_k_sparse = previous_state["top_k_sparse"]
-            kb.top_m_final = previous_state["top_m_final"]
-            kb_helper.init_error = previous_init_error
             logger.error(
                 f"知识库 {kb.kb_name}({kb.kb_id}) 重新初始化失败，继续使用旧实例: {e}",
                 exc_info=True,
             )
             return kb_helper
 
-        async with self.kb_db.get_db() as session:
-            session.add(kb)
-            await session.commit()
-            await session.refresh(kb)
+        try:
+            async with self.kb_db.get_db() as session:
+                session.add(kb)
+                await session.flush()
+                await session.refresh(kb)
+                await session.commit()
+        except BaseException:
+            await new_helper.terminate()
+            raise
 
         old_helper = kb_helper
         self.kb_insts[kb_id] = new_helper

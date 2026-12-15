@@ -6,6 +6,7 @@ import traceback
 import uuid
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 import aiofiles
 
@@ -26,6 +27,9 @@ class KnowledgeBaseService:
         self.core_lifecycle = core_lifecycle
         self.upload_progress: dict[str, dict[str, Any]] = {}
         self.upload_tasks: dict[str, dict[str, Any]] = {}
+        self._update_locks: WeakValueDictionary[str, asyncio.Lock] = (
+            WeakValueDictionary()
+        )
 
     @staticmethod
     def _payload(data: object) -> dict[str, Any]:
@@ -401,6 +405,7 @@ class KnowledgeBaseService:
             top_k_dense=payload.get("top_k_dense"),
             top_k_sparse=payload.get("top_k_sparse"),
             top_m_final=payload.get("top_m_final"),
+            dense_weight=payload.get("dense_weight"),
         )
         return kb_helper.kb.model_dump(), "创建知识库成功"
 
@@ -432,25 +437,29 @@ class KnowledgeBaseService:
             "top_k_dense",
             "top_k_sparse",
             "top_m_final",
+            "dense_weight",
         ]
         provided_updates = {key: payload[key] for key in update_keys if key in payload}
         if not provided_updates:
             raise KnowledgeBaseServiceError("至少需要提供一个更新字段")
 
-        current_kb = await self.get_kb_manager().get_kb(kb_id)
-        if not current_kb:
-            raise KnowledgeBaseServiceError("知识库不存在")
-        current = current_kb.kb
-        update_data = {key: getattr(current, key, None) for key in update_keys}
-        update_data.update(provided_updates)
+        # Merge against the latest committed settings when edits overlap.
+        manager = self.get_kb_manager()
+        async with self._update_locks.setdefault(kb_id, asyncio.Lock()):
+            current_kb = await manager.get_kb(kb_id)
+            if not current_kb:
+                raise KnowledgeBaseServiceError("知识库不存在")
+            current = current_kb.kb
+            update_data = {key: getattr(current, key, None) for key in update_keys}
+            update_data.update(provided_updates)
 
-        kb_helper = await self.get_kb_manager().update_kb(
-            kb_id=kb_id,
-            **update_data,
-        )
-        if not kb_helper:
-            raise KnowledgeBaseServiceError("知识库不存在")
-        return kb_helper.kb.model_dump(), "更新知识库成功"
+            kb_helper = await manager.update_kb(kb_id=kb_id, **update_data)
+            if not kb_helper:
+                raise KnowledgeBaseServiceError("知识库不存在")
+            # The manager returns the original helper if reinitialization fails.
+            if kb_helper is current_kb:
+                raise KnowledgeBaseServiceError("知识库重新初始化失败，已保留原配置")
+            return kb_helper.kb.model_dump(), "更新知识库成功"
 
     async def delete_kb(self, data: object) -> tuple[None, str]:
         payload = self._payload(data)

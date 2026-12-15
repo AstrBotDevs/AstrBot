@@ -44,12 +44,12 @@ def mock_provider_manager():
 
 
 @pytest.fixture
-def mock_kb_db():
+def mock_kb_db(mock_knowledge_base):
     """Create a mock KBSQLiteDatabase."""
     db = MagicMock()
     db.get_db = MagicMock()
     db.list_kbs = AsyncMock(return_value=[])
-    db.get_kb_by_id = AsyncMock()
+    db.get_kb_by_id = AsyncMock(return_value=mock_knowledge_base.model_copy(deep=True))
     return db
 
 
@@ -70,6 +70,7 @@ def mock_knowledge_base():
         top_k_dense=50,
         top_k_sparse=50,
         top_m_final=5,
+        dense_weight=0.75,
     )
     return kb
 
@@ -173,6 +174,7 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
             kb_id=mock_knowledge_base.kb_id,
             kb_name="updated_kb",
             embedding_provider_id="new-embedding-provider",
+            dense_weight=None,
         )
 
         # Verify: the old helper should be returned, not a new one
@@ -188,6 +190,7 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
         assert result.init_error is None
         assert result.kb.kb_name == "test_kb"
         assert result.kb.embedding_provider_id == "test-embedding-provider"
+        assert result.kb.dense_weight == 0.75
 
 
 @pytest.mark.asyncio
@@ -228,6 +231,7 @@ async def test_update_kb_switches_instance_only_after_new_reinit_success(
     # Mock session context for database operations
     mock_session = MagicMock()
     mock_session.add = MagicMock()
+    mock_session.flush = AsyncMock()
     mock_session.commit = AsyncMock()
     mock_session.refresh = AsyncMock()
 
@@ -251,6 +255,7 @@ async def test_update_kb_switches_instance_only_after_new_reinit_success(
         assert result is not None
         assert result is not old_helper
         assert result.init_error is None
+        assert result.kb.dense_weight == 0.75
         assert kb_mgr.kb_insts[mock_knowledge_base.kb_id] is result
 
         # Verify: old helper should be terminated

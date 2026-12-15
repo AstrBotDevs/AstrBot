@@ -4,7 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 from fastapi import Request
+from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from astrbot.core.provider.provider import EmbeddingProvider
 from astrbot.dashboard.api.knowledge_bases import (
@@ -35,11 +38,7 @@ class FakeEmbeddingProvider(EmbeddingProvider):
 
 
 def make_service(kb_manager) -> KnowledgeBaseService:
-    service = KnowledgeBaseService.__new__(KnowledgeBaseService)
-    service.core_lifecycle = SimpleNamespace(kb_manager=kb_manager)
-    service.upload_progress = {}
-    service.upload_tasks = {}
-    return service
+    return KnowledgeBaseService(SimpleNamespace(kb_manager=kb_manager))
 
 
 def make_kb(kb_id: str, kb_name: str):
@@ -55,6 +54,7 @@ def make_kb(kb_id: str, kb_name: str):
         top_k_dense=50,
         top_k_sparse=50,
         top_m_final=5,
+        dense_weight=0.8,
         model_dump=lambda: {"kb_id": kb_id, "kb_name": kb_name},
     )
 
@@ -143,6 +143,7 @@ async def test_create_kb_accepts_legacy_name_field():
             "top_k_dense": 12,
             "top_k_sparse": 8,
             "top_m_final": 3,
+            "dense_weight": 0.0,
         }
     )
 
@@ -159,6 +160,7 @@ async def test_create_kb_accepts_legacy_name_field():
         top_k_dense=12,
         top_k_sparse=8,
         top_m_final=3,
+        dense_weight=0.0,
     )
 
 
@@ -184,7 +186,29 @@ async def test_update_kb_preserves_omitted_fields():
         top_k_dense=50,
         top_k_sparse=50,
         top_m_final=5,
+        dense_weight=0.8,
     )
+
+
+@pytest.mark.asyncio
+async def test_overlapping_partial_updates_keep_both_changes():
+    kb = make_kb("kb-1", "Docs")
+
+    async def save(kb_id, **settings):
+        # Let another request start before the new settings become visible.
+        await asyncio.sleep(0)
+        vars(kb).update(settings)
+        return SimpleNamespace(kb=kb)
+
+    manager = SimpleNamespace(
+        get_kb=AsyncMock(return_value=SimpleNamespace(kb=kb)), update_kb=save
+    )
+    service = make_service(manager)
+    await asyncio.gather(
+        service.update_kb({"kb_id": kb.kb_id, "dense_weight": 0.0}),
+        service.update_kb({"kb_id": kb.kb_id, "chunk_size": 1024}),
+    )
+    assert (kb.dense_weight, kb.chunk_size) == (0.0, 1024)
 
 
 @pytest.mark.asyncio
@@ -222,9 +246,11 @@ def test_knowledge_base_schemas_match_service_contract():
 
 
 def test_knowledge_base_request_preserves_explicit_null_updates():
-    payload = KnowledgeBaseRequest(rerank_provider_id=None).canonical_payload()
+    payload = KnowledgeBaseRequest(
+        rerank_provider_id=None, dense_weight=None
+    ).canonical_payload()
 
-    assert payload == {"rerank_provider_id": None}
+    assert payload == {"rerank_provider_id": None, "dense_weight": None}
 
 
 def test_knowledge_base_request_omits_unset_none_fields():
@@ -237,6 +263,75 @@ def test_knowledge_base_request_uses_legacy_name_as_input_alias():
     payload = KnowledgeBaseRequest(name="Legacy Name").canonical_payload()
 
     assert payload == {"kb_name": "Legacy Name"}
+
+
+@pytest_asyncio.fixture
+async def kb_service(tmp_path, monkeypatch):
+    from astrbot.core.knowledge_base import kb_mgr
+
+    monkeypatch.setattr(kb_mgr, "DB_PATH", tmp_path / "kb.db")
+    monkeypatch.setattr(kb_mgr, "FILES_PATH", str(tmp_path))
+    providers = SimpleNamespace(
+        get_provider_by_id=AsyncMock(return_value=FakeEmbeddingProvider())
+    )
+    manager = kb_mgr.KnowledgeBaseManager(providers)
+    try:
+        await manager._init_kb_database()
+        yield make_service(manager)
+    finally:
+        await manager.terminate()
+
+
+@pytest.mark.asyncio
+async def test_dense_weight_preserves_zero_and_can_revert_to_inheritance(kb_service):
+    kb, _ = await kb_service.create_kb(
+        {"name": "Docs", "embedding_provider_id": "embedding-1", "dense_weight": 1}
+    )
+    kb_id = kb["kb_id"]
+    assert kb["dense_weight"] == 1.0
+    await kb_service.update_kb({"kb_id": kb_id, "dense_weight": 0})
+    await kb_service.update_kb({"kb_id": kb_id, "chunk_size": 1024})
+    assert (await kb_service.get_kb(kb_id))["dense_weight"] == 0.0
+    stored = await kb_service.get_kb_manager().kb_db.get_kb_by_id(kb_id)
+    assert stored.dense_weight == 0.0
+
+    await kb_service.update_kb({"kb_id": kb_id, "dense_weight": None})
+    page = await kb_service.list_kbs(page=1, page_size=10)
+    assert page["items"][0]["dense_weight"] is None
+    stored = await kb_service.get_kb_manager().kb_db.get_kb_by_id(kb_id)
+    assert stored.dense_weight is None
+
+
+@pytest.mark.asyncio
+async def test_failed_weight_updates_leave_the_active_and_stored_settings_intact(
+    kb_service,
+):
+    kb, _ = await kb_service.create_kb(
+        {"name": "Docs", "embedding_provider_id": "embedding-1", "dense_weight": 0.8}
+    )
+    other, _ = await kb_service.create_kb(
+        {"name": "Other", "embedding_provider_id": "embedding-1"}
+    )
+    assert other["dense_weight"] is None
+    manager = kb_service.get_kb_manager()
+    kb_id = kb["kb_id"]
+    update = {"kb_id": kb_id, "dense_weight": 0.0}
+    with pytest.raises(IntegrityError):
+        await kb_service.update_kb({**update, "kb_name": other["kb_name"]})
+    assert (await kb_service.get_kb(kb_id))["dense_weight"] == 0.8
+
+    manager.provider_manager.get_provider_by_id.return_value = None
+    with pytest.raises(KnowledgeBaseServiceError, match="重新初始化失败"):
+        await kb_service.update_kb(update)
+    assert (await kb_service.get_kb(kb_id))["dense_weight"] == 0.8
+    stored = await manager.kb_db.get_kb_by_id(kb_id)
+    assert stored.dense_weight == 0.8
+
+
+def test_knowledge_base_request_rejects_invalid_dense_weights():
+    for weight in (-0.1, 1.1, float("nan"), True, "0.5"):
+        with pytest.raises(ValidationError, match="dense_weight"):
+            KnowledgeBaseRequest(dense_weight=weight)
 
 
 @pytest.mark.asyncio
