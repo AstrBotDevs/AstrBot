@@ -863,6 +863,12 @@ class ProviderAnthropic(Provider):
                     if event.usage:
                         self._update_usage(usage, event.usage)
                         request.usage = usage
+                elif event.type == "message_stop":
+                    break
+            else:
+                raise EmptyModelOutputError(
+                    f"Anthropic stream ended before message_stop. completion_id={id}"
+                )
 
         # 返回最终的完整结果
         final_response = LLMResponse(

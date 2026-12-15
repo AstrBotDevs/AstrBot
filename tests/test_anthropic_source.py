@@ -7,6 +7,7 @@ from anthropic import _base_client as anthropic_base_client
 from anthropic.types import Message, MessageDeltaUsage, TextBlock, Usage
 
 from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.provider.entities import TokenUsage
 from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
 
@@ -339,9 +340,7 @@ async def test_query_null_custom_extra_body_does_not_break_request():
     assert captured["extra_body"] == {}
 
 
-def _tool_use_stream(
-    partial_json_chunks: list[str], start_input: dict | None = None
-) -> bytes:
+def _streaming_provider(monkeypatch, events: list[dict]) -> ProviderAnthropic:
     events = [
         {
             "type": "message_start",
@@ -356,6 +355,47 @@ def _tool_use_stream(
                 "usage": {"input_tokens": 10, "output_tokens": 1},
             },
         },
+        *events,
+    ]
+    body = "".join(
+        f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
+    ).encode()
+    transport = sdk_httpx.MockTransport(
+        lambda request: sdk_httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=body
+        )
+    )
+    monkeypatch.setattr(
+        ProviderAnthropic,
+        "_create_http_client",
+        lambda self, provider_config: sdk_httpx.AsyncClient(transport=transport),
+    )
+    return ProviderAnthropic(
+        {
+            "id": "test",
+            "type": "anthropic_chat_completion",
+            "key": ["sk-test"],
+            "model": "claude-test",
+            "api_base": "https://api.anthropic.test",
+        },
+        {},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("chunks", "start_input", "expected_args"),
+    [
+        ([""], None, {}),
+        ([], None, {}),
+        (["", '{"tz": "UTC"}'], None, {"tz": "UTC"}),
+        ([], {"tz": "UTC"}, {"tz": "UTC"}),
+    ],
+)
+async def test_anthropic_stream_keeps_tool_call_with_empty_input(
+    monkeypatch, chunks, start_input, expected_args
+):
+    events = [
         {
             "type": "content_block_start",
             "index": 0,
@@ -372,7 +412,7 @@ def _tool_use_stream(
                 "index": 0,
                 "delta": {"type": "input_json_delta", "partial_json": chunk},
             }
-            for chunk in partial_json_chunks
+            for chunk in chunks
         ),
         {"type": "content_block_stop", "index": 0},
         {
@@ -382,45 +422,7 @@ def _tool_use_stream(
         },
         {"type": "message_stop"},
     ]
-    return "".join(
-        f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
-    ).encode()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("chunks", "start_input", "expected_args"),
-    [
-        ([""], None, {}),
-        ([], None, {}),
-        (["", '{"tz": "UTC"}'], None, {"tz": "UTC"}),
-        ([], {"tz": "UTC"}, {"tz": "UTC"}),
-    ],
-)
-async def test_anthropic_stream_keeps_tool_call_with_empty_input(
-    monkeypatch, chunks, start_input, expected_args
-):
-    body = _tool_use_stream(chunks, start_input)
-    transport = sdk_httpx.MockTransport(
-        lambda request: sdk_httpx.Response(
-            200, headers={"content-type": "text/event-stream"}, content=body
-        )
-    )
-    monkeypatch.setattr(
-        ProviderAnthropic,
-        "_create_http_client",
-        lambda self, provider_config: sdk_httpx.AsyncClient(transport=transport),
-    )
-    provider = ProviderAnthropic(
-        {
-            "id": "test",
-            "type": "anthropic_chat_completion",
-            "key": ["sk-test"],
-            "model": "claude-test",
-            "api_base": "https://api.anthropic.test",
-        },
-        {},
-    )
+    provider = _streaming_provider(monkeypatch, events)
     tools = ToolSet(
         [
             FunctionTool(
@@ -448,6 +450,34 @@ async def test_anthropic_stream_keeps_tool_call_with_empty_input(
         assert response.tools_call_name == ["get_time"]
         assert response.tools_call_args == [expected_args]
         assert response.tools_call_ids == ["toolu_01"]
+
+
+@pytest.mark.asyncio
+async def test_stream_eof_after_text_block_does_not_finalize_partial_reply(monkeypatch):
+    events = [
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "text_delta", "text": "First part"},
+        },
+        {"type": "content_block_stop", "index": 0},
+    ]
+    provider = _streaming_provider(monkeypatch, events)
+    chunks = []
+    try:
+        with pytest.raises(EmptyModelOutputError, match="message_stop"):
+            async for response in provider.text_chat_stream(prompt="Tell me a story"):
+                chunks.append(response)
+    finally:
+        await provider.terminate()
+
+    assert all(chunk.is_chunk for chunk in chunks)
+    assert "".join(chunk.completion_text for chunk in chunks) == "First part"
 
 
 @pytest.mark.asyncio
@@ -518,7 +548,7 @@ async def test_malformed_custom_tools_reach_api_validation(
     assert captured[0] == captured[1]
 
     # !Important! Claude requests must include max_tokens.
-    assert captured[0]["max_tokens"] == 64*1024
+    assert captured[0]["max_tokens"] == 64 * 1024
 
     assert captured[0]["tools"][0]["name"] == "get_time"
     assert captured[0]["tools"][1:] == custom_tools
