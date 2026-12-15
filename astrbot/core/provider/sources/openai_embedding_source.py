@@ -24,7 +24,13 @@ def _normalize_api_base(api_base: str) -> str:
     provider_type=ProviderType.EMBEDDING,
 )
 class OpenAIEmbeddingProvider(EmbeddingProvider):
-    def __init__(self, provider_config: dict, provider_settings: dict) -> None:
+    def __init__(
+        self,
+        provider_config: dict,
+        provider_settings: dict,
+        *,
+        api_base: str | None = None,
+    ) -> None:
         super().__init__(provider_config, provider_settings)
         self.provider_config = provider_config
         self.provider_settings = provider_settings
@@ -34,9 +40,10 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         if proxy:
             logger.info(f"[OpenAI Embedding] {provider_id} Using proxy: {proxy}")
             http_client = httpx.AsyncClient(proxy=proxy)
-        api_base = _normalize_api_base(
-            provider_config.get("embedding_api_base", "https://api.openai.com/v1")
-        )
+        if api_base is None:
+            api_base = _normalize_api_base(
+                provider_config.get("embedding_api_base", "https://api.openai.com/v1")
+            )
         logger.info(f"[OpenAI Embedding] {provider_id} Using API Base: {api_base}")
         self.client = AsyncOpenAI(
             default_headers=self.request_headers,
