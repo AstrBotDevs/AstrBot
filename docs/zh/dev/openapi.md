@@ -72,6 +72,15 @@ X-API-Key: abk_xxx
 - `POST /api/v1/im/message`：按 UMO 主动发消息
 - `GET /api/v1/im/bots`：获取 bot/platform ID 列表
 
+### 校验并安装插件
+
+使用具有 `plugin` 权限的 API Key。只需检查仓库和版本兼容性时，向 `POST /api/v1/plugins/validate/repo` 提交 `{"repository":"owner/repo"}`。默认不会保留安装包。
+
+1. 从仓库安装时，在同一请求中加上 `"stage": true`。从 ZIP 安装时，改用 `POST /api/v1/plugins/validate/upload`，通过 `multipart/form-data` 的 `file` 字段提交文件。
+2. 核对响应中 `data.permission_review` 的插件信息和权限。向 `POST /api/v1/plugins/install` 提交 `{"token":"<data.permission_review.token>","approve":true}` 安装已校验的包。取消时将 `approve` 设为 `false`。
+
+令牌只能使用一次，10 分钟后过期。取消或过期后，AstrBot 会清理暂存的安装包。
+
 ## `message` 字段格式（重点）
 
 `POST /api/v1/chat` 和 `POST /api/v1/im/message` 的 `message` 字段支持两种格式：
