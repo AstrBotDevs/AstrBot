@@ -9,7 +9,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from astrbot.core.star.sdk_bridge.venv import ensure_plugin_venv
+from astrbot.core.star.sdk_bridge.preflight import prepare_sdk_installation
+from astrbot.core.star.sdk_bridge.venv import ensure_plugin_venv, prune_plugin_venvs
 from tests.unit.sdk_runtime import SDKTestPlugin, write_sdk_plugin
 
 
@@ -49,8 +50,9 @@ async def test_runner_imports_isolated_dependency(tmp_path, monkeypatch, source)
     )
     wheel = fabricate_wheel(tmp_path)
     root = tmp_path / "dep_plugin"
+    staged = tmp_path / "staged"
     write_sdk_plugin(
-        root,
+        staged,
         """
 from astrbot_sdk import Star
 from fake_sdk_dep import VALUE
@@ -69,13 +71,45 @@ class TestPlugin(Star):
             f'dependencies = ["fake-sdk-dep @ {wheel.as_uri()}"]\n'
         )
     )
-    (root / source).write_text(declaration, "utf-8")
+    (staged / source).write_text(declaration, "utf-8")
+    await prepare_sdk_installation(staged, installation=root.name)
+    # Activation must reuse the environment prepared before moving the package.
+    wheel.unlink()
+    staged.rename(root)
     bridge = SDKTestPlugin(root, MagicMock())
     try:
         await bridge.start()
         assert importlib.util.find_spec("fake_sdk_dep") is None
-        # Reusing the environment must work even if the wheel is gone.
-        wheel.unlink()
         assert await ensure_plugin_venv(root, MagicMock())
     finally:
         await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_failed_upgrade_preserves_previous_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.venv.get_astrbot_data_path",
+        lambda: str(tmp_path / "data"),
+    )
+    plugin = tmp_path / "installed"
+    backup = tmp_path / "backup"
+    for directory in (plugin, backup):
+        write_sdk_plugin(directory, "raise AssertionError('unexpected plugin import')")
+    wheel = fabricate_wheel(backup)
+    (backup / "requirements.txt").write_text(wheel.name, "utf-8")
+    previous = await ensure_plugin_venv(backup, installation=plugin.name)
+    assert previous is not None
+
+    broken = plugin / wheel.name
+    broken.write_bytes(b"invalid wheel")
+    (plugin / "requirements.txt").write_text(broken.name, "utf-8")
+    with pytest.raises(ValueError, match="dependencies"):
+        await prepare_sdk_installation(plugin, installation=plugin.name)
+    assert previous.is_file()
+    assert list(previous.parents[2].iterdir()) == [previous.parents[1]]
+
+    # The backup keeps its environment until it is no longer a rollback target.
+    prune_plugin_venvs(plugin.name, [plugin, backup])
+    assert previous.is_file()
+    prune_plugin_venvs(plugin.name, [plugin])
+    assert not previous.exists()

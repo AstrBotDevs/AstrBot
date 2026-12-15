@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import shutil
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -16,6 +17,10 @@ from astrbot.core.pipeline.process_stage.method.star_request import StarRequestS
 from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.provider.register import llm_tools
+from astrbot.core.star.plugin_installation import (
+    PendingPluginInstall,
+    PluginInstallError,
+)
 from astrbot.core.star.star import PluginRuntimeKind, star_map, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.star.star_manager import PluginDependencyError, PluginManager
@@ -332,3 +337,135 @@ async def test_external_runtimes_share_listener_until_last_stop(
             if process.returncode is None:
                 process.terminate()
             await process.wait()
+
+
+@pytest.mark.asyncio
+async def test_in_process_preview_waits_for_confirmation(
+    manager: PluginManager, tmp_path
+):
+    """Preview an upload without installing dependencies or importing plugin code."""
+    source = tmp_path / "native_preview"
+    source.mkdir()
+    (source / "metadata.yaml").write_text(
+        "name: native_preview\nauthor: Local\nversion: 1.0.0\ndesc: Native preview\n",
+        "utf-8",
+    )
+    marker = tmp_path / "imported"
+    (source / "main.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        "from astrbot.api.star import Star\nclass Main(Star): pass\n",
+        "utf-8",
+    )
+    archive = shutil.make_archive(
+        str(tmp_path / "release"), "zip", tmp_path, source.name
+    )
+    with patch.object(manager, "_ensure_plugin_requirements") as requirements:
+        pending = await manager.install_plugin_from_file(archive, preview=True)
+        requirements.assert_not_called()
+    assert isinstance(pending, PendingPluginInstall)
+    with pending.directory:
+        assert pending.review["runtime_kind"] == "in_process"
+        assert pending.review["capabilities"] == []
+        assert not (Path(manager.plugin_store_path) / source.name).exists()
+        assert not marker.exists()
+        await manager.confirm_plugin_install(pending)
+    assert marker.exists() and star_registry[0].initialized
+
+
+@pytest.mark.asyncio
+async def test_sdk_upload_approval_upgrade_and_rollback(
+    manager: PluginManager, tmp_path
+):
+    """Approve the archive once, then update and restore both code and settings."""
+    source = tmp_path / "approved"
+    marker = tmp_path / "imported"
+    write_sdk_plugin(
+        source,
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
+        capabilities=[{"id": "message.receive"}, {"id": "plugin.reload"}],
+    )
+    (source / "_conf_schema.json").write_text(
+        json.dumps({"greeting": {"type": "string", "default": "hello"}}), "utf-8"
+    )
+    archive = shutil.make_archive(
+        str(tmp_path / "release"), "zip", tmp_path, source.name
+    )
+    pending = await manager.install_plugin_from_file(archive)
+    assert isinstance(pending, PendingPluginInstall)
+    with pending.directory:
+        assert not star_registry and not marker.exists()
+        assert not (Path(manager.plugin_store_path) / "plugin_approved").exists()
+        await manager.confirm_plugin_install(pending)
+    assert marker.exists()
+    (original,) = star_registry
+    assert original.initialized and original.version == "1.0.0"
+    host = manager._runtimes[original.module_path].host
+    assert host.grants["plugin.reload"].scope["targets"] == ()
+
+    config = Path(manager.plugin_config_path) / "plugin_approved_config.json"
+    config.write_text('{"greeting": "custom"}', "utf-8")
+    manifest = source / "metadata.yaml"
+    manifest.write_text(manifest.read_text("utf-8").replace("1.0.0", "2.0.0"), "utf-8")
+    archive = shutil.make_archive(
+        str(tmp_path / "release"), "zip", tmp_path, source.name
+    )
+    pending = await manager.install_plugin_from_file(archive, preview=True)
+    assert isinstance(pending, PendingPluginInstall)
+    with pending.directory:
+        assert pending.review["runtime_kind"] == "sdk"
+        assert pending.review["previous_version"] == "1.0.0"
+        assert original.initialized and star_registry == [original]
+    archive = shutil.make_archive(
+        str(tmp_path / "release"), "zip", tmp_path, source.name
+    )
+    result = await manager.install_plugin_from_file(archive)
+    assert result["name"] == original.name
+    (current,) = star_registry
+    assert current.initialized and current.version == "2.0.0"
+
+    config.write_text('{"greeting": "newer"}', "utf-8")
+    await manager.rollback_plugin(current, "1.0.0")
+    (restored,) = star_registry
+    assert restored.initialized and restored.version == "1.0.0"
+    assert restored.config["greeting"] == "custom"
+
+
+@pytest.mark.asyncio
+async def test_sdk_new_permission_and_failed_start_restore_old_runner(
+    manager: PluginManager, tmp_path
+):
+    """Keep the old Runner live until approval, then recover after a startup failure."""
+    installed = Path(manager.plugin_store_path) / "recover"
+    write_sdk_plugin(
+        installed, "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n"
+    )
+    assert await manager.load() == (True, None)
+    (original,) = star_registry
+    config = Path(manager.plugin_config_path) / "recover_config.json"
+    config.write_text('{"saved": true}', "utf-8")
+    staged = tmp_path / "recover"
+    write_sdk_plugin(
+        staged,
+        f"from pathlib import Path\nPath({str(config)!r}).write_text('{{}}')\n"
+        "raise RuntimeError('failed startup')\n",
+        capabilities=[{"id": "message.send"}],
+    )
+    archive = shutil.make_archive(
+        str(tmp_path / "release"), "zip", tmp_path, staged.name
+    )
+    pending = await manager.install_plugin_from_file(archive)
+    assert isinstance(pending, PendingPluginInstall)
+    with pending.directory:
+        assert [p["id"] for p in pending.review["capabilities"] if p["added"]] == [
+            "message.send"
+        ]
+        assert original.initialized and json.loads(config.read_text("utf-8")) == {
+            "saved": True
+        }
+        with pytest.raises(PluginInstallError, match="已恢复原版本"):
+            await manager.confirm_plugin_install(pending)
+    (restored,) = star_registry
+    assert restored is not original and restored.initialized
+    assert json.loads(config.read_text("utf-8")) == {"saved": True}
+    assert not manager.failed_plugin_dict

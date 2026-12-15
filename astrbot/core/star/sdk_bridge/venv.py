@@ -2,7 +2,7 @@
 
 Isolated plugins declare third-party dependencies in pyproject.toml
 ([project.dependencies], preferred) or requirements.txt. The bridge creates
-a venv below data/plugin_venvs/{root_dir_name} with --system-site-packages
+a venv at data/plugin_venvs/{installation}/{fingerprint} with --system-site-packages
 (plugins keep access to the core environment, mirroring in-process
 behavior) and installs the declared dependencies into it. A content hash
 marker skips reinstalls until the declaration changes.
@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import sysconfig
 import tomllib
@@ -31,8 +32,14 @@ _MARKER_NAME = ".astrbot-deps.json"
 _venv_locks: dict[str, asyncio.Lock] = {}
 
 
-def _venv_dir(plugin_root: Path) -> Path:
-    return Path(get_astrbot_data_path()) / "plugin_venvs" / plugin_root.name
+def _venv_dir(installation: str) -> Path:
+    if (
+        not installation
+        or installation in (".", "..")
+        or Path(installation).name != installation
+    ):
+        raise ValueError("Invalid plugin installation directory name")
+    return Path(get_astrbot_data_path()) / "plugin_venvs" / installation
 
 
 def _venv_python(venv_dir: Path) -> Path:
@@ -51,6 +58,8 @@ def resolve_dependency_source(plugin_root: Path) -> Path | None:
     if pyproject.is_file():
         with pyproject.open("rb") as file:
             project = tomllib.load(file).get("project", {})
+        if not isinstance(project, dict):
+            raise ValueError("The pyproject.toml project section must be a table")
         if "dependencies" in project.get("dynamic", []):
             raise ValueError(
                 f"{pyproject}: dynamic dependencies are not supported; "
@@ -64,10 +73,8 @@ def resolve_dependency_source(plugin_root: Path) -> Path | None:
     return None
 
 
-def _effective_requirements(
-    source: Path,
-) -> list[str]:
-    """Read dependency specifiers and make relative local paths absolute."""
+def _dependency_plan(source: Path) -> tuple[list[str], str]:
+    """Resolve installer arguments and a cache key independent of the staging path."""
     if source.name == "pyproject.toml":
         with source.open("rb") as file:
             requirements = tomllib.load(file)["project"]["dependencies"]
@@ -77,24 +84,32 @@ def _effective_requirements(
             for line in source.read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.lstrip().startswith("#")
         ]
+    if not isinstance(requirements, list) or not all(
+        isinstance(r, str) for r in requirements
+    ):
+        raise ValueError("Plugin dependencies must be a list of strings")
+    digest = hashlib.sha256(json.dumps(requirements).encode())
+    digest.update(sys.version.encode())
+    digest.update(sys.executable.encode())
     effective: list[str] = []
     for requirement in requirements:
         candidate = source.parent / requirement
+        # A bundled wheel can change between releases without changing its name.
+        if (
+            requirement.endswith(".whl")
+            and not Path(requirement).is_absolute()
+            and candidate.is_file()
+            and candidate.resolve().is_relative_to(source.parent.resolve())
+        ):
+            with candidate.open("rb") as wheel:
+                digest.update(hashlib.file_digest(wheel, "sha256").digest())
         if (
             not re.match(r"^[a-zA-Z0-9_.-]+\s*(@|\[|<|>|=|~|!|;|$)", requirement)
             and candidate.exists()
         ):
             requirement = str(candidate)
         effective.append(requirement)
-    return effective
-
-
-def _fingerprint(source: Path) -> str:
-    digest = hashlib.sha256()
-    digest.update(source.read_bytes())
-    digest.update(sys.version.encode())
-    digest.update(sys.executable.encode())
-    return digest.hexdigest()
+    return effective, digest.hexdigest()
 
 
 def _install_env() -> dict[str, str]:
@@ -128,9 +143,12 @@ async def _run(argv: list[str], cwd: Path, logger: logging.Logger) -> None:
             process.communicate(),
             timeout=_INSTALL_TIMEOUT_SECONDS,
         )
-    except TimeoutError:
-        process.kill()
-        await process.wait()
+    except (TimeoutError, asyncio.CancelledError) as exc:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         raise RuntimeError(
             f"dependency installation timed out: {' '.join(argv)}"
         ) from None
@@ -155,6 +173,7 @@ async def _install(
         await _run(
             [
                 sys.executable,
+                "-I",
                 "-m",
                 "uv",
                 "pip",
@@ -174,7 +193,7 @@ async def _install(
             raise
     # Fallback: stdlib venv pip.
     await _run(
-        [str(venv_python), "-m", "pip", "install", *requirements],
+        [str(venv_python), "-I", "-m", "pip", "install", *requirements],
         cwd,
         logger,
     )
@@ -216,12 +235,15 @@ def _link_core_site_packages(venv_dir: Path) -> None:
 async def ensure_plugin_venv(
     plugin_root: Path,
     logger: logging.Logger | None = None,
+    *,
+    installation: str | None = None,
 ) -> Path | None:
     """Ensure the plugin venv exists with declared dependencies installed.
 
     Args:
         plugin_root: Plugin directory with pyproject.toml/requirements.txt.
         logger: Logger receiving installer output.
+        installation: Final directory name when preparing a staged installation.
 
     Returns:
         The venv Python executable, or None when the plugin declares no
@@ -235,16 +257,15 @@ async def ensure_plugin_venv(
     source = resolve_dependency_source(plugin_root)
     if source is None:
         return None
-    requirements = _effective_requirements(source)
+    requirements, fingerprint = _dependency_plan(source)
     if not requirements:
         return None
 
-    key = str(plugin_root.resolve())
-    lock = _venv_locks.setdefault(key, asyncio.Lock())
+    root = _venv_dir(installation if installation is not None else plugin_root.name)
+    lock = _venv_locks.setdefault(str(root), asyncio.Lock())
     async with lock:
-        venv_dir = _venv_dir(plugin_root)
+        venv_dir = root / fingerprint
         marker = venv_dir / _MARKER_NAME
-        fingerprint = _fingerprint(source)
         python = _venv_python(venv_dir)
         if python.is_file() and marker.is_file():
             try:
@@ -257,19 +278,65 @@ async def ensure_plugin_venv(
             ):
                 return python
 
-        logger.info(
-            f"Creating plugin venv for {plugin_root.name} at {venv_dir}",
-        )
-        venv_dir.parent.mkdir(parents=True, exist_ok=True)
-        await _run(
-            [sys.executable, "-m", "venv", "--system-site-packages", str(venv_dir)],
-            plugin_root,
-            logger,
-        )
-        _link_core_site_packages(venv_dir)
-        await _install(requirements, plugin_root, python, logger)
-        marker.write_text(
-            json.dumps({"fingerprint": fingerprint, "source": source.name}),
-            encoding="utf-8",
-        )
+        logger.info(f"Creating plugin venv for {root.name} at {venv_dir}")
+        root.mkdir(parents=True, exist_ok=True)
+        # Virtual environments contain absolute paths, so build in their final
+        # location. Only an environment with a complete marker can be reused.
+        if venv_dir.exists():
+            shutil.rmtree(venv_dir)
+        try:
+            await _run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-m",
+                    "venv",
+                    "--system-site-packages",
+                    str(venv_dir),
+                ],
+                plugin_root,
+                logger,
+            )
+            _link_core_site_packages(venv_dir)
+            await _install(requirements, plugin_root, python, logger)
+            marker.write_text(
+                json.dumps({"fingerprint": fingerprint, "source": source.name}),
+                encoding="utf-8",
+            )
+        except BaseException:
+            shutil.rmtree(venv_dir, ignore_errors=True)
+            raise
         return python
+
+
+def prune_plugin_venvs(installation: str, roots: list[Path]) -> None:
+    """Discard obsolete dependency environments under the plugin manager lock.
+
+    Args:
+        installation: Installed directory name, independent of any backup path.
+        roots: Code directories to retain. Pass an empty list only on uninstall.
+    """
+    try:
+        base = _venv_dir(installation)
+        if base.is_symlink() or not base.is_dir():
+            return
+        keep = set()
+        for root in roots:
+            if not root.is_dir():
+                return
+            if source := resolve_dependency_source(root):
+                _, fingerprint = _dependency_plan(source)
+                keep.add(fingerprint)
+
+        for entry in base.iterdir():
+            if (
+                entry.name not in keep
+                and re.fullmatch(r"[0-9a-f]{64}", entry.name)
+                and not entry.is_symlink()
+                and (entry / _MARKER_NAME).is_file()
+            ):
+                shutil.rmtree(entry)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        logging.getLogger("astrbot.plugin_venv").warning(
+            "Could not prune environments for %s: %s", installation, exc
+        )

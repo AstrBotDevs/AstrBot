@@ -59,6 +59,15 @@ from .command_management import sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES
+from .plugin_installation import (
+    PendingPluginInstall,
+    PluginInstallError,
+    package_digest,
+    restore_sdk_config,
+    retain_sdk_backup,
+    review_plugin_install,
+    rollback_version,
+)
 from .runtime.base import (
     PluginLoadCandidate,
     PluginRuntime,
@@ -2066,6 +2075,14 @@ class PluginManager:
         delete_config: bool,
         delete_data: bool,
     ) -> None:
+        from .sdk_bridge.venv import prune_plugin_venvs
+
+        recovery = (
+            Path(self.plugin_store_path).parent / "plugin_backups" / root_dir_name
+        )
+        if recovery.is_dir():
+            shutil.rmtree(recovery)
+        await asyncio.to_thread(prune_plugin_venvs, root_dir_name, [])
         if delete_config:
             config_file = os.path.join(
                 self.plugin_config_path,
@@ -2165,6 +2182,7 @@ class PluginManager:
         *,
         failed_dir_name: str | None = None,
         expected_plugin: StarMetadata | None = None,
+        preview: bool = False,
     ):
         """Install or update a plugin from a repository URL.
 
@@ -2175,14 +2193,15 @@ class PluginManager:
             download_url: Optional archive URL to download instead of the repository.
             failed_dir_name: Installed directory to repair when loading failed.
             expected_plugin: Installed plugin identity for a repository update.
+            preview: Stage either runtime for confirmation without installing it.
 
         Returns:
-            Installed plugin repository, README, and name, if registered.
+            Plugin information or a staged package awaiting approval.
 
         Raises:
             Exception: If downloading, validation, or loading fails.
         """
-        if failed_dir_name is None and expected_plugin is None:
+        if not preview and failed_dir_name is None and expected_plugin is None:
             asyncio.create_task(Metric.upload(et="install_star", repo=repo_url))
         async with self._pm_lock:
             if expected_plugin is not None and (
@@ -2220,6 +2239,7 @@ class PluginManager:
                     ignore_version_check=ignore_version_check,
                     failed_dir_name=failed_dir_name,
                     expected_plugin=expected_plugin,
+                    preview=preview,
                 )
 
     async def inspect_plugin_repository(
@@ -2393,7 +2413,7 @@ class PluginManager:
         repo_url: str = "",
         *,
         failed_dir_name: str | None = None,
-    ) -> None:
+    ) -> dict | PendingPluginInstall | None:
         """Update and reload an installed plugin.
 
         Args:
@@ -2404,20 +2424,19 @@ class PluginManager:
             failed_dir_name: Installed directory to repair when loading failed.
 
         Returns:
-            None.
+            Installation details or a staged SDK package awaiting approval.
 
         Raises:
             Exception: If the plugin does not exist, is reserved, or cannot be
                 updated and reloaded.
         """
         if failed_dir_name is not None:
-            await self.install_plugin(
+            return await self.install_plugin(
                 repo_url,
                 proxy,
                 download_url=download_url,
                 failed_dir_name=failed_dir_name,
             )
-            return
 
         plugin = self.context.get_registered_star(plugin_name)
         if not plugin:
@@ -2430,7 +2449,7 @@ class PluginManager:
             raise ValueError(
                 f"Plugin {plugin.name!r} does not specify an update source."
             )
-        await self.install_plugin(
+        return await self.install_plugin(
             repo_url,
             proxy=proxy,
             download_url=download_url,
@@ -2511,16 +2530,21 @@ class PluginManager:
                 raise Exception(error or f"插件 {plugin_name} 启用失败。")
 
     async def install_plugin_from_file(
-        self, zip_file_path: str, ignore_version_check: bool = False
+        self,
+        zip_file_path: str,
+        ignore_version_check: bool = False,
+        *,
+        preview: bool = False,
     ):
         """Install an uploaded archive or replace the same installed plugin.
 
         Args:
             zip_file_path: Path to the uploaded plugin archive.
             ignore_version_check: Whether to bypass AstrBot version compatibility.
+            preview: Stage either runtime for confirmation without installing it.
 
         Returns:
-            Installed plugin repository, README, and name, if registered.
+            Plugin information or a staged package awaiting approval.
 
         Raises:
             Exception: If validation, dependency installation, or loading fails.
@@ -2541,17 +2565,87 @@ class PluginManager:
                         raise PluginVersionUnsupportedError(message)
                 self._updater._extract_plugin_archive(zip_file_path, str(plugin_path))
                 plugin_info = await self._install_plugin_from_directory(
-                    str(plugin_path), ignore_version_check=ignore_version_check
+                    str(plugin_path),
+                    ignore_version_check=ignore_version_check,
+                    preview=preview,
                 )
             try:
                 Path(zip_file_path).unlink(missing_ok=True)
             except OSError as exc:
                 logger.warning("Failed to delete the plugin archive: %s", exc)
-            if plugin_info and plugin_info.get("repo"):
+            if isinstance(plugin_info, dict) and plugin_info.get("repo"):
                 asyncio.create_task(
                     Metric.upload(et="install_star_f", repo=plugin_info["repo"])
                 )
             return plugin_info
+
+    async def confirm_plugin_install(
+        self, pending: PendingPluginInstall
+    ) -> dict | None:
+        """Commit a reviewed package under the normal installation lock.
+
+        Args:
+            pending: Single-use package retained by the dashboard.
+
+        Returns:
+            Installed plugin details.
+
+        Raises:
+            PluginDependencyError: The package or installation changed.
+        """
+        async with self._pm_lock:
+            if (
+                await asyncio.to_thread(package_digest, pending.package)
+                != pending.digest
+            ):
+                raise PluginDependencyError(
+                    "Installation package changed. Start again."
+                )
+            return await self._install_plugin_from_directory(
+                str(pending.package),
+                failed_dir_name=pending.failed_dir_name,
+                approved=pending,
+                rollback=pending.rollback,
+            )
+
+    async def rollback_plugin(self, plugin: StarMetadata, version: str):
+        """Reinstall a local recovery point through the SDK permission gate.
+
+        Args:
+            plugin: Currently installed SDK plugin.
+            version: Recovery version explicitly selected by the user.
+
+        Returns:
+            Installed plugin details or a pending permission review.
+
+        Raises:
+            PluginDependencyError: No matching local recovery point exists.
+        """
+        async with self._pm_lock:
+            directory = plugin.root_dir_name
+            if (
+                plugin.reserved
+                or plugin.runtime_kind is not PluginRuntimeKind.SDK
+                or not directory
+                or not plugin.name
+                or self.context.get_registered_star(plugin.name) is not plugin
+            ):
+                raise PluginDependencyError("No matching SDK installation.")
+            backup = Path(self.plugin_store_path).parent / "plugin_backups" / directory
+            if rollback_version(backup, plugin) != version:
+                raise PluginDependencyError(
+                    "The recovery point is no longer available."
+                )
+            temp_root = Path(get_astrbot_system_tmp_path())
+            temp_root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                dir=temp_root, prefix=".plugin-rollback-"
+            ) as staging:
+                source = Path(staging) / "plugin"
+                shutil.copytree(backup / "code", source, symlinks=True)
+                return await self._install_plugin_from_directory(
+                    str(source), expected_plugin=plugin, rollback=True
+                )
 
     async def _install_plugin_from_directory(
         self,
@@ -2560,6 +2654,9 @@ class PluginManager:
         *,
         failed_dir_name: str | None = None,
         expected_plugin: StarMetadata | None = None,
+        approved: PendingPluginInstall | None = None,
+        rollback: bool = False,
+        preview: bool = False,
     ):
         """Install a staged plugin directory, restoring old code on update failure.
 
@@ -2571,9 +2668,12 @@ class PluginManager:
             ignore_version_check: Whether to bypass AstrBot version compatibility.
             failed_dir_name: Existing failed plugin directory to replace in place.
             expected_plugin: Installed plugin identity for a repository update.
+            approved: Original decision to revalidate before committing.
+            rollback: Restore the previous local SDK version and configuration.
+            preview: Stage either runtime for confirmation without installing it.
 
         Returns:
-            Installed plugin repository, README, and name, if registered.
+            Plugin information or a staged package awaiting approval.
 
         Raises:
             Exception: If validation, dependency installation, or loading fails.
@@ -2581,8 +2681,13 @@ class PluginManager:
         desti_dir = plugin_path
         dir_name = Path(plugin_path).name
         track_failed_install = False
+        prune_environments = False
         try:
             metadata_dir_name = self._get_plugin_dir_name_from_metadata(desti_dir)
+            if approved and approved.previous:
+                expected_plugin = self.context.get_registered_star(
+                    approved.previous.name
+                )
             plugin = expected_plugin or next(
                 (
                     star
@@ -2599,6 +2704,10 @@ class PluginManager:
             if plugin and plugin.reserved:
                 raise Exception("该插件是 AstrBot 保留插件，无法更新。")
             if failed_dir_name is not None:
+                if failed_dir_name not in self.failed_plugin_dict:
+                    raise PluginDependencyError(
+                        "The failed installation changed. Retry."
+                    )
                 # The recorded directory can differ from the package metadata name.
                 if plugin or any(
                     star.root_dir_name == failed_dir_name and not star.reserved
@@ -2628,7 +2737,8 @@ class PluginManager:
                     )
                     if not is_valid:
                         raise PluginVersionUnsupportedError(message)
-            if failed_dir_name is not None or target_plugin_path.exists():
+            replacing = failed_dir_name is not None or target_plugin_path.exists()
+            if replacing:
                 # An ordinary install must confirm the identity of the directory it replaces.
                 if (
                     target_plugin_path.is_symlink()
@@ -2645,17 +2755,77 @@ class PluginManager:
                         f"安装失败：目录 {target_plugin_path.name} 已存在。"
                     )
 
+            if approved and (
+                approved.previous is not plugin
+                or approved.installation != target_dir_name
+            ):
+                raise PluginDependencyError("The installation changed. Start again.")
+
+            sdk = (
+                metadata is not None and metadata.runtime_kind is PluginRuntimeKind.SDK
+            )
+            if not sdk and (
+                (plugin is not None and plugin.runtime_kind is PluginRuntimeKind.SDK)
+                or (replacing and is_sdk_plugin_dir(target_plugin_path))
+            ):
+                raise PluginDependencyError(
+                    "Cannot replace an SDK plugin with an in-process plugin."
+                )
+            recovery = (
+                target_plugin_path.parent.parent / "plugin_backups" / target_dir_name
+            )
+            config_path = (
+                Path(self.plugin_config_path) / f"{target_dir_name}_config.json"
+            )
+            if sdk:
+                assert metadata is not None
+                if plugin and plugin.plugin_id != metadata.plugin_id:
+                    raise PluginDependencyError(
+                        "SDK plugin identity does not match the installed plugin."
+                    )
+                if target_plugin_path.is_symlink() or (plugin and not replacing):
+                    raise PluginDependencyError("Expected a local plugin installation.")
+            if sdk or preview or approved:
+                if metadata is None:
+                    raise PluginDependencyError("Missing plugin metadata.")
+                metadata.root_dir_name = target_dir_name
+                prune_environments = sdk and not preview
+                pending = await review_plugin_install(
+                    Path(self.plugin_config_path),
+                    target_plugin_path,
+                    Path(plugin_path),
+                    metadata,
+                    plugin,
+                    failed_dir_name,
+                    approved,
+                    rollback,
+                    preview=preview,
+                )
+                if pending:
+                    prune_environments = False
+                    return pending
+                if rollback and (
+                    not plugin or rollback_version(recovery, plugin) != metadata.version
+                ):
+                    raise PluginDependencyError(
+                        "The selected recovery point changed. Start again."
+                    )
+
+            if replacing:
                 dir_name = target_plugin_path.name
                 await self._ensure_plugin_requirements(desti_dir, dir_name)
 
                 # Finish copying the backup before removing any installed files.
                 # The system temporary directory may be on a different filesystem.
+                if sdk:
+                    recovery.parent.mkdir(parents=True, exist_ok=True)
                 backup_dir = Path(
                     tempfile.mkdtemp(
-                        dir=get_astrbot_system_tmp_path(), prefix=".plugin-backup-"
+                        dir=recovery.parent if sdk else get_astrbot_system_tmp_path(),
+                        prefix=".plugin-backup-",
                     )
                 )
-                backup_path = backup_dir / dir_name
+                backup_path = backup_dir / ("code" if sdk else dir_name)
                 backup_complete = False
                 keep_backup = False
                 previous_failure = self.failed_plugin_dict.get(dir_name)
@@ -2671,26 +2841,40 @@ class PluginManager:
                             )
                     self._cleanup_plugin_state(dir_name)
                     shutil.copytree(target_plugin_path, backup_path, symlinks=True)
+                    if sdk and config_path.is_file():
+                        shutil.copy2(config_path, backup_dir / "config.json")
                     backup_complete = True
                     keep_backup = True
                     remove_dir(str(target_plugin_path))
                     shutil.move(desti_dir, str(target_plugin_path))
                     desti_dir = str(target_plugin_path)
+                    if rollback:
+                        restore_sdk_config(recovery / "config.json", config_path)
                     success, error_message = await self.load(
                         specified_dir_name=dir_name,
                         ignore_version_check=ignore_version_check,
                     )
                     if not success or (
-                        failed_dir_name is not None
+                        (sdk or failed_dir_name is not None)
                         and not any(
-                            star.root_dir_name == dir_name and not star.reserved
+                            star.root_dir_name == dir_name
+                            and not star.reserved
+                            and (not sdk or not star.activated or star.initialized)
                             for star in self.context.get_all_stars()
                         )
                     ):
                         raise Exception(error_message or f"更新插件 {dir_name} 失败。")
                     keep_backup = False
-                except BaseException:
+                except BaseException as install_error:
+                    restored = False
                     try:
+                        if sdk:
+                            # A late load failure can leave a live replacement in the runtime map.
+                            replacement = self._runtimes.get(
+                                f"{_BRIDGE_MODULE_PREFIX}.{dir_name}"
+                            )
+                            if replacement is not None:
+                                await self._terminate_plugin(replacement.metadata)
                         self._cleanup_plugin_state(dir_name)
                         if backup_complete:
                             if target_plugin_path.exists():
@@ -2698,6 +2882,10 @@ class PluginManager:
                             shutil.copytree(
                                 backup_path, target_plugin_path, symlinks=True
                             )
+                            if sdk:
+                                restore_sdk_config(
+                                    backup_dir / "config.json", config_path
+                                )
                         if failed_dir_name is not None:
                             # The restored files were already known to fail on load.
                             self.failed_plugin_dict[dir_name] = previous_failure
@@ -2708,6 +2896,19 @@ class PluginManager:
                                 specified_dir_name=dir_name,
                                 ignore_version_check=True,
                             )
+                            if sdk and plugin:
+                                restored_plugin = self.context.get_registered_star(
+                                    plugin.name
+                                )
+                                restored = bool(
+                                    restored_plugin
+                                    and restored_plugin.plugin_id == plugin.plugin_id
+                                    and restored_plugin.root_dir_name == dir_name
+                                    and (
+                                        not plugin.activated
+                                        or restored_plugin.initialized
+                                    )
+                                )
                             if not restored:
                                 logger.error(
                                     "Failed to reload restored plugin %s: %s",
@@ -2724,11 +2925,27 @@ class PluginManager:
                             dir_name,
                             backup_path,
                         )
+                    if sdk and plugin and isinstance(install_error, Exception):
+                        raise PluginInstallError(
+                            "版本切换失败，已恢复原版本和配置。"
+                            if restored
+                            else "版本切换失败，未能自动恢复原版本。请查看日志和备份。"
+                        ) from install_error
                     raise
+                else:
+                    if sdk and plugin and plugin.runtime_kind is PluginRuntimeKind.SDK:
+                        keep_backup = retain_sdk_backup(
+                            backup_dir,
+                            recovery,
+                            plugin,
+                            metadata.version,
+                            rollback=rollback,
+                        )
                 finally:
                     if not keep_backup:
                         try:
-                            remove_dir(str(backup_dir))
+                            if backup_dir.exists():
+                                remove_dir(str(backup_dir))
                         except Exception:
                             logger.warning(
                                 "Failed to remove plugin backup %s",
@@ -2736,6 +2953,7 @@ class PluginManager:
                                 exc_info=True,
                             )
                     else:
+                        prune_environments = False
                         logger.warning(
                             "Retained plugin backup for recovery: %s", backup_path
                         )
@@ -2802,3 +3020,11 @@ class PluginManager:
                 f"{desti_dir}",
             )
             raise
+        finally:
+            if prune_environments:
+                from .sdk_bridge.venv import prune_plugin_venvs
+
+                roots = [target_plugin_path] if target_plugin_path.is_dir() else []
+                if (recovery / "code").is_dir():
+                    roots.append(recovery / "code")
+                await asyncio.to_thread(prune_plugin_venvs, target_dir_name, roots)

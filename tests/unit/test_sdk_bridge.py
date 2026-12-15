@@ -284,6 +284,66 @@ class TestPlugin(Star):
     assert llm_tools.get_func("get_weather") is None
 
 
+def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
+    from astrbot_sdk.runtime.metadata import read_metadata
+
+    from astrbot.core.star.sdk_bridge.policy import preview_capabilities, resolve_grants
+    from astrbot.core.star.star import StarMetadata
+
+    root = tmp_path / "caller"
+    write_sdk_plugin(root, "raise RuntimeError('must not import during preview')")
+    plugin = StarMetadata(
+        name="plugin_caller", author="AstrBot", root_dir_name="caller"
+    )
+    old = read_metadata(root)
+    old["capabilities"] = {
+        "optional": [
+            {"id": "message.send"},
+            {"id": "plugin.reload", "scope": {"targets": ["acme/old"]}},
+        ]
+    }
+    current = {
+        **old,
+        "capabilities": {
+            "required": [{"id": "message.send"}, {"id": "future.required"}],
+            "optional": [
+                {"id": "future.optional"},
+                {
+                    "id": "plugin.reload",
+                    "scope": {"targets": ["acme/new", "acme/other"]},
+                },
+            ],
+        },
+    }
+    policy = {
+        plugin.plugin_id: {
+            "installation": "caller",
+            "plugin.reload": ["acme/old", "acme/new"],
+        }
+    }
+    (tmp_path / "sdk_bridge_grants.json").write_text(
+        json.dumps(policy), encoding="utf-8"
+    )
+    preview = {
+        item["id"]: item
+        for item in preview_capabilities(plugin, current, tmp_path, old)
+    }
+    grants = resolve_grants(plugin, current, None, tmp_path)
+    assert (
+        {key for key, item in preview.items() if item["granted"]}
+        == set(grants)
+        == {"storage.kv", "assets.transfer", "message.send", "plugin.reload"}
+    )
+    assert preview["plugin.reload"]["type"] == "special"
+    assert preview["plugin.reload"]["targets"] == ["acme/new"]
+    assert grants["plugin.reload"].scope["targets"] == ("acme/new",)
+    assert preview["plugin.reload"]["added"]
+    assert preview["message.send"]["added"]
+    assert not preview["storage.kv"]["added"]
+    assert preview["future.required"]["required"]
+    assert not preview["future.optional"]["required"]
+
+
 @pytest.mark.asyncio
 async def test_reload_requires_host_grant_for_caller_and_target(tmp_path):
     from astrbot_sdk.capabilities import CapabilityGrant

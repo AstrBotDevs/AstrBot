@@ -584,6 +584,25 @@ export type PluginConfigFileDeleteRequest = {
     path: string;
 };
 
+export type PluginPermissionReview = {
+    runtime_kind: 'in_process' | 'sdk';
+    token: string;
+    name: string;
+    author: string;
+    version: string;
+    previous_version: (string) | null;
+    capabilities: Array<{
+        id: string;
+        type: 'basic' | 'special';
+        required: boolean;
+        granted: boolean;
+        added: boolean;
+        targets: Array<(string)>;
+    }>;
+};
+
+export type runtime_kind = 'in_process' | 'sdk';
+
 export type PluginRepositoryInstallRequest = {
     /**
      * GitHub shorthand, HTTP(S), SSH, or SCP-style Git repository locator.
@@ -2369,7 +2388,11 @@ export type UpdatePluginData = {
     };
 };
 
-export type UpdatePluginResponse = (SuccessEnvelope);
+export type UpdatePluginResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type UpdatePluginError = unknown;
 
@@ -2377,7 +2400,11 @@ export type UpdatePluginsData = {
     body: PluginBatchUpdateRequest;
 };
 
-export type UpdatePluginsResponse = (SuccessEnvelope);
+export type UpdatePluginsResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type UpdatePluginsError = unknown;
 
@@ -2426,11 +2453,67 @@ export type ReloadFailedPluginResponse = (SuccessEnvelope);
 
 export type ReloadFailedPluginError = unknown;
 
+export type PreviewPluginInstallData = {
+    body: PluginRepositoryInstallRequest;
+};
+
+export type PreviewPluginInstallResponse = (((SuccessEnvelope & {
+    data?: {
+        permission_review: PluginPermissionReview;
+    };
+}) | ErrorEnvelope));
+
+export type PreviewPluginInstallError = unknown;
+
+export type PreviewPluginUploadData = {
+    body: PluginUploadInstallRequest;
+};
+
+export type PreviewPluginUploadResponse = (((SuccessEnvelope & {
+    data?: {
+        permission_review: PluginPermissionReview;
+    };
+}) | ErrorEnvelope));
+
+export type PreviewPluginUploadError = unknown;
+
+export type DecidePluginInstallData = {
+    body: {
+        token: string;
+        approve: boolean;
+    };
+};
+
+export type DecidePluginInstallResponse = (SuccessEnvelope);
+
+export type DecidePluginInstallError = unknown;
+
+export type RollbackPluginData = {
+    body: {
+        version: string;
+    };
+    path: {
+        plugin_id: string;
+    };
+};
+
+export type RollbackPluginResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
+
+export type RollbackPluginError = unknown;
+
 export type InstallPluginFromGithubData = {
     body: PluginRepositoryInstallRequest;
 };
 
-export type InstallPluginFromGithubResponse = (SuccessEnvelope);
+export type InstallPluginFromGithubResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type InstallPluginFromGithubError = unknown;
 
@@ -2438,7 +2521,11 @@ export type InstallPluginFromGitData = {
     body: PluginRepositoryInstallRequest;
 };
 
-export type InstallPluginFromGitResponse = (SuccessEnvelope);
+export type InstallPluginFromGitResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type InstallPluginFromGitError = unknown;
 
@@ -2446,7 +2533,11 @@ export type InstallPluginFromUrlData = {
     body: PluginUrlInstallRequest;
 };
 
-export type InstallPluginFromUrlResponse = (SuccessEnvelope);
+export type InstallPluginFromUrlResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type InstallPluginFromUrlError = unknown;
 
@@ -2454,7 +2545,11 @@ export type InstallPluginFromUploadData = {
     body: PluginUploadInstallRequest;
 };
 
-export type InstallPluginFromUploadResponse = (SuccessEnvelope);
+export type InstallPluginFromUploadResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
 
 export type InstallPluginFromUploadError = unknown;
 
