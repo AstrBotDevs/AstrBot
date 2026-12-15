@@ -1007,38 +1007,32 @@ class ConversationStore:
         owner_filter = "old.conversation_ref=:owner AND " if conv is not None else ""
         owner_ref = ":owner" if conv is not None else "old.conversation_ref"
         params: dict[str, int] = {"owner": conv.id} if conv is not None else {}
+        active_checks = "".join(
+            f"""
+              AND NOT EXISTS (
+                  SELECT 1 FROM conversation_events AS context
+                  CROSS JOIN conversation_events AS started INDEXED BY ix_context_{kind}_started
+                    ON started.conversation_ref={owner_ref} AND started.type='{kind}.started'
+                   AND json_extract(started.payload,'$.{ref_field}')=+context.event_id
+                  WHERE context.conversation_ref={owner_ref} AND context.seq >= old.seq
+                    AND context.seq < (SELECT seq FROM conversation_events
+                        WHERE conversation_ref={owner_ref} AND type='context.rebased'
+                          AND seq > old.seq ORDER BY seq LIMIT 1)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM conversation_events AS finished
+                        WHERE finished.conversation_ref={owner_ref} AND finished.type='{kind}.finished'
+                          AND json_extract(finished.payload,'$.{kind}_id')=+started.event_id))"""
+            for kind, ref_field in (
+                ("turn", "base_leaf_event_id"),
+                ("request", "context_leaf_event_id"),
+            )
+        )
         predicate = f"""WHERE {owner_filter}old.type='context.rebased'
               AND old.payload IS NOT NULL
               AND json_extract(old.payload,'$.origin') IS NOT 'user'
               AND old.seq < (SELECT seq FROM conversation_events
                   WHERE conversation_ref={owner_ref} AND type='context.rebased'
-                  ORDER BY seq DESC LIMIT 1)
-              AND NOT EXISTS (
-                  SELECT 1 FROM conversation_events AS context
-                  CROSS JOIN conversation_events AS started INDEXED BY ix_context_turn_started
-                    ON started.conversation_ref={owner_ref} AND started.type='turn.started'
-                   AND json_extract(started.payload,'$.base_leaf_event_id')=+context.event_id
-                  WHERE context.conversation_ref={owner_ref} AND context.seq >= old.seq
-                    AND context.seq < (SELECT seq FROM conversation_events
-                        WHERE conversation_ref={owner_ref} AND type='context.rebased'
-                          AND seq > old.seq ORDER BY seq LIMIT 1)
-                    AND NOT EXISTS (
-                        SELECT 1 FROM conversation_events AS finished
-                        WHERE finished.conversation_ref={owner_ref} AND finished.type='turn.finished'
-                          AND json_extract(finished.payload,'$.turn_id')=+started.event_id))
-              AND NOT EXISTS (
-                  SELECT 1 FROM conversation_events AS context
-                  CROSS JOIN conversation_events AS started INDEXED BY ix_context_request_started
-                    ON started.conversation_ref={owner_ref} AND started.type='request.started'
-                   AND json_extract(started.payload,'$.context_leaf_event_id')=+context.event_id
-                  WHERE context.conversation_ref={owner_ref} AND context.seq >= old.seq
-                    AND context.seq < (SELECT seq FROM conversation_events
-                        WHERE conversation_ref={owner_ref} AND type='context.rebased'
-                          AND seq > old.seq ORDER BY seq LIMIT 1)
-                    AND NOT EXISTS (
-                        SELECT 1 FROM conversation_events AS finished
-                        WHERE finished.conversation_ref={owner_ref} AND finished.type='request.finished'
-                          AND json_extract(finished.payload,'$.request_id')=+started.event_id))"""
+                  ORDER BY seq DESC LIMIT 1){active_checks}"""
         if limit is None:
             sql = f"""UPDATE conversation_events AS old INDEXED BY ix_context_rebased_live
             SET payload=NULL
