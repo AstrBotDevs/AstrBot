@@ -1187,7 +1187,7 @@ class TestContextManager:
 
 @pytest.mark.asyncio
 async def test_compression_failure_falls_back_proportionally_without_losing_latest():
-    """Built-in LLM summary 413 and throwing/mutating compressors drop only needed old rounds."""
+    """LLM summary 413 and raising/mutating compressors drop only needed old rounds."""
     provider = MagicMock()
     provider.provider_config = {"id": "p"}
     provider.get_model.return_value = "m"
@@ -1198,16 +1198,12 @@ async def test_compression_failure_falls_back_proportionally_without_losing_late
         for role in ("user", "assistant")
     ]
 
-    # Built-in LLMSummaryCompressor returns messages unchanged on 413; proportional
-    # scaling from trusted_token_usage=100 drops 3 of 5 rounds (<= 50 * 0.82 = 41).
-    mgr = ContextManager(
+    res = await ContextManager(
         ContextConfig(max_context_tokens=50, llm_compress_provider=provider)
-    )
-    res = await mgr.process(messages, trusted_token_usage=100)
+    ).process(messages, trusted_token_usage=100)
     assert provider.text_chat.await_count == 1
     assert res == messages[-4:]
 
-    # Throwing compressor that mutates its input list still triggers fallback safely.
     class MutatingFailingCompressor:
         calls = 0
 
@@ -1220,14 +1216,7 @@ async def test_compression_failure_falls_back_proportionally_without_losing_late
             return tokens > max_tokens
 
     comp = MutatingFailingCompressor()
-    big = [
-        Message(role=role, content=f"{role[0] * 40}{i}")
-        for i in range(5)
-        for role in ("user", "assistant")
-    ]
     res2 = await ContextManager(
         ContextConfig(max_context_tokens=50, custom_compressor=comp)
-    ).process(big)
-    assert comp.calls == 1
-    assert res2[-2:] == big[-2:]
-    assert len(res2) < len(big)
+    ).process(messages, trusted_token_usage=100)
+    assert comp.calls == 1 and res2 == messages[-4:]

@@ -71,9 +71,14 @@ class ContextManager:
                 self.revision += 1
                 if trusted_token_usage > 0:
                     before = self.token_counter.count_tokens(messages)
-                    after = self.token_counter.count_tokens(result)
                     trusted_token_usage = (
-                        int(trusted_token_usage * after / before) if before > 0 else 0
+                        int(
+                            trusted_token_usage
+                            * self.token_counter.count_tokens(result)
+                            / before
+                        )
+                        if before > 0
+                        else 0
                     )
 
             # 2. 基于 token 的压缩
@@ -117,16 +122,11 @@ class ContextManager:
         logger.debug("Compress triggered, starting compression...")
 
         original_messages = list(messages)
-        local_tokens_before = self.token_counter.count_tokens(original_messages)
-        compression_failed = False
         try:
-            # Pass a shallow copy so a failing compressor that mutates the list
-            # cannot corrupt the fallback input.
             messages = await self.compressor(list(original_messages))
         except ConversationPersistenceError:
             raise
         except Exception as e:
-            compression_failed = True
             messages = original_messages
             logger.error(
                 "Context compression failed, dropping the oldest rounds instead: %s",
@@ -136,15 +136,10 @@ class ContextManager:
 
         # double check
         local_tokens = self.token_counter.count_tokens(messages)
-        unchanged = compression_failed or messages == original_messages
-        # When compression failed or returned the history unchanged, scale local
-        # estimates proportionally to prev_tokens so fallback dropping reflects
-        # provider usage without charging the full historical gap to every drop.
+        unchanged = messages == original_messages
         scale = (
-            prev_tokens / local_tokens_before
-            if unchanged
-            and prev_tokens > local_tokens_before
-            and local_tokens_before > 0
+            prev_tokens / local_tokens
+            if unchanged and prev_tokens > local_tokens > 0
             else 1.0
         )
         tokens_after_summary = (
@@ -203,7 +198,7 @@ class ContextManager:
                 remaining_local = self.token_counter.count_tokens(messages)
             if scale > 1.0:
                 tokens = int(remaining_local * scale)
-            elif unchanged and prev_tokens > local_tokens_before == 0 and rounds:
+            elif unchanged and prev_tokens > local_tokens == 0:
                 tokens = int(prev_tokens * (len(rounds) - dropped_rounds) / len(rounds))
             else:
                 tokens = remaining_local
