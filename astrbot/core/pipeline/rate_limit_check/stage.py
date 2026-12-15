@@ -1,5 +1,7 @@
 import asyncio
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 
 from astrbot.core import logger
@@ -23,6 +25,8 @@ class RateLimitStage(Stage):
         self.event_timestamps: defaultdict[str, deque[datetime]] = defaultdict(deque)
         # 为每个会话设置一个锁，避免并发冲突
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._in_flight: Counter[str] = Counter()
+        self._next_cleanup: datetime | None = None
         # 限流参数
         self.rate_limit_count: int = 0
         self.rate_limit_time: timedelta = timedelta(0)
@@ -38,6 +42,33 @@ class RateLimitStage(Stage):
         self.rl_strategy = ctx.astrbot_config["platform_settings"]["rate_limit"][
             "strategy"
         ]  # stall or discard
+
+    @asynccontextmanager
+    async def _session_window(self, umo: str) -> AsyncIterator[deque[datetime]]:
+        """Retire idle windows and keep one lock per session through handoffs."""
+        now = datetime.now()
+        if self._next_cleanup is None or now >= self._next_cleanup:
+            self._next_cleanup = now + self.rate_limit_time
+            cutoff = now - self.rate_limit_time
+            expired = [
+                key
+                for key, timestamps in self.event_timestamps.items()
+                if key not in self._in_flight
+                and (not timestamps or timestamps[-1] < cutoff)
+            ]
+            for key in expired:
+                del self.event_timestamps[key]
+                del self.locks[key]
+
+        # A released lock can still have a waiter that has not resumed yet.
+        self._in_flight[umo] += 1
+        try:
+            async with self.locks[umo]:
+                yield self.event_timestamps[umo]
+        finally:
+            self._in_flight[umo] -= 1
+            if not self._in_flight[umo]:
+                del self._in_flight[umo]
 
     async def process(
         self,
@@ -58,11 +89,10 @@ class RateLimitStage(Stage):
 
         umo = event.unified_msg_origin
 
-        async with self.locks[umo]:  # 确保同一会话不会并发修改队列
+        async with self._session_window(umo) as timestamps:
             now = datetime.now()
             # 检查并处理限流，可能需要多次检查直到满足条件
             while True:
-                timestamps = self.event_timestamps[umo]
                 self._remove_expired_timestamps(timestamps, now)
 
                 if self.rate_limit_count <= 0:

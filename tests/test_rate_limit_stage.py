@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime as real_datetime
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 
@@ -64,6 +65,27 @@ async def test_different_platforms_do_not_share_rate_limit_state():
 
 
 @pytest.mark.asyncio
+async def test_cleanup_reclaims_idle_sessions_and_preserves_active_limits():
+    """An expired session should be reclaimed even if it never sends again."""
+    limiter = rate_limit_stage.RateLimitStage()
+    limiter.rate_limit_count = 1
+    limiter.rate_limit_time = timedelta(seconds=60)
+    limiter.rl_strategy = "discard"
+    with patch.object(rate_limit_stage, "datetime") as clock:
+        clock.now.return_value = real_datetime(2026, 1, 1)
+        await limiter.process(FakeEvent(unified_msg_origin="idle"))
+        clock.now.return_value += timedelta(seconds=45)
+        await limiter.process(FakeEvent())
+        clock.now.return_value += timedelta(seconds=20)
+        repeated = FakeEvent()
+        await limiter.process(repeated)
+
+    assert repeated.stopped
+    assert set(limiter.event_timestamps) == {FakeEvent.unified_msg_origin}
+    assert set(limiter.locks) == {FakeEvent.unified_msg_origin}
+
+
+@pytest.mark.asyncio
 async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch):
     """Ensure queued events do not reuse timestamps captured before lock waits."""
     virtual_seconds = 0.0
@@ -94,6 +116,8 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
         target_time = virtual_seconds + duration
         await real_sleep(0)
         virtual_seconds = target_time
+        # Trigger cleanup while this session still has queued requests.
+        await limiter.process(FakeEvent(unified_msg_origin="other"))
 
     monkeypatch.setattr(rate_limit_stage, "datetime", FakeDateTime)
     monkeypatch.setattr(rate_limit_stage.asyncio, "sleep", fake_sleep)
