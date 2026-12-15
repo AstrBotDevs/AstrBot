@@ -18,7 +18,7 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Trace | Data & Logs → Trace |
 | Config → Normal Config | Config → Select a profile |
 | Config → System Config | System Settings → General, Appearance, Network, or Security, depending on the setting |
-| `message_ingress` in `data/cmd_config.json` | System Settings → General → [Message Queue and Concurrency Control](../platform/start.md#message-queue-and-concurrency-control) |
+| `message_ingress` in `data/cmd_config.json` | System Settings → General → Message Queue and Concurrency Control |
 | Commands / Command Management | Extensions → Handlers → Command |
 | Standalone MCP / Skills entries | Extensions → MCP Servers / Skills |
 | System Settings → General → Cache → Export diagnostics | System Settings → Maintenance → Diagnostics → Export diagnostics |
@@ -113,7 +113,7 @@ Select `Config` in the sidebar, then choose the profile to edit from the selecto
 - In `AI`, built-in AI settings have `Model`, `Persona`, `Capabilities`, and `Advanced` tabs. Use `… → Change execution mode` beside the AI heading to connect a third-party agent.
 - In `AI → Capabilities`, settings appear in this order: Web Search, Agent Computer Use, Subagents, Knowledge Base, and Proactive Agent.
 - `Access Control` contains administrator IDs and the session whitelist, including whitelist logs and administrator exemptions.
-- `Platforms & Messages` contains message triggers, session isolation, [session rate limits](../platform/start.md#session-rate-limits), and delivery settings.
+- `Platforms & Messages` contains message triggers, session isolation, session rate limits, and delivery settings.
 - `Plugin` selects the plugins enabled for this profile. To edit an individual plugin's parameters, open `Extensions` and click that plugin's gear icon (`Extension Config`).
 - `Ext.` contains segmented reply, group chat context, and text-to-image settings (output toggle, word count threshold, rendering strategy, service endpoint, and custom templates).
 
@@ -149,7 +149,7 @@ Global settings are under `System Settings` at the bottom of the sidebar:
 
 The page title and section navigation stay fixed while only the settings pane on the right scrolls.
 
-- `General` covers the time zone, external callback address, [Message Queue and Concurrency Control](../platform/start.md#message-queue-and-concurrency-control), logs, cache, and the user experience improvement program. Below `Cache`, find `User Experience Improvement Program` and turn on `Disable User Experience Improvement Program` to stop uploading usage statistics.
+- `General` covers the time zone, external callback address, Message Queue and Concurrency Control, logs, cache, and the user experience improvement program. Below `Cache`, find `User Experience Improvement Program` and turn on `Disable User Experience Improvement Program` to stop uploading usage statistics.
 - `Appearance`: theme colors.
 - `Network`: HTTP proxy, Python package sources, and GitHub proxy. For the address to use when AstrBot runs in Docker, see [Deploy with Docker](../deploy/astrbot/docker.md).
 - `Security`: WebUI HTTPS, login rate limits, and TOTP.
