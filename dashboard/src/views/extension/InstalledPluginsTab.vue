@@ -86,6 +86,7 @@ const {
   paginatedPlugins,
   updatableExtensions,
   savingUpdateReminders,
+  isSavingUpdateReminder,
   toggleUpdateReminder,
   toast,
   getExtensions,
@@ -320,7 +321,7 @@ const togglePinnedExtension = (extension) => {
                   variant="tonal"
                   class="mr-2"
                   prepend-icon="mdi-bell-outline"
-                  :disabled="savingUpdateReminders.has(plugin.root_dir_name) || updatingAll"
+                  :disabled="isSavingUpdateReminder(plugin) || updatingAll"
                   @click="toggleUpdateReminder(plugin)"
                 >
                   {{ tm("card.actions.restoreUpdateReminder") }}
@@ -377,7 +378,7 @@ const togglePinnedExtension = (extension) => {
             <ExtensionCard
               :extension="extension"
               :is-pinned="isPinnedExtension(extension)"
-              :saving-update-reminder="savingUpdateReminders.has(extension.failed ? extension.root_dir_name : extension.name) || updatingAll"
+              :saving-update-reminder="isSavingUpdateReminder(extension) || updatingAll"
               @click="openPluginDetail(extension)"
               @toggle-pin="togglePinnedExtension(extension)"
               @configure="openExtensionConfig(extension.name)"

@@ -7,7 +7,9 @@ import os
 import re
 import ssl
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -2035,13 +2037,10 @@ class PluginService:
         plugin = self.find_plugin_by_name(plugin_name)
         root_dir_name = plugin.root_dir_name if plugin else None
         async with self._plugin_update_lock(root_dir_name or plugin_name):
-            await self._uninstall_with_reminder_cleanup(
-                root_dir_name if plugin and not plugin.reserved else None,
-                self.plugin_manager.uninstall_plugin,
-                plugin_name,
-                delete_config=delete_config,
-                delete_data=delete_data,
-            )
+            async with self._clear_reminder_on_uninstall(plugin):
+                await self.plugin_manager.uninstall_plugin(
+                    plugin_name, delete_config=delete_config, delete_data=delete_data
+                )
             await self.remove_plugin_install_source(root_dir_name)
         await self.sync_skills_after_plugin_change()
         logger.info(f"Uninstalled plugin {plugin_name} successfully.")
@@ -2059,13 +2058,10 @@ class PluginService:
         logger.info(f"Uninstalling failed plugin {dir_name}")
         async with self._plugin_update_lock(dir_name):
             plugin = self.get_failed_plugin_metadata(dir_name)
-            await self._uninstall_with_reminder_cleanup(
-                dir_name if plugin and not plugin.reserved else None,
-                self.plugin_manager.uninstall_failed_plugin,
-                dir_name,
-                delete_config=delete_config,
-                delete_data=delete_data,
-            )
+            async with self._clear_reminder_on_uninstall(plugin):
+                await self.plugin_manager.uninstall_failed_plugin(
+                    dir_name, delete_config=delete_config, delete_data=delete_data
+                )
         await self.sync_skills_after_plugin_change()
         logger.info(f"Uninstalled failed plugin {dir_name} successfully.")
         return None, "卸载成功"
@@ -2081,38 +2077,31 @@ class PluginService:
         logger.info(f"Updated plugin {plugin_name} successfully.")
         return None, "更新成功。"
 
-    async def _uninstall_with_reminder_cleanup(
-        self,
-        directory: str | None,
-        uninstall: Callable[..., Awaitable[None]],
-        plugin_id: str,
-        *,
-        delete_config: bool,
-        delete_data: bool,
-    ) -> None:
-        ignored = bool(directory and await self._is_update_reminder_ignored(directory))
-        if directory and ignored:
-            await self._write_update_reminder(directory, ignored=False)
+    @asynccontextmanager
+    async def _clear_reminder_on_uninstall(
+        self, plugin: StarMetadata | None
+    ) -> AsyncIterator[None]:
+        directory = plugin.root_dir_name if plugin and not plugin.reserved else None
+        if not directory or not await self._is_update_reminder_ignored(directory):
+            yield
+            return
+
+        await self._write_update_reminder(directory, ignored=False)
         try:
-            await uninstall(
-                plugin_id, delete_config=delete_config, delete_data=delete_data
-            )
+            yield
         except (Exception, asyncio.CancelledError):
-            if directory and ignored:
-                try:
-                    store = Path(self.plugin_manager.plugin_store_path)
-                    if any(
-                        entry.name == directory
-                        and not entry.is_symlink()
-                        and not entry.is_junction()
-                        and entry.is_dir()
-                        for entry in store.iterdir()
-                    ):
-                        await self._write_update_reminder(directory, ignored=True)
-                except Exception:
-                    logger.exception(
-                        "Failed to restore update reminder for %s", directory
-                    )
+            try:
+                store = Path(self.plugin_manager.plugin_store_path)
+                if any(
+                    entry.name == directory
+                    and not entry.is_symlink()
+                    and not entry.is_junction()
+                    and entry.is_dir()
+                    for entry in store.iterdir()
+                ):
+                    await self._write_update_reminder(directory, ignored=True)
+            except Exception:
+                logger.exception("Failed to restore update reminder for %s", directory)
             raise
 
     async def _apply_plugin_update(self, plugin_id: str, proxy: str) -> bool:
@@ -2203,20 +2192,19 @@ class PluginService:
             else:
                 results.append(result)
 
-        failed = [result for result in results if result["status"] == "error"]
-        skipped = sum(result["status"] == "skipped" for result in results)
-        attempted = len(results) - skipped
-        if len(failed) < attempted:
+        counts = Counter(result["status"] for result in results)
+        if counts["ok"]:
             await self.sync_skills_after_plugin_change()
-        message = (
-            "批量更新完成，全部成功。"
-            if not failed
-            else f"批量更新完成，其中 {len(failed)}/{attempted} 个插件失败。"
-        )
+        failed, skipped = counts["error"], counts["skipped"]
+        attempted = len(results) - skipped
         if skipped:
             message = f"批量更新结束，跳过 {skipped} 个已忽略更新提醒的插件。"
             if failed:
-                message += f"实际尝试更新的插件中有 {len(failed)}/{attempted} 个失败。"
+                message += f"实际尝试更新的插件中有 {failed}/{attempted} 个失败。"
+        elif failed:
+            message = f"批量更新完成，其中 {failed}/{attempted} 个插件失败。"
+        else:
+            message = "批量更新完成，全部成功。"
 
         return {"results": results}, message
 

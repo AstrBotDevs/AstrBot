@@ -407,9 +407,12 @@ export const useExtensionPage = (initialTab = "installed") => {
   );
 
   let pluginListRequest = 0;
+  const getInstalledPluginId = (ext) => ext.failed ? ext.root_dir_name : ext.name;
   const savingUpdateReminders = reactive(new Set());
+  const isSavingUpdateReminder = (ext) => savingUpdateReminders.has(getInstalledPluginId(ext));
+
   const toggleUpdateReminder = async (extension) => {
-    const pluginId = extension.failed ? extension.root_dir_name : extension.name;
+    const pluginId = getInstalledPluginId(extension);
     if (savingUpdateReminders.has(pluginId) || updatingAll.value || updateSubmitting.value) return;
     const ignored = !extension.update_reminder_ignored;
     savingUpdateReminders.add(pluginId);
@@ -808,7 +811,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const updateExtension = async (extensionName, options = {}) => {
     if (updatingAll.value || updateSubmitting.value) return;
     const ext = getInstalledExtension(extensionName, options.failedDirName);
-    if (!ext || ext.update_reminder_ignored || savingUpdateReminders.has(ext.failed ? ext.root_dir_name : ext.name)) return;
+    if (!ext || ext.update_reminder_ignored || isSavingUpdateReminder(ext)) return;
 
     const failedDirName = ext.failed ? ext.root_dir_name : null;
     const { repoUrl, needsSourceSelection } = buildUpdateContext(ext);
@@ -845,12 +848,12 @@ export const useExtensionPage = (initialTab = "installed") => {
       updatingAll.value ||
       !ext ||
       ext.update_reminder_ignored ||
-      savingUpdateReminders.has(ext.failed ? ext.root_dir_name : ext.name)
+      isSavingUpdateReminder(ext)
     ) return;
 
     updateSubmitting.value = true;
     try {
-      const res = await pluginApi.update(ext.failed ? ext.root_dir_name : ext.name, {
+      const res = await pluginApi.update(getInstalledPluginId(ext), {
         proxy: getUpdateDownloadUrl(ext)
           ? ""
           : getRepositoryProxy(ext.repo || ext.install_source?.repo),
@@ -896,7 +899,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     updateAllError.value = "";
     try {
       const res = await pluginApi.updateMany({
-        plugin_ids: targets.map((ext) => ext.failed ? ext.root_dir_name : ext.name),
+        plugin_ids: targets.map(getInstalledPluginId),
         proxy: getSelectedGitHubProxy(),
       });
 
@@ -1620,7 +1623,7 @@ export const useExtensionPage = (initialTab = "installed") => {
               market_plugin_id: candidate.market_plugin_id,
             };
       const res = await pluginApi.bindSource(
-        extension.failed ? extension.root_dir_name : extension.name,
+        getInstalledPluginId(extension),
         payload,
       );
       if (res.data.status === "error") {
@@ -2389,6 +2392,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     paginatedPlugins,
     updatableExtensions,
     savingUpdateReminders,
+    isSavingUpdateReminder,
     toggleUpdateReminder,
     toast,
     getExtensions,
