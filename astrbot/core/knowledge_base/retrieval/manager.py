@@ -292,8 +292,10 @@ class RetrievalManager:
         Args:
             query: 查询文本
             kb_ids: 知识库 ID 列表
+            kb_id_helper_map: Loaded helpers keyed by knowledge base ID.
+            top_k_fusion: Maximum number of candidates to pass to reranking.
             top_m_final: 最终返回数量
-            enable_rerank: 是否启用 Rerank
+            dense_weight: Request default for knowledge bases without an override.
 
         Returns:
             List[RetrievalResult]: 检索结果列表
@@ -303,11 +305,14 @@ class RetrievalManager:
             return []
 
         kb_options: dict = {}
+        kb_weights: dict[str, float] = {}
         new_kb_ids = []
         for kb_id in kb_ids:
             kb_helper = kb_id_helper_map.get(kb_id)
             if kb_helper:
                 kb = kb_helper.kb
+                if kb.dense_weight is not None:
+                    kb_weights[kb_id] = kb.dense_weight
                 kb_options[kb_id] = {
                     "top_k_dense": kb.top_k_dense or 50,
                     "top_k_sparse": kb.top_k_sparse or 50,
@@ -352,6 +357,7 @@ class RetrievalManager:
             sparse_results=sparse_results,
             top_k=top_k_fusion,
             dense_weight=dense_weight,
+            kb_weights=kb_weights,
         )
         time_end = time.time()
         logger.debug(

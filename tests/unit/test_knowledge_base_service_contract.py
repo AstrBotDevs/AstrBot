@@ -276,7 +276,7 @@ async def kb_service(tmp_path, monkeypatch):
     )
     manager = kb_mgr.KnowledgeBaseManager(providers)
     try:
-        await manager._init_kb_database()
+        await manager.initialize()
         yield make_service(manager)
     finally:
         await manager.terminate()
@@ -300,6 +300,37 @@ async def test_dense_weight_preserves_zero_and_can_revert_to_inheritance(kb_serv
     assert page["items"][0]["dense_weight"] is None
     stored = await kb_service.get_kb_manager().kb_db.get_kb_by_id(kb_id)
     assert stored.dense_weight is None
+
+
+@pytest.mark.asyncio
+async def test_retrieval_keeps_kb_overrides_and_request_defaults_isolated(kb_service):
+    manager = kb_service.get_kb_manager()
+    for name, weight in (("a", 0.8), ("b", None), ("c", 0.0)):
+        helper = await manager.create_kb(
+            name, embedding_provider_id="embedding-1", dense_weight=weight
+        )
+        await helper.upload_document(
+            f"{name}.txt",
+            None,
+            "txt",
+            pre_chunked_text=[f"match {name}", f"chunk {name}", f"extra {name}"],
+        )
+
+    # The "chunk" hits have identical embeddings and no lexical match.
+    async def scores(default):
+        result = await manager.retrieve(
+            "match", ["a", "b", "c"], top_m_final=9, dense_weight=default
+        )
+        return {
+            r["kb_name"]: r["score"]
+            for r in result["results"]
+            if r["content"].startswith("chunk ")
+        }
+
+    first, second = await asyncio.gather(scores(0.6), scores(0.0))
+    assert first == pytest.approx({"a": 0.8, "b": 0.6, "c": 0.0})
+    assert second == pytest.approx({"a": 0.8, "b": 0.0, "c": 0.0})
+    assert await scores(None) == pytest.approx({"a": 0.8, "b": 0.9, "c": 0.0})
 
 
 @pytest.mark.asyncio

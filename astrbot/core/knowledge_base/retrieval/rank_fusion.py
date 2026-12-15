@@ -61,6 +61,7 @@ class RankFusion:
         sparse_results: list[SparseResult],
         top_k: int = 20,
         dense_weight: float | None = None,
+        kb_weights: dict[str, float] | None = None,
     ) -> list[FusedResult]:
         """融合稠密和稀疏检索结果。
 
@@ -73,9 +74,14 @@ class RankFusion:
             dense_results: 稠密检索结果
             sparse_results: 稀疏检索结果
             top_k: 返回结果数量
+            dense_weight: Request default, falling back to the instance weight.
+            kb_weights: Dense weight overrides keyed by knowledge base ID.
 
         Returns:
             List[FusedResult]: 融合后的结果列表
+
+        Raises:
+            ValueError: If a dense weight is outside the inclusive range [0, 1].
 
         """
         if top_k <= 0:
@@ -140,11 +146,23 @@ class RankFusion:
         fusion_scores: dict[str, float] = {}
         rrf_scores: dict[str, float] = {}
 
-        weight = self.dense_weight if dense_weight is None else dense_weight
-        if not 0 <= weight <= 1:
+        default_weight = self.dense_weight if dense_weight is None else dense_weight
+        if not 0 <= default_weight <= 1:
             raise ValueError("dense_weight must be between 0 and 1")
+        if kb_weights and any(not 0 <= w <= 1 for w in kb_weights.values()):
+            raise ValueError("dense_weight in kb_weights must be between 0 and 1")
 
         for identifier in all_chunk_ids:
+            weight = default_weight
+            if kb_weights:
+                sparse = chunk_id_to_sparse.get(identifier)
+                kb_id = (
+                    sparse.kb_id
+                    if sparse is not None
+                    else dense_metadata[identifier]["kb_id"]
+                )
+                weight = kb_weights.get(kb_id, default_weight)
+
             fusion_scores[identifier] = weight * normalized_dense.get(
                 identifier, 0.0
             ) + (1 - weight) * normalized_sparse.get(identifier, 0.0)
