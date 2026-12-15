@@ -295,9 +295,6 @@
     },
     "permissions": {
       "skipped": "已跳过 {count} 个插件，其他更新已完成。",
-      "rollback": "回退到 {version}",
-      "rollbackNotice": "将恢复上一版代码、依赖和配置，覆盖升级后修改的配置。插件数据不会回退。请确认旧版能读取当前数据，且已有备份。",
-      "restored": "已回退到 {version}。",
       "changes": "新增或变更的权限",
       "inProcess": "进程内运行",
       "inProcessNotice": "此插件与 AstrBot 在同一进程中运行，可直接访问 Core 的接口和数据。请只安装来自可信来源的插件。",
