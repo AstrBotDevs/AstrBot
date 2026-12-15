@@ -420,11 +420,7 @@ class StatService:
                 result.update(
                     {
                         "message_count": total_messages,
-                        "range_message_count": sum(row[1] for row in rows),
                         "message_time_series": message_time_based_stats,
-                        "range_start": start_time,
-                        "range_end": now,
-                        "bucket_seconds": bucket_step,
                         "platform": [
                             {
                                 "name": platform_id,

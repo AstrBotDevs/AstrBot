@@ -87,7 +87,7 @@
               <div class="card-head-actions">
                 <div class="section-metric">
                   <span class="metric-label">{{ t('messageTrend.totalMessages', { range: rangeLabel }) }}</span>
-                  <span class="metric-value">{{ formatNumber(baseStats?.range_message_count ?? 0) }}</span>
+                  <span class="metric-value">{{ formatNumber(rangeMessageCount) }}</span>
                 </div>
               </div>
             </div>
@@ -303,8 +303,6 @@ interface RunningStats {
 
 interface BaseStatsResponse {
   message_count: number
-  // Messages within the current window (follows the selected range)
-  range_message_count: number
   platform_count: number
   platform: Array<{
     name: string
@@ -671,6 +669,15 @@ const overviewCards = computed(() => [
     icon: 'mdi-timer-outline'
   }
 ])
+
+// Messages inside the selected window: derived from the time series so the
+// backend can keep its original response field set.
+const rangeMessageCount = computed(() =>
+  (baseStats.value?.message_time_series ?? []).reduce(
+    (sum, [, count]) => sum + count,
+    0
+  )
+)
 
 const messageChartSeries = computed<ChartSeries>(() => [
   {

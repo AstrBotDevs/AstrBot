@@ -188,8 +188,8 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
 
     # Global total counts every row, including the one outside the window.
     assert result["message_count"] == 21
-    # range_message_count only counts records inside the current window
-    assert result["range_message_count"] == 17
+    # Windowed message totals are reflected in the platform breakdown below;
+    # the response keeps upstream's exact field set (no range_* top-level keys).
 
     # Windowed per-instance sums include the adapter type for icon lookup.
     platform = {
@@ -221,10 +221,6 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
         "plugin_count",
         "plugins",
         "message_time_series",
-        "range_message_count",
-        "range_start",
-        "range_end",
-        "bucket_seconds",
         "running",
         "memory",
         "cpu_percent",
@@ -302,11 +298,13 @@ async def test_get_stat_full_window_uses_daily_buckets(temp_db):
 
     result = await _make_service(temp_db).get_stat(0)
 
-    assert result["bucket_seconds"] == 86400
-    assert result["range_start"] <= int((now - timedelta(days=10)).timestamp()) + 1
-    assert len(result["message_time_series"]) >= 10
+    series = result["message_time_series"]
+    # Daily buckets: consecutive bucket ends are one day apart.
+    assert len(series) >= 2
+    assert all(b - a == 86400 for (a, _), (b, _) in zip(series, series[1:]))
+    assert len(series) >= 10
     # Every record in the window must appear on the chart; bucketing must not drop data.
-    assert sum(count for _, count in result["message_time_series"]) == 6
+    assert sum(count for _, count in series) == 6
 
 
 @pytest.mark.asyncio
@@ -322,9 +320,10 @@ async def test_get_stat_month_window_uses_daily_buckets(temp_db):
 
     result = await _make_service(temp_db).get_stat(30 * 86400)
 
-    assert result["bucket_seconds"] == 86400
-    assert len(result["message_time_series"]) == 30
-    assert sum(count for _, count in result["message_time_series"]) == 5
+    series = result["message_time_series"]
+    assert len(series) == 30
+    assert all(b - a == 86400 for (a, _), (b, _) in zip(series, series[1:]))
+    assert sum(count for _, count in series) == 5
 
 
 @pytest.mark.asyncio
@@ -357,8 +356,8 @@ async def test_get_stat_excludes_records_after_end_ts(temp_db):
 
     result = await _make_service(temp_db).get_stat(3600, int(time.time()) - 3600)
 
-    assert result["range_message_count"] == 0
     assert sum(count for _, count in result["message_time_series"]) == 0
+    assert all(entry["count"] == 0 for entry in result["platform"])
 
 
 @pytest.mark.asyncio
