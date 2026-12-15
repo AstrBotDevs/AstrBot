@@ -9,6 +9,7 @@ from astrbot.core.agent.runtime import (
     AgentTurn,
     InputReceipt,
 )
+from astrbot.core.message.components import File, Image, Record, Reply, Video
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 _FOLLOW_UP_ORDER_STATE: dict[str, dict[str, object]] = {}
@@ -160,9 +161,18 @@ def try_capture_follow_up(
 
     Returns:
         A capture to await, or None when this input must open a separate turn.
+        Inputs carrying media, directly or in a quoted message, always open a
+        separate turn because steering only forwards text and would drop them.
     """
     if turn is None or event.get_extra("agent_stop_requested"):
         return None
+    media = (Image, File, Record, Video)
+    for component in event.message_obj.message:
+        if isinstance(component, media) or (
+            isinstance(component, Reply)
+            and any(isinstance(quoted, media) for quoted in component.chain or [])
+        ):
+            return None
     receipt = turn.steer(
         AgentInput(
             event=event,
