@@ -2,7 +2,8 @@ import asyncio
 from collections import Counter, defaultdict, deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import timedelta
+from time import monotonic
 
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import RateLimitStrategy
@@ -22,11 +23,11 @@ class RateLimitStage(Stage):
 
     def __init__(self) -> None:
         # 存储每个会话的请求时间队列
-        self.event_timestamps: defaultdict[str, deque[datetime]] = defaultdict(deque)
+        self.event_timestamps: defaultdict[str, deque[float]] = defaultdict(deque)
         # 为每个会话设置一个锁，避免并发冲突
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._in_flight: Counter[str] = Counter()
-        self._next_cleanup: datetime | None = None
+        self._next_cleanup: float | None = None
         # 限流参数
         self.rate_limit_count: int = 0
         self.rate_limit_time: timedelta = timedelta(0)
@@ -44,12 +45,13 @@ class RateLimitStage(Stage):
         ]  # stall or discard
 
     @asynccontextmanager
-    async def _session_window(self, umo: str) -> AsyncIterator[deque[datetime]]:
+    async def _session_window(self, umo: str) -> AsyncIterator[deque[float]]:
         """Retire idle windows and keep one lock per session through handoffs."""
-        now = datetime.now()
+        now = monotonic()
         if self._next_cleanup is None or now >= self._next_cleanup:
-            self._next_cleanup = now + self.rate_limit_time
-            cutoff = now - self.rate_limit_time
+            window = self.rate_limit_time.total_seconds()
+            self._next_cleanup = now + window
+            cutoff = now - window
             expired = [
                 key
                 for key, timestamps in self.event_timestamps.items()
@@ -90,9 +92,9 @@ class RateLimitStage(Stage):
         umo = event.unified_msg_origin
 
         async with self._session_window(umo) as timestamps:
-            now = datetime.now()
             # 检查并处理限流，可能需要多次检查直到满足条件
             while True:
+                now = monotonic()
                 self._remove_expired_timestamps(timestamps, now)
 
                 if self.rate_limit_count <= 0:
@@ -100,8 +102,8 @@ class RateLimitStage(Stage):
                 if len(timestamps) < self.rate_limit_count:
                     timestamps.append(now)
                     break
-                next_window_time = timestamps[0] + self.rate_limit_time
-                stall_duration = (next_window_time - now).total_seconds() + 0.3
+                next_window_time = timestamps[0] + self.rate_limit_time.total_seconds()
+                stall_duration = next_window_time - now + 0.3
 
                 match self.rl_strategy:
                     case RateLimitStrategy.STALL.value:
@@ -111,7 +113,6 @@ class RateLimitStage(Stage):
                             "rate-limit policy.",
                         )
                         await asyncio.sleep(stall_duration)
-                        now = datetime.now()
                     case RateLimitStrategy.DISCARD.value:
                         logger.info(
                             f"Session {umo} was rate-limited. This request was "
@@ -122,16 +123,10 @@ class RateLimitStage(Stage):
 
     def _remove_expired_timestamps(
         self,
-        timestamps: deque[datetime],
-        now: datetime,
+        timestamps: deque[float],
+        now: float,
     ) -> None:
-        """移除时间窗口外的时间戳。
-
-        Args:
-            timestamps (Deque[datetime]): 当前会话的时间戳队列。
-            now (datetime): 当前时间，用于计算过期时间。
-
-        """
-        expiry_threshold: datetime = now - self.rate_limit_time
+        """Drop requests older than one window in monotonic seconds."""
+        expiry_threshold = now - self.rate_limit_time.total_seconds()
         while timestamps and timestamps[0] < expiry_threshold:
             timestamps.popleft()
