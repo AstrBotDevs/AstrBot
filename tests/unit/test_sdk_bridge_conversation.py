@@ -11,11 +11,15 @@ from astrbot.core.star.sdk_bridge.services.conversation import (
     ConversationReadService,
     ConversationWriteService,
 )
+from tests.test_plugin_manager import resource_preferences as resource_preferences
 from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 
 @pytest.mark.asyncio
-async def test_bridge_conversation_end_to_end(tmp_path, database):
+async def test_bridge_conversation_end_to_end(
+    tmp_path, database, monkeypatch, resource_preferences
+):
+    monkeypatch.setattr("astrbot.core.conversation_mgr.sp", resource_preferences)
     root = tmp_path / "conversation_bridge_e2e"
     write_sdk_plugin(
         root,
