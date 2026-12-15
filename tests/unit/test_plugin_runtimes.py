@@ -46,7 +46,7 @@ async def manager(temp_data_dir, monkeypatch, mock_context, resource_preferences
     monkeypatch.setattr(star_handlers_registry, "_handlers", [])
     monkeypatch.setattr(star_handlers_registry, "star_handlers_map", {})
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.sync_command_configs", AsyncMock()
+        "astrbot.core.star.star_manager.sync_command_configs", AsyncMock(return_value={})
     )
     monkeypatch.setattr(
         "astrbot.core.star.runtime.sdk._asset_root",
@@ -152,6 +152,145 @@ class TestPlugin(Star):
     await manager._unbind_plugin(consumer.name, native)
     assert not handlers(native) and native not in sys.modules
     assert handlers(sdk) == [restarted_ping] and star_map[sdk].initialized
+
+
+@pytest.mark.asyncio
+async def test_background_start_limits_local_runners_and_cancels_pending_work(
+    manager: PluginManager, monkeypatch
+):
+    """An offline Runner must neither stall boot nor consume a local startup slot."""
+    from astrbot.core.star.sdk_bridge.supervisor import ExternalRunnerSupervisor
+
+    root = Path(manager.plugin_store_path)
+    for i in range(5):
+        write_sdk_plugin(
+            root / f"local_{i}",
+            "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
+        )
+    (Path(manager.plugin_config_path) / "sdk_bridge_external.json").write_text(
+        json.dumps(
+            {
+                "listen": "127.0.0.1:0",
+                "plugins": [
+                    {"name": "remote", "plugin_id": "test/remote", "token": "remote"}
+                ],
+            }
+        ),
+        "utf-8",
+    )
+    waiting = asyncio.Event()
+    connect = ExternalRunnerSupervisor._make_client
+    started = asyncio.Queue()
+    active = set()
+
+    async def wait_for_connection(supervisor):
+        waiting.set()
+        return await connect(supervisor)
+
+    async def prepare_env(directory, logger):
+        active.add(directory.name)
+        started.put_nowait(directory.name)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            active.remove(directory.name)
+
+    monkeypatch.setattr(ExternalRunnerSupervisor, "_make_client", wait_for_connection)
+    monkeypatch.setattr("astrbot.core.star.runtime.sdk.ensure_plugin_venv", prepare_env)
+    async with asyncio.timeout(10):
+        try:
+            assert await manager.reload(background=True) == (True, None)
+            await waiting.wait()
+            remote = star_map["sdk_bridge.remote"]
+            assert manager.get_runtime_status(remote)["state"] == "waiting_connection"
+            first = [await started.get() for _ in range(4)]
+            assert active == set(first)
+            plugin = star_map[f"sdk_bridge.{first[0]}"]
+            assert manager.get_runtime_status(plugin)["state"] == "starting"
+            await manager.turn_off_plugin(plugin.name)
+            assert await started.get() not in first
+            assert first[0] not in active
+            assert not plugin.activated and not plugin.initialized
+            assert manager.get_runtime_status(plugin)["state"] == "stopped"
+        finally:
+            await manager.cancel_pending_starts()
+    assert not active and not manager._sdk_listeners
+    assert not manager.failed_plugin_dict
+
+
+@pytest.mark.asyncio
+async def test_background_start_defers_native_consumer_until_sdk_is_ready(
+    manager: PluginManager, monkeypatch, temp_db
+):
+    """Preserve commands and dependent startup across a provider replacement."""
+    from astrbot.core.star import command_management
+
+    await temp_db.initialize()
+    monkeypatch.setattr(command_management, "db_helper", temp_db)
+    monkeypatch.setattr(
+        "astrbot.core.star.star_manager.sync_command_configs",
+        command_management.sync_command_configs,
+    )
+    await temp_db.upsert_command_config(
+        "sdk_bridge.slow_ping", "plugin_slow", "sdk_bridge.slow", "ping", enabled=False
+    )
+    root = Path(manager.plugin_store_path)
+    write_sdk_plugin(
+        root / "slow",
+        """from astrbot_sdk import Star, on
+class TestPlugin(Star):
+    @on.command("ping")
+    async def ping(self, event):
+        yield "pong"
+""",
+        capabilities=[{"id": "message.receive"}],
+    )
+    native = root / "dependent"
+    native.mkdir()
+    (native / "metadata.yaml").write_text(
+        "name: dependent\nauthor: Local\nversion: 1.0.0\ndesc: Native consumer\n"
+        "dependencies:\n  astrbot/plugin_slow: '>=1,<2'\n",
+        "utf-8",
+    )
+    (native / "main.py").write_text(
+        """from astrbot.api.star import Star
+from astrbot.api.event import filter
+
+class Main(Star):
+    @filter.on_astrbot_loaded()
+    async def loaded(self):
+        provider = self.context.get_registered_star("plugin_slow")
+        self.context.get_event_queue().put_nowait(provider.initialized)
+""",
+        "utf-8",
+    )
+    release = asyncio.Event()
+    preparing = asyncio.Event()
+
+    async def prepare_env(directory, logger):
+        preparing.set()
+        await release.wait()
+
+    monkeypatch.setattr("astrbot.core.star.runtime.sdk.ensure_plugin_venv", prepare_env)
+    handlers = star_handlers_registry.get_handlers_by_module_name
+    async with asyncio.timeout(15):
+        try:
+            assert await manager.reload(background=True) == (True, None)
+            consumer = star_map["data.plugins.dependent.main"]
+            assert manager.get_runtime_status(consumer)["state"] == "waiting_dependency"
+            assert not handlers("sdk_bridge.slow")
+            assert manager.context.get_event_queue().empty()
+            await preparing.wait()
+            manager.core_started = True
+            assert await manager.reload("plugin_slow") == (True, None)
+            release.set()
+            assert await manager.context.get_event_queue().get() is True
+            (ping,) = handlers("sdk_bridge.slow")
+            assert not ping.enabled
+            assert consumer.initialized
+            assert not manager.failed_plugin_dict
+        finally:
+            await manager.cancel_pending_starts()
 
 
 @pytest.mark.asyncio
@@ -322,6 +461,9 @@ async def test_external_runtimes_share_listener_until_last_stop(
         )
         assert "first" not in manager.failed_plugin_dict
         assert await asyncio.wait_for(manager.load(), timeout=15) == (True, None)
+        # External slots return immediately. Both real connections must become ready.
+        async with asyncio.timeout(15):
+            assert all(await asyncio.gather(*manager._pending_starts.values()))
         assert len(processes) == 2
         first, second = star_registry
         assert first.runtime_kind is second.runtime_kind is PluginRuntimeKind.SDK

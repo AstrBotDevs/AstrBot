@@ -6,7 +6,7 @@ import { useI18n, useModuleI18n } from "@/i18n/composables";
 
 const props = defineProps<{ pluginId: string }>();
 const { locale } = useI18n();
-const { tm } = useModuleI18n("features/extension");
+const { tm, getRaw } = useModuleI18n("features/extension");
 const status = ref<PluginRuntimeStatus>();
 const expanded = ref(false);
 const loading = ref(false);
@@ -47,6 +47,8 @@ const colors = {
   ready: "success",
   stopped: "secondary",
   starting: "info",
+  waiting_connection: "info",
+  waiting_dependency: "info",
   restarting: "warning",
   disconnected: "error",
   circuit_open: "error",
@@ -63,6 +65,9 @@ const stateLabel = computed(() => {
   }
   return tm(`detail.runtime.states.${state}`);
 });
+const stateHint = computed(
+  () => status.value && getRaw(`detail.runtime.hints.${status.value.state}`),
+);
 const metrics = ["active", "total", "failed", "cancelled"] as const;
 const runner = computed(() => status.value?.runner);
 const error = computed(() => status.value?.last_error);
@@ -113,6 +118,7 @@ function duration(seconds: number) {
         {{ tm("detail.runtime.title") }}
         <v-chip
           v-if="status || unavailable"
+          class="text-wrap h-auto py-1"
           size="small"
           :color="status && !unavailable ? colors[status.state] : 'secondary'"
         >
@@ -127,12 +133,7 @@ function duration(seconds: number) {
       </button>
     </h3>
     <template v-if="expanded && status && !unavailable">
-      <p
-        v-if="['circuit_open', 'disconnected'].includes(status.state)"
-        class="mb-3"
-      >
-        {{ tm(`detail.runtime.hints.${status.state}`) }}
-      </p>
+      <p v-if="stateHint" class="mb-3">{{ stateHint }}</p>
       <dl class="facts">
         <div>
           <dt>{{ tm("detail.runtime.kind") }}</dt>
@@ -271,6 +272,9 @@ button {
   min-height: 40px;
   color: inherit;
   font: inherit;
+}
+.v-chip {
+  min-width: min-content;
 }
 .facts,
 .runner {

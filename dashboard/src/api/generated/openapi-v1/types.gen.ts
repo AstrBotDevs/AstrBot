@@ -622,7 +622,7 @@ export type PluginRepositoryInstallRequest = {
  */
 export type PluginRuntimeStatus = {
     kind: 'in_process' | 'sdk';
-    state: 'starting' | 'ready' | 'restarting' | 'disconnected' | 'circuit_open' | 'stopped' | 'failed';
+    state: 'starting' | 'waiting_connection' | 'waiting_dependency' | 'ready' | 'restarting' | 'disconnected' | 'circuit_open' | 'stopped' | 'failed';
     started_at: (number) | null;
     uptime_seconds: (number) | null;
     calls: {
@@ -664,7 +664,7 @@ export type PluginRuntimeStatus = {
 
 export type kind = 'in_process' | 'sdk';
 
-export type state = 'starting' | 'ready' | 'restarting' | 'disconnected' | 'circuit_open' | 'stopped' | 'failed';
+export type state = 'starting' | 'waiting_connection' | 'waiting_dependency' | 'ready' | 'restarting' | 'disconnected' | 'circuit_open' | 'stopped' | 'failed';
 
 export type transport2 = 'stdio' | 'websocket';
 

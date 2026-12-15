@@ -138,6 +138,8 @@
       "states": {
         "ready": "运行正常",
         "starting": "启动中",
+        "waiting_connection": "等待连接",
+        "waiting_dependency": "等待依赖",
         "stopped": "已停止",
         "failed": "加载失败",
         "restarting": "重启中",
@@ -145,6 +147,8 @@
         "circuit_open": "已熔断"
       },
       "hints": {
+        "waiting_connection": "外部 Runner 连接后，插件会自动启动。若长时间未连接，请检查远端进程和网络。",
+        "waiting_dependency": "所依赖的插件就绪后，此插件将自动启动。",
         "disconnected": "外部 Runner 已断开。请检查远端进程和网络，Core 正在等待它重新连接。",
         "circuit_open": "Runner 连续失败，Core 已暂停重试。排查日志后可重载插件。"
       },

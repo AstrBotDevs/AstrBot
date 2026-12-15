@@ -262,7 +262,7 @@ class AstrBotCoreLifecycle:
         self.plugin_manager = PluginManager(self.star_context, self.astrbot_config)
 
         # 扫描、注册插件、实例化插件类
-        await self.plugin_manager.reload()
+        await self.plugin_manager.reload(background=True)
 
         # 根据配置实例化各个 Provider
         self._default_chat_provider_warning_emitted = False
@@ -374,7 +374,9 @@ class AstrBotCoreLifecycle:
         self._load()
         logger.info("AstrBot started.")
 
-        # 执行启动完成事件钩子
+        # Take the snapshot without yielding. Late native consumers run this hook
+        # when their SDK dependencies have finished starting.
+        self.plugin_manager.core_started = True
         handlers = star_handlers_registry.get_handlers_by_event_type(
             EventType.OnAstrBotLoadedEvent,
         )
@@ -395,6 +397,7 @@ class AstrBotCoreLifecycle:
 
     async def stop(self) -> None:
         """停止 AstrBot 核心生命周期管理类, 取消所有当前任务并终止各个管理器."""
+        await self.plugin_manager.cancel_pending_starts()
         if self.temp_dir_cleaner:
             await self.temp_dir_cleaner.stop()
 
@@ -454,6 +457,8 @@ class AstrBotCoreLifecycle:
 
     async def restart(self) -> None:
         """重启 AstrBot 核心生命周期管理类, 终止各个管理器并重新加载平台实例"""
+        if manager := getattr(self, "plugin_manager", None):
+            await manager.cancel_pending_starts()
         if event_bus := getattr(self, "event_bus", None):
             await event_bus.close()
         context = getattr(self, "star_context", None)

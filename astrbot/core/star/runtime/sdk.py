@@ -141,13 +141,15 @@ class SDKPluginRuntime:
             token = self._external["token"]
             if not isinstance(token, str) or not token:
                 raise InvalidRequest("An external Runner requires a non-empty token")
+            # Reserve the shared socket and slot before the first await. Another
+            # installation may start or stop while the listener binds.
             listener = self._listeners.get(key)
             if listener is None:
                 listener = ExternalRunnerListener(*key)
-                await listener.start()
                 self._listeners[key] = listener
             claims = listener.register(token)
             self._slot = key, token
+            await listener.start()
             self._supervisor = ExternalRunnerSupervisor(
                 self.root.name, claims=claims, **options
             )
@@ -207,16 +209,23 @@ class SDKPluginRuntime:
         external = self._external is not None
         if supervisor is None:
             return self.metadata._activity.snapshot(
-                self.metadata.runtime_kind, "stopped"
+                self.metadata.runtime_kind, self.metadata.startup_state or "stopped"
             )
         if supervisor.failed:
             state = "circuit_open"
         elif self.host.ready:
             state = "ready"
+        elif self._handshake is None:
+            state = (
+                "waiting_connection"
+                if isinstance(supervisor, ExternalRunnerSupervisor)
+                and supervisor.waiting_for_connection
+                else "starting"
+            )
         elif external:
             state = "disconnected"
         else:
-            state = "restarting" if self._handshake else "starting"
+            state = "restarting"
         status = self.metadata._activity.snapshot(self.metadata.runtime_kind, state)
         handshake = self._handshake
         status["runner"] = {
@@ -281,10 +290,12 @@ class SDKPluginRuntime:
                 key, token = self._slot
                 self._slot = None
                 listener = self._listeners[key]
-                listener.unregister(token)
+                await listener.unregister(token)
                 if listener.empty:
-                    del self._listeners[key]
                     await listener.stop()
+                    # A new slot may be waiting to rebind after close completes.
+                    if listener.empty and self._listeners.get(key) is listener:
+                        del self._listeners[key]
             await self.host.clear_runner_state()
 
     def _mark_circuit_open(self) -> None:

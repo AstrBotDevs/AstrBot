@@ -12,6 +12,7 @@ import traceback
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum, auto
+from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from types import ModuleType
@@ -53,7 +54,7 @@ from astrbot.core.utils.requirements_utils import (
     plan_missing_requirements_install,
 )
 
-from .command_management import sync_command_configs
+from .command_management import apply_command_configs, sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES
@@ -261,6 +262,10 @@ class PluginManager:
         # Module paths identify installations, even when plugin IDs collide.
         self._runtimes: dict[str, PluginRuntime] = {}
         self._sdk_listeners = {}
+        self._pending_starts: dict[str, asyncio.Task[bool]] = {}
+        self._local_starts = asyncio.Semaphore(4)
+        # Set before Core snapshots the OnAstrBotLoaded handlers.
+        self.core_started = False
 
         self.failed_plugin_info = ""
         if os.getenv("ASTRBOT_RELOAD", "0") == "1":
@@ -1412,6 +1417,7 @@ class PluginManager:
         load_if_missing: bool = False,
         config_only: bool = False,
         authorized_plugin_id: str | None = None,
+        background: bool = False,
     ) -> tuple[bool, str | None]:
         """重新加载插件
 
@@ -1419,6 +1425,7 @@ class PluginManager:
             specified_plugin_name (str, optional): 要重载的特定插件名称。
                                                  如果为 None，则重载所有插件。
             config_only: Ask the runtime to apply saved settings before restarting.
+            background: Schedule local SDK startup without waiting for readiness.
             authorized_plugin_id: Restrict a delegated reload to one installed plugin.
             load_if_missing: Allow a first load from a matching third-party directory.
 
@@ -1428,6 +1435,8 @@ class PluginManager:
                 - error_message (str|None): 错误信息，成功时为 None
 
         """
+        if asyncio.current_task() in self._pending_starts.values():
+            return False, "Cannot reload plugins from a startup callback."
         async with self._pm_lock:
             specified_module_path = None
             if authorized_plugin_id is not None:
@@ -1490,7 +1499,8 @@ class PluginManager:
 
             # 终止插件
             if not specified_module_path:
-                # 重载所有插件
+                background = background or bool(self._pending_starts)
+                await self.cancel_pending_starts()
                 for smd in list(star_registry):
                     try:
                         await self._terminate_plugin(smd)
@@ -1510,8 +1520,16 @@ class PluginManager:
                 # 只重载指定插件
                 smd = star_map.get(specified_module_path)
                 if smd:
+                    background = (
+                        background or specified_module_path in self._pending_starts
+                    )
                     runtime = self._runtimes.get(specified_module_path)
-                    if config_only and runtime is not None and smd.config is not None:
+                    if (
+                        config_only
+                        and runtime is not None
+                        and smd.initialized
+                        and smd.config is not None
+                    ):
                         if await runtime.reconfigure(smd.config):
                             return True, None
                     store = (
@@ -1555,7 +1573,14 @@ class PluginManager:
                         return False, "The installed plugin identity has changed."
                     try:
                         self._check_plugin_dependents(smd, replacement)
-                        if replacement and smd.activated:
+                        if (
+                            replacement
+                            and smd.activated
+                            and (
+                                smd.startup_state != "waiting_dependency"
+                                or replacement.dependencies != smd.dependencies
+                            )
+                        ):
                             self._check_plugin_dependencies(replacement)
                     except PluginDependencyError as exc:
                         return False, str(exc)
@@ -1572,12 +1597,14 @@ class PluginManager:
                     ):
                         await self._unbind_plugin(smd.name, specified_module_path)
 
+            if background:
+                return await self.load(specified_module_path, background=True)
             result = await self.load(specified_module_path)
             if authorized_plugin_id is not None and result[0]:
                 loaded = star_map.get(specified_module_path)
                 if (
                     not loaded
-                    or not loaded.initialized
+                    or not (loaded.initialized or loaded.startup_state)
                     or loaded.plugin_id != authorized_plugin_id
                 ):
                     return False, "The requested plugin did not restart."
@@ -1588,6 +1615,8 @@ class PluginManager:
         specified_module_path=None,
         specified_dir_name=None,
         ignore_version_check: bool = False,
+        *,
+        background: bool = False,
     ):
         """载入插件。
         当 specified_module_path 或者 specified_dir_name 不为 None 时，只载入指定的插件。
@@ -1595,6 +1624,9 @@ class PluginManager:
         Args:
             specified_module_path (str, optional): 指定要加载的插件模块路径。例如: "data.plugins.my_plugin.main"
             specified_dir_name (str, optional): 指定要加载的插件目录名。例如: "my_plugin"
+            ignore_version_check: Allow an explicit Core version override.
+            background: Return after scheduling SDK plugins and their dependents.
+                External slots always start asynchronously.
 
         Returns:
             tuple: (success, error_message)
@@ -1661,59 +1693,122 @@ class PluginManager:
             specified_dir_name,
             is_plugin_disabled,
         )
-        for candidate in candidates:
-            # Only reload() can replace a live installation. A repeated load
-            # must never orphan a Runner or rebind an existing native instance.
-            if candidate.module_path in self._runtimes or (
-                candidate.runtime_kind is PluginRuntimeKind.SDK
-                and candidate.module_path in star_map
-            ):
-                continue
-            root_dir_name = candidate.root_dir_name
-            reserved = candidate.reserved
-            plugin_dir_path = str(candidate.directory)
-            plugin_logger = logging.LoggerAdapter(
-                logger, {"plugin_name": root_dir_name}
-            )
+        deferred: list[PluginLoadCandidate] = []
+        pending_ids = {
+            plugin.plugin_id for plugin in star_registry if plugin.startup_state
+        }
+        command_configs = {}
+
+        async def load_one(
+            candidate: PluginLoadCandidate,
+            dependencies: dict[asyncio.Task[bool], str],
+        ) -> bool:
+            """Start one installation once its providers have finished loading.
+
+            Args:
+                candidate: Installation in the dependency plan.
+                dependencies: Pending provider tasks and their installation paths.
+
+            Returns:
+                True if the installation loaded without an error.
+            """
+            name = candidate.root_dir_name
+            manifest = candidate.manifest
+            deferred_start = bool(manifest and manifest.startup_state)
             try:
-                plugin_logger.info("Loading plugin %s ...", root_dir_name)
+                if dependencies:
+                    await self._wait_for_dependencies(dependencies)
+                if manifest and manifest.startup_state:
+                    manifest.startup_state = "starting"
+                logger.info("Loading plugin %s ...", name, extra={"plugin_name": name})
                 await self._start_plugin(
                     candidate,
                     is_disabled=is_plugin_disabled,
                     inactive_tools=inactivated_llm_tools,
                     alter_cmd=alter_cmd,
                     ignore_version_check=ignore_version_check,
+                    settings=settings,
+                    command_configs=command_configs,
                 )
-                failed_record = self.failed_plugin_dict.get(root_dir_name)
+                record = self.failed_plugin_dict.get(name)
                 if (
-                    isinstance(failed_record, dict)
-                    and failed_record.get("reserved", False) == reserved
+                    isinstance(record, dict)
+                    and record.get("reserved", False) == candidate.reserved
                 ):
-                    self.failed_plugin_dict.pop(root_dir_name, None)
-
+                    self.failed_plugin_dict.pop(name, None)
+                return True
             except asyncio.CancelledError:
-                self._cleanup_plugin_state(root_dir_name, reserved)
+                if deferred_start and manifest:
+                    # A disabled installation stays visible. Drop partial native
+                    # imports without discarding its installation record.
+                    if candidate.runtime_kind is PluginRuntimeKind.IN_PROCESS:
+                        InProcessPluginRuntime.unbind(
+                            candidate.module_path.rpartition(".")[0]
+                        )
+                        manifest.star_cls = None
+                        manifest.star_cls_type = None
+                        manifest.module = None
+                else:
+                    self._cleanup_plugin_state(name, candidate.reserved)
                 raise
-            except BaseException as e:
-                plugin_logger.error(
-                    f"----- Failed to load plugin {root_dir_name} -----"
+            except BaseException as exc:
+                logger.exception(
+                    "Failed to load plugin %s", name, extra={"plugin_name": name}
                 )
-                errors = traceback.format_exc()
-                for line in errors.split("\n"):
-                    plugin_logger.error(f"| {line}")
-                plugin_logger.error("----------------------------------")
-                has_load_error = True
-                self.failed_plugin_dict[root_dir_name] = (
-                    self._build_failed_plugin_record(
-                        root_dir_name=root_dir_name,
-                        plugin_dir_path=plugin_dir_path,
-                        reserved=reserved,
-                        error=e,
-                        error_trace=errors,
-                        runtime_kind=candidate.runtime_kind,
+                self.failed_plugin_dict[name] = self._build_failed_plugin_record(
+                    root_dir_name=name,
+                    plugin_dir_path=str(candidate.directory),
+                    reserved=candidate.reserved,
+                    error=exc,
+                    error_trace=traceback.format_exc(),
+                    runtime_kind=candidate.runtime_kind,
+                )
+                self._cleanup_plugin_state(name, candidate.reserved)
+                self._rebuild_failed_plugin_info()
+                return False
+
+        for candidate in candidates:
+            path = candidate.module_path
+            if (
+                path in self._runtimes
+                or path in self._pending_starts
+                or (
+                    candidate.runtime_kind is PluginRuntimeKind.SDK and path in star_map
+                )
+            ):
+                continue
+            manifest = candidate.manifest
+            if (
+                manifest
+                and not candidate.error
+                and not is_plugin_disabled(path, manifest.plugin_id)
+            ):
+                # Only the startup plan can defer dependents. A targeted directory
+                # install must report its actual outcome to the rollback transaction.
+                waiting = not specified_dir_name and not pending_ids.isdisjoint(
+                    manifest.dependencies
+                )
+                if (
+                    waiting
+                    or candidate.external is not None
+                    or (background and candidate.runtime_kind is PluginRuntimeKind.SDK)
+                ):
+                    if path in star_map:
+                        # A disabled native installation may retain its decorators.
+                        await self._unbind_plugin(candidate.root_dir_name, path)
+                    manifest.module_path = path
+                    manifest.root_dir_name = candidate.root_dir_name
+                    manifest.reserved = candidate.reserved
+                    manifest.startup_state = (
+                        "waiting_dependency" if waiting else "starting"
                     )
-                )
-                self._cleanup_plugin_state(root_dir_name, reserved)
+                    star_map[path] = manifest
+                    star_registry.append(manifest)
+                    pending_ids.add(manifest.plugin_id)
+                    deferred.append(candidate)
+                    continue
+            if not await load_one(candidate, {}):
+                has_load_error = True
 
         if not specified_module_path and not specified_dir_name:
             if recovered_plugins is not None or recovered_switches:
@@ -1724,31 +1819,121 @@ class PluginManager:
                     list(inactivated_plugins),
                 )
             )
-        inactive_tool_names = set(inactivated_llm_tools)
-        for func_tool in llm_tools.func_list:
-            for concrete_tool in iter_concrete_llm_tools(func_tool):
-                owner = star_map.get(concrete_tool.handler_module_path)
-                scoped = settings.get(tool_ref(concrete_tool).key, {})
-                if owner is not None and not owner.activated:
-                    concrete_tool.active = False
-                elif "enabled" in scoped:
-                    concrete_tool.active = scoped["enabled"]
-                elif concrete_tool.name in inactive_tool_names:
-                    concrete_tool.active = False
+        self._apply_tool_settings(settings, inactivated_llm_tools)
 
         # 清除 pip.main 导致的多余的 logging handlers
         for handler in logging.root.handlers[:]:
             logging.root.removeHandler(handler)
         try:
-            await sync_command_configs()
+            command_configs = await sync_command_configs()
         except Exception as e:
             logger.error(f"Failed to synchronize command configuration: {e!s}")
             logger.error(traceback.format_exc())
+
+        # Topological order ensures each consumer observes all pending providers.
+        providers: dict[str, dict[asyncio.Task[bool], str]] = {}
+        for path, task in self._pending_starts.items():
+            if path in star_map:
+                providers.setdefault(star_map[path].plugin_id, {})[task] = path
+        for candidate in deferred:
+            manifest = candidate.manifest
+            assert manifest is not None
+            dependencies = {}
+            for plugin_id in manifest.dependencies:
+                dependencies.update(providers.get(plugin_id, {}))
+            task = asyncio.create_task(
+                load_one(candidate, dependencies), name=manifest.plugin_id
+            )
+            self._pending_starts[candidate.module_path] = task
+            providers.setdefault(manifest.plugin_id, {})[task] = candidate.module_path
+            task.add_done_callback(partial(self._start_finished, candidate.module_path))
 
         self._rebuild_failed_plugin_info()
         if has_load_error:
             return False, self.failed_plugin_info
         return True, None
+
+    async def _wait_for_dependencies(
+        self, dependencies: dict[asyncio.Task[bool], str]
+    ) -> None:
+        """Wait outside the local startup limit without cancelling shared providers.
+
+        Args:
+            dependencies: Pending providers keyed by their original startup task.
+
+        Raises:
+            PluginDependencyError: A provider failed or was removed.
+        """
+        while dependencies:
+            done, _ = await asyncio.wait(
+                dependencies, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                path = dependencies.pop(task)
+                if task.cancelled():
+                    # A targeted reload can replace an unfinished provider.
+                    # Let the manager finish that swap before choosing a generation.
+                    async with self._pm_lock:
+                        replacement = self._pending_starts.get(path)
+                        if replacement is not None and replacement is not task:
+                            dependencies[replacement] = path
+                            continue
+                        if path in star_map and star_map[path].initialized:
+                            continue
+                elif task.result():
+                    continue
+                raise PluginDependencyError(
+                    f"Required plugin {task.get_name()} did not start."
+                )
+
+    def _start_finished(self, path: str, task: asyncio.Task[bool]) -> None:
+        """Forget a completed startup without affecting a replacement.
+
+        Args:
+            path: Installation being started.
+            task: The specific generation that finished.
+        """
+        if self._pending_starts.get(path) is task:
+            self._pending_starts.pop(path)
+            if path in star_map:
+                star_map[path].startup_state = None
+
+    async def cancel_pending_starts(self) -> None:
+        """Drain startup work before replacing the registry or stopping Core."""
+        pending = list(self._pending_starts.values())
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    @staticmethod
+    def _apply_tool_settings(
+        settings: dict, inactive: Iterable[str], path: str | None = None
+    ) -> None:
+        """Restore saved tool toggles for the initial registry or one late plugin.
+
+        Args:
+            settings: Persisted resource settings.
+            inactive: Legacy list of disabled tool names.
+            path: Limit restoration to this newly initialized installation.
+        """
+        inactive_names = set(inactive)
+        for func_tool in llm_tools.func_list:
+            for tool in iter_concrete_llm_tools(func_tool):
+                if path and not is_plugin_llm_tool(tool, path):
+                    continue
+                owner = star_map.get(tool.handler_module_path)
+                scoped = settings.get(tool_ref(tool).key, {})
+                if owner is not None and (
+                    not owner.activated or (not path and owner.startup_state)
+                ):
+                    tool.active = False
+                elif "enabled" in scoped:
+                    tool.active = scoped["enabled"]
+                elif tool.name in inactive_names:
+                    tool.active = False
+                elif path:
+                    tool.active = True
 
     async def _start_plugin(
         self,
@@ -1757,6 +1942,8 @@ class PluginManager:
         is_disabled: Callable[[str, str], bool],
         inactive_tools: Iterable[str],
         alter_cmd: dict,
+        settings: dict | None = None,
+        command_configs: dict | None = None,
         ignore_version_check: bool = False,
     ) -> PluginRuntime | None:
         """Apply common policy and run one installation from the dependency plan.
@@ -1766,6 +1953,8 @@ class PluginManager:
             is_disabled: Activation lookup including migrated settings.
             inactive_tools: Disabled tool names.
             alter_cmd: Saved command permission overrides.
+            settings: Saved resource settings for late-bound tools.
+            command_configs: Command overrides collected before background startup.
             ignore_version_check: Permit an explicitly requested version override.
 
         Returns:
@@ -1825,16 +2014,41 @@ class PluginManager:
                     inactive_tools=inactive_tools,
                     listeners=self._sdk_listeners,
                 )
-            star_map[path] = metadata
-            star_registry.append(metadata)
+            if path not in star_map:
+                star_map[path] = metadata
+                star_registry.append(metadata)
 
         if runtime is None:
             return None
+        deferred = bool(metadata.startup_state)
         try:
-            await runtime.start()
-            self._runtimes[path] = runtime
+            local = (
+                candidate.runtime_kind is PluginRuntimeKind.SDK
+                and candidate.external is None
+            )
+            async with self._local_starts if local else contextlib.nullcontext():
+                self._runtimes[path] = runtime
+                await runtime.start()
             self._apply_command_permissions(metadata, alter_cmd)
+            if deferred:
+                self._check_plugin_dependencies(metadata)
+                self._apply_tool_settings(settings or {}, inactive_tools, path)
+                apply_command_configs(path, command_configs or {})
+                metadata.startup_state = None
+            # Snapshot missed lifecycle notifications before another adapter or
+            # Core itself can start. Only the newly ready plugin needs them.
+            missed = []
+            if deferred and isinstance(runtime, InProcessPluginRuntime):
+                missed = runtime.missed_startup_hooks(self.core_started)
             await self._notify_lifecycle(EventType.OnPluginLoadedEvent, metadata)
+            for handler in missed:
+                try:
+                    with self.context.service._lifecycle():
+                        await handler.handler()
+                except Exception:
+                    logger.exception(
+                        "Plugin startup hook failed: %s", handler.handler_full_name
+                    )
         except BaseException:
             self._runtimes.pop(path, None)
             self.context.service._remove(metadata)
@@ -1941,12 +2155,9 @@ class PluginManager:
         runtime = self._runtimes.get(metadata.module_path or "")
         if runtime is not None and runtime.metadata is metadata:
             return runtime.get_status()
-        state = (
-            "starting"
-            if metadata.activated and not metadata._activity.started_at
-            else "stopped"
+        return metadata._activity.snapshot(
+            metadata.runtime_kind, metadata.startup_state or "stopped"
         )
-        return metadata._activity.snapshot(metadata.runtime_kind, state)
 
     def get_plugin_views(self, metadata: StarMetadata) -> PluginViews | None:
         """Get the active runtime's view source, if it serves its own files.
@@ -1958,6 +2169,8 @@ class PluginManager:
             The active view source or None for filesystem-backed views.
         """
         runtime = self._runtimes.get(metadata.module_path or "")
+        if metadata.startup_state:
+            return None
         return runtime.views if runtime and runtime.metadata is metadata else None
 
     async def _reload_from_plugin(self, target: str) -> tuple[bool, str | None]:
@@ -2457,6 +2670,12 @@ class PluginManager:
             star_metadata: The registered plugin being stopped.
         """
         path = star_metadata.module_path or ""
+        pending = self._pending_starts.get(path)
+        if pending is not None and star_map.get(path) is star_metadata:
+            if pending is asyncio.current_task():
+                raise RuntimeError("A plugin cannot stop itself during startup.")
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
         runtime = self._runtimes.get(path)
         if runtime is not None and runtime.metadata is not star_metadata:
             return

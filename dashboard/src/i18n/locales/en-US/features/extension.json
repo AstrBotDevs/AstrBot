@@ -138,6 +138,8 @@
       "states": {
         "ready": "Healthy",
         "starting": "Starting",
+        "waiting_connection": "Waiting for connection",
+        "waiting_dependency": "Waiting for dependencies",
         "stopped": "Stopped",
         "failed": "Load failed",
         "restarting": "Restarting",
@@ -145,6 +147,8 @@
         "circuit_open": "Circuit open"
       },
       "hints": {
+        "waiting_connection": "This plugin starts when the external Runner connects. If it takes longer than expected, check the remote process and network.",
+        "waiting_dependency": "This plugin starts automatically when the plugins it depends on are ready.",
         "disconnected": "The external Runner disconnected. Check the remote process and network. Core is waiting for it to reconnect.",
         "circuit_open": "Repeated Runner failures paused retries. Check the logs, then reload the plugin."
       },

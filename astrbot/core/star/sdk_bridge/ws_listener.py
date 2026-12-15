@@ -9,12 +9,11 @@ HTTP upgrade claims the connection for its configured plugin slot.
 from __future__ import annotations
 
 import asyncio
-import logging
 
 from astrbot_sdk.runtime.transport import WebSocketTransport
 from astrbot_sdk.runtime.ws_listener import WSPluginListener
 
-logger = logging.getLogger("astrbot.sdk_bridge.ws")
+from astrbot.core import logger
 
 
 class ExternalRunnerListener:
@@ -32,22 +31,25 @@ class ExternalRunnerListener:
             on_connection=self._on_connection,
             logger=logger,
         )
+        self._bind_lock = asyncio.Lock()
         self._started = False
 
     async def start(self) -> None:
-        """Bind the socket; idempotent."""
-        if self._started:
-            return
-        await self._listener.start()
-        self.port = self._listener.port
-        self._started = True
-        logger.info(f"SDK bridge external listener on {self.host}:{self.port}")
+        """Share one bind operation across concurrently starting plugin slots."""
+        async with self._bind_lock:
+            if self._started:
+                return
+            await self._listener.start()
+            self.port = self._listener.port
+            self._started = True
+            logger.info(f"SDK bridge external listener on {self.host}:{self.port}")
 
     async def stop(self) -> None:
         """Close the listener and drop every pending claim."""
         self._claims.clear()
-        await self._listener.close()
-        self._started = False
+        async with self._bind_lock:
+            await self._listener.close()
+            self._started = False
 
     def register(self, token: str) -> asyncio.Queue[WebSocketTransport]:
         """Register one plugin slot and return its connection claim queue.
@@ -66,9 +68,17 @@ class ExternalRunnerListener:
         """Whether the last installation released this listener."""
         return not self._claims
 
-    def unregister(self, token: str) -> None:
-        """Release one plugin slot; new connections with its token get 401."""
-        self._claims.pop(token, None)
+    async def unregister(self, token: str) -> None:
+        """Revoke a slot and close connections its supervisor never claimed.
+
+        Args:
+            token: Bearer token of the plugin being stopped.
+        """
+        queue = self._claims.pop(token, None)
+        if queue is not None and not queue.empty():
+            await asyncio.gather(
+                *(queue.get_nowait().close() for _ in range(queue.qsize()))
+            )
 
     def _authenticate(self, token: str | None) -> bool:
         return token is not None and token in self._claims

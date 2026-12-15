@@ -138,6 +138,8 @@
       "states": {
         "ready": "正常稼働",
         "starting": "起動中",
+        "waiting_connection": "接続待ち",
+        "waiting_dependency": "依存先の起動待ち",
         "stopped": "停止中",
         "failed": "読み込み失敗",
         "restarting": "再起動中",
@@ -145,6 +147,8 @@
         "circuit_open": "再試行停止"
       },
       "hints": {
+        "waiting_connection": "外部 Runner が接続するとプラグインが起動します。接続に時間がかかる場合は、リモートのプロセスとネットワークを確認してください。",
+        "waiting_dependency": "依存先のプラグインの準備が整うと、このプラグインは自動的に起動します。",
         "disconnected": "外部 Runner が切断されました。リモートのプロセスとネットワークを確認してください。Core は再接続を待っています。",
         "circuit_open": "Runner の失敗が続いたため、再試行を停止しました。ログを確認してプラグインを再読み込みしてください。"
       },

@@ -148,6 +148,10 @@ Open a plugin under **Plugins → Installed** and select **Info**. The **Runtime
 
 ![Plugin runtime status and SDK versions](./images/plugin-runtime-en.png)
 
+At startup, AstrBot loads SDK plugins in the background. The dashboard and unrelated plugins can start while a plugin is still loading. **Waiting for connection** means the external Runner has yet to connect. **Waiting for dependencies** means the plugin needs other plugins to be ready. In either case, the plugin starts automatically once the wait is over.
+
+If a plugin is waiting or shows **Starting**, wait for **Healthy** before sending commands. AstrBot does not queue or replay messages for plugins that are still starting.
+
 - **In progress** counts unfinished calls. The page shows up to five of the longest running calls. Elapsed time includes waits between generator yields. Search the logs for a call ID to investigate.
 - **Failed** and **Cancelled** are counted separately. Automatic restarts and reconnections preserve the counts. Reloading the plugin resets them. The last error includes the error category, time, and call identifiers when available.
 - **SDK plugins** also show the SDK package, API level and protocol from the last successful connection, along with heartbeat information. If an external Runner disconnects, check its process and network. If the circuit opens after repeated failures, check the logs before reloading the plugin.
