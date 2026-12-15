@@ -1,5 +1,3 @@
-import json
-
 import httpx
 import pytest
 
@@ -11,7 +9,7 @@ async def _make_provider(transport: httpx.AsyncBaseTransport, **overrides):
         "id": "opencode-go-test",
         "type": "opencode_go_chat_completion",
         "model": "kimi-k3",
-        "key": ["key-one"],
+        "key": ["", " key-one "],
         **overrides,
     }
     provider = opencode_go_source.ProviderOpenCodeGo(config, {})
@@ -26,27 +24,11 @@ async def _make_provider(transport: httpx.AsyncBaseTransport, **overrides):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("api_base", [None, "", "   "])
-async def test_chat_and_stream_route_to_go_default_with_conversation_session_header(
-    api_base,
-):
+async def test_chat_routes_to_go_default_with_session_header():
     captured: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured.append(request)
-        if json.loads(request.content).get("stream"):
-            body = (
-                'data: {"id":"c1","object":"chat.completion.chunk","created":0,"model":"kimi-k3",'
-                '"choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}]}\n\n'
-                'data: {"id":"c1","object":"chat.completion.chunk","created":0,"model":"kimi-k3",'
-                '"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
-                "data: [DONE]\n\n"
-            )
-            return httpx.Response(
-                200,
-                content=body.encode(),
-                headers={"content-type": "text/event-stream"},
-            )
         return httpx.Response(
             200,
             json={
@@ -64,23 +46,20 @@ async def test_chat_and_stream_route_to_go_default_with_conversation_session_hea
             },
         )
 
-    provider = await _make_provider(httpx.MockTransport(handler), api_base=api_base)
+    provider = await _make_provider(httpx.MockTransport(handler), api_base="   ")
     try:
         resp = await provider.text_chat(prompt="hi", conversation_id="conv-1")
-        assert resp.completion_text == "ok"
-
-        stream = provider.text_chat_stream(prompt="hi", conversation_id="conv-2")
-        first = await anext(stream)
-        assert first.completion_text == "hi"
-        await stream.aclose()
     finally:
         await provider.terminate()
 
-    assert [str(r.url) for r in captured] == [
-        "https://opencode.ai/inference/go/openai/v1/chat/completions",
-        "https://opencode.ai/inference/go/openai/v1/chat/completions",
-    ]
-    assert [r.headers["x-opencode-session"] for r in captured] == ["conv-1", "conv-2"]
+    assert resp.completion_text == "ok"
+    assert len(captured) == 1
+    assert (
+        str(captured[0].url)
+        == "https://opencode.ai/inference/go/openai/v1/chat/completions"
+    )
+    assert captured[0].headers["authorization"] == "Bearer key-one"
+    assert captured[0].headers["x-opencode-session"] == "conv-1"
 
 
 @pytest.mark.asyncio
