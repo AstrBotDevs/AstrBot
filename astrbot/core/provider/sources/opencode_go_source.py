@@ -1,25 +1,16 @@
-import contextvars
 import uuid
-from collections.abc import AsyncGenerator
-from typing import Any, Literal
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from astrbot.core.utils.network_utils import create_proxy_client
-
-from ..entities import LLMResponse
-from ..headers import build_provider_headers
+from ..headers import CONVERSATION_ID_HEADER
 from ..register import register_provider_adapter
 from .openai_source import ProviderOpenAIOfficial
+from .request_retry import retry_provider_request
 
-OPENCODE_GO_BASE_URL = "https://opencode.ai/inference/go"
-OPENCODE_GO_CHAT_API_BASE = f"{OPENCODE_GO_BASE_URL}/openai/v1"
-OPENCODE_GO_MODELS_URL = f"{OPENCODE_GO_BASE_URL}/v1/models"
+OPENCODE_GO_CHAT_API_BASE = "https://opencode.ai/inference/go/openai/v1"
 OPENCODE_GO_SESSION_HEADER = "x-opencode-session"
-
-_opencode_go_session: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "opencode_go_session", default=""
-)
 
 
 @register_provider_adapter(
@@ -30,168 +21,79 @@ class ProviderOpenCodeGo(ProviderOpenAIOfficial):
     """OpenCode Go chat provider using its OpenAI translation endpoint."""
 
     def __init__(self, provider_config: dict, provider_settings: dict) -> None:
-        """Initialize the provider with Go's OpenAI-compatible endpoint.
+        """Initialize the provider with OpenCode Go's OpenAI-compatible endpoint.
 
         Args:
             provider_config: Provider configuration, including API keys.
             provider_settings: Shared provider settings.
         """
         merged_config = dict(provider_config)
-        merged_config.setdefault("api_base", OPENCODE_GO_CHAT_API_BASE)
+        merged_config["api_base"] = (
+            merged_config.get("api_base") or ""
+        ).strip() or OPENCODE_GO_CHAT_API_BASE
+        raw_keys = merged_config.get("key")
+        if isinstance(raw_keys, list):
+            cleaned_keys = [
+                k.strip() for k in raw_keys if isinstance(k, str) and k.strip()
+            ]
+            if cleaned_keys:
+                merged_config["key"] = cleaned_keys
         merged_config.setdefault("model", "")
         self._fallback_session_id = uuid.uuid4().hex
         super().__init__(merged_config, provider_settings)
 
     def _create_http_client(self, provider_config: dict) -> httpx.AsyncClient:
-        """Create an OpenAI client that attaches the active Go session ID.
-
-        Args:
-            provider_config: Provider configuration used by the base adapter.
-
-        Returns:
-            The configured HTTP client.
-        """
+        """Create an OpenAI client that attaches the Go session header."""
         client = super()._create_http_client(provider_config)
         fallback_session_id = self._fallback_session_id
 
         async def add_session_header(request: httpx.Request) -> None:
-            session_id = _opencode_go_session.get() or fallback_session_id
-            request.headers[OPENCODE_GO_SESSION_HEADER] = session_id
+            if OPENCODE_GO_SESSION_HEADER not in request.headers:
+                conv_id = request.headers.get(CONVERSATION_ID_HEADER) or ""
+                request.headers[OPENCODE_GO_SESSION_HEADER] = (
+                    conv_id if conv_id.isascii() and conv_id else fallback_session_id
+                )
 
         client.event_hooks["request"].append(add_session_header)
         return client
 
+    def _resolve_models_url(self) -> str:
+        """Derive the model catalog URL from the configured api_base."""
+        parts = urlsplit(str(self.client.base_url))
+        path = parts.path.rstrip("/")
+        if path.endswith("/openai/v1"):
+            models_path = f"{path[: -len('/openai/v1')]}/v1/models"
+        else:
+            models_path = f"{path}/models"
+        return urlunsplit((parts.scheme, parts.netloc, models_path, "", ""))
+
     async def get_models(self) -> list[str]:
-        """Fetch the current Go model catalog.
+        """Fetch chat models from the configured OpenCode Go gateway."""
+        url = self._resolve_models_url()
+        http_client = self.client._client
 
-        Returns:
-            Model IDs available to the configured Go key.
-        """
-        headers = build_provider_headers(self.provider_config.get("custom_headers"))
-        headers["Authorization"] = f"Bearer {self.get_current_key()}"
-        headers[OPENCODE_GO_SESSION_HEADER] = self._fallback_session_id
-        async with create_proxy_client(
-            "OpenCodeGo",
-            self.provider_config.get("proxy") or None,
-            headers=headers,
-        ) as client:
-            response = await client.get(OPENCODE_GO_MODELS_URL, timeout=15)
-            response.raise_for_status()
-            data: Any = response.json()
-
-        raw_models = data.get("data", []) if isinstance(data, dict) else []
-        return sorted(
-            str(model["id"])
-            for model in raw_models
-            if isinstance(model, dict) and isinstance(model.get("id"), str)
-        )
-
-    async def text_chat(
-        self,
-        prompt=None,
-        session_id=None,
-        image_urls=None,
-        audio_urls=None,
-        func_tool=None,
-        contexts=None,
-        system_prompt=None,
-        tool_calls_result=None,
-        model=None,
-        extra_user_content_parts=None,
-        tool_choice: Literal["auto", "required"] = "auto",
-        request_max_retries: int | None = None,
-        **kwargs,
-    ) -> LLMResponse:
-        """Send a chat request with its Go session header.
-
-        Args:
-            prompt: User prompt text.
-            session_id: AstrBot session ID sent to OpenCode Go.
-            image_urls: Optional image URLs.
-            audio_urls: Optional audio URLs.
-            func_tool: Tools exposed to the model.
-            contexts: Previous conversation messages.
-            system_prompt: Optional system prompt.
-            tool_calls_result: Results of previous tool calls.
-            model: Optional model override.
-            extra_user_content_parts: Additional user content parts.
-            tool_choice: Tool selection mode.
-            request_max_retries: Maximum HTTP request retries.
-            **kwargs: Additional arguments for the OpenAI provider.
-
-        Returns:
-            The model response.
-        """
-        token = _opencode_go_session.set(session_id or "")
-        try:
-            return await super().text_chat(
-                prompt=prompt,
-                session_id=session_id,
-                image_urls=image_urls,
-                audio_urls=audio_urls,
-                func_tool=func_tool,
-                contexts=contexts,
-                system_prompt=system_prompt,
-                tool_calls_result=tool_calls_result,
-                model=model,
-                extra_user_content_parts=extra_user_content_parts,
-                tool_choice=tool_choice,
-                request_max_retries=request_max_retries,
-                **kwargs,
+        async def fetch() -> Any:
+            headers = dict(self.custom_headers)
+            key = next(
+                (k for k in self.api_keys if isinstance(k, str) and k.strip()), ""
             )
-        finally:
-            _opencode_go_session.reset(token)
+            if key and not any(k.lower() == "authorization" for k in headers):
+                headers["Authorization"] = f"Bearer {key}"
+            response = await http_client.get(url, headers=headers, timeout=15)
+            response.raise_for_status()
+            return response.json()
 
-    async def text_chat_stream(
-        self,
-        prompt=None,
-        session_id=None,
-        image_urls=None,
-        audio_urls=None,
-        func_tool=None,
-        contexts=None,
-        system_prompt=None,
-        tool_calls_result=None,
-        model=None,
-        tool_choice: Literal["auto", "required"] = "auto",
-        request_max_retries: int | None = None,
-        **kwargs,
-    ) -> AsyncGenerator[LLMResponse, None]:
-        """Stream a chat request with its Go session header.
-
-        Args:
-            prompt: User prompt text.
-            session_id: AstrBot session ID sent to OpenCode Go.
-            image_urls: Optional image URLs.
-            audio_urls: Optional audio URLs.
-            func_tool: Tools exposed to the model.
-            contexts: Previous conversation messages.
-            system_prompt: Optional system prompt.
-            tool_calls_result: Results of previous tool calls.
-            model: Optional model override.
-            tool_choice: Tool selection mode.
-            request_max_retries: Maximum HTTP request retries.
-            **kwargs: Additional arguments for the OpenAI provider.
-
-        Yields:
-            Incremental model response chunks.
-        """
-        token = _opencode_go_session.set(session_id or "")
-        try:
-            async for response in super().text_chat_stream(
-                prompt=prompt,
-                session_id=session_id,
-                image_urls=image_urls,
-                audio_urls=audio_urls,
-                func_tool=func_tool,
-                contexts=contexts,
-                system_prompt=system_prompt,
-                tool_calls_result=tool_calls_result,
-                model=model,
-                tool_choice=tool_choice,
-                request_max_retries=request_max_retries,
-                **kwargs,
-            ):
-                yield response
-        finally:
-            _opencode_go_session.reset(token)
+        data = await retry_provider_request("OpenCodeGo", fetch)
+        raw_models = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(raw_models, list):
+            return []
+        return sorted(
+            {
+                model_id.strip()
+                for model in raw_models
+                if isinstance(model, dict)
+                and isinstance(model_id := model.get("id"), str)
+                and model_id.strip()
+                and model.get("type") in (None, "chat")
+            }
+        )
