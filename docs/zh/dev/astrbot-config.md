@@ -96,6 +96,7 @@ AstrBot 默认配置如下：
         "group_icl_enable": False,
         "group_message_max_cnt": 1000,
         "image_caption": False,
+        "image_caption_prompt": "",
         "active_reply": {
             "enable": False,
             "method": "possibility_reply",
@@ -443,6 +444,10 @@ Added in `v4.3.5`
 #### `provider_ltm_settings.image_caption`
 
 是否自动使用群聊图片转述模型生成图片描述并注入上下文。默认为 `false`。仅在群聊记录注入上下文开启时生效。请谨慎使用，因为这可能会增加大量的 API 调用和 token 开销。
+
+#### `provider_ltm_settings.image_caption_prompt`
+
+群聊图片转述模型使用的提示词。默认为空。留空时，WebUI 显示 `provider_settings.image_caption_prompt` 的当前值，模型使用该提示词描述群聊记录中的图片。
 
 #### `provider_ltm_settings.active_reply`
 

@@ -108,10 +108,12 @@
         "contents": "Обработчики плагина",
         "noContents": "Нет обработчиков",
         "notFound": "Плагин не найден",
-        "docsTitle": "Документация",
-        "docsEmpty": "Документация отсутствует",
+        "backToInstalled": "К установленным плагинам",
+        "backToMarket": "К магазину плагинов",
+        "overview": "Обзор",
+        "documentUnavailable": "Не удалось загрузить документ.",
+        "retry": "Повторить",
         "changelogTitle": "Журнал изменений",
-        "changelogEmpty": "Журнал изменений отсутствует",
         "subCommandsCount": "{count} подкоманд",
         "handlerGroups": {
             "page": "Pages",
@@ -139,6 +141,7 @@
             "pluginHomepage": "Сайт плагина",
             "funding": "Поддержать проект",
             "fundingAfdian": "Afdian",
+            "links": "Полезные ссылки",
             "repository": "Репозиторий",
             "contributors": "Контрибьюторы",
             "issues": "Сообщить о проблеме",
@@ -204,8 +207,7 @@
             "checkConsole": "Подробности смотрите в логах платформы"
         },
         "config": {
-            "title": "Настройка плагина",
-            "noConfig": "У этого плагина нет других настраиваемых параметров",
+            "title": "Настройка: {name}",
             "coreSettings": {
                 "logLevel": "Уровень логирования",
                 "logLevelHint": "Влияет только на логи этого плагина. Применяется сразу, перезапуск не требуется.",

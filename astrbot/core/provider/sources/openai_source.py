@@ -9,11 +9,16 @@ from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
 
 import httpx
-from openai import AsyncAzureOpenAI, AsyncOpenAI
+from openai import (
+    AsyncAzureOpenAI,
+    AsyncOpenAI,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+)
 from openai._exceptions import NotFoundError
 from openai.lib.streaming.chat._completions import ChatCompletionStreamState
 from openai.types.chat.chat_completion import ChatCompletion
-from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import ChatCompletionChunk, ChoiceDelta
 from openai.types.completion_usage import CompletionUsage
 
 import astrbot.core.message.components as Comp
@@ -1021,12 +1026,14 @@ class ProviderOpenAIOfficial(Provider):
                         tc.id = id_delta
                         if tc.function:
                             tc.function.name = name_delta
-                # 跳过 delta=None 的 chunk，避免 SDK 内部 _convert_initial_chunk_into_snapshot
-                # 第 747 行 choice.delta.to_dict() 抛出 NoneType 错误。
-                # refs: AstrBot#6689 / openai-python#5069 / #5047
-                # 例外：流末尾的 usage chunk（choices=[]，delta=None 但有 usage 数据）
-                # 需要传给 state，否则最终 completion 会丢失 usage 信息
-                if delta is not None or chunk.usage:
+                # Normalize terminal/usage null-delta frames so SDK state keeps finish_reason and usage
+                # without hitting NoneType in choice.delta.to_dict() (AstrBot#6689).
+                for choice in chunk.choices:
+                    if choice.delta is None and (
+                        choice.finish_reason is not None or chunk.usage
+                    ):
+                        choice.delta = ChoiceDelta()
+                if any(c.delta is not None for c in chunk.choices) or chunk.usage:
                     try:
                         state.handle_chunk(chunk)
                     except Exception as e:
@@ -1062,12 +1069,15 @@ class ProviderOpenAIOfficial(Provider):
 
         try:
             final_completion = state.get_final_completion()
-            llm_response = await self._parse_openai_completion(final_completion, tools)
-            yield llm_response
+        except (LengthFinishReasonError, ContentFilterFinishReasonError):
+            # SDK refuses parsed output for cut-off finish reasons, but the snapshot
+            # holds the accumulated reply; drop incomplete tool calls.
+            final_completion = state.current_completion_snapshot
+            tools = None
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
-            # 流式内容已通过 yield 发出，记录错误后正常结束即可
             return
+        yield await self._parse_openai_completion(final_completion, tools)
 
     def _extract_reasoning_content(
         self,

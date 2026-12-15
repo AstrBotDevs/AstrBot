@@ -198,6 +198,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.final_llm_resp = llm_resp
         self.stats.end_time = time.time()
 
+        try:
+            await self.agent_hooks.on_llm_response(self.run_context, llm_resp)
+        except Exception as e:
+            logger.error(f"Error in on_llm_response hook: {e}", exc_info=True)
+
         parts = []
         if llm_resp.reasoning_content or llm_resp.reasoning_signature:
             parts.append(
@@ -206,18 +211,18 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     encrypted=llm_resp.reasoning_signature,
                 )
             )
-        if llm_resp.completion_text:
-            parts.append(TextPart(text=llm_resp.completion_text))
+        history_text = (
+            llm_resp.result_chain.get_plain_text(with_other_comps_mark=True)
+            if llm_resp.result_chain
+            else llm_resp.completion_text
+        )
+        if history_text:
+            parts.append(TextPart(text=history_text))
         if len(parts) == 0:
             logger.warning("LLM returned empty assistant message with no tool calls.")
         await self._append_context_messages(
             [Message(role="assistant", content=parts)], record_response=True
         )
-
-        try:
-            await self.agent_hooks.on_llm_response(self.run_context, llm_resp)
-        except Exception as e:
-            logger.error(f"Error in on_llm_response hook: {e}", exc_info=True)
 
         if self._is_stop_requested():
             await self._finalize_aborted_step()
@@ -1401,9 +1406,21 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     await self._complete_with_assistant_response(llm_resp)
                     return
                 else:
+                    # The re-query produced the tool calls that actually run, so
+                    # its provider replay state moves as one bundle: call IDs,
+                    # per-call metadata (e.g. Gemini thought signatures) and the
+                    # reasoning/signature pair. Mixing the two responses replays a
+                    # missing or stale signature to the provider on the next turn.
+                    # Unlike the no-tool-call fallback above, which adopts the whole
+                    # re-query response, the first response's narration is kept.
                     llm_resp.tools_call_name = requery_resp.tools_call_name
                     llm_resp.tools_call_args = requery_resp.tools_call_args
                     llm_resp.tools_call_ids = requery_resp.tools_call_ids
+                    llm_resp.tools_call_extra_content = (
+                        requery_resp.tools_call_extra_content
+                    )
+                    llm_resp.reasoning_content = requery_resp.reasoning_content
+                    llm_resp.reasoning_signature = requery_resp.reasoning_signature
 
             # Persist the assistant decision before any tool side effects.
             parts = []

@@ -27,6 +27,9 @@ class PlatformManager:
 
         self._inst_map: dict[str, dict] = {}
         self._platform_tasks: dict[str, PlatformTasks] = {}
+        self._terminating: set[asyncio.Task[None]] = set()
+        self._shutting_down = False
+        self._shutdown_lock = asyncio.Lock()
 
         self.astrbot_config = config
         self.platforms_config = config["platform"]
@@ -84,6 +87,8 @@ class PlatformManager:
         await asyncio.gather(tasks.run, tasks.wrapper, return_exceptions=True)
 
     async def _terminate_inst_and_tasks(self, inst: Platform) -> None:
+        # Leave the adapter available for retry until cleanup actually starts.
+        self.platform_insts.remove(inst)
         client_id = inst.client_self_id
         try:
             if getattr(inst, "terminate", None):
@@ -112,12 +117,18 @@ class PlatformManager:
                 logger.error(f"Failed to initialize platform adapter {platform}: {e}")
 
         # 网页聊天
+        if self._shutting_down:
+            return
         webchat_inst = WebChatAdapter({}, self.settings, self.event_queue)
         self.platform_insts.append(webchat_inst)
         self._start_platform_task("webchat", webchat_inst)
 
     async def load_platform(self, platform_config: dict) -> None:
         """实例化一个平台"""
+        # A reload may have been awaiting the old adapter when shutdown began.
+        if self._shutting_down:
+            return
+
         # 动态导入
         try:
             if not platform_config["enable"]:
@@ -285,6 +296,8 @@ class PlatformManager:
                     platform.record_error(error_msg, tb_str)
 
     async def reload(self, platform_config: dict) -> None:
+        if self._shutting_down:
+            return
         await self.terminate_platform(platform_config["id"])
         if platform_config["enable"]:
             await self.load_platform(platform_config)
@@ -296,45 +309,44 @@ class PlatformManager:
                 await self.terminate_platform(key)
 
     async def terminate_platform(self, platform_id: str) -> None:
-        if platform_id in self._inst_map:
+        info = self._inst_map.get(platform_id)
+        if info is None:
+            return
+
+        async def cleanup() -> None:
+            # Shutdown or another reload may have claimed the adapter first.
+            if self._inst_map.get(platform_id) is not info:
+                return
+            del self._inst_map[platform_id]
             logger.info(f"Attempting to terminate platform adapter {platform_id} ...")
+            await self._terminate_inst_and_tasks(info["inst"])
 
-            # client_id = self._inst_map.pop(platform_id, None)
-            info = self._inst_map.pop(platform_id)
-            client_id = info["client_id"]
-            inst: Platform = info["inst"]
-            try:
-                self.platform_insts.remove(
-                    next(
-                        inst
-                        for inst in self.platform_insts
-                        if inst.client_self_id == client_id
-                    ),
+        task = asyncio.create_task(cleanup())
+        self._terminating.add(task)
+        task.add_done_callback(self._terminating.discard)
+        await task
+
+    async def terminate(self, *, concurrent: bool = False) -> None:
+        """Shut down all adapters, including the built-in web chat adapter.
+
+        Args:
+            concurrent: Start all cleanups together to share the restart deadline.
+        """
+        self._shutting_down = True
+        # A cancelled shutdown releases the lock so a retry can finish the rest.
+        async with self._shutdown_lock:
+            self._inst_map.clear()
+            adapters = self.platform_insts.copy()
+            if concurrent:
+                # A cancelled reload must not interrupt the other adapters.
+                await asyncio.gather(
+                    asyncio.gather(*self._terminating, return_exceptions=True),
+                    *(self._terminate_inst_and_tasks(inst) for inst in adapters),
                 )
-            except Exception:
-                logger.warning(
-                    f"Platform adapter {platform_id} may not have been fully removed."
-                )
-
-            await self._terminate_inst_and_tasks(inst)
-
-    async def terminate(self) -> None:
-        terminated_client_ids: set[str] = set()
-        for platform_id in list(self._inst_map.keys()):
-            info = self._inst_map.get(platform_id)
-            if info:
-                terminated_client_ids.add(info["client_id"])
-            await self.terminate_platform(platform_id)
-
-        for inst in list(self.platform_insts):
-            client_id = inst.client_self_id
-            if client_id in terminated_client_ids:
-                continue
-            await self._terminate_inst_and_tasks(inst)
-
-        self.platform_insts.clear()
-        self._inst_map.clear()
-        self._platform_tasks.clear()
+            else:
+                for inst in adapters:
+                    await self._terminate_inst_and_tasks(inst)
+                await asyncio.gather(*self._terminating, return_exceptions=True)
 
     def get_insts(self):
         return self.platform_insts

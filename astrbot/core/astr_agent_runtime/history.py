@@ -118,8 +118,13 @@ async def save_agent_history(
     elif llm_response is None:
         llm_response = LLMResponse(role="assistant", completion_text="")
 
+    has_result_content = bool(
+        llm_response.result_chain
+        and llm_response.result_chain.get_plain_text(with_other_comps_mark=True)
+    )
     if (
         not llm_response.completion_text
+        and not has_result_content
         and not req.tool_calls_result
         and not user_aborted
     ):

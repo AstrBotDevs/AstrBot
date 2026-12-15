@@ -108,10 +108,12 @@
     "contents": "プラグインハンドラー",
     "noContents": "ハンドラーがありません",
     "notFound": "プラグインが見つかりません",
-    "docsTitle": "ドキュメント",
-    "docsEmpty": "ドキュメントはありません",
+    "backToInstalled": "インストール済みに戻る",
+    "backToMarket": "プラグインマーケットに戻る",
+    "overview": "概要",
+    "documentUnavailable": "ドキュメントを読み込めませんでした。",
+    "retry": "再試行",
     "changelogTitle": "変更履歴",
-    "changelogEmpty": "変更履歴はありません",
     "subCommandsCount": "{count} 件のサブコマンド",
     "handlerGroups": {
       "page": "ページ",
@@ -139,6 +141,7 @@
       "pluginHomepage": "プラグインのホームページ",
       "funding": "スポンサー",
       "fundingAfdian": "Afdian",
+      "links": "関連リンク",
       "repository": "リポジトリ",
       "contributors": "コントリビューター",
       "issues": "問題を報告",
@@ -204,8 +207,7 @@
       "checkConsole": "詳細はプラットフォームログを確認してください"
     },
     "config": {
-      "title": "プラグイン設定",
-      "noConfig": "このプラグインには追加の設定項目がありません",
+      "title": "{name} 設定",
       "coreSettings": {
         "logLevel": "ログレベル",
         "logLevelHint": "このプラグインのログ出力にのみ影響します。再起動は不要で、すぐに反映されます",
