@@ -931,9 +931,12 @@ class ProviderAnthropic(Provider):
                 "execution was skipped."
             )
         if not saw_message_stop and stop_reason is None:
-            raise EmptyModelOutputError(
-                f"Anthropic stream ended before message_stop. completion_id={id}"
-            )
+            error = f"Anthropic stream ended before message_stop. completion_id={id}"
+            if not (final_text or reasoning_content):
+                raise EmptyModelOutputError(error)
+            # Raising after visible output would replay the partial reply on retry.
+            yield LLMResponse(role="err", completion_text=error, usage=usage, id=id)
+            return
 
         tool_call_errors: dict[str, str] = {}
         seen_call_ids: set[str] = set()
