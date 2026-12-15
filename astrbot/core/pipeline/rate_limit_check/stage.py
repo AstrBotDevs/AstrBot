@@ -53,9 +53,13 @@ class RateLimitStage(Stage):
         parked = False
         if stall and scheduler is not None:
             self._remove_expired_timestamps(timestamps, monotonic())
-            # Waiters for the session lock must yield capacity too. Otherwise
-            # they can keep the lock owner from ever reacquiring a slot.
-            if len(timestamps) >= self.rate_limit_count or scheduler.has_waiters(umo):
+            # A resumed task leaves the wait list before releasing the lock.
+            # During lock handoff, queued tasks can also outlive the locked state.
+            if (
+                len(timestamps) >= self.rate_limit_count
+                or lock.locked()
+                or scheduler.has_waiters(umo)
+            ):
                 if not scheduler.park(event):
                     logger.info("Rate-limit backlog full for session %s.", umo)
                     return event.stop_event()

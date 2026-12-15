@@ -1014,6 +1014,55 @@ async def test_stalled_pipelines_share_backlog_and_release_execution_slots(
 
 
 @pytest.mark.asyncio
+async def test_session_lock_handoff_leaves_capacity_for_another_session(
+    mock_pipeline_scheduler, mock_config_manager
+):
+    """A new arrival must yield its slot until the resumed task releases the lock."""
+    queue = EventQueue(4)
+    bus = EventBus(
+        queue,
+        {"test-conf-id": mock_pipeline_scheduler},
+        mock_config_manager,
+        max_in_flight=2,
+        max_in_flight_per_platform=2,
+    )
+    limiter = rate_limit_stage.RateLimitStage()
+    limiter.scheduler = bus.scheduler
+    limiter.rate_limit_count = 1
+    limiter.rate_limit_time = 60
+    limiter.rl_strategy = "stall"
+    owner, waiting, other = (_message_event(name) for name in ("a", "a", "b"))
+    granted = asyncio.Event()
+    release = asyncio.Event()
+    admitted = asyncio.Queue()
+
+    async def execute(event):
+        if event is owner:
+            # A slot was granted, but the owner has yet to record its admission.
+            async with limiter.locks[event.unified_msg_origin]:
+                granted.set()
+                await release.wait()
+            return
+        await limiter.process(event)
+        if not event.is_stopped():
+            admitted.put_nowait(event)
+
+    mock_pipeline_scheduler.execute.side_effect = execute
+    dispatcher = asyncio.create_task(bus.dispatch())
+    try:
+        queue.put_nowait(owner)
+        await asyncio.wait_for(granted.wait(), 1)
+        queue.put_nowait(waiting)
+        queue.put_nowait(other)
+        assert await asyncio.wait_for(admitted.get(), 1) is other
+        release.set()
+        assert await asyncio.wait_for(admitted.get(), 1) is waiting
+    finally:
+        await bus.close()
+        await dispatcher
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("ttl", [5, 0])
 async def test_expiration_preserves_control_events_and_does_not_consume_capacity(
     mock_pipeline_scheduler, mock_config_manager, monkeypatch, tmp_path, ttl
