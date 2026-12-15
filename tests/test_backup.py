@@ -6,6 +6,8 @@ import json
 import os
 import re
 import shutil
+import threading
+import warnings
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -49,6 +51,7 @@ from astrbot.core.message.interactive_ui import (
 )
 from astrbot.core.utils.upload import UploadTooLargeError
 from astrbot.core.utils.version_comparator import VersionComparator
+from astrbot.dashboard.api.backups import list_backups, list_dashboard_backups
 from astrbot.dashboard.services.backup_service import (
     CHUNK_SIZE,
     MAX_BACKUP_TOTAL_BYTES,
@@ -113,6 +116,92 @@ def mock_kb_manager():
     kb_manager.kb_db = kb_db
 
     return kb_manager
+
+
+def _write_listed_backup(backup_dir: Path, name: str) -> None:
+    with zipfile.ZipFile(backup_dir / name, "w") as archive:
+        archive.writestr(
+            "manifest.json",
+            json.dumps({"origin": "exported", "astrbot_version": "4.0.0"}),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("legacy", "filenames"),
+    [(False, ("alpha.zip", "beta.zip")), (True, ("gamma.zip",))],
+    ids=["current-route", "legacy-route"],
+)
+async def test_backup_list_reads_zip_manifests_off_the_event_loop(
+    temp_backup_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    legacy: bool,
+    filenames: tuple[str, ...],
+) -> None:
+    for filename in filenames:
+        _write_listed_backup(temp_backup_dir, filename)
+
+    original_read = zipfile.ZipFile.read
+    manifest_reads: list[tuple[str, int]] = []
+
+    def record_manifest_thread(
+        archive: zipfile.ZipFile, name: str | zipfile.ZipInfo, pwd: bytes | None = None
+    ) -> bytes:
+        if name == "manifest.json":
+            manifest_reads.append(
+                (Path(str(archive.filename)).name, threading.get_ident())
+            )
+        return original_read(archive, name, pwd)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", record_manifest_thread)
+    service = BackupService.__new__(BackupService)
+    service.backup_dir = str(temp_backup_dir)
+    service.ensure_cleanup_task_started = lambda: None
+
+    loop_thread = threading.get_ident()
+    if legacy:
+        response = await list_dashboard_backups(
+            page=1, page_size=10, _username="admin", service=service
+        )
+    else:
+        response = await list_backups(
+            page=1, page_size=10, _auth=object(), service=service
+        )
+
+    assert response["status"] == "ok"
+    assert response["data"]["total"] == len(filenames)
+    assert sorted(name for name, _ in manifest_reads) == sorted(filenames)
+    assert all(thread != loop_thread for _, thread in manifest_reads)
+
+
+@pytest.mark.asyncio
+async def test_backup_list_starts_upload_cleanup_on_the_event_loop(
+    temp_backup_dir: Path,
+) -> None:
+    _write_listed_backup(temp_backup_dir, "delta.zip")
+    started_threads: list[int] = []
+
+    async def noop_cleanup() -> None:
+        return None
+
+    def record_cleanup_thread() -> None:
+        started_threads.append(threading.get_ident())
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # Like the production scheduler, this cannot start a task on a worker.
+            return
+        loop.create_task(noop_cleanup())
+
+    service = BackupService.__new__(BackupService)
+    service.backup_dir = str(temp_backup_dir)
+    service.ensure_cleanup_task_started = record_cleanup_thread
+
+    loop_thread = threading.get_ident()
+    response = await list_backups(page=1, page_size=10, _auth=object(), service=service)
+
+    assert response["status"] == "ok"
+    assert started_threads and started_threads[0] == loop_thread
 
 
 class TestImportResult:
@@ -187,6 +276,40 @@ class TestAstrBotExporter:
 
         result = exporter._model_to_dict(mock_record)
         assert result["created_at"] == now.isoformat()
+
+    def test_platform_message_history_list_content_serialization(self):
+        content = [{"type": "Plain", "text": "hello"}]
+        record = po.PlatformMessageHistory(
+            platform_id="test", user_id="user", content=content
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            dumped = record.model_dump(mode="python")
+        assert dumped["content"] == content
+        assert not any(
+            issubclass(warning.category, UserWarning)
+            and "PydanticSerializationUnexpectedValue" in str(warning.message)
+            for warning in caught
+        )
+
+    def test_export_lock_files(self, tmp_path, monkeypatch, caplog):
+        for name in ("uv.lock", "runtime.lock", "runtime.pid", "module.pyc"):
+            (tmp_path / name).write_text(name)
+        monkeypatch.setattr(
+            "astrbot.core.backup.exporter.get_backup_directories",
+            lambda: {"test": tmp_path},
+        )
+
+        def write(path, _):
+            if str(path).endswith("runtime.lock"):
+                raise PermissionError("locked")
+
+        zf = MagicMock(write=MagicMock(side_effect=write))
+        caplog.set_level("WARNING")
+        AstrBotExporter(MagicMock())._export_directories(zf)
+        written = {Path(call.args[0]).name for call in zf.write.call_args_list}
+        assert written == {"uv.lock", "runtime.lock"}
+        assert not caplog.records
 
     def test_add_checksum(self):
         """测试添加校验和"""
@@ -293,6 +416,131 @@ class TestAstrBotExporter:
         )
         assert isinstance(bad_res, RuntimeError)
         assert isinstance(ok_res, str) and list(temp_backup_dir.glob("*.zip")) == [Path(ok_res)]
+
+    @pytest.mark.asyncio
+    async def test_export_all_streams_sqlite_off_event_loop(
+        self, temp_backup_dir, tmp_path, monkeypatch
+    ):
+        """SQLite streaming runs off the event loop with consistent WAL snapshot."""
+        import threading
+        from datetime import UTC
+
+        source, target = (
+            SQLiteDatabase(str(tmp_path / "source.db")),
+            SQLiteDatabase(str(tmp_path / "target.db")),
+        )
+        monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+        monkeypatch.setattr("astrbot.core.backup.exporter.MAIN_DB_STREAM_BATCH_SIZE", 5)
+        monkeypatch.setattr("astrbot.core.backup.exporter.get_backup_directories", lambda: {})
+        monkeypatch.setattr("astrbot.core.backup.importer.get_backup_directories", lambda: {})
+        try:
+            now = datetime.now(UTC)
+            async with source.get_db() as s, s.begin():
+                for i in range(12):
+                    s.add(po.PlatformStat(timestamp=now, platform_id=f"p{i}", platform_type="qq", count=i))
+                s.add(po.Preference(scope="global", scope_id="global", key="before", value={"label": "中文"}))
+
+            exporter = AstrBotExporter(source, config_path=str(tmp_path / "missing.json"))
+            loop, loop_tid = asyncio.get_running_loop(), threading.get_ident()
+            worker_tids, reached, allow, orig = set(), asyncio.Event(), threading.Event(), exporter._model_to_dict
+
+            def gated(record):
+                worker_tids.add(threading.get_ident())
+                if not reached.is_set():
+                    loop.call_soon_threadsafe(reached.set)
+                    assert allow.wait(timeout=5.0), "Event loop was blocked"
+                return orig(record)
+
+            monkeypatch.setattr(exporter, "_model_to_dict", gated)
+            stages: list[str] = []
+
+            async def on_progress(stage, *_):
+                stages.append(stage)
+
+            task = asyncio.create_task(exporter.export_all(str(temp_backup_dir), on_progress))
+            try:
+                await asyncio.wait_for(reached.wait(), timeout=5.0)
+                async with source.get_db() as s, s.begin():
+                    s.add(po.Preference(scope="global", scope_id="global", key="after", value={"v": 2}))
+                allow.set()
+                zip_path = await task
+            finally:
+                allow.set()
+                if not task.done():
+                    await asyncio.gather(task, return_exceptions=True)
+
+            assert worker_tids and loop_tid not in worker_tids
+            assert "main_db" in stages and "manifest" in stages
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                manifest = json.loads(zf.read("manifest.json"))
+                raw = zf.read("databases/main_db.json")
+                assert manifest["statistics"]["main_db"]["platform_stats"] == 12
+                assert manifest["statistics"]["main_db"]["preferences"] == 1
+                assert manifest["checksums"]["databases/main_db.json"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+
+            res = await AstrBotImporter(target, config_path=str(tmp_path / "missing.json")).import_all(zip_path)
+            assert res.success, res.errors
+            async with target.get_db() as s:
+                assert len((await s.execute(select(po.PlatformStat))).scalars().all()) == 12
+                prefs = (await s.execute(select(po.Preference))).scalars().all()
+                assert {r.key: r.value for r in prefs} == {"before": {"label": "中文"}}
+        finally:
+            await source.engine.dispose()
+            await target.engine.dispose()
+
+    @pytest.mark.asyncio
+    async def test_export_all_cancellation_cleans_up_partial_zip(
+        self, temp_backup_dir, tmp_path, monkeypatch
+    ):
+        """Cancelling an in-flight export waits for worker exit and removes partial ZIP."""
+        import threading
+
+        source = SQLiteDatabase(str(tmp_path / "source.db"))
+        monkeypatch.setattr("astrbot.core.backup.exporter.MAIN_DB_STREAM_BATCH_SIZE", 2)
+        monkeypatch.setattr("astrbot.core.backup.exporter.get_backup_directories", lambda: {})
+        try:
+            async with source.get_db() as s, s.begin():
+                for i in range(6):
+                    s.add(po.Preference(scope="global", scope_id="global", key=f"c{i}", value={"i": i}))
+
+            exporter = AstrBotExporter(source, config_path=str(tmp_path / "missing.json"))
+            loop = asyncio.get_running_loop()
+            reached, allow, exited = asyncio.Event(), threading.Event(), threading.Event()
+            orig_dump, orig_sync = exporter._model_to_dict, exporter._export_all_sync
+
+            def tracked_sync(*args, **kwargs):
+                try:
+                    return orig_sync(*args, **kwargs)
+                finally:
+                    exited.set()
+
+            def gated(record):
+                if not reached.is_set():
+                    loop.call_soon_threadsafe(reached.set)
+                    allow.wait(timeout=5.0)
+                return orig_dump(record)
+
+            monkeypatch.setattr(exporter, "_export_all_sync", tracked_sync)
+            monkeypatch.setattr(exporter, "_model_to_dict", gated)
+
+            task = asyncio.create_task(exporter.export_all(str(temp_backup_dir)))
+            try:
+                await asyncio.wait_for(reached.wait(), timeout=5.0)
+                task.cancel()
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                assert not task.done() and not exited.is_set()
+                allow.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                assert exited.is_set()
+                assert list(temp_backup_dir.glob("*.zip")) == []
+            finally:
+                allow.set()
+                if not task.done():
+                    await asyncio.gather(task, return_exceptions=True)
+        finally:
+            await source.engine.dispose()
 
 
 class TestAstrBotImporter:

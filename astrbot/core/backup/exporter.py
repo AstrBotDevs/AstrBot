@@ -4,16 +4,22 @@
 导出格式为 JSON，这是数据库无关的方案，支持未来向 MySQL/PostgreSQL 迁移。
 """
 
+import asyncio
 import hashlib
 import json
 import os
+import shutil
 import tempfile
+import threading
 import zipfile
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select, text
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import Session
 
 from astrbot.core import logger
 from astrbot.core.config.default import VERSION
@@ -44,8 +50,12 @@ EXCLUDED_CACHE_DIR_NAMES = frozenset(
 )
 # Temporary/media cache directory names under plugins and plugin_data
 EXCLUDED_PLUGIN_CACHE_DIR_NAMES = frozenset({"cache", ".cache"})
+# Bytecode and transient runtime PID files skipped during directory export
+EXCLUDED_TRANSIENT_FILE_SUFFIXES = (".pyc", ".pyo", ".pid")
 # Maximum number of skipped-file samples included in the summary warning
 SKIPPED_FILE_SAMPLE_LIMIT = 5
+# Batch size for streaming main SQLite tables into the backup archive
+MAIN_DB_STREAM_BATCH_SIZE = 100
 
 
 def _should_skip_backup_dir(dir_name: str, parent_dir: Path, subdir_name: str) -> bool:
@@ -126,189 +136,440 @@ class AstrBotExporter:
         # 确保输出目录存在
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        # Allocate a unique ZIP per export so failure cleanup cannot remove a concurrent export.
-        fd, zip_path = tempfile.mkstemp(
-            prefix=f"astrbot_backup_{timestamp}_", suffix=".zip", dir=output_dir
+        # Resolve a file-backed SQLite DB and finish async prep BEFORE allocating
+        # the archive file so failures never leave an empty .zip behind.
+        db_path = getattr(self.main_db, "db_path", None)
+        sqlite_db_path: Path | None = None
+        if (
+            type(self)._export_main_database is AstrBotExporter._export_main_database
+            and "_export_main_database" not in self.__dict__
+            and isinstance(db_path, (str, Path))
+            and (raw_db_path := str(db_path))
+            and raw_db_path != ":memory:"
+            and not raw_db_path.startswith("file::memory:")
+        ):
+            if getattr(self.main_db, "inited", True) is False and hasattr(
+                self.main_db, "initialize"
+            ):
+                await self.main_db.initialize()
+            candidate = Path(raw_db_path)
+            if candidate.is_file():
+                sqlite_db_path = candidate
+
+        fallback_main_data: dict[str, list[dict]] | None = None
+        if sqlite_db_path is None:
+            if progress_callback:
+                await progress_callback("main_db", 0, 100, "正在导出主数据库...")
+            fallback_main_data = await self._export_main_database()
+
+        kb_meta_data: dict[str, Any] = {
+            "knowledge_bases": [],
+            "kb_documents": [],
+            "kb_media": [],
+        }
+        kb_exports: list[tuple[str, Path, Path, dict[str, Any], Path | None]] | None = (
+            None
         )
-        os.close(fd)
-
-        logger.info(f"开始导出备份到 {zip_path}")
-        self._checksums = {}
-        exported_kb_dirs: dict[str, Path] = {}
-
+        snapshot_dir: tempfile.TemporaryDirectory[str] | None = None
+        loop = asyncio.get_running_loop()
         try:
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                # 1. 导出主数据库
+            if self.kb_manager:
                 if progress_callback:
-                    await progress_callback("main_db", 0, 100, "正在导出主数据库...")
-                main_data = await self._export_main_database()
-                main_db_json = json.dumps(
-                    main_data, ensure_ascii=False, indent=2, default=str
+                    await progress_callback(
+                        "kb_metadata", 0, 100, "正在导出知识库元数据..."
+                    )
+                kb_meta_data = await self._export_kb_metadata()
+
+                # Snapshot the live KB registry on the event loop before the worker runs.
+                kb_targets: list[tuple[str, Any | None, str, Path, Path]] = []
+                seen_kb_ids: set[str] = set()
+                for kb_id, kb_helper in list(self.kb_manager.kb_insts.items()):
+                    seen_kb_ids.add(kb_id)
+                    kb_name = getattr(getattr(kb_helper, "kb", None), "kb_name", kb_id)
+                    kb_dir = Path(kb_helper.kb_dir)
+                    media_dir = Path(kb_helper.kb_medias_dir)
+                    kb_targets.append((kb_id, kb_helper, kb_name, kb_dir, media_dir))
+
+                kb_db_path = getattr(
+                    getattr(self.kb_manager, "kb_db", None), "db_path", None
                 )
-                zf.writestr("databases/main_db.json", main_db_json)
-                self._add_checksum("databases/main_db.json", main_db_json)
-                if progress_callback:
-                    await progress_callback("main_db", 100, 100, "主数据库导出完成")
+                kb_root = (
+                    Path(kb_db_path).parent
+                    if isinstance(kb_db_path, (str, Path))
+                    else Path(get_astrbot_knowledge_base_path())
+                )
+                for kb_record in kb_meta_data.get("knowledge_bases", []):
+                    kb_id = kb_record.get("kb_id")
+                    if not kb_id or kb_id in seen_kb_ids:
+                        continue
+                    kb_dir = resolve_safe_kb_dir(kb_root, kb_id)
+                    if kb_dir is None:
+                        raise ValueError(
+                            f"Unsafe knowledge base ID in metadata: {kb_id!r}"
+                        )
+                    seen_kb_ids.add(kb_id)
+                    kb_name = kb_record.get("kb_name") or kb_id
+                    kb_targets.append(
+                        (kb_id, None, kb_name, kb_dir, kb_dir / "medias" / kb_id)
+                    )
 
-                # 2. 导出知识库数据
-                kb_meta_data: dict[str, Any] = {
-                    "knowledge_bases": [],
-                    "kb_documents": [],
-                    "kb_media": [],
+                kbs_with_chunks = {
+                    doc.get("kb_id")
+                    for doc in kb_meta_data.get("kb_documents", [])
+                    if isinstance(doc, dict) and (doc.get("chunk_count") or 0) > 0
                 }
-                if self.kb_manager:
+
+                kb_exports = []
+                total_kbs = len(kb_targets)
+                for idx, (kb_id, kb_helper, kb_name, kb_dir, media_dir) in enumerate(
+                    kb_targets
+                ):
                     if progress_callback:
                         await progress_callback(
-                            "kb_metadata", 0, 100, "正在导出知识库元数据..."
+                            "kb_documents",
+                            idx,
+                            total_kbs,
+                            f"正在导出知识库 {kb_name} 的文档数据...",
                         )
-                    kb_meta_data = await self._export_kb_metadata()
-                    kb_meta_json = json.dumps(
-                        kb_meta_data, ensure_ascii=False, indent=2, default=str
+                    expect_docs = (kb_dir / "index.faiss").exists() or (
+                        kb_id in kbs_with_chunks
                     )
-                    zf.writestr("databases/kb_metadata.json", kb_meta_json)
-                    self._add_checksum("databases/kb_metadata.json", kb_meta_json)
-                    if progress_callback:
-                        await progress_callback(
-                            "kb_metadata", 100, 100, "知识库元数据导出完成"
-                        )
-
-                    # Export both loaded KB instances and any unloaded KBs recorded in kb.db
-                    kb_insts = self.kb_manager.kb_insts
-                    kb_targets: list[tuple[str, Any | None, str, Path]] = []
-                    seen_kb_ids: set[str] = set()
-                    for kb_id, kb_helper in kb_insts.items():
-                        seen_kb_ids.add(kb_id)
-                        kb_name = getattr(
-                            getattr(kb_helper, "kb", None), "kb_name", kb_id
-                        )
-                        kb_dir = Path(kb_helper.kb_dir)
-                        kb_targets.append((kb_id, kb_helper, kb_name, kb_dir))
-
-                    kb_db_path = getattr(
-                        getattr(self.kb_manager, "kb_db", None), "db_path", None
+                    vec_db = (
+                        getattr(kb_helper, "vec_db", None)
+                        if kb_helper is not None
+                        else None
                     )
-                    kb_root = (
-                        Path(kb_db_path).parent
-                        if isinstance(kb_db_path, (str, Path))
-                        else Path(get_astrbot_knowledge_base_path())
-                    )
-                    for kb_record in kb_meta_data.get("knowledge_bases", []):
-                        kb_id = kb_record.get("kb_id")
-                        if not kb_id or kb_id in seen_kb_ids:
-                            continue
-                        kb_dir = resolve_safe_kb_dir(kb_root, kb_id)
-                        if kb_dir is None:
-                            raise ValueError(
-                                f"Unsafe knowledge base ID in metadata: {kb_id!r}"
-                            )
-                        seen_kb_ids.add(kb_id)
-                        kb_name = kb_record.get("kb_name") or kb_id
-                        kb_targets.append((kb_id, None, kb_name, kb_dir))
-
-                    kbs_with_chunks = {
-                        doc.get("kb_id")
-                        for doc in kb_meta_data.get("kb_documents", [])
-                        if isinstance(doc, dict) and (doc.get("chunk_count") or 0) > 0
-                    }
-
-                    total_kbs = len(kb_targets)
-                    for idx, (kb_id, kb_helper, kb_name, kb_dir) in enumerate(
-                        kb_targets
-                    ):
-                        exported_kb_dirs[kb_id] = kb_dir
-                        if progress_callback:
-                            await progress_callback(
-                                "kb_documents",
-                                idx,
-                                total_kbs,
-                                f"正在导出知识库 {kb_name} 的文档数据...",
-                            )
-                        expect_docs = (kb_dir / "index.faiss").exists() or (
-                            kb_id in kbs_with_chunks
-                        )
+                    io_lock = getattr(vec_db, "io_lock", None)
+                    faiss_snapshot_path: Path | None = None
+                    # Hold FaissVecDB.io_lock (when loaded) across both document
+                    # export and index copy so documents.json and index.faiss stay
+                    # aligned and the worker never reads a live index path later.
+                    async with AsyncExitStack() as kb_stack:
+                        if isinstance(io_lock, asyncio.Lock):
+                            await kb_stack.enter_async_context(io_lock)
                         doc_data = await self._export_kb_documents(
                             kb_helper,
                             kb_dir=kb_dir,
                             expect_documents=expect_docs,
                         )
-                        doc_json = json.dumps(
-                            doc_data, ensure_ascii=False, indent=2, default=str
-                        )
-                        doc_path = f"databases/kb_{kb_id}/documents.json"
-                        zf.writestr(doc_path, doc_json)
-                        self._add_checksum(doc_path, doc_json)
-
-                        # 导出 FAISS 索引文件
-                        await self._export_faiss_index(
-                            zf, kb_helper, kb_id, kb_dir=kb_dir
-                        )
-
-                        # 导出知识库多媒体文件
-                        await self._export_kb_media_files(
-                            zf, kb_helper, kb_id, kb_dir=kb_dir
-                        )
-
-                    if progress_callback:
-                        await progress_callback(
-                            "kb_documents", total_kbs, total_kbs, "知识库文档导出完成"
-                        )
-
-                # 3. 导出配置文件
-                if progress_callback:
-                    await progress_callback("config", 0, 100, "正在导出配置文件...")
-                if os.path.exists(self.config_path):
-                    with open(self.config_path, encoding="utf-8") as f:
-                        config_content = f.read()
-                    zf.writestr("config/cmd_config.json", config_content)
-                    self._add_checksum("config/cmd_config.json", config_content)
-                mcp_config_path = Path(get_astrbot_data_path()) / "mcp_server.json"
-                if mcp_config_path.is_file():
-                    mcp_content = mcp_config_path.read_bytes()
-                    zf.writestr("config/mcp_server.json", mcp_content)
-                    self._add_checksum("config/mcp_server.json", mcp_content)
-                if progress_callback:
-                    await progress_callback("config", 100, 100, "配置文件导出完成")
-
-                # 4. 导出附件文件
-                if progress_callback:
-                    await progress_callback("attachments", 0, 100, "正在导出附件...")
-                await self._export_attachments(zf, main_data.get("attachments", []))
-                if progress_callback:
-                    await progress_callback("attachments", 100, 100, "附件导出完成")
-
-                # 5. 导出插件和其他目录
-                if progress_callback:
-                    await progress_callback(
-                        "directories", 0, 100, "正在导出插件和数据目录..."
+                        index_path = kb_dir / "index.faiss"
+                        if index_path.exists():
+                            if snapshot_dir is None:
+                                snapshot_dir = tempfile.TemporaryDirectory(
+                                    prefix="astrbot_faiss_snapshot_"
+                                )
+                            faiss_snapshot_path = (
+                                Path(snapshot_dir.name) / f"{idx}.faiss"
+                            )
+                            copy_fut = loop.run_in_executor(
+                                None, shutil.copy2, index_path, faiss_snapshot_path
+                            )
+                            try:
+                                await asyncio.shield(copy_fut)
+                            except BaseException:
+                                while not copy_fut.done():
+                                    try:
+                                        await asyncio.shield(copy_fut)
+                                    except BaseException:
+                                        pass
+                                raise
+                    kb_exports.append(
+                        (kb_id, kb_dir, media_dir, doc_data, faiss_snapshot_path)
                     )
-                dir_stats = await self._export_directories(zf)
-                if progress_callback:
-                    await progress_callback("directories", 100, 100, "目录导出完成")
 
-                # 6. 生成 manifest
-                if progress_callback:
-                    await progress_callback("manifest", 0, 100, "正在生成清单...")
-                manifest = self._generate_manifest(
-                    main_data,
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            # Allocate a unique ZIP per export so failure cleanup cannot remove a concurrent export.
+            fd, zip_path = tempfile.mkstemp(
+                prefix=f"astrbot_backup_{timestamp}_", suffix=".zip", dir=output_dir
+            )
+            os.close(fd)
+
+            logger.info(f"开始导出备份到 {zip_path}")
+
+            cancel_event = threading.Event()
+            progress_queue: asyncio.Queue[tuple[str, int, int, str] | None] | None = (
+                asyncio.Queue() if progress_callback is not None else None
+            )
+            worker_fut: asyncio.Future[dict[str, str]] | None = None
+
+            try:
+                worker_fut = loop.run_in_executor(
+                    None,
+                    self._export_all_sync,
+                    zip_path,
+                    sqlite_db_path,
+                    fallback_main_data,
                     kb_meta_data,
-                    dir_stats,
-                    exported_kb_dirs=exported_kb_dirs,
+                    kb_exports,
+                    loop,
+                    progress_queue,
+                    cancel_event,
                 )
-                manifest_json = json.dumps(manifest, ensure_ascii=False, indent=2)
-                zf.writestr("manifest.json", manifest_json)
-                if progress_callback:
-                    await progress_callback("manifest", 100, 100, "清单生成完成")
+                if progress_queue is not None:
+                    worker_fut.add_done_callback(
+                        lambda _fut: progress_queue.put_nowait(None)
+                    )
+                    while True:
+                        item = await progress_queue.get()
+                        if item is None:
+                            break
+                        await progress_callback(*item)
+                checksums = await asyncio.shield(worker_fut)
+                self._checksums = checksums
+                logger.info(f"备份导出完成: {zip_path}")
+                return zip_path
+            except BaseException as e:
+                cancel_event.set()
+                if worker_fut is not None:
+                    while not worker_fut.done():
+                        try:
+                            await asyncio.shield(worker_fut)
+                        except BaseException:
+                            pass
+                if os.path.exists(zip_path):
+                    try:
+                        os.remove(zip_path)
+                    except OSError as remove_err:
+                        logger.warning(
+                            f"Failed to remove partial backup archive: {remove_err}"
+                        )
+                if isinstance(e, Exception):
+                    logger.error(f"备份导出失败: {e}")
+                raise
+        finally:
+            if snapshot_dir is not None:
+                try:
+                    snapshot_dir.cleanup()
+                except OSError as cleanup_err:
+                    logger.warning(
+                        f"Failed to clean up temporary FAISS snapshot directory: {cleanup_err}"
+                    )
 
-            logger.info(f"备份导出完成: {zip_path}")
-            return zip_path
+    def _export_all_sync(
+        self,
+        zip_path: str,
+        sqlite_db_path: Path | None,
+        fallback_main_data: dict[str, list[dict]] | None,
+        kb_meta_data: dict[str, Any],
+        kb_exports: list[tuple[str, Path, Path, dict[str, Any], Path | None]] | None,
+        loop: asyncio.AbstractEventLoop,
+        progress_queue: asyncio.Queue[tuple[str, int, int, str] | None] | None,
+        cancel_event: threading.Event,
+    ) -> dict[str, str]:
+        """Build the backup ZIP archive on a worker thread.
 
-        except Exception as e:
-            logger.error(f"备份导出失败: {e}")
-            # 清理失败的文件
-            if os.path.exists(zip_path):
-                os.remove(zip_path)
-            raise
+        All blocking SQLite reads, JSON serialization, SHA-256 hashing,
+        directory walks, and ZIP compression run here so the asyncio event
+        loop stays responsive.
+        """
+        checksums: dict[str, str] = {}
+
+        def emit_progress(stage: str, current: int, total: int, message: str) -> None:
+            if progress_queue is not None:
+                try:
+                    loop.call_soon_threadsafe(
+                        progress_queue.put_nowait, (stage, current, total, message)
+                    )
+                except RuntimeError:
+                    pass
+
+        def write_member(
+            zf: zipfile.ZipFile,
+            archive_path: str,
+            payload: bytes,
+            *,
+            checksum: bool = True,
+        ) -> None:
+            zf.writestr(archive_path, payload)
+            if checksum:
+                checksums[archive_path] = (
+                    f"sha256:{hashlib.sha256(payload).hexdigest()}"
+                )
+
+        def write_json(
+            zf: zipfile.ZipFile,
+            archive_path: str,
+            data: Any,
+            *,
+            checksum: bool = True,
+        ) -> None:
+            write_member(
+                zf,
+                archive_path,
+                json.dumps(data, ensure_ascii=False, indent=2, default=str).encode(
+                    "utf-8"
+                ),
+                checksum=checksum,
+            )
+
+        if cancel_event.is_set():
+            raise asyncio.CancelledError()
+
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            # 1. Export main database
+            main_table_counts: dict[str, int] | None = None
+            if sqlite_db_path is not None:
+                emit_progress("main_db", 0, 100, "正在导出主数据库...")
+                (
+                    main_table_counts,
+                    attachments,
+                    checksums["databases/main_db.json"],
+                ) = self._stream_sqlite_main_db_to_zip(zf, sqlite_db_path, cancel_event)
+                main_data: dict[str, list[dict]] = {"attachments": attachments}
+            else:
+                main_data = fallback_main_data or {}
+                write_json(zf, "databases/main_db.json", main_data)
+            emit_progress("main_db", 100, 100, "主数据库导出完成")
+
+            # 2. Export knowledge bases
+            exported_kb_media_dirs: dict[str, Path] = {}
+            if kb_exports is not None:
+                write_json(zf, "databases/kb_metadata.json", kb_meta_data)
+                emit_progress("kb_metadata", 100, 100, "知识库元数据导出完成")
+
+                for (
+                    kb_id,
+                    kb_dir,
+                    media_dir,
+                    doc_data,
+                    faiss_snapshot_path,
+                ) in kb_exports:
+                    if cancel_event.is_set():
+                        raise asyncio.CancelledError()
+                    exported_kb_media_dirs[kb_id] = media_dir
+                    write_json(zf, f"databases/kb_{kb_id}/documents.json", doc_data)
+                    if faiss_snapshot_path is not None:
+                        zf.write(
+                            str(faiss_snapshot_path),
+                            f"databases/kb_{kb_id}/index.faiss",
+                        )
+                    self._export_kb_media_files(
+                        zf, kb_id, kb_dir, media_dir, cancel_event=cancel_event
+                    )
+
+                total_kbs = len(kb_exports)
+                emit_progress(
+                    "kb_documents", total_kbs, total_kbs, "知识库文档导出完成"
+                )
+
+            # 3. Export configuration files
+            emit_progress("config", 0, 100, "正在导出配置文件...")
+            if os.path.exists(self.config_path):
+                config_bytes = Path(self.config_path).read_bytes()
+                # Preserve original bytes while validating UTF-8 decodability.
+                config_bytes.decode("utf-8-sig")
+                write_member(zf, "config/cmd_config.json", config_bytes)
+            mcp_config_path = Path(get_astrbot_data_path()) / "mcp_server.json"
+            if mcp_config_path.is_file():
+                write_member(zf, "config/mcp_server.json", mcp_config_path.read_bytes())
+            emit_progress("config", 100, 100, "配置文件导出完成")
+
+            # 4. Export attachments
+            emit_progress("attachments", 0, 100, "正在导出附件...")
+            self._export_attachments(
+                zf, main_data.get("attachments", []), cancel_event=cancel_event
+            )
+            emit_progress("attachments", 100, 100, "附件导出完成")
+
+            # 5. Export plugins and data directories
+            emit_progress("directories", 0, 100, "正在导出插件和数据目录...")
+            dir_stats = self._export_directories(zf, cancel_event=cancel_event)
+            emit_progress("directories", 100, 100, "目录导出完成")
+
+            # 6. Generate manifest
+            emit_progress("manifest", 0, 100, "正在生成清单...")
+            manifest = self._generate_manifest(
+                main_data,
+                kb_meta_data,
+                dir_stats,
+                exported_kb_media_dirs=exported_kb_media_dirs,
+                main_table_counts=main_table_counts,
+                checksums=checksums,
+            )
+            write_json(zf, "manifest.json", manifest, checksum=False)
+            emit_progress("manifest", 100, 100, "清单生成完成")
+
+        return checksums
+
+    def _stream_sqlite_main_db_to_zip(
+        self,
+        zf: zipfile.ZipFile,
+        db_path: Path,
+        cancel_event: threading.Event,
+    ) -> tuple[dict[str, int], list[dict], str]:
+        """Stream all main SQLite tables directly into ``databases/main_db.json``.
+
+        Uses a read-only snapshot transaction with ``yield_per`` batching and
+        incremental SHA-256 hashing so multi-GB databases export with bounded
+        memory and zero event-loop blocking.
+        """
+        table_counts: dict[str, int] = {}
+        attachments: list[dict] = []
+        hasher = hashlib.sha256()
+
+        sync_engine = create_engine(
+            URL.create("sqlite", database=str(db_path)),
+            connect_args={"timeout": 30},
+        )
+        try:
+            with Session(sync_engine) as session:
+                session.execute(text("PRAGMA query_only=ON"))
+                session.execute(text("BEGIN"))
+                with zf.open("databases/main_db.json", "w", force_zip64=True) as entry:
+
+                    def write_bytes(chunk: bytes) -> None:
+                        entry.write(chunk)
+                        hasher.update(chunk)
+
+                    write_bytes(b"{\n")
+                    for table_idx, (table_name, model_class) in enumerate(
+                        MAIN_DB_MODELS.items()
+                    ):
+                        if cancel_event.is_set():
+                            raise asyncio.CancelledError()
+                        if table_idx > 0:
+                            write_bytes(b",\n")
+                        write_bytes(f"  {json.dumps(table_name)}: [".encode())
+                        row_count = 0
+                        try:
+                            result = session.execute(
+                                select(model_class).execution_options(
+                                    yield_per=MAIN_DB_STREAM_BATCH_SIZE
+                                )
+                            )
+                            try:
+                                for batch in result.scalars().partitions(
+                                    MAIN_DB_STREAM_BATCH_SIZE
+                                ):
+                                    if cancel_event.is_set():
+                                        raise asyncio.CancelledError()
+                                    for record in batch:
+                                        if row_count > 0:
+                                            write_bytes(b",")
+                                        row = self._model_to_dict(record)
+                                        if table_name == "attachments":
+                                            attachments.append(row)
+                                        write_bytes(b"\n    ")
+                                        write_bytes(
+                                            json.dumps(
+                                                row, ensure_ascii=False, default=str
+                                            ).encode("utf-8")
+                                        )
+                                        row_count += 1
+                            finally:
+                                result.close()
+                            session.expunge_all()
+                        except Exception as e:
+                            logger.warning(f"Failed to export table {table_name}: {e}")
+                            raise
+                        write_bytes(b"\n  ]" if row_count else b"]")
+                        table_counts[table_name] = row_count
+                        logger.debug(f"Exported table {table_name}: {row_count} rows")
+                    write_bytes(b"\n}\n")
+        finally:
+            sync_engine.dispose()
+
+        return table_counts, attachments, f"sha256:{hasher.hexdigest()}"
 
     async def _export_main_database(self) -> dict[str, list[dict]]:
         """导出主数据库所有表"""
@@ -340,6 +601,7 @@ class AstrBotExporter:
         export_data: dict[str, list[dict]] = {}
 
         async with self.kb_manager.kb_db.get_db() as session:
+            await session.execute(text("BEGIN"))
             for table_name, model_class in KB_METADATA_MODELS.items():
                 result = await session.execute(select(model_class))
                 records = result.scalars().all()
@@ -417,50 +679,29 @@ class AstrBotExporter:
         finally:
             await temp_storage.close()
 
-    async def _export_faiss_index(
+    def _export_kb_media_files(
         self,
         zf: zipfile.ZipFile,
-        kb_helper: Any | None,
         kb_id: str,
-        kb_dir: Path | None = None,
-    ) -> None:
-        """导出 FAISS 索引文件"""
-        resolved_kb_dir = kb_dir or (Path(kb_helper.kb_dir) if kb_helper else None)
-        if resolved_kb_dir is None:
-            return
-        index_path = resolved_kb_dir / "index.faiss"
-        if index_path.exists():
-            archive_path = f"databases/kb_{kb_id}/index.faiss"
-            zf.write(str(index_path), archive_path)
-            logger.debug(f"导出 FAISS 索引: {archive_path}")
-
-    async def _export_kb_media_files(
-        self,
-        zf: zipfile.ZipFile,
-        kb_helper: Any | None,
-        kb_id: str,
-        kb_dir: Path | None = None,
+        kb_dir: Path,
+        media_dir: Path,
+        cancel_event: threading.Event | None = None,
     ) -> None:
         """导出知识库的多媒体文件"""
-        resolved_kb_dir = kb_dir or (Path(kb_helper.kb_dir) if kb_helper else None)
-        if resolved_kb_dir is None:
-            return
-        media_dir = (
-            Path(kb_helper.kb_medias_dir)
-            if kb_helper is not None
-            else resolved_kb_dir / "medias" / kb_id
-        )
         if not media_dir.exists():
             return
-
         for root, _, files in os.walk(media_dir):
             for file in files:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise asyncio.CancelledError()
                 file_path = Path(root) / file
-                rel_path = file_path.relative_to(resolved_kb_dir)
+                rel_path = file_path.relative_to(kb_dir)
                 zf.write(str(file_path), f"files/kb_media/{kb_id}/{rel_path}")
 
-    async def _export_directories(
-        self, zf: zipfile.ZipFile
+    def _export_directories(
+        self,
+        zf: zipfile.ZipFile,
+        cancel_event: threading.Event | None = None,
     ) -> dict[str, dict[str, int]]:
         """导出插件和其他数据目录
 
@@ -473,6 +714,8 @@ class AstrBotExporter:
         skipped_samples: list[str] = []
 
         for dir_name, dir_path in backup_directories.items():
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError()
             full_path = Path(dir_path)
             if not full_path.exists():
                 logger.debug(f"目录不存在，跳过: {full_path}")
@@ -492,8 +735,10 @@ class AstrBotExporter:
                     ]
 
                     for file in files:
-                        # Skip .pyc / .pyo bytecode files
-                        if file.endswith((".pyc", ".pyo")):
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise asyncio.CancelledError()
+                        # Skip bytecode and transient runtime PID files
+                        if file.endswith(EXCLUDED_TRANSIENT_FILE_SUFFIXES):
                             continue
 
                         file_path = root_path / file
@@ -504,6 +749,13 @@ class AstrBotExporter:
                             file_size = file_path.stat().st_size
                             zf.write(str(file_path), archive_path)
                         except Exception as e:
+                            if isinstance(e, PermissionError) and file.endswith(
+                                ".lock"
+                            ):
+                                logger.debug(
+                                    f"Skipped locked runtime file during backup export {file_path}: {e}"
+                                )
+                                continue
                             skipped_files += 1
                             if len(skipped_samples) < SKIPPED_FILE_SAMPLE_LIMIT:
                                 skipped_samples.append(f"{file_path} ({e})")
@@ -530,11 +782,16 @@ class AstrBotExporter:
 
         return stats
 
-    async def _export_attachments(
-        self, zf: zipfile.ZipFile, attachments: list[dict]
+    def _export_attachments(
+        self,
+        zf: zipfile.ZipFile,
+        attachments: list[dict],
+        cancel_event: threading.Event | None = None,
     ) -> None:
         """导出附件文件"""
         for attachment in attachments:
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError()
             try:
                 file_path = attachment.get("path", "")
                 if file_path and os.path.exists(file_path):
@@ -588,12 +845,28 @@ class AstrBotExporter:
         dir_stats: dict[str, dict[str, int]] | None = None,
         *,
         exported_kb_dirs: dict[str, Path] | None = None,
+        exported_kb_media_dirs: dict[str, Path] | None = None,
+        main_table_counts: dict[str, int] | None = None,
+        checksums: dict[str, str] | None = None,
     ) -> dict:
         """生成备份清单"""
         if dir_stats is None:
             dir_stats = {}
-        kb_insts = self.kb_manager.kb_insts if self.kb_manager else {}
-        kb_ids = list(dict.fromkeys([*kb_insts.keys(), *(exported_kb_dirs or {})]))
+        resolved_checksums = self._checksums if checksums is None else checksums
+        if exported_kb_media_dirs is not None:
+            kb_ids = list(exported_kb_media_dirs.keys())
+            kb_media_lookup = exported_kb_media_dirs
+        else:
+            kb_insts = self.kb_manager.kb_insts if self.kb_manager else {}
+            kb_ids = list(dict.fromkeys([*kb_insts.keys(), *(exported_kb_dirs or {})]))
+            kb_media_lookup = {
+                kb_id: (
+                    Path(kb_insts[kb_id].kb_medias_dir)
+                    if kb_id in kb_insts
+                    else exported_kb_dirs[kb_id] / "medias" / kb_id  # type: ignore[index]
+                )
+                for kb_id in kb_ids
+            }
         kb_document_tables = dict.fromkeys(kb_ids, "documents")
 
         # 收集附件文件列表
@@ -608,19 +881,15 @@ class AstrBotExporter:
         # 收集知识库媒体文件
         kb_media_files: dict[str, list[str]] = {}
         for kb_id in kb_ids:
-            media_dir = (
-                Path(kb_insts[kb_id].kb_medias_dir)
-                if kb_id in kb_insts
-                else exported_kb_dirs[kb_id] / "medias" / kb_id  # type: ignore[index]
-            )
+            media_dir = kb_media_lookup[kb_id]
             if media_dir.exists():
                 media_files = [f for _, _, files in os.walk(media_dir) for f in files]
                 if media_files:
                     kb_media_files[kb_id] = media_files
 
         has_config = (
-            "config/cmd_config.json" in self._checksums
-            or "config/mcp_server.json" in self._checksums
+            "config/cmd_config.json" in resolved_checksums
+            or "config/mcp_server.json" in resolved_checksums
         )
         has_knowledge_bases = bool(kb_meta_data.get("knowledge_bases")) or bool(
             kb_document_tables
@@ -638,7 +907,11 @@ class AstrBotExporter:
                 "kb_db": "v1",
             },
             "tables": {
-                "main_db": list(main_data.keys()),
+                "main_db": (
+                    list(main_table_counts.keys())
+                    if main_table_counts is not None
+                    else list(main_data.keys())
+                ),
                 "kb_metadata": list(kb_meta_data.keys()),
                 "kb_documents": kb_document_tables,
             },
@@ -647,11 +920,13 @@ class AstrBotExporter:
                 "kb_media": kb_media_files,
             },
             "directories": list(dir_stats.keys()),
-            "checksums": self._checksums,
+            "checksums": resolved_checksums,
             "statistics": {
-                "main_db": {
-                    table: len(records) for table, records in main_data.items()
-                },
+                "main_db": (
+                    dict(main_table_counts)
+                    if main_table_counts is not None
+                    else {table: len(records) for table, records in main_data.items()}
+                ),
                 "kb_metadata": {
                     table: len(records) for table, records in kb_meta_data.items()
                 },

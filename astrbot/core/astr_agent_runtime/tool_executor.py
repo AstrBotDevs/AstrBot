@@ -40,6 +40,7 @@ from astrbot.core.message.interactive_ui import ViewResult, emit_view
 from astrbot.core.message.message_event_result import (
     MessageChain,
 )
+from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
 from astrbot.core.provider.register import llm_tools
 from astrbot.core.star.tool_execution import call_local_llm_tool
 from astrbot.core.utils.active_event_registry import active_event_registry
@@ -181,7 +182,18 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
             event = run_context.context.event
             if active_event_registry.get_background_stop_signal(event).is_set():
                 return
+            if isinstance(tool, _PermissionGuardedTool):
+                perm_error = await tool.check_permission(run_context)
+                if perm_error is not None:
+                    yield mcp.types.CallToolResult(
+                        content=[mcp.types.TextContent(type="text", text=perm_error)]
+                    )
+                    return
+                if active_event_registry.get_background_stop_signal(event).is_set():
+                    return
             task_id = uuid.uuid4().hex
+            # The SDK may reuse the run context before the background task starts.
+            run_context = copy(run_context)
 
             async def _run_in_background() -> None:
                 try:
@@ -528,7 +540,10 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
         result = mcp.types.CallToolResult(content=[])
         try:
             async for r in cls._execute_local(
-                tool, run_context, tool_call_timeout=3600, **tool_args
+                tool,
+                run_context,
+                tool_call_timeout=getattr(tool, "execution_timeout", None) or 3600,
+                **tool_args,
             ):
                 if isinstance(r, mcp.types.CallToolResult):
                     result.content.extend(r.content)

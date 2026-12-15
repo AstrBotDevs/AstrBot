@@ -15,7 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
 from astrbot.core.db import BaseDatabase
-from astrbot.core.db.conversation import main_conversation_filter
+from astrbot.core.db.conversation import (
+    conversation_revision_columns,
+    main_conversation_filter,
+)
 from astrbot.core.db.migration.migra_conversation_events import migrate_conversations
 from astrbot.core.db.po import (
     ApiKey,
@@ -733,9 +736,18 @@ class SQLiteDatabase(BaseDatabase):
         *,
         expected_revision: ConversationRevision | None = None,
     ):
-        current = await self.get_conversation_by_id(cid)
-        if current is None:
+        async with self.get_db() as session:
+            row = (
+                await session.execute(
+                    select(ConversationV3.id, conversation_revision_columns()[1]).where(
+                        ConversationV3.conversation_id == cid,
+                        main_conversation_filter(),
+                    )
+                )
+            ).one_or_none()
+        if row is None:
             return None
+        _, leaf_event_id = row
         changes = {}
         if title is not None:
             changes["title"] = title
@@ -747,13 +759,19 @@ class SQLiteDatabase(BaseDatabase):
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
-        revision = expected_revision or current.revision
+        if expected_revision is not None:
+            expected_head = expected_revision.head_seq
+            expected_leaf = expected_revision.leaf_event_id
+        else:
+            # Only a non-empty history depends on the previously selected leaf.
+            expected_head = NOT_GIVEN
+            expected_leaf = leaf_event_id if content else NOT_GIVEN
         await self.conversation_store.append(
             cid,
             drafts,
             history=content,
-            expected_head=revision.head_seq,
-            expected_leaf=revision.leaf_event_id,
+            expected_head=expected_head,
+            expected_leaf=expected_leaf,
         )
         return await self.get_conversation_by_id(cid)
 
