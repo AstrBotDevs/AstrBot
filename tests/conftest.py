@@ -257,7 +257,10 @@ async def temp_db(temp_db_file: Path):
     finally:
         await db.engine.dispose()
         if temp_db_file.exists():
-            temp_db_file.unlink()
+            try:
+                temp_db_file.unlink()
+            except PermissionError:
+                pass
 
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
