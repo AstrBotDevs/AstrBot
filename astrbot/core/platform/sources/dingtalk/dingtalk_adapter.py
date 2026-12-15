@@ -36,7 +36,7 @@ from astrbot.core import sp
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.button_interaction import (
     decode_button_callback,
-    encode_button_callback,
+    encode_button_callback_async,
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.io import download_file
@@ -55,6 +55,8 @@ DINGTALK_RECONNECT_INITIAL_DELAY = 10
 DINGTALK_RECONNECT_MAX_DELAY = 300
 DINGTALK_RECONNECT_STABLE_SECONDS = 300
 DINGTALK_PROACTIVE_CARD_MAX_UPDATES = 20
+DINGTALK_CARD_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=15)
+DINGTALK_CARD_FALLBACK_NOTICE = "卡片输出失败，完整回复已通过普通消息发送。"
 DINGTALK_BUTTON_CARD_TEMPLATE_ID = "382e4302-551d-4880-bf29-a30acfab2e71.schema"
 DINGTALK_CARD_CALLBACK_TOPIC = "/v1.0/card/instances/callback"
 
@@ -107,7 +109,7 @@ class DingtalkPlatformAdapter(Platform):
 
         class AstrCardCallbackClient(dingtalk_stream.CallbackHandler):
             async def process(self, message: dingtalk_stream.CallbackMessage):
-                abm = outer_self.convert_card_callback(message)
+                abm = await asyncio.to_thread(outer_self.convert_card_callback, message)
                 if abm is not None:
                     await outer_self.handle_msg(abm)
                 return AckMessage.STATUS_OK, "OK"
@@ -145,7 +147,7 @@ class DingtalkPlatformAdapter(Platform):
             platform_config.get("animate_proactive_card", True),
             True,
         )
-        self._card_sessions: dict[str, tuple[object, str]] = {}
+        self._card_sessions: dict[str, str] = {}
 
     def _id_to_sid(self, dingtalk_id: str | None) -> str:
         if not dingtalk_id:
@@ -616,12 +618,21 @@ class DingtalkPlatformAdapter(Platform):
         session: MessageSesion,
         content: str,
     ) -> bool:
+        """Creates, delivers, and finalizes a proactive DingTalk AI card.
+
+        Args:
+            session: Target conversation session.
+            content: Plain-text content to render inside the card.
+
+        Returns:
+            True if the card was delivered and finalized, False otherwise.
+        """
         if not self.card_template_id or not content.strip():
             return False
 
         access_token = await self.get_access_token()
         if not access_token:
-            logger.error("钉钉互动卡片发送失败: access_token 为空")
+            logger.error("DingTalk interactive card send failed: empty access_token")
             return False
 
         out_track_id = f"astrbot-{uuid.uuid4().hex}"
@@ -657,11 +668,12 @@ class DingtalkPlatformAdapter(Platform):
                     "https://api.dingtalk.com/v1.0/card/instances/createAndDeliver",
                     headers=headers,
                     json=payload,
+                    timeout=DINGTALK_CARD_REQUEST_TIMEOUT,
                 ) as resp:
                     resp_text = await resp.text()
                     if resp.status != 200:
                         logger.error(
-                            "钉钉互动卡片发送失败: %s, %s",
+                            "DingTalk interactive card send failed: %s, %s",
                             resp.status,
                             resp_text,
                         )
@@ -670,7 +682,7 @@ class DingtalkPlatformAdapter(Platform):
                         resp_data = json.loads(resp_text) if resp_text else {}
                     except json.JSONDecodeError:
                         logger.error(
-                            "钉钉互动卡片发送失败: 响应无法解析为 JSON, %s",
+                            "DingTalk interactive card send failed: invalid JSON response, %s",
                             resp_text,
                         )
                         return False
@@ -678,17 +690,26 @@ class DingtalkPlatformAdapter(Platform):
                         isinstance(resp_data, dict)
                         and resp_data.get("success") is False
                     ):
-                        logger.error("钉钉互动卡片发送失败: %s", resp_data)
+                        logger.error(
+                            "DingTalk interactive card send failed: %s", resp_data
+                        )
                         return False
 
-                return await self._finalize_proactive_card(
+                finalized = await self._finalize_proactive_card(
                     http_session=http_session,
                     access_token=access_token,
                     out_track_id=out_track_id,
                     content=content,
                 )
+                if not finalized:
+                    self._card_sessions[out_track_id] = out_track_id
+                    await self.mark_message_card_failed(
+                        card_token=out_track_id,
+                        content=DINGTALK_CARD_FALLBACK_NOTICE,
+                    )
+                return finalized
         except Exception as e:
-            logger.error("钉钉互动卡片主动发送异常: %s", e)
+            logger.error("DingTalk proactive interactive card exception: %s", e)
             return False
 
     async def _finalize_proactive_card(
@@ -699,7 +720,7 @@ class DingtalkPlatformAdapter(Platform):
         content: str,
     ) -> bool:
         if not self.animate_proactive_card:
-            return await self._put_proactive_card_content(
+            return await self._put_card_streaming_content(
                 http_session=http_session,
                 access_token=access_token,
                 out_track_id=out_track_id,
@@ -714,7 +735,7 @@ class DingtalkPlatformAdapter(Platform):
         )
         chunk_size = max(1, math.ceil(len(content) / target_updates))
 
-        if not await self._put_proactive_card_content(
+        if not await self._put_card_streaming_content(
             http_session=http_session,
             access_token=access_token,
             out_track_id=out_track_id,
@@ -725,7 +746,7 @@ class DingtalkPlatformAdapter(Platform):
         await asyncio.sleep(update_interval)
 
         for end in range(chunk_size, len(content), chunk_size):
-            if not await self._put_proactive_card_content(
+            if not await self._put_card_streaming_content(
                 http_session=http_session,
                 access_token=access_token,
                 out_track_id=out_track_id,
@@ -735,7 +756,7 @@ class DingtalkPlatformAdapter(Platform):
                 return False
             await asyncio.sleep(update_interval)
 
-        return await self._put_proactive_card_content(
+        return await self._put_card_streaming_content(
             http_session=http_session,
             access_token=access_token,
             out_track_id=out_track_id,
@@ -743,7 +764,7 @@ class DingtalkPlatformAdapter(Platform):
             is_final=True,
         )
 
-    async def _put_proactive_card_content(
+    async def _put_card_streaming_content(
         self,
         http_session: aiohttp.ClientSession,
         access_token: str,
@@ -769,11 +790,12 @@ class DingtalkPlatformAdapter(Platform):
                 "https://api.dingtalk.com/v1.0/card/streaming",
                 headers=headers,
                 json=payload,
+                timeout=DINGTALK_CARD_REQUEST_TIMEOUT,
             ) as resp:
                 resp_text = await resp.text()
                 if resp.status != 200:
                     logger.error(
-                        "钉钉互动卡片流式更新失败: final=%s, %s, %s",
+                        "DingTalk AI card streaming update failed: final=%s, %s, %s",
                         is_final,
                         resp.status,
                         resp_text,
@@ -784,7 +806,7 @@ class DingtalkPlatformAdapter(Platform):
                         resp_data = json.loads(resp_text)
                     except json.JSONDecodeError:
                         logger.error(
-                            "钉钉互动卡片流式更新失败: 响应无法解析为 JSON, %s",
+                            "DingTalk AI card streaming update failed: invalid JSON response, %s",
                             resp_text,
                         )
                         return False
@@ -792,10 +814,12 @@ class DingtalkPlatformAdapter(Platform):
                         isinstance(resp_data, dict)
                         and resp_data.get("success") is False
                     ):
-                        logger.error("钉钉互动卡片流式更新失败: %s", resp_data)
+                        logger.error(
+                            "DingTalk AI card streaming update failed: %s", resp_data
+                        )
                         return False
         except Exception as e:
-            logger.error("钉钉互动卡片流式更新异常: %s", e)
+            logger.error("DingTalk AI card streaming update exception: %s", e)
             return False
         return True
 
@@ -805,17 +829,33 @@ class DingtalkPlatformAdapter(Platform):
         message_id: str,
         content: str,
     ) -> bool:
+        """Sends a non-streaming plain-text reply using a DingTalk AI card.
+
+        Args:
+            incoming_message: Original incoming DingTalk chatbot message.
+            message_id: Incoming message identifier.
+            content: Plain-text reply content.
+
+        Returns:
+            True if the card was created and finalized, False otherwise.
+        """
         if not self.card_template_id or not content.strip():
             return False
 
         card_token = await self.create_message_card(message_id, incoming_message)
         if not card_token:
             return False
-        return await self.send_card_message(
+        succeeded = await self.send_card_message(
             card_token=card_token,
             content=content,
             is_final=True,
         )
+        if not succeeded:
+            await self.mark_message_card_failed(
+                card_token=card_token,
+                content=DINGTALK_CARD_FALLBACK_NOTICE,
+            )
+        return succeeded
 
     async def _send_group_message(
         self,
@@ -919,7 +959,7 @@ class DingtalkPlatformAdapter(Platform):
                 }
                 if isinstance(button.action, Button.CallbackAction):
                     try:
-                        item["id"] = encode_button_callback(
+                        item["id"] = await encode_button_callback_async(
                             button.id,
                             button.action.data,
                             expires_at=row.action_expires_at,
@@ -1306,6 +1346,15 @@ class DingtalkPlatformAdapter(Platform):
         message_id: str,
         incoming_message: dingtalk_stream.ChatbotMessage,
     ) -> str:
+        """Creates and delivers a DingTalk AI streaming card for an incoming message.
+
+        Args:
+            message_id: Incoming message identifier (kept for caller compatibility).
+            incoming_message: Original DingTalk chatbot message.
+
+        Returns:
+            Unique card session token, or an empty string if creation failed.
+        """
         if not self.card_template_id:
             return ""
 
@@ -1320,20 +1369,24 @@ class DingtalkPlatformAdapter(Platform):
             )
         except AttributeError as e:
             logger.error(
-                "钉钉流式卡片创建失败: 当前 dingtalk_stream 不支持 AICardReplier: %s",
+                "DingTalk streaming card creation failed: dingtalk_stream does not support AICardReplier: %s",
                 e,
             )
             return ""
         except Exception as e:
-            logger.error("钉钉流式卡片创建失败: %s", e)
+            logger.error("DingTalk streaming card creation failed: %s", e)
             return ""
 
         if not card_instance_id:
-            logger.error("钉钉流式卡片创建失败: card_instance_id 为空")
+            logger.error(
+                "DingTalk streaming card creation failed: empty card_instance_id"
+            )
             return ""
 
-        card_token = message_id or card_instance_id
-        self._card_sessions[card_token] = (card_replier, card_instance_id)
+        # Use the unique card_instance_id as the session key so multiple cards
+        # triggered by the same incoming message_id never overwrite each other.
+        card_token = card_instance_id
+        self._card_sessions[card_token] = card_instance_id
         return card_token
 
     async def send_card_message(
@@ -1342,19 +1395,30 @@ class DingtalkPlatformAdapter(Platform):
         content: str,
         is_final: bool,
     ) -> bool:
-        card_session = self._card_sessions.get(card_token)
-        if not card_session:
+        """Updates a streaming DingTalk AI card with accumulated content.
+
+        Args:
+            card_token: Card session token returned by create_message_card.
+            content: Full accumulated text content to render.
+            is_final: Whether this is the final update that finishes the card.
+
+        Returns:
+            True if the update succeeded, False otherwise.
+        """
+        card_instance_id = self._card_sessions.get(card_token)
+        if not card_instance_id:
             return False
 
-        _, card_instance_id = card_session
         succeeded = False
         try:
             access_token = await self.get_access_token()
             if not access_token:
-                logger.error("钉钉流式卡片更新失败: access_token 为空")
+                logger.error(
+                    "DingTalk streaming card update failed: empty access_token"
+                )
                 return False
             async with aiohttp.ClientSession() as http_session:
-                succeeded = await self._put_proactive_card_content(
+                succeeded = await self._put_card_streaming_content(
                     http_session=http_session,
                     access_token=access_token,
                     out_track_id=card_instance_id,
@@ -1362,7 +1426,7 @@ class DingtalkPlatformAdapter(Platform):
                     is_final=is_final,
                 )
         except Exception as e:
-            logger.error("钉钉流式卡片更新失败: %s", e)
+            logger.error("DingTalk streaming card update failed: %s", e)
             return False
         finally:
             if is_final and succeeded:
@@ -1374,48 +1438,61 @@ class DingtalkPlatformAdapter(Platform):
         card_token: str,
         content: str,
     ) -> bool:
-        card_session = self._card_sessions.pop(card_token, None)
-        if not card_session:
+        """Marks an AI card as FAILED and removes its tracked session.
+
+        Args:
+            card_token: Card session token to mark failed and clean up.
+            content: Fallback notice text displayed inside the failed card.
+
+        Returns:
+            True if the DingTalk API accepted the status update, False otherwise.
+        """
+        card_instance_id = self._card_sessions.pop(card_token, None)
+        if not card_instance_id:
             return False
 
-        _, card_instance_id = card_session
-        access_token = await self.get_access_token()
-        if not access_token:
-            logger.error("钉钉流式卡片失败状态更新失败: access_token 为空")
-            return False
-
-        payload = {
-            "outTrackId": card_instance_id,
-            "cardData": {
-                "cardParamMap": {
-                    self.card_content_key: content,
-                    "flowStatus": dingtalk_stream.AICardStatus.FAILED.value,
-                },
-            },
-        }
-        headers = {
-            "Content-Type": "application/json",
-            "x-acs-dingtalk-access-token": access_token,
-        }
         try:
+            access_token = await self.get_access_token()
+            if not access_token:
+                logger.error(
+                    "DingTalk streaming card failure-status update failed: empty access_token"
+                )
+                return False
+
+            payload = {
+                "outTrackId": card_instance_id,
+                "cardData": {
+                    "cardParamMap": {
+                        self.card_content_key: content,
+                        "flowStatus": dingtalk_stream.AICardStatus.FAILED.value,
+                    },
+                },
+            }
+            headers = {
+                "Content-Type": "application/json",
+                "x-acs-dingtalk-access-token": access_token,
+            }
             async with (
                 aiohttp.ClientSession() as http_session,
                 http_session.put(
                     "https://api.dingtalk.com/v1.0/card/instances",
                     headers=headers,
                     json=payload,
+                    timeout=DINGTALK_CARD_REQUEST_TIMEOUT,
                 ) as resp,
             ):
                 resp_text = await resp.text()
                 if resp.status != 200:
                     logger.error(
-                        "钉钉流式卡片失败状态更新失败: %s, %s",
+                        "DingTalk streaming card failure-status update failed: %s, %s",
                         resp.status,
                         resp_text,
                     )
                     return False
         except Exception as e:
-            logger.error("钉钉流式卡片失败状态更新异常: %s", e)
+            logger.error(
+                "DingTalk streaming card failure-status update exception: %s", e
+            )
             return False
         return True
 

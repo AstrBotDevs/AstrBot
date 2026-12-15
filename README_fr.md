@@ -25,7 +25,7 @@
 <a href="https://zread.ai/AstrBotDevs/AstrBot" target="_blank"><img src="https://img.shields.io/badge/Ask_Zread-_.svg?style=flat&color=00b0aa&labelColor=000000&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTQuOTYxNTYgMS42MDAxSDIuMjQxNTZDMS44ODgxIDEuNjAwMSAxLjYwMTU2IDEuODg2NjQgMS42MDE1NiAyLjI0MDFWNC45NjAxQzEuNjAxNTYgNS4zMTM1NiAxLjg4ODEgNS42MDAxIDIuMjQxNTYgNS42MDAxSDQuOTYxNTZDNS4zMTUwMiA1LjYwMDEgNS42MDE1NiA1LjMxMzU2IDUuNjAxNTYgNC45NjAxVjIuMjQwMUM1LjYwMTU2IDEuODg2NjQgNS4zMTUwMiAxLjYwMDEgNC45NjE1NiAxLjYwMDFaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik00Ljk2MTU2IDEwLjM5OTlIMi4yNDE1NkMxLjg4ODEgMTAuMzk5OSAxLjYwMTU2IDEwLjY4NjQgMS42MDE1NiAxMS4wMzk5VjEzLjc1OTlDMS42MDE1NiAxNC4xMTM0IDEuODg4MSAxNC4zOTk5IDIuMjQxNTYgMTQuMzk5OUg0Ljk2MTU2QzUuMzE1MDIgMTQuMzk5OSA1LjYwMTU2IDE0LjExMzQgNS42MDE1NiAxMy43NTk5VjExLjAzOTlDNS42MDE1NiAxMC42ODY0IDUuMzE1MDIgMTAuMzk5OSA0Ljk2MTU2IDEwLjM5OTlaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik0xMy43NTg0IDEuNjAwMUgxMS4wMzg0QzEwLjY4NSAxLjYwMDEgMTAuMzk4NCAxLjg4NjY0IDEwLjM5ODQgMi4yNDAxVjQuOTYwMUMxMC4zOTg0IDUuMzEzNTYgMTAuNjg1IDUuNjAwMSAxMS4wMzg0IDUuNjAwMUgxMy43NTg0QzE0LjExMTkgNS42MDAxIDE0LjM5ODQgNS4zMTM1NiAxNC4zOTg0IDQuOTYwMVYyLjI0MDFDMTQuMzk4NCAxLjg4NjY0IDE0LjExMTkgMS42MDAxIDEzLjc1ODQgMS42MDAxWiIgZmlsbD0iI2ZmZiIvPgo8cGF0aCBkPSJNNCAxMkwxMiA0TDQgMTJaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik00IDEyTDEyIDQiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K&logoColor=ffffff" alt="zread"/></a>
 <a href="https://hub.docker.com/r/soulter/astrbot"><img alt="Docker pull" src="https://img.shields.io/docker/pulls/soulter/astrbot.svg?color=76bad9"/></a>
 <a href="https://cloud.astrbot.app/market"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.soulter.top%2Fastrbot%2Fplugin-num&query=%24.result&suffix=%20&label=Marketplace&cacheSeconds=3600"></a>
-<a href="https://gitcode.com/Soulter/AstrBot"><img src="https://gitcode.com/Soulter/AstrBot/star/badge.svg"></a>
+<a href="https://gitcode.com/AstrBotDevs/AstrBot"><img src="https://gitcode.com/AstrBotDevs/AstrBot/star/badge.svg"></a>
 </div>
 
 <br>
@@ -44,14 +44,11 @@ AstrBot est une plateforme de chatbot Agent tout-en-un open source qui s'intègr
 ## Fonctionnalités principales
 
 1. 💯 Gratuit & Open Source.
-2. ✨ Dialogue avec de grands modèles d'IA, multimodal, Agent, MCP, Skills, Base de connaissances, Paramétrage de personnalité, compression automatique des dialogues.
-3. 🤖 Prise en charge de l'accès aux plateformes d'Agents telles que Dify, Alibaba Cloud Bailian, Coze, etc.
-4. 🌐 Multiplateforme : supporte QQ, WeChat Enterprise, Feishu, DingTalk, Comptes officiels WeChat, Telegram, Slack et [plus encore](#plateformes-de-messagerie-prises-en-charge).
-5. 📦 Extension par plugins, avec plus de 1000 plugins déjà disponibles pour une installation en un clic.
-6. 🛡️  Environnement isolé [Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html) : exécution sécurisée de code, appels Shell et réutilisation des ressources au niveau de la session.
-7. 💻 Support WebUI.
-8. 🌈 Support Web ChatUI, avec sandbox d'agent intégrée, recherche web, etc.
-9. 🌐 Support de l'internationalisation (i18n).
+2. ✨ Excellent environnement d'exécution intégré pour les agents (Agent Harness).
+3. 🧩 [Plus de 3 000 plugins](https://cloud.astrbot.app/) disponibles à l'installation en un clic.
+4. 🌐 Intégration avec QQ, WeChat, Feishu, DingTalk, Telegram, Slack et [d'autres plateformes](#plateformes-de-messagerie-prises-en-charge).
+5. 🛡️ [Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html) permet d'exécuter du code et de lancer des commandes shell en toute sécurité dans un environnement isolé, avec réutilisation des ressources au sein de la session.
+6. 🌈 Prise en charge de Web ChatUI.
 
 ## Démarrage rapide
 
@@ -63,39 +60,35 @@ Pour les utilisateurs qui souhaitent déployer AstrBot en un clic, le garder en 
 
 ### Déploiement en un clic
 
-> [!NOTE]
-> [uv](https://docs.astral.sh/uv/) doit être installé.
-> Pour les utilisateurs macOS : en raison des vérifications de sécurité de macOS, la première exécution de la commande `astrbot` peut prendre plus de temps (environ 10-20s).
-
-Pour les utilisateurs qui veulent découvrir AstrBot rapidement, qui sont familiers avec la ligne de commande et peuvent installer eux-mêmes l'environnement `uv`, nous recommandons la méthode de déploiement en un clic avec `uv` ⚡️ :
+**macOS / Linux / WSL**
 
 ```bash
-uv tool install astrbot --python 3.12
-astrbot init # Exécutez cette commande uniquement la première fois pour initialiser l'environnement
-astrbot run
+curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-Mettre à jour `astrbot` :
+**Windows (PowerShell)**
 
-```bash
-uv tool upgrade astrbot --python 3.12
+```powershell
+irm https://docs.astrbot.app/install.ps1 | iex
 ```
+
+Pour les prochaines mises à jour, exécutez `uv tool upgrade astrbot --python 3.12`.
 
 ### Déploiement Docker
 
-Pour les utilisateurs familiers avec les conteneurs et qui souhaitent une méthode plus stable et adaptée à la production, nous recommandons de déployer AstrBot avec Docker / Docker Compose.
+Pour les personnes qui maîtrisent les conteneurs et recherchent un déploiement plus stable, adapté à la production.
 
 Veuillez consulter la documentation officielle [Déployer AstrBot avec Docker](https://docs.astrbot.app/deploy/astrbot/docker.html#%E4%BD%BF%E7%94%A8-docker-%E9%83%A8%E7%BD%B2-astrbot).
 
 ### Déploiement de l'application de bureau
 
-Pour les utilisateurs qui veulent utiliser AstrBot sur desktop et passer principalement par ChatUI, nous recommandons AstrBot App.
+Pour les personnes qui souhaitent utiliser AstrBot sur leur ordinateur, principalement via ChatUI.
 
 Accédez à [AstrBot-desktop](https://github.com/AstrBotDevs/AstrBot-desktop) pour télécharger et installer l'application ; cette méthode est conçue pour un usage desktop et n'est pas recommandée pour les scénarios serveur.
 
 ### Déploiement avec le lanceur
 
-Également sur desktop, pour les utilisateurs qui souhaitent un déploiement rapide avec isolation d'environnement et multi-instances, nous recommandons AstrBot Launcher.
+Pour les personnes qui souhaitent déployer rapidement AstrBot sur leur ordinateur et exécuter plusieurs instances dans des environnements isolés.
 
 Accédez à [AstrBot Launcher](https://github.com/Raven95676/astrbot-launcher) pour télécharger et installer.
 
@@ -166,7 +159,9 @@ Connectez AstrBot à vos plateformes de chat préférées.
 | OpenAI Whisper | Services de reconnaissance vocale |
 | SenseVoice | Services de reconnaissance vocale |
 | Xiaomi MiMo Omni | Services de reconnaissance vocale |
+| [DeepSeek STT](https://api-docs.deepseek.com/zh-cn/guides/asr/) | Services de reconnaissance vocale |
 | OpenAI TTS | Services de synthèse vocale |
+| [DeepSeek TTS](https://api-docs.deepseek.com/zh-cn/guides/tts/) | Services de synthèse vocale |
 | Gemini TTS | Services de synthèse vocale |
 | GPT-Sovits-Inference | Services de synthèse vocale |
 | GPT-Sovits | Services de synthèse vocale |

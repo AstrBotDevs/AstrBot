@@ -59,22 +59,20 @@ def _dingtalk_group_message(**payload) -> dingtalk_stream.ChatbotMessage:
     )
 
 
-def test_dingtalk_reconnect_delay_uses_exponential_backoff():
-    assert [_dingtalk_reconnect_delay(i) for i in range(1, 5)] == [
-        10,
-        20,
-        40,
-        80,
-    ]
-
-
-def test_dingtalk_reconnect_delay_has_minimum_delay():
-    assert _dingtalk_reconnect_delay(0) == DINGTALK_RECONNECT_INITIAL_DELAY
-    assert _dingtalk_reconnect_delay(-1) == DINGTALK_RECONNECT_INITIAL_DELAY
-
-
-def test_dingtalk_reconnect_delay_is_capped():
-    assert _dingtalk_reconnect_delay(20) == DINGTALK_RECONNECT_MAX_DELAY
+@pytest.mark.parametrize(
+    ("retry_count", "expected"),
+    [
+        (0, DINGTALK_RECONNECT_INITIAL_DELAY),
+        (-1, DINGTALK_RECONNECT_INITIAL_DELAY),
+        (1, 10),
+        (2, 20),
+        (3, 40),
+        (4, 80),
+        (20, DINGTALK_RECONNECT_MAX_DELAY),
+    ],
+)
+def test_dingtalk_reconnect_delay_backs_off_and_is_clamped(retry_count, expected):
+    assert _dingtalk_reconnect_delay(retry_count) == expected
 
 
 def test_message_chain_plain_text_extracts_text_only():
@@ -271,7 +269,7 @@ async def test_proactive_card_animation_streams_full_content_in_steps(monkeypatc
     adapter = DingtalkPlatformAdapter.__new__(DingtalkPlatformAdapter)
     adapter.animate_proactive_card = True
     adapter.card_update_interval = 0.35
-    adapter._put_proactive_card_content = AsyncMock(return_value=True)
+    adapter._put_card_streaming_content = AsyncMock(return_value=True)
     sleep = AsyncMock()
     monkeypatch.setattr(dingtalk_adapter.asyncio, "sleep", sleep)
     http_session = object()
@@ -285,7 +283,7 @@ async def test_proactive_card_animation_streams_full_content_in_steps(monkeypatc
     )
 
     assert result is True
-    assert adapter._put_proactive_card_content.await_args_list == [
+    assert adapter._put_card_streaming_content.await_args_list == [
         call(
             http_session=http_session,
             access_token="access-token",
@@ -329,7 +327,7 @@ async def test_proactive_card_animation_streams_full_content_in_steps(monkeypatc
 async def test_proactive_card_animation_can_be_disabled():
     adapter = DingtalkPlatformAdapter.__new__(DingtalkPlatformAdapter)
     adapter.animate_proactive_card = False
-    adapter._put_proactive_card_content = AsyncMock(return_value=True)
+    adapter._put_card_streaming_content = AsyncMock(return_value=True)
     http_session = object()
 
     result = await adapter._finalize_proactive_card(
@@ -340,7 +338,7 @@ async def test_proactive_card_animation_can_be_disabled():
     )
 
     assert result is True
-    adapter._put_proactive_card_content.assert_awaited_once_with(
+    adapter._put_card_streaming_content.assert_awaited_once_with(
         http_session=http_session,
         access_token="access-token",
         out_track_id="out-track-id",
@@ -367,9 +365,9 @@ async def test_final_message_card_update_tracks_failure_for_cleanup(
             return None
 
     adapter = DingtalkPlatformAdapter.__new__(DingtalkPlatformAdapter)
-    adapter._card_sessions = {"card-token": (object(), "card-instance-id")}
+    adapter._card_sessions = {"card-token": "card-instance-id"}
     adapter.get_access_token = AsyncMock(return_value="access-token")
-    adapter._put_proactive_card_content = AsyncMock(
+    adapter._put_card_streaming_content = AsyncMock(
         return_value=update_succeeded,
     )
     http_session = FakeClientSession()
@@ -387,7 +385,7 @@ async def test_final_message_card_update_tracks_failure_for_cleanup(
 
     assert result is update_succeeded
     assert ("card-token" in adapter._card_sessions) is session_retained
-    adapter._put_proactive_card_content.assert_awaited_once_with(
+    adapter._put_card_streaming_content.assert_awaited_once_with(
         http_session=http_session,
         access_token="access-token",
         out_track_id="card-instance-id",
@@ -421,13 +419,13 @@ async def test_mark_message_card_failed_updates_status_and_cleans_session(
         async def __aexit__(self, exc_type, exc, traceback):
             return None
 
-        def put(self, url, headers, json):
+        def put(self, url, headers, json, **kwargs):
             captured.update(url=url, headers=headers, json=json)
             return FakeResponse()
 
     adapter = DingtalkPlatformAdapter.__new__(DingtalkPlatformAdapter)
     adapter.card_content_key = "content"
-    adapter._card_sessions = {"card-token": (object(), "card-instance-id")}
+    adapter._card_sessions = {"card-token": "card-instance-id"}
     adapter.get_access_token = AsyncMock(return_value="access-token")
     monkeypatch.setattr(
         dingtalk_adapter.aiohttp,
@@ -645,6 +643,99 @@ async def test_event_falls_back_to_normal_message_when_card_finalize_fails(
     assert len(fallback["message_chain"].chain) == 1
     assert fallback["message_chain"].chain[0].text == "first second"
     base_send.assert_awaited_once_with(fallback["message_chain"])
+
+
+@pytest.mark.asyncio
+async def test_send_text_card_with_incoming_marks_card_failed_on_finalize_failure():
+    adapter = DingtalkPlatformAdapter.__new__(DingtalkPlatformAdapter)
+    adapter.card_template_id = "template-id"
+    adapter.create_message_card = AsyncMock(return_value="card-instance-id")
+    adapter.send_card_message = AsyncMock(return_value=False)
+    adapter.mark_message_card_failed = AsyncMock(return_value=True)
+    incoming_message = SimpleNamespace(conversation_type="2")
+
+    result = await adapter.send_text_card_with_incoming(
+        incoming_message=incoming_message,
+        message_id="message-id",
+        content="plain reply",
+    )
+
+    assert result is False
+    adapter.mark_message_card_failed.assert_awaited_once_with(
+        card_token="card-instance-id",
+        content=dingtalk_adapter.DINGTALK_CARD_FALLBACK_NOTICE,
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_message_card_isolates_sessions_for_same_message_id(monkeypatch):
+    created_ids = iter(["instance-1", "instance-2"])
+
+    class FakeAICardReplier:
+        def __init__(self, client, incoming_message):
+            self.client = client
+            self.incoming_message = incoming_message
+
+        async def async_create_and_deliver_card(self, template_id, card_data):
+            return next(created_ids)
+
+    monkeypatch.setattr(
+        dingtalk_adapter.dingtalk_stream,
+        "AICardReplier",
+        FakeAICardReplier,
+    )
+    adapter = DingtalkPlatformAdapter.__new__(DingtalkPlatformAdapter)
+    adapter.card_template_id = "template-id"
+    adapter.card_content_key = "content"
+    adapter.client_ = object()
+    adapter._card_sessions = {}
+    incoming_message = SimpleNamespace(conversation_type="2")
+
+    token_1 = await adapter.create_message_card("same-msg-id", incoming_message)
+    token_2 = await adapter.create_message_card("same-msg-id", incoming_message)
+
+    assert token_1 == "instance-1"
+    assert token_2 == "instance-2"
+    assert adapter._card_sessions == {
+        "instance-1": "instance-1",
+        "instance-2": "instance-2",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
+async def test_interrupted_stream_marks_partial_card_failed(
+    monkeypatch, error,
+):
+    adapter = SimpleNamespace(
+        card_template_id="template-id",
+        card_update_interval=0.35,
+        create_message_card=AsyncMock(return_value="card-token"),
+        send_card_message=AsyncMock(return_value=True),
+        mark_message_card_failed=AsyncMock(return_value=True),
+        send_message_chain_with_incoming=AsyncMock(),
+    )
+    event = DingtalkMessageEvent.__new__(DingtalkMessageEvent)
+    event.adapter = adapter
+    event.message_obj = SimpleNamespace(
+        raw_message=SimpleNamespace(conversation_type="2"),
+        message_id="message-id",
+    )
+    monkeypatch.setattr(AstrMessageEvent, "send_streaming", AsyncMock())
+
+    async def broken_generator():
+        yield MessageChain([Plain("partial")])
+        raise error("stream interrupted")
+
+    with pytest.raises(error, match="stream interrupted"):
+        await event.send_streaming(broken_generator())
+
+    assert not any(c.kwargs["is_final"] for c in adapter.send_card_message.await_args_list)
+    adapter.mark_message_card_failed.assert_awaited_once_with(
+        card_token="card-token",
+        content="回复生成中断，请重试。",
+    )
+    adapter.send_message_chain_with_incoming.assert_not_awaited()
 
 
 @pytest.mark.asyncio

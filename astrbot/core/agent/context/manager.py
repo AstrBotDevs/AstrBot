@@ -1,4 +1,5 @@
 from astrbot import logger
+from astrbot.core.exceptions import ConversationPersistenceError
 
 from ..message import Message
 from .compressor import LLMSummaryCompressor, TruncateByTurnsCompressor
@@ -25,6 +26,7 @@ class ContextManager:
             config: The context configuration.
         """
         self.config = config
+        self.revision = 0
 
         self.token_counter = config.custom_token_counter or EstimateTokenCounter()
         self.truncator = ContextTruncator()
@@ -37,6 +39,7 @@ class ContextManager:
                 keep_recent_ratio=config.llm_compress_keep_recent_ratio,
                 instruction_text=config.llm_compress_instruction,
                 token_counter=self.token_counter,
+                request_event_emitter=config.request_event_emitter,
             )
         else:
             self.compressor = TruncateByTurnsCompressor(
@@ -54,9 +57,8 @@ class ContextManager:
         Returns:
             The processed message list.
         """
+        result = messages
         try:
-            result = messages
-
             # 1. 基于轮次的截断 (Enforce max turns)
             if self.config.enforce_max_turns != -1:
                 result = self.truncator.truncate_by_turns(
@@ -64,6 +66,20 @@ class ContextManager:
                     keep_most_recent_turns=self.config.enforce_max_turns,
                     drop_turns=self.config.truncate_turns,
                 )
+
+            if result is not messages:
+                self.revision += 1
+                if trusted_token_usage > 0:
+                    before = self.token_counter.count_tokens(messages)
+                    trusted_token_usage = (
+                        int(
+                            trusted_token_usage
+                            * self.token_counter.count_tokens(result)
+                            / before
+                        )
+                        if before > 0
+                        else 0
+                    )
 
             # 2. 基于 token 的压缩
             if self.config.max_context_tokens > 0:
@@ -74,12 +90,16 @@ class ContextManager:
                 if self.compressor.should_compress(
                     result, total_tokens, self.config.max_context_tokens
                 ):
+                    # Custom compressors may mutate the existing list in place.
+                    self.revision += 1
                     result = await self._run_compression(result, total_tokens)
 
             return result
+        except ConversationPersistenceError:
+            raise
         except Exception as e:
             logger.error(f"Error during context processing: {e}", exc_info=True)
-            return messages
+            return result
 
     async def _run_compression(
         self, messages: list[Message], prev_tokens: int
@@ -101,10 +121,30 @@ class ContextManager:
         """
         logger.debug("Compress triggered, starting compression...")
 
-        messages = await self.compressor(messages)
+        original_messages = list(messages)
+        try:
+            messages = await self.compressor(list(original_messages))
+        except ConversationPersistenceError:
+            raise
+        except Exception as e:
+            messages = original_messages
+            logger.error(
+                "Context compression failed, dropping the oldest rounds instead: %s",
+                e,
+                exc_info=True,
+            )
 
         # double check
-        tokens_after_summary = self.token_counter.count_tokens(messages)
+        local_tokens = self.token_counter.count_tokens(messages)
+        unchanged = messages == original_messages
+        scale = (
+            prev_tokens / local_tokens
+            if unchanged and prev_tokens > local_tokens > 0
+            else 1.0
+        )
+        tokens_after_summary = (
+            prev_tokens if unchanged and prev_tokens > local_tokens else local_tokens
+        )
 
         # calculate compress rate
         compress_rate = (tokens_after_summary / self.config.max_context_tokens) * 100
@@ -124,8 +164,7 @@ class ContextManager:
             "Context still exceeds max tokens after compression, dropping the oldest rounds..."
         )
         # Drop whole rounds, oldest first, so that tool calls stay with their
-        # results, and recount after each one. The latest round is the current
-        # request and is always kept.
+        # results. Always keep the latest round, which is the current request.
         first_non_system = next(
             (i for i, msg in enumerate(messages) if msg.role != "system"),
             len(messages),
@@ -135,15 +174,38 @@ class ContextManager:
             [seg for seg in rnd if isinstance(seg, Message)]
             for rnd in split_into_rounds(messages[first_non_system:])
         ]
+        remaining_local = local_tokens
         tokens = tokens_after_summary
         dropped_rounds = 0
-        while len(rounds) > 1 and self.compressor.should_compress(
+        # Built-in estimates are additive and compression checks only use tokens.
+        # Custom implementations need updated messages and a full recount.
+        incremental_tokens = type(self.token_counter) is EstimateTokenCounter and type(
+            self.compressor
+        ) in (TruncateByTurnsCompressor, LLMSummaryCompressor)
+        while len(rounds) - dropped_rounds > 1 and self.compressor.should_compress(
             messages, tokens, self.config.max_context_tokens
         ):
-            rounds.pop(0)
+            dropped_round = rounds[dropped_rounds]
             dropped_rounds += 1
-            messages = system_messages + [msg for rnd in rounds for msg in rnd]
-            tokens = self.token_counter.count_tokens(messages)
+            if incremental_tokens:
+                remaining_local = max(
+                    0, remaining_local - self.token_counter.count_tokens(dropped_round)
+                )
+            else:
+                messages = system_messages + [
+                    msg for rnd in rounds[dropped_rounds:] for msg in rnd
+                ]
+                remaining_local = self.token_counter.count_tokens(messages)
+            if scale > 1.0:
+                tokens = int(remaining_local * scale)
+            elif unchanged and prev_tokens > local_tokens == 0:
+                tokens = int(prev_tokens * (len(rounds) - dropped_rounds) / len(rounds))
+            else:
+                tokens = remaining_local
+        if incremental_tokens and dropped_rounds:
+            messages = system_messages + [
+                msg for rnd in rounds[dropped_rounds:] for msg in rnd
+            ]
         logger.info(f"Dropped {dropped_rounds} oldest round(s).")
 
         if self.compressor.should_compress(

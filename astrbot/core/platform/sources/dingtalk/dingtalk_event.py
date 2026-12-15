@@ -1,3 +1,4 @@
+import asyncio
 import time
 from typing import Any
 
@@ -22,8 +23,13 @@ class DingtalkMessageEvent(AstrMessageEvent):
         self.adapter = adapter
 
     async def send(self, message: MessageChain) -> None:
+        """Sends a reply message, preferring an AI card for plain text when enabled.
+
+        Args:
+            message: Outbound message chain to deliver.
+        """
         if not self.adapter:
-            logger.error("钉钉消息发送失败: 缺少 adapter")
+            logger.error("DingTalk message send failed: missing adapter")
             return
         plain_text = self.adapter._message_chain_plain_text(message)
         incoming_message = getattr(self.message_obj, "raw_message", None)
@@ -45,12 +51,18 @@ class DingtalkMessageEvent(AstrMessageEvent):
         await self._send_as_normal_message(message)
 
     async def send_streaming(self, generator, use_fallback: bool = False):
+        """Streams a reply to a DingTalk AI card, falling back to normal delivery.
+
+        Args:
+            generator: Async generator yielding MessageChain chunks.
+            use_fallback: Passed through to the base event metrics hook.
+        """
         # The base method only records metrics and send state. It does not
         # iterate the generator, so the stream remains available below.
         await super().send_streaming(generator, use_fallback)
 
         if not self.adapter:
-            logger.error("钉钉流式消息发送失败: 缺少 adapter")
+            logger.error("DingTalk streaming send failed: missing adapter")
             return await self._send_streaming_as_plain_text(generator)
 
         if not getattr(self.adapter, "card_template_id", ""):
@@ -99,7 +111,7 @@ class DingtalkMessageEvent(AstrMessageEvent):
                     and now - last_update_at >= update_interval
                 ):
                     # DingTalk's AI card streaming API expects each full repaint
-                    # with append=False; sending only the delta would replace the
+                    # with isFull=True; sending only the delta would replace the
                     # visible content with that delta in this card template.
                     stream_updates_enabled = await self.adapter.send_card_message(
                         card_token=card_token,
@@ -107,12 +119,18 @@ class DingtalkMessageEvent(AstrMessageEvent):
                         is_final=False,
                     )
                     last_update_at = now
-        finally:
+
             card_finalized = await self.adapter.send_card_message(
                 card_token=card_token,
                 content=full_content,
                 is_final=True,
             )
+        except (Exception, asyncio.CancelledError):
+            await self.adapter.mark_message_card_failed(
+                card_token=card_token,
+                content="回复生成中断，请重试。",
+            )
+            raise
 
         if not card_finalized:
             await self.adapter.mark_message_card_failed(
@@ -144,11 +162,11 @@ class DingtalkMessageEvent(AstrMessageEvent):
 
     async def _send_as_normal_message(self, message: MessageChain) -> None:
         if not self.adapter:
-            logger.error("钉钉消息发送失败: 缺少 adapter")
+            logger.error("DingTalk message send failed: missing adapter")
             return
         incoming_message = getattr(self.message_obj, "raw_message", None)
         if incoming_message is None:
-            logger.error("钉钉消息发送失败: 缺少原始消息")
+            logger.error("DingTalk message send failed: missing raw incoming message")
             return
         if hasattr(incoming_message, "conversation_type"):
             await self.adapter.send_message_chain_with_incoming(

@@ -3,12 +3,17 @@
 import asyncio
 import logging
 import os
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import pytest_asyncio
 
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.log import LogBroker
+from astrbot.core.platform.manager import PlatformManager
+from astrbot.core.platform.platform import PlatformStatus
+from astrbot.core.platform.register import platform_cls_map
 
 
 @pytest.fixture
@@ -23,6 +28,7 @@ def mock_db():
     """Create a mock database."""
     db = MagicMock()
     db.initialize = AsyncMock()
+    db.chat_usage_writer.close = AsyncMock()
     return db
 
 
@@ -45,7 +51,7 @@ class TestAstrBotCoreLifecycleInit:
 
         assert lifecycle.log_broker == mock_log_broker
         assert lifecycle.db == mock_db
-        assert lifecycle.subagent_orchestrator is None
+        assert lifecycle.subagents is None
         assert lifecycle.cron_manager is None
         assert lifecycle.temp_dir_cleaner is None
 
@@ -127,6 +133,7 @@ class TestAstrBotCoreLifecycleStop:
 
         # Should not raise
         await lifecycle.stop()
+        mock_db.chat_usage_writer.close.assert_awaited_once()
 
 
 class TestAstrBotCoreLifecycleTaskWrapper:
@@ -219,47 +226,6 @@ class TestAstrBotCoreLifecycleLoadPlatform:
         # Verify task names
         assert any("inst1" in task.get_name() for task in tasks)
         assert any("inst2" in task.get_name() for task in tasks)
-
-
-class TestAstrBotCoreLifecycleErrorHandling:
-    """Tests for AstrBotCoreLifecycle error handling."""
-
-    @pytest.mark.asyncio
-    async def test_subagent_orchestrator_error_is_logged(
-        self, mock_log_broker, mock_db, mock_astrbot_config
-    ):
-        """Test that subagent orchestrator init errors are logged."""
-        lifecycle = AstrBotCoreLifecycle(mock_log_broker, mock_db)
-        lifecycle.provider_manager = MagicMock()
-        lifecycle.provider_manager.llm_tools = MagicMock()
-        lifecycle.persona_mgr = MagicMock()
-        lifecycle.astrbot_config = mock_astrbot_config
-        lifecycle.astrbot_config.get = MagicMock(return_value={})
-
-        mock_subagent = MagicMock()
-        mock_subagent.reload_from_config = AsyncMock(
-            side_effect=Exception("Orchestrator init failed")
-        )
-
-        with (
-            patch(
-                "astrbot.core.core_lifecycle.SubAgentOrchestrator",
-                return_value=mock_subagent,
-            ) as mock_subagent_cls,
-            patch("astrbot.core.core_lifecycle.logger") as mock_logger,
-        ):
-            await lifecycle._init_or_reload_subagent_orchestrator()
-
-        mock_subagent_cls.assert_called_once_with(
-            lifecycle.provider_manager.llm_tools,
-            lifecycle.persona_mgr,
-        )
-        mock_subagent.reload_from_config.assert_awaited_once_with({})
-        assert mock_logger.error.called
-        assert any(
-            "Subagent orchestrator init failed" in str(call)
-            for call in mock_logger.error.call_args_list
-        )
 
 
 class TestAstrBotCoreLifecycleDefaultChatProviderWarning:
@@ -392,6 +358,7 @@ class TestAstrBotCoreLifecycleInitialize:
 
         # Mock all the dependencies
         mock_db.initialize = AsyncMock()
+        mock_db.get_preferences = AsyncMock(return_value=[])
         mock_html_renderer = MagicMock()
         mock_html_renderer.initialize = AsyncMock()
 
@@ -535,6 +502,7 @@ class TestAstrBotCoreLifecycleInitialize:
         lifecycle = AstrBotCoreLifecycle(mock_log_broker, mock_db)
 
         mock_db.initialize = AsyncMock()
+        mock_db.get_preferences = AsyncMock(return_value=[])
 
         mock_html_renderer = MagicMock()
         mock_html_renderer.initialize = AsyncMock()
@@ -665,27 +633,18 @@ class TestAstrBotCoreLifecycleStart:
             patch(
                 "astrbot.core.core_lifecycle.star_handlers_registry"
             ) as mock_registry,
+            patch(
+                "astrbot.core.core_lifecycle.create_event_loop_diagnostic_tasks",
+                return_value=[],
+            ),
             patch("astrbot.core.core_lifecycle.logger"),
         ):
             mock_registry.get_handlers_by_event_type = MagicMock(return_value=[])
 
-            # Create a task that completes quickly for testing
-            async def quick_task():
-                return
+            await lifecycle.start()
 
-            # Run start but cancel after a brief moment to avoid hanging
-            start_task = asyncio.create_task(lifecycle.start())
-
-            # Give it a moment to start
-            await asyncio.sleep(0.01)
-
-            # Cancel the start task
-            start_task.cancel()
-
-            try:
-                await start_task
-            except asyncio.CancelledError:
-                pass
+        lifecycle.event_bus.dispatch.assert_awaited_once()
+        assert len(lifecycle.curr_tasks) == 1
 
     @pytest.mark.asyncio
     async def test_start_calls_on_astrbot_loaded_hook(self, mock_log_broker, mock_db):
@@ -730,6 +689,10 @@ class TestAstrBotCoreLifecycleStart:
                 "astrbot.core.core_lifecycle.star_handlers_registry"
             ) as mock_registry,
             patch(
+                "astrbot.core.core_lifecycle.create_event_loop_diagnostic_tasks",
+                return_value=[],
+            ),
+            patch(
                 "astrbot.core.core_lifecycle.star_map",
                 {"test_module": MagicMock(name="Test Handler")},
             ),
@@ -739,18 +702,11 @@ class TestAstrBotCoreLifecycleStart:
                 return_value=[mock_handler]
             )
 
-            # Run start but cancel after a brief moment
-            start_task = asyncio.create_task(lifecycle.start())
-            await asyncio.sleep(0.01)
-            start_task.cancel()
+            await lifecycle.start()
 
-            try:
-                await start_task
-            except asyncio.CancelledError:
-                pass
-
-            # Verify handler was called
+            # Verify handler and event bus dispatch were awaited deterministically
             mock_handler.handler.assert_awaited_once()
+            lifecycle.event_bus.dispatch.assert_awaited_once()
 
 
 class TestAstrBotCoreLifecycleStopAdditional:
@@ -875,6 +831,88 @@ class TestAstrBotCoreLifecycleStopAdditional:
 class TestAstrBotCoreLifecycleRestart:
     """Tests for AstrBotCoreLifecycle.restart method."""
 
+    @pytest_asyncio.fixture
+    async def platforms(self, monkeypatch):
+        config = {"id": "bot", "type": "test", "enable": True}
+        settings = {"platform": [config], "platform_settings": {}}
+        manager = PlatformManager(settings, asyncio.Queue())
+
+        def adapter(config, *_):
+            return SimpleNamespace(
+                client_self_id=config["id"],
+                meta=lambda: SimpleNamespace(id=config["id"], name="test"),
+                run=asyncio.Event().wait,
+                terminate=AsyncMock(),
+            )
+
+        monkeypatch.setitem(platform_cls_map, "test", adapter)
+        await manager.load_platform(config)
+        return manager
+
+    @pytest.mark.asyncio
+    async def test_shutdown_waits_for_reload(self, platforms):
+        bot = platforms.get_insts()[0]
+        closing, release = asyncio.Event(), asyncio.Event()
+
+        async def terminate():
+            closing.set()
+            await release.wait()
+
+        bot.terminate.side_effect = terminate
+        reload = asyncio.create_task(platforms.reload(platforms.platforms_config[0]))
+        async with asyncio.timeout(2):
+            await closing.wait()
+            asyncio.get_running_loop().call_soon(release.set)
+            await platforms.terminate(concurrent=True)
+            assert bot.status is PlatformStatus.STOPPED
+            await reload
+            assert not platforms.get_insts()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stall", [False, True], ids=["normal", "stalled"])
+    async def test_platform_restart(
+        self, mock_log_broker, mock_db, platforms, monkeypatch, stall
+    ):
+        core = AstrBotCoreLifecycle(mock_log_broker, mock_db)
+        core.provider_manager = AsyncMock()
+        core.kb_manager = AsyncMock()
+        core.dashboard_shutdown_event = asyncio.Event()
+        core.platform_manager = platforms
+        await platforms.load_platform({**platforms.platforms_config[0], "id": "other"})
+        webchat = SimpleNamespace(client_self_id="webchat", terminate=AsyncMock())
+        platforms.platform_insts.append(webchat)
+        adapters = platforms.get_insts().copy()
+        release, events = asyncio.Event(), []
+
+        async def terminate():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                events.append("cancelled")
+                await release.wait()
+
+        if stall:
+            adapters[0].terminate.side_effect = terminate
+            grace = 0.05
+            monkeypatch.setattr(
+                "astrbot.core.core_lifecycle.PLATFORM_RESTART_TIMEOUT", grace
+            )
+            asyncio.get_running_loop().call_later(grace, events.append, "deadline")
+        with patch("astrbot.core.core_lifecycle.threading") as threads:
+            task = asyncio.create_task(core.restart())
+            try:
+                done, _ = await asyncio.wait({task}, timeout=2)
+                assert done, "Restart blocked on platform cleanup"
+                await task
+                assert events == (["deadline", "cancelled"] if stall else [])
+                for adapter in adapters:
+                    adapter.terminate.assert_awaited_once()
+                assert core.dashboard_shutdown_event.is_set()
+                threads.Thread.return_value.start.assert_called_once()
+            finally:
+                release.set()
+                await task
+
     @pytest.mark.asyncio
     async def test_restart_terminates_managers_and_starts_thread(
         self, mock_log_broker, mock_db
@@ -904,6 +942,7 @@ class TestAstrBotCoreLifecycleRestart:
             lifecycle.provider_manager.terminate.assert_awaited_once()
             lifecycle.platform_manager.terminate.assert_awaited_once()
             lifecycle.kb_manager.terminate.assert_awaited_once()
+            mock_db.chat_usage_writer.close.assert_awaited_once()
 
             # Verify thread was started
             mock_threading.Thread.assert_called_once()

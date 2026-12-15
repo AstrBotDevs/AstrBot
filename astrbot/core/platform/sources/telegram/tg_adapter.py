@@ -1,16 +1,17 @@
 import asyncio
 import os
 import re
-import sys
 import uuid
+from collections.abc import Sequence
 from contextlib import suppress
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
+import httpx
 from apscheduler.events import EVENT_JOB_ERROR
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from telegram import BotCommand, Update
 from telegram.constants import ChatType
-from telegram.error import Forbidden, InvalidToken, NetworkError
+from telegram.error import Forbidden, InvalidToken, NetworkError, TimedOut
 from telegram.ext import (
     ApplicationBuilder,
     CallbackQueryHandler,
@@ -19,6 +20,7 @@ from telegram.ext import (
     filters,
 )
 from telegram.ext import MessageHandler as TelegramMessageHandler
+from telegram.request import HTTPXRequest
 
 import astrbot.api.message_components as Comp
 from astrbot.api import logger
@@ -36,7 +38,7 @@ from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.button_interaction import (
     BUTTON_ACTION_EXPIRED_MESSAGE,
     ButtonActionExpiredError,
-    decode_button_callback,
+    decode_button_callback_async,
 )
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
@@ -48,10 +50,68 @@ from astrbot.core.utils.media_utils import MediaResolver
 
 from .tg_event import TelegramPlatformEvent
 
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
+if TYPE_CHECKING:
+    from telegram import MessageEntity
+
+from typing import override
+
+
+class _TelegramPollingRequest(HTTPXRequest):
+    """Detect pool exhaustion hidden by the SDK's timeout retry loop."""
+
+    def __init__(
+        self, recovery_requested: asyncio.Event, recovery_threshold: int
+    ) -> None:
+        """Create a request with the SDK's default polling pool size.
+
+        Args:
+            recovery_requested: Event observed by the adapter's recovery loop.
+            recovery_threshold: Consecutive pool timeouts needed to request recovery.
+        """
+        super().__init__(connection_pool_size=1)
+        self._recovery_requested = recovery_requested
+        self._recovery_threshold = recovery_threshold
+        self._consecutive_pool_timeouts = 0
+
+    async def do_request(self, *args, **kwargs) -> tuple[int, bytes]:
+        """Forward a request and signal repeated connection pool timeouts.
+
+        Args:
+            *args: Positional arguments forwarded to HTTPXRequest.do_request.
+            **kwargs: Keyword arguments forwarded to HTTPXRequest.do_request.
+
+        Returns:
+            The HTTP status code and response body from the SDK request.
+
+        Raises:
+            TimedOut: The original SDK timeout, with its HTTPX cause preserved.
+            Exception: Any other request error, unchanged.
+        """
+        try:
+            result = await super().do_request(*args, **kwargs)
+        except TimedOut as error:
+            # The SDK retries TimedOut without invoking the polling error callback.
+            if isinstance(error.__cause__, httpx.PoolTimeout):
+                self._consecutive_pool_timeouts += 1
+                if (
+                    self._consecutive_pool_timeouts == self._recovery_threshold
+                    and not self._recovery_requested.is_set()
+                ):
+                    logger.warning(
+                        "Telegram polling encountered %s consecutive pool timeouts; "
+                        "scheduling client rebuild.",
+                        self._consecutive_pool_timeouts,
+                    )
+                    self._recovery_requested.set()
+            else:
+                self._consecutive_pool_timeouts = 0
+            raise
+        except Exception:
+            self._consecutive_pool_timeouts = 0
+            raise
+        else:
+            self._consecutive_pool_timeouts = 0
+            return result
 
 
 @register_platform_adapter("telegram", "telegram 适配器")
@@ -150,6 +210,11 @@ class TelegramPlatformAdapter(Platform):
             .token(self.config["telegram_token"])
             .base_url(self.base_url)
             .base_file_url(self.file_base_url)
+            .get_updates_request(
+                _TelegramPollingRequest(
+                    self._polling_recovery_requested, self._polling_recovery_threshold
+                )
+            )
             .build()
         )
         message_handler = TelegramMessageHandler(
@@ -279,6 +344,7 @@ class TelegramPlatformAdapter(Platform):
                     continue
 
                 if not self._terminating:
+                    await asyncio.sleep(self._polling_restart_delay)
                     logger.info("Telegram polling restarted with a fresh client.")
                     continue
             except asyncio.CancelledError:
@@ -478,7 +544,7 @@ class TelegramPlatformAdapter(Platform):
         data = None
         try:
             if isinstance(query.data, str):
-                action_id, data = decode_button_callback(query.data)
+                action_id, data = await decode_button_callback_async(query.data)
         except ButtonActionExpiredError:
             try:
                 await query.answer(text=BUTTON_ACTION_EXPIRED_MESSAGE, show_alert=True)
@@ -540,6 +606,64 @@ class TelegramPlatformAdapter(Platform):
         ]
         await self.handle_msg(message)
 
+    @staticmethod
+    def _parse_text_entities(
+        text: str,
+        entities: Sequence["MessageEntity"],
+        self_id: str,
+        *,
+        strip_self_mention: bool = False,
+    ) -> tuple[str, list[Comp.Plain | Comp.At]]:
+        """Build command text and an ordered message chain from Telegram entities.
+
+        Args:
+            text: Original message body or media caption.
+            entities: Telegram entities with UTF-16 offsets into the text.
+            self_id: Bot username used to identify mentions of the bot.
+            strip_self_mention: Remove self mentions from command text for text messages.
+
+        Returns:
+            Command text and the ordered text and mention components.
+        """
+        utf16 = text.encode("utf-16-le")
+        command_parts: list[str] = []
+        plain_parts: list[str] = []
+        components: list[Comp.Plain | Comp.At] = []
+        cursor = 0
+        for entity in sorted(entities, key=lambda item: item.offset):
+            end = (entity.offset + entity.length) * 2
+            if entity.type == "mention":
+                start = entity.offset * 2
+                before = utf16[cursor:start].decode("utf-16-le")
+                command_parts.append(before)
+                plain_parts.append(before)
+                if plain := "".join(plain_parts):
+                    components.append(Comp.Plain(plain))
+                plain_parts.clear()
+
+                mention_text = utf16[start:end].decode("utf-16-le")
+                name = mention_text[1:]
+                is_self = name.lower() == self_id.lower()
+                components.append(Comp.At(qq=self_id if is_self else name, name=name))
+                if not (is_self and strip_self_mention):
+                    command_parts.append(mention_text)
+            elif entity.type == "text_link" and entity.url:
+                text_with_url = (
+                    utf16[cursor:end].decode("utf-16-le") + f" ({entity.url})"
+                )
+                command_parts.append(text_with_url)
+                plain_parts.append(text_with_url)
+            else:
+                continue
+            cursor = end
+
+        tail = utf16[cursor:].decode("utf-16-le")
+        command_parts.append(tail)
+        plain_parts.append(tail)
+        if plain := "".join(plain_parts):
+            components.append(Comp.Plain(plain))
+        return "".join(command_parts), components
+
     async def convert_message(
         self,
         update: Update,
@@ -557,29 +681,13 @@ class TelegramPlatformAdapter(Platform):
             return None
 
         def _apply_caption() -> None:
-            if not update.message:
-                return
-            if update.message.caption:
-                caption_utf16 = update.message.caption.encode("utf-16-le")
-                # Insert from the end to preserve Telegram's UTF-16 offsets.
-                for entity in reversed(update.message.caption_entities or ()):
-                    if entity.type == "text_link" and entity.url:
-                        end = (entity.offset + entity.length) * 2
-                        caption_utf16 = (
-                            caption_utf16[:end]
-                            + f" ({entity.url})".encode("utf-16-le")
-                            + caption_utf16[end:]
-                        )
-                message.message_str = caption_utf16.decode("utf-16-le")
-                message.message.append(Comp.Plain(message.message_str))
-            if update.message.caption and update.message.caption_entities:
-                for entity in update.message.caption_entities:
-                    if entity.type == "mention":
-                        name = update.message.parse_caption_entity(entity)[1:]
-                        mention = Comp.At(qq=name, name=name)
-                        if name.lower() == message.self_id.lower():
-                            mention.qq = message.self_id
-                        message.message.append(mention)
+            if update.message and update.message.caption:
+                message.message_str, components = self._parse_text_entities(
+                    update.message.caption,
+                    update.message.caption_entities or (),
+                    message.self_id,
+                )
+                message.message.extend(components)
 
         message = AstrBotMessage()
         message.session_id = str(update.message.chat.id)
@@ -659,7 +767,7 @@ class TelegramPlatformAdapter(Platform):
             return None
         message.sender = MessageMember(
             str(_from_user.id),
-            _from_user.username or "Unknown",
+            _from_user.username or _from_user.full_name or "Unknown",
         )
         message.self_id = str(context.bot.username)
         message.raw_message = update
@@ -727,29 +835,12 @@ class TelegramPlatformAdapter(Platform):
                 )
 
         if update.message.text:
-            # 处理文本消息
-            plain_text = update.message.text
-            if update.message.entities:
-                # Entity offsets refer to the original text in UTF-16 code units.
-                text_utf16 = plain_text.encode("utf-16-le")
-                text_parts = []
-                last_end = 0
-                for entity in update.message.entities:
-                    if entity.type == "mention":
-                        name = update.message.parse_entity(entity)[1:]
-                        mention = Comp.At(qq=name, name=name)
-                        if name.lower() == message.self_id.lower():
-                            mention.qq = message.self_id
-                            text_parts.append(text_utf16[last_end : entity.offset * 2])
-                            last_end = (entity.offset + entity.length) * 2
-                        message.message.append(mention)
-                    elif entity.type == "text_link" and entity.url:
-                        end = (entity.offset + entity.length) * 2
-                        text_parts.append(text_utf16[last_end:end])
-                        text_parts.append(f" ({entity.url})".encode("utf-16-le"))
-                        last_end = end
-                text_parts.append(text_utf16[last_end:])
-                plain_text = b"".join(text_parts).decode("utf-16-le")
+            plain_text, components = self._parse_text_entities(
+                update.message.text,
+                update.message.entities or (),
+                message.self_id,
+                strip_self_mention=True,
+            )
 
             if (
                 message.type == MessageType.GROUP_MESSAGE
@@ -758,8 +849,12 @@ class TelegramPlatformAdapter(Platform):
                 and update.message.reply_to_message.from_user
                 and update.message.reply_to_message.from_user.id == context.bot.id
             ):
-                plain_text2 = f"/@{context.bot.username} " + plain_text
-                plain_text = plain_text2
+                prefix = f"/@{context.bot.username} "
+                plain_text = prefix + plain_text
+                if components and isinstance(components[0], Comp.Plain):
+                    components[0].text = prefix + components[0].text
+                else:
+                    components.insert(0, Comp.Plain(prefix))
 
             # 群聊场景命令特殊处理
             if plain_text.startswith("/"):
@@ -770,9 +865,16 @@ class TelegramPlatformAdapter(Platform):
                         plain_text = command + (
                             f" {command_parts[1]}" if len(command_parts) > 1 else ""
                         )
+                        for component in components:
+                            if isinstance(component, Comp.Plain):
+                                if component.text.startswith(command_parts[0]):
+                                    component.text = (
+                                        command
+                                        + component.text[len(command_parts[0]) :]
+                                    )
+                                break
 
-            if plain_text:
-                message.message.append(Comp.Plain(plain_text))
+            message.message.extend(components)
             message.message_str = plain_text
 
             if message.message_str.strip() == "/start":

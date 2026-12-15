@@ -71,6 +71,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
   const selectedProviderSource = ref<any | null>(null)
   const selectedProviderSourceOriginalId = ref<string | null>(null)
   const editableProviderSource = ref<any | null>(null)
+  const providerSourceForm = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
   const availableModels = ref<any[]>([])
   const modelMetadata = ref<Record<string, any>>({})
   const loadingSources = ref(true)
@@ -199,10 +200,17 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
   const mergedModelEntries = computed(() => {
     const configuredEntries = (sourceProviders.value || []).map((provider: any) => {
       const metadata = getModelMetadata(provider.model)
+      let displayMetadata = metadata || buildMetadataFromProvider(provider)
+      if (provider.max_context_tokens > 0) {
+        displayMetadata = {
+          ...displayMetadata,
+          limit: { ...displayMetadata?.limit, context: provider.max_context_tokens }
+        }
+      }
       return {
-        type: 'configured',
+        type: 'configured' as const,
         provider,
-        metadata: metadata || buildMetadataFromProvider(provider),
+        metadata: displayMetadata,
         hasModelMetadata: Boolean(metadata)
       }
     })
@@ -215,7 +223,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       .map((item: any) => {
         const name = typeof item === 'string' ? item : item?.name
         return {
-          type: 'available',
+          type: 'available' as const,
           model: name,
           metadata: typeof item === 'object' ? item?.metadata : getModelMetadata(name),
           hasModelMetadata: Boolean(typeof item === 'object' ? item?.metadata : getModelMetadata(name))
@@ -411,7 +419,8 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       azure_tts: 'text_to_speech',
       minimax_tts_api: 'text_to_speech',
       volcengine_tts: 'text_to_speech',
-      system_one_decision: 'decision'
+      system_one_decision: 'decision',
+      openai_decision: 'decision'
     }
     return oldVersionProviderTypeMapping[provider.type]
   }
@@ -432,7 +441,6 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       suppressSourceWatch = false
     })
     availableModels.value = []
-    modelMetadata.value = {}
     isSourceModified.value = false
   }
 
@@ -496,7 +504,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     }
   }
 
-  function addProviderSource(templateKey: string) {
+  function addProviderSource(templateKey: string, options?: { draftOnly?: boolean }) {
     const sponsor = templateKey.startsWith('sponsor:')
       ? sponsorCatalog.value?.sponsors.find(item => `sponsor:${item.id}` === templateKey)
       : null
@@ -518,6 +526,8 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       provider: template.provider,
       enable: true
     })
+
+    if (options?.draftOnly) return newSource
 
     newSource[unsavedProviderSourceMarker] = true
     providerSources.value.push(newSource)
@@ -555,6 +565,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
 
   async function saveProviderSource() {
     if (!selectedProviderSource.value) return
+    if (providerSourceForm.value && !(await providerSourceForm.value.validate()).valid) return false
 
     savingSource.value = true
     const sourceBeingSaved = selectedProviderSource.value
@@ -616,7 +627,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       const response = await providerApi.sourceModels(sourceId)
       if (response.data.status === 'ok') {
         const metadataMap = (response.data.data.model_metadata || {}) as Record<string, any>
-        modelMetadata.value = metadataMap
+        modelMetadata.value = { ...modelMetadata.value, ...metadataMap }
         availableModels.value = (response.data.data.models || []).map((model: string) => ({
           name: model,
           metadata: metadataMap?.[model] || null
@@ -628,7 +639,6 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
         throw new Error(response.data.message || tm('models.fetchError'))
       }
     } catch (error: any) {
-      modelMetadata.value = {}
       showMessage(error.response?.data?.message || error.message || tm('models.fetchError'), 'error')
     } finally {
       loadingModels.value = false
@@ -659,10 +669,11 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       }
     }
 
-    let max_context_tokens = 0
-    if (metadata?.limit?.context && typeof metadata.limit.context === 'number') {
-      max_context_tokens = metadata.limit.context
-    }
+    const contextLimit = metadata?.limit?.context
+    const maxContextTokens = selectedProviderType.value !== 'chat_completion'
+      && typeof contextLimit === 'number' && contextLimit > 0
+      ? contextLimit
+      : undefined
 
     return {
       id: newId,
@@ -671,7 +682,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
       model: modelName,
       modalities,
       custom_extra_body: {},
-      max_context_tokens: max_context_tokens
+      max_context_tokens: maxContextTokens
     }
   }
 
@@ -847,6 +858,7 @@ export function useProviderSources(options: UseProviderSourcesOptions) {
     selectProviderSource,
     addProviderSource,
     deleteProviderSource,
+    providerSourceForm,
     saveProviderSource,
     fetchAvailableModels,
     buildModelProviderConfig,
