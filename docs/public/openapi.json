@@ -3910,7 +3910,8 @@
         "tags": [
           "Plugins"
         ],
-        "summary": "Validate a plugin repository before installation",
+        "summary": "Check a repository or stage a plugin for installation",
+        "description": "By default, return repository metadata and AstrBot version compatibility\nwithout retaining the package. Set stage to true for repository or\nmarketplace installs to receive data.permission_review for the exact\npackage. Submit its token to POST /api/v1/plugins/install.\n\n**Required scope:** `plugin`",
         "operationId": "validatePluginRepo",
         "x-astrbot-scope": "plugin",
         "requestBody": {
@@ -3925,7 +3926,119 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Ok"
+            "description": "Repository metadata or a staged package awaiting confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/SuccessEnvelope"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "oneOf": [
+                                {
+                                  "$ref": "#/components/schemas/StagedPlugin"
+                                },
+                                {
+                                  "type": "object",
+                                  "required": [
+                                    "name",
+                                    "version",
+                                    "astrbot_version_supported"
+                                  ],
+                                  "properties": {
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "version": {
+                                      "type": "string"
+                                    },
+                                    "author": {
+                                      "type": "string"
+                                    },
+                                    "repo": {
+                                      "type": "string"
+                                    },
+                                    "astrbot_version_supported": {
+                                      "type": "boolean"
+                                    },
+                                    "astrbot_support_message": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/validate/upload": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Validate and stage a plugin ZIP for installation",
+        "operationId": "validatePluginUpload",
+        "x-astrbot-scope": "plugin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUploadInstallRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A staged package awaiting confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/SuccessEnvelope"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "$ref": "#/components/schemas/StagedPlugin"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
           }
         },
         "description": "**Required scope:** `plugin`"
@@ -4008,66 +4121,14 @@
         "description": "**Required scope:** `plugin`"
       }
     },
-    "/api/v1/plugins/install/preview": {
-      "post": {
-        "tags": [
-          "Plugins"
-        ],
-        "summary": "Stage a repository or marketplace plugin without installing it",
-        "operationId": "previewPluginInstall",
-        "x-astrbot-scope": "plugin",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PluginRepositoryInstallRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/PluginInstallPreview"
-          }
-        },
-        "description": "**Required scope:** `plugin`"
-      }
-    },
-    "/api/v1/plugins/install/preview/upload": {
-      "post": {
-        "tags": [
-          "Plugins"
-        ],
-        "summary": "Stage an uploaded plugin ZIP without installing it",
-        "operationId": "previewPluginUpload",
-        "x-astrbot-scope": "plugin",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/PluginUploadInstallRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/PluginInstallPreview"
-          }
-        },
-        "description": "**Required scope:** `plugin`"
-      }
-    },
-    "/api/v1/plugins/install/decision": {
+    "/api/v1/plugins/install": {
       "post": {
         "tags": [
           "Plugins"
         ],
         "summary": "Approve or discard a staged plugin",
-        "description": "Tokens are single-use and expire after ten minutes. No package URL or permission list is accepted here.\n\n**Required scope:** `plugin`",
-        "operationId": "decidePluginInstall",
+        "description": "Pass a single-use token from data.permission_review within ten minutes.\nSet approve to true to install the validated package or false to discard it.\n\n**Required scope:** `plugin`",
+        "operationId": "installPlugin",
         "x-astrbot-scope": "plugin",
         "requestBody": {
           "required": true,
@@ -4096,7 +4157,21 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Ok"
+            "description": "Installation result or cancellation acknowledgement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -7363,43 +7438,6 @@
       }
     },
     "responses": {
-      "PluginInstallPreview": {
-        "description": "A successful preview holds the exact package for a single decision for ten minutes. In-process plugins have no SDK permission list.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "anyOf": [
-                {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/SuccessEnvelope"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "data": {
-                          "type": "object",
-                          "required": [
-                            "permission_review"
-                          ],
-                          "properties": {
-                            "permission_review": {
-                              "$ref": "#/components/schemas/PluginPermissionReview"
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                },
-                {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              ]
-            }
-          }
-        }
-      },
       "PluginInstallResult": {
         "description": "A pending SDK installation returns status=error and data.permission_review.\nIn a batch, each pending result contains its own permission_review.\nSubmit a decision per token before treating that operation as successful.\n",
         "content": {
@@ -7742,6 +7780,18 @@
           "traces",
           "stats"
         ]
+      },
+      "StagedPlugin": {
+        "type": "object",
+        "description": "The package is held for ten minutes. In-process plugins have an empty SDK permission list.",
+        "required": [
+          "permission_review"
+        ],
+        "properties": {
+          "permission_review": {
+            "$ref": "#/components/schemas/PluginPermissionReview"
+          }
+        }
       },
       "PluginPermissionReview": {
         "type": "object",
@@ -8808,6 +8858,26 @@
             "type": "string"
           },
           "proxy": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "boolean",
+            "default": false,
+            "description": "Retain the validated package for confirmation instead of only inspecting metadata."
+          },
+          "download_url": {
+            "type": "string"
+          },
+          "install_method": {
+            "type": "string"
+          },
+          "registry_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "market_plugin_id": {
             "type": "string"
           }
         },

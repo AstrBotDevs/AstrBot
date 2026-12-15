@@ -521,9 +521,38 @@ async def validate_plugin_repo(
     _auth: AuthContext = Depends(require_plugin_scope),
     service: PluginService = Depends(get_service),
 ):
+    body = payload.model_dump(exclude_none=True, exclude={"stage"})
+    if payload.stage:
+        repository = body.pop("repository", "")
+        body["url"] = body.get("url") or repository
+        operation = service.install_plugin(body, preview=True)
+    else:
+        operation = service.validate_plugin_repo(body)
+    return await _run_service(operation, log_label="/api/v1/plugins/validate/repo")
+
+
+@router.post("/plugins/validate/upload")
+async def validate_plugin_upload(
+    request: Request,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _install_plugin_upload(
+        request,
+        service,
+        log_label="/api/v1/plugins/validate/upload",
+        preview=True,
+    )
+
+
+@router.post("/plugins/install")
+async def install_plugin(
+    payload: PluginInstallDecision,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
     return await _run_service(
-        service.validate_plugin_repo(_model_dict(payload)),
-        log_label="/api/plugin/validate-repo",
+        service.decide_plugin_install(payload.token, payload.approve)
     )
 
 
@@ -595,58 +624,6 @@ async def install_plugin_from_url(
             }
         ),
         log_label="/api/plugin/install",
-    )
-
-
-@router.post("/plugins/install/preview")
-async def preview_plugin_install(
-    payload: PluginInstallRequest,
-    _auth: AuthContext = Depends(require_plugin_scope),
-    service: PluginService = Depends(get_service),
-):
-    body = _model_dict(payload)
-    source = {
-        "url": str(body.get("repository") or body.get("url") or "").strip(),
-        **{
-            key: body[key]
-            for key in (
-                "proxy",
-                "download_url",
-                "install_method",
-                "registry_url",
-                "market_plugin_id",
-            )
-            if key in body
-        },
-    }
-    return await _run_service(
-        service.install_plugin(source, preview=True),
-        log_label="/api/v1/plugins/install/preview",
-    )
-
-
-@router.post("/plugins/install/preview/upload")
-async def preview_plugin_upload(
-    request: Request,
-    _auth: AuthContext = Depends(require_plugin_scope),
-    service: PluginService = Depends(get_service),
-):
-    return await _install_plugin_upload(
-        request,
-        service,
-        log_label="/api/v1/plugins/install/preview/upload",
-        preview=True,
-    )
-
-
-@router.post("/plugins/install/decision")
-async def decide_plugin_install(
-    payload: PluginInstallDecision,
-    _auth: AuthContext = Depends(require_plugin_scope),
-    service: PluginService = Depends(get_service),
-):
-    return await _run_service(
-        service.decide_plugin_install(payload.token, payload.approve)
     )
 
 
