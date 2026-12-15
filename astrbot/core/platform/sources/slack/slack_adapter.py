@@ -6,8 +6,8 @@ import uuid
 from pathlib import Path
 from typing import Any, cast
 
-import aiofiles
 import aiohttp
+from aiofiles.tempfile import NamedTemporaryFile
 from slack_sdk.socket_mode.request import SocketModeRequest
 from slack_sdk.web.async_client import AsyncWebClient
 from yarl import URL
@@ -54,17 +54,20 @@ class _SlackFile(File):
         directory = Path(get_astrbot_temp_path())
         directory.mkdir(parents=True, exist_ok=True)
         name = _sanitize_file_component_name(self.name)
-        path = directory / f"fileseg_{uuid.uuid4().hex}_{name}"
         headers = {"Authorization": f"Bearer {self._bot_token}"}
         async with (
-            aiohttp.ClientSession() as session,
-            session.get(url, headers=headers, allow_redirects=False) as response,
+            aiohttp.ClientSession(trust_env=True) as session,
+            session.get(
+                url, headers=headers, allow_redirects=False, timeout=1800
+            ) as response,
         ):
             _raise_for_download_status(response, str(url))
-            async with aiofiles.open(path, "wb") as output:
+            async with NamedTemporaryFile(
+                dir=directory, prefix="fileseg_", suffix=f"_{name}", delete=False
+            ) as output:
                 async for chunk in response.content.iter_chunked(65536):
                     await output.write(chunk)
-        self.file_ = str(path)
+        self.file_ = output.name
 
 
 @register_platform_adapter(
