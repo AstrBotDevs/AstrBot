@@ -295,9 +295,6 @@
     },
     "permissions": {
       "skipped": "Skipped {count} plugins. All other updates completed.",
-      "rollback": "Roll back to {version}",
-      "rollbackNotice": "Restore the previous code, dependencies and settings. Changes to settings since the update will be lost. Plugin data stays as it is. Confirm that the older version can read your data and that you have a backup.",
-      "restored": "Restored {version}.",
       "changes": "New or changed permissions",
       "inProcess": "In process",
       "inProcessNotice": "This plugin runs in the AstrBot process and can access Core APIs and data directly. Only install plugins from sources you trust.",
