@@ -3302,6 +3302,64 @@ async def test_plugin_update_reminder_is_saved_per_installation(
 
         await change(True)
         assert await flags() == {"plugin/rss": True, "weather": False}
+        with monkeypatch.context() as same_directory:
+            same_directory.setattr(
+                service.plugin_manager,
+                "reserved_plugin_path",
+                tmp_path / "builtin",
+                raising=False,
+            )
+            same_directory.setitem(
+                registered,
+                "builtin",
+                StarMetadata(name="builtin", root_dir_name="rss_source", reserved=True),
+            )
+            assert await flags() == {
+                "plugin/rss": True,
+                "weather": False,
+                "builtin": False,
+            }
+            update = await asgi_client.post(
+                "/api/v1/plugins/update",
+                headers=headers,
+                json={"plugin_id": "builtin"},
+            )
+            assert update.json()["status"] == "error", update.json()
+            assert "保留插件" in update.json()["message"]
+
+            async def reject_reserved_uninstall(*_args, **_kwargs) -> None:
+                raise RuntimeError("Reserved plugins cannot be uninstalled")
+
+            same_directory.setattr(
+                service.plugin_manager,
+                "uninstall_plugin",
+                reject_reserved_uninstall,
+                raising=False,
+            )
+            with pytest.raises(RuntimeError, match="Reserved plugins"):
+                await service.uninstall_plugin({"name": "builtin"})
+            assert (await flags())["plugin/rss"] is True
+
+            same_directory.delitem(registered, "builtin")
+            same_directory.setitem(
+                service.plugin_manager.failed_plugin_dict,
+                "rss_source",
+                {"name": "builtin", "reserved": True},
+            )
+            assert await flags() == {
+                "plugin/rss": True,
+                "weather": False,
+                "builtin": False,
+            }
+            same_directory.setattr(
+                service.plugin_manager,
+                "uninstall_failed_plugin",
+                reject_reserved_uninstall,
+                raising=False,
+            )
+            with pytest.raises(RuntimeError, match="Reserved plugins"):
+                await service.uninstall_failed_plugin({"dir_name": "rss_source"})
+            assert (await flags())["plugin/rss"] is True
 
         update_plugin = AsyncMock()
         monkeypatch.setattr(

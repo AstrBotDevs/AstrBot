@@ -225,8 +225,8 @@ class PluginService:
                     "failed": False,
                     "pages": [page["name"] for page in pages],
                     "views": pages,
-                    "update_reminder_ignored": plugin.root_dir_name
-                    in ignored_reminders,
+                    "update_reminder_ignored": not plugin.reserved
+                    and plugin.root_dir_name in ignored_reminders,
                 }
             )
         for plugin, record in failed_plugins:
@@ -255,8 +255,8 @@ class PluginService:
                     else str(record),
                     "pages": [],
                     "views": [],
-                    "update_reminder_ignored": plugin.root_dir_name
-                    in ignored_reminders,
+                    "update_reminder_ignored": not plugin.reserved
+                    and plugin.root_dir_name in ignored_reminders,
                 }
             )
         return payload, failed_info
@@ -2036,7 +2036,7 @@ class PluginService:
         root_dir_name = plugin.root_dir_name if plugin else None
         async with self._plugin_update_lock(root_dir_name or plugin_name):
             await self._uninstall_with_reminder_cleanup(
-                root_dir_name,
+                root_dir_name if plugin and not plugin.reserved else None,
                 self.plugin_manager.uninstall_plugin,
                 plugin_name,
                 delete_config=delete_config,
@@ -2058,8 +2058,9 @@ class PluginService:
 
         logger.info(f"Uninstalling failed plugin {dir_name}")
         async with self._plugin_update_lock(dir_name):
+            plugin = self.get_failed_plugin_metadata(dir_name)
             await self._uninstall_with_reminder_cleanup(
-                dir_name,
+                dir_name if plugin and not plugin.reserved else None,
                 self.plugin_manager.uninstall_failed_plugin,
                 dir_name,
                 delete_config=delete_config,
@@ -2112,6 +2113,8 @@ class PluginService:
 
     async def _apply_plugin_update(self, plugin_id: str, proxy: str) -> bool:
         plugin, _ = self.resolve_installed_plugin(plugin_id)
+        if plugin and plugin.reserved:
+            raise PluginServiceError("该插件是 AstrBot 保留插件，无法更新。")
         directory = plugin.root_dir_name if plugin else None
         async with self._plugin_update_lock(directory or plugin_id):
             if directory and await self._is_update_reminder_ignored(directory):
