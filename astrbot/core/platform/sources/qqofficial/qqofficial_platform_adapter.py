@@ -5,6 +5,7 @@ import logging
 import os
 import random
 import time
+from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -44,7 +45,7 @@ from astrbot.core.platform.button_interaction import decode_button_callback
 from astrbot.core.utils.media_utils import MediaResolver
 
 from ...register import register_platform_adapter
-from .qqofficial_group_info import get_qq_group
+from .qqofficial_group_info import GROUP_INFO_CACHE_MAX_SIZE, get_qq_group
 from .qqofficial_message_event import QQOfficialMessageEvent
 
 # remove logger handler
@@ -1067,7 +1068,7 @@ class QQOfficialPlatformAdapter(Platform):
                     mention
                     for mention in mentions
                     if getattr(mention, "is_you", False) is True
-                    and getattr(mention, "id", None) is not None
+                    and getattr(mention, "id", None)
                 ]
                 bot_mention_ids = [str(mention.id) for mention in bot_mentions]
                 plain_content_raw = message.content or ""
@@ -1081,7 +1082,21 @@ class QQOfficialPlatformAdapter(Platform):
                 abm.message_str = QQOfficialPlatformAdapter._parse_face_message(
                     plain_content_raw.strip()
                 )
+                # A plain group event may omit our ID. Only explicit self mentions
+                # teach the client an identity, scoped to the current group.
                 abm.self_id = bot_mention_ids[0] if bot_mention_ids else "qq_official"
+                if bot is not None and message.group_openid:
+                    self_ids = getattr(bot, "_astrbot_group_self_ids", None)
+                    if self_ids is None:
+                        self_ids = OrderedDict()
+                        bot._astrbot_group_self_ids = self_ids
+                    if bot_mention_ids:
+                        self_ids[message.group_openid] = abm.self_id
+                        if len(self_ids) > GROUP_INFO_CACHE_MAX_SIZE:
+                            self_ids.popitem(last=False)
+                    if message.group_openid in self_ids:
+                        self_ids.move_to_end(message.group_openid)
+                        abm.self_id = self_ids[message.group_openid]
                 mention_names = {
                     str(mention.id): str(getattr(mention, "username", "") or "")
                     for mention in mentions
