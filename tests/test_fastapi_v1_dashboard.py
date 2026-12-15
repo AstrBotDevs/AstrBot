@@ -3437,6 +3437,42 @@ async def test_plugin_update_reminder_is_saved_per_installation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("directory", "error", "restored"),
+    [
+        ("demo", asyncio.CancelledError, True),
+        ("removed", RuntimeError, False),
+        ("demo/nested", RuntimeError, False),
+    ],
+)
+async def test_uninstall_restores_reminder_only_for_remaining_plugin_directory(
+    asgi_app: FastAPI,
+    temp_db: SQLiteDatabase,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    directory: str,
+    error: type[BaseException],
+    restored: bool,
+):
+    await temp_db.initialize()
+    monkeypatch.setattr(plugin_service_module, "sp", SimpleNamespace(db_helper=temp_db))
+    service = asgi_app.state.services.plugins
+    manager = service.plugin_manager
+    manager.plugin_store_path = tmp_path
+    (tmp_path / "demo" / "nested").mkdir(parents=True)
+    manager.failed_plugin_dict[directory] = {"name": "demo"}
+    manager.context.get_registered_star = lambda _: None
+    manager.uninstall_failed_plugin = AsyncMock(side_effect=error)
+
+    await service.set_update_reminder(directory, ignored=True)
+    with pytest.raises(error):
+        await service.uninstall_failed_plugin({"dir_name": directory})
+
+    record = await temp_db.get_preference("plugin", directory, "update_reminder_ignored")
+    assert (record is not None and record.value["val"] is True) is restored
+
+
+@pytest.mark.asyncio
 async def test_plugin_service_update_missing_source_requires_selection(
     asgi_app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,

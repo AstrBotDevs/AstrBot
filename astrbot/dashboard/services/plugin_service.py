@@ -2098,13 +2098,17 @@ class PluginService:
                 plugin_id, delete_config=delete_config, delete_data=delete_data
             )
         except (Exception, asyncio.CancelledError):
-            if (
-                directory
-                and ignored
-                and (Path(self.plugin_manager.plugin_store_path) / directory).is_dir()
-            ):
+            if directory and ignored:
                 try:
-                    await self._write_update_reminder(directory, ignored=True)
+                    store = Path(self.plugin_manager.plugin_store_path)
+                    if any(
+                        entry.name == directory
+                        and not entry.is_symlink()
+                        and not entry.is_junction()
+                        and entry.is_dir()
+                        for entry in store.iterdir()
+                    ):
+                        await self._write_update_reminder(directory, ignored=True)
                 except Exception:
                     logger.exception(
                         "Failed to restore update reminder for %s", directory
