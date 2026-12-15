@@ -769,13 +769,19 @@ class SQLiteDatabase(BaseDatabase):
             if token_usage is not None:
                 payload["token_usage"] = token_usage
             drafts.append({"type": "conversation.updated", "payload": payload})
-        revision = expected_revision or current.revision
+        if expected_revision is not None:
+            expected_head = expected_revision.head_seq
+            expected_leaf = expected_revision.leaf_event_id
+        else:
+            # Only a non-empty history depends on the previously selected leaf.
+            expected_head = NOT_GIVEN
+            expected_leaf = leaf_event_id if content else NOT_GIVEN
         await self.conversation_store.append(
             cid,
             drafts,
             history=content,
-            expected_head=revision.head_seq,
-            expected_leaf=revision.leaf_event_id,
+            expected_head=expected_head,
+            expected_leaf=expected_leaf,
         )
         return await self.get_conversation_by_id(cid)
 
