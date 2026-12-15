@@ -24,11 +24,13 @@ export const MS_PER_DAY = 24 * 60 * 60 * 1000;
  * kept so an incomplete registry never hides plugins silently.
  *
  * @param {object} plugin Marketplace entry normalized by the dashboard store.
- * @param {number | null} cutoffAt Cutoff timestamp; falsy disables the filter.
+ * @param {number | null} cutoffAt Cutoff timestamp; null disables the filter.
  * @returns {boolean} True when the entry was released before the cutoff.
  */
 export const isMarketPluginReleasedBefore = (plugin, cutoffAt) => {
-  if (!(cutoffAt > 0) || plugin?.pinned) {
+  // A real cutoff can be any timestamp, including one at or before the epoch, so
+  // only an explicit null disables the filter.
+  if (cutoffAt == null || plugin?.pinned) {
     return false;
   }
 

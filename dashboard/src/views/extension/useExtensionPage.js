@@ -232,12 +232,14 @@ export const useExtensionPage = (initialTab = "installed") => {
   });
 
   // Absolute cutoff for the current filter; null when nothing is filtered.
-  // The custom option reads the picked day directly, so it never drifts, and a
-  // future date is clamped to now instead of hiding everything.
+  // The custom option reads the picked day directly, so it never drifts. A
+  // future day cannot exclude anything, so it disables the filter instead of
+  // being clamped to now (which would hide every plugin released before now).
   const marketCutoffAt = computed(() => {
     if (marketUpdatedWithin.value === MARKET_WINDOW_CUSTOM_INPUT) {
       const pickedAt = new Date(`${marketCustomDate.value}T00:00:00`).getTime();
-      return Number.isNaN(pickedAt) ? null : Math.min(pickedAt, marketNow.value);
+      if (Number.isNaN(pickedAt)) return null;
+      return pickedAt > marketNow.value ? null : pickedAt;
     }
 
     return marketUpdatedWithin.value > 0
@@ -423,7 +425,13 @@ export const useExtensionPage = (initialTab = "installed") => {
       .filter(Boolean);
 
     if (selected.length > 0) {
-      return selected;
+      // A cutoff change can drop some saved picks; top the row back up from the
+      // remaining eligible plugins so it never shrinks below the usual count.
+      const selectedKeys = new Set(selected.map(getMarketPluginKey));
+      const fillers = allPlugins
+        .filter((plugin) => !selectedKeys.has(getMarketPluginKey(plugin)))
+        .slice(0, Math.max(0, RANDOM_PLUGINS_COUNT - selected.length));
+      return [...selected, ...fillers];
     }
 
     return allPlugins.slice(
@@ -2328,6 +2336,15 @@ export const useExtensionPage = (initialTab = "installed") => {
       currentPage.value = 1;
     }
     refreshRandomPlugins();
+  });
+
+  // The cutoff moves with the clock, so a page can fall past the last result
+  // without any user action; clamp it instead of showing an empty page while
+  // earlier pages still have matches.
+  watch(totalPages, (pages) => {
+    if (pages > 0 && currentPage.value > pages) {
+      currentPage.value = pages;
+    }
   });
 
   watch(marketCategoryItems, (newItems) => {

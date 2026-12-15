@@ -201,8 +201,6 @@ const toDateInput = (timestamp) => {
   return `${date.getFullYear()}-${month}-${day}`;
 };
 
-const todayDate = () => toDateInput(Date.now());
-
 // Remembered so a custom range starts where the previous preset left off.
 const lastPresetDays = ref(DEFAULT_MARKET_UPDATED_WITHIN_DAYS);
 
@@ -601,7 +599,7 @@ const openMarketPluginDetail = (plugin) => {
                   v-if="marketUpdatedWithin === MARKET_WINDOW_CUSTOM_INPUT"
                   :model-value="marketCustomDate"
                   type="date"
-                  :max="todayDate()"
+                  :max="toDateInput(Date.now())"
                   :label="tm('market.updatedWithin.pickDate')"
                   variant="outlined"
                   density="comfortable"
@@ -716,13 +714,6 @@ const openMarketPluginDetail = (plugin) => {
   min-width: 0;
 }
 
-/* The filter trigger keeps a fixed width so the button never jumps between
-   "排序与筛选" labels or between locales; the source picker keeps its natural
-   size and is deliberately left untouched. */
-.market-filter-trigger {
-  width: 132px;
-}
-
 .market-source-button {
   max-width: 220px;
 }
@@ -761,14 +752,13 @@ const openMarketPluginDetail = (plugin) => {
   min-width: 0;
 }
 
-/* The panel opens inside the market card and floats over the grid: it is as
-   tall as the card, inset from the edges like the list, and only covers the
-   right part of the cards instead of pushing them around. */
+/* The panel opens inside the market card and floats over the grid, so it never
+   pushes the cards around. Its height follows the list it covers. */
 .market-filter-panel {
   position: absolute;
   top: 0;
   right: 0;
-  bottom: calc(var(--market-pager-height) + 16px);
+  bottom: 0;
   z-index: 2;
   display: flex;
   flex-direction: column;
@@ -937,10 +927,16 @@ const openMarketPluginDetail = (plugin) => {
   }
 
   /* A phone is too narrow for a side panel: the panel takes the full card
-     width and sits above the list in normal flow, so nothing can be painted
-     underneath it. */
+     width, sits above the list and pushes it down, so its controls are the
+     first thing in view when it opens. */
+  .market-content-main {
+    display: flex;
+    flex-direction: column;
+  }
+
   .market-filter-panel {
     position: static;
+    order: -1;
     width: auto;
     max-height: none;
     margin-bottom: 12px;
