@@ -453,6 +453,16 @@ async def test_anthropic_stream_keeps_tool_call_with_empty_input(
 
 
 @pytest.mark.asyncio
+async def test_stream_eof_before_output_remains_retryable(monkeypatch):
+    provider = _streaming_provider(monkeypatch, [])
+    try:
+        with pytest.raises(EmptyModelOutputError, match="message_stop"):
+            await anext(provider.text_chat_stream(prompt="Hello"))
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
 async def test_stream_eof_after_text_block_does_not_finalize_partial_reply(monkeypatch):
     events = [
         {
@@ -468,16 +478,19 @@ async def test_stream_eof_after_text_block_does_not_finalize_partial_reply(monke
         {"type": "content_block_stop", "index": 0},
     ]
     provider = _streaming_provider(monkeypatch, events)
-    chunks = []
     try:
-        with pytest.raises(EmptyModelOutputError, match="message_stop"):
-            async for response in provider.text_chat_stream(prompt="Tell me a story"):
-                chunks.append(response)
+        *chunks, final = [
+            response
+            async for response in provider.text_chat_stream(prompt="Tell me a story")
+        ]
     finally:
         await provider.terminate()
 
     assert all(chunk.is_chunk for chunk in chunks)
     assert "".join(chunk.completion_text for chunk in chunks) == "First part"
+    assert not final.is_chunk
+    assert final.role == "err"
+    assert "message_stop" in final.completion_text
 
 
 @pytest.mark.asyncio

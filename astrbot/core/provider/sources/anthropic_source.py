@@ -866,9 +866,15 @@ class ProviderAnthropic(Provider):
                 elif event.type == "message_stop":
                     break
             else:
-                raise EmptyModelOutputError(
-                    f"Anthropic stream ended before message_stop. completion_id={id}"
-                )
+                request.status = "error"
+
+        if request.status == "error":
+            error = f"Anthropic stream ended before message_stop. completion_id={id}"
+            if not (final_text or reasoning_content or final_tool_calls):
+                raise EmptyModelOutputError(error)
+            # Raising after visible output would replay the partial reply on retry.
+            yield LLMResponse(role="err", completion_text=error, usage=usage, id=id)
+            return
 
         # 返回最终的完整结果
         final_response = LLMResponse(
