@@ -2232,6 +2232,7 @@ async def test_plugin_page_view_supports_cookie_auth(
 @pytest.mark.asyncio
 async def test_plugin_page_view_issues_scoped_asset_token(
     app: FastAPIAppAdapter,
+    core_lifecycle_td: AstrBotCoreLifecycle,
     authenticated_header: dict,
     registered_plugin_page: StarMetadata,
 ):
@@ -2247,6 +2248,12 @@ async def test_plugin_page_view_issues_scoped_asset_token(
     content_path = (await entry_response.get_json())["data"]["content_path"]
     asset_token = parse_qs(urlsplit(content_path).query).get("asset_token", [""])[0]
     assert asset_token
+    payload = jwt.decode(
+        asset_token,
+        core_lifecycle_td.astrbot_config["dashboard"]["jwt_secret"],
+        algorithms=["HS256"],
+    )
+    assert payload["exp"] - payload["iat"] == 8 * 60 * 60
 
     html_response = await test_client.get(content_path)
     assert html_response.status_code == 200
