@@ -22,7 +22,6 @@ from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.utils.media_utils import (
     MediaResolver,
     is_recoverable_image_error,
-    resolve_image_ref_to_base64_data,
 )
 
 if TYPE_CHECKING:
@@ -323,7 +322,9 @@ class ProviderRequest:
                     url = image_url.get("url") if isinstance(image_url, dict) else None
                     if isinstance(url, str) and url:
                         try:
-                            resolved = await resolve_image_ref_to_base64_data(url)
+                            resolved = await MediaResolver(
+                                url, media_type="image"
+                            ).to_data_url()
                         except Exception as exc:
                             if not is_recoverable_image_error(exc):
                                 raise
@@ -343,7 +344,7 @@ class ProviderRequest:
                             **dumped,
                             "image_url": {
                                 **image_url,
-                                "url": resolved.to_data_url(),
+                                "url": resolved,
                             },
                         }
                 content_blocks.append(dumped)
@@ -352,7 +353,9 @@ class ProviderRequest:
         if self.image_urls:
             for image_url in self.image_urls:
                 try:
-                    image_data = await resolve_image_ref_to_base64_data(image_url)
+                    image_data = await MediaResolver(
+                        image_url, media_type="image"
+                    ).to_data_url()
                 except Exception as exc:
                     if not is_recoverable_image_error(exc):
                         raise
@@ -371,7 +374,7 @@ class ProviderRequest:
                 content_blocks.append(
                     {
                         "type": "image_url",
-                        "image_url": {"url": image_data.to_data_url()},
+                        "image_url": {"url": image_data},
                     },
                 )
 

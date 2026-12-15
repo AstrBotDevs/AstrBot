@@ -72,6 +72,7 @@ MEDIA_MIME_EXTENSIONS = {
 
 # Magic-byte prefixes for O(1) image MIME sniffing; unknown headers fall
 # back to the caller-provided default instead of decoding the file.
+_IMAGE_HEADER_SIZE = 32
 _IMAGE_MAGIC_MIME_TYPES = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
@@ -427,10 +428,10 @@ def detect_image_mime_type(
 
     try:
         if isinstance(image_source, bytes):
-            header = image_source[:32]
+            header = image_source[:_IMAGE_HEADER_SIZE]
         else:
             with open(image_source, "rb") as image_file:
-                header = image_file.read(32)
+                header = image_file.read(_IMAGE_HEADER_SIZE)
     except OSError:
         return default_mime_type
 
@@ -443,6 +444,39 @@ def detect_image_mime_type(
         if header.startswith(magic):
             return mime_type
     return default_mime_type
+
+
+def canonical_image_data_url_mime(ref: str) -> str | None:
+    """Identify inline images that would survive resolution byte for byte.
+
+    Args:
+        ref: Potential image data URL from a request or persisted history.
+
+    Returns:
+        The verified MIME type, or None if normal resolution is needed.
+    """
+    if not ref.startswith("data:image/"):
+        return None
+    # Scan the alphabet without slicing the full payload or caching the URL.
+    match = re.fullmatch(
+        r"data:image/[a-z0-9.+-]++;base64,([A-Za-z0-9+/]++={0,2})", ref
+    )
+    if not match:
+        return None
+    start = match.start(1)
+    if (len(ref) - start) % 4:
+        return None
+    # Only the final quartet can contain non-canonical padding bits.
+    if (
+        ref.endswith("=")
+        and base64.b64encode(base64.b64decode(ref[-4:])).decode() != ref[-4:]
+    ):
+        return None
+    # Decode only enough complete base64 quartets for the MIME sniffer.
+    header_chars = 4 * ((_IMAGE_HEADER_SIZE + 2) // 3)
+    header = base64.b64decode(ref[start : start + header_chars])
+    mime = detect_image_mime_type(header, default_mime_type=None)
+    return mime if mime and ref.startswith(f"data:{mime};base64,") else None
 
 
 async def detect_image_mime_type_async(
@@ -955,6 +989,11 @@ class MediaResolver:
                 whose bytes cannot be identified.
         """
         if self.media_type == "image":
+            if mime_type := canonical_image_data_url_mime(self.media_ref):
+                return ResolvedMediaData(
+                    base64_data=self.media_ref.partition(",")[2],
+                    mime_type=mime_type,
+                )
             # Resolve outside as_path(): an image reference that cannot be
             # materialized must degrade to None in non-strict mode, which payload
             # assembly relies on to skip bad image refs.
@@ -1045,6 +1084,8 @@ class MediaResolver:
         default_mime_type: str | None = "image/jpeg",
     ) -> str | None:
         """Resolve media directly to a provider-ready data URL."""
+        if self.media_type == "image" and canonical_image_data_url_mime(self.media_ref):
+            return self.media_ref
         resolved = await self.to_base64_data(
             strict=strict,
             target_format=target_format,
