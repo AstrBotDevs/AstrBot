@@ -73,7 +73,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Returns:
             A list of Responses API input items.
         """
-        sanitized_payload: dict[str, Any] = {"messages": copy.deepcopy(messages)}
+        sanitized_payload: dict[str, Any] = {
+            "messages": [dict(m) if isinstance(m, dict) else m for m in messages]
+        }
         self._sanitize_assistant_messages(sanitized_payload)
         messages = sanitized_payload["messages"]
 
@@ -265,7 +267,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Returns:
             The Responses payload and its chat-format source context.
         """
-        context_query = copy.deepcopy(self._ensure_message_to_dicts(contexts))
+        context_query = [dict(m) for m in self._ensure_message_to_dicts(contexts)]
         if prompt is not None:
             context_query.append(
                 await self.assemble_context(

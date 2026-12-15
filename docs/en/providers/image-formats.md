@@ -11,7 +11,7 @@ The main-agent builder (`build_main_agent`) prepares initial input images before
 - GIF, animated WebP, and APNG inputs become a white 3×3 frame montage. Up to nine evenly spaced frames include the first and last animation frames; unused cells stay blank. An independent APNG cover is excluded.
 - Unneeded metadata is removed when re-encoding. A color profile is retained when compatible with the output and the byte limit.
 
-These limits also apply to user attachments in CUA sessions. Screenshot and other tool-result images keep their own handling.
+These limits also apply to user attachments in CUA sessions and to tool-result images embedded into conversation context: tool originals are cached on disk untouched first, then checked against the 64 MiB input cap, the strict 512 KiB per-image limit, and a 2 MiB per-batch limit (decoded image bytes) during context preview preparation; omitted images retain their original file path notice in context.
 
 ## Configuration changes
 
@@ -35,4 +35,4 @@ Successfully localized original attachments, including quoted images, survive ev
 
 Conversation history captures the prepared image content as Base64 data URIs before preview files expire. Old history is not reprocessed. An unreadable image is skipped; valid text and other images remain. Cancellation, resource exhaustion, and programming errors are not treated as bad images.
 
-Third-party Agent backends, direct provider calls that bypass the main-agent builder, and tool-result images are outside this input preparation flow.
+Third-party Agent backends and direct provider calls that bypass the main-agent builder are outside this input preparation flow.

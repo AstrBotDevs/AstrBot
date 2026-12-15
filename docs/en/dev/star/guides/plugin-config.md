@@ -391,7 +391,11 @@ Example of the saved `rules` value:
 
 ### Model selectors {#provider}
 
-These selectors list configured chat, speech recognition, and speech synthesis models and save a provider ID. The screenshot shows the chat-model menu with demo entries.
+Each single-select field lists configured providers of one type and saves the selected provider instance ID. In addition to the chat and speech selectors shown below, `_special` accepts:
+
+- `select_provider_embedding`: embedding models
+- `select_provider_rerank`: reranking models
+- `select_provider_decision`: decision models
 
 ```json
 {
@@ -415,6 +419,8 @@ These selectors list configured chat, speech recognition, and speech synthesis m
   }
 }
 ```
+
+The screenshot shows the chat-model menu with demo entries.
 
 ![Model selectors](./images/plugin-config-provider.png)
 

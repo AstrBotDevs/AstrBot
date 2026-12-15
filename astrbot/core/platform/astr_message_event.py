@@ -69,7 +69,7 @@ def event_context(event: "AstrMessageEvent") -> Iterator[None]:
         yield
     finally:
         try:
-            event.cleanup_temporary_local_files()
+            active_event_registry.cleanup_or_defer_temp_files(event)
         finally:
             try:
                 active_event_registry.unregister(event)

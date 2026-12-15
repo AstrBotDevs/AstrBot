@@ -124,7 +124,7 @@
             tm('editor.revertCode') }}</v-btn>
           <v-btn v-if="config_data_has_changed" style="margin-left: 16px;" size="small" variant="tonal" @click="applyStrConfig()">{{
             tm('editor.applyConfig') }}</v-btn>
-          <small style="margin-left: 16px;">💡 {{ tm('editor.applyTip') }}</small>
+          <small style="margin-left: 16px;"><span aria-hidden="true">💡</span> {{ tm('editor.applyTip') }}</small>
         </v-toolbar-items>
       </v-toolbar>
       <v-card-text class="pa-0">

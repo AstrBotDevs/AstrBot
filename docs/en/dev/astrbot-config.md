@@ -96,6 +96,7 @@ The default AstrBot configuration is as follows:
         "group_icl_enable": False,
         "group_message_max_cnt": 1000,
         "image_caption": False,
+        "image_caption_prompt": "",
         "active_reply": {
             "enable": False,
             "method": "possibility_reply",
@@ -443,6 +444,10 @@ Maximum number of group chat messages retained for context injection. Default is
 #### `provider_ltm_settings.image_caption`
 
 Whether to automatically describe group chat images and inject the descriptions into context. Default is `false`. This only applies when group chat record injection is enabled. Use with caution as it can significantly increase API calls and token usage.
+
+#### `provider_ltm_settings.image_caption_prompt`
+
+Prompt for captioning images in group chat history. Default is empty. If empty, the WebUI displays the current value of `provider_settings.image_caption_prompt` and the model uses it for captioning.
 
 #### `provider_ltm_settings.active_reply`
 

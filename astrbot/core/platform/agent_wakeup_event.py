@@ -112,6 +112,17 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.set_extra("_role_resolved", True)
         self.set_extra("enable_streaming", False)
 
+    async def react(self, emoji: str) -> None:
+        """Ignore reactions: a wakeup has no inbound message to react to.
+
+        The default implementation sends the emoji as a message, which marks
+        the event as having sent and makes ProcessStage skip the agent turn.
+
+        Args:
+            emoji: Emoji the pre-ack path asked to react with.
+        """
+        return
+
     async def send(self, message: MessageChain) -> None:
         """Deliver through the target session and account only for successful sends.
 
