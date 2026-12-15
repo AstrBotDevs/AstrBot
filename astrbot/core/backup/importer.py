@@ -1003,6 +1003,10 @@ class AstrBotImporter:
                     await migrate_conversations(
                         self.main_db.conversation_store, session=session
                     )
+                elif "conversation_events" in data:
+                    await self.main_db.conversation_store.prune_superseded_context(
+                        session
+                    )
 
         return imported
 

@@ -275,7 +275,8 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
                 ON conversation_events(conversation_ref,json_extract(payload,'$.{field_name}'))
                 WHERE type='{kind}'""")
             )
-        await store.prune_superseded_context(session)
+        if not owns_transaction:
+            await store.prune_superseded_context(session)
         exists = (
             await session.execute(
                 text(
@@ -286,6 +287,8 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
         if not exists:
             if owns_transaction:
                 await session.commit()
+                await session.close()
+                await _prune_superseded_in_batches(store)
             return
         columns = {
             r[1]
@@ -470,3 +473,23 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
         await session.execute(text("DROP TABLE conversations"))
         if owns_transaction:
             await session.commit()
+            await session.close()
+            await _prune_superseded_in_batches(store)
+
+
+async def _prune_superseded_in_batches(
+    store: ConversationStore, *, batch_size: int = 64
+) -> None:
+    """Reclaim pre-existing superseded rebases in resumable WAL-bounded batches."""
+    autocommit_engine = store.db.engine.execution_options(isolation_level="AUTOCOMMIT")
+    while True:
+        async with store.db.AsyncSessionLocal() as prune_session:
+            await prune_session.execute(text("BEGIN IMMEDIATE"))
+            pruned = await store.prune_superseded_context(
+                prune_session, limit=batch_size
+            )
+            await prune_session.commit()
+        if pruned == 0:
+            break
+        async with autocommit_engine.connect() as conn:
+            await conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")

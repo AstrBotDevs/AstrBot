@@ -136,9 +136,7 @@ async def test_superseded_non_plugin_rebases_are_pruned_once_unreferenced(databa
     conv = await store.create(
         umo="owner", platform_id="p", content=[{"role": "user", "content": "seed"}]
     )
-    seeded = (
-        await store.events(conv.conversation_id, event_type="context.rebased")
-    )[0]
+    seeded = (await store.events(conv.conversation_id, event_type="context.rebased"))[0]
     assert seeded.payload["origin"] == "system"
 
     legacy_replace = (
@@ -187,7 +185,12 @@ async def test_superseded_non_plugin_rebases_are_pruned_once_unreferenced(databa
     # Active turn protects legacy_replace, while unreferenced seeded and compaction are pruned.
     assert await store.get_context_availability(
         conv.conversation_id,
-        [seeded.event_id, legacy_replace.event_id, compaction.event_id, latest.event_id],
+        [
+            seeded.event_id,
+            legacy_replace.event_id,
+            compaction.event_id,
+            latest.event_id,
+        ],
     ) == {
         seeded.event_id: "pruned",
         legacy_replace.event_id: "available",
@@ -218,7 +221,7 @@ async def test_superseded_non_plugin_rebases_are_pruned_once_unreferenced(databa
 async def test_user_snapshots_survive_pruning_and_rewind_prunes_earlier_non_user_rebases(
     database,
 ):
-    """Explicit user snapshots survive later rebases while rewind/branch prune old non-user ones."""
+    """Explicit user snapshots survive later rebases while rewind/branch preserve relinked replies."""
     from astrbot.core.agent.conversation_events import ConversationEventWriter
 
     store = database.conversation_store
@@ -239,36 +242,68 @@ async def test_user_snapshots_survive_pruning_and_rewind_prunes_earlier_non_user
 
     writer = ConversationEventWriter(store, await store.read(conv.conversation_id))
     await writer.start_turn({"kind": "im_wake"}, event_id="t1")
-    user_row = await database.insert_platform_message_history(
+    await database.insert_platform_message_history(
         "webchat", "s1", {"type": "user", "message": []}, turn_id="t1"
     )
     await writer.save_history(
-        [{"role": "user", "content": "legacy"}, {"role": "assistant", "content": "answer"}]
+        [
+            {"role": "user", "content": "legacy"},
+            {"role": "assistant", "content": "answer1"},
+        ]
     )
-    bot_row = await database.insert_platform_message_history(
+    bot1 = await database.insert_platform_message_history(
         "webchat", "s1", {"type": "bot", "message": []}, turn_id="t1"
     )
     await writer.finish_turn("completed")
 
+    writer2 = ConversationEventWriter(store, await store.read(conv.conversation_id))
+    await writer2.start_turn({"kind": "im_wake"}, event_id="t2")
+    user2 = await database.insert_platform_message_history(
+        "webchat", "s1", {"type": "user", "message": []}, turn_id="t2"
+    )
+    await writer2.save_history(
+        [
+            {"role": "user", "content": "legacy"},
+            {"role": "assistant", "content": "answer1"},
+            {"role": "user", "content": "follow-up"},
+            {"role": "assistant", "content": "answer2"},
+        ]
+    )
+    bot2 = await database.insert_platform_message_history(
+        "webchat", "s1", {"type": "bot", "message": []}, turn_id="t2"
+    )
+    await writer2.finish_turn("completed")
+
     snapshot = await store.read(conv.conversation_id)
     await store.rewind_webchat(
         conv.conversation_id,
-        user_row.id,
+        user2.id,
         expected_head=snapshot.revision.head_seq,
         expected_leaf=snapshot.revision.leaf_event_id,
     )
-    refreshed_bot = await database.get_platform_message_history_by_id(bot_row.id)
-    assert refreshed_bot is not None and refreshed_bot.context_event_id
+    refreshed_bot1 = await database.get_platform_message_history_by_id(bot1.id)
+    refreshed_bot2 = await database.get_platform_message_history_by_id(bot2.id)
+    assert refreshed_bot1 is not None and refreshed_bot1.context_event_id
+    assert refreshed_bot2 is not None and refreshed_bot2.context_event_id
 
-    # Rewind immediately prunes superseded non-user rebases while preserving the user snapshot.
+    # Rewind prunes old non-user rebases while preserving BOTH the rewound tip and the still-active earlier reply.
     availability = await store.get_context_availability(
-        conv.conversation_id, [seeded.event_id, legacy1.event_id, refreshed_bot.context_event_id]
+        conv.conversation_id,
+        [
+            seeded.event_id,
+            legacy1.event_id,
+            refreshed_bot1.context_event_id,
+            refreshed_bot2.context_event_id,
+        ],
     )
-    assert availability[seeded.event_id] == "pruned"
-    assert availability[legacy1.event_id] == "pruned"
-    assert availability[refreshed_bot.context_event_id] == "available"
+    assert availability == {
+        seeded.event_id: "pruned",
+        legacy1.event_id: "pruned",
+        refreshed_bot1.context_event_id: "available",
+        refreshed_bot2.context_event_id: "available",
+    }
 
-    # Subsequent non-user rebases still preserve the user snapshot so thread forking works.
+    # Subsequent non-user rebases keep both user snapshots forkable.
     await store.append(
         conv.conversation_id,
         [],
@@ -276,22 +311,26 @@ async def test_user_snapshots_survive_pruning_and_rewind_prunes_earlier_non_user
         reason="legacy_replace",
         origin="unknown",
     )
-    assert (
-        await store.get_context_availability(
-            conv.conversation_id, [refreshed_bot.context_event_id]
-        )
-    )[refreshed_bot.context_event_id] == "available"
-    fork = await store.create(
-        umo="webchat:FriendMessage:webchat!alice!side",
+    fork1 = await store.create(
+        umo="webchat:FriendMessage:webchat!alice!side1",
         platform_id="webchat",
-        source_event_id=refreshed_bot.context_event_id,
+        source_event_id=refreshed_bot1.context_event_id,
     )
-    assert (await store.read(fork.conversation_id)).messages == [
+    fork2 = await store.create(
+        umo="webchat:FriendMessage:webchat!alice!side2",
+        platform_id="webchat",
+        source_event_id=refreshed_bot2.context_event_id,
+    )
+    assert (await store.read(fork1.conversation_id)).messages == [
         {"role": "user", "content": "legacy"},
-        {"role": "assistant", "content": "answer"},
+        {"role": "assistant", "content": "answer1"},
     ]
+    assert (await store.read(fork2.conversation_id)).messages[-1] == {
+        "role": "assistant",
+        "content": "answer2",
+    }
 
-    # select_branch() likewise prunes earlier superseded non-user rebases immediately.
+    # select_branch() to a historical target prunes earlier superseded non-user rebases immediately.
     branched = await store.create(
         umo="owner", platform_id="p", content=[{"role": "user", "content": "init"}]
     )
@@ -304,21 +343,30 @@ async def test_user_snapshots_survive_pruning_and_rewind_prunes_earlier_non_user
             origin="unknown",
         )
     ).events[0]
-    msg = (
+    msg1 = (
         await store.append(
             branched.conversation_id,
             [
                 {
                     "type": "message.appended",
-                    "payload": {"message": {"role": "assistant", "content": "reply"}},
+                    "payload": {"message": {"role": "assistant", "content": "reply1"}},
                 }
             ],
         )
     ).events[0]
+    await store.append(
+        branched.conversation_id,
+        [
+            {
+                "type": "message.appended",
+                "payload": {"message": {"role": "user", "content": "turn2"}},
+            }
+        ],
+    )
     branch_snap = await store.read(branched.conversation_id)
     await store.select_branch(
         branched.conversation_id,
-        msg.event_id,
+        msg1.event_id,
         expected_head=branch_snap.revision.head_seq,
         expected_leaf=branch_snap.revision.leaf_event_id,
     )
@@ -327,13 +375,17 @@ async def test_user_snapshots_survive_pruning_and_rewind_prunes_earlier_non_user
             branched.conversation_id, [old_non_user.event_id]
         )
     )[old_non_user.event_id] == "pruned"
+    assert (await store.read(branched.conversation_id)).messages == [
+        {"role": "user", "content": "v2"},
+        {"role": "assistant", "content": "reply1"},
+    ]
 
 
 @pytest.mark.asyncio
 async def test_migration_reclaims_already_superseded_non_user_rebases_on_upgrade(
     database,
 ):
-    """Startup migration reclaims pre-existing superseded non-user rebases without an append."""
+    """Startup migration reclaims superseded non-user rebases across owners in batches."""
     from datetime import UTC, datetime
 
     from astrbot.core.db.migration.migra_conversation_events import (
@@ -342,96 +394,64 @@ async def test_migration_reclaims_already_superseded_non_user_rebases_on_upgrade
     from astrbot.core.db.po import ConversationEvent, ConversationV3
 
     store = database.conversation_store
+
+    def rebase(reason, origin, content):
+        return {
+            "reason": reason,
+            "origin": origin,
+            "messages": [
+                {"id": f"m-{content}", "message": {"role": "user", "content": content}}
+            ],
+        }
+
     async with database.get_db() as session:
-        conv = ConversationV3(conversation_id="upgrade-cid", umo="owner", platform_id="p")
-        session.add(conv)
+        conv1 = ConversationV3(conversation_id="upgrade-c1", umo="u1", platform_id="p")
+        conv2 = ConversationV3(conversation_id="upgrade-c2", umo="u2", platform_id="p")
+        session.add_all([conv1, conv2])
         await session.flush()
         now = datetime.now(UTC)
-        rows = [
-            ConversationEvent(
-                conversation_ref=conv.id,
-                seq=1,
-                event_id="created",
-                type="conversation.created",
-                payload={"umo": "owner", "platform_id": "p"},
-                created_at=now,
+        spec_c1 = [
+            ("c1-created", "conversation.created", {"umo": "u1", "platform_id": "p"}),
+            ("seeded-sys", "context.rebased", rebase("migration", "system", "1")),
+            (
+                "protected-unk",
+                "context.rebased",
+                rebase("legacy_replace", "unknown", "2"),
             ),
-            ConversationEvent(
-                conversation_ref=conv.id,
-                seq=2,
-                event_id="seeded-sys",
-                type="context.rebased",
-                payload={
-                    "reason": "migration",
-                    "origin": "system",
-                    "messages": [{"id": "m1", "message": {"role": "user", "content": "1"}}],
-                },
-                created_at=now,
+            ("active-turn", "turn.started", {"base_leaf_event_id": "protected-unk"}),
+            (
+                "superseded-unk",
+                "context.rebased",
+                rebase("legacy_replace", "unknown", "3"),
             ),
-            ConversationEvent(
-                conversation_ref=conv.id,
-                seq=3,
-                event_id="protected-unk",
-                type="context.rebased",
-                payload={
-                    "reason": "legacy_replace",
-                    "origin": "unknown",
-                    "messages": [{"id": "m2", "message": {"role": "user", "content": "2"}}],
-                },
-                created_at=now,
-            ),
-            ConversationEvent(
-                conversation_ref=conv.id,
-                seq=4,
-                event_id="active-turn",
-                type="turn.started",
-                payload={"base_leaf_event_id": "protected-unk"},
-                created_at=now,
-            ),
-            ConversationEvent(
-                conversation_ref=conv.id,
-                seq=5,
-                event_id="superseded-unk",
-                type="context.rebased",
-                payload={
-                    "reason": "legacy_replace",
-                    "origin": "unknown",
-                    "messages": [{"id": "m3", "message": {"role": "user", "content": "3"}}],
-                },
-                created_at=now,
-            ),
-            ConversationEvent(
-                conversation_ref=conv.id,
-                seq=6,
-                event_id="user-snap",
-                type="context.rebased",
-                payload={
-                    "reason": "snapshot",
-                    "origin": "user",
-                    "messages": [{"id": "m4", "message": {"role": "user", "content": "4"}}],
-                },
-                created_at=now,
-            ),
-            ConversationEvent(
-                conversation_ref=conv.id,
-                seq=7,
-                event_id="latest-unk",
-                type="context.rebased",
-                payload={
-                    "reason": "legacy_replace",
-                    "origin": "unknown",
-                    "messages": [{"id": "m5", "message": {"role": "user", "content": "5"}}],
-                },
-                created_at=now,
-            ),
+            ("user-snap", "context.rebased", rebase("snapshot", "user", "4")),
+            ("latest-unk", "context.rebased", rebase("legacy_replace", "unknown", "5")),
         ]
-        session.add_all(rows)
+        spec_c2 = [
+            ("c2-created", "conversation.created", {"umo": "u2", "platform_id": "p"}),
+            ("c2-old", "context.rebased", rebase("legacy_replace", "unknown", "a")),
+            ("c2-latest", "context.rebased", rebase("compaction", "system", "b")),
+        ]
+        session.add_all(
+            [
+                ConversationEvent(
+                    conversation_ref=owner.id,
+                    seq=seq,
+                    event_id=eid,
+                    type=kind,
+                    payload=payload,
+                    created_at=now,
+                )
+                for owner, spec in ((conv1, spec_c1), (conv2, spec_c2))
+                for seq, (eid, kind, payload) in enumerate(spec, 1)
+            ]
+        )
         await session.commit()
 
     await migrate_conversations(store)
 
     assert await store.get_context_availability(
-        "upgrade-cid",
+        "upgrade-c1",
         ["seeded-sys", "protected-unk", "superseded-unk", "user-snap", "latest-unk"],
     ) == {
         "seeded-sys": "pruned",
@@ -440,8 +460,14 @@ async def test_migration_reclaims_already_superseded_non_user_rebases_on_upgrade
         "user-snap": "available",
         "latest-unk": "available",
     }
-    assert (await store.read("upgrade-cid")).messages == [
+    assert await store.get_context_availability(
+        "upgrade-c2", ["c2-old", "c2-latest"]
+    ) == {"c2-old": "pruned", "c2-latest": "available"}
+    assert (await store.read("upgrade-c1")).messages == [
         {"role": "user", "content": "5"}
+    ]
+    assert (await store.read("upgrade-c2")).messages == [
+        {"role": "user", "content": "b"}
     ]
 
 
@@ -498,7 +524,9 @@ async def test_retrying_pruned_rebase_handles_reclaimed_payload_safely(
     assert (
         await store.get_context_availability(conv_with_snap.conversation_id, ["r1"])
     )["r1"] == "pruned"
-    replayed = await writer_snap.append("context.rebased", rebase_payload, event_id="r1")
+    replayed = await writer_snap.append(
+        "context.rebased", rebase_payload, event_id="r1"
+    )
     assert replayed.event_id == "r1"
     assert writer_snap.get_messages() == [{"role": "user", "content": "hi"}]
 
