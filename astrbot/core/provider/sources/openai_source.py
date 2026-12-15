@@ -31,7 +31,6 @@ from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
 from astrbot.core.utils.media_utils import (
-    canonical_image_data_url_mime,
     describe_media_ref,
     resolve_media_ref_to_base64_data,
 )
@@ -348,8 +347,6 @@ class ProviderOpenAIOfficial(Provider):
         *,
         mode: Literal["safe", "strict"] = "safe",
     ) -> str | None:
-        if canonical_image_data_url_mime(image_ref):
-            return image_ref
         image_data = await resolve_media_ref_to_base64_data(
             image_ref,
             media_type="image",

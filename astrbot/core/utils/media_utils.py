@@ -125,7 +125,15 @@ Examples:
 
 
 @dataclass(slots=True)
-class ResolvedMediaData:
+class _MediaDataFields:
+    """Keep the public constructor, equality and serialization based on raw data."""
+
+    base64_data: str
+    mime_type: str
+    format: str | None = None
+
+
+class ResolvedMediaData(_MediaDataFields):
     """Base64 media bytes plus the metadata needed by provider payloads.
 
     Attributes:
@@ -134,9 +142,19 @@ class ResolvedMediaData:
         format: Optional normalized media format, such as ``wav`` for audio.
     """
 
-    base64_data: str
-    mime_type: str
-    format: str | None = None
+    __slots__ = ("_data",)
+
+    @property
+    def base64_data(self) -> str:
+        """Split a verified inline URL only when a caller needs the bare payload."""
+        if self._data.startswith("data:"):
+            # Keep just one representation, even after repeated raw reads.
+            self._data = self._data[self._data.index(",") + 1 :]
+        return self._data
+
+    @base64_data.setter
+    def base64_data(self, value: str) -> None:
+        self._data = value
 
     def to_bytes(self) -> bytes:
         """Decode the base64 payload, accepting missing padding."""
@@ -147,7 +165,10 @@ class ResolvedMediaData:
 
     def to_data_url(self) -> str:
         """Return a ``data:<mime>;base64,...`` URL for multimodal providers."""
-        return f"data:{self.mime_type};base64,{self.base64_data}"
+        prefix = f"data:{self.mime_type};base64,"
+        if self._data.startswith(prefix):
+            return self._data
+        return prefix + self.base64_data
 
 
 @dataclass(slots=True)
@@ -446,7 +467,7 @@ def detect_image_mime_type(
     return default_mime_type
 
 
-def canonical_image_data_url_mime(ref: str) -> str | None:
+def _canonical_image_data_url_mime(ref: str) -> str | None:
     """Identify inline images that would survive resolution byte for byte.
 
     Args:
@@ -989,10 +1010,9 @@ class MediaResolver:
                 whose bytes cannot be identified.
         """
         if self.media_type == "image":
-            if mime_type := canonical_image_data_url_mime(self.media_ref):
+            if mime_type := _canonical_image_data_url_mime(self.media_ref):
                 return ResolvedMediaData(
-                    base64_data=self.media_ref.partition(",")[2],
-                    mime_type=mime_type,
+                    base64_data=self.media_ref, mime_type=mime_type
                 )
             # Resolve outside as_path(): an image reference that cannot be
             # materialized must degrade to None in non-strict mode, which payload
@@ -1084,8 +1104,6 @@ class MediaResolver:
         default_mime_type: str | None = "image/jpeg",
     ) -> str | None:
         """Resolve media directly to a provider-ready data URL."""
-        if self.media_type == "image" and canonical_image_data_url_mime(self.media_ref):
-            return self.media_ref
         resolved = await self.to_base64_data(
             strict=strict,
             target_format=target_format,
