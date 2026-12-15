@@ -14,7 +14,13 @@ from typing import Any
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import At, ButtonInteraction, Image, Plain
+from astrbot.api.message_components import (
+    ActionRow,
+    At,
+    ButtonInteraction,
+    Image,
+    Plain,
+)
 from astrbot.api.platform import (
     AstrBotMessage,
     MessageMember,
@@ -32,6 +38,7 @@ from .wecomai_api import (
     WecomAIBotMessageParser,
     WecomAIBotStreamMessageBuilder,
 )
+from .wecomai_buttons import build_wecom_button_card
 from .wecomai_event import WecomAIBotMessageEvent
 from .wecomai_long_connection import WecomAIBotLongConnectionClient
 from .wecomai_queue_mgr import WecomAIQueueMgr
@@ -40,7 +47,9 @@ from .wecomai_utils import (
     WecomAIBotConstants,
     format_session_id,
     generate_random_string,
+    parse_session_id,
     process_encrypted_image,
+    split_markdown_content,
 )
 from .wecomai_webhook import WecomAIBotWebhookClient, WecomAIBotWebhookError
 
@@ -721,20 +730,75 @@ class WecomAIBotAdapter(Platform):
         session: MessageSesion,
         message_chain: MessageChain,
     ) -> None:
-        """通过消息推送 webhook 发送消息。"""
-        if not self.webhook_client:
-            raise RuntimeError(
-                "主动消息发送失败: 未配置企业微信消息推送 Webhook URL，请前往配置添加。"
-                "详见文档: https://docs.astrbot.app/platform/wecom_ai_bot.html#%E9%85%8D%E7%BD%AE-astrbot。"
-                f"session_id={session.session_id}"
+        """Send only to the requested WeCom conversation.
+
+        Args:
+            session: Persisted WeCom AI Bot session.
+            message_chain: Components to deliver in order.
+
+        Raises:
+            ValueError: The target or message is invalid for this transport.
+            RuntimeError: The configured transport cannot deliver to this target.
+        """
+        session_type, chat_id = parse_session_id(session.session_id)
+        if (
+            session_type != "wecomai"
+            or not chat_id
+            or chat_id in {"default_group", "default_user"}
+            or any(char.isspace() for char in chat_id)
+            or session.message_type
+            not in (MessageType.FRIEND_MESSAGE, MessageType.GROUP_MESSAGE)
+        ):
+            raise ValueError(
+                "Invalid WeCom AI Bot session. Select an existing conversation."
             )
 
-        try:
-            await self.webhook_client.send_message_chain(message_chain)
-        except Exception as e:
+        if (
+            self.connection_mode != "long_connection"
+            or self.only_use_webhook_url_to_send
+        ):
             raise RuntimeError(
-                f"企业微信消息推送失败: session_id={session.session_id}, error={e}"
-            ) from e
+                "Sending to a WeCom conversation requires long connection mode "
+                "with Webhook-only sending disabled."
+            )
+        client = self.long_connection_client
+        if not client:
+            raise RuntimeError("WeCom AI Bot long connection is unavailable.")
+
+        is_group = session.message_type == MessageType.GROUP_MESSAGE
+        # Prepare the entire chain before sending any part of it.
+        payloads: list[dict[str, Any]] = []
+        text: list[str] = []
+
+        def flush_text() -> None:
+            for chunk in split_markdown_content("".join(text).strip()):
+                payloads.append({"msgtype": "markdown", "markdown": {"content": chunk}})
+            text.clear()
+
+        for part in message_chain.chain:
+            if isinstance(part, Plain):
+                text.append(part.text)
+            elif isinstance(part, At):
+                text.append(f" @{part.name or part.qq} ")
+            elif isinstance(part, ActionRow):
+                flush_text()
+                card = await asyncio.to_thread(build_wecom_button_card, [part])
+                if not card:
+                    raise ValueError("Empty WeCom button card.")
+                payloads.append({"msgtype": "template_card", "template_card": card})
+            else:
+                raise ValueError(
+                    f"Unsupported WeCom proactive message component: {type(part).__name__}"
+                )
+        flush_text()
+        if not payloads:
+            raise ValueError("Empty WeCom proactive message.")
+        for payload in payloads:
+            payload.update(chatid=chat_id, chat_type=2 if is_group else 1)
+            if not await client.send_command(
+                "aibot_send_msg", client.gen_req_id(), payload
+            ):
+                raise RuntimeError("WeCom AI Bot did not confirm the proactive send.")
         await super().send_by_session(session, message_chain)
 
     def run(self) -> Awaitable[Any]:

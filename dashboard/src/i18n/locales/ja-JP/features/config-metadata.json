@@ -1045,7 +1045,7 @@
       },
       "msg_push_webhook_url": {
         "description": "WeCom メッセージプッシュ Webhook URL",
-        "hint": "任意項目です。プロアクティブメッセージのプッシュに使用します。WeCom グループの「メッセージプッシュ」から URL を取得してください。より良いメッセージ送信体験のため、設定を推奨します。"
+        "hint": "任意項目です。この URL に対応するグループへの返信に使います。予約タスクを選択したチャットに送るには、長接続モードを使い、「Webhook のみでメッセージを送信」をオフにしてください。"
       },
       "only_use_webhook_url_to_send": {
         "description": "Webhook のみでメッセージを送信",

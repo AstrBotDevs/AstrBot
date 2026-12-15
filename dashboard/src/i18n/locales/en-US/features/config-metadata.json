@@ -940,7 +940,7 @@
       },
       "msg_push_webhook_url": {
         "description": "WeCom Message Push Webhook URL",
-        "hint": "Used for proactive message push. It is strongly recommended to set this for a better message sending experience."
+        "hint": "Optional. Sends replies to the group associated with this URL. To deliver scheduled tasks to the selected chat, use long connection mode and turn off “Send Replies via Webhook Only”."
       },
       "only_use_webhook_url_to_send": {
         "description": "Send Replies via Webhook Only",

@@ -26,6 +26,7 @@ from astrbot.api.message_components import (
 from astrbot.core.utils.media_utils import convert_audio_format
 
 from .wecomai_buttons import build_wecom_button_card
+from .wecomai_utils import split_markdown_content
 
 
 class WecomAIBotWebhookError(RuntimeError):
@@ -53,26 +54,6 @@ class WecomAIBotWebhookClient:
         query = urlencode({"key": self._webhook_key, "type": media_type})
         return f"https://qyapi.weixin.qq.com/cgi-bin/webhook/upload_media?{query}"
 
-    @staticmethod
-    def _split_markdown_v2_content(content: str, max_bytes: int = 4096) -> list[str]:
-        if not content:
-            return []
-        chunks: list[str] = []
-        buffer: list[str] = []
-        current_size = 0
-        for char in content:
-            char_size = len(char.encode("utf-8"))
-            if current_size + char_size > max_bytes and buffer:
-                chunks.append("".join(buffer))
-                buffer = [char]
-                current_size = char_size
-            else:
-                buffer.append(char)
-                current_size += char_size
-        if buffer:
-            chunks.append("".join(buffer))
-        return chunks
-
     async def send_payload(self, payload: dict[str, Any]) -> None:
         timeout = aiohttp.ClientTimeout(total=self.timeout_seconds)
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -90,7 +71,7 @@ class WecomAIBotWebhookClient:
         logger.debug("企业微信消息推送成功: %s", payload.get("msgtype", "unknown"))
 
     async def send_markdown_v2(self, content: str) -> None:
-        for chunk in self._split_markdown_v2_content(content):
+        for chunk in split_markdown_content(content):
             await self.send_payload(
                 {
                     "msgtype": "markdown_v2",

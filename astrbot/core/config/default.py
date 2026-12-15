@@ -1007,7 +1007,7 @@ CONFIG_METADATA_2 = {
                     "msg_push_webhook_url": {
                         "description": "企业微信消息推送 Webhook URL",
                         "type": "string",
-                        "hint": "用于 send_by_session 主动消息推送。格式示例: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx",
+                        "hint": "可选。用于向 Webhook 绑定的群发送回复。未来任务要投递到所选会话，请使用长连接并关闭「仅使用 Webhook 发送消息」。",
                         "secret": True,
                     },
                     "only_use_webhook_url_to_send": {

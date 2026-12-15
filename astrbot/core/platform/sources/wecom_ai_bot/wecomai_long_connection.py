@@ -181,6 +181,9 @@ class WecomAIBotLongConnectionClient:
             for attempt in range(max_retries + 1):
                 response = await self._send_and_wait_response(req_id, payload)
                 if not response:
+                    # A proactive send may already have reached the recipient.
+                    if cmd == "aibot_send_msg":
+                        return False
                     if attempt < max_retries:
                         await asyncio.sleep(min(0.2 * (2**attempt), 2.0))
                         continue

@@ -14,7 +14,7 @@ AstrBot supports this platform since v4.3.5.
 | Video | No | Yes | Requires message push Webhook URL to be configured. |
 | File | No | Yes | Requires message push Webhook URL to be configured. |
 
-Proactive message push: Supported, but requires a message push Webhook URL.
+To send proactive messages, use long connection mode and turn off `Send Replies via Webhook Only`. For existing tasks that used a group Webhook, select the intended chat under `Deliver to` and use text, Markdown, or button cards. AstrBot rejects the whole message if it includes images, voice, video, or files.
 
 ## Configure WeCom AI Bot
 
@@ -55,7 +55,7 @@ If you see `Service did not respond correctly`, re-check AstrBot config and fire
 ![Bot Details](https://files.astrbot.app/docs/source/images/wecom_ai_bot/image-3.png)
 
 5. Optional (recommended): Configure WeCom message push Webhook URL.
-By default, WeCom AI Bot replies only when users send messages first. Configuring message push enables proactive notifications.
+Messages sent through this URL go to the group where you created the Webhook.
 
 6. Optional (recommended): Enable `Send messages via Webhook only` for richer multi-message output and to bypass single-bubble reply limits.
 This option requires the message push Webhook URL from step 5.

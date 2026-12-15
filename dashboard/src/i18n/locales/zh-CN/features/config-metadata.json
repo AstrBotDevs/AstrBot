@@ -961,7 +961,7 @@
       },
       "msg_push_webhook_url": {
         "description": "企业微信消息推送 Webhook URL",
-        "hint": "可选。用于主动消息推送，请在企微群->消息推送得到 URL。建议设置此项以带来更好的消息发送体验。"
+        "hint": "可选。用于向 Webhook 绑定的群发送回复。未来任务要投递到所选会话，请使用长连接并关闭「仅使用 Webhook 发送消息」。"
       },
       "only_use_webhook_url_to_send": {
         "description": "仅使用 Webhook 发送消息",

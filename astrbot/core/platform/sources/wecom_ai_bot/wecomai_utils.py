@@ -105,15 +105,32 @@ def parse_session_id(formatted_session_id: str) -> tuple[str, str]:
         (会话类型, 原始会话ID)
 
     """
-    parts = formatted_session_id.split("_", 3)
-    if (
-        len(parts) >= 4
-        and parts[0] == "wecom"
-        and parts[1] == "ai"
-        and parts[2] == "bot"
-    ):
-        return parts[3], "_".join(parts[4:]) if len(parts) > 4 else ""
+    prefix = "wecom_ai_bot_"
+    if formatted_session_id.startswith(prefix):
+        session_type, _, raw_id = formatted_session_id[len(prefix) :].partition("_")
+        return session_type, raw_id
     return "user", formatted_session_id
+
+
+def split_markdown_content(content: str, max_bytes: int = 4096) -> list[str]:
+    """Split Markdown on character boundaries within WeCom's UTF-8 byte limit."""
+    if not content:
+        return []
+    chunks: list[str] = []
+    buffer: list[str] = []
+    current_size = 0
+    for char in content:
+        char_size = len(char.encode("utf-8"))
+        if current_size + char_size > max_bytes and buffer:
+            chunks.append("".join(buffer))
+            buffer = [char]
+            current_size = char_size
+        else:
+            buffer.append(char)
+            current_size += char_size
+    if buffer:
+        chunks.append("".join(buffer))
+    return chunks
 
 
 def safe_json_loads(json_str: str, default: Any = None) -> Any:
