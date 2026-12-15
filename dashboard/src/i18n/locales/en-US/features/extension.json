@@ -184,10 +184,18 @@
     "installPlugin": "Install Plugin",
     "randomPlugins": "🎲 Random Plugins",
     "sourceSafetyWarning": "Even with the default source, plugin stability and security cannot be fully guaranteed. Please verify carefully before use.",
+    "filter": {
+      "title": "Sort & filter",
+      "open": "Sort & filter",
+      "close": "Close sort and filter",
+      "sortSection": "Sort",
+      "updatedSection": "Filter",
+      "hiddenCount": "{count} hidden",
+      "reset": "Reset filters"
+    },
     "updatedWithin": {
       "label": "Updated within",
       "all": "Any time",
-      "hiddenSuffix": "· {count} hidden",
       "m1": "Last month",
       "m3": "Last 3 months",
       "m6": "Last 6 months",

@@ -184,10 +184,18 @@
     "installPlugin": "プラグインをインストール",
     "randomPlugins": "🎲 ランダムプラグイン",
     "sourceSafetyWarning": "デフォルトのプラグインソースであっても、プラグインの安定性と安全性を完全には保証できません。使用前に十分確認してください。",
+    "filter": {
+      "title": "並べ替えと絞り込み",
+      "open": "並べ替えと絞り込み",
+      "close": "並べ替えと絞り込みを閉じる",
+      "sortSection": "並べ替え",
+      "updatedSection": "絞り込み",
+      "hiddenCount": "{count} 件非表示",
+      "reset": "絞り込みをリセット"
+    },
     "updatedWithin": {
       "label": "更新日時",
       "all": "すべての期間",
-      "hiddenSuffix": "· {count} 件非表示",
       "m1": "1 か月以内",
       "m3": "3 か月以内",
       "m6": "6 か月以内",

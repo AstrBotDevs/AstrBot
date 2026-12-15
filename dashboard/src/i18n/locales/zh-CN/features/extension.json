@@ -184,10 +184,18 @@
     "installPlugin": "安装插件",
     "randomPlugins": "🎲 随机插件",
     "sourceSafetyWarning": "即使是默认插件源，我们也不能完全保证插件的稳定性和安全性，使用前请谨慎核查。",
+    "filter": {
+      "title": "排序与筛选",
+      "open": "排序与筛选",
+      "close": "关闭排序与筛选",
+      "sortSection": "排序",
+      "updatedSection": "筛选",
+      "hiddenCount": "已隐藏 {count} 个插件",
+      "reset": "重置筛选"
+    },
     "updatedWithin": {
       "label": "更新时间",
       "all": "不限时间",
-      "hiddenSuffix": "· 隐藏 {count}",
       "m1": "1 个月内",
       "m3": "3 个月内",
       "m6": "6 个月内",
