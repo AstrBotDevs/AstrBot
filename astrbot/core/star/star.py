@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import ModuleType
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from astrbot.core.config import AstrBotConfig
 
@@ -74,6 +74,11 @@ class StarMetadata:
 
     activated: bool = True
     """是否被激活"""
+
+    startup_state: Literal["waiting_dependency", "starting"] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    """Pending initialization, including time spent waiting for other plugins."""
 
     initialized: bool = field(default=False, init=False, repr=False, compare=False)
     """Whether the active plugin instance completed initialization."""

@@ -126,7 +126,7 @@ class RunnerSupervisor:
             start_timeout=self.timing.start_timeout,
         )
 
-    async def start(self) -> Any:
+    async def start(self) -> PluginHandshake:
         """Start the runner and return its handshake.
 
         First-start failures propagate (the plugin fails to load); only
@@ -170,6 +170,9 @@ class RunnerSupervisor:
         self._lifecycle_task = None
         self._health_task = None
         if self._client is not None:
+            # A cancelled initialization cannot be expected to handle shutdown.
+            if self._client.handshake is None:
+                self._client.kill_process()
             await self._client.close()
             self._client = None
 
@@ -261,6 +264,8 @@ class RunnerSupervisor:
                     self.missed_heartbeats = 0
             except asyncio.CancelledError:
                 # A reconnecting client is not owned by stop() until start returns.
+                if client.handshake is None:
+                    client.kill_process()
                 await client.close()
                 raise
             except Exception as exc:  # noqa: BLE001 - any start failure counts
@@ -353,9 +358,16 @@ class ExternalRunnerSupervisor(RunnerSupervisor):
         )
         self._claims = claims
 
+    @property
+    def waiting_for_connection(self) -> bool:
+        """Whether the initial connection has yet to arrive."""
+        return self._client is None
+
     async def _make_client(self) -> WSPluginClient:
         """Wait for the Runner to dial in and wrap its connection."""
         transport = await self._claims.get()
+        while transport.closed:
+            transport = await self._claims.get()
         return WSPluginClient(
             transport,
             capability_handler=self.capability_handler,

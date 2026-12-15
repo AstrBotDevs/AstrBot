@@ -49,16 +49,40 @@ class CommandDescriptor:
     sub_commands: list[CommandDescriptor] = field(default_factory=list)
 
 
-async def sync_command_configs() -> None:
-    """同步指令配置，清理过期配置。"""
-    descriptors = _collect_descriptors(include_sub_commands=False)
+async def sync_command_configs() -> dict[str, CommandConfig]:
+    """Restore live commands while preserving overrides for pending plugins.
+
+    Returns:
+        Saved overrides keyed by the full handler name for late registration.
+    """
     config_records = await db_helper.get_command_configs()
+    descriptors = _collect_descriptors(include_sub_commands=False)
     config_map = _bind_configs_to_descriptors(descriptors, config_records)
     live_handlers = {desc.handler_full_name for desc in descriptors}
 
-    stale_configs = [key for key in config_map if key not in live_handlers]
+    pending = {path for path, plugin in star_map.items() if plugin.startup_state}
+    stale_configs = [
+        key
+        for key, config in config_map.items()
+        if key not in live_handlers and config.module_path not in pending
+    ]
     if stale_configs:
         await db_helper.delete_command_configs(stale_configs)
+    return {key: cfg for key, cfg in config_map.items() if cfg.module_path in pending}
+
+
+def apply_command_configs(module_path: str, configs: dict[str, CommandConfig]) -> None:
+    """Apply saved command switches and aliases before exposing late handlers.
+
+    Args:
+        module_path: Installation whose handlers just became available.
+        configs: Snapshot from the initial command sync.
+    """
+    for handler in star_handlers_registry.get_handlers_by_module_name(module_path):
+        if config := configs.get(handler.handler_full_name):
+            descriptor = _build_descriptor(handler)
+            if descriptor and not descriptor.is_sub_command:
+                _bind_descriptor_with_config(descriptor, config)
 
 
 async def toggle_command(handler_full_name: str, enabled: bool) -> CommandDescriptor:

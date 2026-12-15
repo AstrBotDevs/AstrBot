@@ -6258,7 +6258,7 @@ components:
           enum: [in_process, sdk]
         state:
           type: string
-          enum: [starting, ready, restarting, disconnected, circuit_open, stopped, failed]
+          enum: [starting, waiting_connection, waiting_dependency, ready, restarting, disconnected, circuit_open, stopped, failed]
         started_at:
           type: [number, "null"]
         uptime_seconds:
