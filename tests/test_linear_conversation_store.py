@@ -255,4 +255,3 @@ async def test_retrying_pruned_rebase_with_snapshot_does_not_crash(database, mon
     await orig(conv.conversation_id, [{"type": "context.rebased", "payload": {"reason": "snapshot", "origin": "system", "source_event_id": "r1", "messages": payload["messages"]}}])
     assert (await writer.append("context.rebased", payload, event_id="r1")).event_id == "r1"
     assert writer.get_messages() == [{"role": "user", "content": "hi"}]
-
