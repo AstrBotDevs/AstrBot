@@ -172,26 +172,16 @@ const updatedWithinItems = computed(() => {
     730: tm("market.updatedWithin.y2"),
   };
   const customDate = marketCustomDate.value;
-  const hiddenCount = hiddenMarketPlugins.value.length;
-  const selected = marketUpdatedWithin.value;
-  const suffix = hiddenCount
-    ? ` ${tm("market.updatedWithin.hiddenSuffix", { count: hiddenCount })}`
-    : "";
-  const withCount = (value, title) =>
-    value === selected && suffix ? `${title}${suffix}` : title;
   const presets = marketUpdatedWithinOptions.filter((days) => days > 0);
   return [
     {
-      title: withCount(
-        MARKET_WINDOW_CUSTOM_INPUT,
-        customDate
-          ? tm("market.updatedWithin.customWithDate", { date: customDate })
-          : tm("market.updatedWithin.custom"),
-      ),
+      title: customDate
+        ? tm("market.updatedWithin.customWithDate", { date: customDate })
+        : tm("market.updatedWithin.custom"),
       value: MARKET_WINDOW_CUSTOM_INPUT,
     },
     ...presets.map((days) => ({
-      title: withCount(days, titles[days]),
+      title: titles[days],
       value: days,
     })),
     { title: tm("market.updatedWithin.all"), value: 0 },
@@ -222,7 +212,7 @@ const applyCustomDate = (value) => {
   marketCustomDate.value = typeof value === "string" ? value.trim() : "";
 };
 
-// Selecting the custom entry reveals its date field inside the drawer; it seeds
+// Selecting the custom entry reveals its date field inside the panel; it seeds
 // the field from the previous preset so the picker never opens empty.
 const onUpdatedWithinChange = (value) => {
   if (typeof value === "number") {
@@ -238,8 +228,8 @@ const onUpdatedWithinChange = (value) => {
   }
 };
 
-// Restores the drawer controls only; search and category stay as the user left
-// them because they are not part of the drawer.
+// Restores the panel controls only; search and category stay as the user left
+// them because they are not part of the panel.
 const resetMarketFilters = () => {
   sortBy.value = "default";
   sortOrder.value = "desc";
@@ -490,7 +480,7 @@ const openMarketPluginDetail = (plugin) => {
         <div class="market-category-row-actions">
           <v-btn
             class="market-filter-trigger text-none"
-            variant="tonal"
+            :variant="filterSidebarOpen ? 'flat' : 'tonal'"
             rounded="md"
             color="primary"
             prepend-icon="mdi-tune-variant"
@@ -619,6 +609,15 @@ const openMarketPluginDetail = (plugin) => {
                   class="mt-3"
                   @update:model-value="applyCustomDate"
                 />
+
+                <div class="market-filter-note">
+                  <v-icon size="15">mdi-eye-off-outline</v-icon>
+                  {{
+                    tm("market.filter.hiddenCount", {
+                      count: hiddenMarketPlugins.length,
+                    })
+                  }}
+                </div>
               </section>
 
               <v-btn
@@ -717,6 +716,13 @@ const openMarketPluginDetail = (plugin) => {
   min-width: 0;
 }
 
+/* The filter trigger keeps a fixed width so the button never jumps between
+   "排序与筛选" labels or between locales; the source picker keeps its natural
+   size and is deliberately left untouched. */
+.market-filter-trigger {
+  width: 132px;
+}
+
 .market-source-button {
   max-width: 220px;
 }
@@ -806,6 +812,15 @@ const openMarketPluginDetail = (plugin) => {
 .market-filter-select :deep(.v-field-label),
 .market-filter-select :deep(.v-select__selection-text) {
   font-size: 0.875rem;
+}
+
+.market-filter-note {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+  font-size: 0.8125rem;
 }
 
 .market-filter-reset {
@@ -921,11 +936,14 @@ const openMarketPluginDetail = (plugin) => {
     justify-content: flex-end;
   }
 
-  /* A phone is too narrow for a side panel: it covers the list from the top
-     instead, and scrolls on its own. */
+  /* A phone is too narrow for a side panel: the panel takes the full card
+     width and sits above the list in normal flow, so nothing can be painted
+     underneath it. */
   .market-filter-panel {
+    position: static;
     width: auto;
-    max-height: 68vh;
+    max-height: none;
+    margin-bottom: 12px;
   }
 
   .plugin-view-tab {
