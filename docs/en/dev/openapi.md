@@ -72,6 +72,15 @@ Interact with AstrBot's built-in Agent. Supports plugin calls, tool calls, and o
 - `POST /api/v1/im/message`: send a proactive message via UMO
 - `GET /api/v1/im/bots`: list bot/platform IDs
 
+### Validate and install a plugin
+
+Use an API key with the `plugin` scope. To check repository metadata and version compatibility, send `{"repository":"owner/repo"}` to `POST /api/v1/plugins/validate/repo`. By default, AstrBot does not retain the package.
+
+1. To install from a repository, include `"stage": true` in the same request. For a ZIP file, send the archive to `POST /api/v1/plugins/validate/upload` in the `file` field of a `multipart/form-data` request.
+2. Review the plugin details and permissions in `data.permission_review`. Send `{"token":"<data.permission_review.token>","approve":true}` to `POST /api/v1/plugins/install` to install the validated package. Set `approve` to `false` to cancel.
+
+The token is single-use and expires after ten minutes. AstrBot discards the package on cancellation or expiry.
+
 ## `message` Field Format (Important)
 
 The `message` field in `POST /api/v1/chat` and `POST /api/v1/im/message` supports two formats:

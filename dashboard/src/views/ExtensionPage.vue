@@ -77,7 +77,7 @@ const {
   discardInstallReview,
   confirmInstall,
   resolveMarketInstallLink,
-  installUrlValidation,
+  installUrlError,
   showUninstallDialog,
   uninstallTarget,
   showSourceDialog,
@@ -958,45 +958,26 @@ const updateDialogPluginLogo = computed(() => {
                 </div>
 
                 <v-alert
-                  v-if="['error', 'incompatible'].includes(installUrlValidation.status)"
+                  v-if="installUrlError"
                   type="error"
                   variant="tonal"
                   density="comfortable"
                   class="market-install-alert mb-4"
-                  :title="installUrlValidation.status === 'incompatible'
-                    ? tm('messages.incompatibleAstrbotVersion')
-                    : undefined"
                 >
-                  {{ installUrlValidation.message }}
+                  {{ installUrlError }}
                 </v-alert>
                 <div
-                  v-else-if="
-                    installUrlValidation.validating ||
-                    installUrlValidation.status === 'valid'
-                  "
+                  v-else-if="installSubmitting"
                   class="d-flex align-center text-caption text-medium-emphasis mb-4"
                   style="gap: 8px"
                 >
                   <v-progress-circular
-                    v-if="installUrlValidation.validating"
                     indeterminate
                     size="16"
                     width="2"
                     color="primary"
                   />
-                  <v-icon
-                    v-else
-                    icon="mdi-check-circle"
-                    size="16"
-                    color="success"
-                  />
-                  <span>
-                    {{ installUrlValidation.message }}
-                    <span v-if="installUrlValidation.version">
-                      · {{ tm("table.headers.version") }}:
-                      {{ installUrlValidation.version }}
-                    </span>
-                  </span>
+                  {{ tm("messages.validatingPlugin") }}
                 </div>
 
                 <v-alert
