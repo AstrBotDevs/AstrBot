@@ -443,14 +443,14 @@ class DiscordPlatformAdapter(Platform):
         if message_event.is_button_interaction():
             message_event.is_wake = True
             message_event.is_at_or_wake_command = True
-            self.commit_event(message_event)
+            await self.submit_event(message_event)
             return
 
         # Slash commands carry a follow-up webhook after their initial defer.
         if message_event.is_slash_command():
             message_event.is_wake = True
             message_event.is_at_or_wake_command = True
-            self.commit_event(message_event)
+            await self.submit_event(message_event)
             return
 
         # 2. 处理普通消息（提及检测）

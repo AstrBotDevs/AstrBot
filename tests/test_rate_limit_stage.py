@@ -1,6 +1,5 @@
 import asyncio
-from datetime import datetime as real_datetime
-from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -38,7 +37,7 @@ async def test_different_platforms_do_not_share_rate_limit_state():
     """Ensure identical session IDs remain isolated across platform instances."""
     limiter = rate_limit_stage.RateLimitStage()
     limiter.rate_limit_count = 1
-    limiter.rate_limit_time = timedelta(seconds=60)
+    limiter.rate_limit_time = 60
     limiter.rl_strategy = "discard"
 
     first_event = FakeEvent(
@@ -52,6 +51,8 @@ async def test_different_platforms_do_not_share_rate_limit_state():
 
     await limiter.process(first_event)
     await limiter.process(second_event)
+    excess = FakeEvent(unified_msg_origin=first_event.unified_msg_origin)
+    await limiter.process(excess)
 
     expected_keys = {
         first_event.unified_msg_origin,
@@ -59,8 +60,24 @@ async def test_different_platforms_do_not_share_rate_limit_state():
     }
     assert not first_event.stopped
     assert not second_event.stopped
+    assert excess.stopped
     assert set(limiter.event_timestamps) == expected_keys
     assert set(limiter.locks) == expected_keys
+
+
+@pytest.mark.asyncio
+async def test_discard_releases_only_the_expired_quota_at_the_deadline(monkeypatch):
+    """Check both edges of a sliding window with staggered arrivals."""
+    limiter = rate_limit_stage.RateLimitStage()
+    limiter.rate_limit_count = 2
+    limiter.rate_limit_time = 60
+    limiter.rl_strategy = "discard"
+    monkeypatch.setattr(rate_limit_stage, "monotonic", lambda: now)
+
+    for now, discarded in [(0, False), (30, False), (59.99, True), (60, False), (61, True)]:
+        event = FakeEvent()
+        await limiter.process(event)
+        assert event.stopped is discarded
 
 
 @pytest.mark.asyncio
@@ -68,20 +85,6 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
     """Ensure queued events do not reuse timestamps captured before lock waits."""
     virtual_seconds = 0.0
     sleep_durations: list[float] = []
-    real_sleep = asyncio.sleep
-    base_time = real_datetime(2026, 1, 1)
-
-    class FakeDateTime(real_datetime):
-        """Subclass of datetime with a deterministic now()."""
-
-        @classmethod
-        def now(cls) -> real_datetime:
-            """Return the current virtual wall-clock time.
-
-            Returns:
-                Current virtual time.
-            """
-            return base_time + timedelta(seconds=virtual_seconds)
 
     async def fake_sleep(duration: float) -> None:
         """Advance virtual time after allowing concurrent tasks to queue.
@@ -90,24 +93,33 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
             duration: Requested sleep duration in seconds.
         """
         nonlocal virtual_seconds
+        assert duration > 0
         sleep_durations.append(duration)
-        target_time = virtual_seconds + duration
-        await real_sleep(0)
-        virtual_seconds = target_time
-
-    monkeypatch.setattr(rate_limit_stage, "datetime", FakeDateTime)
-    monkeypatch.setattr(rate_limit_stage.asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(rate_limit_stage.logger, "info", lambda *args, **kwargs: None)
+        await asyncio.sleep(0)
+        # Wake early once to verify the remaining time is checked again.
+        virtual_seconds += duration - (0.125 if len(sleep_durations) == 1 else 0)
 
     limiter = rate_limit_stage.RateLimitStage()
     limiter.rate_limit_count = 2
-    limiter.rate_limit_time = timedelta(seconds=60)
+    limiter.rate_limit_time = 60
     limiter.rl_strategy = "stall"
+    monkeypatch.setattr(rate_limit_stage, "monotonic", lambda: virtual_seconds)
+    monkeypatch.setattr(rate_limit_stage, "asyncio", SimpleNamespace(sleep=fake_sleep))
 
     await asyncio.gather(*(limiter.process(FakeEvent()) for _ in range(5)))
 
-    margin = 0.3
-    expected_stall = limiter.rate_limit_time.total_seconds() + margin
-    assert sleep_durations == pytest.approx([expected_stall, expected_stall])
-    timestamps = list(limiter.event_timestamps[FakeEvent.unified_msg_origin])
-    assert timestamps == sorted(timestamps)
+    assert sleep_durations == [60, 0.125, 60]
+    assert list(limiter.event_timestamps[FakeEvent.unified_msg_origin]) == [120]
+
+
+@pytest.mark.asyncio
+async def test_control_event_skips_chat_stall():
+    limiter = rate_limit_stage.RateLimitStage()
+    limiter.rate_limit_count = 1
+    limiter.rate_limit_time = 60
+    limiter.rl_strategy = "stall"
+    await limiter.process(FakeEvent())
+    control = FakeEvent()
+    control.requires_reliable_admission = True
+    await asyncio.wait_for(limiter.process(control), 1)
+    assert not control.stopped

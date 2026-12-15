@@ -826,7 +826,7 @@ class WecomAIBotAdapter(Platform):
     async def handle_msg(self, message: AstrBotMessage) -> None:
         """处理消息，创建消息事件并提交到事件队列"""
         try:
-            self.commit_event(self.create_event(message))
+            await self.submit_event(self.create_event(message))
         except Exception as e:
             logger.error("处理消息时发生异常: %s", e)
 

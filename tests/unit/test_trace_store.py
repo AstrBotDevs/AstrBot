@@ -120,6 +120,37 @@ def test_standard_ids_parents_and_immutable_snapshots(capture):
     assert all("events" not in frame.get("span", {}) for frame in capture)
 
 
+def test_pipeline_trace_records_queue_and_processing_metrics(capture, monkeypatch):
+    times = iter((1.0, 1.125))
+    monkeypatch.setattr(trace_module, "perf_counter", lambda: next(times))
+    trace = TraceSpan("message")
+    with trace_execution(trace):
+        trace.record("event_received", platform_id="platform-instance")
+        trace.record(
+            "pipeline_start",
+            platform_id="platform-instance",
+            queue_wait_ms=12.5,
+            queue_depth=3,
+            active_global=2,
+            active_platform=1,
+        )
+
+    final_span = capture[-1]["span"]
+    attributes = final_span["attributes"]
+    assert attributes["astrbot.platform_id"] == "platform-instance"
+    assert attributes["astrbot.pipeline_duration_ms"] == 125.0
+    pipeline_start = next(
+        frame["event"]
+        for frame in capture
+        if frame.get("event", {}).get("name") == "pipeline_start"
+    )
+    assert pipeline_start["attributes"]["astrbot.queue_wait_ms"] == 12.5
+    assert pipeline_start["attributes"]["astrbot.queue_depth"] == 3
+    assert pipeline_start["attributes"]["astrbot.active_global"] == 2
+    assert pipeline_start["attributes"]["astrbot.active_platform"] == 1
+    assert capture[-1]["trace"]["state"] == "completed"
+
+
 def test_sdk_context_is_isolated_and_restores_foreign_span(capture):
     """Use standard context without taking ownership of other providers.
 
@@ -402,6 +433,7 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
         ),
     }
     queue = AsyncMock(spec=asyncio.Queue)
+    queue.qsize.return_value = 0
     queue.get.side_effect = [dropped, healthy, asyncio.CancelledError]
     bus = EventBus(queue, schedulers, SimpleNamespace(get_conf_info=routes.__getitem__))
     with pytest.raises(asyncio.CancelledError):
@@ -438,7 +470,10 @@ async def test_discarded_message_finishes_trace(persisted, monkeypatch, reroute)
     assert root["attributes"]["astrbot.config_name"] == "Missing profile"
     stored_healthy = persisted.get_trace(healthy.trace.trace_id)
     assert stored_healthy is not None
-    assert stored_healthy["trace"]["attributes"]["astrbot.config_name"] == "Healthy profile"
+    assert (
+        stored_healthy["trace"]["attributes"]["astrbot.config_name"]
+        == "Healthy profile"
+    )
 
 
 def test_trace_cleanup_matches_exact_adapter(persisted, capture):

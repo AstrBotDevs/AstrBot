@@ -19,6 +19,7 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Trace | Data & Logs → Trace |
 | Config → Normal Config | Config → Select a profile |
 | Config → System Config | System Settings → General, Appearance, Network, or Security, depending on the setting |
+| `message_ingress` in `data/cmd_config.json` | System Settings → General → Message Queue and Concurrency Control |
 | Gear and update icons on plugin cards | Installed → **Configure** or **Update to** at the bottom of the card |
 | Book icon on installed plugin cards or the Documentation section | Click the card → **Overview** (when documentation is available) |
 | Installed or AstrBot Plugin Market breadcrumb on plugin details | **Back to Installed** or **Back to Plugin Market** |
@@ -119,7 +120,7 @@ Select `Config` in the sidebar, then choose the profile to edit from the selecto
 - In `AI`, built-in AI settings have `Model`, `Persona`, `Capabilities`, and `Advanced` tabs. Use `… → Change execution mode` beside the AI heading to connect a third-party agent.
 - In `AI → Capabilities`, settings appear in this order: Web Search, Agent Computer Use, Subagents, Knowledge Base, and Proactive Agent.
 - `Access Control` contains administrator IDs and the session whitelist, including whitelist logs and administrator exemptions.
-- `Platforms & Messages` contains message-trigger, session-isolation, and delivery settings.
+- `Platforms & Messages` contains message triggers, session isolation, session rate limits, and delivery settings.
 - `Plugin` selects the plugins enabled for this profile. To edit an individual plugin's parameters, open `Extensions → Installed` and click `Configure` on the plugin card.
 - `Ext.` contains segmented reply, group chat context, and text-to-image settings (output toggle, word count threshold, rendering strategy, service endpoint, and custom templates).
 
@@ -155,7 +156,7 @@ Global settings are under `System Settings` at the bottom of the sidebar:
 
 The page title and section navigation stay fixed while only the settings pane on the right scrolls.
 
-- `General`: timezone, external callback address, logs, cache, and the user experience improvement program. Below `Cache`, find `User Experience Improvement Program` and turn on `Disable User Experience Improvement Program` to stop uploading usage statistics.
+- `General` covers the time zone, external callback address, Message Queue and Concurrency Control, logs, cache, and the user experience improvement program. Below `Cache`, find `User Experience Improvement Program` and turn on `Disable User Experience Improvement Program` to stop uploading usage statistics.
 - `Appearance`: theme colors.
 - `Network`: HTTP proxy, Python package sources, and GitHub proxy. For the address to use when AstrBot runs in Docker, see [Deploy with Docker](../deploy/astrbot/docker.md).
 - `Security`: WebUI HTTPS, login rate limits, and TOTP.

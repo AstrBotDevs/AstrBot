@@ -7,7 +7,7 @@ import uuid
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from time import time
+from time import monotonic, time
 from typing import Any
 
 from deprecated import deprecated
@@ -137,6 +137,7 @@ class AstrMessageEvent(abc.ABC):
 
         self.created_at = time()
         """事件创建时间(Unix timestamp)"""
+        self.queued_at = monotonic()
         self.trace = TraceSpan(
             name=self.trace_name,
             umo=self.unified_msg_origin,
@@ -250,6 +251,14 @@ class AstrMessageEvent(abc.ABC):
     def get_messages(self) -> list[BaseMessageComponent]:
         """获取消息链。"""
         return getattr(self.message_obj, "message", [])
+
+    @property
+    def requires_reliable_admission(self) -> bool:
+        """Return whether a control event must bypass ordinary chat expiration."""
+        return self.event_kind != "message" or any(
+            isinstance(component, (ButtonInteraction, UIInteraction))
+            for component in self.get_messages()
+        )
 
     def is_button_interaction(self) -> bool:
         """Return whether this event represents a portable button click."""
@@ -380,6 +389,21 @@ class AstrMessageEvent(abc.ABC):
                     path,
                     e,
                 )
+
+    def discard_before_pipeline(
+        self, reason: str, *, status: str = "discarded", error: str | None = None
+    ) -> None:
+        """Record a terminal status and release resources for dropped ingress.
+
+        Args:
+            reason: Stable reason for logs and traces.
+            status: Final pipeline status.
+            error: Optional user-facing trace error.
+        """
+        log = logger.warning if status == "discarded" else logger.debug
+        log("Ending message processing for %s (%s).", self.get_platform_id(), reason)
+        self.trace.record("pipeline_end", status=status, reason=reason, error=error)
+        self.cleanup_temporary_local_files()
 
     def is_private_chat(self) -> bool:
         """是否是私聊。"""

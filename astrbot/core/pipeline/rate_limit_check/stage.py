@@ -1,9 +1,10 @@
 import asyncio
 from collections import defaultdict, deque
-from datetime import datetime, timedelta
+from time import monotonic
 
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import RateLimitStrategy
+from astrbot.core.event_scheduler import EventScheduler
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 from ..context import PipelineContext
@@ -12,96 +13,90 @@ from ..stage import Stage, register_stage
 
 @register_stage
 class RateLimitStage(Stage):
-    """检查是否需要限制消息发送的限流器。
-
-    使用 Fixed Window 算法。
-    如果触发限流，将 stall 流水线，直到下一个时间窗口来临时自动唤醒。
-    """
+    """Apply a sliding window without occupying execution slots while stalled."""
 
     def __init__(self) -> None:
-        # 存储每个会话的请求时间队列
-        self.event_timestamps: defaultdict[str, deque[datetime]] = defaultdict(deque)
-        # 为每个会话设置一个锁，避免并发冲突
+        self.event_timestamps: defaultdict[str, deque[float]] = defaultdict(deque)
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-        # 限流参数
         self.rate_limit_count: int = 0
-        self.rate_limit_time: timedelta = timedelta(0)
+        self.rate_limit_time: float = 0.0
+        self.scheduler: EventScheduler | None = None
 
     async def initialize(self, ctx: PipelineContext) -> None:
-        """初始化限流器，根据配置设置限流参数。"""
-        self.rate_limit_count = ctx.astrbot_config["platform_settings"]["rate_limit"][
-            "count"
-        ]
-        self.rate_limit_time = timedelta(
-            seconds=ctx.astrbot_config["platform_settings"]["rate_limit"]["time"],
-        )
-        self.rl_strategy = ctx.astrbot_config["platform_settings"]["rate_limit"][
-            "strategy"
-        ]  # stall or discard
+        """Load rate-limit settings for this pipeline profile."""
+        limit = ctx.astrbot_config["platform_settings"]["rate_limit"]
+        self.rate_limit_count = limit["count"]
+        self.rate_limit_time = limit["time"]
+        self.rl_strategy = limit["strategy"]
+        self.scheduler = ctx.event_scheduler
 
     async def process(
         self,
         event: AstrMessageEvent,
     ) -> None:
-        """检查并处理限流逻辑。如果触发限流，流水线会 stall 并在窗口期后自动恢复。
+        """Apply the profile's rate-limit policy to an incoming event.
 
         Args:
-            event (AstrMessageEvent): 当前消息事件。
-            ctx (PipelineContext): 流水线上下文。
-
-        Returns:
-            MessageEventResult: 继续或停止事件处理的结果。
-
+            event: Incoming message with a platform-scoped session identity.
         """
         if self.rate_limit_count <= 0:
             return
 
+        stall = self.rl_strategy == RateLimitStrategy.STALL.value
+        if stall and getattr(event, "requires_reliable_admission", False) is True:
+            return
+
         umo = event.unified_msg_origin
+        timestamps = self.event_timestamps[umo]
+        lock = self.locks[umo]
+        scheduler = self.scheduler
+        parked = False
+        if stall and scheduler is not None:
+            self._remove_expired_timestamps(timestamps, monotonic())
+            # A resumed task leaves the wait list before releasing the lock.
+            # During lock handoff, queued tasks can also outlive the locked state.
+            if (
+                len(timestamps) >= self.rate_limit_count
+                or lock.locked()
+                or scheduler.has_waiters(umo)
+            ):
+                if not scheduler.park(event):
+                    logger.info("Rate-limit backlog full for session %s.", umo)
+                    return event.stop_event()
+                parked = True
 
-        async with self.locks[umo]:  # 确保同一会话不会并发修改队列
-            now = datetime.now()
-            # 检查并处理限流，可能需要多次检查直到满足条件
+        async with lock:
             while True:
-                timestamps = self.event_timestamps[umo]
+                now = monotonic()
                 self._remove_expired_timestamps(timestamps, now)
-
-                if self.rate_limit_count <= 0:
-                    break
                 if len(timestamps) < self.rate_limit_count:
+                    if parked and scheduler is not None:
+                        await scheduler.resume(event)
+                        now = monotonic()
                     timestamps.append(now)
-                    break
-                next_window_time = timestamps[0] + self.rate_limit_time
-                stall_duration = (next_window_time - now).total_seconds() + 0.3
+                    return
+                if not stall:
+                    logger.info("Discarding rate-limited message for session %s.", umo)
+                    return event.stop_event()
 
-                match self.rl_strategy:
-                    case RateLimitStrategy.STALL.value:
-                        logger.info(
-                            f"Session {umo} was rate-limited. Processing will "
-                            f"pause for {stall_duration:.2f} seconds according to the "
-                            "rate-limit policy.",
-                        )
-                        await asyncio.sleep(stall_duration)
-                        now = datetime.now()
-                    case RateLimitStrategy.DISCARD.value:
-                        logger.info(
-                            f"Session {umo} was rate-limited. This request was "
-                            "discarded according to the rate-limit policy; the limit "
-                            f"resets in {stall_duration:.2f} seconds.",
-                        )
-                        return event.stop_event()
+                stall_duration = timestamps[0] + self.rate_limit_time - now
+                logger.info(
+                    "Pausing rate-limited session %s for %.2f seconds.",
+                    umo,
+                    stall_duration,
+                )
+                await asyncio.sleep(stall_duration)
 
     def _remove_expired_timestamps(
         self,
-        timestamps: deque[datetime],
-        now: datetime,
+        timestamps: deque[float],
+        now: float,
     ) -> None:
-        """移除时间窗口外的时间戳。
+        """Release quota as soon as each admission reaches its deadline.
 
         Args:
-            timestamps (Deque[datetime]): 当前会话的时间戳队列。
-            now (datetime): 当前时间，用于计算过期时间。
-
+            timestamps: Session admission times in monotonic seconds.
+            now: Current monotonic time in seconds.
         """
-        expiry_threshold: datetime = now - self.rate_limit_time
-        while timestamps and timestamps[0] < expiry_threshold:
+        while timestamps and timestamps[0] + self.rate_limit_time <= now:
             timestamps.popleft()

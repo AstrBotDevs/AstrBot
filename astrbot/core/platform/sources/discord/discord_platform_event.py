@@ -60,6 +60,11 @@ class DiscordPlatformEvent(AstrMessageEvent):
         self.client = client
         self.interaction_followup_webhook = interaction_followup_webhook
 
+    @property
+    def requires_reliable_admission(self) -> bool:
+        """Keep deferred slash commands and button callbacks eligible for delivery."""
+        return self.is_slash_command() or super().requires_reliable_admission
+
     async def send(self, message: MessageChain) -> None:
         """发送消息到Discord平台"""
         # 解析消息链为 Discord 所需的对象

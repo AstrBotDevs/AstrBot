@@ -1109,7 +1109,7 @@ class TelegramPlatformAdapter(Platform):
         )
 
     async def handle_msg(self, message: AstrBotMessage) -> None:
-        self.commit_event(self.create_event(message))
+        await self.submit_event(self.create_event(message))
 
     def get_client(self) -> ExtBot:
         return self.client

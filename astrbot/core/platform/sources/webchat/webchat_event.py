@@ -37,6 +37,32 @@ class WebChatMessageEvent(AstrMessageEvent):
         super().__init__(message_str, message_obj, platform_meta, session_id)
         os.makedirs(attachments_dir, exist_ok=True)
 
+    def discard_before_pipeline(
+        self, reason: str, *, status: str = "discarded", error: str | None = None
+    ) -> None:
+        """Finalize dropped ingress and release its waiting response consumer."""
+        super().discard_before_pipeline(reason, status=status, error=error)
+        request_id = str(self.message_obj.message_id)
+        queue = webchat_queue_mgr.back_queues.get(request_id)
+        if queue is None:
+            return
+        frame = {"message_id": request_id, "streaming": False}
+        if status != "cancelled" and queue.qsize() + 1 < queue.maxsize:
+            queue.put_nowait(
+                {
+                    **frame,
+                    "type": "error",
+                    "data": {
+                        "code": reason,
+                        "message": "The message could not be processed.",
+                    },
+                }
+            )
+        if queue.full():
+            queue.get_nowait()
+            queue.task_done()
+        queue.put_nowait({**frame, "type": "end", "data": ""})
+
     @staticmethod
     async def _send(
         message_id: str,

@@ -49,6 +49,9 @@
       "runtime": {
         "title": "基础运行"
       },
+      "messageIngress": {
+        "title": "消息队列与并发控制"
+      },
       "network": {
         "title": "代理与依赖源"
       },

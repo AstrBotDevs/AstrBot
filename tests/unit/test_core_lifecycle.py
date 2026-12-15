@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from math import inf
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -350,8 +351,16 @@ class TestAstrBotCoreLifecycleInitialize:
     """Tests for AstrBotCoreLifecycle.initialize method."""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("ingress", "expected"),
+        [
+            ({}, (0, inf, inf, 0)),
+            ({"enabled": True}, (512, 64, 16, 180)),
+            ({"enabled": False, "queue_ttl": 9}, (0, inf, inf, 0)),
+        ],
+    )
     async def test_initialize_sets_up_all_components(
-        self, mock_log_broker, mock_db, mock_astrbot_config
+        self, mock_log_broker, mock_db, mock_astrbot_config, ingress, expected
     ):
         """Test that initialize sets up all required components in correct order."""
         lifecycle = AstrBotCoreLifecycle(mock_log_broker, mock_db)
@@ -367,7 +376,7 @@ class TestAstrBotCoreLifecycleInitialize:
 
         mock_astrbot_config_mgr = MagicMock()
         mock_astrbot_config_mgr.initialize = AsyncMock()
-        mock_astrbot_config_mgr.default_conf = {}
+        mock_astrbot_config_mgr.default_conf = {"message_ingress": ingress}
         mock_astrbot_config_mgr.confs = {}
 
         mock_persona_mgr = MagicMock()
@@ -398,8 +407,6 @@ class TestAstrBotCoreLifecycleInitialize:
         mock_pipeline_scheduler.initialize = AsyncMock()
 
         mock_astrbot_updater = MagicMock()
-
-        mock_event_bus = MagicMock()
 
         with (
             patch("astrbot.core.core_lifecycle.astrbot_config", mock_astrbot_config),
@@ -455,7 +462,6 @@ class TestAstrBotCoreLifecycleInitialize:
                 "astrbot.core.core_lifecycle.AstrBotUpdater",
                 return_value=mock_astrbot_updater,
             ),
-            patch("astrbot.core.core_lifecycle.EventBus", return_value=mock_event_bus),
             patch("astrbot.core.core_lifecycle.migra", new_callable=AsyncMock),
             patch(
                 "astrbot.core.core_lifecycle.update_llm_metadata",
@@ -493,6 +499,12 @@ class TestAstrBotCoreLifecycleInitialize:
 
         # Verify pipeline scheduler loaded
         assert lifecycle.pipeline_scheduler_mapping is not None
+        assert (
+            lifecycle.event_queue.maxsize,
+            lifecycle.event_scheduler.limit,
+            lifecycle.event_scheduler.platform_limit,
+            lifecycle.event_bus._queue_ttl,
+        ) == expected
 
     @pytest.mark.asyncio
     async def test_initialize_handles_migration_failure(

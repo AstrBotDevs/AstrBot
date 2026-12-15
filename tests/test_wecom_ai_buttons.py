@@ -242,3 +242,25 @@ async def test_wecom_webhook_click_can_return_immediate_card_update():
     assert update["response_type"] == "update_template_card"
     assert update["template_card"]["main_title"] == {"title": "Approved"}
     assert update["template_card"]["task_id"] == "task-1"
+
+
+def test_wecom_rejected_event_ends_existing_stream():
+    manager = WecomAIQueueMgr()
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.sender = MessageMember("user", "User")
+    message.message = [Plain("expired")]
+    message.raw_message = {"stream_id": "reply"}
+    queue = manager.get_or_create_back_queue("reply")
+    event = WecomAIBotMessageEvent(
+        "expired",
+        message,
+        PlatformMetadata("wecom", "wecom_ai_bot", ""),
+        "session",
+        api_client=None,
+        queue_mgr=manager,
+    )
+
+    event.discard_before_pipeline("queue_expired")
+
+    assert queue.get_nowait()["type"] == "end"

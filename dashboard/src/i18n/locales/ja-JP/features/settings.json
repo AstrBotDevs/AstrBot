@@ -49,6 +49,9 @@
       "runtime": {
         "title": "基本動作"
       },
+      "messageIngress": {
+        "title": "メッセージキューと同時実行制御"
+      },
       "network": {
         "title": "プロキシと依存パッケージの取得元"
       },
