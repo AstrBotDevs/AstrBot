@@ -429,6 +429,36 @@
         breaks: false,
       });
 
+      marked.use({
+        extensions: [
+          {
+            name: "astrbotAdjacentStrong",
+            level: "inline",
+            start(src) {
+              return src.indexOf("**");
+            },
+            tokenizer(src) {
+              const match =
+                /^\*\*(?=\S)((?:(?!\*\*)[\s\S])*?(?!\*\*)[\p{P}\p{S}])\*\*(?=[^\s\p{P}\p{S}])/u.exec(
+                  src
+                );
+              if (!match) {
+                return undefined;
+              }
+              return {
+                type: "astrbotAdjacentStrong",
+                raw: match[0],
+                text: match[1],
+                tokens: this.lexer.inlineTokens(match[1]),
+              };
+            },
+            renderer(token) {
+              return `<strong>${this.parser.parseInline(token.tokens)}</strong>`;
+            },
+          },
+        ],
+      });
+
       contentElement.innerHTML = marked.parse(source);
 
       assignHeadingIds(contentElement);

@@ -35,6 +35,23 @@ def test_default_template_preserves_soft_breaks_and_fits_display_math() -> None:
 
 
 @pytest.mark.parametrize(
+    "template_name",
+    ["astrbot_powershell.html", "astrbot_vitepress.html", "base.html"],
+)
+def test_default_templates_render_bold_labels_directly_before_text(
+    template_name: str,
+) -> None:
+    """Verify bundled templates tolerate bold labels followed by text without a space."""
+    template_path = (
+        Path(__file__).parents[1] / "astrbot/core/utils/t2i/template" / template_name
+    )
+    template = template_path.read_text(encoding="utf-8")
+
+    assert 'name: "astrbotAdjacentStrong"' in template
+    assert "this.lexer.inlineTokens(match[1])" in template
+
+
+@pytest.mark.parametrize(
     ("user_content", "expected_content"),
     [
         pytest.param(None, CURRENT_TEMPLATE, id="missing-template"),
