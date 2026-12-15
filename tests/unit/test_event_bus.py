@@ -2,7 +2,6 @@
 
 import asyncio
 from contextlib import suppress
-from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -946,18 +945,18 @@ async def test_stalled_pipelines_share_backlog_and_release_execution_slots(
     first, second, excess, other = (
         _message_event(name) for name in ("a", "a", "a", "b")
     )
-    clock = MagicMock()
-    clock.now.return_value = datetime(2026, 1, 1)
-    monkeypatch.setattr(rate_limit_stage, "datetime", clock)
-    limiter.event_timestamps[first.unified_msg_origin].extend([clock.now()] * 2)
+    now = 0.0
+    monkeypatch.setattr(rate_limit_stage, "monotonic", lambda: now)
+    limiter.event_timestamps[first.unified_msg_origin].extend([now] * 2)
     expire = asyncio.Event()
     expired = asyncio.Event()
     finish = asyncio.Event()
     admitted = asyncio.Queue()
 
     async def wait_for_window(delay):
+        nonlocal now
         await expire.wait()
-        clock.now.return_value += timedelta(seconds=delay)
+        now += delay
         expired.set()
 
     async def execute(event):
@@ -998,14 +997,14 @@ async def test_stalled_pipelines_share_backlog_and_release_execution_slots(
                 # before the loop runs the newly woken coroutine.
                 tasks[other].add_done_callback(lambda _: tasks[first].cancel())
             # Quota must be charged on actual resumption, not at window expiry.
-            clock.now.return_value += timedelta(seconds=5)
+            now += 5
             finish.set()
             if outcome == "resume":
                 assert await asyncio.wait_for(admitted.get(), 1) is first
             assert await asyncio.wait_for(admitted.get(), 1) is second
             count = 2 if outcome == "resume" else 1
             timestamps = limiter.event_timestamps[first.unified_msg_origin]
-            assert list(timestamps) == [clock.now()] * count
+            assert list(timestamps) == [now] * count
             assert mock_pipeline_scheduler.execute.await_count == 4
     finally:
         await asyncio.wait_for(bus.close(), 1)

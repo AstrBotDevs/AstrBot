@@ -1,6 +1,6 @@
 import asyncio
 from collections import defaultdict, deque
-from datetime import datetime, timedelta
+from time import monotonic
 
 from astrbot.core import logger
 from astrbot.core.config.astrbot_config import RateLimitStrategy
@@ -16,17 +16,17 @@ class RateLimitStage(Stage):
     """Apply a sliding window without occupying execution slots while stalled."""
 
     def __init__(self) -> None:
-        self.event_timestamps: defaultdict[str, deque[datetime]] = defaultdict(deque)
+        self.event_timestamps: defaultdict[str, deque[float]] = defaultdict(deque)
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.rate_limit_count: int = 0
-        self.rate_limit_time: timedelta = timedelta(0)
+        self.rate_limit_time: float = 0.0
         self.scheduler: EventScheduler | None = None
 
     async def initialize(self, ctx: PipelineContext) -> None:
         """Load rate-limit settings for this pipeline profile."""
         limit = ctx.astrbot_config["platform_settings"]["rate_limit"]
         self.rate_limit_count = limit["count"]
-        self.rate_limit_time = timedelta(seconds=limit["time"])
+        self.rate_limit_time = limit["time"]
         self.rl_strategy = limit["strategy"]
         self.scheduler = ctx.event_scheduler
 
@@ -52,7 +52,7 @@ class RateLimitStage(Stage):
         scheduler = self.scheduler
         parked = False
         if stall and scheduler is not None:
-            self._remove_expired_timestamps(timestamps, datetime.now())
+            self._remove_expired_timestamps(timestamps, monotonic())
             # Waiters for the session lock must yield capacity too. Otherwise
             # they can keep the lock owner from ever reacquiring a slot.
             if len(timestamps) >= self.rate_limit_count or scheduler.has_waiters(umo):
@@ -63,20 +63,19 @@ class RateLimitStage(Stage):
 
         async with lock:
             while True:
-                now = datetime.now()
+                now = monotonic()
                 self._remove_expired_timestamps(timestamps, now)
                 if len(timestamps) < self.rate_limit_count:
                     if parked and scheduler is not None:
                         await scheduler.resume(event)
-                        now = datetime.now()
+                        now = monotonic()
                     timestamps.append(now)
                     return
                 if not stall:
                     logger.info("Discarding rate-limited message for session %s.", umo)
                     return event.stop_event()
 
-                next_window_time = timestamps[0] + self.rate_limit_time
-                stall_duration = (next_window_time - now).total_seconds() + 0.3
+                stall_duration = timestamps[0] + self.rate_limit_time - now
                 logger.info(
                     "Pausing rate-limited session %s for %.2f seconds.",
                     umo,
@@ -86,16 +85,14 @@ class RateLimitStage(Stage):
 
     def _remove_expired_timestamps(
         self,
-        timestamps: deque[datetime],
-        now: datetime,
+        timestamps: deque[float],
+        now: float,
     ) -> None:
-        """移除时间窗口外的时间戳。
+        """Release quota as soon as each admission reaches its deadline.
 
         Args:
-            timestamps (Deque[datetime]): 当前会话的时间戳队列。
-            now (datetime): 当前时间，用于计算过期时间。
-
+            timestamps: Session admission times in monotonic seconds.
+            now: Current monotonic time in seconds.
         """
-        expiry_threshold: datetime = now - self.rate_limit_time
-        while timestamps and timestamps[0] < expiry_threshold:
+        while timestamps and timestamps[0] + self.rate_limit_time <= now:
             timestamps.popleft()
