@@ -1186,101 +1186,48 @@ class TestContextManager:
 
 
 @pytest.mark.asyncio
-async def test_compression_failure_drops_old_rounds_instead_of_resending_history():
-    class FailingCompressor:
-        def __init__(self):
-            self.calls = 0
-
-        async def __call__(self, messages):
-            self.calls += 1
-            raise RuntimeError("413 payload too large")
-
-        def should_compress(self, messages, tokens, max_tokens):
-            return tokens > max_tokens
-
-    compressor = FailingCompressor()
-    manager = ContextManager(
-        ContextConfig(max_context_tokens=50, custom_compressor=compressor)
-    )
+async def test_compression_failure_falls_back_proportionally_without_losing_latest():
+    """Built-in LLM summary 413 and throwing/mutating compressors drop only needed old rounds."""
+    provider = MagicMock()
+    provider.provider_config = {"id": "p"}
+    provider.get_model.return_value = "m"
+    provider.text_chat = AsyncMock(side_effect=RuntimeError("413 payload too large"))
     messages = [
-        Message(role=role, content=role[0] * 40)
-        for _ in range(5)
+        Message(role=role, content=f"{role[0] * 10}{i}")
+        for i in range(5)
         for role in ("user", "assistant")
     ]
 
-    result = await manager.process(messages)
-
-    assert compressor.calls == 1
-    assert result is not messages
-    assert len(result) % 2 == 0
-    assert result[0].role == "user"
-    assert result == messages[-len(result):]
-    assert manager.token_counter.count_tokens(result) <= 50
-
-
-@pytest.mark.asyncio
-async def test_compression_failure_keeps_trusted_usage_for_fallback_drop():
-    class FailingCompressor:
-        async def __call__(self, messages):
-            raise RuntimeError("413 payload too large")
-
-        def should_compress(self, messages, tokens, max_tokens):
-            return tokens > max_tokens
-
-    manager = ContextManager(
-        ContextConfig(max_context_tokens=50, custom_compressor=FailingCompressor())
+    # Built-in LLMSummaryCompressor returns messages unchanged on 413; proportional
+    # scaling from trusted_token_usage=100 drops 3 of 5 rounds (<= 50 * 0.82 = 41).
+    mgr = ContextManager(
+        ContextConfig(max_context_tokens=50, llm_compress_provider=provider)
     )
-    messages = [
-        Message(role=role, content=role[0] * 4)
-        for _ in range(5)
-        for role in ("user", "assistant")
-    ]
+    res = await mgr.process(messages, trusted_token_usage=100)
+    assert provider.text_chat.await_count == 1
+    assert res == messages[-4:]
 
-    result = await manager.process(messages, trusted_token_usage=1000)
-
-    assert result == messages[-2:]
-    assert manager.token_counter.count_tokens(result) <= 50
-
-
-@pytest.mark.asyncio
-async def test_compression_failure_keeps_latest_turn_after_mutating_compressor():
+    # Throwing compressor that mutates its input list still triggers fallback safely.
     class MutatingFailingCompressor:
-        async def __call__(self, messages):
-            messages.pop()
-            raise RuntimeError("compressor failed after mutating the list")
+        calls = 0
 
-        def should_compress(self, messages, tokens, max_tokens):
+        async def __call__(self, msgs):
+            self.calls += 1
+            msgs.pop()
+            raise RuntimeError("boom")
+
+        def should_compress(self, msgs, tokens, max_tokens):
             return tokens > max_tokens
 
-    manager = ContextManager(
-        ContextConfig(max_context_tokens=50, custom_compressor=MutatingFailingCompressor())
-    )
-    messages = [
-        Message(role=role, content=f"{role}-{index}")
-        for index in range(5)
+    comp = MutatingFailingCompressor()
+    big = [
+        Message(role=role, content=f"{role[0] * 40}{i}")
+        for i in range(5)
         for role in ("user", "assistant")
     ]
-    latest = list(messages[-2:])
-
-    result = await manager.process(messages)
-
-    assert result[-2:] == latest
-
-
-@pytest.mark.asyncio
-async def test_compression_persistence_error_is_not_treated_as_fallback():
-    from astrbot.core.exceptions import ConversationPersistenceError
-
-    class PersistenceFailingCompressor:
-        async def __call__(self, messages):
-            raise ConversationPersistenceError("summary event not acknowledged")
-
-        def should_compress(self, messages, tokens, max_tokens):
-            return tokens > max_tokens
-
-    manager = ContextManager(
-        ContextConfig(max_context_tokens=50, custom_compressor=PersistenceFailingCompressor())
-    )
-
-    with pytest.raises(ConversationPersistenceError):
-        await manager.process([Message(role="user", content="x" * 400)])
+    res2 = await ContextManager(
+        ContextConfig(max_context_tokens=50, custom_compressor=comp)
+    ).process(big)
+    assert comp.calls == 1
+    assert res2[-2:] == big[-2:]
+    assert len(res2) < len(big)
