@@ -909,6 +909,12 @@ class ProviderAnthropic(Provider):
 
                 elif event.type == "message_stop":
                     saw_message_stop = True
+                    break
+
+            if (not saw_message_stop and stop_reason is None) or (
+                tool_use_buffer and stop_reason != "max_tokens"
+            ):
+                request.status = "error"
 
         if stop_reason == "max_tokens" and tool_use_buffer:
             for idx in sorted(tool_use_buffer):
@@ -923,6 +929,10 @@ class ProviderAnthropic(Provider):
             raise ToolCallArgumentError(
                 "Anthropic stream ended without message_stop or stop_reason; tool "
                 "execution was skipped."
+            )
+        if not saw_message_stop and stop_reason is None:
+            raise EmptyModelOutputError(
+                f"Anthropic stream ended before message_stop. completion_id={id}"
             )
 
         tool_call_errors: dict[str, str] = {}
