@@ -1,7 +1,7 @@
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from deprecated import deprecated
 from sqlalchemy import BigInteger, CheckConstraint, Column, DateTime, Index, desc, text
@@ -372,7 +372,9 @@ class PlatformMessageHistory(TimestampMixin, SQLModel, table=True):
     sender_name: str | None = Field(
         default=None,
     )  # Name of the sender in the platform
-    content: dict = Field(sa_type=JSON, nullable=False)  # a message chain list
+    content: list[dict[str, Any]] | dict[str, Any] = Field(
+        sa_type=JSON, nullable=False
+    )  # a message chain list
     turn_id: str | None = Field(default=None, index=True)
     context_event_id: str | None = Field(default=None, index=True)
     is_active: bool = Field(default=True)
