@@ -5,6 +5,29 @@ from sqlalchemy import DateTime
 from sqlmodel import Field, MetaData, SQLModel, Text, UniqueConstraint
 
 
+def validate_dense_weight(value: object) -> float | None:
+    """Validate a per-KB override without coercing strings or booleans.
+
+    Args:
+        value: The override, or None to inherit the request default.
+
+    Returns:
+        A finite weight in [0, 1] or None.
+
+    Raises:
+        ValueError: If the supplied value is not a valid override.
+    """
+    if value is None:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value <= 1
+    ):
+        raise ValueError("dense_weight must be a number between 0 and 1 or null")
+    return float(value)
+
+
 class BaseKBModel(SQLModel, table=False):
     metadata = MetaData()
 

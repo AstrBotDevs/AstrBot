@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from types import EllipsisType
 
@@ -12,7 +13,7 @@ from astrbot.core.utils.astrbot_path import get_astrbot_knowledge_base_path
 from .chunking.recursive import RecursiveCharacterChunker
 from .kb_db_sqlite import KBSQLiteDatabase
 from .kb_helper import KBHelper
-from .models import KBDocument, KnowledgeBase
+from .models import KBDocument, KnowledgeBase, validate_dense_weight
 from .retrieval.manager import RetrievalManager, RetrievalResult
 from .retrieval.rank_fusion import RankFusion
 from .retrieval.sparse_retriever import SparseRetriever
@@ -36,6 +37,7 @@ class KnowledgeBaseManager:
         self._session_deleted_callback_registered = False
 
         self.kb_insts: dict[str, KBHelper] = {}
+        self._pending_close: set[KBHelper] = set()
 
     async def initialize(self) -> None:
         """初始化知识库模块"""
@@ -120,7 +122,7 @@ class KnowledgeBaseManager:
             top_k_dense=top_k_dense if top_k_dense is not None else 50,
             top_k_sparse=top_k_sparse if top_k_sparse is not None else 50,
             top_m_final=top_m_final if top_m_final is not None else 5,
-            dense_weight=dense_weight,
+            dense_weight=validate_dense_weight(dense_weight),
         )
         try:
             async with self.kb_db.get_db() as session:
@@ -138,7 +140,7 @@ class KnowledgeBaseManager:
                 try:
                     await session.commit()
                 except BaseException:
-                    await kb_helper.terminate()
+                    await self._close_helper(kb_helper)
                     raise
                 self.kb_insts[kb.kb_id] = kb_helper
                 return kb_helper
@@ -196,11 +198,11 @@ class KnowledgeBaseManager:
     async def update_kb(
         self,
         kb_id: str,
-        kb_name: str,
+        kb_name: str | None = None,
         description: str | None = None,
         emoji: str | None = None,
         embedding_provider_id: str | None = None,
-        rerank_provider_id: str | None = None,
+        rerank_provider_id: str | None | EllipsisType = ...,
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
         top_k_dense: int | None = None,
@@ -208,72 +210,101 @@ class KnowledgeBaseManager:
         top_m_final: int | None = None,
         dense_weight: float | None | EllipsisType = ...,
     ) -> KBHelper | None:
-        """更新知识库实例"""
-        kb_helper = await self.get_kb(kb_id)
-        if not kb_helper:
-            return None
+        """Apply a partial update against the latest committed settings.
 
-        # Keep uncommitted changes off the live helper, even while awaiting I/O.
-        kb = await self.kb_db.get_kb_by_id(kb_id)
-        if kb is None:
-            return None
+        Returns:
+            The active helper, including the original helper on provider
+            initialization failure, or None if the KB no longer exists.
+        """
+        async with self.kb_db.metadata_locks.acquire_lock(kb_id):
+            current = await self.get_kb(kb_id)
+            if current is None:
+                return None
+            # Keep uncommitted settings off the live helper.
+            kb = await self.kb_db.get_kb_by_id(kb_id)
+            if kb is None:
+                return None
 
-        if kb_name is not None:
-            kb.kb_name = kb_name
-        if description is not None:
-            kb.description = description
-        if emoji is not None:
-            kb.emoji = emoji
-        if embedding_provider_id is not None:
-            kb.embedding_provider_id = embedding_provider_id
-        kb.rerank_provider_id = rerank_provider_id  # 允许设置为 None
-        if chunk_size is not None:
-            kb.chunk_size = chunk_size
-        if chunk_overlap is not None:
-            kb.chunk_overlap = chunk_overlap
-        if top_k_dense is not None:
-            kb.top_k_dense = top_k_dense
-        if top_k_sparse is not None:
-            kb.top_k_sparse = top_k_sparse
-        if top_m_final is not None:
-            kb.top_m_final = top_m_final
-        # Omission preserves the override. Explicit None restores inheritance.
-        if dense_weight is not ...:
-            kb.dense_weight = dense_weight
+            if kb_name is not None:
+                kb.kb_name = kb_name
+            if description is not None:
+                kb.description = description
+            if emoji is not None:
+                kb.emoji = emoji
+            if embedding_provider_id is not None:
+                kb.embedding_provider_id = embedding_provider_id
+            if rerank_provider_id is not ...:
+                kb.rerank_provider_id = rerank_provider_id
+            if chunk_size is not None:
+                kb.chunk_size = chunk_size
+            if chunk_overlap is not None:
+                kb.chunk_overlap = chunk_overlap
+            if top_k_dense is not None:
+                kb.top_k_dense = top_k_dense
+            if top_k_sparse is not None:
+                kb.top_k_sparse = top_k_sparse
+            if top_m_final is not None:
+                kb.top_m_final = top_m_final
+            if dense_weight is not ...:
+                kb.dense_weight = validate_dense_weight(dense_weight)
 
-        # Build a new helper first. Keep current vec_db alive until new init succeeds.
-        new_helper = KBHelper(
-            kb_db=self.kb_db,
-            kb=kb,
-            provider_manager=self.provider_manager,
-            kb_root_dir=FILES_PATH,
-            chunker=CHUNKER,
-        )
+            replacement = None
+            if (
+                kb.embedding_provider_id != current.kb.embedding_provider_id
+                or kb.rerank_provider_id != current.kb.rerank_provider_id
+            ):
+                if current.active_writes:
+                    raise ValueError("Knowledge base write in progress. Please retry.")
+                replacement = KBHelper(
+                    kb_db=self.kb_db,
+                    kb=kb,
+                    provider_manager=self.provider_manager,
+                    kb_root_dir=FILES_PATH,
+                    chunker=CHUNKER,
+                )
+                # Fence queued writers before taking a new FAISS snapshot.
+                current.writes_blocked = True
 
+            published = False
+            try:
+                if replacement is not None:
+                    try:
+                        await replacement.initialize()
+                    except Exception:
+                        logger.exception(
+                            "Failed to initialize providers for KB %s", kb_id
+                        )
+                        return current
+
+                async with self.kb_db.get_db() as session:
+                    session.add(kb)
+                    await session.flush()
+                    await session.refresh(kb)
+                    await session.commit()
+                    if replacement is None:
+                        current.kb = kb
+                        return current
+                    self.kb_insts[kb_id] = replacement
+                    published = True
+            finally:
+                if replacement is not None and not published:
+                    current.writes_blocked = False
+                    await self._close_helper(replacement)
+
+        # Cleanup cannot roll back the committed configuration.
+        await self._close_helper(current)
+        return replacement
+
+    async def _close_helper(self, helper: KBHelper) -> None:
+        """Retry incomplete cleanup at shutdown without masking the update result."""
         try:
-            await new_helper.initialize()
-        except Exception as e:
-            logger.error(
-                f"知识库 {kb.kb_name}({kb.kb_id}) 重新初始化失败，继续使用旧实例: {e}",
-                exc_info=True,
-            )
-            return kb_helper
-
-        try:
-            async with self.kb_db.get_db() as session:
-                session.add(kb)
-                await session.flush()
-                await session.refresh(kb)
-                await session.commit()
-        except BaseException:
-            await new_helper.terminate()
+            await helper.terminate()
+        except asyncio.CancelledError:
+            self._pending_close.add(helper)
             raise
-
-        old_helper = kb_helper
-        self.kb_insts[kb_id] = new_helper
-        await old_helper.terminate()
-        new_helper.init_error = None
-        return new_helper
+        except Exception:
+            logger.warning("Failed to close KB %s", helper.kb.kb_id, exc_info=True)
+            self._pending_close.add(helper)
 
     async def retrieve(
         self,
@@ -375,13 +406,16 @@ class KnowledgeBaseManager:
 
     async def terminate(self) -> None:
         """终止所有知识库实例,关闭数据库连接"""
-        for kb_id, kb_helper in self.kb_insts.items():
+        for kb_helper in (*self.kb_insts.values(), *self._pending_close):
             try:
                 await kb_helper.terminate()
-            except Exception as e:
-                logger.error(f"关闭知识库 {kb_id} 失败: {e}")
+            except Exception:
+                logger.exception(
+                    "Failed to close KB %s at shutdown", kb_helper.kb.kb_id
+                )
 
         self.kb_insts.clear()
+        self._pending_close.clear()
 
         # 关闭元数据数据库
         if hasattr(self, "kb_db") and self.kb_db:

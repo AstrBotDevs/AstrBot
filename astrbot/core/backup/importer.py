@@ -25,6 +25,7 @@ from astrbot.core import logger
 from astrbot.core.config.default import VERSION
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.po import Attachment
+from astrbot.core.knowledge_base.models import validate_dense_weight
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
     get_astrbot_knowledge_base_path,
@@ -337,6 +338,10 @@ class AstrBotImporter:
                             )
 
                     namelist = set(zf.namelist())
+                    if "databases/kb_metadata.json" in namelist:
+                        self._validate_kb_metadata(
+                            json.loads(zf.read("databases/kb_metadata.json"))
+                        )
                     kb_stats = statistics.get("kb_metadata")
                     raw_has_kb = manifest.get("has_knowledge_bases")
                     raw_has_cfg = manifest.get("has_config")
@@ -520,10 +525,7 @@ class AstrBotImporter:
                         raise ValueError(
                             "manifest.json tables.main_db must be a list of strings"
                         )
-                    if (
-                        self.kb_manager
-                        and "databases/kb_metadata.json" in zf.namelist()
-                    ):
+                    if "databases/kb_metadata.json" in zf.namelist():
                         kb_meta_data = json.loads(zf.read("databases/kb_metadata.json"))
                         self._validate_kb_metadata(kb_meta_data)
                 except (ValueError, json.JSONDecodeError) as e:
@@ -732,13 +734,13 @@ class AstrBotImporter:
                 raise ValueError(f"Checksum mismatch for {archive_path}")
 
     def _validate_kb_metadata(self, kb_meta_data: Any) -> None:
-        """Validate KB metadata structure and all referenced ``kb_id`` values.
+        """Validate KB metadata, weights, and referenced IDs before any mutation.
 
         Args:
             kb_meta_data: Parsed ``databases/kb_metadata.json`` payload.
 
         Raises:
-            ValueError: If the payload structure is invalid or any ``kb_id``
+            ValueError: If the payload or an override is invalid, or a KB ID
                 cannot be safely resolved as a direct child of ``kb_root_dir``.
         """
         if not isinstance(kb_meta_data, dict) or "knowledge_bases" not in kb_meta_data:
@@ -767,6 +769,12 @@ class AstrBotImporter:
                         raise ValueError(
                             f"Duplicate kb_id in knowledge_bases: {kb_id!r}"
                         )
+                    try:
+                        validate_dense_weight(row.get("dense_weight"))
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"Invalid weight for KB {kb_id!r}: {exc}"
+                        ) from exc
                     seen_kb_ids.add(kb_id)
                 elif kb_id is not None and resolve_safe_kb_dir(kb_root, kb_id) is None:
                     raise ValueError(
@@ -1138,6 +1146,9 @@ class AstrBotImporter:
 
                     count = 0
                     for row in rows:
+                        # Keep direct metadata imports subject to the same rule.
+                        if table_name == "knowledge_bases":
+                            validate_dense_weight(row.get("dense_weight"))
                         try:
                             row = self._convert_datetime_fields(row, model_class)
                             obj = model_class(**row)

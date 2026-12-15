@@ -177,7 +177,7 @@
       </v-card-text>
 
       <v-card-actions class="pa-4 flex-wrap">
-        <span v-if="weightChanged" class="text-caption text-medium-emphasis" role="status">
+        <span v-if="'dense_weight' in changes" class="text-caption text-medium-emphasis" role="status">
           {{ t('settings.unsavedWeight') }}
         </span>
         <v-spacer />
@@ -187,6 +187,7 @@
           prepend-icon="mdi-content-save"
           @click="saveSettings"
           :loading="saving"
+          :disabled="!hasChanges"
         >
           {{ t('settings.save') }}
         </v-btn>
@@ -256,7 +257,6 @@ const weightMode = ref<'global' | 'custom'>('global')
 const denseWeight = ref(initialCustomWeight)
 const densePercent = computed(() => Number((denseWeight.value * 100).toFixed(4)))
 const selectedWeight = computed(() => weightMode.value === 'custom' ? denseWeight.value : null)
-const weightChanged = computed(() => selectedWeight.value !== (props.kb.dense_weight ?? null))
 const percent = computed(() => new Intl.NumberFormat(locale.value, {
   style: 'percent', maximumFractionDigits: 4
 }))
@@ -304,20 +304,35 @@ const formData = ref({
   rerank_provider_id: ''
 })
 
+// Compare the same normalized values on load and save, including explicit clears.
+const editableSettings = computed(() => ({
+  chunk_size: formData.value.chunk_size,
+  chunk_overlap: formData.value.chunk_overlap,
+  top_k_dense: formData.value.top_k_dense,
+  top_k_sparse: formData.value.top_k_sparse,
+  dense_weight: selectedWeight.value,
+  rerank_provider_id: formData.value.rerank_provider_id || null
+}))
+const initialSettings = ref<Record<string, number | string | null>>({})
+const changes = computed(() => Object.fromEntries(
+  Object.entries(editableSettings.value).filter(([key, value]) => value !== initialSettings.value[key])
+))
+const hasChanges = computed(() => Object.keys(changes.value).length > 0)
+
 // 监听 kb 变化,更新表单
 watch(() => props.kb, (kb) => {
   if (kb) {
     weightMode.value = kb.dense_weight == null ? 'global' : 'custom'
     denseWeight.value = kb.dense_weight ?? initialCustomWeight
     formData.value = {
-      chunk_size: kb.chunk_size || 512,
+      chunk_size: kb.chunk_size ?? 512,
       chunk_overlap: kb.chunk_overlap ?? 50,
-      top_k_dense: kb.top_k_dense || 50,
-      top_k_sparse: kb.top_k_sparse || 50,
-      // top_m_final: kb.top_m_final || 5,
+      top_k_dense: kb.top_k_dense ?? 50,
+      top_k_sparse: kb.top_k_sparse ?? 50,
       embedding_provider_id: kb.embedding_provider_id || '',
       rerank_provider_id: kb.rerank_provider_id || ''
     }
+    initialSettings.value = editableSettings.value
     // 保存原始的embedding provider
     originalEmbeddingProvider.value = kb.embedding_provider_id || ''
   }
@@ -369,20 +384,13 @@ const cancelEmbeddingChange = () => {
 
 // 保存设置
 const saveSettings = async () => {
+  if (saving.value || !hasChanges.value) return
   const { valid } = await formRef.value.validate()
-  if (!valid) return
+  if (!valid || saving.value || !hasChanges.value) return
 
   saving.value = true
   try {
-    const response = await knowledgeApi.update(props.kb.kb_id, {
-      chunk_size: formData.value.chunk_size,
-      chunk_overlap: formData.value.chunk_overlap,
-      top_k_dense: formData.value.top_k_dense,
-      top_k_sparse: formData.value.top_k_sparse,
-      ...(weightChanged.value ? { dense_weight: selectedWeight.value } : {}),
-      // top_m_final: formData.value.top_m_final,
-      rerank_provider_id: formData.value.rerank_provider_id || null
-    })
+    const response = await knowledgeApi.update(props.kb.kb_id, changes.value)
 
     if (response.data.status === 'ok') {
       emit('updated')

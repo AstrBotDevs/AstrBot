@@ -3,8 +3,10 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Awaitable, Callable
+from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Concatenate
 
 import aiofiles
 
@@ -123,10 +125,31 @@ def _compact_chunks(chunks: list[str]) -> list[str]:
     return [chunk.strip() for chunk in chunks if chunk and chunk.strip()]
 
 
+def _vector_write[**P, T](
+    method: Callable[Concatenate["KBHelper", P], Awaitable[T]],
+) -> Callable[Concatenate["KBHelper", P], Awaitable[T]]:
+    """Pin the index through a write, including its compensating cleanup."""
+
+    @wraps(method)
+    async def guarded(self: "KBHelper", *args: P.args, **kwargs: P.kwargs) -> T:
+        # No await between checking the gate and registering the writer.
+        if self.writes_blocked:
+            raise ValueError("Knowledge base providers changed. Please retry.")
+        self.active_writes += 1
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            self.active_writes -= 1
+
+    return guarded
+
+
 class KBHelper:
     vec_db: "FaissVecDB"
     kb: KnowledgeBase
     init_error: str | None
+    active_writes: int = 0
+    writes_blocked: bool = False
 
     def __init__(
         self,
@@ -234,6 +257,7 @@ class KBHelper:
                 await self.vec_db.close()
                 del self.vec_db
 
+    @_vector_write
     async def upload_document(
         self,
         file_name: str,
@@ -637,6 +661,7 @@ class KBHelper:
         doc = await self.kb_db.get_document_by_id(doc_id)
         return doc
 
+    @_vector_write
     async def delete_document(self, doc_id: str) -> None:
         """删除单个文档及其相关数据"""
         await self.kb_db.delete_document_by_id(
@@ -649,6 +674,7 @@ class KBHelper:
         )
         await self.refresh_kb()
 
+    @_vector_write
     async def delete_chunk(self, chunk_id: str, doc_id: str) -> None:
         """删除单个文本块及其相关数据"""
         vec_db: FaissVecDB = self.vec_db  # type: ignore
@@ -662,9 +688,10 @@ class KBHelper:
 
     async def refresh_kb(self) -> None:
         if self.kb:
-            kb = await self.kb_db.get_kb_by_id(self.kb.kb_id)
-            if kb:
-                self.kb = kb
+            async with self.kb_db.metadata_locks.acquire_lock(self.kb.kb_id):
+                kb = await self.kb_db.get_kb_by_id(self.kb.kb_id)
+                if kb:
+                    self.kb = kb
 
     async def refresh_document(self, doc_id: str) -> None:
         """更新文档的元数据"""

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from astrbot import logger
 from astrbot.core.db.vec_db.base import Result
 from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
+from astrbot.core.knowledge_base.models import validate_dense_weight
 from astrbot.core.knowledge_base.retrieval.rank_fusion import RankFusion
 from astrbot.core.knowledge_base.retrieval.sparse_retriever import SparseRetriever
 from astrbot.core.provider.provider import RerankProvider
@@ -311,8 +312,16 @@ class RetrievalManager:
             kb_helper = kb_id_helper_map.get(kb_id)
             if kb_helper:
                 kb = kb_helper.kb
-                if kb.dense_weight is not None:
-                    kb_weights[kb_id] = kb.dense_weight
+                try:
+                    weight = validate_dense_weight(kb.dense_weight)
+                except ValueError:
+                    logger.warning(
+                        "Invalid dense_weight for KB %s, using the request default",
+                        kb_id,
+                    )
+                else:
+                    if weight is not None:
+                        kb_weights[kb_id] = weight
                 kb_options[kb_id] = {
                     "top_k_dense": kb.top_k_dense or 50,
                     "top_k_sparse": kb.top_k_sparse or 50,

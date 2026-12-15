@@ -1,4 +1,7 @@
 import asyncio
+import hashlib
+import json
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -7,8 +10,11 @@ import pytest
 import pytest_asyncio
 from fastapi import Request
 from pydantic import ValidationError
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from astrbot.core.backup import BACKUP_MANIFEST_VERSION, AstrBotImporter
+from astrbot.core.config.default import VERSION
 from astrbot.core.provider.provider import EmbeddingProvider
 from astrbot.dashboard.api.knowledge_bases import (
     list_knowledge_bases,
@@ -165,64 +171,55 @@ async def test_create_kb_accepts_legacy_name_field():
 
 
 @pytest.mark.asyncio
-async def test_update_kb_preserves_omitted_fields():
-    kb = make_kb("kb-1", "Docs")
-    kb_manager = MagicMock()
-    kb_manager.get_kb = AsyncMock(return_value=SimpleNamespace(kb=kb))
-    kb_manager.update_kb = AsyncMock(return_value=SimpleNamespace(kb=kb))
-    service = make_service(kb_manager)
-
-    await service.update_kb({"kb_id": "kb-1", "chunk_size": 1024})
-
-    kb_manager.update_kb.assert_awaited_once_with(
-        kb_id="kb-1",
+async def test_update_kb_preserves_omitted_fields(kb_service):
+    manager = kb_service.get_kb_manager()
+    helper = await manager.create_kb(
         kb_name="Docs",
         description="description",
         emoji="book",
         embedding_provider_id="embedding-1",
         rerank_provider_id="rerank-1",
-        chunk_size=1024,
-        chunk_overlap=50,
-        top_k_dense=50,
-        top_k_sparse=50,
-        top_m_final=5,
+        chunk_overlap=0,
+        top_k_dense=42,
+        top_k_sparse=43,
+        top_m_final=7,
         dense_weight=0.8,
     )
+    kb_id = helper.kb.kb_id
+    before = await manager.kb_db.get_kb_by_id(kb_id)
+    expected = before.model_dump(exclude={"updated_at"})
+    expected["chunk_size"] = 1024
+    result, _ = await kb_service.update_kb({"kb_id": kb_id, "chunk_size": 1024})
+    stored = await manager.kb_db.get_kb_by_id(kb_id)
+    assert {key: result[key] for key in expected} == expected
+    assert stored.model_dump(exclude={"updated_at"}) == expected
 
 
 @pytest.mark.asyncio
-async def test_overlapping_partial_updates_keep_both_changes():
-    kb = make_kb("kb-1", "Docs")
-
-    async def save(kb_id, **settings):
-        # Let another request start before the new settings become visible.
-        await asyncio.sleep(0)
-        vars(kb).update(settings)
-        return SimpleNamespace(kb=kb)
-
-    manager = SimpleNamespace(
-        get_kb=AsyncMock(return_value=SimpleNamespace(kb=kb)), update_kb=save
-    )
-    service = make_service(manager)
+async def test_overlapping_partial_updates_keep_both_changes(kb_service):
+    manager = kb_service.get_kb_manager()
+    helper = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    kb_id = helper.kb.kb_id
     await asyncio.gather(
-        service.update_kb({"kb_id": kb.kb_id, "dense_weight": 0.0}),
-        service.update_kb({"kb_id": kb.kb_id, "chunk_size": 1024}),
+        kb_service.update_kb({"kb_id": kb_id, "dense_weight": 0.0}),
+        manager.update_kb(kb_id, "Docs", chunk_size=1024),
     )
-    assert (kb.dense_weight, kb.chunk_size) == (0.0, 1024)
+    stored = await manager.kb_db.get_kb_by_id(kb_id)
+    for kb in (helper.kb, stored):
+        assert (kb.dense_weight, kb.chunk_size) == (0.0, 1024)
 
 
 @pytest.mark.asyncio
-async def test_update_kb_allows_explicit_rerank_provider_clear():
-    kb = make_kb("kb-1", "Docs")
-    kb_manager = MagicMock()
-    kb_manager.get_kb = AsyncMock(return_value=SimpleNamespace(kb=kb))
-    kb_manager.update_kb = AsyncMock(return_value=SimpleNamespace(kb=kb))
-    service = make_service(kb_manager)
-
-    await service.update_kb({"kb_id": "kb-1", "rerank_provider_id": None})
-
-    kb_manager.update_kb.assert_awaited_once()
-    assert kb_manager.update_kb.await_args.kwargs["rerank_provider_id"] is None
+async def test_update_kb_allows_explicit_rerank_provider_clear(kb_service):
+    manager = kb_service.get_kb_manager()
+    helper = await manager.create_kb(
+        "Docs", embedding_provider_id="embedding-1", rerank_provider_id="rerank-1"
+    )
+    kb_id = helper.kb.kb_id
+    result, _ = await kb_service.update_kb({"kb_id": kb_id, "rerank_provider_id": None})
+    assert result["rerank_provider_id"] is None
+    assert (await manager.kb_db.get_kb_by_id(kb_id)).rerank_provider_id is None
+    assert (await manager.get_kb(kb_id)).vec_db.rerank_provider is None
 
 
 def test_knowledge_base_schemas_match_service_contract():
@@ -303,6 +300,69 @@ async def test_dense_weight_preserves_zero_and_can_revert_to_inheritance(kb_serv
 
 
 @pytest.mark.asyncio
+async def test_save_during_import_keeps_the_index_after_another_write_and_restart(
+    kb_service,
+):
+    manager = kb_service.get_kb_manager()
+    helper = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    kb_id = helper.kb.kb_id
+
+    async def save_during_upload(stage, current, total):
+        if stage == "chunking" and current == total:
+            await kb_service.update_kb({"kb_id": kb_id, "dense_weight": 0.25})
+            with pytest.raises(ValueError, match="write in progress"):
+                await manager.update_kb(kb_id, "Docs", embedding_provider_id="another")
+
+    await helper.upload_document(
+        "a.txt",
+        None,
+        "txt",
+        pre_chunked_text=["first"],
+        progress_callback=save_during_upload,
+    )
+    active = await manager.get_kb(kb_id)
+    assert (active.kb.dense_weight, active.kb.doc_count) == (0.25, 1)
+    await active.upload_document("b.txt", None, "txt", pre_chunked_text=["second"])
+    await manager.terminate()
+    await manager.initialize()
+    reloaded = await manager.get_kb(kb_id)
+    assert (reloaded.kb.dense_weight, reloaded.kb.chunk_count) == (0.25, 2)
+    results = await reloaded.vec_db.retrieve("first")
+    assert {hit.data["text"] for hit in results} == {"first", "second"}
+
+
+@pytest.mark.asyncio
+async def test_provider_switch_survives_old_storage_close_failure(
+    kb_service, monkeypatch
+):
+    manager = kb_service.get_kb_manager()
+    old = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    kb_id = old.kb.kb_id
+    close = old.vec_db.close
+    attempts = 0
+
+    async def fail_once():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError("close failed")
+        await close()
+
+    monkeypatch.setattr(old.vec_db, "close", fail_once)
+    result, _ = await kb_service.update_kb(
+        {"kb_id": kb_id, "embedding_provider_id": "embedding-2", "dense_weight": 0.25}
+    )
+    stored = await manager.kb_db.get_kb_by_id(kb_id)
+    assert result["dense_weight"] == stored.dense_weight == 0.25
+    assert (await manager.get_kb(kb_id)).kb.embedding_provider_id == "embedding-2"
+    with pytest.raises(ValueError, match="providers changed"):
+        await old.upload_document("stale.txt", None, "txt", pre_chunked_text=["stale"])
+    assert attempts == 1
+    await manager.terminate()
+    assert attempts == 2
+
+
+@pytest.mark.asyncio
 async def test_retrieval_keeps_kb_overrides_and_request_defaults_isolated(kb_service):
     manager = kb_service.get_kb_manager()
     for name, weight in (("a", 0.8), ("b", None), ("c", 0.0)):
@@ -332,6 +392,66 @@ async def test_retrieval_keeps_kb_overrides_and_request_defaults_isolated(kb_ser
     assert second == pytest.approx({"a": 0.8, "b": 0.0, "c": 0.0})
     assert await scores(None) == pytest.approx({"a": 0.8, "b": 0.9, "c": 0.0})
 
+    # An out-of-range override from an older database must not break other KBs.
+    async with manager.kb_db.get_db() as session, session.begin():
+        await session.execute(
+            text("UPDATE knowledge_bases SET dense_weight=1.25 WHERE kb_name='a'")
+        )
+    damaged = await manager.get_kb_by_name("a")
+    await damaged.refresh_kb()
+    assert await scores(0.4) == pytest.approx({"a": 0.4, "b": 0.4, "c": 0.0})
+    assert damaged.kb.dense_weight == 1.25
+
+
+@pytest.mark.asyncio
+async def test_manager_rejects_invalid_overrides_before_writing(kb_service):
+    manager = kb_service.get_kb_manager()
+    with pytest.raises(ValueError, match="dense_weight"):
+        await manager.create_kb(
+            "Docs", embedding_provider_id="embedding-1", dense_weight=1.25
+        )
+    helper = await manager.create_kb(
+        "Docs", embedding_provider_id="embedding-1", dense_weight=0
+    )
+    with pytest.raises(ValueError, match="dense_weight"):
+        await manager.update_kb(helper.kb.kb_id, kb_name="Renamed", dense_weight=True)
+    stored = await manager.kb_db.get_kb_by_id(helper.kb.kb_id)
+    assert stored.kb_name == helper.kb.kb_name == "Docs"
+    assert stored.dense_weight == helper.kb.dense_weight == 0
+
+
+@pytest.mark.asyncio
+async def test_invalid_kb_weight_rejected_before_replace(kb_service, temp_db, tmp_path):
+    """A checksummed backup with a bad override must leave both databases intact."""
+    manager = kb_service.get_kb_manager()
+    kb, _ = await kb_service.create_kb(
+        {"name": "Keep", "embedding_provider_id": "embedding-1", "dense_weight": 0}
+    )
+    await temp_db.upsert_umo_sender("qq:GroupMessage:1", "123", "Alice")
+    importer = AstrBotImporter(temp_db, manager)
+    metadata = json.dumps(
+        {"knowledge_bases": [{"kb_id": kb["kb_id"], "dense_weight": 1.25}]}
+    ).encode()
+    path = "databases/kb_metadata.json"
+    manifest = {
+        "version": BACKUP_MANIFEST_VERSION,
+        "astrbot_version": VERSION,
+        "checksums": {path: "sha256:" + hashlib.sha256(metadata).hexdigest()},
+    }
+    archive = tmp_path / "invalid-weight.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(manifest))
+        zf.writestr("databases/main_db.json", json.dumps({"umo_senders": []}))
+        zf.writestr(path, metadata)
+
+    preview = importer.pre_check(str(archive))
+    assert not preview.valid and "dense_weight" in preview.error
+    result = await importer.import_all(str(archive), mode="replace")
+    assert not result.success and "dense_weight" in result.errors[0]
+    assert (await temp_db.get_umo_senders())[0][0].sender_name == "Alice"
+    assert (await manager.kb_db.get_kb_by_id(kb["kb_id"])).dense_weight == 0
+    assert (await kb_service.get_kb(kb["kb_id"]))["kb_name"] == "Keep"
+
 
 @pytest.mark.asyncio
 async def test_failed_weight_updates_leave_the_active_and_stored_settings_intact(
@@ -353,10 +473,14 @@ async def test_failed_weight_updates_leave_the_active_and_stored_settings_intact
 
     manager.provider_manager.get_provider_by_id.return_value = None
     with pytest.raises(KnowledgeBaseServiceError, match="重新初始化失败"):
-        await kb_service.update_kb(update)
+        await kb_service.update_kb({**update, "embedding_provider_id": "missing"})
     assert (await kb_service.get_kb(kb_id))["dense_weight"] == 0.8
     stored = await manager.kb_db.get_kb_by_id(kb_id)
     assert stored.dense_weight == 0.8
+    assert stored.embedding_provider_id == "embedding-1"
+    # A metadata-only update does not need a live embedding provider.
+    result, _ = await kb_service.update_kb(update)
+    assert result["dense_weight"] == 0.0
 
 
 def test_knowledge_base_request_rejects_invalid_dense_weights():
