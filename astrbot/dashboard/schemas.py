@@ -607,6 +607,19 @@ class PluginVersionSupportRequest(OpenModel):
     plugin_ids: list[str] | None = None
 
 
+class PluginInstallDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1, max_length=128)
+    approve: bool = Field(strict=True)
+
+
+class PluginRollbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = Field(min_length=1)
+
+
 class PluginInstallRequest(OpenModel):
     repository: str | None = None
     url: str | None = None

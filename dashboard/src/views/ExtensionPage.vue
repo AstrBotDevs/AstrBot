@@ -3,6 +3,7 @@ import AstrBotConfig from "@/components/shared/AstrBotConfig.vue";
 import ReadmeDialog from "@/components/shared/ReadmeDialog.vue";
 import ProxySelector from "@/components/shared/ProxySelector.vue";
 import UninstallConfirmDialog from "@/components/shared/UninstallConfirmDialog.vue";
+import PluginInstallReview from "@/components/extension/PluginInstallReview.vue";
 import PluginUpdateChangelog from "./extension/PluginUpdateChangelog.vue";
 import { useExtensionPage } from "./extension/useExtensionPage";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
@@ -72,6 +73,9 @@ const {
   selectedMarketInstallPlugin,
   marketInstallLink,
   installSubmitting,
+  installReview,
+  discardInstallReview,
+  confirmInstall,
   resolveMarketInstallLink,
   installUrlValidation,
   showUninstallDialog,
@@ -670,21 +674,31 @@ const updateDialogPluginLogo = computed(() => {
     </v-card>
   </v-dialog>
 
-  <!-- 上传插件对话框 -->
+  <!-- Keep both installation steps in the same dialog. -->
   <v-dialog
     :model-value="dialog"
     :persistent="installSubmitting || marketInstallLink?.saving"
-    width="500"
+    max-width="540"
+    scrollable
+    aria-labelledby="install-title"
     @update:model-value="!$event && closeInstallDialog()"
   >
-    <div
-      class="v-card v-card--density-default rounded-lg v-card--variant-elevated"
-    >
+    <PluginInstallReview
+      v-if="installReview"
+      :review="installReview"
+      :submitting="installSubmitting"
+      install-step
+      @back="discardInstallReview"
+      @decide="$event ? confirmInstall() : closeInstallDialog()"
+    />
+    <v-card v-else>
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">
-        {{ tm(marketInstallLink?.needsSource ? "market.addSource" : "dialogs.install.title") }}
+        <span id="install-title">
+          {{ tm(marketInstallLink?.needsSource ? "market.addSource" : "dialogs.install.title") }}
+        </span>
       </v-card-title>
 
-      <div class="v-card-text">
+      <v-card-text>
         <div v-if="marketInstallLink && !selectedMarketInstallPlugin">
           <template v-if="marketInstallLink.needsSource">
             <p>{{ tm("dialogs.install.sourceRequired") }}</p>
@@ -854,6 +868,7 @@ const updateDialogPluginLogo = computed(() => {
                   color="primary"
                   variant="tonal"
                   size="large"
+                  :disabled="installSubmitting"
                   prepend-icon="mdi-upload"
                   @click="$refs.fileInput.click()"
                 >
@@ -868,7 +883,7 @@ const updateDialogPluginLogo = computed(() => {
                   <v-chip
                     color="primary"
                     size="large"
-                    closable
+                    :closable="!installSubmitting"
                     @click:close="upload_file = null"
                   >
                     {{ upload_file.name }}
@@ -1001,9 +1016,9 @@ const updateDialogPluginLogo = computed(() => {
             </v-window-item>
           </v-window>
         </template>
-      </div>
+      </v-card-text>
 
-      <div class="v-card-actions">
+      <v-card-actions class="pa-4 pt-2">
         <v-spacer></v-spacer>
         <v-btn
           color="grey"
@@ -1023,18 +1038,20 @@ const updateDialogPluginLogo = computed(() => {
         <v-btn
           v-else
           color="primary"
-          variant="text"
+          variant="tonal"
           :loading="installSubmitting"
           :disabled="
             loading_ ||
             installSubmitting ||
+            (!upload_file && !extension_url?.trim()) ||
             selectedMarketInstallPlugin?.astrbot_version_supported === false
           "
           @click="newExtension()"
-          >{{ tm("buttons.install") }}</v-btn
         >
-      </div>
-    </div>
+          {{ tm("buttons.next") }}
+        </v-btn>
+      </v-card-actions>
+    </v-card>
   </v-dialog>
 
   <!-- 插件源管理对话框 -->
@@ -1354,6 +1371,10 @@ const updateDialogPluginLogo = computed(() => {
 </template>
 
 <style scoped>
+#install-title {
+  font-size: 1.0625rem;
+}
+
 .plugin-config-form {
   /* v-card-text padding, published for the fold headers so their hover highlight
      reaches the card edges. */

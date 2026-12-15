@@ -58,7 +58,18 @@ On the **Info** tab, click a contributor’s name to visit their public homepage
 
 ### 3. Install and check that it loads
 
-Click **Install**, confirm the installation source, and wait for the operation to finish. Return to **Installed**, find the plugin, and check that it is open and has no loading errors.
+Select **Install** on the plugin card, check the source, and select **Next**. AstrBot downloads and stages the package, then shows the plugin name and version in the same dialog.
+
+For local SDK plugins, select **Show permission IDs** to inspect the capability IDs behind the requested permissions. For in-process plugins, the dialog explains that the plugin can access Core APIs and data directly.
+
+![Local SDK plugin permissions](./images/plugin-permissions-en.png)
+
+The dialog groups SDK permissions under **Special permissions** and **Basic permissions**. The list is read-only. Select **Back** to change the source or **Install** to proceed.
+
+- **Special permissions** list actions that can affect other plugins. For example, you can install a plugin that requires `plugin.reload` even when the host allows no reload targets. Installation leaves the list of allowed targets unchanged.
+- **Basic permissions** include the plugin’s declared basic capabilities and the default permissions for plugin storage and attachment transfers.
+
+AstrBot waits for confirmation before installing dependencies or starting the plugin. Going back, cancelling, or leaving the decision unanswered for ten minutes discards the staged package. Local SDK plugins run in a separate process over stdio and can still access files and networks allowed by the operating system. After installation, check **Installed** for loading errors.
 
 If the plugin card is marked **Failed to load**, read the error on the card and follow the [troubleshooting advice](#troubleshooting).
 
@@ -102,14 +113,14 @@ The WebUI blocks installation when the plugin's declared AstrBot version range e
 
 1. Select **Install from URL**.
 2. Enter the plugin's Git repository URL supplied by its author, such as `https://github.com/author/plugin-repository`.
-3. Confirm the source, install, and check its status on the **Installed** page.
+3. Check the source and select **Next**. Review the plugin details, select **Install**, and check its status on the **Installed** page.
 
 Use the code repository URL, rather than a tutorial, a WebUI address, or an arbitrary webpage.
 
 ### Install from a file
 
 1. Obtain the plugin's `.zip` package from its author.
-2. Select **Install from File**, upload the ZIP, and install it.
+2. Select **Install from File**, choose the ZIP, and select **Next**. Review the plugin details and select **Install**.
 3. Check that it loads, then configure and use it as documented.
 
 The archive must contain a complete AstrBot plugin. A standalone Python file, MCP configuration, or Skills archive is not a plugin installation package. Installing from a file also does not guarantee offline operation: installing dependencies or accessing external services may still require network access.
@@ -154,6 +165,10 @@ On the **Installed** page, you can:
 | Delete | Uninstall a plugin. The dialog lets you separately choose whether to also delete its configuration and persistent data. |
 
 Plugins with an available update are listed first so you can handle them before anything else; they return to their original position once updated.
+
+Local SDK updates require confirmation for new permissions, scope changes, or optional permissions that become required. You can skip individual plugins during batch updates. The old version continues running while AstrBot prepares the new dependencies. If calls are still active at switch time, retry when the plugin is idle. If the new version fails to load, AstrBot attempts to restore the original version and settings.
+
+After a successful update, open **Installed → Plugin details → Info** and choose **Roll back to {version}** to restore the previous code, dependencies and settings. This overwrites subsequent settings changes but retains current plugin data. Back up your data and check that the previous version can still read its format. AstrBot retains one recovery point per plugin and removes it after rollback or uninstall.
 
 Pay attention to the options for deleting plugin configuration files and persistent data. Leave the corresponding option unchecked if you want to retain settings or business data.
 

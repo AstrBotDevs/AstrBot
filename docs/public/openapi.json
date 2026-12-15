@@ -3847,7 +3847,7 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Ok"
+            "$ref": "#/components/responses/PluginInstallResult"
           }
         },
         "description": "**Required scope:** `plugin`"
@@ -3873,7 +3873,7 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Ok"
+            "$ref": "#/components/responses/PluginInstallResult"
           }
         },
         "description": "**Required scope:** `plugin`"
@@ -4008,6 +4008,140 @@
         "description": "**Required scope:** `plugin`"
       }
     },
+    "/api/v1/plugins/install/preview": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Stage a repository or marketplace plugin without installing it",
+        "operationId": "previewPluginInstall",
+        "x-astrbot-scope": "plugin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginRepositoryInstallRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/PluginInstallPreview"
+          }
+        },
+        "description": "**Required scope:** `plugin`"
+      }
+    },
+    "/api/v1/plugins/install/preview/upload": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Stage an uploaded plugin ZIP without installing it",
+        "operationId": "previewPluginUpload",
+        "x-astrbot-scope": "plugin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUploadInstallRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/PluginInstallPreview"
+          }
+        },
+        "description": "**Required scope:** `plugin`"
+      }
+    },
+    "/api/v1/plugins/install/decision": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Approve or discard a staged plugin",
+        "description": "Tokens are single-use and expire after ten minutes. No package URL or permission list is accepted here.\n\n**Required scope:** `plugin`",
+        "operationId": "decidePluginInstall",
+        "x-astrbot-scope": "plugin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token",
+                  "approve"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "approve": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/rollback": {
+      "post": {
+        "tags": [
+          "Plugins"
+        ],
+        "summary": "Restore the last local SDK plugin version without reverting plugin data",
+        "operationId": "rollbackPlugin",
+        "x-astrbot-scope": "plugin",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PluginId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/PluginInstallResult"
+          }
+        },
+        "description": "**Required scope:** `plugin`"
+      }
+    },
     "/api/v1/plugins/install/github": {
       "post": {
         "tags": [
@@ -4028,7 +4162,7 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Ok"
+            "$ref": "#/components/responses/PluginInstallResult"
           }
         },
         "description": "**Required scope:** `plugin`"
@@ -4054,7 +4188,7 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Ok"
+            "$ref": "#/components/responses/PluginInstallResult"
           }
         },
         "description": "**Required scope:** `plugin`"
@@ -4080,7 +4214,7 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Ok"
+            "$ref": "#/components/responses/PluginInstallResult"
           }
         },
         "description": "**Required scope:** `plugin`"
@@ -4106,7 +4240,7 @@
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Ok"
+            "$ref": "#/components/responses/PluginInstallResult"
           }
         },
         "description": "**Required scope:** `plugin`"
@@ -7270,6 +7404,77 @@
       }
     },
     "responses": {
+      "PluginInstallPreview": {
+        "description": "A successful preview holds the exact package for a single decision for ten minutes. In-process plugins have no SDK permission list.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "anyOf": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "permission_review"
+                          ],
+                          "properties": {
+                            "permission_review": {
+                              "$ref": "#/components/schemas/PluginPermissionReview"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "PluginInstallResult": {
+        "description": "A pending SDK installation returns status=error and data.permission_review.\nIn a batch, each pending result contains its own permission_review.\nSubmit a decision per token before treating that operation as successful.\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "permission_review": {
+                              "$ref": "#/components/schemas/PluginPermissionReview"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
       "Ok": {
         "description": "Standard AstrBot success response",
         "content": {
@@ -7578,6 +7783,86 @@
           "traces",
           "stats"
         ]
+      },
+      "PluginPermissionReview": {
+        "type": "object",
+        "required": [
+          "token",
+          "name",
+          "author",
+          "version",
+          "previous_version",
+          "runtime_kind",
+          "capabilities"
+        ],
+        "properties": {
+          "runtime_kind": {
+            "type": "string",
+            "enum": [
+              "in_process",
+              "sdk"
+            ]
+          },
+          "token": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "previous_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "type",
+                "required",
+                "granted",
+                "added",
+                "targets"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "basic",
+                    "special"
+                  ]
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "granted": {
+                  "type": "boolean"
+                },
+                "added": {
+                  "type": "boolean"
+                },
+                "targets": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
       },
       "PluginRuntimeStatus": {
         "type": "object",

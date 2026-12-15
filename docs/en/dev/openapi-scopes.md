@@ -253,8 +253,11 @@ Manage plugins, plugin configuration, plugin sources, and marketplace data.
 | `GET` | `/api/v1/plugins/failed` | — |
 | `DELETE` | `/api/v1/plugins/failed/{plugin_id}` | — |
 | `POST` | `/api/v1/plugins/failed/{plugin_id}/reload` | — |
+| `POST` | `/api/v1/plugins/install/decision` | — |
 | `POST` | `/api/v1/plugins/install/git` | — |
 | `POST` | `/api/v1/plugins/install/github` | — |
+| `POST` | `/api/v1/plugins/install/preview` | — |
+| `POST` | `/api/v1/plugins/install/preview/upload` | — |
 | `POST` | `/api/v1/plugins/install/upload` | — |
 | `POST` | `/api/v1/plugins/install/url` | — |
 | `GET` | `/api/v1/plugins/market` | — |
@@ -284,6 +287,7 @@ Manage plugins, plugin configuration, plugin sources, and marketplace data.
 | `GET` | `/api/v1/plugins/{plugin_id}/pages/{view_name}` | — |
 | `GET` | `/api/v1/plugins/{plugin_id}/readme` | — |
 | `POST` | `/api/v1/plugins/{plugin_id}/reload` | — |
+| `POST` | `/api/v1/plugins/{plugin_id}/rollback` | — |
 | `GET` | `/api/v1/plugins/{plugin_id}/runtime` | — |
 | `POST` | `/api/v1/plugins/{plugin_id}/source` | — |
 | `POST` | `/api/v1/plugins/{plugin_id}/update` | — |

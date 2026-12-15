@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from astrbot.api.web import PluginRequest, bind_request_context
 from astrbot.core import logger
 from astrbot.core.log import LogManager
+from astrbot.core.star.plugin_installation import PluginInstallError
 from astrbot.core.star.star_manager import PluginDependencyError
 from astrbot.core.utils.plugin_scope import PluginInvocation, plugin_id_for_callback
 from astrbot.dashboard.asgi_runtime import (
@@ -27,8 +28,10 @@ from astrbot.dashboard.schemas import (
     PluginConfigPayload,
     PluginConfigUpdateRequest,
     PluginEnabledRequest,
+    PluginInstallDecision,
     PluginInstallRequest,
     PluginLogLevelPayload,
+    PluginRollbackRequest,
     PluginSourceBindRequest,
     PluginSourceRequest,
     PluginUninstallRequest,
@@ -49,6 +52,7 @@ from astrbot.dashboard.services.plugin_page_service import (
 from astrbot.dashboard.services.plugin_service import (
     PLUGIN_DEFAULT_REGISTRY_URL,
     PLUGIN_OPERATION_FAILED_MESSAGE,
+    PluginPermissionRequired,
     PluginService,
     PluginServiceError,
 )
@@ -158,9 +162,11 @@ async def _run_service(operation, *, log_label: str | None = None):
     try:
         result = await run_maybe_async(operation)
         return _service_ok(result)
+    except PluginPermissionRequired as exc:
+        return error(exc.public_message, {"permission_review": exc.review})
     except PluginServiceError as exc:
         return {"status": "error", "message": exc.public_message, "data": {}}
-    except PluginDependencyError as exc:
+    except (PluginDependencyError, PluginInstallError) as exc:
         return {"status": "error", "message": str(exc), "data": {}}
     except Exception:
         if log_label:
@@ -385,13 +391,16 @@ async def _install_plugin_upload(
     service: PluginService,
     *,
     log_label: str,
+    preview: bool = False,
 ):
     async def operation():
         _, files = await multipart_parts(request)
         upload_file = files.get("file")
         if upload_file is None:
             raise PluginServiceError("缺少插件文件")
-        return await service.install_plugin_upload(upload_file=upload_file)
+        return await service.install_plugin_upload(
+            upload_file=upload_file, preview=preview
+        )
 
     return await _run_service(operation, log_label=log_label)
 
@@ -588,6 +597,68 @@ async def install_plugin_from_url(
         ),
         log_label="/api/plugin/install",
     )
+
+
+@router.post("/plugins/install/preview")
+async def preview_plugin_install(
+    payload: PluginInstallRequest,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    body = _model_dict(payload)
+    source = {
+        "url": str(body.get("repository") or body.get("url") or "").strip(),
+        **{
+            key: body[key]
+            for key in (
+                "proxy",
+                "download_url",
+                "install_method",
+                "registry_url",
+                "market_plugin_id",
+            )
+            if key in body
+        },
+    }
+    return await _run_service(
+        service.install_plugin(source, preview=True),
+        log_label="/api/v1/plugins/install/preview",
+    )
+
+
+@router.post("/plugins/install/preview/upload")
+async def preview_plugin_upload(
+    request: Request,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _install_plugin_upload(
+        request,
+        service,
+        log_label="/api/v1/plugins/install/preview/upload",
+        preview=True,
+    )
+
+
+@router.post("/plugins/install/decision")
+async def decide_plugin_install(
+    payload: PluginInstallDecision,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _run_service(
+        service.decide_plugin_install(payload.token, payload.approve)
+    )
+
+
+@router.post("/plugins/{plugin_id}/rollback")
+async def rollback_plugin(
+    plugin_id: str,
+    payload: PluginRollbackRequest,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _run_service(service.rollback_plugin(plugin_id, payload.version))
 
 
 @router.post("/plugins/install/upload")

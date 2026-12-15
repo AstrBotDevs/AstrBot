@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import defaultPluginIcon from "/favicon.svg";
 import { pluginApi } from "@/api/v1";
+import { reviewPluginInstall } from "./reviewPluginInstall";
 import PluginRuntimeInfo from "@/components/extension/PluginRuntimeInfo.vue";
 import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useI18n } from "@/i18n/composables";
@@ -46,6 +47,45 @@ const detailHeaderRef = ref(null);
 const isHeaderStuck = ref(false);
 let scrollContainer = null;
 const pluginDetail = ref(null);
+
+const confirm = inject("$confirm");
+const restoring = ref(false);
+const rollback = async () => {
+  const { name, rollback_version: version } = pluginDetail.value;
+  if (restoring.value || !version) return;
+  const accepted = await confirm({
+    title: tm("dialogs.permissions.rollback", { version }),
+    message: tm("dialogs.permissions.rollbackNotice"),
+  });
+  if (!accepted || pluginDetail.value?.name !== name) return;
+  restoring.value = true;
+  try {
+    const result = await pluginApi
+      .rollback(name, version)
+      .then(reviewPluginInstall);
+    if (!result) return;
+    if (result.data.status !== "ok") {
+      props.state.toast(
+        result.data.message || tm("messages.operationFailed"),
+        "error",
+      );
+      return;
+    }
+    props.state.toast(
+      tm("dialogs.permissions.restored", { version }),
+      "success",
+    );
+    await props.state.getExtensions({ withLoading: false });
+    const refreshed = await pluginApi.get(name);
+    if (pluginDetail.value?.name === name && refreshed.data.status === "ok") {
+      pluginDetail.value = refreshed.data.data;
+    }
+  } catch {
+    props.state.toast(tm("messages.operationFailed"), "error");
+  } finally {
+    restoring.value = false;
+  }
+};
 
 const pluginData = computed(() => pluginDetail.value || props.plugin);
 const displayName = computed(() => pluginName(pluginData.value));
@@ -978,6 +1018,21 @@ onBeforeUnmount(() => {
           :key="plugin.root_dir_name || plugin.name"
           :plugin-id="plugin.root_dir_name || plugin.name"
         />
+
+        <v-btn
+          v-if="!isMarketDetail && pluginDetail?.rollback_version"
+          class="justify-self-start"
+          prepend-icon="mdi-restore"
+          variant="tonal"
+          :loading="restoring"
+          @click="rollback"
+        >
+          {{
+            tm("dialogs.permissions.rollback", {
+              version: pluginDetail.rollback_version,
+            })
+          }}
+        </v-btn>
 
         <section v-if="contributorsDisplay.length">
           <h3 class="section-title">

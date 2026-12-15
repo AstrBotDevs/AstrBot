@@ -1,3 +1,4 @@
+import { decidePluginReview, reviewPluginInstall } from "./reviewPluginInstall";
 import { commandApi, pluginApi } from "@/api/v1";
 import { pluginSidebarState } from "@/composables/usePluginSidebarItems";
 import { useI18n, useModuleI18n } from "@/i18n/composables";
@@ -150,6 +151,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const selectedMarketInstallPlugin = ref(null);
   const marketInstallLink = ref(null);
   const installSubmitting = ref(false);
+  const installReview = ref(null);
   const installUrlValidation = reactive({
     validating: false,
     status: "idle",
@@ -830,7 +832,11 @@ export const useExtensionPage = (initialTab = "installed") => {
         proxy: getUpdateDownloadUrl(ext)
           ? ""
           : getRepositoryProxy(ext.repo || ext.install_source?.repo),
-      });
+      }).then(reviewPluginInstall);
+      if (!res) {
+        updateConfirmDialog.show = false;
+        return;
+      }
 
       if (res.data.status === "error") {
         toast(res.data.message || tm("messages.operationFailed"), "error");
@@ -885,9 +891,22 @@ export const useExtensionPage = (initialTab = "installed") => {
       }
 
       const results = res.data.data?.results || [];
-      const failures = results.filter((result) => result.status !== "ok");
+      for (const result of results) {
+        if (!result.permission_review) continue;
+        try {
+          const decision = await decidePluginReview(result.permission_review);
+          result.status = decision?.data.status ?? "skipped";
+          result.message = decision?.data.message;
+        } catch (error) {
+          result.status = "error";
+          result.message = resolveErrorMessage(error, tm("messages.operationFailed"));
+        }
+      }
+      const skipped = results.filter((result) => result.status === "skipped").length;
+      const failures = results.filter((result) => result.status === "error");
       if (failures.length === 0) {
-        toast(tm("messages.updateAllSuccess"), "success");
+        if (skipped) toast(tm("dialogs.permissions.skipped", { count: skipped }), "info");
+        else toast(tm("messages.updateAllSuccess"), "success");
         updateAllConfirmDialog.show = false;
       } else {
         const summary = tm("messages.updateAllFailed", {
@@ -1090,7 +1109,19 @@ export const useExtensionPage = (initialTab = "installed") => {
     changelogDialog.show = true;
   };
 
+  const discardInstallReview = () => {
+    const review = installReview.value;
+    installReview.value = null;
+    if (review && !installSubmitting.value) {
+      // A pending decision also expires on the host if the page goes offline.
+      void pluginApi.decideInstall(review.token, false).catch((error) => {
+        console.debug("Failed to discard the staged plugin:", error);
+      });
+    }
+  };
+
   const resetInstallDialogState = () => {
+    discardInstallReview();
     marketInstallLink.value = null;
     selectedMarketInstallPlugin.value = null;
     extension_url.value = "";
@@ -1271,9 +1302,9 @@ export const useExtensionPage = (initialTab = "installed") => {
   };
 
   watch(
-    [() => route.fullPath, installSubmitting],
+    [() => route.fullPath, installSubmitting, installReview],
     async () => {
-      if (installSubmitting.value || !hasPluginInstallLink(route)) return;
+      if (installSubmitting.value || installReview.value || !hasPluginInstallLink(route)) return;
       const { path, hash } = route;
       const link = parsePluginInstallLink(route.query);
       const query = { ...route.query };
@@ -1916,30 +1947,6 @@ export const useExtensionPage = (initialTab = "installed") => {
     }
   };
 
-  const performInstallRequest = async (source) => {
-    if (source === "file") {
-      const formData = new FormData();
-      formData.append("file", upload_file.value);
-      return pluginApi.installUpload(formData);
-    }
-
-    const payload = {
-      url: extension_url.value,
-      download_url: selectedInstallDownloadUrl.value,
-      proxy: selectedInstallDownloadUrl.value
-        ? ""
-        : getRepositoryProxy(extension_url.value),
-      ...getMarketInstallSourcePayload(),
-    };
-
-    if (!installUsesRepositorySource.value) {
-      return pluginApi.installUrl(payload);
-    }
-    return isGithubArchiveUrl(extension_url.value)
-      ? pluginApi.installGithub(payload)
-      : pluginApi.installGit(payload);
-  };
-
   const finalizeSuccessfulInstall = async (resData) => {
     toast(resData.message, "success");
     closeInstallDialog();
@@ -1955,8 +1962,31 @@ export const useExtensionPage = (initialTab = "installed") => {
     await checkAndPromptConflicts();
   };
 
+  const confirmInstall = async () => {
+    const review = installReview.value;
+    if (!review || installSubmitting.value) return;
+    installSubmitting.value = true;
+    try {
+      const res = await pluginApi.decideInstall(review.token, true);
+      if (res.data.status !== "ok") {
+        toast(res.data.message, "error");
+        await refreshExtensionsAfterInstallFailure();
+        return;
+      }
+      await finalizeSuccessfulInstall(res.data);
+    } catch (err) {
+      toast(resolveErrorMessage(err, tm("messages.installFailed")), "error");
+      await refreshExtensionsAfterInstallFailure();
+    } finally {
+      // Approval consumes the token even if the installation fails.
+      installReview.value = null;
+      installSubmitting.value = false;
+    }
+  };
+
   const newExtension = async () => {
     if (
+      installReview.value ||
       installSubmitting.value ||
       selectedMarketInstallPlugin.value?.astrbot_version_supported === false ||
       (marketInstallLink.value && !selectedMarketInstallPlugin.value)
@@ -2015,20 +2045,27 @@ export const useExtensionPage = (initialTab = "installed") => {
         }
       }
 
-      const res = await performInstallRequest(source);
-      if (res.data.status !== "ok") {
-        toast(res.data.message, "error");
-        await refreshExtensionsAfterInstallFailure();
+      if (!dialog.value) return;
+      const res = source === "file"
+        ? await pluginApi.previewUpload(upload_file.value)
+        : await pluginApi.previewInstall({
+            repository: extension_url.value,
+            download_url: selectedInstallDownloadUrl.value,
+            proxy: selectedInstallDownloadUrl.value
+              ? ""
+              : getRepositoryProxy(extension_url.value),
+            ...getMarketInstallSourcePayload(),
+          });
+      if (res.data.status !== "ok" || !res.data.data?.permission_review) {
+        toast(res.data.message || tm("messages.pluginValidateFailed"), "error");
         return;
       }
-
-      await finalizeSuccessfulInstall(res.data);
+      installReview.value = res.data.data.permission_review;
     } catch (err) {
-      const message = resolveErrorMessage(err, tm("messages.installFailed"));
-      toast(message, "error");
-      await refreshExtensionsAfterInstallFailure();
+      toast(resolveErrorMessage(err, tm("messages.pluginValidateFailed")), "error");
     } finally {
       installSubmitting.value = false;
+      if (!dialog.value) discardInstallReview();
     }
   };
 
@@ -2187,7 +2224,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   // 清理事件监听器
   onUnmounted(() => {
     window.removeEventListener("astrbot-locale-changed", handleLocaleChange);
-    marketInstallLink.value = null;
+    closeInstallDialog();
   });
 
   // 搜索防抖处理
@@ -2314,6 +2351,9 @@ export const useExtensionPage = (initialTab = "installed") => {
     selectedMarketInstallPlugin,
     marketInstallLink,
     installSubmitting,
+    installReview,
+    discardInstallReview,
+    confirmInstall,
     resolveMarketInstallLink,
     installUrlValidation,
     showUninstallDialog,

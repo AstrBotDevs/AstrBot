@@ -2505,6 +2505,75 @@ async def test_v1_plugin_validate_repo_uses_service(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("upload_route", "runtime_kind"),
+    [("upload", "sdk"), ("preview/upload", "in_process")],
+)
+async def test_plugin_upload_decision_is_bound_to_staging_and_single_use(
+    asgi_client, asgi_app, tmp_path, monkeypatch, upload_route, runtime_kind
+):
+    """Keep both runtimes staged until an unexpired, single-use approval."""
+    from astrbot.core.star.star_tools import StarTools
+
+    monkeypatch.setattr(StarTools, "_context", None)
+    manager = PluginManager(SimpleNamespace(get_all_stars=lambda: []), {})
+    manager.plugin_store_path = str(tmp_path / "plugins")
+    manager.plugin_config_path = str(tmp_path / "config")
+    service = asgi_app.state.services.plugins
+    monkeypatch.setattr(service, "plugin_manager", manager)
+    metadata = "name: demo\nauthor: Local\ndesc: Demo\nversion: 1.0.0\n"
+    if runtime_kind == "sdk":
+        metadata += (
+            "schema_version: 2\n"
+            "runtime: {api: sdk, entrypoint: 'main:Star', sdk_version: '>=0.2'}\n"
+            "capabilities: {optional: [{id: plugin.reload}]}\n"
+        )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as package:
+        package.writestr("demo/metadata.yaml", metadata)
+        package.writestr("demo/main.py", "raise AssertionError('must never run')")
+    endpoint = "/api/v1/plugins/install/decision"
+    for action in ("cancel", "tamper", "expire"):
+        reply = await asgi_client.post(
+            f"/api/v1/plugins/install/{upload_route}",
+            files={"file": ("demo.zip", archive.getvalue())},
+            headers=_jwt_headers(),
+        )
+        if upload_route == "preview/upload":
+            assert reply.json()["status"] == "ok"
+        review = reply.json()["data"]["permission_review"]
+        assert review["runtime_kind"] == runtime_kind
+        assert not (tmp_path / "plugins" / "demo").exists()
+        token = review["token"]
+        pending = service._pending_installs[token]
+        staged = pending.package.package
+        assert staged.is_dir() and not manager.failed_plugin_dict
+        if runtime_kind == "sdk":
+            reload_cap = next(
+                c for c in review["capabilities"] if c["id"] == "plugin.reload"
+            )
+            assert not reload_cap["granted"]
+        else:
+            assert review["capabilities"] == []
+        if action == "tamper":
+            (staged / "main.py").write_text("pass", encoding="utf-8")
+        if action == "expire":
+            pending.timeout.cancel()
+            pending.timeout = asyncio.get_running_loop().call_at(0, lambda: None)
+        response = await asgi_client.post(
+            endpoint,
+            json={"token": token, "approve": action != "cancel"},
+            headers=_jwt_headers(),
+        )
+        assert response.json()["status"] == ("ok" if action == "cancel" else "error")
+        assert not staged.exists() and not (tmp_path / "plugins" / "demo").exists()
+        replay = await asgi_client.post(
+            endpoint, json={"token": token, "approve": True}, headers=_jwt_headers()
+        )
+        assert replay.json()["status"] == "error"
+
+
+@pytest.mark.asyncio
 async def test_v1_plugin_url_install_accepts_download_url_and_missing_body(
     asgi_app: FastAPI,
     asgi_client: httpx.AsyncClient,
@@ -2635,7 +2704,10 @@ async def test_plugin_service_market_install_uses_registry_entry(
         proxy="",
         ignore_version_check=False,
         download_url="",
+        *,
+        preview=False,
     ):
+        assert not preview
         captured["repo_url"] = repo_url
         captured["proxy"] = proxy
         captured["ignore_version_check"] = ignore_version_check
