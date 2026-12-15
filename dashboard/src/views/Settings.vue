@@ -788,6 +788,13 @@ const systemConfigGroups = computed(() => {
 
     return [
         createGroup('runtime', ['timezone', 'callback_api_base']),
+        createGroup('messageIngress', [
+            'message_ingress.enabled',
+            'message_ingress.queue_capacity',
+            'message_ingress.max_in_flight',
+            'message_ingress.max_in_flight_per_platform',
+            'message_ingress.queue_ttl'
+        ]),
         createGroup('network', ['http_proxy', 'no_proxy', 'pip_install_arg']),
         createGroup('webuiSecurity', [
             'dashboard.trust_proxy_headers',
@@ -820,7 +827,7 @@ const systemConfigGroups = computed(() => {
 });
 
 const generalSystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
-    group.key === 'runtime' || group.key === 'logs' || group.key === 'tempStorage' || group.key === 'usageData'
+    ['runtime', 'messageIngress', 'logs', 'tempStorage', 'usageData'].includes(group.key)
 )));
 const networkSystemConfigGroups = computed(() => systemConfigGroups.value.filter((group) => (
     group.key === 'network'
@@ -944,8 +951,9 @@ const saveSystemConfig = async (configOverride = null, headers = {}, allow2faPro
         configSavePendingData.value = null;
         configSave2faDialogVisible.value = false;
         configSave2faError.value = '';
-        systemConfigData.value = configPayload;
+        // Keep edits made while the previous save was in flight.
         systemConfigLastSavedSnapshot.value = JSON.stringify(configPayload);
+        if (systemConfigHasChanges.value) scheduleSystemConfigAutoSave();
         serverUtcEpochMs.value = null;
         serverUtcOffsetMinutes.value = null;
         serverClockAnchorMs.value = null;

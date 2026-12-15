@@ -245,6 +245,11 @@ def validate_config(
             if "type" not in meta:
                 logger.debug(f"配置项 {path}{key} 没有类型定义, 跳过校验")
                 continue
+            if is_core and meta["type"] == "int" and "min" in meta:
+                minimum = meta["min"]
+                if type(value) is not int or value < minimum:
+                    errors.append(f"{path}{key} must be an integer >= {minimum}.")
+                continue
             if value is None:
                 data[key] = DEFAULT_VALUE_MAP[meta["type"]]
                 continue

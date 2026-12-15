@@ -49,6 +49,9 @@
       "runtime": {
         "title": "Runtime Basics"
       },
+      "messageIngress": {
+        "title": "Message Queue and Concurrency Control"
+      },
       "network": {
         "title": "Proxy & Dependency Sources"
       },

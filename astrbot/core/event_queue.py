@@ -18,14 +18,39 @@ class EventQueueUnavailable(Exception):
 class EventQueue(Queue["AstrMessageEvent"]):
     """Bound ingress and wake blocked producers when admission closes."""
 
-    def __init__(self, maxsize: int) -> None:
-        super().__init__(max(1, maxsize))
+    def __init__(self, maxsize: int | None) -> None:
+        """Create the ingress queue.
+
+        Args:
+            maxsize: Shared waiting capacity, or None for an unbounded queue.
+        """
+        super().__init__(max(1, maxsize) if maxsize is not None else 0)
         self.stopped_platforms: set[str] = set()
         self._closed = False
         self._changed = Event()
         self._space_available = Event()
         self._waiting_producers = 0
+        self._reserved = 0
         self._follow_ups: dict[Future, tuple[str, Callable[[], None]]] = {}
+
+    def full(self) -> bool:
+        """Return whether queued events and paused pipelines fill the backlog."""
+        return self.maxsize > 0 and self.qsize() + self._reserved >= self.maxsize
+
+    def reserve_waiter(self) -> None:
+        """Reserve space without blocking a pipeline that still holds a slot.
+
+        Raises:
+            QueueFull: Both kinds of waiting work have exhausted the backlog.
+        """
+        if self.full():
+            raise QueueFull
+        self._reserved += 1
+
+    def release_waiter(self) -> None:
+        """Return a paused pipeline's reservation on resumption or cancellation."""
+        self._reserved -= 1
+        self._space_available.set()
 
     async def put(self, item: AstrMessageEvent) -> None:
         waiting = False
@@ -103,7 +128,7 @@ class EventQueue(Queue["AstrMessageEvent"]):
             raise EventQueueUnavailable("bus_closed")
         if platform_id in self.stopped_platforms:
             raise EventQueueUnavailable("platform_stopped")
-        if len(self._follow_ups) >= self.maxsize:
+        if self.maxsize > 0 and len(self._follow_ups) >= self.maxsize:
             raise EventQueueUnavailable("follow_up_waiter_limit")
         self._follow_ups[completion] = platform_id, close
         completion.add_done_callback(self._finish_follow_up)

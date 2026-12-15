@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,6 +11,7 @@ import pytest
 from astrbot.core.event_bus import EventBus
 from astrbot.core.event_queue import EventQueue, EventQueueUnavailable
 from astrbot.core.message.components import Plain
+from astrbot.core.pipeline.rate_limit_check import stage as rate_limit_stage
 from astrbot.core.pipeline.scheduler import PipelineScheduler
 from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
@@ -913,8 +915,109 @@ async def test_pipeline_capacity_leaves_backlog_bounded_and_cancel_releases_slot
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["resume", "stop", "cancel_after_grant"])
+async def test_stalled_pipelines_share_backlog_and_release_execution_slots(
+    mock_pipeline_scheduler, mock_config_manager, monkeypatch, outcome
+):
+    """Park both window and lock waiters without blocking another session.
+
+    Args:
+        mock_pipeline_scheduler: Pipeline invoking the real rate-limit stage.
+        mock_config_manager: Router for the shared platform instance.
+        monkeypatch: Fixture for deterministic window expiration.
+        outcome: Resume normally, stop the platform or cancel during handoff.
+    """
+    queue = EventQueue(4)
+    bus = EventBus(
+        queue,
+        {"test-conf-id": mock_pipeline_scheduler},
+        mock_config_manager,
+        max_in_flight=1,
+        max_in_flight_per_platform=1,
+    )
+    limiter = rate_limit_stage.RateLimitStage()
+    mock_pipeline_scheduler.ctx.event_scheduler = bus.scheduler
+    mock_pipeline_scheduler.ctx.astrbot_config["platform_settings"]["rate_limit"] = {
+        "count": 2,
+        "time": 60,
+        "strategy": "stall",
+    }
+    await limiter.initialize(mock_pipeline_scheduler.ctx)
+    first, second, excess, other = (
+        _message_event(name) for name in ("a", "a", "a", "b")
+    )
+    clock = MagicMock()
+    clock.now.return_value = datetime(2026, 1, 1)
+    monkeypatch.setattr(rate_limit_stage, "datetime", clock)
+    limiter.event_timestamps[first.unified_msg_origin].extend([clock.now()] * 2)
+    expire = asyncio.Event()
+    expired = asyncio.Event()
+    finish = asyncio.Event()
+    admitted = asyncio.Queue()
+
+    async def wait_for_window(delay):
+        await expire.wait()
+        clock.now.return_value += timedelta(seconds=delay)
+        expired.set()
+
+    async def execute(event):
+        await limiter.process(event)
+        if not event.is_stopped():
+            admitted.put_nowait(event)
+            if event is other:
+                await finish.wait()
+
+    monkeypatch.setattr(
+        rate_limit_stage, "asyncio", SimpleNamespace(sleep=wait_for_window)
+    )
+    mock_pipeline_scheduler.execute.side_effect = execute
+    for event in (first, second, excess, other):
+        queue.put_nowait(event)
+    dispatcher = asyncio.create_task(bus.dispatch())
+    try:
+        assert await asyncio.wait_for(admitted.get(), 1) is other
+        assert excess.is_stopped()  # One session can reserve only half the backlog.
+        assert bus.scheduler.active_count == 1
+        if outcome == "stop":
+            queue.put_nowait(_message_event("queued"))
+            queue.put_nowait(_message_event("also-queued"))
+            with pytest.raises(asyncio.QueueFull):
+                queue.put_nowait(_message_event("overflow"))
+            await asyncio.wait_for(bus.stop_platform("bot"), 1)
+            assert not bus._pending_tasks
+            assert bus.scheduler.active_count == 0
+            for _ in range(queue.maxsize):
+                queue.put_nowait(_message_event("fresh", platform_id="new"))
+        else:
+            expire.set()
+            await asyncio.wait_for(expired.wait(), 1)
+            assert admitted.empty()
+            if outcome == "cancel_after_grant":
+                tasks = {event: task for task, event in bus._pending_tasks.items()}
+                # The bus's own done callback transfers the slot first. Cancel
+                # before the loop runs the newly woken coroutine.
+                tasks[other].add_done_callback(lambda _: tasks[first].cancel())
+            # Quota must be charged on actual resumption, not at window expiry.
+            clock.now.return_value += timedelta(seconds=5)
+            finish.set()
+            if outcome == "resume":
+                assert await asyncio.wait_for(admitted.get(), 1) is first
+            assert await asyncio.wait_for(admitted.get(), 1) is second
+            count = 2 if outcome == "resume" else 1
+            timestamps = limiter.event_timestamps[first.unified_msg_origin]
+            assert list(timestamps) == [clock.now()] * count
+            assert mock_pipeline_scheduler.execute.await_count == 4
+    finally:
+        await asyncio.wait_for(bus.close(), 1)
+        await dispatcher
+    await asyncio.wait_for(queue.join(), 1)
+    assert bus.scheduler.active_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ttl", [5, 0])
 async def test_expiration_preserves_control_events_and_does_not_consume_capacity(
-    mock_pipeline_scheduler, mock_config_manager, monkeypatch, tmp_path
+    mock_pipeline_scheduler, mock_config_manager, monkeypatch, tmp_path, ttl
 ):
     queue = EventQueue(3)
     bus = EventBus(
@@ -922,7 +1025,7 @@ async def test_expiration_preserves_control_events_and_does_not_consume_capacity
         {"test-conf-id": mock_pipeline_scheduler},
         mock_config_manager,
         max_in_flight=1,
-        queue_ttl=5,
+        queue_ttl=ttl,
     )
     stale = _message_event("stale")
     control = _message_event("control", kind="agent_wakeup")
@@ -942,12 +1045,18 @@ async def test_expiration_preserves_control_events_and_does_not_consume_capacity
     with patch.object(stale.trace, "record", wraps=stale.trace.record) as trace:
         dispatcher = asyncio.create_task(bus.dispatch())
         try:
+            if not ttl:
+                assert await asyncio.wait_for(processed.get(), 1) is stale
             assert await asyncio.wait_for(processed.get(), 1) is control
             assert await asyncio.wait_for(processed.get(), 1) is fresh
-            assert not temp_file.exists()
-            trace.assert_called_once_with(
-                "pipeline_end", status="discarded", reason="queue_expired", error=None
-            )
+            if ttl:
+                assert not temp_file.exists()
+                trace.assert_called_once_with(
+                    "pipeline_end",
+                    status="discarded",
+                    reason="queue_expired",
+                    error=None,
+                )
         finally:
             await bus.close()
             await dispatcher
@@ -1160,7 +1269,7 @@ async def test_platform_capacity_is_fair_and_traces_queue_pressure(
         assert initial.session_id == "a1"
         queue.put_nowait(first_b)
         assert (await asyncio.wait_for(started.get(), 1)).session_id == "b1"
-        assert bus._active_by_platform == {"a": 1, "b": 1}
+        assert bus.scheduler.active_by_platform == {"a": 1, "b": 1}
         assert len(bus._pending_tasks) == 2
         await asyncio.sleep(0)
         assert started.empty()
@@ -1185,7 +1294,7 @@ async def test_platform_capacity_is_fair_and_traces_queue_pressure(
         await asyncio.wait_for(bus.close(), 1)
         await asyncio.wait_for(dispatcher, 1)
     await asyncio.wait_for(queue.join(), 1)
-    assert bus._active_by_platform == {}
+    assert bus.scheduler.active_by_platform == {}
     assert queue._waiting_producers == 0
 
 
@@ -1222,4 +1331,4 @@ async def test_close_cancels_platform_capacity_waiters(
         )
     await asyncio.wait_for(dispatcher, 1)
     await asyncio.wait_for(queue.join(), 1)
-    assert bus._active_by_platform == {}
+    assert bus.scheduler.active_by_platform == {}

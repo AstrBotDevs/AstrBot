@@ -1058,17 +1058,20 @@
       "platform_settings": {
         "rate_limit": {
           "time": {
-            "description": "Message Rate Limit Time (seconds)"
+            "description": "Message Rate Limit Time (seconds)",
+            "hint": "Each session has its own sliding window. For example, 60 counts messages admitted in the last 60 seconds."
           },
           "count": {
-            "description": "Message Rate Limit Count"
+            "description": "Message Rate Limit Count",
+            "hint": "Maximum messages admitted per session within that window. Set to 0 to disable the session rate limit."
           },
           "strategy": {
-            "description": "Rate Limit Strategy"
-          },
-          "stall_pending_limit": {
-            "description": "Session stall capacity",
-            "hint": "Maximum messages per session waiting for the rate-limit window or session lock. Minimum 1."
+            "description": "Rate Limit Strategy",
+            "hint": "Wait delays messages that exceed the rate limit. Drop ignores them.",
+            "labels": [
+              "Wait (stall)",
+              "Drop (discard)"
+            ]
           }
         }
       }
@@ -1388,21 +1391,25 @@
         "hint": "When enabled, AstrBot will no longer upload the anonymous usage data required by the user experience improvement program."
       },
       "message_ingress": {
+        "enabled": {
+          "description": "Enable message queue and concurrency control",
+          "hint": "Limit queue size, waiting time and the number of messages processed at once."
+        },
         "queue_capacity": {
           "description": "Message queue capacity",
-          "hint": "Maximum queued messages. Minimum: 1. Restart AstrBot to apply."
+          "hint": "Queued messages and messages paused by rate limits share this capacity. New chat messages are dropped when the queue is full."
         },
         "max_in_flight": {
           "description": "Concurrent message pipeline limit",
-          "hint": "Maximum active message pipelines across all platforms. Minimum: 1. Restart AstrBot to apply."
+          "hint": "Maximum number of messages processed at once across all platforms."
         },
         "max_in_flight_per_platform": {
           "description": "Per-platform-instance message pipeline limit",
-          "hint": "Maximum active pipelines for one platform instance. Minimum: 1. Restart AstrBot to apply."
+          "hint": "Maximum number of messages processed at once by each platform instance."
         },
         "queue_ttl": {
-          "description": "Queued chat expiration (seconds)",
-          "hint": "Drop ordinary chat messages that wait this long for a pipeline slot. Minimum: 1. Restart AstrBot to apply."
+          "description": "Maximum queue wait (seconds)",
+          "hint": "Drop ordinary messages that wait this long before processing starts. Set to 0 to disable expiration."
         }
       },
       "dashboard": {

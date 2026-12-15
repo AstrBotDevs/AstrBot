@@ -1079,17 +1079,20 @@
       "platform_settings": {
         "rate_limit": {
           "time": {
-            "description": "消息速率限制时间(秒)"
+            "description": "消息速率限制时间(秒)",
+            "hint": "每个会话单独计数。例如，设为 60 秒时，只统计最近 60 秒内放行的消息。"
           },
           "count": {
-            "description": "消息速率限制计数"
+            "description": "消息速率限制计数",
+            "hint": "一个会话在上述时间内最多可放行的消息数。设为 0 可关闭会话限流。"
           },
           "strategy": {
-            "description": "速率限制策略"
-          },
-          "stall_pending_limit": {
-            "description": "会话等待容量",
-            "hint": "每个会话中可等待限流窗口或会话锁的消息上限。最小值为 1。"
+            "description": "速率限制策略",
+            "hint": "「等待」会延后处理超限消息，「丢弃」会直接忽略该消息。",
+            "labels": [
+              "等待（stall）",
+              "丢弃（discard）"
+            ]
           }
         }
       }
@@ -1409,21 +1412,25 @@
         "hint": "开启后，AstrBot 将不再上传用户体验改进计划所需的匿名使用数据。"
       },
       "message_ingress": {
+        "enabled": {
+          "description": "启用消息队列与并发控制",
+          "hint": "限制消息队列容量、排队时长和并发处理数。"
+        },
         "queue_capacity": {
           "description": "消息队列容量",
-          "hint": "最多允许排队的消息数。最小值为 1，重启 AstrBot 后生效。"
+          "hint": "排队消息和因限流暂停的消息共用此容量。队列满时丢弃新到的普通消息。"
         },
         "max_in_flight": {
           "description": "消息处理并发上限",
-          "hint": "所有平台同时处理的消息总数上限。最小值为 1，重启 AstrBot 后生效。"
+          "hint": "所有平台同时处理的消息总数上限。"
         },
         "max_in_flight_per_platform": {
           "description": "单个平台实例的消息处理并发上限",
-          "hint": "每个平台实例同时处理的消息数上限。最小值为 1，重启 AstrBot 后生效。"
+          "hint": "每个平台实例同时处理的消息数上限。"
         },
         "queue_ttl": {
-          "description": "普通消息排队超时（秒）",
-          "hint": "普通消息等待处理达到此时长后会被丢弃。最小值为 1，重启 AstrBot 后生效。"
+          "description": "最大排队时长（秒）",
+          "hint": "普通消息在开始处理前排队达到此时长就会被丢弃。设为 0 表示不过期。"
         }
       },
       "dashboard": {

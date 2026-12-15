@@ -53,6 +53,7 @@ from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
 from . import astrbot_config, html_renderer
 from .event_bus import EventBus
 from .event_queue import EventQueue
+from .event_scheduler import EventScheduler
 
 
 class AstrBotCoreLifecycle:
@@ -68,6 +69,7 @@ class AstrBotCoreLifecycle:
         self.astrbot_config = astrbot_config  # 初始化配置
         self.db = db  # 初始化数据库
 
+        self.event_scheduler: EventScheduler | None = None
         self.subagents: SubAgentService | None = None
         self.agent_configs = AgentConfigStore(db)
         self.agent_runtimes: dict[str, AgentRuntime] = {}
@@ -200,10 +202,13 @@ class AstrBotCoreLifecycle:
             logger.error(f"AstrBot migration failed: {e!s}")
             logger.error(traceback.format_exc())
 
-        ingress = self.astrbot_config_mgr.default_conf.get("message_ingress", {})
-        ingress_defaults = DEFAULT_CONFIG["message_ingress"]
+        ingress = DEFAULT_CONFIG[
+            "message_ingress"
+        ] | self.astrbot_config_mgr.default_conf.get("message_ingress", {})
+        # Resolve the switch once at startup without changing the saved limits.
+        limits_enabled = ingress["enabled"]
         self.event_queue = EventQueue(
-            max(1, ingress.get("queue_capacity", ingress_defaults["queue_capacity"]))
+            ingress["queue_capacity"] if limits_enabled else None
         )
 
         # 初始化人格管理器
@@ -277,26 +282,24 @@ class AstrBotCoreLifecycle:
 
         await migrate_session_overrides(self.astrbot_config_mgr, self.db)
 
-        # 初始化消息事件流水线调度器
-        self.pipeline_scheduler_mapping = await self.load_pipeline_scheduler()
-
         # 初始化更新器
         self.astrbot_updater = AstrBotUpdater()
 
-        # 初始化事件总线
+        # Share one execution budget across all profiles, including reloads.
+        self.pipeline_scheduler_mapping: dict[str, PipelineScheduler] = {}
         self.event_bus = EventBus(
             self.event_queue,
             self.pipeline_scheduler_mapping,
             self.astrbot_config_mgr,
-            max_in_flight=ingress.get(
-                "max_in_flight", ingress_defaults["max_in_flight"]
+            max_in_flight=ingress["max_in_flight"] if limits_enabled else None,
+            max_in_flight_per_platform=(
+                ingress["max_in_flight_per_platform"] if limits_enabled else None
             ),
-            max_in_flight_per_platform=ingress.get(
-                "max_in_flight_per_platform",
-                ingress_defaults["max_in_flight_per_platform"],
-            ),
-            queue_ttl=ingress.get("queue_ttl", ingress_defaults["queue_ttl"]),
+            queue_ttl=ingress["queue_ttl"] if limits_enabled else 0,
         )
+
+        self.event_scheduler = self.event_bus.scheduler
+        self.pipeline_scheduler_mapping.update(await self.load_pipeline_scheduler())
 
         # 记录启动时间
         self.start_time = int(time.time())
@@ -511,6 +514,7 @@ class AstrBotCoreLifecycle:
                     conf_id,
                     self.db,
                     agent_runtimes=self.agent_runtimes,
+                    event_scheduler=self.event_scheduler,
                 ),
             )
             await scheduler.initialize()
@@ -534,6 +538,7 @@ class AstrBotCoreLifecycle:
                 conf_id,
                 self.db,
                 agent_runtimes=self.agent_runtimes,
+                event_scheduler=self.event_scheduler,
             ),
         )
         await scheduler.initialize()
