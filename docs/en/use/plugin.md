@@ -43,9 +43,9 @@ The same workspace has **Skills**, **MCP Servers**, and **Handlers** tabs for sk
 
 ### 2. Choose a suitable plugin
 
-Search by plugin name or a keyword describing the feature you want. The **Category** dropdown has moved to a row of category filters above the plugin list. Select a category to filter the list. Each category shows its plugin count. If the current market source has no usable categories, the row shows only **All** and the total plugin count. If the row overflows, scroll horizontally or select the arrow to expand it.
+Search by plugin name or a keyword describing the feature you want, or use the category filters above the list to narrow the results; each category shows its plugin count.
 
-The **Updated within** filter above the list limits results to plugins released recently. It defaults to **Last year** and can be set to one month, three months, six months, two years, or **Any time**. To pin an exact date, choose **Custom date** and enter the start date; the date field opens right away. The number of filtered-out plugins is appended to the option currently selected, for example "Last year · 37 hidden". Plugins that have gone a long time without a release may no longer work with current AstrBot versions, so check their maintenance status before installing.
+**Sort & filter** at the top right changes the sort order. Plugins that have gone a long time without a release may no longer work with current AstrBot versions, so check their maintenance status before installing.
 
 Open a plugin's details and check:
 
@@ -88,7 +88,7 @@ Examples here use the default `/` prefix. If you changed the wake prefix to `!`,
 
 The market is a place to discover and install community plugins. Installed plugins are managed on the **Installed** page; they run in your AstrBot environment, rather than in the market.
 
-The market provides search and sorting. Category options come from the selected market source. Beginners can usually use the **default plugin source**. If needed, use plugin source management to add or switch custom sources. A source determines the plugin list you browse; adding a source does not install all its plugins.
+The market provides search, sorting, and filtering. Category options come from the selected market source. Beginners can usually use the **default plugin source**. If needed, use plugin source management to add or switch custom sources. A source determines the plugin list you browse; adding a source does not install all its plugins.
 
 ::: warning Understand the source before installing
 Plugins run in AstrBot's Python environment. Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. Agent local isolation settings restrict agent execution; they do not automatically isolate arbitrary plugin code.
