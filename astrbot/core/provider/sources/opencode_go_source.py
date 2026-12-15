@@ -33,11 +33,9 @@ class ProviderOpenCodeGo(ProviderOpenAIOfficial):
         ).strip() or OPENCODE_GO_CHAT_API_BASE
         raw_keys = merged_config.get("key")
         if isinstance(raw_keys, list):
-            cleaned_keys = [
+            merged_config["key"] = [
                 k.strip() for k in raw_keys if isinstance(k, str) and k.strip()
             ]
-            if cleaned_keys:
-                merged_config["key"] = cleaned_keys
         merged_config.setdefault("model", "")
         self._fallback_session_id = uuid.uuid4().hex
         super().__init__(merged_config, provider_settings)

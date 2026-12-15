@@ -115,7 +115,7 @@ export function getProviderDescription(template, name, tm) {
     return tm('providers.description.openai', { type: template.type });
   } else if (template.provider === 'kimi-code') {
     return tm('providers.description.kimi_code');
-  } else if (template.provider === 'opencode') {
+  } else if (template.type === 'opencode_go_chat_completion') {
     return tm('providers.description.opencode_go');
   } else if (name === 'vLLM Rerank') {
     return tm('providers.description.vllm_rerank', { type: template.type });
