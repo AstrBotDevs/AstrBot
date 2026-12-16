@@ -6,6 +6,7 @@ import asyncio
 import functools
 import inspect
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
 from astrbot.core import logger
@@ -15,16 +16,64 @@ from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ..star import StarMetadata, star_map, star_registry
 from ..star_handler import EventType, StarHandlerMetadata, star_handlers_registry
-from .base import is_plugin_llm_tool, iter_concrete_llm_tools
+from .base import available_views, is_plugin_llm_tool, iter_concrete_llm_tools
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from types import ModuleType
 
     from astrbot.core.config.astrbot_config import AstrBotConfig
+    from astrbot.core.message.interactive_ui import ViewSpec
 
     from ..context import Context
     from .base import PluginLoadCandidate
+
+
+def local_views_root(root: Path) -> Path:
+    """Select the same local view directory for discovery and file access.
+
+    Args:
+        root: Installation directory.
+
+    Returns:
+        The views directory, falling back to the legacy pages directory.
+
+    Raises:
+        FileNotFoundError: There is no view directory inside the installation.
+    """
+    root = root.resolve()
+    for folder in ("views", "pages"):
+        directory = (root / folder).resolve()
+        if not directory.is_relative_to(root):
+            break
+        if directory != root and directory.is_dir():
+            return directory
+    raise FileNotFoundError("Plugin views root directory does not exist")
+
+
+def discover_local_views(root: Path, declarations: list[ViewSpec]) -> list[ViewSpec]:
+    """Resolve view entries after the plugin has initialized its files.
+
+    Args:
+        root: Installation directory.
+        declarations: Views declared in the plugin manifest.
+
+    Returns:
+        Available view contracts, including automatically discovered pages.
+    """
+    entries = set()
+    try:
+        pages = list(local_views_root(root).iterdir())
+    except (OSError, RuntimeError):
+        return []
+    for page in pages:
+        try:
+            entry = (page / "index.html").resolve()
+            if entry.is_relative_to(page) and entry.is_file():
+                entries.add(page.name)
+        except (OSError, RuntimeError):
+            continue
+    return available_views(declarations, entries)
 
 
 class InProcessPluginRuntime:
@@ -33,17 +82,24 @@ class InProcessPluginRuntime:
     views = None
 
     def __init__(
-        self, context: Context, metadata: StarMetadata, *, legacy: bool = False
+        self,
+        context: Context,
+        metadata: StarMetadata,
+        root: Path,
+        *,
+        legacy: bool = False,
     ) -> None:
         """Attach an imported Python plugin to its Core registration.
 
         Args:
             context: Core services available to the plugin.
             metadata: Registry entry for this installation.
+            root: Installation directory containing local view files.
             legacy: Whether the module exported a class without Star registration.
         """
         self.context = context
         self.metadata = metadata
+        self.root = root
         self._legacy = legacy
 
     @classmethod
@@ -133,7 +189,7 @@ class InProcessPluginRuntime:
         metadata.module_path = path
         metadata.root_dir_name = candidate.root_dir_name
         metadata.reserved = candidate.reserved
-        return cls(context, metadata, legacy=legacy)
+        return cls(context, metadata, candidate.directory, legacy=legacy)
 
     async def start(self) -> None:
         """Bind native callables and initialize enabled instances in plugin scope."""
@@ -167,13 +223,19 @@ class InProcessPluginRuntime:
 
         self._bind_decorators()
 
+        if metadata.star_cls is not None and hasattr(metadata.star_cls, "initialize"):
+            with (
+                plugin_scope(metadata.plugin_id),
+                self.context.service._lifecycle(metadata),
+            ):
+                await metadata.star_cls.initialize()
+        views = await asyncio.to_thread(discover_local_views, self.root, metadata.views)
+        if metadata.star_cls is not None and not self._legacy:
+            for spec in metadata.views:
+                if spec not in views:
+                    raise ValueError(f"Missing HTML entry for view {spec.name!r}.")
+        metadata.views = views
         if metadata.star_cls is not None:
-            if hasattr(metadata.star_cls, "initialize"):
-                with (
-                    plugin_scope(metadata.plugin_id),
-                    self.context.service._lifecycle(metadata),
-                ):
-                    await metadata.star_cls.initialize()
             metadata.initialized = True
             metadata._activity.ready()
 
@@ -242,10 +304,6 @@ class InProcessPluginRuntime:
             )
 
         if instance is not None and metadata.views:
-            from astrbot.core.platform.sources.webchat.message_parts_helper import (
-                resolve_view,
-            )
-
             from ..filter.ui_action import UIActionFilter
 
             action_ids = {
@@ -255,8 +313,6 @@ class InProcessPluginRuntime:
                 if isinstance(item, UIActionFilter)
             }
             for spec in metadata.views:
-                if spec.target == "plugin_page":
-                    resolve_view(module_path, spec.name, target=spec.target)
                 for action in spec.actions:
                     if None not in action_ids and action not in action_ids:
                         raise ValueError(f"No UI handler registered for {action}.")

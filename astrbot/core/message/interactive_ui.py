@@ -168,7 +168,7 @@ def resolve_view_spec(
     if (
         not plugin
         or not plugin.activated
-        or (plugin.star_cls is None and plugin.runner_view_names is None)
+        or (plugin.star_cls is None and not plugin.initialized)
     ):
         raise ViewError("VIEW_UNAVAILABLE", "The view's plugin is unavailable.")
     for spec in plugin.views:
@@ -182,11 +182,6 @@ def resolve_view_spec(
                 f"This view is not registered for {target or 'chat_message or chat_workbench'}.",
             )
         if version is not None and version != spec.version:
-            break
-        if (
-            plugin.runner_view_names is not None
-            and name not in plugin.runner_view_names
-        ):
             break
         return plugin, spec
     raise ViewError("VIEW_UNAVAILABLE", "The view or its version is unavailable.")

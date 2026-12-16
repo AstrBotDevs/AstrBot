@@ -9,6 +9,8 @@ from astrbot_sdk.errors import AstrBotSDKError, InvalidRequest
 
 from astrbot.core import logger
 
+from ..runtime.base import available_views
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -23,13 +25,12 @@ class SDKViews:
     def __init__(self, client: Callable[[], PluginClient], external: bool):
         self._client = client
         self.external = external
-        self.names: tuple[str, ...] = ()
 
     async def load(self, metadata: StarMetadata, handshake: PluginHandshake) -> None:
-        """Cache available pages and validate declared chat actions.
+        """Resolve the plugin's views and validate declared chat actions.
 
         Args:
-            metadata: Installation to receive the page names and translations.
+            metadata: Installation to receive the resolved views and translations.
             handshake: The Runner's action registrations.
 
         Raises:
@@ -44,12 +45,12 @@ class SDKViews:
             items = []
         info = (items[0].get("info") or {}) if items else {}
         pages = info.get("pages") or []
-        self.names = tuple(page["name"] for page in pages if page.get("name"))
-        metadata.runner_view_names = frozenset(
+        entries = {
             page["name"]
             for page in pages
-            if any(file.get("path") == "index.html" for file in page.get("files", ()))
-        )
+            if isinstance(page.get("name"), str)
+            and any(file.get("path") == "index.html" for file in page.get("files", ()))
+        }
         for locale, content in (info.get("i18n") or {}).items():
             try:
                 metadata.i18n[locale] = json.loads(content)
@@ -65,12 +66,13 @@ class SDKViews:
         for spec in metadata.views:
             if spec.target == "plugin_page":
                 continue
-            if spec.name not in metadata.runner_view_names or (
+            if spec.name not in entries or (
                 None not in actions and set(spec.actions) - actions
             ):
                 raise InvalidRequest(
                     f"view {spec.name!r} needs an entry file and handlers for its declared actions"
                 )
+        metadata.views = available_views(metadata.views, entries)
 
     async def read(self, page: str, path: str) -> tuple[str, bytes]:
         """Read a page asset through the active Runner.

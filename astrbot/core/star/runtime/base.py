@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from astrbot.core.agent.handoff import FunctionTool, HandoffTool
+from astrbot.core.message.interactive_ui import ViewSpec
 
 from ..star import PluginRuntimeKind
 
@@ -35,11 +36,32 @@ class PluginLoadCandidate:
     listen: str | None = None
 
 
+def available_views(declarations: list[ViewSpec], entries: set[str]) -> list[ViewSpec]:
+    """Match discovered entries to declarations, including undeclared standalone pages.
+
+    Args:
+        declarations: View contracts parsed from the plugin manifest.
+        entries: Names of directories containing an index.html entry.
+
+    Returns:
+        Valid views in sidebar order, preserving each declared target and actions.
+    """
+    declared = {spec.name: spec for spec in declarations}
+    views = []
+    for name in sorted(entries, key=lambda value: (value.lower(), value)):
+        spec = declared.get(name)
+        if spec is None:
+            try:
+                spec = ViewSpec(name=name)
+            except ValueError:
+                # Ignore unrelated directories that cannot be addressed as views.
+                continue
+        views.append(spec)
+    return views
+
+
 class PluginViews(Protocol):
     """View contents served by a runtime instead of the local filesystem."""
-
-    @property
-    def names(self) -> tuple[str, ...]: ...
 
     @property
     def external(self) -> bool: ...
