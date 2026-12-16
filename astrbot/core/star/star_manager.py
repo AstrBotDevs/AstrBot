@@ -2548,10 +2548,24 @@ class PluginManager:
         delete_config: bool = False,
         delete_data: bool = False,
     ) -> None:
-        """卸载加载失败的插件（按目录名）。"""
+        """Remove an installation recorded in the failed plugin registry.
+
+        Args:
+            dir_name: Installation name to look up in the failure registry.
+            delete_config: Also delete the plugin configuration.
+            delete_data: Also delete persistent plugin data and preferences.
+
+        Raises:
+            ValueError: The stored name is not a single directory component.
+            Exception: The installation is unknown, reserved, or cannot be removed.
+        """
         async with self._pm_lock:
-            failed_info = self.failed_plugin_dict.get(dir_name)
-            if not failed_info:
+            # Use the request only for matching. Partial uninstalls may no longer
+            # have a directory on disk, so the registry owns the installation name.
+            for root_dir_name, failed_info in self.failed_plugin_dict.items():
+                if root_dir_name == dir_name and failed_info:
+                    break
+            else:
                 raise Exception(
                     format_plugin_error("not_found_in_failed_list"),
                 )
@@ -2561,12 +2575,20 @@ class PluginManager:
                     format_plugin_error("reserved_plugin_cannot_uninstall"),
                 )
 
-            self._cleanup_plugin_state(dir_name)
+            if (
+                not root_dir_name
+                or root_dir_name in {".", ".."}
+                or Path(root_dir_name).name != root_dir_name
+                or "\\" in root_dir_name
+            ):
+                raise ValueError(f"Invalid plugin directory: {root_dir_name!r}")
 
-            plugin_path = os.path.join(self.plugin_store_path, dir_name)
-            if os.path.exists(plugin_path):
+            self._cleanup_plugin_state(root_dir_name)
+
+            plugin_path = Path(self.plugin_store_path) / root_dir_name
+            if plugin_path.exists() or plugin_path.is_symlink():
                 try:
-                    remove_dir(plugin_path)
+                    remove_dir(str(plugin_path))
                 except Exception as e:
                     raise Exception(
                         format_plugin_error(
@@ -2582,25 +2604,25 @@ class PluginManager:
                     plugin_path,
                 )
 
-            plugin_label = dir_name
+            plugin_label = root_dir_name
             plugin_id = None
             if isinstance(failed_info, dict):
                 plugin_label = (
                     failed_info.get("display_name")
                     or failed_info.get("name")
-                    or dir_name
+                    or root_dir_name
                 )
                 plugin_id = failed_info.get("plugin_id")
 
             await self._cleanup_plugin_optional_artifacts(
-                root_dir_name=dir_name,
+                root_dir_name=root_dir_name,
                 plugin_label=plugin_label,
                 plugin_id=plugin_id,
                 delete_config=delete_config,
                 delete_data=delete_data,
             )
 
-            self.failed_plugin_dict.pop(dir_name, None)
+            self.failed_plugin_dict.pop(root_dir_name, None)
             self._rebuild_failed_plugin_info()
 
     async def _unbind_plugin(self, plugin_name: str, plugin_module_path: str) -> None:

@@ -3191,6 +3191,24 @@ async def test_uninstall_plugin_handles_disabled_plugin_with_plugin_id(
 
 
 @pytest.mark.asyncio
+async def test_failed_uninstall_rejects_nested_installation_name(
+    plugin_manager_pm: PluginManager,
+):
+    manager = plugin_manager_pm
+    name = "other_plugin/nested"
+    nested = Path(manager.plugin_store_path) / name
+    manager.plugin_config_path = str(Path(manager.plugin_store_path).parent / "config")
+    nested.mkdir(parents=True)
+    manager.failed_plugin_dict[name] = {"error": "init failed"}
+
+    with pytest.raises(ValueError, match="Invalid plugin directory"):
+        await manager.uninstall_failed_plugin(name, delete_config=True, delete_data=True)
+
+    assert nested.is_dir()
+    assert name in manager.failed_plugin_dict
+
+
+@pytest.mark.asyncio
 async def test_uninstall_failed_plugin_passes_plugin_id_from_record(
     plugin_manager_pm: PluginManager, monkeypatch
 ):
