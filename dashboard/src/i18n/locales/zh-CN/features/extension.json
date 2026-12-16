@@ -329,6 +329,7 @@
         "message.receive": {"title": "接收消息", "description": "读取机器人收到的消息、附件和发送者信息。"},
         "message.send": {"title": "发送消息", "description": "通过已接入的机器人向会话发送消息。"},
         "message.wait": {"title": "等待后续消息", "description": "在指定会话中等待并处理后续回复。"},
+        "persona.read": {"title": "读取人格设定", "description": "查看人格列表、各人格的系统提示词和会话当前使用的人格。"},
         "plugin.inspect": {"title": "查看插件信息", "description": "查看已安装插件的信息和加载、卸载事件。"},
         "plugin.reload": {"title": "重载其他插件", "description": "重新加载管理员指定的插件，可能中断正在运行的任务。"},
         "render.image": {"title": "渲染图片", "description": "将文字或网页模板转换为图片。"},

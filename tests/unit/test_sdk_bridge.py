@@ -333,7 +333,13 @@ def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
     assert (
         {key for key, item in preview.items() if item["granted"]}
         == set(grants)
-        == {"storage.kv", "assets.transfer", "message.send", "plugin.reload"}
+        == {
+            "storage.kv",
+            "assets.transfer",
+            "session.locale",
+            "message.send",
+            "plugin.reload",
+        }
     )
     assert preview["plugin.reload"]["type"] == "special"
     assert preview["plugin.reload"]["targets"] == ["acme/new"]
@@ -341,6 +347,7 @@ def test_sdk_upgrade_preview_matches_effective_grants(tmp_path):
     assert preview["plugin.reload"]["added"]
     assert preview["message.send"]["added"]
     assert not preview["storage.kv"]["added"]
+    assert not preview["session.locale"]["added"]
     assert preview["future.required"]["required"]
     assert not preview["future.optional"]["required"]
 

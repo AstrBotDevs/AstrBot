@@ -110,7 +110,6 @@ def native_bridge(tmp_path, monkeypatch, database):
         capabilities=[
             {"id": "decision.ask"},
             {"id": "agent.run"},
-            {"id": "session.locale"},
         ],
     )
     metadata_path = plugin_root / "metadata.yaml"

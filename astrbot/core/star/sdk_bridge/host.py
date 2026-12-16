@@ -8,6 +8,8 @@ from uuid import uuid4
 
 from astrbot_sdk.errors import CapabilityDenied
 
+from astrbot.core.config.runtime import MessageConfig, current_message_config
+
 from .convert import SDK_EVENT_EXTRA_KEY
 from .services import (
     AgentRunService,
@@ -19,6 +21,7 @@ from .services import (
     LLMEmbedService,
     LLMGenerateService,
     MessageSendService,
+    PersonaReadService,
     PluginInspectService,
     RenderImageService,
     SessionLocaleService,
@@ -68,6 +71,7 @@ class PluginHost:
     services: dict[str, HostService] = field(default_factory=dict, init=False)
     plugin_services: ServiceCallService = field(init=False)
     _sources: dict[str, AstrMessageEvent] = field(default_factory=dict, init=False)
+    _message_configs: dict[str, MessageConfig] = field(default_factory=dict, init=False)
 
     def build_services(self, bindings: PluginBindings) -> None:
         """Wire services before the Runner invokes its startup hooks.
@@ -84,6 +88,7 @@ class PluginHost:
                 self.context, allow_create=self.grants.has("conversation.write")
             ),
             ConversationWriteService(self.context, self.plugin_id, self.assets),
+            PersonaReadService(self.context),
             AssetTransferService(self.assets, self._sources, self.transfer_dir),
             PluginInspectService(),
             PluginReloadService(
@@ -142,15 +147,28 @@ class PluginHost:
             Operation result encoded by the client.
         """
         grant = self.authorize(grant.id)
-        with self.assets.call_scope():
-            return await dispatch_capability(
-                self.services,
-                grant.id,
-                operation,
-                payload if isinstance(payload, dict) else dict(payload),
-                plugin_id=self.plugin_id,
-                logger=self.logger,
+        # RPC handlers run in a separate task. Restore only a live message's
+        # snapshot for session lookups. Core also checks the UMO and manager.
+        token = None
+        if grant.id in {"persona.read", "session.locale"}:
+            source = payload.get("source_token")
+            scope = (
+                self._message_configs.get(source) if isinstance(source, str) else None
             )
+            token = current_message_config.set(scope)
+        try:
+            with self.assets.call_scope():
+                return await dispatch_capability(
+                    self.services,
+                    grant.id,
+                    operation,
+                    payload if isinstance(payload, dict) else dict(payload),
+                    plugin_id=self.plugin_id,
+                    logger=self.logger,
+                )
+        finally:
+            if token is not None:
+                current_message_config.reset(token)
 
     @contextmanager
     def event_scope(
@@ -172,15 +190,21 @@ class PluginHost:
             self.grants.has("agent.run")
             or self.grants.has("assets.transfer")
             or self.grants.has("message.send")
+            or self.grants.has("persona.read")
+            or self.grants.has("session.locale")
         ):
             token = uuid4().hex
             self._sources[token] = event
+            scope = current_message_config.get()
+            if scope is not None and scope.umo == event.unified_msg_origin:
+                self._message_configs[token] = scope
             sdk_event = replace(sdk_event, _source_token=token)
         try:
             yield sdk_event
         finally:
             if token is not None:
                 self._sources.pop(token, None)
+                self._message_configs.pop(token, None)
                 self.assets.abort_all_pending(token)
             # Only terminal success frames carry writes. Keep public keys
             # separate from AstrBot's internal event extras.
@@ -197,6 +221,7 @@ class PluginHost:
         """Revoke connection-owned handles before reconnecting or shutting down."""
         self.ready = False
         self._sources.clear()
+        self._message_configs.clear()
         self.assets.abort_all_pending()
         waits = self.services.get("message.wait")
         if isinstance(waits, SessionWaitService):

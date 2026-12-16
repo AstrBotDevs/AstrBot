@@ -36,6 +36,7 @@ CAPABILITY_REGISTRY: MappingProxyType[str, Literal["basic", "special"]] = (
             "message.receive": "basic",
             "message.send": "basic",
             "message.wait": "basic",
+            "persona.read": "basic",
             "plugin.inspect": "basic",
             "plugin.reload": "special",
             "render.image": "basic",

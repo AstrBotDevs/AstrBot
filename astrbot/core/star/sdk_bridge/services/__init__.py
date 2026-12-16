@@ -12,6 +12,7 @@ from .decision import DecisionModelService
 from .embed import LLMEmbedService
 from .llm import LLMGenerateService
 from .messages import MessageSendService
+from .personas import PersonaReadService
 from .plugins import PluginInspectService
 from .render import RenderImageService
 from .sessions import SessionLocaleService, SessionWaitService
@@ -32,6 +33,7 @@ __all__ = [
     "LLMEmbedService",
     "LLMGenerateService",
     "MessageSendService",
+    "PersonaReadService",
     "PluginInspectService",
     "RenderImageService",
     "SessionLocaleService",

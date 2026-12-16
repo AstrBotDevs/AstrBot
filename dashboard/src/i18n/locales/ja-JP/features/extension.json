@@ -329,6 +329,7 @@
         "message.receive": {"title": "メッセージの受信", "description": "ボットが受信したメッセージ、添付ファイル、送信者情報を読み取ります。"},
         "message.send": {"title": "メッセージの送信", "description": "接続されたボットからチャットへメッセージを送信します。"},
         "message.wait": {"title": "返信の待機", "description": "指定したチャットで続きのメッセージを待機し、処理します。"},
+        "persona.read": {"title": "ペルソナ設定の読み取り", "description": "ペルソナの一覧、各ペルソナのシステムプロンプト、セッションで使用中のペルソナを確認します。"},
         "plugin.inspect": {"title": "プラグイン情報の確認", "description": "インストール済みプラグインの情報や読み込み・解除のイベントを確認します。"},
         "plugin.reload": {"title": "他のプラグインの再読み込み", "description": "管理者が指定したプラグインを再読み込みします。実行中のタスクが中断される場合があります。"},
         "render.image": {"title": "画像の生成", "description": "テキストや HTML テンプレートを画像に変換します。"},

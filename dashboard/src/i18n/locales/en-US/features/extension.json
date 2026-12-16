@@ -329,6 +329,7 @@
         "message.receive": {"title": "Receive messages", "description": "Read incoming messages, attachments and sender information."},
         "message.send": {"title": "Send messages", "description": "Send messages to chats through connected bots."},
         "message.wait": {"title": "Wait for replies", "description": "Wait for and handle follow-up messages in a chat."},
+        "persona.read": {"title": "Read personas", "description": "View all personas, their system prompts and the active persona for a session."},
         "plugin.inspect": {"title": "Inspect plugins", "description": "View installed plugin details and load or unload events."},
         "plugin.reload": {"title": "Reload other plugins", "description": "Restart plugins approved by the administrator. This may interrupt running tasks."},
         "render.image": {"title": "Render images", "description": "Convert text or HTML templates into images."},
