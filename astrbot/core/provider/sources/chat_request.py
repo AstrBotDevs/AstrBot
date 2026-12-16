@@ -33,13 +33,22 @@ class ChatAttempt:
 
     started: float = field(default_factory=monotonic)
     usage: TokenUsage | None = None
+    time_to_first_chunk: float | None = None
     time_to_first_token: float | None = None
     status: str = "completed"
 
+    def mark_first_chunk(self) -> None:
+        """Record the latency of the first received stream chunk."""
+        if self.time_to_first_chunk is None:
+            self.time_to_first_chunk = monotonic() - self.started
+
     def mark_first_token(self) -> None:
-        """Record the latency of the first streamed output."""
+        """Record the latency of the first streamed visible output."""
+        now = monotonic() - self.started
+        if self.time_to_first_chunk is None:
+            self.time_to_first_chunk = now
         if self.time_to_first_token is None:
-            self.time_to_first_token = monotonic() - self.started
+            self.time_to_first_token = now
 
 
 @asynccontextmanager

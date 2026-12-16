@@ -1,9 +1,11 @@
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import random
 import re
+import time
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
 from typing import Literal, cast
@@ -17,6 +19,7 @@ import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.api.provider import Provider
 from astrbot.core import astrbot_config
+from astrbot.core.agent.context.token_counter import EstimateTokenCounter
 from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.i18n import get_config_locale, translate
@@ -106,6 +109,13 @@ class ProviderGoogleGenAI(Provider):
         "BLOCK_MEDIUM_AND_ABOVE": types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
         "BLOCK_LOW_AND_ABOVE": types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
     }
+
+    _EXPLICIT_CACHE_DEFAULT_TTL_SECONDS: int = 1800
+    _EXPLICIT_CACHE_MIN_TTL_SECONDS: int = 60
+    _EXPLICIT_CACHE_MIN_EST_TOKENS: int = 4096
+    _EXPLICIT_CACHE_REFRESH_MARGIN_SECONDS: int = 60
+    _EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS: int = 1800
+    _EXPLICIT_CACHE_MAX_ENTRIES: int = 64
 
     def __init__(
         self,
@@ -215,14 +225,230 @@ class ProviderGoogleGenAI(Provider):
 
         raise e
 
+    def _get_explicit_cache_state(
+        self,
+    ) -> tuple[
+        dict[tuple[str, str], tuple[str, float]],
+        dict[tuple[str, str], float],
+        asyncio.Lock,
+    ]:
+        """Return lazily initialized explicit context-cache tracking state."""
+        entries = getattr(self, "_explicit_cache_entries", None)
+        if entries is None:
+            entries = {}
+            self._explicit_cache_entries = entries
+        neg_until = getattr(self, "_explicit_cache_negative_until", None)
+        if neg_until is None:
+            neg_until = {}
+            self._explicit_cache_negative_until = neg_until
+        lock = getattr(self, "_explicit_cache_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._explicit_cache_lock = lock
+        return entries, neg_until, lock
+
+    def _explicit_cache_mode(self) -> Literal["off", "auto", "on"]:
+        """Return normalized explicit context-cache mode (default ``"off"``)."""
+        raw = self.provider_config.get("gm_explicit_cache_enabled", "off")
+        if isinstance(raw, bool):
+            return "on" if raw else "off"
+        if isinstance(raw, str):
+            norm = raw.strip().lower()
+            if norm in {"on", "true", "1", "yes"}:
+                return "on"
+            if norm == "auto":
+                return "auto"
+        return "off"
+
+    def _explicit_cache_ttl_seconds(self) -> int:
+        """Return validated explicit context-cache TTL in seconds."""
+        raw = self.provider_config.get(
+            "gm_explicit_cache_ttl", self._EXPLICIT_CACHE_DEFAULT_TTL_SECONDS
+        )
+        try:
+            ttl = int(raw)
+        except (TypeError, ValueError):
+            ttl = self._EXPLICIT_CACHE_DEFAULT_TTL_SECONDS
+        return max(self._EXPLICIT_CACHE_MIN_TTL_SECONDS, ttl)
+
+    def _resolve_include_thoughts(self) -> bool | None:
+        """Resolve opt-in ``include_thoughts`` flag for ``ThinkingConfig``.
+
+        Defaults to ``None`` (unset) when ``gm_include_thoughts`` is ``"off"``
+        or unconfigured so existing upstream behavior is preserved.
+
+        Returns:
+            ``True`` when thoughts should be included, otherwise ``None``.
+        """
+        raw = self.provider_config.get("gm_include_thoughts", "off")
+        if isinstance(raw, bool):
+            return True if raw else None
+        if isinstance(raw, str):
+            norm = raw.strip().lower()
+            if norm in {"on", "true", "1", "yes"}:
+                return True
+            if norm == "auto":
+                settings = getattr(self, "provider_settings", None)
+                if isinstance(settings, dict) and settings.get(
+                    "display_reasoning_text", False
+                ):
+                    return True
+        return None
+
+    @staticmethod
+    def _is_cached_content_error(exc: APIError) -> bool:
+        """Return True when an ``APIError`` indicates a rejected/expired cache."""
+        msg = (exc.message or "").lower()
+        return (
+            "cachedcontent" in msg
+            or "cached_content" in msg
+            or "cached content" in msg
+            or (exc.code in (400, 404, 501) and "cache" in msg)
+        )
+
+    async def _resolve_explicit_cache(
+        self,
+        client,
+        model: str,
+        system_instruction: str | None,
+        tool_list: list[types.Tool] | None,
+        tool_config: types.ToolConfig | None,
+    ) -> tuple[str | None, tuple[str, str] | None]:
+        """Resolve or create a Gemini Explicit Context Cache handle for the prefix.
+
+        Args:
+            client: Active async google-genai client.
+            model: Target Gemini model identifier.
+            system_instruction: Static system prompt.
+            tool_list: Serialized Gemini tools.
+            tool_config: Tool calling configuration.
+
+        Returns:
+            Tuple ``(cached_content_name, cache_key)``, or ``(None, None)`` when
+            explicit caching is disabled, below threshold, or negatively cached.
+        """
+        mode = self._explicit_cache_mode()
+        if mode == "off" or client is None or not hasattr(client, "caches"):
+            return None, None
+        if not system_instruction and not tool_list:
+            return None, None
+
+        prefix_payload = {
+            "system_instruction": system_instruction or "",
+            "tools": [
+                t.model_dump(exclude_none=True, mode="json") for t in (tool_list or [])
+            ],
+            "tool_config": (
+                tool_config.model_dump(exclude_none=True, mode="json")
+                if tool_config is not None
+                else None
+            ),
+        }
+        canonical_json = json.dumps(
+            prefix_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        est_tokens = len(canonical_json.encode("utf-8")) // 4
+        raw_min = self.provider_config.get(
+            "gm_explicit_cache_min_tokens", self._EXPLICIT_CACHE_MIN_EST_TOKENS
+        )
+        try:
+            min_tokens = max(0, int(raw_min))
+        except (TypeError, ValueError):
+            min_tokens = self._EXPLICIT_CACHE_MIN_EST_TOKENS
+        if est_tokens < min_tokens:
+            return None, None
+
+        prefix_hash = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
+        cache_key = (model, prefix_hash)
+        neg_key = (getattr(self, "api_base", None) or "", model)
+        entries, neg_until, lock = self._get_explicit_cache_state()
+
+        now = time.monotonic()
+        if now < neg_until.get(neg_key, 0.0):
+            return None, None
+        existing = entries.get(cache_key)
+        if (
+            existing is not None
+            and now < existing[1] - self._EXPLICIT_CACHE_REFRESH_MARGIN_SECONDS
+        ):
+            return existing[0], cache_key
+
+        async with lock:
+            now = time.monotonic()
+            if now < neg_until.get(neg_key, 0.0):
+                return None, None
+            existing = entries.get(cache_key)
+            if (
+                existing is not None
+                and now < existing[1] - self._EXPLICIT_CACHE_REFRESH_MARGIN_SECONDS
+            ):
+                return existing[0], cache_key
+
+            ttl_seconds = self._explicit_cache_ttl_seconds()
+            try:
+                created = await client.caches.create(
+                    model=model,
+                    config=types.CreateCachedContentConfig(
+                        system_instruction=system_instruction,
+                        tools=cast(types.ToolListUnion | None, tool_list),
+                        tool_config=tool_config,
+                        ttl=f"{ttl_seconds}s",
+                    ),
+                )
+            except Exception as exc:
+                neg_until[neg_key] = (
+                    time.monotonic() + self._EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS
+                )
+                log_fn = logger.info if mode == "auto" else logger.warning
+                log_fn(
+                    "Gemini explicit context cache unavailable for %s (%s); "
+                    "falling back to implicit caching for 30 minutes.",
+                    model,
+                    exc,
+                )
+                return None, None
+
+            cache_name = getattr(created, "name", None)
+            if not isinstance(cache_name, str) or not cache_name:
+                return None, None
+
+            if (
+                len(entries) >= self._EXPLICIT_CACHE_MAX_ENTRIES
+                and cache_key not in entries
+            ):
+                oldest_key = min(entries, key=lambda k: entries[k][1])
+                entries.pop(oldest_key, None)
+            entries[cache_key] = (cache_name, time.monotonic() + ttl_seconds)
+            return cache_name, cache_key
+
+    def _invalidate_explicit_cache(
+        self,
+        cache_key: tuple[str, str] | None,
+        model: str,
+        *,
+        mark_negative: bool = False,
+    ) -> None:
+        """Remove a cached-content handle and optionally mark endpoint negative."""
+        entries, neg_until, _ = self._get_explicit_cache_state()
+        if cache_key is not None:
+            entries.pop(cache_key, None)
+        if mark_negative:
+            neg_key = (getattr(self, "api_base", None) or "", model)
+            neg_until[neg_key] = (
+                time.monotonic() + self._EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS
+            )
+
     async def _prepare_query_config(
         self,
         payloads: dict,
         tools: ToolSet | None = None,
-        tool_choice: Literal["auto", "required"] = "auto",
+        tool_choice: Literal["auto", "required", "none"] = "auto",
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
         conversation_id: str | None = None,
+        *,
+        explicit_cache_client=None,
+        explicit_cache_key_out: list[tuple[str, str] | None] | None = None,
     ) -> types.GenerateContentConfig:
         """Build the shared generation config for regular and streaming requests.
 
@@ -284,6 +510,8 @@ class ProviderGoogleGenAI(Provider):
             combines_tools = has_builtin_tool and (is_gemini_3 or is_gemini_4)
             if tool_choice == "required":
                 mode = types.FunctionCallingConfigMode.ANY
+            elif tool_choice == "none":
+                mode = types.FunctionCallingConfigMode.NONE
             elif combines_tools:
                 mode = types.FunctionCallingConfigMode.VALIDATED
             else:
@@ -312,6 +540,7 @@ class ProviderGoogleGenAI(Provider):
         if not isinstance(extra_body, dict):
             raise ValueError("Gemini custom_extra_body must be a JSON object.")
 
+        include_thoughts = self._resolve_include_thoughts()
         thinking_config = None
         if is_gemini_3 or is_gemini_4:
             thinking_level = extra_body.get("reasoning_effort")
@@ -328,12 +557,13 @@ class ProviderGoogleGenAI(Provider):
                 ),
                 fallback_levels,
             )
+            thinking_kwargs = {}
             if isinstance(thinking_level, str) and (
                 thinking_level := thinking_level.strip().upper()
             ) not in {"", "AUTO"}:
                 if thinking_level in allowed_levels:
-                    thinking_config = types.ThinkingConfig(
-                        thinking_level=types.ThinkingLevel(thinking_level)
+                    thinking_kwargs["thinking_level"] = types.ThinkingLevel(
+                        thinking_level
                     )
                 else:
                     logger.warning(
@@ -341,6 +571,10 @@ class ProviderGoogleGenAI(Provider):
                         thinking_level,
                         model_name,
                     )
+            if include_thoughts is True:
+                thinking_kwargs["include_thoughts"] = True
+            if thinking_kwargs:
+                thinking_config = types.ThinkingConfig(**thinking_kwargs)
 
         sdk_fields = types.GenerateContentConfig.model_fields
         legacy_aliases = {"max_output_tokens": "max_tokens", "stop_sequences": "stop"}
@@ -365,6 +599,19 @@ class ProviderGoogleGenAI(Provider):
         # The adapter owns transport settings and expects a parsed SDK response.
         if "should_return_http_response" in sdk_fields:
             generation_config["should_return_http_response"] = None
+        cached_content_name: str | None = None
+        if explicit_cache_client is not None:
+            cached_content_name, cache_key = await self._resolve_explicit_cache(
+                explicit_cache_client,
+                model,
+                system_instruction,
+                tool_list,
+                tool_config,
+            )
+            if explicit_cache_key_out is not None:
+                explicit_cache_key_out.clear()
+                explicit_cache_key_out.append(cache_key)
+
         conversation_headers = build_conversation_headers(conversation_id)
         generation_config.update(
             http_options=(
@@ -372,10 +619,15 @@ class ProviderGoogleGenAI(Provider):
                 if conversation_headers
                 else None
             ),
-            system_instruction=system_instruction,
+            cached_content=cached_content_name,
+            system_instruction=None if cached_content_name else system_instruction,
             response_modalities=modalities,
-            tools=cast(types.ToolListUnion | None, tool_list),
-            tool_config=tool_config,
+            tools=(
+                None
+                if cached_content_name
+                else cast(types.ToolListUnion | None, tool_list)
+            ),
+            tool_config=None if cached_content_name else tool_config,
             safety_settings=self.safety_settings if self.safety_settings else None,
             thinking_config=thinking_config,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(
@@ -666,13 +918,91 @@ class ProviderGoogleGenAI(Provider):
         """
         prompt_tokens = usage_metadata.prompt_token_count or 0
         cached = usage_metadata.cached_content_token_count or 0
+        tool_prompt_tokens = (
+            getattr(usage_metadata, "tool_use_prompt_token_count", None) or 0
+        )
+        output_tokens = (usage_metadata.candidates_token_count or 0) + (
+            getattr(usage_metadata, "thoughts_token_count", None) or 0
+        )
+        if output_tokens == 0:
+            total_tokens = getattr(usage_metadata, "total_token_count", None) or 0
+            inferred_output = total_tokens - prompt_tokens - tool_prompt_tokens
+            if inferred_output > 0:
+                output_tokens = inferred_output
         return TokenUsage(
-            input_other=prompt_tokens
-            - cached
-            + (getattr(usage_metadata, "tool_use_prompt_token_count", None) or 0),
+            input_other=max(0, prompt_tokens - cached) + tool_prompt_tokens,
             input_cached=cached,
-            output=(usage_metadata.candidates_token_count or 0)
-            + (getattr(usage_metadata, "thoughts_token_count", None) or 0),
+            output=output_tokens,
+        )
+
+    @staticmethod
+    def _merge_usage_metadata(
+        prev: types.GenerateContentResponseUsageMetadata | None,
+        curr: types.GenerateContentResponseUsageMetadata,
+    ) -> types.GenerateContentResponseUsageMetadata:
+        """Carry forward missing fields and keep cumulative usage counts monotonic."""
+        if prev is None:
+            return curr
+        merged: dict[str, int] = {}
+        for field in (
+            "prompt_token_count",
+            "cached_content_token_count",
+            "tool_use_prompt_token_count",
+            "candidates_token_count",
+            "thoughts_token_count",
+            "total_token_count",
+        ):
+            previous = getattr(prev, field, None)
+            if previous is None:
+                continue
+            current = getattr(curr, field, None)
+            if current is None or current < previous:
+                merged[field] = previous
+        if not merged:
+            return curr
+        return curr.model_copy(update=merged)
+
+    @staticmethod
+    def _build_stream_raw_completion(
+        final_chunk: types.GenerateContentResponse | None,
+        *,
+        candidate: types.Candidate | None,
+        response_id: str | None,
+        usage_metadata: types.GenerateContentResponseUsageMetadata | None,
+    ) -> types.GenerateContentResponse | None:
+        """Backfill the final candidate, response_id, and merged usage onto raw_completion."""
+        if (
+            final_chunk is None
+            and candidate is None
+            and response_id is None
+            and usage_metadata is None
+        ):
+            return None
+        updates: dict[str, object] = {}
+        if candidate is not None:
+            updates["candidates"] = [candidate]
+        if response_id is not None:
+            updates["response_id"] = response_id
+        if usage_metadata is not None:
+            updates["usage_metadata"] = usage_metadata
+        if isinstance(final_chunk, types.GenerateContentResponse):
+            return final_chunk.model_copy(update=updates) if updates else final_chunk
+        return types.GenerateContentResponse.model_construct(
+            candidates=(
+                [candidate]
+                if candidate is not None
+                else getattr(final_chunk, "candidates", None)
+            ),
+            response_id=(
+                response_id
+                if response_id is not None
+                else getattr(final_chunk, "response_id", None)
+            ),
+            usage_metadata=(
+                usage_metadata
+                if usage_metadata is not None
+                else getattr(final_chunk, "usage_metadata", None)
+            ),
         )
 
     @staticmethod
@@ -692,27 +1022,8 @@ class ProviderGoogleGenAI(Provider):
             f"response_id={response_id}, finish_reason={finish_reason}"
         )
 
-    def _process_content_parts(
-        self,
-        candidate: types.Candidate,
-        llm_response: LLMResponse,
-        *,
-        validate_output: bool = True,
-    ) -> MessageChain:
-        """处理内容部分并构建消息链"""
-        if not candidate.content:
-            logger.warning(f"Gemini candidate.content is empty: {candidate}")
-            if validate_output:
-                raise EmptyModelOutputError(
-                    "Gemini candidate content is empty. "
-                    f"finish_reason={candidate.finish_reason}"
-                )
-            llm_response.result_chain = MessageChain(chain=[])
-            return llm_response.result_chain
-
-        finish_reason = candidate.finish_reason
-        result_parts: list[types.Part] | None = candidate.content.parts
-
+    @staticmethod
+    def _check_finish_reason(finish_reason: types.FinishReason | None) -> None:
         if finish_reason == types.FinishReason.SAFETY:
             raise Exception("The model output failed Gemini platform safety checks.")
 
@@ -727,6 +1038,29 @@ class ProviderGoogleGenAI(Provider):
         if hasattr(types.FinishReason, "IMAGE_SAFETY"):
             if finish_reason == types.FinishReason.IMAGE_SAFETY:
                 raise Exception("The model output violates Gemini platform policy.")
+
+    def _process_content_parts(
+        self,
+        candidate: types.Candidate,
+        llm_response: LLMResponse,
+        *,
+        validate_output: bool = True,
+    ) -> MessageChain:
+        """处理内容部分并构建消息链"""
+        finish_reason = candidate.finish_reason
+        self._check_finish_reason(finish_reason)
+
+        if not candidate.content:
+            logger.warning(f"Gemini candidate.content is empty: {candidate}")
+            if validate_output:
+                raise EmptyModelOutputError(
+                    "Gemini candidate content is empty. "
+                    f"finish_reason={candidate.finish_reason}"
+                )
+            llm_response.result_chain = MessageChain(chain=[])
+            return llm_response.result_chain
+
+        result_parts: list[types.Part] | None = candidate.content.parts
 
         if not result_parts:
             logger.warning(f"Gemini candidate.content.parts is empty: {candidate}")
@@ -849,9 +1183,12 @@ class ProviderGoogleGenAI(Provider):
 
         conversation = await self._prepare_conversation(payloads)
         recitation_retries = 0
+        use_explicit_cache = self._explicit_cache_mode() != "off"
+        cache_key_holder: list[tuple[str, str] | None] = []
 
         result: types.GenerateContentResponse | None = None
         while True:
+            config: types.GenerateContentConfig | None = None
             try:
                 config = await self._prepare_query_config(
                     payloads,
@@ -860,6 +1197,8 @@ class ProviderGoogleGenAI(Provider):
                     system_instruction,
                     modalities,
                     conversation_id,
+                    explicit_cache_client=client if use_explicit_cache else None,
+                    explicit_cache_key_out=cache_key_holder,
                 )
                 async with chat_request(
                     self,
@@ -900,6 +1239,23 @@ class ProviderGoogleGenAI(Provider):
             except APIError as e:
                 if e.message is None:
                     e.message = ""
+                if (
+                    config is not None
+                    and config.cached_content
+                    and self._is_cached_content_error(e)
+                ):
+                    logger.info(
+                        "Gemini explicit cache %s rejected (%s); retrying inline.",
+                        config.cached_content,
+                        e.message or e.code,
+                    )
+                    self._invalidate_explicit_cache(
+                        cache_key_holder[0] if cache_key_holder else None,
+                        model,
+                        mark_negative=e.code != 404,
+                    )
+                    use_explicit_cache = False
+                    continue
                 if "Developer instruction is not enabled" in e.message:
                     logger.warning(
                         f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
@@ -962,15 +1318,24 @@ class ProviderGoogleGenAI(Provider):
         # Accumulate the complete response text for the final response
         accumulated_text = ""
         accumulated_reasoning = ""
-        final_response = None
+        accumulated_parts: list[types.Part] = []
+        final_chunk: types.GenerateContentResponse | None = None
+        response_id: str | None = None
         tool_response = None
+        completed_response: LLMResponse | None = None
         context_token_usage = None
+        merged_usage_metadata: types.GenerateContentResponseUsageMetadata | None = None
+        finish_reason: types.FinishReason | None = None
+        last_finish_reason: str | None = None
         finished = False
         # Buffer server-side tool parts until a custom tool call is emitted.
         pending_server_side_parts: list[dict] = []
+        use_explicit_cache = self._explicit_cache_mode() != "off"
+        cache_key_holder: list[tuple[str, str] | None] = []
 
         async with AsyncExitStack() as request_stack:
             while True:
+                config: types.GenerateContentConfig | None = None
                 try:
                     config = await self._prepare_query_config(
                         payloads,
@@ -978,6 +1343,8 @@ class ProviderGoogleGenAI(Provider):
                         payloads.get("tool_choice", "auto"),
                         system_instruction,
                         conversation_id=conversation_id,
+                        explicit_cache_client=client if use_explicit_cache else None,
+                        explicit_cache_key_out=cache_key_holder,
                     )
                     result, request = await request_stack.enter_async_context(
                         chat_request(
@@ -998,6 +1365,23 @@ class ProviderGoogleGenAI(Provider):
                 except APIError as e:
                     if e.message is None:
                         e.message = ""
+                    if (
+                        config is not None
+                        and config.cached_content
+                        and self._is_cached_content_error(e)
+                    ):
+                        logger.info(
+                            "Gemini explicit cache %s rejected (%s); retrying inline.",
+                            config.cached_content,
+                            e.message or e.code,
+                        )
+                        self._invalidate_explicit_cache(
+                            cache_key_holder[0] if cache_key_holder else None,
+                            model,
+                            mark_negative=e.code != 404,
+                        )
+                        use_explicit_cache = False
+                        continue
                     if "Developer instruction is not enabled" in e.message:
                         logger.warning(
                             f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
@@ -1013,30 +1397,43 @@ class ProviderGoogleGenAI(Provider):
                     continue
 
             async for chunk in result:
+                request.mark_first_chunk()
                 if chunk.usage_metadata is not None:
-                    request.usage = self._extract_usage(chunk.usage_metadata)
+                    merged_usage_metadata = self._merge_usage_metadata(
+                        merged_usage_metadata, chunk.usage_metadata
+                    )
+                    request.usage = self._extract_usage(merged_usage_metadata)
                     context_token_usage = request.usage.total - (
-                        chunk.usage_metadata.thoughts_token_count or 0
+                        merged_usage_metadata.thoughts_token_count or 0
                     )
                 # Some endpoints send their final usage in a metadata-only frame.
                 if finished:
                     continue
                 llm_response = LLMResponse("assistant", is_chunk=True)
 
+                if chunk.response_id:
+                    response_id = chunk.response_id
                 if not chunk.candidates:
                     logger.warning(f"Gemini stream chunk has empty candidates: {chunk}")
                     continue
-                if not chunk.candidates[0].content:
+                candidate = chunk.candidates[0]
+                if candidate.finish_reason:
+                    finish_reason = candidate.finish_reason
+                    last_finish_reason = str(candidate.finish_reason)
+                if not candidate.content:
                     logger.warning(f"Gemini stream chunk has empty content: {chunk}")
+                    if candidate.finish_reason:
+                        final_chunk = chunk
+                        finished = True
                     continue
 
-                chunk_parts = chunk.candidates[0].content.parts or []
+                chunk_parts = candidate.content.parts or []
 
                 if chunk_parts and any(part.function_call for part in chunk_parts):
                     llm_response = LLMResponse("assistant", is_chunk=False)
                     llm_response.raw_completion = chunk
                     llm_response.result_chain = self._process_content_parts(
-                        chunk.candidates[0],
+                        candidate,
                         llm_response,
                         validate_output=False,
                     )
@@ -1071,6 +1468,10 @@ class ProviderGoogleGenAI(Provider):
                     finished = True
                     continue
 
+                if chunk_parts:
+                    accumulated_parts.extend(chunk_parts)
+                    final_chunk = chunk
+
                 pending_server_side_parts.extend(
                     part.model_dump(exclude_none=True, mode="json")
                     for part in chunk_parts
@@ -1080,8 +1481,8 @@ class ProviderGoogleGenAI(Provider):
                 )
                 _f = False
 
-                # 提取 reasoning content
-                reasoning = self._extract_reasoning_content(chunk.candidates[0])
+                # Extract reasoning content
+                reasoning = self._extract_reasoning_content(candidate)
                 if reasoning:
                     _f = True
                     accumulated_reasoning += reasoning
@@ -1096,49 +1497,141 @@ class ProviderGoogleGenAI(Provider):
                     request.mark_first_token()
                     yield llm_response
 
-                if chunk.candidates[0].finish_reason:
-                    # Process the final chunk for potential tool calls or other content
-                    if chunk.candidates[0].content.parts:
-                        final_response = LLMResponse("assistant", is_chunk=False)
-                        final_response.raw_completion = chunk
-                        final_response.result_chain = self._process_content_parts(
-                            chunk.candidates[0],
-                            final_response,
-                            validate_output=False,
-                        )
-                        final_response.id = chunk.response_id
+                if candidate.finish_reason:
+                    final_chunk = chunk
                     finished = True
 
-        if tool_response is not None:
-            tool_response.usage = request.usage
-            tool_response.context_token_usage = context_token_usage
-            yield tool_response
-            return
+            # Validate and finalize inside request_stack so EmptyModelOutputError
+            # marks the ChatAttempt as status='error' and output-token fallback
+            # is captured in chat_request_stats before the stack exits.
+            if tool_response is not None:
+                if merged_usage_metadata is not None or response_id is not None:
+                    tool_response.raw_completion = self._build_stream_raw_completion(
+                        tool_response.raw_completion,
+                        candidate=None,
+                        response_id=response_id,
+                        usage_metadata=merged_usage_metadata,
+                    )
+                completed_response = tool_response
+            else:
+                final_candidate: types.Candidate | None = None
+                if accumulated_parts or finish_reason is not None:
+                    base_candidate = (
+                        final_chunk.candidates[0]
+                        if final_chunk is not None
+                        and getattr(final_chunk, "candidates", None)
+                        else None
+                    )
+                    content = (
+                        types.Content.model_construct(
+                            role="model", parts=accumulated_parts
+                        )
+                        if accumulated_parts
+                        else None
+                    )
+                    if isinstance(base_candidate, types.Candidate):
+                        final_candidate = base_candidate.model_copy(
+                            update={
+                                "content": content,
+                                "finish_reason": finish_reason,
+                            }
+                        )
+                    else:
+                        final_candidate = types.Candidate.model_construct(
+                            content=content,
+                            finish_reason=finish_reason,
+                        )
+                final_response = LLMResponse("assistant", is_chunk=False)
+                final_response.raw_completion = self._build_stream_raw_completion(
+                    final_chunk,
+                    candidate=final_candidate,
+                    response_id=response_id,
+                    usage_metadata=merged_usage_metadata,
+                )
+                if response_id is not None:
+                    final_response.id = response_id
+                if final_candidate is not None:
+                    final_response.result_chain = self._process_content_parts(
+                        final_candidate,
+                        final_response,
+                        validate_output=False,
+                    )
+                if accumulated_reasoning:
+                    final_response.reasoning_content = accumulated_reasoning
+                if accumulated_text and not any(
+                    not isinstance(part, Comp.Plain)
+                    for part in (
+                        final_response.result_chain.chain
+                        if final_response.result_chain
+                        else []
+                    )
+                ):
+                    final_response.result_chain = MessageChain(
+                        chain=[Comp.Plain(accumulated_text)],
+                    )
+                self._ensure_usable_response(
+                    final_response,
+                    response_id=getattr(final_response, "id", None),
+                    finish_reason=last_finish_reason,
+                )
+                completed_response = final_response
 
-        # Yield final complete response with accumulated text
-        if not final_response:
-            final_response = LLMResponse("assistant", is_chunk=False)
+            if request.usage is not None and request.usage.output == 0:
+                visible_text = completed_response.completion_text or ""
+                reasoning_text = completed_response.reasoning_content or ""
+                has_tool_calls = bool(completed_response.tools_call_name)
+                if visible_text.strip() or reasoning_text.strip() or has_tool_calls:
+                    counter = EstimateTokenCounter()
+                    visible_est = counter._estimate_tokens(visible_text)
+                    if has_tool_calls:
+                        tool_json = json.dumps(
+                            [
+                                {"name": n, "args": a}
+                                for n, a in zip(
+                                    completed_response.tools_call_name,
+                                    completed_response.tools_call_args,
+                                )
+                            ],
+                            ensure_ascii=False,
+                        )
+                        visible_est += counter._estimate_tokens(tool_json)
+                    reasoning_est = counter._estimate_tokens(reasoning_text)
+                    estimated_output = max(1, visible_est + reasoning_est)
+                    estimated_visible = (
+                        max(1, visible_est)
+                        if (visible_text.strip() or has_tool_calls)
+                        else 0
+                    )
+                    request.usage = TokenUsage(
+                        input_other=request.usage.input_other,
+                        input_cached=request.usage.input_cached,
+                        output=estimated_output,
+                    )
+                    context_token_usage = request.usage.input + estimated_visible
+                    logger.debug(
+                        "Gemini stream relay reported 0 output tokens despite non-empty "
+                        "output; estimated %d output tokens locally.",
+                        estimated_output,
+                    )
 
-        final_response.usage = request.usage
-        final_response.context_token_usage = context_token_usage
+            if (
+                request.time_to_first_chunk is not None
+                and request.time_to_first_token is not None
+                and (request.time_to_first_token - request.time_to_first_chunk) >= 1.0
+            ):
+                logger.debug(
+                    "Gemini stream TTFT breakdown: first_chunk=%.2fs, first_token=%.2fs "
+                    "(hidden thinking/buffer gap=%.2fs).",
+                    request.time_to_first_chunk,
+                    request.time_to_first_token,
+                    request.time_to_first_token - request.time_to_first_chunk,
+                )
 
-        # Set the complete accumulated reasoning in the final response
-        if accumulated_reasoning:
-            final_response.reasoning_content = accumulated_reasoning
+            completed_response.usage = request.usage
+            completed_response.context_token_usage = context_token_usage
 
-        # Set the complete accumulated text in the final response
-        if accumulated_text:
-            final_response.result_chain = MessageChain(
-                chain=[Comp.Plain(accumulated_text)],
-            )
-
-        self._ensure_usable_response(
-            final_response,
-            response_id=getattr(final_response, "id", None),
-            finish_reason=None,
-        )
-
-        yield final_response
+        assert completed_response is not None
+        yield completed_response
 
     async def text_chat(
         self,
@@ -1152,7 +1645,7 @@ class ProviderGoogleGenAI(Provider):
         tool_calls_result=None,
         model=None,
         extra_user_content_parts=None,
-        tool_choice: Literal["auto", "required"] = "auto",
+        tool_choice: Literal["auto", "required", "none"] = "auto",
         request_max_retries: int | None = None,
         **kwargs,
     ) -> LLMResponse:
@@ -1228,12 +1721,31 @@ class ProviderGoogleGenAI(Provider):
         system_prompt=None,
         tool_calls_result=None,
         model=None,
-        tool_choice: Literal["auto", "required"] = "auto",
+        tool_choice: Literal["auto", "required", "none"] = "auto",
         request_max_retries: int | None = None,
         *,
         extra_user_content_parts=None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
+        if not self.should_use_streaming(True):
+            response = await self.text_chat(
+                prompt=prompt,
+                session_id=session_id,
+                image_urls=image_urls,
+                audio_urls=audio_urls,
+                func_tool=func_tool,
+                contexts=contexts,
+                system_prompt=system_prompt,
+                tool_calls_result=tool_calls_result,
+                model=model,
+                extra_user_content_parts=extra_user_content_parts,
+                tool_choice=tool_choice,
+                request_max_retries=request_max_retries,
+                **kwargs,
+            )
+            yield response
+            return
+
         conversation_id = kwargs.pop("conversation_id", None)
         if contexts is None:
             contexts = []
@@ -1275,6 +1787,8 @@ class ProviderGoogleGenAI(Provider):
         for _ in range(retry):
             request_key = self.chosen_api_key
             request_client = self.client
+            emitted_any = False
+            completed = False
             try:
                 query_kwargs = {}
                 if conversation_id:
@@ -1289,8 +1803,43 @@ class ProviderGoogleGenAI(Provider):
                     )
                 ) as responses:
                     async for response in responses:
+                        emitted_any = True
+                        if not response.is_chunk:
+                            completed = True
                         yield response
+                if completed:
+                    self.record_stream_health(empty_output=False)
                 break
+            except EmptyModelOutputError:
+                if not emitted_any:
+                    self.record_stream_health(empty_output=True)
+                    if self.resolve_streaming_mode() == "auto":
+                        logger.warning(
+                            "Gemini stream returned empty output on %s in auto streaming "
+                            "mode; retrying single request non-streaming.",
+                            model,
+                        )
+                        fallback_kwargs = dict(kwargs)
+                        if conversation_id:
+                            fallback_kwargs["conversation_id"] = conversation_id
+                        recovered = await self.text_chat(
+                            prompt=prompt,
+                            session_id=session_id,
+                            image_urls=image_urls,
+                            audio_urls=audio_urls,
+                            func_tool=func_tool,
+                            contexts=contexts,
+                            system_prompt=system_prompt,
+                            tool_calls_result=tool_calls_result,
+                            model=model,
+                            extra_user_content_parts=extra_user_content_parts,
+                            tool_choice=tool_choice,
+                            request_max_retries=request_max_retries,
+                            **fallback_kwargs,
+                        )
+                        yield recovered
+                        return
+                raise
             except APIError as e:
                 if await self._handle_api_error(e, keys, request_key):
                     continue
@@ -1464,3 +2013,9 @@ class ProviderGoogleGenAI(Provider):
 
         await self._close_httpx_client(self._http_client)
         self._http_client = None
+        entries = getattr(self, "_explicit_cache_entries", None)
+        if isinstance(entries, dict):
+            entries.clear()
+        neg_until = getattr(self, "_explicit_cache_negative_until", None)
+        if isinstance(neg_until, dict):
+            neg_until.clear()

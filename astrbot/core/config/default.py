@@ -1362,6 +1362,9 @@ CONFIG_METADATA_2 = {
                             "sexually_explicit": "BLOCK_MEDIUM_AND_ABOVE",
                             "dangerous_content": "BLOCK_MEDIUM_AND_ABOVE",
                         },
+                        "gm_include_thoughts": "off",
+                        "gm_explicit_cache_enabled": "off",
+                        "gm_explicit_cache_ttl": 1800,
                         "proxy": "",
                     },
                     "Anthropic": {
@@ -2797,6 +2800,34 @@ CONFIG_METADATA_2 = {
                     # Keep the removed legacy key invisible so saved Gemini configs
                     # do not render a raw fallback input in the dashboard.
                     "gm_thinking_config": {"invisible": True},
+                    "gm_include_thoughts": {
+                        "description": "返回思考过程文本",
+                        "type": "string",
+                        "options": ["off", "auto", "on"],
+                        "labels": [
+                            "关闭（默认）",
+                            "自动（开启显示思考内容时启用）",
+                            "开启",
+                        ],
+                        "hint": "控制是否在 Gemini 思考请求中附带 includeThoughts。默认关闭以保持上游行为；设为自动时，仅在开启「显示思考内容」后请求思考摘要文本。",
+                    },
+                    "gm_explicit_cache_enabled": {
+                        "description": "启用 Gemini 显式上下文缓存",
+                        "type": "string",
+                        "options": ["off", "auto", "on"],
+                        "labels": [
+                            "关闭（仅隐式缓存）",
+                            "自动（不支持时 30 分钟自动降级）",
+                            "开启",
+                        ],
+                        "hint": "对超过 4096 Token 的稳定系统提示词与工具定义创建 Gemini 显式上下文缓存（CachedContent）；若接口不支持，将自动降级为隐式缓存并在 30 分钟内跳过探测。默认关闭。",
+                    },
+                    "gm_explicit_cache_ttl": {
+                        "description": "Gemini 显式缓存有效期（秒）",
+                        "type": "int",
+                        "integer": True,
+                        "hint": "显式上下文缓存的存活时间（秒），默认 1800（30 分钟），最低 60 秒。",
+                    },
                     "anth_thinking_config": {
                         "description": "思考配置",
                         "type": "object",
@@ -3117,6 +3148,18 @@ CONFIG_METADATA_2 = {
                         "description": "模型上下文窗口大小",
                         "type": "int",
                         "hint": "最大允许的上下文 Token 数。需要小于或等于模型最长上下文。",
+                    },
+                    "streaming_mode": {
+                        "description": "流式输出策略",
+                        "type": "string",
+                        "options": ["inherit", "force_on", "force_off", "auto"],
+                        "labels": [
+                            "继承全局设置（默认）",
+                            "强制流式",
+                            "强制非流式",
+                            "自动（后台非流式 + 空流自动降级）",
+                        ],
+                        "hint": "按模型提供商粒度覆盖全局流式输出开关。默认继承全局设置；设为自动时，前台聊天保持流式，后台插件任务走非流式，且遇到空 SSE 流时单次自动回退非流式并在连续故障时短暂冷却。",
                     },
                     "dify_api_key": {
                         "description": "API Key",

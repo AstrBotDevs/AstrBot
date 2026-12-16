@@ -700,13 +700,23 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
 
         try:
+            raw_effective_streaming = (
+                self.provider.should_use_streaming(streaming)
+                if hasattr(self.provider, "should_use_streaming")
+                else streaming
+            )
+            effective_streaming = (
+                raw_effective_streaming
+                if isinstance(raw_effective_streaming, bool)
+                else streaming
+            )
             if self._events.active:
                 await self._events.emit(
                     RequestStarted(
                         request_id=request_id,
                         provider_id=self.provider.provider_config.get("id"),
                         model=payload.get("model") or self.provider.get_model(),
-                        streaming=streaming,
+                        streaming=effective_streaming,
                     )
                 )
             if self._is_stop_requested():
@@ -714,7 +724,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 return
             if self._steering_signal.is_set():
                 raise _ModelInterruptedBySteering
-            if streaming:
+            if effective_streaming:
                 stream = iterate_in_task(self.provider.text_chat_stream(**payload))
                 try:
                     while True:

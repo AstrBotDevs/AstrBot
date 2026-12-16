@@ -1809,6 +1809,28 @@
           "hint": "Content that promotes, encourages, or assists harmful behavior"
         }
       },
+      "gm_include_thoughts": {
+        "description": "Include Thought Summaries",
+        "hint": "Controls whether includeThoughts is requested in Gemini ThinkingConfig. Defaults to off to preserve existing behavior; auto enables it only when display_reasoning_text is enabled.",
+        "labels": [
+          "Off (default)",
+          "Auto (enable when displaying reasoning)",
+          "On"
+        ]
+      },
+      "gm_explicit_cache_enabled": {
+        "description": "Gemini Explicit Context Cache",
+        "hint": "Creates Gemini CachedContent objects for stable system prompts and tool definitions above 4096 estimated tokens. Automatically falls back to implicit caching for 30 minutes if unsupported. Defaults to off.",
+        "labels": [
+          "Off (implicit cache only)",
+          "Auto (fallback for 30 min if unsupported)",
+          "On"
+        ]
+      },
+      "gm_explicit_cache_ttl": {
+        "description": "Gemini Explicit Cache TTL (seconds)",
+        "hint": "Time-to-live in seconds for Gemini explicit context caches. Default: 1800 (30 minutes), minimum: 60."
+      },
       "anth_thinking_config": {
         "description": "Thinking Config",
         "type": {
@@ -2029,6 +2051,16 @@
       "max_context_tokens": {
         "description": "Model context window size",
         "hint": "Maximum number of context tokens allowed. Must not exceed the model's maximum context length."
+      },
+      "streaming_mode": {
+        "description": "Streaming Mode",
+        "hint": "Per-provider override for the global streaming setting. Defaults to inherit; auto keeps foreground chat streaming while routing background plugin tasks non-streaming and recovering from empty SSE streams.",
+        "labels": [
+          "Inherit global setting (default)",
+          "Force streaming",
+          "Force non-streaming",
+          "Auto (non-streaming background + empty-stream recovery)"
+        ]
       },
       "dify_api_key": {
         "description": "API Key",
