@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import inspect
 import json
 import time
 import traceback
@@ -1878,15 +1879,39 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                     continue
 
-                valid_params = {}  # 参数过滤：只传递函数实际需要的参数
+                valid_params = {}
 
-                # 获取实际的 handler 函数
-                if func_tool.handler:
+                # Unwrap permission-guarded tools whose real handler lives on _wrapped.
+                real_handler = func_tool.handler or getattr(
+                    getattr(func_tool, "_wrapped", None), "handler", None
+                )
+                if real_handler:
                     logger.debug(
                         f"工具 {func_tool_name} 期望的参数: {func_tool.parameters}",
                     )
-                    if func_tool.parameters and func_tool.parameters.get("properties"):
-                        expected_params = set(func_tool.parameters["properties"].keys())
+                    accepts_var_kwargs = False
+                    try:
+                        accepts_var_kwargs = any(
+                            param.kind is inspect.Parameter.VAR_KEYWORD
+                            for param in inspect.signature(
+                                real_handler
+                            ).parameters.values()
+                        )
+                    except (TypeError, ValueError):
+                        accepts_var_kwargs = False
+
+                    params_schema = (
+                        func_tool.parameters
+                        if isinstance(func_tool.parameters, dict)
+                        else {}
+                    )
+                    if (
+                        accepts_var_kwargs
+                        and params_schema.get("additionalProperties") is not False
+                    ):
+                        valid_params = func_tool_args
+                    elif params_schema.get("properties"):
+                        expected_params = set(params_schema["properties"].keys())
 
                         valid_params = {
                             k: v
@@ -1894,7 +1919,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             if k in expected_params
                         }
 
-                    # 记录被忽略的参数
                     ignored_params = set(func_tool_args.keys()) - set(
                         valid_params.keys(),
                     )
@@ -1903,7 +1927,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             f"工具 {func_tool_name} 忽略非期望参数: {ignored_params}",
                         )
                 else:
-                    # 如果没有 handler（如 MCP 工具），使用所有参数
+                    # Tools without a Python handler (such as MCP tools) accept all args.
                     valid_params = func_tool_args
 
                 try:

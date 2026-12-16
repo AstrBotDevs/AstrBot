@@ -3407,6 +3407,52 @@ async def test_running_tool_returns_its_real_result_before_steering(
     wakeup.assert_not_awaited()
 
 
+async def _strict_demo_handler(event, target: str):
+    return target
+
+
+async def _dynamic_demo_handler(event, target: str, **kwargs):
+    return target
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler", "schema_extra", "expected_args"),
+    [
+        (_strict_demo_handler, {"additionalProperties": True}, {"target": "x"}),
+        (_dynamic_demo_handler, {"additionalProperties": {}}, {"target": "x", "_": True}),
+        (_dynamic_demo_handler, {"additionalProperties": False}, {"target": "x"}),
+        (None, {}, {"target": "x", "_": True}),
+    ],
+    ids=["strict_filtered", "kwargs_open", "kwargs_closed", "mcp_passthrough"],
+)
+async def test_permission_guarded_tool_args_filtered_by_wrapped_handler(
+    runner, mock_tool_executor, mock_hooks, handler, schema_extra, expected_args
+):
+    from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
+
+    guarded = _PermissionGuardedTool(
+        FunctionTool(
+            name="demo_tool",
+            description="demo",
+            parameters={"type": "object", "properties": {"target": {"type": "string"}}, **schema_extra},
+            handler=handler,
+        ),
+        MagicMock(),
+    )
+    await runner.reset(
+        provider=MockToolCallProvider("demo_tool", {"target": "x", "_": True}),
+        request=ProviderRequest(prompt="hi", func_tool=ToolSet(tools=[guarded]), contexts=[]),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    events = await collect_events(runner.step())
+    started = [e for e in events if e.type == "tool.started"]
+    assert len(started) == 1 and started[0].arguments == expected_args
+
+
 @pytest.mark.asyncio
 async def test_append_tool_result_images_bounds_size_and_keeps_original(
     runner, mock_provider, tmp_path, monkeypatch
