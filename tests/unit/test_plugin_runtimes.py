@@ -48,7 +48,8 @@ async def manager(temp_data_dir, monkeypatch, mock_context, resource_preferences
     monkeypatch.setattr(star_handlers_registry, "_handlers", [])
     monkeypatch.setattr(star_handlers_registry, "star_handlers_map", {})
     monkeypatch.setattr(
-        "astrbot.core.star.star_manager.sync_command_configs", AsyncMock(return_value={})
+        "astrbot.core.star.star_manager.sync_command_configs",
+        AsyncMock(return_value={}),
     )
     monkeypatch.setattr(
         "astrbot.core.star.runtime.sdk._asset_root",
@@ -231,6 +232,7 @@ async def test_background_start_defers_native_consumer_until_sdk_is_ready(
 ):
     """Preserve commands and dependent startup across a provider replacement."""
     from astrbot.core.star import command_management
+    from astrbot.core.star.sdk_bridge.venv import ensure_plugin_venv
 
     await temp_db.initialize()
     monkeypatch.setattr(command_management, "db_helper", temp_db)
@@ -277,6 +279,7 @@ class Main(Star):
     async def prepare_env(directory, logger):
         preparing.set()
         await release.wait()
+        return await ensure_plugin_venv(directory, logger)
 
     monkeypatch.setattr("astrbot.core.star.runtime.sdk.ensure_plugin_venv", prepare_env)
     handlers = star_handlers_registry.get_handlers_by_module_name

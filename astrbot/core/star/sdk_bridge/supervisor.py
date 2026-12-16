@@ -73,7 +73,7 @@ class RunnerSupervisor:
 
         Args:
             plugin_root: Plugin directory the runner loads.
-            python_executable: Plugin venv python, or None for the core one.
+            python_executable: Local plugin venv Python, or None for an external Runner.
             env: Extra environment for the runner (over the whitelist).
             grants: Capability grants passed to every start.
             config: Plugin config passed to every start.

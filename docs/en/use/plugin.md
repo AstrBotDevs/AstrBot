@@ -69,7 +69,9 @@ The dialog groups SDK permissions under **Special permissions** and **Basic perm
 - **Special permissions** list actions that can affect other plugins. For example, you can install a plugin that requires `plugin.reload` even when the host allows no reload targets. Installation leaves the list of allowed targets unchanged.
 - **Basic permissions** include the plugin’s declared basic capabilities and the default permissions for plugin storage and attachment transfers.
 
-AstrBot waits for confirmation before installing dependencies or starting the plugin. Going back, cancelling, or leaving the decision unanswered for ten minutes discards the staged package. Local SDK plugins run in a separate process over stdio and can still access files and networks allowed by the operating system. After installation, check **Installed** for loading errors.
+AstrBot waits for confirmation before installing dependencies or starting the plugin. Going back, cancelling, or leaving the decision unanswered for ten minutes discards the staged package.
+
+Each local SDK plugin runs in its own process and Python virtual environment. AstrBot installs the SDK and the plugin's dependencies there. By default, the SDK version matches Core's. The first installation may need network access to download packages missing from the local cache. After installation, check **Installed** for loading errors.
 
 If the plugin card is marked **Failed to load**, read the error on the card and follow the [troubleshooting advice](#troubleshooting).
 
@@ -98,7 +100,7 @@ The market is a place to discover and install community plugins. Installed plugi
 The market provides search and sorting. Category options come from the selected market source. Beginners can usually use the **default plugin source**. If needed, use plugin source management to add or switch custom sources. A source determines the plugin list you browse; adding a source does not install all its plugins.
 
 ::: warning Understand the source before installing
-Plugins run in AstrBot's Python environment. Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. Agent local isolation settings restrict agent execution; they do not automatically isolate arbitrary plugin code.
+Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. In-process plugins share Core's Python environment. A local SDK plugin's virtual environment isolates Python packages, but the plugin can still access files and networks allowed by the operating system. Agent local isolation settings apply to agent execution and do not automatically restrict plugin code.
 :::
 
 For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). See [Publishing Plugins](../dev/star/plugin-publish.md) for the full process.
@@ -198,7 +200,8 @@ For URL installations, check the repository address. For file installations, che
 
 The **Failed to Load Plugins** panel at the top of **Installed** lists the affected plugins and their errors. You can also read the error on a card marked **Failed to load** or open **Data & Logs → Logs** for details.
 
-- **Missing Python dependency**: install the dependency as documented by the plugin. The logs page also provides a Pip package installation option. Install into the Python environment actually running AstrBot; with Docker, installing only on the host is insufficient.
+- If a **local SDK plugin** reports a missing Python package, check that AstrBot can reach the package source. Installing a package in Core's environment does not make it available to the plugin. If the author omitted a dependency, ask them to add it and reload the updated plugin.
+- If an **in-process plugin** reports a missing Python package, follow the plugin's instructions to install it in the environment running AstrBot. You can use the Pip installation option on the logs page. For Docker deployments, install it inside the container.
 - **Missing external program or service**: configure the required program, account, or service according to the plugin documentation.
 - **Code errors or incompatible versions**: check the plugin and AstrBot versions, review known issues, and contact the author if necessary.
 

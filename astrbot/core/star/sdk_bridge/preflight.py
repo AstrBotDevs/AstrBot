@@ -7,7 +7,6 @@ from importlib.machinery import all_suffixes
 from importlib.metadata import distributions
 from pathlib import Path
 
-from astrbot_sdk import __version__ as sdk_version
 from astrbot_sdk.errors import InvalidPluginMetadata, InvalidRequest
 from astrbot_sdk.runtime.compatibility import check_sdk_version
 from astrbot_sdk.runtime.metadata import load_metadata
@@ -43,18 +42,15 @@ async def prepare_sdk_installation(plugin_root: Path, *, installation: str) -> N
 
     try:
         python = await ensure_plugin_venv(plugin_root, installation=installation)
-        version = sdk_version
-        if python is not None:
-            # A plugin-local SDK package takes precedence over the Core copy.
-            # Read dist-info without starting the interpreter or executing .pth files.
-            base = str(python.parent.parent)
-            library = sysconfig.get_path(
-                "purelib", scheme="venv", vars={"base": base, "platbase": base}
-            )
-            local = next(distributions(name="astrbot-sdk", path=[library]), None)
-            if local is not None:
-                version = local.version
-        check_sdk_version(version, SUPPORTED_SDK_VERSIONS, logger=logger)
+        # Read the venv's dist-info without executing plugin code or .pth files.
+        base = str(python.parent.parent)
+        library = sysconfig.get_path(
+            "purelib", scheme="venv", vars={"base": base, "platbase": base}
+        )
+        sdk = next(distributions(name="astrbot-sdk", path=[library]), None)
+        if sdk is None:
+            raise InvalidRequest("The plugin environment is missing astrbot-sdk.")
+        check_sdk_version(sdk.version, SUPPORTED_SDK_VERSIONS, logger=logger)
     except InvalidRequest as exc:
         raise ValueError(str(exc)) from exc
     except (OSError, RuntimeError, ValueError, TypeError) as exc:
