@@ -394,6 +394,13 @@ export const useExtensionPage = (initialTab = "installed") => {
     return Math.ceil(sortedPlugins.value.length / displayItemsPerPage);
   });
 
+  watch(totalPages, (pageCount) => {
+    const lastPage = Math.max(1, pageCount);
+    if (currentPage.value > lastPage) {
+      currentPage.value = lastPage;
+    }
+  });
+
   const paginatedPlugins = computed(() => {
     const start = (currentPage.value - 1) * displayItemsPerPage;
     const end = start + displayItemsPerPage;
