@@ -900,8 +900,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 ) as responses:
                                     async for resp in responses:
                                         if resp.is_chunk:
-                                            has_stream_output = True
-                                            stream_emitted = True
+                                            if (
+                                                resp.completion_text
+                                                or resp.reasoning_content
+                                                or (
+                                                    resp.result_chain
+                                                    and resp.result_chain.chain
+                                                )
+                                            ):
+                                                has_stream_output = True
+                                                stream_emitted = True
                                             yield resp
                                             continue
 
