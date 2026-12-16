@@ -14,8 +14,7 @@ CUSTOM_TEMPLATE = "<html>\n<body>customized by user</body>\n</html>\n"
 def test_default_template_preserves_soft_breaks_and_fits_display_math() -> None:
     """Verify the default template keeps Markdown and wide-math layout safe."""
     template_path = (
-        Path(__file__).parents[1]
-        / "astrbot/core/utils/t2i/template/base.html"
+        Path(__file__).parents[1] / "astrbot/core/utils/t2i/template/base.html"
     )
     template = template_path.read_text(encoding="utf-8")
 
@@ -32,6 +31,26 @@ def test_default_template_preserves_soft_breaks_and_fits_display_math() -> None:
     assert "overflow-x: auto;" in math_rule.group("body")
     assert 'querySelectorAll(".katex-display")' in template
     assert "renderedWidth > availableWidth" in template
+
+
+@pytest.mark.parametrize(
+    "template_name",
+    ["astrbot_powershell.html", "astrbot_vitepress.html", "base.html"],
+)
+def test_default_templates_render_bold_labels_directly_before_text(
+    template_name: str,
+) -> None:
+    """Verify bundled templates tolerate bold labels followed by text without a space."""
+    template_path = (
+        Path(__file__).parents[1] / "astrbot/core/utils/t2i/template" / template_name
+    )
+    template = template_path.read_text(encoding="utf-8")
+
+    template_manager.validate_template_content(template, strict=True)
+    assert (
+        'src="https://cdn.jsdelivr.net/npm/marked@16.4.2/lib/marked.umd.js"' in template
+    )
+    assert "emStrongMask(src)" in template
 
 
 @pytest.mark.parametrize(
