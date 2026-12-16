@@ -3557,3 +3557,170 @@ async def test_append_tool_result_images_bounds_size_and_keeps_original(
         "original 2000x400" in t and "multiply coordinates by" in t for t in texts
     )
     assert any(bad.file_path in t and "omitted:" in t for t in texts)
+
+
+class _StreamingOnlyProvider(MockProvider):
+    """Provider that only answers through text_chat_stream."""
+
+    def __init__(self):
+        super().__init__()
+        self.stream_calls = 0
+        self.text_calls = 0
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.text_calls += 1
+        return LLMResponse(role="assistant", completion_text="non-stream")
+
+    async def text_chat_stream(self, **kwargs):
+        self.stream_calls += 1
+        yield LLMResponse(
+            role="assistant",
+            completion_text="partial chunk ",
+            is_chunk=True,
+        )
+        yield LLMResponse(
+            role="assistant",
+            completion_text="streamed final answer",
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+
+class _NoStreamProvider(MockProvider):
+    """Provider that does not implement text_chat_stream."""
+
+    def __init__(self):
+        super().__init__()
+        self.text_calls = 0
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.text_calls += 1
+        return LLMResponse(
+            role="assistant",
+            completion_text="non-stream answer",
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+    async def text_chat_stream(self, **kwargs):
+        raise NotImplementedError
+        yield  # pragma: no cover
+
+
+@pytest.mark.asyncio
+async def test_non_streaming_request_uses_provider_stream(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    """Even when the reply is not streamed to the user, the provider call streams."""
+    provider = _StreamingOnlyProvider()
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    responses = await collect_events(runner.step_until_done(2))
+
+    assert provider.stream_calls == 1
+    assert provider.text_calls == 0
+    assert runner.done()
+    assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
+    assert assistant[-1].content == [TextPart(text="streamed final answer")]
+    # Chunks are drained internally; the caller only sees the completed message.
+    assert not [r for r in responses if r.type == "text.delta"]
+
+
+@pytest.mark.asyncio
+async def test_non_streaming_request_falls_back_when_stream_unsupported(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    """Providers without streaming support still use text_chat."""
+    provider = _NoStreamProvider()
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    await collect_events(runner.step_until_done(2))
+
+    assert provider.text_calls == 1
+    assert runner.done()
+    assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
+    assert assistant[-1].content == [TextPart(text="non-stream answer")]
+
+
+class _SlowThinkingProvider(MockProvider):
+    """Long-thinking model behind a gateway with a first-byte timeout.
+
+    A non-streaming request sends nothing until the full reply is ready, so a
+    gateway like Cloudflare (60s first-response limit) cuts the request off.
+    The streaming API sends frames while the model is still thinking.
+    """
+
+    def __init__(
+        self, think_seconds: float = 0.2, first_byte_timeout: float = 0.05
+    ):
+        super().__init__()
+        self.think_seconds = think_seconds
+        self.first_byte_timeout = first_byte_timeout
+        self.stream_calls = 0
+
+    async def _think(self) -> None:
+        await asyncio.sleep(self.think_seconds)
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        try:
+            await asyncio.wait_for(self._think(), timeout=self.first_byte_timeout)
+        except TimeoutError as exc:
+            raise TimeoutError(
+                "gateway first-byte timeout while model was thinking"
+            ) from exc
+        return LLMResponse(
+            role="assistant",
+            completion_text="answer after long thinking",
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+    async def text_chat_stream(self, **kwargs):
+        self.stream_calls += 1
+        # The first frame reaches the gateway right away, keeping the request alive.
+        yield LLMResponse(
+            role="assistant",
+            reasoning_content="thinking...",
+            is_chunk=True,
+        )
+        await self._think()
+        yield LLMResponse(
+            role="assistant",
+            completion_text="answer after long thinking",
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+
+@pytest.mark.asyncio
+async def test_non_streaming_output_avoids_gateway_first_byte_timeout(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    """A long-thinking model must not be cut off by a gateway first-byte timeout."""
+    provider = _SlowThinkingProvider()
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    await collect_events(runner.step_until_done(2))
+
+    assert provider.stream_calls == 1
+    assert runner.done()
+    assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
+    assert assistant[-1].content == [TextPart(text="answer after long thinking")]
+
+    # The non-streaming API would be cut off while waiting for the full reply.
+    with pytest.raises(TimeoutError):
+        await provider.text_chat()
