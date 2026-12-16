@@ -73,7 +73,7 @@ def _cached_profiles(base: Path) -> dict[str, list[str]]:
 
 
 class EnvironmentPlanner:
-    """Plan groups within one explicit Host trust boundary and Python target."""
+    """Group compatible dependency sets for the current Python interpreter."""
 
     def __init__(self) -> None:
         self._limit = asyncio.Semaphore(4)
@@ -82,7 +82,7 @@ class EnvironmentPlanner:
         """Pack compatible local installations into groups of at most five.
 
         Args:
-            roots: Eligible installations in a single Host-defined trust domain.
+            roots: Eligible local installations with identical plugin prerequisites.
 
         Returns:
             Member paths and prepared Python executable per shared group.
@@ -249,7 +249,7 @@ class EnvironmentPlanner:
         """Retire stale group environments once per clean full startup.
 
         Args:
-            keep: Interpreter paths for every planned or active trust domain.
+            keep: Interpreter paths for all planned or active groups.
         """
         base = Path(venv.get_astrbot_data_path()) / "sdk_runner_venvs"
         if base.is_symlink() or not base.is_dir():

@@ -174,6 +174,8 @@ async def test_background_start_limits_local_runners_and_cancels_pending_work(
         write_sdk_plugin(
             root / f"local_{i}",
             "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
+            # Keep all five on the dedicated environment preparation path.
+            capabilities=[{"id": "plugin.reload"}],
         )
     (Path(manager.plugin_config_path) / "sdk_bridge_external.json").write_text(
         json.dumps(
@@ -612,7 +614,7 @@ async def test_sdk_new_permission_and_failed_start_restore_old_runner(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["reload", "crash", "retry"])
-async def test_trusted_sdk_runner_lifecycle(
+async def test_automatic_sdk_runner_grouping(
     manager, temp_data_dir, monkeypatch, action
 ):
     """Exercise independent dispatch, member reload and recovery in real processes."""
@@ -622,11 +624,10 @@ async def test_trusted_sdk_runner_lifecycle(
         "astrbot.core.star.sdk_bridge.venv.get_astrbot_data_path",
         lambda: str(temp_data_dir),
     )
-    policy = {}
     names = ["alpha", "beta", "other"]
     for name in names:
         capabilities = [{"id": "message.receive"}]
-        if name == "other" and action == "crash":
+        if name == "other":
             capabilities.append({"id": "plugin.reload"})
         write_sdk_plugin(
             Path(manager.plugin_store_path) / name,
@@ -646,18 +647,6 @@ class TestPlugin(Star):
 """,
             capabilities=capabilities,
         )
-        policy[f"astrbot/plugin_{name}"] = {
-            "installation": name,
-            "trust_group": "trusted",
-        }
-    # Exercise each reason that the third plugin must stay independent.
-    if action == "reload":
-        policy["astrbot/plugin_other"]["trust_group"] = "other"
-    elif action == "retry":
-        policy["astrbot/plugin_other"]["installation"] = "old_name"
-    (Path(manager.plugin_config_path) / "sdk_bridge_grants.json").write_text(
-        json.dumps(policy), "utf-8"
-    )
 
     async def pid(name):
         event = core_event(name)
