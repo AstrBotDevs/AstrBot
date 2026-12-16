@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from astrbot_sdk.errors import InvalidRequest
 from astrbot_sdk.runtime import PluginClient, StdioRunner, WebSocketTransport
 
 from astrbot.core import logger
+from astrbot.core.star.plugin_data import plugin_data_dir
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from .venv import ensure_plugin_venv
@@ -100,6 +102,12 @@ class LocalRunner:
             (root,) = roots
             self.python = await ensure_plugin_venv(root, logger)
         env = local_runner_env(self.python)
+        env["ASTRBOT_SDK_DATA_DIRS"] = json.dumps(
+            {
+                str(root.resolve()): str(plugin_data_dir(root, planned=True))
+                for root in roots
+            }
+        )
         try:
             exchange_root = Path(get_astrbot_data_path()) / "sdk_transfers"
             exchange_root.mkdir(parents=True, exist_ok=True)

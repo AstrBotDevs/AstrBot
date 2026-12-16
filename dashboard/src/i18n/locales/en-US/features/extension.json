@@ -267,7 +267,8 @@
       "deleteConfig": "Also delete plugin configuration file",
       "deleteData": "Also delete plugin persistent data",
       "configHint": "Configuration file located in data/config directory",
-      "dataHint": "Deletes data in data/plugin_data and data/plugins_data, as well as KV preference data in the database"
+      "dataHint": "Deletes this plugin’s local data, key-value records, and uploaded attachments. Copies used by conversation history are kept.",
+      "externalHint": "Core will unregister this plugin. Even if you delete its data in Core, the external Runner keeps its files."
     },
     "install": {
       "sourceRequired": "Add this plugin source to continue to the installation confirmation. AstrBot will access this URL when you continue. Only add sources you trust.",

@@ -267,7 +267,8 @@
       "deleteConfig": "同时删除插件配置文件",
       "deleteData": "同时删除插件持久化数据",
       "configHint": "配置文件位于 data/config 目录",
-      "dataHint": "删除 data/plugin_data、plugins_data 目录下的数据，以及数据库中插件的 KV 数据"
+      "dataHint": "删除此插件的本地数据、键值记录和上传的附件。对话历史使用的附件副本会保留。",
+      "externalHint": "卸载只取消此插件在 Core 中的注册。勾选删除数据也只清理 Core 侧的数据，外部 Runner 上的文件会保留。"
     },
     "install": {
       "sourceRequired": "请先添加这个插件源，再确认安装插件。继续后，AstrBot 将访问该地址，请仅添加可信的插件源。",

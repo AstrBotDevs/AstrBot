@@ -76,6 +76,9 @@ def test_load_plugin_config_schema_reports_invalid_json(tmp_path: Path):
 
 
 class MockStar:
+    _external = False
+    runtime_kind = star_manager_module.PluginRuntimeKind.IN_PROCESS
+
     def __init__(self):
         self.root_dir_name = TEST_PLUGIN_DIR
         self.name = TEST_PLUGIN_NAME
@@ -3266,7 +3269,7 @@ async def test_uninstall_plugin_reads_plugin_id_from_metadata(
     )
 
     async def mock_cleanup(
-        *, root_dir_name, plugin_label, plugin_id, delete_config, delete_data
+        *, root_dir_name, plugin_label, plugin_id, **_options
     ):
         cleanup_calls.append(
             {
@@ -3315,7 +3318,7 @@ async def test_uninstall_plugin_handles_disabled_plugin_with_plugin_id(
     )
 
     async def mock_cleanup(
-        *, root_dir_name, plugin_label, plugin_id, delete_config, delete_data
+        *, root_dir_name, plugin_label, plugin_id, **_options
     ):
         cleanup_calls.append(
             {
@@ -3373,7 +3376,7 @@ async def test_uninstall_failed_plugin_passes_plugin_id_from_record(
     )
 
     async def mock_cleanup(
-        *, root_dir_name, plugin_label, plugin_id, delete_config, delete_data
+        *, root_dir_name, plugin_label, plugin_id, **_options
     ):
         cleanup_calls.append(
             {
@@ -3412,7 +3415,7 @@ async def test_uninstall_failed_plugin_without_plugin_id_in_record(
     )
 
     async def mock_cleanup(
-        *, root_dir_name, plugin_label, plugin_id, delete_config, delete_data
+        *, root_dir_name, plugin_label, plugin_id, **_options
     ):
         cleanup_calls.append(
             {

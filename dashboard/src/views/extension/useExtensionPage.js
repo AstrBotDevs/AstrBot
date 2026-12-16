@@ -453,7 +453,11 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const requestUninstall = (target) => {
     if (!target?.id || !target?.kind) return;
-    uninstallTarget.value = target;
+    const plugin = getInstalledExtension(
+      target.id,
+      target.kind === "failed" ? target.id : null,
+    );
+    uninstallTarget.value = { ...target, external: plugin?.external };
     showUninstallDialog.value = true;
   };
 

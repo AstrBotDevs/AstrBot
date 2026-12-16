@@ -560,6 +560,7 @@ const updateDialogPluginLogo = computed(() => {
   <!-- 卸载插件确认对话框（列表模式用） -->
   <UninstallConfirmDialog
     v-model="showUninstallDialog"
+    :external="uninstallTarget?.external"
     @confirm="handleUninstallConfirm"
   />
 

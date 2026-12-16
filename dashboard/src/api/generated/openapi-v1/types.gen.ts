@@ -348,6 +348,10 @@ export type InstalledPlugin = {
     root_dir_name: (string) | null;
     activated: boolean;
     /**
+     * Whether the plugin runs on an external Runner that manages its own files.
+     */
+    external?: boolean;
+    /**
      * Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
      */
     failed: boolean;

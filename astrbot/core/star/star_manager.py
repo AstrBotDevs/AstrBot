@@ -61,6 +61,7 @@ from .command_management import apply_command_configs, sync_command_configs
 from .context import Context
 from .error_messages import format_plugin_error
 from .filter.permission import COMMAND_PERMISSION_TYPES
+from .plugin_data import delete_plugin_data
 from .plugin_installation import (
     PendingPluginInstall,
     PluginInstallError,
@@ -371,6 +372,44 @@ class PluginManager:
                         },
                     )
         return modules
+
+    def _remove_external_slot(self, name: str, plugin_id: str | None) -> None:
+        """Unregister only the remote installation selected for removal.
+
+        Args:
+            name: Installation name in the external Runner configuration.
+            plugin_id: Expected identity from discovery.
+
+        Raises:
+            ValueError: The configuration is invalid or the slot has changed.
+        """
+        path = Path(self.plugin_config_path) / "sdk_bridge_external.json"
+        if not path.exists():
+            return
+        config = json.loads(path.read_text(encoding="utf-8"))
+        slots = config.get("plugins", [])
+        matches = [slot for slot in slots if slot["name"] == name]
+        if not matches:
+            return
+        if (
+            len(matches) != 1
+            or not plugin_id
+            or matches[0]["plugin_id"].lower() != plugin_id
+        ):
+            raise ValueError(f"External plugin slot changed: {name}")
+        slots.remove(matches[0])
+        # The file also holds tokens for unrelated slots. Replace it atomically.
+        stream = tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, delete=False
+        )
+        temporary = Path(stream.name)
+        try:
+            with stream:
+                json.dump(config, stream, indent=2, ensure_ascii=False)
+                stream.write("\n")
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def _get_plugin_modules(self) -> list[dict]:
         plugins = []
@@ -987,6 +1026,7 @@ class PluginManager:
                 name=metadata["name"],
                 author=metadata["author"],
                 runtime_kind=runtime_kind,
+                _external=external is not None,
                 contributors=contributors,
                 links=links,
                 desc=metadata["desc"],
@@ -1211,6 +1251,7 @@ class PluginManager:
         error: BaseException | str,
         error_trace: str,
         runtime_kind: PluginRuntimeKind | None = None,
+        external: dict | None = None,
     ) -> dict:
         record: dict = {
             "name": root_dir_name,
@@ -1218,8 +1259,14 @@ class PluginManager:
             "traceback": error_trace,
             "reserved": reserved,
         }
+        if external is not None:
+            record["external"] = True
+            if isinstance(external.get("plugin_id"), str):
+                record["plugin_id"] = external["plugin_id"].lower()
         try:
-            metadata = self._load_plugin_metadata(plugin_path=plugin_dir_path)
+            metadata = self._load_plugin_metadata(
+                plugin_path=plugin_dir_path, external=external
+            )
             if metadata:
                 runtime_kind = runtime_kind or metadata.runtime_kind
                 record.update(
@@ -1798,6 +1845,7 @@ class PluginManager:
                     error=exc,
                     error_trace=traceback.format_exc(),
                     runtime_kind=candidate.runtime_kind,
+                    external=candidate.external,
                 )
                 self._cleanup_plugin_state(name, candidate.reserved)
                 self._rebuild_failed_plugin_info()
@@ -2315,10 +2363,13 @@ class PluginManager:
         plugin_id: str | None = None,
         delete_config: bool,
         delete_data: bool,
+        runtime_kind: PluginRuntimeKind = PluginRuntimeKind.IN_PROCESS,
+        external: bool = False,
     ) -> None:
         from .sdk_bridge.venv import prune_plugin_venvs
 
-        await asyncio.to_thread(prune_plugin_venvs, root_dir_name, [])
+        if not external:
+            await asyncio.to_thread(prune_plugin_venvs, root_dir_name, [])
         if delete_config:
             config_file = os.path.join(
                 self.plugin_config_path,
@@ -2336,50 +2387,37 @@ class PluginManager:
                         f"({plugin_label}): {e!s}"
                     )
 
+        if not delete_data:
+            return
+
+        if not external:
+            installation = Path(self.plugin_store_path) / root_dir_name
             try:
-                prefix = f"data.plugins.{root_dir_name}"
-                handlers = [
-                    cfg.handler_full_name
-                    for cfg in await db_helper.get_command_configs()
-                    if self._is_plugin_module_path(cfg.module_path, prefix)
-                ]
-                await db_helper.delete_command_configs(handlers)
-            except Exception as e:
+                delete_plugin_data(
+                    installation, plugin_id, sdk=runtime_kind == PluginRuntimeKind.SDK
+                )
+            except (OSError, ValueError) as exc:
                 logger.warning(
-                    f"Failed to delete command settings for plugin {plugin_label}: {e!s}"
+                    "Failed to remove plugin data for %s: %s", plugin_label, exc
                 )
 
-        if delete_data:
-            data_base_dir = os.path.dirname(self.plugin_store_path)
-            for data_dir_name in ("plugin_data", "plugins_data"):
-                plugin_data_dir = os.path.join(
-                    data_base_dir,
-                    data_dir_name,
-                    root_dir_name,
-                )
-                if os.path.exists(plugin_data_dir):
-                    try:
-                        remove_dir(plugin_data_dir)
-                        logger.info(
-                            f"Deleted persistent data for plugin {plugin_label} "
-                            f"({data_dir_name})",
-                        )
-                    except Exception as e:
-                        logger.warning(
-                            "Failed to delete persistent plugin data "
-                            f"({data_dir_name}, {plugin_label}): {e!s}",
-                        )
-
-            if plugin_id:
+        if plugin_id and not any(star.plugin_id == plugin_id for star in star_registry):
+            if runtime_kind == PluginRuntimeKind.SDK:
                 try:
-                    await sp.clear_async("plugin", plugin_id)
-                    logger.info(
-                        f"Cleared KV data for plugin {plugin_label} ({plugin_id})"
-                    )
-                except Exception as e:
+                    from .runtime.sdk import _asset_root
+                    from .sdk_bridge.services.assets import AssetStore
+
+                    AssetStore.cleanup_plugin_assets(_asset_root(), plugin_id)
+                except (ImportError, OSError) as exc:
                     logger.warning(
-                        f"Failed to clear plugin KV data ({plugin_label}): {e!s}"
+                        "Failed to remove SDK assets for %s: %s", plugin_id, exc
                     )
+            try:
+                await sp.clear_async("plugin", plugin_id)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to clear plugin KV data (%s): %s", plugin_label, exc
+                )
 
     def _track_failed_install_dir(
         self,
@@ -2523,7 +2561,10 @@ class PluginManager:
                 raise Exception("该插件是 AstrBot 保留插件，无法卸载。")
             self._check_plugin_dependents(plugin)
             root_dir_name = plugin.root_dir_name
-            ppath = self.plugin_store_path
+            if plugin.module_path is None or root_dir_name is None:
+                raise Exception(f"插件 {plugin_name} 数据不完整，无法卸载。")
+            if plugin._external:
+                self._remove_external_slot(root_dir_name, plugin.plugin_id)
 
             # 终止插件
             try:
@@ -2536,25 +2577,22 @@ class PluginManager:
                 )
 
             # 从 star_registry 和 star_map 中删除
-            if plugin.module_path is None or root_dir_name is None:
-                raise Exception(f"插件 {plugin_name} 数据不完整，无法卸载。")
-
             await self._unbind_plugin(plugin_name, plugin.module_path)
 
-            # 删除插件文件夹
-            try:
-                remove_dir(os.path.join(ppath, root_dir_name))
-            except Exception as e:
-                raise Exception(
-                    f"移除插件成功，但是删除插件文件夹失败: {e!s}。您可以手动删除该文件夹，位于 addons/plugins/ 下。",
-                )
-
-            plugin_id = plugin.plugin_id
+            if not plugin._external:
+                try:
+                    remove_dir(str(Path(self.plugin_store_path) / root_dir_name))
+                except Exception as e:
+                    raise Exception(
+                        f"移除插件成功，但是删除插件文件夹失败: {e!s}。您可以手动删除该文件夹，位于 addons/plugins/ 下。",
+                    )
 
             await self._cleanup_plugin_optional_artifacts(
                 root_dir_name=root_dir_name,
                 plugin_label=plugin_name,
-                plugin_id=plugin_id,
+                plugin_id=plugin.plugin_id,
+                runtime_kind=plugin.runtime_kind,
+                external=plugin._external,
                 delete_config=delete_config,
                 delete_data=delete_data,
             )
@@ -2600,10 +2638,15 @@ class PluginManager:
             ):
                 raise ValueError(f"Invalid plugin directory: {root_dir_name!r}")
 
+            external = isinstance(failed_info, dict) and failed_info.get(
+                "external", False
+            )
+            if external:
+                self._remove_external_slot(root_dir_name, failed_info.get("plugin_id"))
             self._cleanup_plugin_state(root_dir_name)
 
             plugin_path = Path(self.plugin_store_path) / root_dir_name
-            if plugin_path.exists() or plugin_path.is_symlink():
+            if not external and (plugin_path.exists() or plugin_path.is_symlink()):
                 try:
                     remove_dir(str(plugin_path))
                 except Exception as e:
@@ -2613,7 +2656,7 @@ class PluginManager:
                             error=f"{e!s}",
                         ),
                     )
-            else:
+            elif not external:
                 logger.debug(
                     "The plugin directory does not exist, indicating a partial "
                     "uninstall. Continuing to clean the failed-plugin record and "
@@ -2623,7 +2666,10 @@ class PluginManager:
 
             plugin_label = root_dir_name
             plugin_id = None
+            runtime_kind = PluginRuntimeKind.IN_PROCESS
             if isinstance(failed_info, dict):
+                if failed_info.get("runtime", {}).get("kind") == PluginRuntimeKind.SDK:
+                    runtime_kind = PluginRuntimeKind.SDK
                 plugin_label = (
                     failed_info.get("display_name")
                     or failed_info.get("name")
@@ -2635,6 +2681,8 @@ class PluginManager:
                 root_dir_name=root_dir_name,
                 plugin_label=plugin_label,
                 plugin_id=plugin_id,
+                external=external,
+                runtime_kind=runtime_kind,
                 delete_config=delete_config,
                 delete_data=delete_data,
             )
@@ -2937,6 +2985,14 @@ class PluginManager:
                 ):
                     raise Exception("另一个已加载的插件与此更新冲突。")
                 target_dir_name = failed_dir_name
+            failed = self.failed_plugin_dict.get(target_dir_name)
+            if (isinstance(failed, dict) and failed.get("external")) or any(
+                item._external and item.root_dir_name == target_dir_name
+                for item in self.context.get_all_stars()
+            ):
+                raise PluginDependencyError(
+                    f"Installation name {target_dir_name!r} belongs to an external Runner."
+                )
             target_plugin_path = Path(self.plugin_store_path) / target_dir_name
             metadata = self._load_plugin_metadata(desti_dir)
             if expected_plugin is not None and (

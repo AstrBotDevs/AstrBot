@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
+import yaml
 from astrbot_sdk import __version__ as sdk_version
 from packaging.specifiers import SpecifierSet
 
@@ -19,6 +20,7 @@ from astrbot.core.pipeline.process_stage.method.star_request import StarRequestS
 from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.provider.register import llm_tools
+from astrbot.core.star.plugin_data import delete_plugin_data, prepare_plugin_data
 from astrbot.core.star.plugin_installation import (
     PendingPluginInstall,
     PluginInstallError,
@@ -51,10 +53,7 @@ async def manager(temp_data_dir, monkeypatch, mock_context, resource_preferences
         "astrbot.core.star.star_manager.sync_command_configs",
         AsyncMock(return_value={}),
     )
-    monkeypatch.setattr(
-        "astrbot.core.star.runtime.sdk._asset_root",
-        lambda: temp_data_dir / "assets",
-    )
+    monkeypatch.setenv("ASTRBOT_ROOT", str(temp_data_dir.parent))
     pm = PluginManager(mock_context, {})
     pm.plugin_store_path = str(root)
     pm.plugin_config_path = str(temp_data_dir / "config")
@@ -433,18 +432,99 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("delete_data", [False, True])
+async def test_shared_runner_uninstall_owns_only_its_files(
+    manager, temp_data_dir, delete_data
+):
+    """The second installation name matches the first plugin's legacy data key."""
+    members = [("alice", "weather"), ("bob", "alice_weather")]
+    for author, name in members:
+        root = Path(manager.plugin_store_path) / name
+        write_sdk_plugin(
+            root,
+            """from astrbot_sdk import Star, lifecycle
+
+class TestPlugin(Star):
+    @lifecycle.startup
+    async def start(self):
+        ctx = self.context
+        asset = await ctx.assets.upload(ctx.plugin.id.encode())
+        (ctx.data_dir / "asset").write_text(asset.id)
+""",
+        )
+        manifest = root / "metadata.yaml"
+        metadata = yaml.safe_load(manifest.read_text("utf-8"))
+        metadata.update(author=author, name=name)
+        manifest.write_text(yaml.safe_dump(metadata), "utf-8")
+
+    assert await manager.load() == (True, None)
+    first, second = (manager._runtimes[f"sdk_bridge.{name}"] for _, name in members)
+    assert first.session.supervisor is second.session.supervisor
+    files = {}
+    for author, name in members:
+        marker = temp_data_dir / "plugin_data" / name / "asset"
+        assets = temp_data_dir / "sdk_assets" / f"{author}_{name}"
+        blob = assets / f"{marker.read_text()}.bin"
+        assert blob.read_bytes() == f"{author}/{name}".encode()
+        descriptor = blob.with_suffix(".json")
+        assert json.loads(descriptor.read_text())["owner"] == f"{author}/{name}"
+        files[name] = (marker, blob, descriptor)
+
+    await manager.uninstall_plugin("alice_weather", delete_data=delete_data)
+    assert all(path.is_file() for path in files["weather"])
+    assert all(path.exists() != delete_data for path in files["alice_weather"])
+    assert await first.host.client().ping()
+
+
+def test_legacy_data_requires_proven_ownership_and_a_missing_destination(
+    temp_data_dir, monkeypatch
+):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(temp_data_dir.parent))
+    root = temp_data_dir / "plugins" / "weather"
+    data = temp_data_dir / "plugin_data"
+    legacy = data / "alice_weather"
+    legacy.mkdir(parents=True)
+    (legacy / "file").write_text("old")
+    current = prepare_plugin_data(root, "alice/weather")
+    assert current == data / "weather" and not list(current.iterdir())
+    # A colliding installation must not read or delete somebody else's old data.
+    collision = root.with_name("alice_weather")
+    with pytest.raises(ValueError, match="ownership"):
+        prepare_plugin_data(collision, "bob/alice_weather")
+    delete_plugin_data(collision, "bob/alice_weather", sdk=True)
+    (temp_data_dir / "sdk_assets" / legacy.name).mkdir(parents=True)
+    delete_plugin_data(collision, "bob/alice_weather", sdk=False)
+    (data / ".owners" / legacy.name).write_text("alice/weather")
+    (current / "file").write_text("new")
+    prepare_plugin_data(root, "alice/weather")
+    assert (current / "file").read_text() == "new"
+    assert (legacy / "file").read_text() == "old"
+    delete_plugin_data(root, "alice/weather", sdk=True)
+    assert not current.exists()
+    prepare_plugin_data(root, "alice/weather")
+    assert not legacy.exists() and (current / "file").read_text() == "old"
+
+
+@pytest.mark.asyncio
 async def test_external_runtimes_share_listener_until_last_stop(
     manager, tmp_path, monkeypatch
 ):
     """Verify ownership of a shared listener with two real remote Runners."""
     from astrbot.core.star.sdk_bridge.ws_listener import ExternalRunnerListener
 
+    monkeypatch.chdir(tmp_path)
     config = Path(manager.plugin_config_path) / "sdk_bridge_external.json"
     slots = []
     for name in ("first", "second"):
         write_sdk_plugin(
             tmp_path / name,
-            "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n",
+            """from astrbot_sdk import Star, lifecycle
+
+class TestPlugin(Star):
+    @lifecycle.startup
+    async def start(self):
+        (self.context.data_dir / "remote").touch()
+""",
         )
         slots.append(
             {"name": name, "plugin_id": f"astrbot/plugin_{name}", "token": name}
@@ -483,7 +563,9 @@ async def test_external_runtimes_share_listener_until_last_stop(
         first, second = star_registry
         assert first.runtime_kind is second.runtime_kind is PluginRuntimeKind.SDK
         assert manager.get_runtime_status(first)["runner"]["transport"] == "websocket"
-        await manager.turn_off_plugin(first.name)
+        await manager.uninstall_plugin(first.name, delete_data=True)
+        assert json.loads(config.read_text())["plugins"] == slots[1:]
+        assert (tmp_path / "data/sdk-plugins/astrbot_plugin_first/remote").is_file()
         assert len(manager._runner_pool.listeners) == 1
         assert second.initialized
         assert await manager._runtimes[second.module_path].host.client().ping()

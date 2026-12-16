@@ -10,6 +10,7 @@ from astrbot_sdk.errors import HostUnavailable, InvalidRequest
 from astrbot.core import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
+from ..plugin_data import prepare_plugin_data
 from ..sdk_bridge.bindings import PluginBindings
 from ..sdk_bridge.host import PluginHost
 from ..sdk_bridge.policy import resolve_grants
@@ -66,8 +67,6 @@ class SDKPluginRuntime:
         self.root = candidate.directory
         self.metadata = metadata
         self._inactive_tools = inactive_tools
-        # An external installation derives its name from the normalized plugin ID.
-        self._name_from_id = candidate.external is not None
         self._handshake: PluginHandshake | None = None
         self.host = PluginHost(
             plugin_id=metadata.plugin_id,
@@ -91,7 +90,7 @@ class SDKPluginRuntime:
         )
         self.bindings = PluginBindings(self.host)
         self.host.build_services(self.bindings)
-        self.views = SDKViews(self._client, candidate.external is not None)
+        self.views = SDKViews(self._client, metadata._external)
 
     def _client(self) -> PluginClient:
         """Resolve the live connection without retaining a previous client."""
@@ -99,8 +98,10 @@ class SDKPluginRuntime:
 
     async def start(self) -> None:
         """Publish the installation after verifying the first handshake."""
+        if not self.metadata._external:
+            prepare_plugin_data(self.root, self.metadata.plugin_id)
         handshake = await self.session.start()
-        name = handshake.name.lower() if self._name_from_id else handshake.name
+        name = handshake.name.lower() if self.metadata._external else handshake.name
         if handshake.plugin_id != self.host.plugin_id or name != self.metadata.name:
             raise InvalidRequest(
                 f"Unexpected Runner identity for {self.host.plugin_id}"

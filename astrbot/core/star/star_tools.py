@@ -1,5 +1,4 @@
 import inspect
-import os
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -12,6 +11,7 @@ from astrbot.core.message.components import BaseMessageComponent
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.star.context import Context
+from astrbot.core.star.plugin_data import prepare_plugin_data
 from astrbot.core.star.star import star_map
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from astrbot.core.utils.io import ensure_dir
@@ -260,6 +260,7 @@ class StarTools:
                 be resolved, or if directory creation fails.
             ValueError: If the plugin name cannot be resolved.
         """
+        metadata = None
         if not plugin_name:
             frame = inspect.currentframe()
             module = None
@@ -282,11 +283,21 @@ class StarTools:
         if not plugin_name:
             raise ValueError("Unable to resolve plugin name")
 
-        data_dir = Path(
-            os.path.join(get_astrbot_data_path(), "plugin_data", plugin_name),
-        )
+        base = Path(get_astrbot_data_path())
+        data_dir = base / "plugin_data" / plugin_name
 
         try:
+            # A fresh default directory can safely follow this installation
+            # through a future upgrade to the SDK runtime.
+            if (
+                metadata
+                and not metadata.reserved
+                and plugin_name == metadata.root_dir_name
+                and not data_dir.exists()
+            ):
+                return prepare_plugin_data(
+                    base / "plugins" / plugin_name, metadata.plugin_id, sdk=False
+                )
             ensure_dir(data_dir)
         except OSError as e:
             if isinstance(e, PermissionError):

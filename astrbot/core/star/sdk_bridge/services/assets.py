@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 import shutil
 import time
 import uuid
@@ -22,6 +23,7 @@ from astrbot_sdk.errors import (
 )
 from astrbot_sdk.file_transfer import FileTicket, TransferDirectory
 
+from astrbot.core import logger
 from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
     current_message_event,
@@ -77,6 +79,53 @@ class AssetStore:
                 self._delete(path.with_suffix(".bin"))
             elif "expires_at" in meta:
                 self._schedule(path.with_suffix(".bin"), meta["expires_at"])
+
+    @staticmethod
+    def cleanup_plugin_assets(root: Path, plugin_id: str) -> None:
+        """Remove owned uploads without touching retained history or pending reads.
+
+        Args:
+            root: Host asset root shared by all plugins.
+            plugin_id: Full plugin ID whose files should be removed.
+        """
+        # The legacy directory name can collide, e.g. a_b/c and a/b_c.
+        if (
+            plugin_id.count("/") != 1
+            or any(part in {"", ".", ".."} for part in plugin_id.split("/"))
+            or any(char in plugin_id for char in "\\:\0")
+        ):
+            return
+        directory = root / plugin_id.replace("/", "_")
+        for folder in (root, directory):
+            if (
+                not folder.is_dir()
+                or folder.resolve() != folder.parent.resolve() / folder.name
+            ):
+                return
+
+        for descriptor in directory.glob("ast_*.json"):
+            path = descriptor.with_suffix(".bin")
+            if (
+                not re.fullmatch(r"ast_[0-9a-f]{16}\.json", descriptor.name)
+                or descriptor.is_symlink()
+                or not descriptor.is_file()
+                or path.is_symlink()
+                or (path.exists() and not path.is_file())
+            ):
+                continue
+            try:
+                meta = json.loads(descriptor.read_text(encoding="utf-8"))
+            except (OSError, ValueError, RecursionError):
+                continue
+            if not isinstance(meta, dict) or meta.get("owner") != plugin_id:
+                continue
+            if meta.get("event_host") == _HOST_ID:
+                # The current event still owns delivery and cleanup.
+                continue
+            try:
+                AssetStore._delete(path)
+            except OSError as exc:
+                logger.warning("Failed to remove SDK asset %s: %s", path, exc)
 
     @staticmethod
     @contextmanager

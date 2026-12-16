@@ -119,6 +119,9 @@ class StarMetadata:
     runtime_kind: PluginRuntimeKind = PluginRuntimeKind.IN_PROCESS
     """Runtime selected for this installation, even while it is disabled."""
 
+    _external: bool = field(default=False, repr=False, compare=False)
+    """Whether the installation is a remote slot with no local plugin directory."""
+
     _activity: PluginActivity = field(
         default_factory=PluginActivity, init=False, repr=False, compare=False
     )

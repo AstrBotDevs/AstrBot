@@ -176,7 +176,12 @@ Plugins with an available update are listed first so you can handle them before 
 
 Local SDK updates require confirmation for new permissions, scope changes, or optional permissions that become required. You can skip individual plugins during batch updates. The old version continues running while AstrBot prepares the new dependencies. If calls are still active at switch time, retry when the plugin is idle. If the new version fails to load, AstrBot attempts to restore the original version and settings.
 
-Pay attention to the options for deleting plugin configuration files and persistent data. Leave the corresponding option unchecked if you want to retain settings or business data.
+The **Also delete plugin configuration file** and **Also delete plugin persistent data** options are independent. By default, AstrBot keeps both settings and data.
+
+- If you delete persistent data, AstrBot removes the plugin’s local data, key-value records, and uploaded attachments. It keeps copies used by conversation history.
+- If the plugin uses an external Runner, uninstalling only unregisters it from Core. Deleting data affects only data stored by Core. The Runner keeps its files.
+- Local SDK plugins use `data/plugin_data/<installation-directory>/`. AstrBot moves legacy data only when it can verify the owner and the destination does not exist. If both directories contain data, AstrBot keeps both and logs a warning.
+- If a nonempty destination matches the old `author_name` pattern and has no ownership record, AstrBot stops loading that plugin. Back up the directory and move it aside, reload the plugin to create its new directory, then verify and restore only files that belong to it.
 
 ## Plugins, MCP, and Skills
 

@@ -8673,6 +8673,10 @@
           "activated": {
             "type": "boolean"
           },
+          "external": {
+            "type": "boolean",
+            "description": "Whether the plugin runs on an external Runner that manages its own files."
+          },
           "failed": {
             "type": "boolean",
             "description": "Whether the installed plugin failed to load. Disabled plugins can still have failed set to false."

@@ -7,6 +7,7 @@ from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, RateLimited
 
 from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.star.sdk_bridge.services.assets import (
+    _EXPIRY_TIMERS,
     AssetStore,
     AssetTransferService,
 )
@@ -94,6 +95,7 @@ async def test_asset_cleanup_respects_delivery_and_history(tmp_path):
         await service.handle("release", {"asset_id": asset.id, "source_token": "live"})
         released = store.resolve(asset)
         history = store.resolve(asset, retain=True)
+        AssetStore.cleanup_plugin_assets(tmp_path, "author/plugin")
         assert reply.read_bytes() == b"a" and released.read_bytes() == b"b"
     assert not reply.exists() and not released.exists()
     assert history.read_bytes() == b"b"
@@ -105,6 +107,57 @@ async def test_asset_cleanup_respects_delivery_and_history(tmp_path):
         await asyncio.sleep(0.1)
         assert not path.exists() and reader.read_bytes() == b"c"
     assert not reader.exists()
+
+
+@pytest.mark.asyncio
+async def test_uninstall_assets_respects_owner_and_legacy_history(tmp_path):
+    root = tmp_path / "assets"
+    AssetStore.cleanup_plugin_assets(root, "a_b/c")
+    assert not root.exists()
+    store = AssetStore(root, "a_b/c")
+    other = AssetStore(root, "a/b_c")
+    ref = store.put(b"history", filename=None, media_type=None)
+    original = store.resolve(ref)
+    history = store.resolve(ref, retain=True)
+    foreign = other.put(b"foreign", filename=None, media_type=None)
+    legacy = store.resolve(store.put(b"old", filename=None, media_type=None))
+    legacy.with_suffix(".json").write_text("{}", encoding="utf-8")
+    expiring = store.resolve(
+        store.put(b"temporary", filename=None, media_type=None, ttl_seconds=3600)
+    )
+    timer = _EXPIRY_TIMERS[expiring]
+
+    AssetStore.cleanup_plugin_assets(root, "a_b/c")
+
+    for path in (original, expiring):
+        assert not path.exists() and not path.with_suffix(".json").exists()
+    assert timer.cancelled() and expiring not in _EXPIRY_TIMERS
+    assert history.read_bytes() == b"history"
+    assert other.resolve(foreign).read_bytes() == b"foreign"
+    assert legacy.read_bytes() == b"old" and legacy.with_suffix(".json").exists()
+
+
+def test_uninstall_assets_skips_linked_namespaces_and_descriptors(
+    tmp_path, require_symlink
+):
+    root = tmp_path / "assets"
+    store = AssetStore(root, "author/plugin")
+    path = store.resolve(store.put(b"keep", filename=None, media_type=None))
+    directory = path.parent
+    moved = directory.rename(tmp_path / "elsewhere")
+    directory.symlink_to(moved, target_is_directory=True)
+    AssetStore.cleanup_plugin_assets(root, "author/plugin")
+    assert path.read_bytes() == b"keep"
+    directory.unlink()
+    moved.rename(directory)
+
+    for entry in (path, path.with_suffix(".json")):
+        outside = entry.rename(tmp_path / entry.name)
+        entry.symlink_to(outside)
+        AssetStore.cleanup_plugin_assets(root, "author/plugin")
+        assert path.read_bytes() == b"keep" and entry.is_symlink()
+        entry.unlink()
+        outside.rename(entry)
 
 
 @pytest.mark.asyncio
