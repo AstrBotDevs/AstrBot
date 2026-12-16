@@ -27,6 +27,7 @@ from astrbot.core.star.sdk_bridge.convert import (
 from astrbot.core.star.sdk_bridge.services.assets import AssetStore
 from astrbot.core.star.star import PluginRuntimeKind, star_map
 from astrbot.core.star.star_handler import star_handlers_registry
+from astrbot.core.utils.plugin_scope import plugin_scope
 from tests.test_plugin_manager import resource_preferences as resource_preferences
 from tests.unit.sdk_runtime import (
     SDKTestPlugin,
@@ -600,7 +601,49 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
-async def test_bridge_end_to_end(tmp_path, monkeypatch, resource_preferences):
+async def test_storage_shared_with_native_plugin_and_scoped_by_owner(
+    tmp_path, mock_context, resource_preferences
+):
+    """Use the same KV namespace across runtimes without clearing another owner's data."""
+    plugin_root = tmp_path / "storage"
+    write_sdk_plugin(
+        plugin_root,
+        """
+from astrbot_sdk import Star, lifecycle
+
+class TestPlugin(Star):
+    @lifecycle.startup
+    async def start(self):
+        storage = self.context.storage
+        assert await storage.has("z") and await storage.get("z", 42) is None
+        await storage.set("a", {"enabled": True})
+        assert await storage.keys() == ["a", "z"]
+        assert await storage.items() == [("a", {"enabled": True}), ("z", None)]
+        await storage.delete("a")
+        assert not await storage.has("a") and await storage.count() == 1
+        await storage.clear()
+        assert await storage.count() == 0
+        await storage.set("saved", [1, 2])
+""",
+    )
+    with plugin_scope("astrbot/plugin_storage"):
+        native = mock_context.storage
+        await native.set("z", None)
+    with plugin_scope("other/plugin_storage"):
+        other = mock_context.storage
+        await other.set("z", "preserved")
+
+    bridge = SDKTestPlugin(plugin_root, mock_context)
+    try:
+        await bridge.start()
+        assert await native.items() == [("saved", [1, 2])]
+        assert await other.items() == [("z", "preserved")]
+    finally:
+        await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_bridge_end_to_end(tmp_path, resource_preferences):
     plugin_root = tmp_path / "bridge_e2e"
     write_sdk_plugin(
         plugin_root,
@@ -625,10 +668,6 @@ class TestPlugin(Star):
         await self.context.messages.send(event.umo, "done")
 """,
         capabilities=[{"id": "message.send"}],
-    )
-
-    monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.services.storage.sp", resource_preferences
     )
 
     context = MagicMock()

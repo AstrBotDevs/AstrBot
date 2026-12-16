@@ -64,7 +64,7 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
-async def test_lifecycle_and_error_hooks(tmp_path, monkeypatch, resource_preferences):
+async def test_lifecycle_and_error_hooks(tmp_path, resource_preferences):
     plugin_root = tmp_path / "lifecycle_hook_e2e"
     write_sdk_plugin(
         plugin_root,
@@ -91,7 +91,6 @@ class TestPlugin(Star):
     )
     bridge = SDKTestPlugin(plugin_root, MagicMock())
     kv = resource_preferences
-    monkeypatch.setattr("astrbot.core.star.sdk_bridge.services.storage.sp", kv)
     try:
         await bridge.start()
         assert await kv.get_async("plugin", bridge.plugin_id, "loaded_kind") == "SDK"

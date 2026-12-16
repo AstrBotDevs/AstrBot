@@ -2,7 +2,9 @@
 
 ## 简单 KV 存储
 
-进程内插件通过 `self.context.storage` 持久化键值对。每个插件有独立的存储空间，同一插件的所有会话共享这份数据。如果要按会话保存状态，可以把 `event.unified_msg_origin` 放进键名。
+进程内插件和 SDK 插件都通过 `self.context.storage` 持久化键值对。Core 按插件 ID 隔离数据，同一插件的所有会话共享这份数据。切换运行方式时，只要插件 ID 不变，就能继续读写原来的数据。
+
+SDK 通过默认授予的 `storage.kv` 权限调用 Core，每个方法发起一次 RPC。要按会话保存状态，可以把 SDK 的 `event.umo` 或下面进程内示例中的 `event.unified_msg_origin` 放进键名。
 
 ```py
 from astrbot.api.event import AstrMessageEvent, filter
@@ -30,13 +32,15 @@ class Main(Star):
 | `await storage.items()` | 返回按键名升序排列的 `(key, value)` 元组列表。 |
 | `await storage.count()` | 返回键值对总数。 |
 
-多个插件共享 `Context`。请在插件作用域内获取 `self.context.storage`，例如在 `initialize()` 或消息处理器中。需要在其他回调中访问时，可以在 `initialize()` 中保存 `self.storage = self.context.storage`，回调中直接使用这个已绑定到当前插件的对象。
+多个进程内插件共享 `Context`。请在插件作用域内获取 `self.context.storage`，例如在 `initialize()` 或消息处理器中。需要在其他回调中访问时，可以在 `initialize()` 中保存 `self.storage = self.context.storage`，回调中直接使用这个已绑定到当前插件的对象。
 
 从 AstrBot v4.9.2 开始提供的 `self.get_kv_data(key, default)`、`self.put_kv_data(key, value)` 和 `self.delete_kv_data(key)` 与 `self.context.storage` 共用同一份数据，无需迁移。
 
 ## 存储大文件规范
 
-为了规范插件存储大文件的行为，请将大文件存储于 `data/plugin_data/{plugin_name}/` 目录下。
+SDK 插件使用 `self.context.data_dir` 存储文件。`storage.clear()` 不会删除其中的文件。
+
+进程内插件请将大文件存储于 `data/plugin_data/{plugin_name}/` 目录下。
 
 你可以通过以下代码获取插件数据目录：
 

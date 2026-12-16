@@ -51,7 +51,11 @@ from astrbot.core.utils.astrbot_path import (
 )
 from astrbot.core.utils.io import remove_dir
 from astrbot.core.utils.metrics import Metric
-from astrbot.core.utils.plugin_scope import PluginInvocation, plugin_failure
+from astrbot.core.utils.plugin_scope import (
+    PluginInvocation,
+    plugin_failure,
+    plugin_scope,
+)
 from astrbot.core.utils.requirements_utils import (
     MissingRequirementsPlan,
     plan_missing_requirements_install,
@@ -2142,7 +2146,10 @@ class PluginManager:
             await self._notify_lifecycle(EventType.OnPluginLoadedEvent, metadata)
             for handler in missed:
                 try:
-                    with self.context.service._lifecycle():
+                    with (
+                        plugin_scope(metadata.plugin_id),
+                        self.context.service._lifecycle(),
+                    ):
                         await handler.handler()
                 except Exception:
                     logger.exception(

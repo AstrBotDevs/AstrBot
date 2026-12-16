@@ -231,7 +231,7 @@ async def test_background_start_limits_local_runners_and_cancels_pending_work(
 
 @pytest.mark.asyncio
 async def test_background_start_defers_native_consumer_until_sdk_is_ready(
-    manager: PluginManager, monkeypatch, temp_db
+    manager: PluginManager, monkeypatch, temp_db, resource_preferences
 ):
     """Preserve commands and dependent startup across a provider replacement."""
     from astrbot.core.star import command_management
@@ -272,6 +272,7 @@ class Main(Star):
     @filter.on_astrbot_loaded()
     async def loaded(self):
         provider = self.context.get_registered_star("plugin_slow")
+        await self.context.storage.set("ready", provider.initialized)
         self.context.get_event_queue().put_nowait(provider.initialized)
 """,
         "utf-8",
@@ -300,6 +301,10 @@ class Main(Star):
             assert await manager.reload("plugin_slow") == (True, None)
             release.set()
             assert await manager.context.get_event_queue().get() is True
+            assert (
+                await resource_preferences.get_async("plugin", consumer.plugin_id, "ready")
+                is True
+            )
             (ping,) = handlers("sdk_bridge.slow")
             assert not ping.enabled
             assert consumer.initialized
