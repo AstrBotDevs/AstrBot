@@ -1725,7 +1725,7 @@ class PluginManager:
             if len(local_sdk) > 1:
                 from .sdk_bridge.pool import RunnerPool
 
-                pool = RunnerPool(Path(self.plugin_config_path), local_sdk)
+                pool = RunnerPool(local_sdk)
         deferred: list[PluginLoadCandidate] = []
         pending_ids = {
             plugin.plugin_id for plugin in star_registry if plugin.startup_state

@@ -1,9 +1,8 @@
-"""Host-owned membership for trusted local runners, scoped to one bulk load."""
+"""Automatic grouping for local SDK runners during a full plugin load."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import sys
 import time
@@ -46,28 +45,17 @@ def local_runner_env(python: Path) -> dict[str, str]:
 
 
 class RunnerPool:
-    """Plan only installations explicitly trusted by the Host for this load."""
+    """Group compatible local plugins that declare only basic capabilities."""
 
-    def __init__(self, config_dir: Path, candidates: Iterable[PluginLoadCandidate]):
-        """Match both a plugin ID and its local installation to a trust domain.
+    def __init__(self, candidates: Iterable[PluginLoadCandidate]):
+        """Collect eligible plugins with the same startup prerequisites.
 
         Args:
-            config_dir: Host configuration directory.
             candidates: Eligible local SDK installations, excluding disabled entries.
         """
         self._planner = EnvironmentPlanner()
         self._pending: dict[Path, tuple[asyncio.Lock, list[Path]]] = {}
         self._groups: dict[Path, SharedRunner] = {}
-        policy_file = config_dir / "sdk_bridge_grants.json"
-        if not policy_file.is_file():
-            return
-        try:
-            policy = json.loads(policy_file.read_text(encoding="utf-8"))
-        except (ValueError, OSError) as exc:
-            logger.warning("Skipping SDK grouping due to invalid Host policy: %s", exc)
-            return
-        if not isinstance(policy, dict):
-            return
         try:
             from astrbot_sdk.runtime.metadata import parse_metadata
 
@@ -76,7 +64,7 @@ class RunnerPool:
             # Missing SDK dependencies are reported per plugin during startup.
             return
         candidates = list(candidates)
-        domains = defaultdict(list)
+        by_prerequisites = defaultdict(list)
         ids = Counter(c.manifest.plugin_id for c in candidates if c.manifest)
         for candidate in candidates:
             manifest = candidate.manifest
@@ -85,15 +73,6 @@ class RunnerPool:
                 or ids[manifest.plugin_id] != 1
                 or candidate.directory.is_symlink()
             ):
-                continue
-            rule = policy.get(manifest.plugin_id)
-            if (
-                not isinstance(rule, dict)
-                or rule.get("installation") != candidate.root_dir_name
-            ):
-                continue
-            domain = rule.get("trust_group")
-            if not isinstance(domain, str) or not domain.strip():
                 continue
             try:
                 declared = parse_metadata(candidate.declaration or {})
@@ -112,8 +91,8 @@ class RunnerPool:
             # Do not install a consumer's packages until its required providers
             # have passed the manager's checks. Peers share the same prerequisites.
             prerequisites = tuple(sorted(declared.dependencies.items()))
-            domains[domain, prerequisites].append(candidate.directory)
-        for roots in domains.values():
+            by_prerequisites[prerequisites].append(candidate.directory)
+        for roots in by_prerequisites.values():
             if len(roots) > 1:
                 self._pending.update(dict.fromkeys(roots, (asyncio.Lock(), roots)))
 
@@ -132,7 +111,7 @@ class RunnerPool:
             root: Installation directory for this generation.
 
         Returns:
-            A worker shared by trusted members, or None for independent execution.
+            A worker shared by compatible plugins, or None for independent execution.
         """
         pending = self._pending.get(root)
         if pending is None:

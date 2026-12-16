@@ -86,7 +86,7 @@ class RunnerSupervisor:
             on_circuit_open: Called once when the circuit opens.
             on_runner_exit: Clear connection-owned state before restarting.
             timing: Optional timing overrides.
-            group: Owner of the shared local process for a trusted installation.
+            group: Owner of the shared local process for this installation.
         """
         self.group = group
         self.plugin_root = plugin_root
