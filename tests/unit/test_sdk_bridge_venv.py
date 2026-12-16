@@ -86,15 +86,16 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
-async def test_preflight_rejects_sdk_outside_core_range(tmp_path, monkeypatch):
-    """Reject a plugin-compatible SDK that Core cannot run before stopping the old plugin."""
+async def test_preflight_warns_outside_core_range(tmp_path, monkeypatch, caplog):
+    """A well-formed SDK version outside the Core range must not block installation."""
+    from astrbot.core.star.sdk_bridge import preflight
+
     staged = tmp_path / "staged"
     write_sdk_plugin(staged, "raise AssertionError('unexpected plugin import')")
-    monkeypatch.setattr(
-        "astrbot.core.star.sdk_bridge.preflight.SUPPORTED_SDK_VERSIONS", ">=1"
-    )
-    with pytest.raises(ValueError, match="Host supports >=1"):
-        await prepare_sdk_installation(staged, installation="installed")
+    monkeypatch.setattr(preflight, "sdk_version", "1.0.0")
+    monkeypatch.setattr(preflight.logger, "propagate", True)
+    await prepare_sdk_installation(staged, installation="installed")
+    assert "Host range" in caplog.text
 
 
 @pytest.mark.asyncio

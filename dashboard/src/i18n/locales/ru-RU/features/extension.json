@@ -171,7 +171,6 @@
             "heartbeat_timeout": "Время ожидания сигнала Runner истекло",
             "runner_exited": "Runner неожиданно завершился",
             "runner_disconnected": "Соединение с внешним Runner потеряно",
-            "UNSUPPORTED_SDK_PACKAGE": "Версия SDK в Runner не соответствует требованию плагина runtime.sdk_version.",
             "UNSUPPORTED_SDK_VERSION": "Текущая версия Core не поддерживает версию SDK, установленную в Runner.",
             "sampling": "Обновляется каждые 5 секунд. Счётчики сбрасываются при перезагрузке плагина."
         },

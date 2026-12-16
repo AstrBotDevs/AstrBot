@@ -38,7 +38,6 @@ def plugin_failure(error: BaseException | str) -> dict[str, Any]:
     code = inspect.getattr_static(error, "code", None)
     if type(code) is not str or code not in (
         "UNSUPPORTED_SDK_VERSION",
-        "UNSUPPORTED_SDK_PACKAGE",
         "CAPABILITY_DENIED",
         "INVALID_PLUGIN_DEFINITION",
         "INVALID_PLUGIN_METADATA",

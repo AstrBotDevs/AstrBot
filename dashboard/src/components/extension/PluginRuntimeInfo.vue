@@ -79,7 +79,6 @@ const errorLabel = computed(() => {
       "runner_exited",
       "runner_disconnected",
       "UNSUPPORTED_SDK_VERSION",
-      "UNSUPPORTED_SDK_PACKAGE",
     ].includes(code)
     ? tm(`detail.runtime.${code}`)
     : code;

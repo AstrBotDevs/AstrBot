@@ -171,7 +171,6 @@
       "heartbeat_timeout": "Runner のハートビートがタイムアウトしました",
       "runner_exited": "Runner が予期せず終了しました",
       "runner_disconnected": "外部 Runner が切断されました",
-      "UNSUPPORTED_SDK_PACKAGE": "Runner の SDK がプラグインの runtime.sdk_version 要件を満たしていません。",
       "UNSUPPORTED_SDK_VERSION": "現在の Core は Runner にインストールされた SDK のバージョンに対応していません。",
       "sampling": "5 秒ごとに更新します。呼び出し回数はプラグインの再読み込み時にリセットされます。"
     },
