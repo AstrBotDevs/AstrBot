@@ -15,6 +15,8 @@ if TYPE_CHECKING:
 
 
 class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
+    """Lifecycle hooks for main-agent runs (plugin hooks are skipped for delegated subagents)."""
+
     def __init__(
         self,
         request: "ProviderRequest | None" = None,
@@ -29,6 +31,7 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         """
         self._request = request
         self._context_observer = context_observer
+        self._subagent_prev_results: list[Any] = []
 
     @staticmethod
     def _is_subagent(run_context: ContextWrapper[AstrAgentContext]) -> bool:
@@ -89,6 +92,7 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         tool_args: dict | None,
     ) -> None:
         if self._is_subagent(run_context):
+            self._subagent_prev_results.append(run_context.context.event.get_result())
             return
         await call_event_hook(
             run_context.context.event,
@@ -106,6 +110,15 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         tool_result: CallToolResult | None,
     ) -> None:
         if self._is_subagent(run_context):
+            prev_result = (
+                self._subagent_prev_results.pop()
+                if self._subagent_prev_results
+                else None
+            )
+            if prev_result is not None:
+                run_context.context.event.set_result(prev_result)
+            else:
+                run_context.context.event.clear_result()
             return
         run_context.context.event.clear_result()
         await call_event_hook(
