@@ -100,7 +100,9 @@ async def test_native_subagent_journal_is_scoped_to_umo(environment):
             "test:FriendMessage:bob", session_id=cid, options=options, input=request
         )
     profile = env.context.get_config()
-    profile["agent"]["config"]["persona"] = {"system_prompt": "Updated parent instructions"}
+    profile["agent"]["config"]["persona"] = {
+        "system_prompt": "Updated parent instructions"
+    }
     env.context.get_config = lambda **kwargs: profile
     await env.service.send(
         env.root, agent["agent_id"], [{"type": "plain", "text": "After reopening"}]
@@ -372,7 +374,9 @@ async def test_native_tool_selection_preserves_guards_and_scope_restrictions(
 
 
 @pytest.mark.asyncio
-async def test_skills_like_delegation_keeps_parent_runtime_tool(environment, monkeypatch):
+async def test_skills_like_delegation_keeps_parent_runtime_tool(
+    environment, monkeypatch
+):
     from astrbot.core.astr_agent_runtime import delegated_session
     from astrbot.core.astr_agent_runtime.execution import create_native_runner
     from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
@@ -442,9 +446,7 @@ async def test_expert_tool_declared_outside_parent_toolset_still_resolves(
     environment, monkeypatch
 ):
     env = environment
-    painter = FunctionTool(
-        name="generate_selfie", description="Selfie", parameters={}
-    )
+    painter = FunctionTool(name="generate_selfie", description="Selfie", parameters={})
     env.manager.func_list.append(painter)
     env.context.persona_manager.get_persona_v3_by_id.return_value = {
         "prompt": "Painter instructions",
@@ -474,9 +476,7 @@ async def test_expert_tool_disabled_after_parent_snapshot_is_not_exposed(
     env = environment
     # The parent-side snapshot is still active; the same-named tool in the
     # registry is disabled now.
-    snapshot = FunctionTool(
-        name="generate_selfie", description="Selfie", parameters={}
-    )
+    snapshot = FunctionTool(name="generate_selfie", description="Selfie", parameters={})
     disabled = FunctionTool(
         name="generate_selfie", description="Selfie", parameters={}, active=False
     )
@@ -544,10 +544,10 @@ async def test_expert_same_name_variant_keeps_parent_selected_tool(
 
 
 @pytest.mark.asyncio
-async def test_spawn_agent_resolves_unique_name_and_reports_ambiguous_or_missing(
+async def test_spawn_agent_resolves_unique_name_and_enforces_profile_rules(
     environment,
 ):
-    """Name fallback resolves a unique selectable config, rejects ambiguous names, and lists hints."""
+    """Name fallback resolves unique selectable configs, rejects outsiders/ambiguity, and reports disabled."""
     env = environment
     worker = await env.save_agent("worker")
     helper = await env.save_agent("helper")
@@ -559,18 +559,33 @@ async def test_spawn_agent_resolves_unique_name_and_reports_ambiguous_or_missing
     await env.service.wait(env.root, [spawned["agent_id"]], 2000, "all")
     record = env.store.get(spawned["agent_id"], env.scope)
     assert record is not None
-    assert record.config_id == worker.config_id
+    assert record.options["config_id"] == worker.config_id
 
-    # 2) Unknown config_id lists selectable name=id hints
-    with pytest.raises(ValueError) as missing_exc:
+    # 2) Unselected config outside profile allowlist stays rejected by name
+    outsider = await env.save_agent("outsider")
+    env.config["config_ids"].remove(outsider.config_id)
+    with pytest.raises(ValueError) as outsider_exc:
         await env.native.spawn_agent(
-            env.root, [{"type": "plain", "text": "Wrong"}], config_id="nonexistent"
+            env.root, [{"type": "plain", "text": "Outsider"}], config_id="outsider"
         )
-    missing_msg = str(missing_exc.value)
-    assert f"worker={worker.config_id}" in missing_msg
-    assert f"helper={helper.config_id}" in missing_msg
+    outsider_msg = str(outsider_exc.value)
+    assert "not selected by this profile" in outsider_msg
+    assert f"worker={worker.config_id}" in outsider_msg
+    assert f"helper={helper.config_id}" in outsider_msg
+    assert outsider.config_id not in outsider_msg
 
-    # 3) Duplicate selectable names raise ambiguity error instead of silently picking the first
+    # 3) Selected-but-disabled config passed by name reports disabled (matching exact ID behavior)
+    disabled_agent = await env.save_agent("paused")
+    disabled_agent.enabled = False
+    await env.agent_configs.save(disabled_agent)
+    with pytest.raises(ValueError) as disabled_exc:
+        await env.native.spawn_agent(
+            env.root, [{"type": "plain", "text": "Disabled"}], config_id="paused"
+        )
+    assert "disabled" in str(disabled_exc.value).lower()
+    assert disabled_agent.config_id in str(disabled_exc.value)
+
+    # 4) Duplicate selectable names raise ambiguity error instead of silently picking the first
     dup_worker = await env.save_agent("Worker")
     with pytest.raises(ValueError) as dup_exc:
         await env.native.spawn_agent(
