@@ -442,6 +442,11 @@ class AstrBotCoreLifecycle:
             except Exception as e:
                 logger.error(f"任务 {task.get_name()} 发生错误: {e}")
 
+        try:
+            await html_renderer.close()
+        except Exception as e:
+            logger.warning(f"Failed to close html_renderer cleanly: {e}")
+
         # 释放数据库引擎连接池
         from astrbot.core.utils.trace_store import close_trace_store
 
