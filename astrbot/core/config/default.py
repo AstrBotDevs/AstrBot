@@ -1362,7 +1362,6 @@ CONFIG_METADATA_2 = {
                             "sexually_explicit": "BLOCK_MEDIUM_AND_ABOVE",
                             "dangerous_content": "BLOCK_MEDIUM_AND_ABOVE",
                         },
-                        "gm_thinking_config": {},
                         "proxy": "",
                     },
                     "Anthropic": {
@@ -2795,21 +2794,9 @@ CONFIG_METADATA_2 = {
                             },
                         },
                     },
-                    "gm_thinking_config": {
-                        "description": "Thinking Config",
-                        "type": "object",
-                        "items": {
-                            "budget": {
-                                "description": "Thinking Budget",
-                                "type": "int",
-                                "integer": True,
-                                "omit_when_empty": True,
-                                "hint": "Thinking token budget for Gemini 2.5. Leave blank to use the model default. See https://ai.google.dev/gemini-api/docs/thinking#set-budget",
-                            },
-                            # The form also renders saved keys that have no schema entry.
-                            "level": {"invisible": True},
-                        },
-                    },
+                    # Keep the removed legacy key invisible so saved Gemini configs
+                    # do not render a raw fallback input in the dashboard.
+                    "gm_thinking_config": {"invisible": True},
                     "anth_thinking_config": {
                         "description": "思考配置",
                         "type": "object",
