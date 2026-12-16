@@ -1,5 +1,8 @@
 import { defineStore } from 'pinia';
+import { clampChatSidebarWidth, useCustomizerStore } from '@/stores/customizer';
+import { chatPreferences } from '@/utils/chatPreferences';
 import { router } from '@/router';
+import { getPluginInstallReturnUrl } from '@/utils/pluginInstallLink.mjs';
 import {
   authApi,
   providerApi,
@@ -10,6 +13,7 @@ import {
   type VersionData,
 } from '@/api/v1';
 import { httpClient } from '@/api/http';
+import { useProviderModelSelection } from '@/composables/useProviderModelSelection';
 
 export const useAuthStore = defineStore("auth", {
   state: () => ({
@@ -18,10 +22,15 @@ export const useAuthStore = defineStore("auth", {
     returnUrl: null,
   }),
   actions: {
-    async finishAuthenticatedSession(data: any): Promise<void> {
+    async finishAuthenticatedSession(data: any, continueSetup = false): Promise<void> {
       this.username = data.username;
       localStorage.setItem('user', this.username);
       localStorage.setItem('token', data.token);
+      useProviderModelSelection();
+      const customizer = useCustomizerStore();
+      const preferences = chatPreferences().global;
+      customizer.chatNavigationInSidebar = preferences.navigationInSidebar === true;
+      customizer.chatSidebarWidth = clampChatSidebarWidth(preferences.sidebarWidth);
       const passwordUpgradeRequired = !!data?.password_upgrade_required;
       const md5PwdHint = !!data?.md5_pwd_hint;
       const passwordWarning =
@@ -44,13 +53,24 @@ export const useAuthStore = defineStore("auth", {
         localStorage.removeItem('password_upgrade_required');
       }
 
-      const onboardingCompleted = await this.checkOnboardingCompleted();
+      const installReturnUrl = getPluginInstallReturnUrl(
+        router,
+        router.currentRoute.value.query.redirect || this.returnUrl,
+      );
       this.returnUrl = null;
       if (passwordWarning) {
-        router.push('/auth/setup');
+        router.replace({ path: '/auth/setup', query: { redirect: installReturnUrl } });
         return;
       }
-      if (onboardingCompleted) {
+      if (continueSetup && data?.onboarding_required === true) {
+        router.replace(
+          installReturnUrl
+            ? { path: '/chat/onboarding', query: { redirect: installReturnUrl } }
+            : '/chat/onboarding',
+        );
+      } else if (installReturnUrl) {
+        router.replace(installReturnUrl);
+      } else if (await this.checkOnboardingCompleted()) {
         router.push('/dashboard/default');
       } else {
         router.push('/welcome');
@@ -136,7 +156,7 @@ export const useAuthStore = defineStore("auth", {
           return Promise.reject(res.data.message);
         }
 
-        await this.finishAuthenticatedSession(res.data.data);
+        await this.finishAuthenticatedSession(res.data.data, true);
       } catch (error) {
         return Promise.reject(error);
       }
@@ -155,7 +175,7 @@ export const useAuthStore = defineStore("auth", {
         const sources = providerRes.data.data?.provider_sources || [];
         const sourceMap = new Map();
         sources.forEach((s: any) => sourceMap.set(s.id, s.provider_type));
-        
+
         const hasProvider = providers.some((provider: any) => {
           if (provider.provider_type) return provider.provider_type === 'chat_completion';
           if (provider.provider_source_id) {
@@ -173,11 +193,17 @@ export const useAuthStore = defineStore("auth", {
     },
     logout() {
       this.username = '';
-      localStorage.removeItem('user');
-      localStorage.removeItem('token');
-      localStorage.removeItem('change_pwd_hint');
-      localStorage.removeItem('md5_pwd_hint');
-      localStorage.removeItem('password_upgrade_required');
+      useProviderModelSelection().resetSelection();
+      useCustomizerStore().chatNavigationInSidebar = false;
+      try {
+        localStorage.removeItem('user');
+        localStorage.removeItem('token');
+        localStorage.removeItem('change_pwd_hint');
+        localStorage.removeItem('md5_pwd_hint');
+        localStorage.removeItem('password_upgrade_required');
+      } catch {
+        // Storage availability must not prevent logout or the in-memory reset.
+      }
       void authApi.logout().catch(() => undefined);
       router.push('/auth/login');
     },

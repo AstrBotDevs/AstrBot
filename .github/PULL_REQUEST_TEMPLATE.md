@@ -1,37 +1,35 @@
-<!--Please describe the motivation for this change: What problem does it solve? (e.g., Fixes XX issue, adds YY feature)-->
-<!--请描述此项更改的动机：它解决了什么问题？（例如：修复了 XX issue，添加了 YY 功能）-->
+<!-- 提交前请阅读并遵循 CONTRIBUTING.md：分支命名、PR 描述、代码规范、测试政策、WebUI 文档同步、发布流程。
+
+     未遵循 CONTRIBUTING.md 的 PR（例如缺少验证证据、未按测试政策提交、未同步 WebUI 文档）可能会被直接关闭，恕不逐条说明。
+
+     Read and follow CONTRIBUTING.md before submitting: branch naming, PR description, code style, testing policy, WebUI docs sync, release.
+
+     Pull requests that do not follow it — missing evidence, testing policy not followed, WebUI docs out of sync — may be closed without review. -->
+
+<!-- 动机：这个改动解决什么问题？例如 Fixes #123 -->
+<!-- Motivation: what problem does this solve? e.g. Fixes #123 -->
 
 ### Modifications / 改动点
 
-<!--Please summarize your changes: What core files were modified? What functionality was implemented?-->
-<!--请总结你的改动：哪些核心文件被修改了？实现了什么功能？-->
+<!-- 改了哪些核心文件、实现了什么功能 -->
+<!-- Which core files changed, and what did they implement? -->
 
 - [x] This is NOT a breaking change. / 这不是一个破坏性变更。
-<!-- If your changes is a breaking change, please uncheck the checkbox above -->
+<!-- 破坏性变更请取消勾选，并说明迁移方式 / Uncheck and describe the migration path if this is a breaking change. -->
 
-### Screenshots or Test Results / 运行截图或测试结果
+### Verification / 验证
 
-<!--Please paste screenshots, GIFs, or test logs here as evidence of executing the "Verification Steps" to prove this change is effective.-->
-<!--请粘贴截图、GIF 或测试日志，作为执行“验证步骤”的证据，证明此改动有效。-->
+<!-- 请提供可核验的验证证据：测试输出、截图或复现步骤，并注明验证环境 / Provide verifiable evidence of the verification: test output, screenshots, or reproduction steps, together with the environment used. -->
 
----
+- [ ] 我已提供可核验的验证证据（测试输出、截图或复现步骤）
+  / I provided verifiable evidence (test output, screenshots, or reproduction steps).
 
 ### Checklist / 检查清单
 
-<!--If merged, your code will serve tens of thousands of users! Please double-check the following items before submitting.-->
-<!--如果分支被合并，您的代码将服务于数万名用户！在提交前，请核查一下几点内容。-->
+- [ ] 我已阅读并遵循 `CONTRIBUTING.md`：分支与 PR 命名、代码规范、测试政策、WebUI 文档同步（含 `docs/zh` 与 `docs/en`）、提交规范
+  / I read and followed `CONTRIBUTING.md`: branch and PR naming, code style, testing policy, WebUI docs sync (`docs/zh` and `docs/en`), commit conventions.
 
-- [ ] 😊 If there are new features added in the PR, I have discussed it with the authors through issues/emails, etc. 
-  / 如果 PR 中有新加入的功能，已经通过 Issue / 邮件等方式和作者讨论过。
+- [ ] 未引入新依赖；如引入，已同时加入 `requirements.txt` 与 `pyproject.toml`
+  / No new dependencies, or they are added to both `requirements.txt` and `pyproject.toml`.
 
-- [ ] 👀 My changes have been well-tested, **and "Verification Steps" and "Screenshots" have been provided above**.
-  / 我的更改经过了良好的测试，**并已在上方提供了“验证步骤”和“运行截图”**。
-
-- [ ] 📚 I checked the affected WebUI instructions and screenshots in `docs/zh` and `docs/en` against the changed navigation, page structure, and labels, and updated them in this PR (or explained why no documentation update is needed). For renamed, moved, or merged entry points, I included an **old entry → new entry** mapping in the documentation and changelog.
-  / 我已对照变化后的 WebUI 入口、页面结构和术语，核对并在本 PR 中更新 `docs/zh` 和 `docs/en` 的相关操作说明与截图（或说明无需更新文档的原因）。入口改名、移动或合并时，已在文档和 changelog 中补充 **旧入口 → 新入口** 对照。
-
-- [ ] 🤓 I have ensured that no new dependencies are introduced, OR if new dependencies are introduced, they have been added to the appropriate locations in `requirements.txt` and `pyproject.toml`.
-  / 我确保没有引入新依赖库，或者引入了新依赖库的同时将其添加到 `requirements.txt` 和 `pyproject.toml` 文件相应位置。
-
-- [ ] 😮 My changes do not introduce malicious code.
-  / 我的更改没有引入恶意代码。
+<!-- 本模板与 CONTRIBUTING.md 冲突时，以 CONTRIBUTING.md 为准 / If this template conflicts with CONTRIBUTING.md, CONTRIBUTING.md wins. -->

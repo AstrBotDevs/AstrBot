@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ChevronRight, Minus, Plus } from "@lucide/vue";
-import MarkdownIt from "markdown-it";
-import DOMPurify from "dompurify";
+import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useModuleI18n } from "@/i18n/composables";
 
 const props = defineProps<{ messages: unknown[] }>();
@@ -40,7 +39,6 @@ watch([markdownEnabled, fontSize], () => {
   }
 });
 
-const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true });
 const knownRoles = [
   "user",
   "assistant",
@@ -52,19 +50,11 @@ const knownRoles = [
 type PreviewPart = {
   kind: "text" | "image" | "data";
   text: string;
-  html?: string;
   label?: string;
 };
 
 const records = computed(() =>
   props.messages
-    .filter(
-      (entry) =>
-        !entry ||
-        typeof entry !== "object" ||
-        !("role" in entry) ||
-        entry.role !== "_checkpoint",
-    )
     .map((entry) => {
       const message =
         entry && typeof entry === "object" && !Array.isArray(entry)
@@ -85,15 +75,7 @@ const records = computed(() =>
         ) {
           const text = typeof item === "string" ? item : item.text;
           if (text.length) {
-            parts.push({
-              kind: "text",
-              text,
-              html: markdownEnabled.value
-                ? DOMPurify.sanitize(markdown.render(text), {
-                    USE_PROFILES: { html: true },
-                  })
-                : undefined,
-            });
+            parts.push({ kind: "text", text });
           }
         } else if (
           item?.type === "image_url" &&
@@ -257,10 +239,14 @@ const records = computed(() =>
             tm("status.emptyContent")
           }}</span>
           <template v-for="(part, partIndex) in record.parts" :key="partIndex">
-            <div
+            <MarkdownContent
               v-if="part.kind === 'text' && markdownEnabled"
               class="record-markdown"
-              v-html="part.html"
+              :content="part.text"
+              :style="{
+                '--ms-text-body': 'var(--preview-font-size)',
+                '--ms-leading-body': '1.6',
+              }"
             />
             <pre v-else-if="part.kind === 'text'" class="record-text">{{
               part.text

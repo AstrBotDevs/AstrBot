@@ -4,10 +4,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from astrbot.api.message_components import Json, Plain
-from astrbot.api.provider import LLMResponse
+from astrbot.api.message_components import Image, Json, Plain
+from astrbot.api.provider import LLMResponse, Provider
 from astrbot.builtin_stars.astrbot.group_chat_context import GroupChatContext
 from astrbot.builtin_stars.astrbot.main import Main
+from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 
@@ -53,6 +54,80 @@ def make_event(
     event.get_extra.side_effect = get_extra
     event.set_extra.side_effect = set_extra
     return event
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("group_prompt", "group_id", "expected_id", "expected_caption"),
+    [
+        ("  \n", "vision", "vision", "A blue star on a white background"),
+        (True, "vision", "vision", "A blue star on a white background"),
+        ("brief\ncaption", "vision", "vision", "A blue star"),
+        ("brief\ncaption", "", "default-vision", "A blue star"),
+        ("brief\ncaption", None, "default-vision", "A blue star"),
+    ],
+)
+async def test_group_image_caption_prompt(
+    group_prompt: str | bool,
+    group_id: str | None,
+    expected_id: str,
+    expected_caption: str,
+) -> None:
+    settings = {
+        **DEFAULT_CONFIG["provider_ltm_settings"],
+        "group_icl_enable": True,
+        "image_caption": True,
+        "image_caption_provider_id": group_id,
+        "image_caption_prompt": group_prompt,
+    }
+    async def caption_image(prompt: str, **kwargs: object) -> LLMResponse:
+        captions = {
+            "detailed": "A blue star on a white background",
+            "brief\ncaption": "A blue star",
+        }
+        return LLMResponse(role="assistant", completion_text=captions[prompt])
+
+    provider = MagicMock(spec=Provider, text_chat=caption_image)
+    config = {
+        "provider_ltm_settings": settings,
+        "provider_settings": {
+            "image_caption_prompt": "detailed",
+            "default_image_caption_provider_id": "default-vision",
+        },
+    }
+    context = SimpleNamespace(
+        get_provider_by_id={expected_id: provider}.__getitem__,
+        get_config=lambda *, umo: config,
+    )
+    event = make_event()
+    event.get_message_type.return_value = MessageType.GROUP_MESSAGE
+    event.message_obj.sender = SimpleNamespace(nickname="Alice")
+    event.get_messages.return_value = [Image.fromURL("https://example.com/image.png")]
+    group_chat = GroupChatContext(MagicMock(), context)
+
+    await group_chat.handle_message(event)
+
+    (record,) = group_chat.raw_records[event.unified_msg_origin]
+    assert f"[Image: {expected_caption}]" in record
+
+
+@pytest.mark.parametrize(("enabled", "default_id"), [(True, ""), (False, "vision")])
+def test_group_image_caption_stays_disabled(enabled: bool, default_id: str) -> None:
+    config = {
+        "provider_ltm_settings": {
+            **DEFAULT_CONFIG["provider_ltm_settings"],
+            "image_caption": enabled,
+            "image_caption_provider_id": "",
+        },
+        "provider_settings": {
+            "image_caption_prompt": "detailed",
+            "default_image_caption_provider_id": default_id,
+        },
+    }
+    context = SimpleNamespace(get_config=lambda *, umo: config)
+    group_chat = GroupChatContext(MagicMock(), context)
+
+    assert group_chat.cfg(make_event())["image_caption"] is False
 
 
 @pytest.mark.asyncio
@@ -300,41 +375,3 @@ async def test_format_message_truncates_long_json_card_fields():
     formatted = await context._format_message(event, {})
 
     assert f"Description: {'a' * 200}...]" in formatted
-
-@pytest.mark.parametrize(
-    ("configured_provider_id", "expected_provider_id"),
-    [
-        (None, "default-provider"),
-        ("", "default-provider"),
-        ("group-provider", "group-provider"),
-    ],
-)
-def test_cfg_uses_group_or_default_image_caption_provider(
-    configured_provider_id,
-    expected_provider_id,
-):
-    context = MagicMock()
-    context.get_config.return_value = {
-        "provider_ltm_settings": {
-            "image_caption": True,
-            "image_caption_provider_id": configured_provider_id,
-            "active_reply": {
-                "enable": False,
-                "method": "possibility_reply",
-                "possibility_reply": 0,
-            },
-        },
-        "provider_settings": {
-            "image_caption_prompt": "Describe this image.",
-            "default_image_caption_provider_id": "default-provider",
-        },
-    }
-    group_context = GroupChatContext(MagicMock(), context)
-    event = MagicMock()
-    event.unified_msg_origin = "aiocqhttp:GroupMessage:user_123_group_456"
-
-    cfg = group_context.cfg(event)
-
-    assert cfg["image_caption_provider_id"] == expected_provider_id
-    assert cfg["image_caption"] is True
-    context.get_config.assert_called_once_with(umo=event.unified_msg_origin)

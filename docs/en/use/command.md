@@ -4,6 +4,8 @@ AstrBot commands are registered through the plugin system. To keep the core ligh
 
 Use `/help` to view currently enabled commands.
 
+Built-in command replies and command descriptions in `/help` use the session's system language. Select **🇨🇳 简体中文** or **🇺🇸 English** under **Platforms & Messages → General → System language**. Profile routing and session overrides can select a language per session. Command names stay unchanged, and help continues to reflect renamed or disabled commands.
+
 > [!NOTE]
 > 1. `/help`, `/set`, and `/unset` are not shown in the `/help` command list by default, but they are still available.
 > 2. If you change the wake prefix and remove the default `/`, commands must use the new wake prefix as well. For example, after changing the wake prefix to `!`, use `!help` and `!reset` instead of `/help` and `/reset`.
@@ -15,7 +17,7 @@ The following commands are shipped with AstrBot and loaded by default:
 - `/help`: View currently enabled commands and AstrBot version information.
 - `/sid`: View current message source information, including UMO, user ID, platform ID, message type, and session ID. This is commonly used when configuring admins, allowlists, or routing rules.
 - `/name`: Set a display alias for the current UMO, which means one concrete group or private-chat message source on a platform, so it is easier to recognize in WebUI. This command requires admin permission.
-- `/reset`: Create and switch to a new conversation, just like `/new`.
+- `/reset`: Clear the context of the current conversation.
 - `/stop`: Stop Agent tasks currently running in the current session.
 - `/new`: Create and switch to a new conversation.
 - `/stats`: View token usage statistics for the current conversation.
@@ -23,6 +25,7 @@ The following commands are shipped with AstrBot and loaded by default:
 - `/dashboard_update`: Update AstrBot WebUI. This command requires admin permission.
 - `/set`: Set a session variable, commonly used for Agent Runner input variables such as Dify, Coze, or DashScope.
 - `/unset`: Remove a session variable.
+- `/sandbox`: Inspect or reset the current session's sandbox workspace. Available and shown in `/help` only when the third-party sandbox runtime is enabled for the current session.
 
 These commands are located in:
 
@@ -46,8 +49,8 @@ In group chats, if `unique_session` is enabled, `/sid` also shows the current gr
 
 Common uses:
 
-- Add an admin: run `/sid` to get the `UID`, then add it in WebUI under `Config -> Platform -> General -> Administrator IDs`.
-- Configure allowlists: use `UMO` or group ID to control which sessions can use the bot.
+- Add an admin: run `/sid` to get the `UID`, then add it in WebUI under `Config -> Access Control -> Administrators -> Administrator IDs`.
+- Configure allowlists: select the profile used by your bot in `Config`, then add the `UMO` or group ID under `Access Control -> Whitelist -> Whitelist ID List` to control which sessions can use the bot.
 - Configure routing rules: use `UMO` to distinguish different platforms, groups, or private chats.
 
 ### `/name`
@@ -73,20 +76,20 @@ Display rules:
 
 ### `/reset` and `/new`
 
-`/reset` and `/new` use the same restart flow. Both command entries and their individual command management settings are retained.
+Both commands stop running tasks in the current session and clear the session's temporary group context after the reply is sent. Their conversation behavior is different:
 
-For AstrBot's built-in Agent Runner, it:
+`/reset`:
 
-- Marks other active events in the current session as stopped, without waiting for every task to exit.
-- Creates and selects an empty conversation, preserving previous history and inheriting the current persona.
-- Clears the current session's group context cache after the reply is sent.
+- For AstrBot's built-in Agent Runner, clears the current conversation's context messages while preserving its conversation ID, title, persona, and token usage statistics.
+- For third-party Agent Runners such as `dify`, `coze`, `dashscope`, and `deerflow`, clears the remote runner context while preserving the local conversation ID.
+- If there is no current conversation, returns a success message without creating a local conversation.
 
-For third-party Agent Runners such as `dify`, `coze`, `dashscope`, and `deerflow`, it:
+`/new`:
 
-- Stops running tasks in the current session.
-- Removes the saved third-party conversation ID for this session, so the next turn starts a new conversation.
+- For AstrBot's built-in Agent Runner, preserves the old conversation record, creates and selects a new local conversation, and inherits the current persona.
+- For third-party Agent Runners, clears the remote runner context first, then creates and selects a new local conversation; old local conversation records remain available.
 
-DeerFlow also attempts to delete the old remote thread. Third-party runners do not guarantee retention of previous history.
+DeerFlow also attempts to delete the old remote thread.
 
 Permission notes:
 
@@ -149,6 +152,24 @@ Use `/provider <index>` to switch the current session's LLM Provider to the Prov
 
 This command requires admin permission.
 
+### `/sandbox`
+
+`/sandbox` inspects or resets the current session's third-party sandbox and persistent workspace.
+
+**Usage:**
+
+- `/sandbox` or `/sandbox status`: Show the current session's sandbox status, including driver (`booter`), profile, connection state (connected / not connected), sandbox ID, and persistent workspace ID.
+- `/sandbox reset`: Stop and reset the current session's sandbox and persistent workspace; a fresh workspace is created automatically on next use.
+
+**Runtime and driver support:**
+
+- Available only when the **Third-party sandbox** runtime is enabled for the current session. When disabled or using the local machine runtime, `/sandbox` is hidden from `/help` and replies that the sandbox runtime is not enabled.
+- `shipyard_neo`: Full support for status inspection (including profile, sandbox ID, and persistent workspace ID) and workspace reset (destroys the active sandbox and clears the persistent workspace).
+- `cua`, `boxlite`: Supports viewing driver type and connection state, and stopping the active session sandbox via `/sandbox reset` (no persistent workspace).
+- `shipyard` (legacy): Supports viewing driver type and connection state; `/sandbox reset` is not supported.
+
+By default, this command requires admin permission.
+
 ## Built-in Commands Extension
 
 Other commands that were previously shipped with the core have been moved to a separate plugin:
@@ -176,4 +197,4 @@ Install or enable the `builtin_commands_extension` plugin if you need these exte
 
 Some commands require AstrBot admin permission, such as `/dashboard_update`, `/name`, `/op`, `/deop`, `/provider`, `/model`, and `/persona`.
 
-You can use `/sid` to get a user ID, then add it in WebUI under `Config -> Platform -> General -> Administrator IDs`.
+You can use `/sid` to get a user ID, then add it in WebUI under `Config -> Access Control -> Administrators -> Administrator IDs`.

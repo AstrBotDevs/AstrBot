@@ -2,16 +2,24 @@
   <div
     v-if="props.active"
     class="chat-ui"
+    :style="{
+      '--astrbot-chat-sidebar-width': `${isMobile || isOnboardingWorkspace ? 0 : (isSidebarCollapsed ? 56 : sidebarWidth) + (pairedNavigation ? 56 : 0)}px`,
+      '--astrbot-workbench-preferred-width': chatHeader.workbenchWidth ? `${chatHeader.workbenchWidth}px` : undefined,
+    }"
     :class="{ 'is-dark': isDark, 'sidebar-collapsed': isSidebarCollapsed }"
   >
     <v-navigation-drawer
-      v-model="chatSidebarDrawer"
+      v-if="!isOnboardingWorkspace"
       class="chat-sidebar"
-      :class="{ collapsed: isSidebarCollapsed }"
-      :permanent="lgAndUp"
-      :temporary="!lgAndUp"
-      :rail="lgAndUp && customizer.chatSidebarCollapsed"
-      :width="280"
+      :class="{ collapsed: isSidebarCollapsed, 'sidebar-page-navigation': sidebarNavigation, 'chat-sidebar--paired': pairedNavigation, resizing: sidebarResizing }"
+      :model-value="isMobile ? mobileDrawer.open : true"
+      @update:model-value="isMobile && mobileDrawer.SET($event)"
+      :permanent="!isMobile"
+      :temporary="isMobile"
+      :mobile-breakpoint="0"
+      :rail="isSidebarCollapsed"
+      :width="isMobile ? CHAT_SIDEBAR_WIDTH.default : sidebarWidth"
+      :order="1"
       :rail-width="56"
       location="left"
       floating
@@ -20,26 +28,28 @@
         <div
           class="chat-sidebar-brand"
           :class="{ collapsed: isSidebarCollapsed }"
+          data-tauri-drag-region
         >
           <div
             v-if="!isSidebarCollapsed"
             class="chat-sidebar-brand-title Outfit"
           >
-            <ChatUILogo class="chat-sidebar-brand-logo" />
+            <ChatUILogo v-if="!pairedNavigation" class="chat-sidebar-brand-logo" />
             <span class="chat-sidebar-brand-copy">
-              <span class="chat-sidebar-brand-name">AstrBot</span>
-              <span class="chat-sidebar-brand-mode">ChatUI</span>
+              <span class="chat-sidebar-brand-name">{{ pairedNavigation ? t("core.navigation.chat") : "AstrBot" }}</span>
+              <span v-if="!sidebarNavigation" class="chat-sidebar-brand-mode">ChatUI</span>
             </span>
           </div>
           <button
             v-if="isSidebarCollapsed"
             class="chat-sidebar-brand-toggle chat-sidebar-rail-btn"
             type="button"
-            aria-label="Toggle sidebar"
+            :aria-label="t('core.navigation.expandSidebar')"
             @click.stop="toggleChatSidebar"
           >
             <span class="chat-sidebar-rail-icon-stack">
               <ChatUILogo
+                v-if="!pairedNavigation"
                 class="chat-sidebar-brand-logo chat-sidebar-brand-logo--collapsed"
               />
               <PanelLeft :size="20" class="sidebar-panel-toggle-icon" />
@@ -51,11 +61,28 @@
             icon
             rounded="sm"
             variant="text"
+            :ripple="false"
+            :aria-label="t('core.navigation.collapseSidebar')"
             @click.stop="toggleChatSidebar"
           >
             <PanelLeft :size="20" class="sidebar-panel-toggle-icon" />
           </v-btn>
         </div>
+
+        <v-btn
+          v-if="sidebarNavigation && !pairedNavigation"
+          class="new-chat-btn sidebar-back-btn"
+          :class="{ 'icon-only': isSidebarCollapsed }"
+          variant="text"
+          :icon="isSidebarCollapsed"
+          :aria-label="t('core.navigation.backToNavigation')"
+          @click="backToNavigation"
+        >
+          <ChevronLeft :size="20" :class="{ 'mr-2': !isSidebarCollapsed }" />
+          <span v-if="!isSidebarCollapsed">{{ t('core.navigation.backToNavigation') }}</span>
+          <v-tooltip v-if="isSidebarCollapsed" activator="parent" location="right"
+            :text="t('core.navigation.backToNavigation')" :open-delay="0" />
+        </v-btn>
 
         <button
           v-if="isSidebarCollapsed"
@@ -63,7 +90,7 @@
           :class="{ 'sidebar-workspace-btn--active': isProviderWorkspace }"
           type="button"
           :title="tm('actions.providerConfig')"
-          @click="openProviderWorkspace"
+          @click="openProviderWorkspace()"
         >
           <Box :size="18" class="sidebar-action-icon" />
         </button>
@@ -72,7 +99,7 @@
           class="new-chat-btn sidebar-provider-btn"
           :class="{ 'sidebar-workspace-btn--active': isProviderWorkspace }"
           variant="text"
-          @click="openProviderWorkspace"
+          @click="openProviderWorkspace()"
         >
           <Box :size="18" class="sidebar-action-icon mr-2" />
           <span>{{ tm("actions.providerConfig") }}</span>
@@ -93,8 +120,14 @@
         </v-btn>
       </div>
 
-      <div v-if="!isSidebarCollapsed" class="sidebar-content">
+      <div
+        v-if="!isSidebarCollapsed"
+        ref="sidebarContent"
+        class="sidebar-content"
+        @scroll.passive="loadMoreSessions"
+      >
         <ProjectList
+          ref="sidebarProjects"
           :projects="projects"
           :project-sessions="projectSessionsById"
           :loading-project-ids="loadingProjectSessionIds"
@@ -113,15 +146,32 @@
 
         <section class="sidebar-section session-list">
           <div class="sidebar-section-header">
-            <span>{{ tm("conversation.title") }}</span>
+            <button
+              type="button"
+              class="session-section-toggle"
+              :aria-expanded="sessionsExpanded"
+              @click="sessionsExpanded = !sessionsExpanded"
+            >
+              <span>{{ tm("conversation.title") }}</span>
+              <ChevronDown
+                v-if="sessionsExpanded"
+                class="expanded-chevron"
+                :size="16"
+                aria-hidden="true"
+              />
+              <ChevronRight v-else :size="16" aria-hidden="true" />
+            </button>
           </div>
           <div
-            v-for="session in sessions"
+            v-for="session in sidebarSessions"
+            v-show="sessionsExpanded"
             :key="session.session_id"
             class="session-item"
             :class="{
               active:
-                !isProviderWorkspace && currSessionId === session.session_id,
+                !isProviderWorkspace &&
+                !isOnboardingWorkspace &&
+                currSessionId === session.session_id,
               running: isSessionRunning(session.session_id),
             }"
             role="button"
@@ -161,6 +211,19 @@
               width="2"
             />
           </div>
+          <v-progress-linear
+            v-if="sessionsExpanded && sessionsPagination.loading"
+            color="primary"
+            height="2"
+            indeterminate
+            :aria-label="tm('conversation.loading')"
+          />
+          <ChatLoadError
+            v-if="sessionsExpanded && sessionsPagination.error"
+            :message="tm('conversation.loadFailed')"
+            :loading="sessionsPagination.loading"
+            @retry="getSessions(sessionsPagination.append)"
+          />
         </section>
       </div>
 
@@ -182,6 +245,25 @@
           }}</span>
         </v-btn>
       </div>
+      <div
+        v-if="!isMobile && !isSidebarCollapsed"
+        class="chat-sidebar-resize-handle"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        :aria-label="tm('actions.resizeSidebar')"
+        :aria-valuenow="sidebarWidth"
+        :aria-valuemin="CHAT_SIDEBAR_WIDTH.min"
+        :aria-valuemax="sidebarMaxWidth"
+        @pointerdown="startSidebarResize"
+        @pointermove="resizeSidebar"
+        @pointerup="sidebarResizing = false"
+        @pointercancel="sidebarResizing = false"
+        @lostpointercapture="sidebarResizing = false"
+        @dblclick="customizer.SET_CHAT_SIDEBAR_WIDTH(CHAT_SIDEBAR_WIDTH.default)"
+        @keydown.left.prevent="setSidebarWidth(sidebarWidth - 24)"
+        @keydown.right.prevent="setSidebarWidth(sidebarWidth + 24)"
+      />
     </v-navigation-drawer>
 
     <ChatSettingsDialog
@@ -190,6 +272,9 @@
       v-model:enable-reasoning="enableReasoning"
       v-model:send-shortcut="sendShortcut"
       v-model:transport-mode="transportMode"
+      v-model:stt-provider="selectedSttProvider"
+      :stt-providers="sttProviders"
+      @configure-stt="openProviderWorkspace('speech_to_text')"
     />
 
     <main
@@ -197,8 +282,8 @@
       :class="{
         'empty-chat': isEmptyChat,
         'has-side-panel':
+          workbenchVisible ||
           threadPanelOpen ||
-          reasoningPanelOpen ||
           refsSidebarOpen ||
           chatHeader.workspaceFilesOpen,
       }"
@@ -206,7 +291,7 @@
     >
       <transition name="drop-fade">
         <div
-          v-if="isDragging && !isProviderWorkspace"
+          v-if="isDragging && !isProviderWorkspace && !isOnboardingWorkspace"
           class="chat-drop-overlay"
         >
           <div class="chat-drop-overlay-content">
@@ -217,8 +302,22 @@
       </transition>
       <section v-if="isProviderWorkspace" class="provider-workspace-shell">
         <ProviderChatCompletionPanel
+          v-if="providerWorkspaceType === 'chat_completion'"
           class="provider-workspace-page"
           :show-border="false"
+        />
+        <ProviderPage
+          v-else
+          class="provider-workspace-page"
+          :default-tab="providerWorkspaceType"
+          embedded
+        />
+      </section>
+
+      <section v-else-if="isOnboardingWorkspace" class="onboarding-workspace-shell">
+        <OnboardingSetup
+          @model-saved="handleOnboardingModelSaved"
+          @session-created="handleOnboardingSessionCreated"
         />
       </section>
 
@@ -239,6 +338,9 @@
             :staged-files="stagedNonImageFiles"
             :disabled="sending"
             :is-recording="isRecording"
+            :recording-mode="recordingMode"
+            :voice-busy="voiceBusy"
+            :audio-levels="audioLevels"
             :is-running="
               Boolean(currSessionId && isSessionRunning(currSessionId))
             "
@@ -261,6 +363,7 @@
             @cancel-active-upload="cancelActiveUpload"
             @start-recording="startRecording"
             @stop-recording="stopRecording"
+            @cancel-recording="cancelRecording"
             @paste-image="handlePaste"
             @file-select="handleFilesSelected"
             @clear-reply="replyTarget = null"
@@ -273,6 +376,18 @@
         class="conversation-stack"
         :class="{ 'is-empty': isEmptyChat }"
       >
+        <Teleport to="#chat-workbench-header">
+          <button
+            v-if="!workbenchVisible"
+            type="button"
+            class="workbench-launcher"
+            :title="tm('workbench.title')"
+            :aria-label="tm('workbench.title')"
+            @click="workbench?.tabs.length ? (workbench.open = true) : openWorkbenchPage()"
+          >
+            <PanelRightOpen :size="18" />
+          </button>
+        </Teleport>
         <v-progress-linear
           v-if="activeSessionPagination?.loading"
           class="history-loading"
@@ -286,6 +401,7 @@
         <section
           ref="messagesContainer"
           class="messages-panel"
+          :class="{ 'history-anchor-locked': suppressAutoScroll }"
           tabindex="0"
           @scroll="handleMessagesScroll"
           @wheel.passive="handleMessagesInteraction"
@@ -329,9 +445,7 @@
               v-model:edit-draft="messageEditDraft"
               :messages="activeMessages"
               :is-dark="isDark"
-              :is-streaming="
-                Boolean(currSessionId && isSessionRunning(currSessionId))
-              "
+              :is-message-streaming="isMessageStreaming"
               :enable-edit="
                 !Boolean(currSessionId && isSessionRunning(currSessionId))
               "
@@ -347,8 +461,9 @@
               @regenerate-with-model="handleRegenerateMessage"
               @select-bot-text="handleBotTextSelection"
               @open-thread="openThreadPanel"
-              @open-reasoning="openReasoningPanel"
               @open-refs="openRefsSidebar"
+              @button-click="handleButtonClick"
+              @configure-models="openProviderWorkspace()"
             />
           </div>
         </section>
@@ -384,6 +499,9 @@
             :staged-files="stagedNonImageFiles"
             :disabled="sending"
             :is-recording="isRecording"
+            :recording-mode="recordingMode"
+            :voice-busy="voiceBusy"
+            :audio-levels="audioLevels"
             :is-running="
               Boolean(currSessionId && isSessionRunning(currSessionId))
             "
@@ -408,6 +526,7 @@
             @cancel-active-upload="cancelActiveUpload"
             @start-recording="startRecording"
             @stop-recording="stopRecording"
+            @cancel-recording="cancelRecording"
             @paste-image="handlePaste"
             @file-select="handleFilesSelected"
             @clear-reply="replyTarget = null"
@@ -427,6 +546,27 @@
       <button
         class="thread-selection-button"
         type="button"
+        :disabled="threadSelection.message?.can_fork === false"
+        :title="
+          threadSelection.message?.can_fork === false
+            ? tm(
+                `history.${
+                  threadSelection.message?.fork_unavailable_reason ||
+                  'context_unavailable'
+                }`,
+              )
+            : tm('thread.askInThread')
+        "
+        :aria-label="
+          threadSelection.message?.can_fork === false
+            ? tm(
+                `history.${
+                  threadSelection.message?.fork_unavailable_reason ||
+                  'context_unavailable'
+                }`,
+              )
+            : tm('thread.askInThread')
+        "
         @click="createThreadFromSelection"
       >
         {{ tm("thread.askInThread") }}
@@ -479,17 +619,33 @@
       :deleting="deletingThread"
       :get-provider-selection="getSelectedProviderSelection"
       @delete="deleteThread"
+      @configure-models="openProviderWorkspace()"
     />
-    <ReasoningSidebar
-      v-model="reasoningPanelOpen"
-      :parts="activeReasoningParts"
+    <ChatWorkbench
+      v-if="workbench?.tabs.length"
+      :open="workbenchVisible"
+      :session-id="currSessionId"
+      header-target="#chat-workbench-header"
+      :tabs="workbench.tabs"
+      :active-id="workbench.activeId"
       :is-dark="isDark"
+      @select="workbench.activeId = $event"
+      @close-tab="closeWorkbenchTab"
+      @resize="chatHeader.workbenchWidth = $event"
+      @new-tab="openWorkbenchPage()"
+      @open-page="openWorkbenchPage"
+      @close="workbench.open = false"
     />
     <RefsSidebar v-model="refsSidebarOpen" :refs="selectedRefs" />
     <WorkspaceFilesPanel
       :model-value="chatHeader.workspaceFilesOpen"
       :project-id="activeProject?.project_id || ''"
-      :project-title="activeProject?.title || ''"
+      :workspace-type="activeProject?.workspace_type || 'session'"
+      :session-id="
+        sessionProject?.project_id === activeProject?.project_id
+          ? currSessionId || undefined
+          : undefined
+      "
       @update:model-value="chatHeader.SET_WORKSPACE_FILES_OPEN"
     />
   </div>
@@ -498,12 +654,16 @@
 <script setup lang="ts">
 import {
   computed,
+  defineAsyncComponent,
+  markRaw,
   nextTick,
   onBeforeUnmount,
   onMounted,
+  onUnmounted,
   provide,
   reactive,
   ref,
+  toRef,
   watch,
 } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -511,8 +671,12 @@ import { useDisplay } from "vuetify";
 import { isAxiosError } from "axios";
 import {
   ArrowDown,
+  ChevronLeft,
+  ChevronDown,
+  ChevronRight,
   Box,
   PanelLeft,
+  PanelRightOpen,
   Pencil,
   Settings,
   SquarePen,
@@ -520,6 +684,7 @@ import {
 } from "@lucide/vue";
 import { chatApi, providerApi } from "@/api/v1";
 import ChatSettingsDialog from "@/components/chat/ChatSettingsDialog.vue";
+import ChatToolbarContext from "@/components/chat/ChatToolbarContext.vue";
 import ProjectDialog, {
   type ProjectFormData,
 } from "@/components/chat/ProjectDialog.vue";
@@ -530,13 +695,15 @@ import ChatMessageList from "@/components/chat/ChatMessageList.vue";
 import ChatUILogo from "@/components/chat/ChatUILogo.vue";
 import type { RegenerateModelSelection } from "@/components/chat/RegenerateMenu.vue";
 import ChatLoadError from "@/components/chat/ChatLoadError.vue";
-import ReasoningSidebar from "@/components/chat/ReasoningSidebar.vue";
 import ThreadPanel from "@/components/chat/ThreadPanel.vue";
+import ChatWorkbench from "@/components/chat/ChatWorkbench.vue";
+import { workbenchChatKey } from "@/utils/chatViews";
+import { chatPreferences } from "@/utils/chatPreferences";
+import { useChatWorkbench } from "@/composables/useChatWorkbench";
 import WorkspaceFilesPanel from "@/components/chat/WorkspaceFilesPanel.vue";
 import RefsSidebar from "@/components/chat/message_list_comps/RefsSidebar.vue";
 import { useSessions, type Session } from "@/composables/useSessions";
 import {
-  messageBlocks as buildMessageBlocks,
   useMessages,
   type ChatRecord,
   type ChatThread,
@@ -544,12 +711,19 @@ import {
   type TransportMode,
 } from "@/composables/useMessages";
 import { useMediaHandling } from "@/composables/useMediaHandling";
-import { useRecording } from "@/composables/useRecording";
+import { useChatVoice } from "@/composables/useChatVoice";
 import { useProjects } from "@/composables/useProjects";
 import { useDragUpload } from "@/composables/useDragUpload";
+import { useProviderModelSelection } from "@/composables/useProviderModelSelection";
 import { useChatHeaderStore } from "@/stores/chatHeader";
-import { useCustomizerStore } from "@/stores/customizer";
+import { useHeaderContextStore } from "@/stores/headerContext";
+import { useMobileDrawerStore } from "@/stores/mobileDrawer";
+import { CHAT_SIDEBAR_WIDTH, chatSidebarWidthFor, useCustomizerStore } from "@/stores/customizer";
+import ProviderPage from "@/views/ProviderPage.vue";
 import ProviderChatCompletionPanel from "@/components/provider/ProviderChatCompletionPanel.vue";
+const OnboardingSetup = defineAsyncComponent(
+  () => import("@/components/onboarding/OnboardingSetup.vue"),
+);
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { askForConfirmation, useConfirmDialog } from "@/utils/confirmDialog";
 import {
@@ -559,33 +733,46 @@ import {
   type ProviderMetadataSource,
 } from "@/utils/providerMetadata";
 import { useToast } from "@/utils/toast";
+import { readChatDraft, writeChatDraft } from "@/utils/chatDraftStorage";
+import { resolveModeRoute } from "@/router/chatNavigation";
 
 const props = withDefaults(
-  defineProps<{ chatboxMode?: boolean; active?: boolean }>(),
-  {
-    chatboxMode: false,
-    active: true,
-  },
+  defineProps<{ active?: boolean }>(),
+  { active: true },
 );
 
 const route = useRoute();
 const router = useRouter();
-const { lgAndUp } = useDisplay();
 const chatHeader = useChatHeaderStore();
+const headerContext = useHeaderContextStore();
+const mobileDrawer = useMobileDrawerStore();
+
+/* Project the chat toolbar context (model selector + session title) into the
+   top toolbar only while the chat page is actually visible. */
+watch(
+  () => props.active,
+  (active) =>
+    headerContext.SET_COMPONENT(active ? markRaw(ChatToolbarContext) : null),
+  { immediate: true },
+);
+onUnmounted(() => headerContext.SET_COMPONENT(null));
 const customizer = useCustomizerStore();
+const sidebarNavigation = computed(() => customizer.chatNavigationInSidebar);
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
+const { tm: welcomeTm } = useModuleI18n("features/welcome");
 const confirmDialog = useConfirmDialog();
 const toast = useToast();
 const {
   sessions,
+  sessionsPagination,
   currSessionId,
   getSessions,
   newSession,
   newChat,
   deleteSession,
   updateSessionTitle,
-} = useSessions(props.chatboxMode);
+} = useSessions();
 const {
   projects,
   selectedProjectId,
@@ -618,18 +805,19 @@ const {
 } = useMediaHandling();
 
 const { isDragging, dragEvents } = useDragUpload((files) => {
-  if (isProviderWorkspace.value) return;
+  if (isProviderWorkspace.value || isOnboardingWorkspace.value) return;
   handleFilesSelected(files);
 });
-
-type WorkspaceView = "chat" | "providers";
 
 interface TokenProviderConfig extends ProviderMetadataSource {
   id: string;
   enable?: boolean;
 }
 
-const activeWorkspace = ref<WorkspaceView>("chat");
+const activeWorkspace = computed(() => route.meta.chatWorkspace ?? "chat");
+const routeSessionId = computed(() =>
+  typeof route.params.conversationId === "string" ? route.params.conversationId : "",
+);
 const projectDialogOpen = ref(false);
 const editingProject = ref<Project | null>(null);
 const projectDialogError = ref("");
@@ -646,29 +834,41 @@ const projectSessions = ref<Session[]>([]);
 const projectSessionsById = ref<Record<string, Session[]>>({});
 const loadingProjectSessionIds = ref<string[]>([]);
 const loadingSessions = ref(false);
-const draft = ref("");
+const draft = ref(readChatDraft(currSessionId.value));
 const tokenProviderConfigs = ref<TokenProviderConfig[]>([]);
 const tokenModelMetadata = ref<Record<string, ProviderModelMetadata>>({});
 const selectedTokenProviderId = ref("");
 const messagesContainer = ref<HTMLElement | null>(null);
+const sidebarContent = ref<HTMLElement | null>(null);
+const sessionsExpanded = ref(chatPreferences().global.sessionsExpanded !== false);
+
+watch(sessionsExpanded, (expanded) => {
+  chatPreferences((preferences) => {
+    preferences.global.sessionsExpanded = expanded;
+  });
+});
+
+const sidebarProjects = ref<InstanceType<typeof ProjectList> | null>(null);
+const sidebarProjectElement = computed<HTMLElement | null>(
+  () => sidebarProjects.value?.$el || null,
+);
 const messagesContent = ref<HTMLElement | null>(null);
 const composerShell = ref<HTMLElement | null>(null);
 const inputRef = ref<InstanceType<typeof ChatInput> | null>(null);
 const shouldStickToBottom = ref(true);
+const autoScrollPaused = ref(false);
 const suppressAutoScroll = ref(false);
 const LOAD_EARLIER_SCROLL_THRESHOLD = 120;
 const isAwayFromBottom = ref(false);
 let lastMessagesScrollTop = 0;
+let lastMessagesScrollHeight = 0;
+let lastMessagesClientHeight = 0;
 let touchScrollY = 0;
 let scrollIntent = 0;
+let autoScrollFrame: number | null = null;
 const replyTarget = ref<ChatRecord | null>(null);
 const threadPanelOpen = ref(false);
 const activeThread = ref<ChatThread | null>(null);
-const reasoningPanelOpen = ref(false);
-const activeReasoningTarget = ref<{
-  message: ChatRecord;
-  blockIndex: number;
-} | null>(null);
 const deletingThread = ref(false);
 const refsSidebarOpen = ref(false);
 const selectedRefs = ref<Record<string, unknown> | null>(null);
@@ -689,64 +889,123 @@ const settingsOpen = ref(false);
 const enableStreaming = ref(true);
 const enableReasoning = ref(true);
 const sendShortcut = ref<"enter" | "shift_enter">("enter");
+const DRAFT_SAVE_DELAY_MS = 300;
+let activeDraftSessionId = currSessionId.value;
+let draftSaveTimer: number | null = null;
 let chatResizeObserver: ResizeObserver | null = null;
+let chatMutationObserver: MutationObserver | null = null;
 const {
+  mode: recordingMode,
+  busy: voiceBusy,
+  levels: audioLevels,
   isRecording,
-  startRecording: startRecorder,
-  stopRecording: stopRecorder,
-} = useRecording();
-const chatSidebarDrawer = computed({
-  get: () => lgAndUp.value || customizer.chatSidebarOpen,
-  set: (value: boolean) => {
-    if (!lgAndUp.value) {
-      customizer.SET_CHAT_SIDEBAR(value);
-    }
-  },
+  sttProviders,
+  selectedSttProvider,
+  loadProviders: loadSttProviders,
+  start: startRecording,
+  finish: stopRecording,
+  cancel: cancelRecording,
+} = useChatVoice({
+  draft,
+  stagedFiles,
+  contextKey: () =>
+    `${currSessionId.value}:${selectedProjectId.value}:${activeWorkspace.value}:${props.active}`,
+  send: sendCurrentMessage,
+  configureStt: () => { void openProviderWorkspace("speech_to_text"); },
 });
-const isSidebarCollapsed = computed(() =>
-  lgAndUp.value ? customizer.chatSidebarCollapsed : !customizer.chatSidebarOpen,
+watch(settingsOpen, (open) => {
+  if (open) void loadSttProviders();
+});
+const { smAndDown: isMobile, width: viewportWidth } = useDisplay();
+
+const pairedNavigation = computed(() => sidebarNavigation.value && !isMobile.value);
+// The widest sidebar this viewport allows, and the width shown now.
+const sidebarMaxWidth = computed(() =>
+  chatSidebarWidthFor(
+    CHAT_SIDEBAR_WIDTH.max,
+    viewportWidth.value,
+    pairedNavigation.value ? 56 : 0,
+  ),
+);
+const sidebarWidth = computed(() =>
+  Math.min(customizer.chatSidebarWidth, sidebarMaxWidth.value),
+);
+
+const isSidebarCollapsed = computed(
+  () => !isMobile.value && customizer.chatSidebarCollapsed,
 );
 const isProviderWorkspace = computed(
   () => activeWorkspace.value === "providers",
 );
+const isOnboardingWorkspace = computed(
+  () => activeWorkspace.value === "onboarding",
+);
 
-function toggleChatSidebar() {
-  if (lgAndUp.value) {
-    customizer.SET_CHAT_SIDEBAR_COLLAPSED(!customizer.chatSidebarCollapsed);
-    return;
-  }
-  customizer.TOGGLE_CHAT_SIDEBAR();
+const providerWorkspaceType = computed(() =>
+  route.query.type === "speech_to_text" || route.query.type === "text_to_speech"
+    ? route.query.type
+    : "chat_completion",
+);
+
+async function backToNavigation() {
+  await router.push(resolveModeRoute(router, "bot"));
+  if (isMobile.value) mobileDrawer.SET(true);
 }
 
-const activeReasoningParts = computed<MessagePart[]>(() => {
-  if (!activeReasoningTarget.value) return [];
-  const blocks = buildMessageBlocks(
-    activeReasoningTarget.value.message.content || { type: "bot", message: [] },
-  );
-  const block = blocks[activeReasoningTarget.value.blockIndex];
-  return block?.kind === "thinking" ? block.parts : [];
-});
+// Drag the sidebar's right edge, the same way as the workbench's left edge.
+const sidebarResizing = ref(false);
+let sidebarResizeStartX = 0;
+let sidebarResizeStartWidth = 0;
 
-watch(reasoningPanelOpen, (open) => {
-  if (!open) {
-    activeReasoningTarget.value = null;
+function startSidebarResize(event: PointerEvent) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  sidebarResizeStartX = event.clientX;
+  sidebarResizeStartWidth = sidebarWidth.value;
+  sidebarResizing.value = true;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+function resizeSidebar(event: PointerEvent) {
+  if (!sidebarResizing.value) return;
+  setSidebarWidth(sidebarResizeStartWidth + event.clientX - sidebarResizeStartX);
+}
+
+// Save only a real change, so a click or a key press at the viewport limit
+// never stores the narrowed width over the user's preference.
+function setSidebarWidth(width: number) {
+  const next = Math.max(
+    CHAT_SIDEBAR_WIDTH.min,
+    Math.min(Math.round(width), sidebarMaxWidth.value),
+  );
+  if (next !== sidebarWidth.value) customizer.SET_CHAT_SIDEBAR_WIDTH(next);
+}
+
+function toggleChatSidebar() {
+  if (isMobile.value) {
+    mobileDrawer.SET(false);
+    return;
   }
-});
+  customizer.SET_CHAT_SIDEBAR_COLLAPSED(!customizer.chatSidebarCollapsed);
+}
 
 const {
   loadingMessages,
   sending,
   loadedSessions,
+  sessionDetails,
   sessionProjects,
   activeMessages,
   paginationBySession,
   isSessionRunning,
+  isMessageStreaming,
   isUserMessage,
   messageParts,
   loadSessionMessages,
   loadEarlierMessages,
   createLocalExchange,
   sendMessageStream,
+  sendButtonInteraction,
   editMessage,
   continueEditedMessage,
   regenerateMessage,
@@ -761,18 +1020,45 @@ const {
   },
 });
 
+function handleButtonClick(payload: {
+  message: ChatRecord;
+  callbackData: string;
+}) {
+  if (!currSessionId.value) return;
+  sendButtonInteraction({
+    sessionId: currSessionId.value,
+    sourceMessageId: payload.message.id,
+    callbackData: payload.callbackData,
+  });
+}
+
 const activeSessionPagination = computed(() =>
   currSessionId.value ? paginationBySession[currSessionId.value] : undefined,
 );
 
 const transportMode = ref<TransportMode>(
-  (localStorage.getItem("chat.transportMode") as TransportMode) === "websocket"
+  chatPreferences().global.transportMode === "websocket"
     ? "websocket"
     : "sse",
 );
 
 watch(transportMode, (mode) => {
-  localStorage.setItem("chat.transportMode", mode);
+  chatPreferences((preferences) => { preferences.global.transportMode = mode; });
+});
+
+watch(draft, (value) => {
+  if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
+  const sessionId = activeDraftSessionId;
+  draftSaveTimer = window.setTimeout(() => {
+    writeChatDraft(sessionId, value);
+    draftSaveTimer = null;
+  }, DRAFT_SAVE_DELAY_MS);
+});
+
+watch(currSessionId, (sessionId) => {
+  flushDraft();
+  activeDraftSessionId = sessionId;
+  draft.value = readChatDraft(sessionId);
 });
 
 const isDark = computed(() => customizer.uiTheme === "PurpleThemeDark");
@@ -791,11 +1077,23 @@ const currentSession = computed(
     Object.values(projectSessionsById.value)
       .flat()
       .find((session) => session.session_id === currSessionId.value) ||
+    sessionDetails[currSessionId.value] ||
     null,
 );
 const sessionProject = computed(() =>
   currSessionId.value ? sessionProjects[currSessionId.value] : null,
 );
+const sidebarSessions = computed(() => {
+  const current = currentSession.value;
+  if (
+    current &&
+    !sessionProject.value &&
+    !sessions.value.some((session) => session.session_id === current.session_id)
+  ) {
+    return [current, ...sessions.value];
+  }
+  return sessions.value;
+});
 const currentSessionTitle = computed(() =>
   currentSession.value ? sessionTitle(currentSession.value) : "",
 );
@@ -806,7 +1104,7 @@ const selectedProject = computed(
     ) || null,
 );
 const activeProject = computed(() => {
-  if (isProviderWorkspace.value) return null;
+  if (isProviderWorkspace.value || isOnboardingWorkspace.value) return null;
   if (selectedProject.value) return selectedProject.value;
   const projectId = sessionProject.value?.project_id;
   return (
@@ -816,15 +1114,33 @@ const activeProject = computed(() => {
 const isEmptyChat = computed(
   () =>
     !isProviderWorkspace.value &&
+    !isOnboardingWorkspace.value &&
     !selectedProject.value &&
     !loadingMessages.value &&
     !activeMessages.value.length,
 );
-const chatHeaderTitle = computed(
-  () => currentSessionTitle.value || selectedProject.value?.title || "",
+const { state: workbench, closeTab: closeWorkbenchTab, openPage: openWorkbenchPage } = useChatWorkbench(currSessionId, toRef(chatHeader, "workbenchWidth"));
+const workbenchVisible = computed(() =>
+  Boolean(
+    workbench.value?.open &&
+      !isProviderWorkspace.value &&
+      !isOnboardingWorkspace.value &&
+      !selectedProject.value,
+  ),
+);
+watch(workbenchVisible, (open) => {
+  if (open) closeSecondaryPanels();
+});
+watch([threadPanelOpen, refsSidebarOpen, () => chatHeader.workspaceFilesOpen], (panels) => {
+  if (panels.some(Boolean) && workbench.value) workbench.value.open = false;
+});
+const chatHeaderTitle = computed(() =>
+  isOnboardingWorkspace.value
+    ? welcomeTm("guide.title")
+    : currentSessionTitle.value || selectedProject.value?.title || "",
 );
 const chatHeaderSubtitle = computed(() =>
-  currentSessionTitle.value
+  !isOnboardingWorkspace.value && currentSessionTitle.value
     ? sessionProject.value?.title || selectedProject.value?.title || ""
     : "",
 );
@@ -888,32 +1204,81 @@ const tokenUsageIndicator = computed(() => {
 
 function getSelectedProviderSelection() {
   const inputSelection = inputRef.value?.getCurrentSelection();
-  if (inputSelection?.providerId) {
+  if (
+    currentProviderId.value &&
+    inputSelection?.providerId === currentProviderId.value
+  ) {
     selectedTokenProviderId.value = inputSelection.providerId;
     return inputSelection;
   }
-  if (typeof window === "undefined") {
-    return { providerId: "", modelName: "" };
-  }
-  syncSelectedTokenProvider();
+  selectedTokenProviderId.value = currentProviderId.value;
   return {
-    providerId: localStorage.getItem("selectedProvider") || "",
-    modelName: localStorage.getItem("selectedProviderModel") || "",
+    providerId: currentProviderId.value,
+    modelName: currentModelName.value,
   };
 }
+
+const {
+  selectedProviderId: currentProviderId,
+  selectedModelName: currentModelName,
+  setSelection: setProviderSelection,
+} = useProviderModelSelection();
+
+function readSessionProviderSelection(sessionId: string) {
+  const selection = chatPreferences().sessions[sessionId]?.provider;
+  return selection?.providerId ? selection : null;
+}
+
+function writeSessionProviderSelection(
+  sessionId: string,
+  selection: { providerId?: string; modelName?: string } | null,
+) {
+  if (!sessionId) return;
+  chatPreferences((preferences) => {
+    const session = (preferences.sessions[sessionId] ||= {});
+    if (selection?.providerId) session.provider = { providerId: selection.providerId, modelName: selection.modelName || "" };
+    else delete session.provider;
+  });
+}
+
+// Remember the model picked by the user for the active session.
+watch([currentProviderId, currentModelName], ([providerId, modelName]) => {
+  writeSessionProviderSelection(currSessionId.value, {
+    providerId,
+    modelName,
+  });
+});
 
 provide("isDark", isDark);
 
 watch(
-  [chatHeaderTitle, chatHeaderSubtitle, activeProject],
-  ([title, subtitle, project]) => {
+  [chatHeaderTitle, chatHeaderSubtitle, activeProject, currentSession, isProviderWorkspace, isOnboardingWorkspace],
+  ([title, subtitle, project, session, providers, onboarding]) => {
     chatHeader.SET_CONTEXT({
       title,
       subtitle,
       projectId: project?.project_id,
+      titleSessionId: session && !providers && !onboarding ? session.session_id : "",
     });
   },
   { immediate: true },
+);
+
+watch(
+  () => chatHeader.renameRequest,
+  (request) => {
+    if (!request) return;
+    chatHeader.renameRequest = null;
+    // Save the header's in-place edit through the rename dialog's save path,
+    // for the conversation that was open when editing started.
+    editingSessionTitleId.value = request.sessionId;
+    sessionTitleDraft.value = request.title;
+    refreshProjectSessionsAfterTitleSave.value = false;
+    saveSessionTitleDialog().catch((error) => {
+      console.error("Failed to rename the conversation:", error);
+      toast.error(tm("conversation.displayNameUpdateFailed"));
+    });
+  },
 );
 
 watch(
@@ -923,46 +1288,82 @@ watch(
     threadSelection.visible = false;
     threadPanelOpen.value = false;
     activeThread.value = null;
-    reasoningPanelOpen.value = false;
-    activeReasoningTarget.value = null;
     refsSidebarOpen.value = false;
     selectedRefs.value = null;
   },
 );
 
 onMounted(async () => {
+  window.addEventListener("beforeunload", flushDraft);
   if (typeof ResizeObserver !== "undefined") {
     chatResizeObserver = new ResizeObserver((entries) => {
+      if (
+        entries.some(
+          (entry) =>
+            entry.target === sidebarContent.value ||
+            entry.target === sidebarProjectElement.value,
+        )
+      ) {
+        loadMoreSessions();
+      }
       const container = messagesContainer.value;
       if (!container) return;
+      let composerResized = false;
+      let messagesResized = false;
       for (const entry of entries) {
         if (entry.target === composerShell.value) {
+          composerResized = true;
           const height = Math.ceil(entry.target.getBoundingClientRect().height);
           container.style.setProperty("--chat-composer-height", `${height}px`);
         }
+        if (entry.target === messagesContent.value) {
+          messagesResized = true;
+        }
       }
-      isAwayFromBottom.value =
-        container.scrollHeight - container.scrollTop - container.clientHeight >
-        2;
-      if (shouldStickToBottom.value) scrollToBottom();
+      if (!composerResized && !messagesResized) return;
+
+      if (shouldStickToBottom.value && !autoScrollPaused.value) {
+        scrollToBottom();
+      } else {
+        isAwayFromBottom.value =
+          container.scrollHeight -
+            container.scrollTop -
+            container.clientHeight >
+          2;
+      }
     });
-    for (const element of [
-      composerShell.value,
-      messagesContent.value,
-      messagesContainer.value,
-    ]) {
-      if (element) chatResizeObserver.observe(element);
+    if (composerShell.value) chatResizeObserver.observe(composerShell.value);
+    if (sidebarContent.value) chatResizeObserver.observe(sidebarContent.value);
+    if (sidebarProjectElement.value)
+      chatResizeObserver.observe(sidebarProjectElement.value);
+    if (messagesContent.value)
+      chatResizeObserver.observe(messagesContent.value);
+  }
+  if (typeof MutationObserver !== "undefined") {
+    chatMutationObserver = new MutationObserver(() => {
+      if (
+        !suppressAutoScroll.value &&
+        shouldStickToBottom.value &&
+        !autoScrollPaused.value
+      ) {
+        scrollToBottom();
+      }
+    });
+    if (messagesContent.value) {
+      chatMutationObserver.observe(messagesContent.value, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
     }
   }
 
   loadingSessions.value = true;
   try {
     await Promise.all([getSessions(), getProjects(), loadTokenProviders()]);
-    const routeSessionId = getRouteSessionId();
-    if (routeSessionId === "models") {
-      activeWorkspace.value = "providers";
-    } else if (routeSessionId) {
-      await selectSession(routeSessionId, false);
+    const sessionId = routeSessionId.value;
+    if (sessionId && sessionId !== currSessionId.value) {
+      await selectSession(sessionId, false);
     }
   } finally {
     loadingSessions.value = false;
@@ -970,13 +1371,20 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  flushDraft();
+  window.removeEventListener("beforeunload", flushDraft);
   chatResizeObserver?.disconnect();
+  chatMutationObserver?.disconnect();
+  if (autoScrollFrame !== null) {
+    window.cancelAnimationFrame(autoScrollFrame);
+    autoScrollFrame = null;
+  }
   chatHeader.CLEAR_CONTEXT();
   cleanupMediaCache();
 });
 
 watch(
-  [composerShell, messagesContent, messagesContainer],
+  [composerShell, messagesContent, sidebarContent, sidebarProjectElement],
   (elements, previousElements) => {
     if (!chatResizeObserver) return;
     for (const element of previousElements) {
@@ -990,20 +1398,42 @@ watch(
 );
 
 watch(
-  () => route.params.conversationId,
-  async () => {
-    const routeSessionId = getRouteSessionId();
-    if (routeSessionId === "models") {
-      activeWorkspace.value = "providers";
+  [() => sessionsPagination.loading, () => mobileDrawer.open, sessionsExpanded],
+  () => loadMoreSessions(),
+  { flush: "post" },
+);
+
+watch(
+  messagesContent,
+  (element, previousElement) => {
+    if (!chatMutationObserver) return;
+    if (previousElement) chatMutationObserver.disconnect();
+    if (element) {
+      chatMutationObserver.observe(element, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    }
+  },
+  { flush: "post" },
+);
+
+watch(
+  [activeWorkspace, routeSessionId],
+  async ([workspace, sessionId]) => {
+    if (workspace === "onboarding") {
+      closeSecondaryPanels();
+      selectedProjectId.value = null;
+      currSessionId.value = "";
+      replyTarget.value = null;
       return;
     }
-    if (routeSessionId && routeSessionId !== currSessionId.value) {
-      showChatWorkspace();
-      selectedProjectId.value = null;
-      await selectSession(routeSessionId, false);
-    } else if (!routeSessionId && currSessionId.value) {
-      showChatWorkspace();
+    if (workspace !== "chat") return;
+    if (!sessionId) {
       currSessionId.value = "";
+    } else if (sessionId !== currSessionId.value) {
+      await selectSession(sessionId, false);
     }
   },
 );
@@ -1014,44 +1444,33 @@ watch(activeMessages, () => {
   }
 });
 
-function getRouteSessionId() {
-  const raw = route.params.conversationId;
-  return Array.isArray(raw) ? raw[0] : raw || "";
-}
-
-function basePath() {
-  return props.chatboxMode ? "/chatbox" : "/chat";
-}
-
-function closeMobileSidebar() {
-  if (!lgAndUp.value) {
-    customizer.SET_CHAT_SIDEBAR(false);
-  }
-}
-
 function closeSecondaryPanels() {
   threadSelection.visible = false;
   threadPanelOpen.value = false;
   activeThread.value = null;
-  reasoningPanelOpen.value = false;
-  activeReasoningTarget.value = null;
   refsSidebarOpen.value = false;
   selectedRefs.value = null;
   chatHeader.SET_WORKSPACE_FILES_OPEN(false);
 }
 
-function showChatWorkspace() {
-  activeWorkspace.value = "chat";
+function handleOnboardingModelSaved(payload: {
+  providerId: string;
+  modelName: string;
+}) {
+  if (payload.providerId) {
+    setProviderSelection(payload.providerId, payload.modelName);
+  }
+  void loadTokenProviders();
 }
 
-async function openProviderWorkspace() {
+function handleOnboardingSessionCreated() {
+  void getSessions();
+}
+
+async function openProviderWorkspace(type = "chat_completion") {
   closeSecondaryPanels();
-  activeWorkspace.value = "providers";
-  const targetPath = `${basePath()}/models`;
-  if (route.path !== targetPath) {
-    await router.push(targetPath);
-  }
-  closeMobileSidebar();
+  settingsOpen.value = false;
+  await router.push({ path: "/chat/models", query: { type } });
 }
 
 function sessionTitle(session: Session) {
@@ -1061,7 +1480,7 @@ function sessionTitle(session: Session) {
 function syncSelectedTokenProvider() {
   if (typeof window === "undefined") return;
   selectedTokenProviderId.value =
-    localStorage.getItem("selectedProvider") || "";
+    chatPreferences().global.provider?.providerId || "";
 }
 
 async function loadTokenProviders() {
@@ -1093,11 +1512,9 @@ function formatUsagePercent(value: number) {
 }
 
 async function startNewChat() {
-  showChatWorkspace();
   selectedProjectId.value = null;
   replyTarget.value = null;
-  newChat();
-  closeMobileSidebar();
+  await newChat();
   await focusChatInput();
 }
 
@@ -1114,13 +1531,12 @@ function openEditProjectDialog(project: Project) {
 }
 
 async function selectProject(projectId: string) {
-  showChatWorkspace();
   selectedProjectId.value = projectId;
   currSessionId.value = "";
   replyTarget.value = null;
-  await router.push(basePath());
+  await router.push("/chat");
   await loadProjectSessions(projectId);
-  closeMobileSidebar();
+  await focusChatInput();
 }
 
 async function loadProjectSessions(projectId = selectedProjectId.value) {
@@ -1191,6 +1607,9 @@ async function saveSessionTitleDialog() {
       display_name: displayName,
     });
     updateSessionTitle(sessionId, displayName);
+    if (sessionDetails[sessionId]) {
+      sessionDetails[sessionId].display_name = displayName;
+    }
     const projectSession = projectSessions.value.find(
       (session) => session.session_id === sessionId,
     );
@@ -1207,6 +1626,8 @@ async function saveSessionTitleDialog() {
     });
     if (refreshProjectSessionsAfterTitleSave.value) {
       await loadProjectSessions();
+    } else {
+      await getSessions();
     }
     sessionTitleDialogOpen.value = false;
   } finally {
@@ -1227,7 +1648,7 @@ async function deleteSidebarSession(session: Session) {
   await deleteSession(session.session_id);
   if (wasCurrent) {
     selectedProjectId.value = null;
-    await router.push(basePath());
+    await router.push("/chat");
   }
 }
 
@@ -1292,26 +1713,51 @@ watch(projectDialogOpen, (open) => {
 });
 
 async function selectSession(sessionId: string, pushRoute = true) {
-  showChatWorkspace();
   selectedProjectId.value = null;
   currSessionId.value = sessionId;
   replyTarget.value = null;
-  if (pushRoute && route.path !== `${basePath()}/${sessionId}`) {
-    await router.push(`${basePath()}/${sessionId}`);
+  // Enter the loading state before route navigation can render an empty chat.
+  const messagesReady = loadedSessions[sessionId]
+    ? Promise.resolve()
+    : loadSessionMessages(sessionId);
+  if (pushRoute && route.path !== `/chat/${sessionId}`) {
+    await router.push(`/chat/${sessionId}`);
     if (currSessionId.value !== sessionId) return;
   }
-  if (!loadedSessions[sessionId]) {
-    await loadSessionMessages(sessionId);
-    if (currSessionId.value !== sessionId) return;
-  }
+  await messagesReady;
+  if (currSessionId.value !== sessionId) return;
+  const storedSelection = readSessionProviderSelection(sessionId);
+  setProviderSelection(
+    storedSelection?.providerId || "",
+    storedSelection?.modelName || "",
+  );
   scrollToBottom(true);
-  closeMobileSidebar();
   await focusChatInput();
 }
 
-async function sendCurrentMessage() {
-  if (!canSend.value) return;
+provide(workbenchChatKey, async ({ mode, text, sessionId }) => {
+  if (sessionId !== (currSessionId.value || null)) throw new Error("The active session has changed.");
+  if (typeof text !== "string" || !text.trim() || text.length > 100000) throw new Error("Message text must contain 1–100000 characters.");
+  if (mode === "fill") {
+    draft.value = draft.value ? `${draft.value.trimEnd()}\n\n${text}` : text;
+    await focusChatInput();
+  } else if (mode === "send") {
+    if (!currSessionId.value) throw new Error("Open a chat session before sending.");
+    if (sending.value || isSessionRunning(currSessionId.value)) throw new Error("Wait for the current reply to finish.");
+    await sendCurrentMessage(text);
+  } else {
+    throw new Error("Unsupported chat action.");
+  }
+  return { sessionId: currSessionId.value || null };
+});
 
+async function sendCurrentMessage(viewText?: string) {
+  if (viewText === undefined && !canSend.value) return;
+
+  const draftSessionId = activeDraftSessionId;
+  const draftText = viewText ?? draft.value;
+  const text = draftText.trim();
+  const outgoingParts = viewText === undefined ? buildOutgoingParts(text) : [{ type: "plain", text }];
   sending.value = true;
   try {
     let sessionId = currSessionId.value;
@@ -1319,6 +1765,8 @@ async function sendCurrentMessage() {
     const targetProject = selectedProject.value;
     if (!sessionId) {
       sessionId = await newSession();
+      await nextTick();
+      draft.value = draftText;
       if (targetProjectId) {
         await addSessionToProject(sessionId, targetProjectId);
         sessionProjects[sessionId] = targetProject
@@ -1335,10 +1783,9 @@ async function sendCurrentMessage() {
       await getSessions();
     }
 
-    const text = draft.value.trim();
     const messageId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-    const outgoingParts = buildOutgoingParts(text);
     const selection = getSelectedProviderSelection();
+    writeSessionProviderSelection(sessionId, selection);
     const { userRecord, botRecord } = createLocalExchange({
       sessionId,
       messageId,
@@ -1346,9 +1793,17 @@ async function sendCurrentMessage() {
     });
     updateTitleFromText(sessionId, text);
 
-    draft.value = "";
-    replyTarget.value = null;
-    clearStaged({ revokeUrls: false });
+    if (viewText === undefined) {
+      if (draftSaveTimer !== null) {
+        window.clearTimeout(draftSaveTimer);
+        draftSaveTimer = null;
+      }
+      writeChatDraft(draftSessionId, "");
+      writeChatDraft(activeDraftSessionId, "");
+      draft.value = "";
+      replyTarget.value = null;
+      clearStaged({ revokeUrls: false });
+    }
     scrollToBottom(true);
 
     sendMessageStream({
@@ -1365,10 +1820,19 @@ async function sendCurrentMessage() {
     });
   } catch (error) {
     console.error("Failed to send message:", error);
+    if (viewText !== undefined) throw error;
   } finally {
     sending.value = false;
     await focusChatInput();
   }
+}
+
+function flushDraft() {
+  if (draftSaveTimer !== null) {
+    window.clearTimeout(draftSaveTimer);
+    draftSaveTimer = null;
+  }
+  writeChatDraft(activeDraftSessionId, draft.value);
 }
 
 function buildOutgoingParts(text: string): MessagePart[] {
@@ -1452,6 +1916,7 @@ function scrollToMessage(messageId?: string | number) {
 }
 
 function openMessageEdit(message: ChatRecord) {
+  if (message.can_edit === false) return;
   messageEditDraft.value = plainTextFromMessage(message);
   editingMessage.value = message;
   nextTick(() => scrollToMessage(message.id));
@@ -1511,9 +1976,15 @@ async function handleRegenerateMessage(
   message: ChatRecord,
   selection?: RegenerateModelSelection,
 ) {
-  if (!currSessionId.value || isUserMessage(message)) return;
+  if (
+    !currSessionId.value ||
+    isUserMessage(message) ||
+    message.can_retry === false
+  )
+    return;
   message.threads = [];
   const effectiveSelection = selection ?? getSelectedProviderSelection();
+  writeSessionProviderSelection(currSessionId.value, effectiveSelection);
   await regenerateMessage(
     currSessionId.value,
     message,
@@ -1557,7 +2028,12 @@ function handleBotTextSelection(event: MouseEvent, message: ChatRecord) {
 
 async function createThreadFromSelection() {
   const message = threadSelection.message;
-  if (!currSessionId.value || !message?.id || !threadSelection.selectedText)
+  if (
+    !currSessionId.value ||
+    !message?.id ||
+    !threadSelection.selectedText ||
+    message.can_fork === false
+  )
     return;
   try {
     const response = await chatApi.createThread({
@@ -1594,8 +2070,6 @@ async function createThreadFromSelection() {
 
 function openThreadPanel(thread: ChatThread) {
   chatHeader.SET_WORKSPACE_FILES_OPEN(false);
-  reasoningPanelOpen.value = false;
-  activeReasoningTarget.value = null;
   refsSidebarOpen.value = false;
   activeThread.value = thread;
   threadPanelOpen.value = true;
@@ -1605,24 +2079,9 @@ function openRefsSidebar(refs: unknown) {
   chatHeader.SET_WORKSPACE_FILES_OPEN(false);
   threadPanelOpen.value = false;
   activeThread.value = null;
-  reasoningPanelOpen.value = false;
-  activeReasoningTarget.value = null;
   selectedRefs.value =
     refs && typeof refs === "object" ? (refs as Record<string, unknown>) : null;
   refsSidebarOpen.value = true;
-}
-
-function openReasoningPanel(payload: {
-  message: ChatRecord;
-  blockIndex: number;
-}) {
-  chatHeader.SET_WORKSPACE_FILES_OPEN(false);
-  threadPanelOpen.value = false;
-  activeThread.value = null;
-  refsSidebarOpen.value = false;
-  selectedRefs.value = null;
-  activeReasoningTarget.value = payload;
-  reasoningPanelOpen.value = true;
 }
 
 async function loadEarlierWithAnchor() {
@@ -1631,6 +2090,7 @@ async function loadEarlierWithAnchor() {
   const container = messagesContainer.value;
   const firstMessage = activeMessages.value[0];
   const firstId = firstMessage?.id == null ? "" : String(firstMessage.id);
+  const beforeScrollTop = Math.max(0, container?.scrollTop || 0);
   const beforeTop = firstId
     ? container
         ?.querySelector<HTMLElement>(
@@ -1648,7 +2108,13 @@ async function loadEarlierWithAnchor() {
       `[data-message-id="${CSS.escape(firstId)}"]`,
     );
     if (row) {
-      container.scrollTop += row.getBoundingClientRect().top - beforeTop;
+      const currentScrollTop = Math.max(0, container.scrollTop);
+      const userScrollDelta = currentScrollTop - beforeScrollTop;
+      container.scrollTop +=
+        row.getBoundingClientRect().top - beforeTop + userScrollDelta;
+      lastMessagesScrollTop = Math.max(0, container.scrollTop);
+      lastMessagesScrollHeight = container.scrollHeight;
+      lastMessagesClientHeight = container.clientHeight;
     }
   } finally {
     suppressAutoScroll.value = false;
@@ -1704,33 +2170,12 @@ async function handleFilesSelected(files: FileList | File[]) {
   }
 }
 
-async function startRecording() {
-  try {
-    await startRecorder();
-  } catch (error) {
-    console.error("Failed to start recording:", error);
-    toast.error(tm("voice.error"));
-  }
-}
-
-async function stopRecording() {
-  try {
-    const audioFile = await stopRecorder();
-    const uploaded = await processAndUploadFile(audioFile);
-    if (!uploaded) {
-      toast.error(tm("voice.error"));
-    }
-  } catch (error) {
-    console.error("Failed to stop recording:", error);
-    toast.error(tm("voice.error"));
-  }
-}
-
 function handleMessagesInteraction(
   event: WheelEvent | TouchEvent | PointerEvent | KeyboardEvent,
 ) {
   if (event instanceof WheelEvent) {
     if (event.ctrlKey || event.deltaY === 0) return;
+    autoScrollPaused.value = true;
     scrollIntent = Math.sign(event.deltaY);
   } else if (event.type === "touchstart" || event.type === "touchmove") {
     const touch = (event as TouchEvent).touches[0];
@@ -1739,6 +2184,7 @@ function handleMessagesInteraction(
       touchScrollY = touch.clientY;
       return;
     }
+    autoScrollPaused.value = true;
     scrollIntent = Math.sign(touchScrollY - touch.clientY);
     touchScrollY = touch.clientY;
   } else if (event instanceof KeyboardEvent) {
@@ -1758,8 +2204,9 @@ function handleMessagesInteraction(
     } else {
       return;
     }
+    autoScrollPaused.value = true;
   } else {
-    if (event.target !== messagesContainer.value) return;
+    autoScrollPaused.value = true;
     scrollIntent = 0;
     shouldStickToBottom.value = false;
   }
@@ -1776,18 +2223,63 @@ function handleMessagesScroll() {
   );
   const scrollTop = Math.max(0, container.scrollTop);
   const previousTop = Math.min(lastMessagesScrollTop, maxScrollTop);
+  const contentGrew = container.scrollHeight > lastMessagesScrollHeight + 1;
+  const wasAtBottom =
+    lastMessagesScrollHeight > 0 &&
+    lastMessagesScrollHeight -
+      lastMessagesScrollTop -
+      lastMessagesClientHeight <=
+      2;
   isAwayFromBottom.value = maxScrollTop - scrollTop > 2;
-  if (scrollTop < previousTop) {
+
+  // A growing message list can emit a scroll event before the browser has
+  // adjusted scrollTop. Keep following when we were already at the bottom;
+  // only explicit user interaction should pause auto-scroll.
+  const causedByContentGrowth =
+    contentGrew &&
+    wasAtBottom &&
+    !autoScrollPaused.value &&
+    scrollIntent >= 0 &&
+    scrollTop >= previousTop;
+
+  if (causedByContentGrowth) {
+    shouldStickToBottom.value = true;
+    isAwayFromBottom.value = false;
+    scrollToBottom();
+  } else if (isAwayFromBottom.value || scrollTop < previousTop) {
+    autoScrollPaused.value = true;
     shouldStickToBottom.value = false;
   } else if (
     scrollTop > previousTop &&
     !isAwayFromBottom.value &&
     scrollIntent >= 0
   ) {
+    autoScrollPaused.value = false;
     shouldStickToBottom.value = true;
   }
   lastMessagesScrollTop = scrollTop;
+  lastMessagesScrollHeight = container.scrollHeight;
+  lastMessagesClientHeight = container.clientHeight;
   maybeLoadEarlierOnScroll(container);
+}
+
+function loadMoreSessions() {
+  const container = sidebarContent.value;
+  if (
+    !sessionsExpanded.value ||
+    !container ||
+    container.clientHeight === 0 ||
+    (isMobile.value && !mobileDrawer.open) ||
+    !sessionsPagination.hasMore ||
+    sessionsPagination.loading ||
+    sessionsPagination.error
+  )
+    return;
+  if (
+    container.scrollHeight - container.scrollTop - container.clientHeight > 120
+  )
+    return;
+  void getSessions(true);
 }
 
 function maybeLoadEarlierOnScroll(container: HTMLElement) {
@@ -1802,16 +2294,27 @@ function maybeLoadEarlierOnScroll(container: HTMLElement) {
 
 function scrollToBottom(resumeFollowing = false) {
   if (resumeFollowing) {
+    autoScrollPaused.value = false;
     shouldStickToBottom.value = true;
     scrollIntent = 0;
   }
-  nextTick(() => {
+  // Coalesce stream, mutation, and resize notifications into one scroll per frame.
+  if (autoScrollFrame !== null) return;
+  autoScrollFrame = window.requestAnimationFrame(() => {
+    autoScrollFrame = null;
     const container = messagesContainer.value;
     // Recheck after rendering so queued stream updates cannot override user intent.
-    if (!container || suppressAutoScroll.value || !shouldStickToBottom.value)
+    if (
+      !container ||
+      suppressAutoScroll.value ||
+      autoScrollPaused.value ||
+      !shouldStickToBottom.value
+    )
       return;
     container.scrollTop = container.scrollHeight;
     lastMessagesScrollTop = Math.max(0, container.scrollTop);
+    lastMessagesScrollHeight = container.scrollHeight;
+    lastMessagesClientHeight = container.clientHeight;
     isAwayFromBottom.value = false;
   });
 }
@@ -1835,15 +2338,18 @@ async function stopCurrentSession() {
 
 <style scoped>
 .chat-ui {
-  --chat-panel-top-offset: 50px;
-  --chat-sidebar-bg: rgb(var(--v-theme-surface));
-  --chat-session-active-bg: #efefef;
+  /* Side panels live inside .chat-main, which already starts below the 40px
+     window toolbar. Keep them flush with the content area's top edge. */
+  --chat-panel-top-offset: 0px;
+  --chat-session-active-bg: rgba(var(--v-theme-on-surface), 0.05);
   --chat-page-bg: #fdfcfc;
   --chat-border: #f2f2f2;
   --chat-muted: rgba(var(--v-theme-on-surface), 0.62);
   --chat-section-label: rgba(var(--v-theme-on-surface), 0.48);
   --chat-content-width: 76%;
   --chat-content-max-width: 760px;
+  /* Containing block for right panels positioned inside the chat area. */
+  position: relative;
   display: flex;
   height: 100%;
   min-height: 0;
@@ -1865,7 +2371,6 @@ async function stopCurrentSession() {
 }
 
 .chat-ui.is-dark {
-  --chat-sidebar-bg: #242424;
   --chat-session-active-bg: rgba(255, 255, 255, 0.08);
   --chat-page-bg: rgb(var(--v-theme-background));
   --chat-border: rgba(255, 255, 255, 0.1);
@@ -1876,22 +2381,143 @@ async function stopCurrentSession() {
   border-right-color: rgba(255, 255, 255, 0.06);
 }
 
+/* Match the shell's dynamic viewport sizing so the drawer's bottom (session list
+   tail and the Settings footer) stays above the mobile browsers' toolbar area. */
 .chat-sidebar {
   top: 0 !important;
-  height: 100vh !important;
-  background: var(--chat-sidebar-bg);
-  border-right: 1px solid var(--chat-border);
+  height: 100dvh !important;
+  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface)));
+  border-right: 0;
+  user-select: none;
+}
+
+.chat-sidebar--paired {
+  border-radius: 16px 0 0 16px;
+  animation: paired-sidebar-enter 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.chat-sidebar--paired .chat-sidebar-rail-icon-stack .sidebar-panel-toggle-icon {
+  opacity: 1;
+  visibility: visible;
+}
+@keyframes paired-sidebar-enter {
+  from { opacity: 0; clip-path: inset(0 0 0 100%); }
+  to { opacity: 1; clip-path: inset(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-sidebar--paired { animation: none; }
 }
 
 .chat-sidebar.collapsed {
-  background: var(--chat-sidebar-bg);
-  border-right: 1px solid var(--chat-border);
+  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface)));
+  border-right: 0;
+}
+
+/* Starts below the toolbar band, which is the desktop window's drag region. */
+.chat-sidebar-resize-handle {
+  position: absolute;
+  top: var(--astrbot-toolbar-height, 42px);
+  bottom: 0;
+  right: -3px;
+  width: 7px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+.chat-sidebar-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: rgb(var(--v-theme-primary));
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.chat-sidebar-resize-handle:focus-visible::after,
+.chat-sidebar.resizing .chat-sidebar-resize-handle::after {
+  opacity: 0.35;
+}
+/* Follow the pointer without the drawer and page width animations. */
+.chat-sidebar.resizing,
+:global(.v-application:has(.chat-sidebar.resizing) .v-main) {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-sidebar-resize-handle::after {
+    transition: none;
+  }
 }
 
 .chat-sidebar :deep(.v-navigation-drawer__content) {
   display: flex;
   flex-direction: column;
   height: 100%;
+}
+
+/* The header draws across the whole width, above the full-height chat sidebar. */
+:global(.chat-sidebar .v-navigation-drawer__content) {
+  /* Seat the brand's top edge at the content area's top edge, fully below the toolbar. */
+  padding-top: calc(var(--astrbot-toolbar-height, 42px) - 10px);
+  box-sizing: border-box;
+}
+
+/* Off macOS the chat sidebar owns the top-left corner, so the brand sits in the
+   toolbar band itself instead of clearing it. */
+:global(html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar .v-navigation-drawer__content) {
+  padding-top: 4px;
+}
+
+:global(html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar .chat-sidebar-brand) {
+  min-height: var(--astrbot-toolbar-height, 42px);
+}
+
+/* On macOS the chat sidebar stays transparent; the shared tint is painted behind it. */
+:global(html[data-astrbot-desktop-platform='macos'] .chat-sidebar) {
+  background: transparent !important;
+}
+
+/* A temporary (mobile) drawer floats above the page, so the vibrancy
+   transparency would let content bleed through; keep it opaque instead. */
+:global(html[data-astrbot-desktop-platform='macos'] .chat-sidebar.v-navigation-drawer--temporary) {
+  background: var(--astrbot-chrome-bg, rgb(var(--v-theme-surface))) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16) !important;
+  z-index: 1007 !important;
+}
+
+/* Off macOS the chat sidebar is opaque and owns the top-left corner: it must paint
+   above the header's left zone so the brand stays visible in the toolbar band. */
+:global(html:not([data-astrbot-desktop-platform='macos']) .chat-sidebar) {
+  z-index: 1007 !important;
+}
+
+/* The dark chat sidebar uses its own palette; match the corner notch to it. */
+:global(html:not([data-astrbot-desktop-platform='macos']) .v-application.v-theme--PurpleThemeDark .v-main.chat-main) {
+  background-image: linear-gradient(
+    to right,
+    var(--astrbot-chrome-bg, #242424) 0 calc(var(--v-layout-left) + 12px),
+    transparent calc(var(--v-layout-left) + 12px) 100%
+  ) !important;
+}
+
+/* The chat header is in-flow, so the old absolute-header top offset is dead space;
+   drop it so the sub-header sits directly under the toolbar band. */
+:global(.chat-main) {
+  padding-top: 0 !important;
+}
+
+.sidebar-page-navigation .sidebar-top > :not(.chat-sidebar-brand),
+.sidebar-page-navigation .sidebar-content {
+  animation: sidebar-page-forward 180ms ease-out;
+}
+
+@keyframes sidebar-page-forward {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-page-navigation .sidebar-top > :not(.chat-sidebar-brand),
+  .sidebar-page-navigation .sidebar-content {
+    animation: none;
+  }
 }
 
 .sidebar-top {
@@ -1916,6 +2542,12 @@ async function stopCurrentSession() {
   padding: 0 10px 2px;
 }
 
+/* Force the brand onto its own compositing layer: on the macOS vibrancy window
+   the inline SVG logo can fail to paint after a webview reload. */
+.chat-sidebar-brand .chat-sidebar-brand-logo {
+  transform: translateZ(0);
+}
+
 .chat-sidebar-brand.collapsed {
   width: 36px;
   justify-content: center;
@@ -1926,7 +2558,9 @@ async function stopCurrentSession() {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  /* The ChatUI brand has a 2px logo optical correction below, so its layout
+     gap is 6px to match the dashboard brand's resulting visual spacing. */
+  gap: 6px;
   color: rgb(var(--v-theme-on-surface));
   line-height: 1.05;
 }
@@ -1964,12 +2598,18 @@ async function stopCurrentSession() {
   width: 36px;
   height: 36px;
   min-width: 36px;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--chat-muted);
+}
+
+.chat-sidebar-brand-toggle :deep(.v-btn__overlay) {
+  opacity: 0 !important;
 }
 
 .chat-sidebar-rail-btn {
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-navigation);
   background: transparent;
   color: rgb(var(--v-theme-on-surface));
   cursor: pointer;
@@ -1979,8 +2619,8 @@ async function stopCurrentSession() {
 }
 
 .chat-sidebar-brand-toggle:hover {
-  background: var(--chat-session-active-bg);
-  color: rgb(var(--v-theme-on-surface));
+  background: transparent !important;
+  color: rgba(var(--v-theme-on-surface), 0.9);
 }
 
 .chat-sidebar-rail-icon-stack {
@@ -2031,7 +2671,7 @@ async function stopCurrentSession() {
 .new-chat-btn,
 .settings-btn {
   color: rgb(var(--v-theme-on-surface));
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-navigation);
 }
 
 .sidebar-action-icon {
@@ -2050,11 +2690,16 @@ async function stopCurrentSession() {
   min-height: 36px;
   height: 36px;
   justify-content: flex-start;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-navigation);
   text-transform: none;
   letter-spacing: 0;
   font-size: 14px;
   font-weight: 500;
+}
+
+.sidebar-back-btn {
+  margin-top: 8px;
+  margin-bottom: 2px;
 }
 
 .sidebar-provider-btn {
@@ -2111,7 +2756,7 @@ async function stopCurrentSession() {
   padding: 2px 16px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
 }
 
 .sidebar-section {
@@ -2122,10 +2767,33 @@ async function stopCurrentSession() {
   min-height: 24px;
   display: flex;
   align-items: center;
-  padding: 0 10px 4px;
+  padding: 0 10px;
   color: var(--chat-section-label);
   font-size: 12px;
   font-weight: 500;
+}
+
+.session-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.session-section-toggle:hover {
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.session-section-toggle .expanded-chevron {
+  opacity: 0;
+}
+
+.session-section-toggle:hover .expanded-chevron,
+.session-section-toggle:focus-visible .expanded-chevron {
+  opacity: 1;
 }
 
 .session-list {
@@ -2139,7 +2807,7 @@ async function stopCurrentSession() {
   width: 100%;
   min-height: 30px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--astrbot-radius-navigation);
   background: transparent;
   color: inherit;
   display: flex;
@@ -2152,9 +2820,13 @@ async function stopCurrentSession() {
   text-align: left;
 }
 
-.session-item:hover,
-.session-item.active {
+.session-item:hover {
   background: var(--chat-session-active-bg);
+}
+
+/* Active session stays clearly highlighted (subtle in light mode otherwise). */
+.session-item.active {
+  background: rgba(var(--v-theme-primary), 0.22);
 }
 
 .session-item.running {
@@ -2250,6 +2922,14 @@ async function stopCurrentSession() {
   overflow: hidden;
 }
 
+.onboarding-workspace-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .provider-workspace-page {
   height: 100%;
   min-height: 0;
@@ -2309,14 +2989,33 @@ async function stopCurrentSession() {
   justify-content: center;
   gap: 28px;
 }
+.workbench-launcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--astrbot-radius-control);
+  color: rgb(var(--v-theme-on-surface));
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.workbench-launcher:hover {
+  background: rgba(var(--v-theme-on-surface), 0.08);
+}
 
 .messages-panel {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+  overflow-anchor: auto;
   padding: 24px 0 calc(var(--chat-composer-height, 82px) + 34px);
   scroll-padding-bottom: calc(var(--chat-composer-height, 82px) + 34px);
+}
+
+.messages-panel.history-anchor-locked {
+  overflow-anchor: none;
 }
 
 .history-loading {
@@ -2535,11 +3234,6 @@ kbd {
 }
 
 @media (max-width: 760px) {
-  .chat-sidebar {
-    top: 50px !important;
-    height: calc(100vh - 50px) !important;
-  }
-
   .messages-panel {
     padding: 18px 0 calc(var(--chat-composer-height, 72px) + 20px);
     scroll-padding-bottom: calc(var(--chat-composer-height, 72px) + 20px);

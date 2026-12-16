@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import Column, Text, bindparam
+from sqlalchemy import Column, DateTime, Text, bindparam
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlmodel import Field, MetaData, SQLModel, col, func, select, text
@@ -37,8 +37,9 @@ class Document(BaseDocModel, table=True):
     doc_id: str = Field(nullable=False, unique=True)
     text: str = Field(nullable=False)
     metadata_: str | None = Field(default=None, sa_column=Column("metadata", Text))
-    created_at: datetime | None = Field(default=None)
-    updated_at: datetime | None = Field(default=None)
+    # Retain the legacy local timestamps without reinterpreting them as UTC.
+    created_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=False))
+    updated_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=False))
 
 
 class DocumentStorage:
@@ -276,13 +277,22 @@ class DocumentStorage:
 
             return [self._document_to_dict(doc) for doc in documents]
 
-    async def insert_document(self, doc_id: str, text: str, metadata: dict) -> int:
+    async def insert_document(
+        self,
+        doc_id: str,
+        text: str,
+        metadata: dict,
+        *,
+        integer_id: int | None = None,
+    ) -> int:
         """Insert a single document and return its integer ID.
 
         Args:
             doc_id (str): The document ID (UUID string).
             text (str): The document text.
             metadata (dict): The document metadata.
+            integer_id (int | None): Original integer ID when restoring a backup.
+                Defaults to automatic ID allocation for new documents.
 
         Returns:
             int: The integer ID of the inserted document.
@@ -292,6 +302,7 @@ class DocumentStorage:
 
         async with self.get_session() as session, session.begin():
             document = Document(
+                id=integer_id,
                 doc_id=doc_id,
                 text=text,
                 metadata_=json.dumps(metadata),

@@ -31,11 +31,11 @@ require_config_scope = ScopeDependency("config")
 require_file_scope = ScopeDependency("file")
 
 
-def get_service(request: Request) -> OpenApiService:
+async def get_service(request: Request) -> OpenApiService:
     return request.app.state.services.open_api
 
 
-def get_chat_service(request: Request) -> ChatService:
+async def get_chat_service(request: Request) -> ChatService:
     return request.app.state.services.chat
 
 
@@ -163,10 +163,11 @@ def _extract_ws_api_key(websocket: WebSocket) -> str | None:
         return key.strip()
 
     auth_header = websocket.headers.get("Authorization", "").strip()
-    if auth_header.startswith("Bearer "):
-        return auth_header.removeprefix("Bearer ").strip()
-    if auth_header.startswith("ApiKey "):
-        return auth_header.removeprefix("ApiKey ").strip()
+    scheme, _, credentials = auth_header.partition(" ")
+    if scheme.lower() in {"bearer", "apikey"}:
+        token = credentials.strip()
+        if token:
+            return token
     return None
 
 
@@ -197,13 +198,22 @@ async def chat_sessions(
 ):
     if auth.via != "api_key":
         try:
+            if "page" in request.query_params or "page_size" in request.query_params:
+                return ok(
+                    await service.get_chat_sessions(
+                        username=auth.username,
+                        page_raw=request.query_params.get("page", 1),
+                        page_size_raw=request.query_params.get("page_size", 20),
+                        platform_id=request.query_params.get("platform_id"),
+                    )
+                )
             return ok(
                 await chat_service.get_sessions(
                     auth.username,
                     request.query_params.get("platform_id"),
                 )
             )
-        except ChatServiceError as exc:
+        except (ChatServiceError, OpenApiServiceError) as exc:
             return error(str(exc))
 
     try:

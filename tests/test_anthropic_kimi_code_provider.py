@@ -77,6 +77,7 @@ def test_anthropic_provider_passes_custom_headers_via_default_headers(monkeypatc
     assert provider.client.kwargs["default_headers"] == {
         "User-Agent": "custom-agent/1.0",
         "X-Test-Header": "123",
+        "X-Api-Key": "test-key",
     }
     assert provider.client.kwargs["http_client"] is None
 
@@ -103,6 +104,7 @@ def test_kimi_code_provider_sets_defaults_and_preserves_custom_headers(monkeypat
     assert provider.client.kwargs["default_headers"] == {
         "User-Agent": kimi_code_source.KIMI_CODE_USER_AGENT,
         "X-Trace-Id": "trace-1",
+        "X-Api-Key": "test-key",
     }
 
 
@@ -489,6 +491,29 @@ def test_prepare_payload_does_not_merge_non_consecutive_tool_results():
                 {"type": "tool_result", "tool_use_id": "call_01", "content": "two"}
             ],
         },
+    ]
+
+
+def test_sanitize_assistant_messages_omits_empty_user_and_unmatched_tool_use():
+    ok = {"type": "tool_use", "id": "ok", "name": "t", "input": {}}
+    dup = {"type": "tool_use", "id": "dup", "name": "t", "input": {}}
+    miss = {"type": "tool_use", "id": "miss", "name": "t", "input": {}}
+    res = {"type": "tool_result", "tool_use_id": "ok", "content": "1"}
+    dup_res = {"type": "tool_result", "tool_use_id": "dup", "content": "2"}
+    payloads = {
+        "messages": [
+            {"role": "assistant", "content": [ok, dup, dup, miss]},
+            {"role": "user", "content": [{"type": "text", "text": ""}, res, dup_res]},
+            {"role": "assistant", "content": [{"type": "text", "text": "A"}]},
+            {"role": "user", "content": ""},
+            {"role": "assistant", "content": [miss]},
+        ]
+    }
+    anthropic_source.ProviderAnthropic._sanitize_assistant_messages(payloads)
+    assert payloads["messages"] == [
+        {"role": "assistant", "content": [ok]},
+        {"role": "user", "content": [res]},
+        {"role": "assistant", "content": [{"type": "text", "text": "A"}]},
     ]
 
 

@@ -1,3 +1,5 @@
+import asyncio
+import sys
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -6,8 +8,26 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 import astrbot.dashboard.services.stat_service as stat_service
-from astrbot.core.computer.process_sandbox import SandboxRunResult, SandboxTimeoutError
+from astrbot.core.astr_agent_runtime.computer import process_sandbox
+from astrbot.core.astr_agent_runtime.computer.process_sandbox import (
+    SandboxRunResult,
+    SandboxTimeoutError,
+)
+from astrbot.core.message.message_event_result import MessageChain
+from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
+from astrbot.core.platform.message_type import MessageType
+from astrbot.core.platform.platform_metadata import PlatformMetadata
+from astrbot.core.utils import metrics
 from astrbot.dashboard.services.stat_service import StatService
+
+
+@pytest.fixture(autouse=True)
+def reset_sandbox_probe():
+    """Keep cached sandbox capability checks independent across tests."""
+    process_sandbox.get_process_sandbox_status.cache_clear()
+    yield
+    process_sandbox.get_process_sandbox_status.cache_clear()
 
 
 def _make_service(db) -> StatService:
@@ -27,8 +47,9 @@ def _make_service(db) -> StatService:
         ("Darwin", "arm64", "/usr/bin/sandbox-exec", "seatbelt", "detected"),
         ("Darwin", "x86_64", None, "seatbelt", "missing"),
         ("Darwin", "arm64", "/opt/bin/sandbox-exec", "seatbelt", "missing"),
-        ("Windows", "AMD64", None, None, "unsupported"),
-        ("Windows", "ARM64", None, None, "unsupported"),
+        ("Windows", "AMD64", None, "appcontainer", "detected"),
+        ("Windows", "ARM64", None, "appcontainer", "detected"),
+        ("Windows", "AMD64", "/usr/bin/bwrap", "appcontainer", "detected"),
         ("FreeBSD", "", None, None, "unsupported"),
     ],
 )
@@ -41,13 +62,14 @@ def test_runtime_detects_platform_dependencies(
         "platform",
         SimpleNamespace(system=lambda: system, machine=lambda: arch),
     )
+    monkeypatch.setattr(process_sandbox, "platform", stat_service.platform)
     which = Mock(return_value=executable)
-    monkeypatch.setattr(stat_service, "shutil", SimpleNamespace(which=which))
+    monkeypatch.setattr(process_sandbox, "shutil", SimpleNamespace(which=which))
     sandbox = Mock()
     sandbox.run.return_value = SandboxRunResult(returncode=0)
     factory = Mock(return_value=sandbox)
-    monkeypatch.setattr(stat_service, "create_process_sandbox", factory)
-    monkeypatch.setattr(stat_service, "get_astrbot_temp_path", lambda: str(tmp_path))
+    monkeypatch.setattr(process_sandbox, "create_process_sandbox", factory)
+    monkeypatch.setattr(process_sandbox, "get_astrbot_temp_path", lambda: str(tmp_path))
 
     service = _make_service(MagicMock())
 
@@ -56,6 +78,7 @@ def test_runtime_detects_platform_dependencies(
         "arch": arch,
         "sandbox": {"backend": backend, "status": status},
     }
+    assert process_sandbox.get_process_sandbox_status() == service.runtime["sandbox"]
     if system == "Linux":
         which.assert_called_once_with("bwrap")
     elif system == "Darwin":
@@ -66,7 +89,11 @@ def test_runtime_detects_platform_dependencies(
         factory.assert_called_once_with()
         sandbox.run.assert_called_once()
         args, kwargs = sandbox.run.call_args
-        assert args[0] == ["/bin/sh", "-c", ":"]
+        assert args[0] == (
+            [sys.executable, "-I", "-c", "pass"]
+            if system == "Windows"
+            else ["/bin/sh", "-c", ":"]
+        )
         assert args[1].filesystem_scope == "workspace"
         assert args[1].allow_network is False
         assert not args[1].workspace.exists()
@@ -75,10 +102,17 @@ def test_runtime_detects_platform_dependencies(
         factory.assert_not_called()
 
 
-@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+@pytest.mark.parametrize("system", ["Linux", "Darwin", "Windows"])
 @pytest.mark.parametrize(
     ("outcome", "error"),
     [
+        (
+            SandboxRunResult(
+                returncode=1,
+                stderr=b"bwrap: Creating new namespace failed: Operation not permitted\n",
+            ),
+            "bwrap: Creating new namespace failed: Operation not permitted",
+        ),
         (
             SandboxRunResult(
                 returncode=1, stderr=b"bwrap: setting up uid map: Permission denied\n"
@@ -95,6 +129,9 @@ def test_runtime_detects_platform_dependencies(
         (SandboxRunResult(returncode=2), "Sandbox probe exited with code 2."),
         (PermissionError("Operation not permitted"), "Operation not permitted"),
         (SandboxTimeoutError("Sandbox probe timed out."), "Sandbox probe timed out."),
+        (SandboxTimeoutError(), "SandboxTimeoutError"),
+        (TimeoutError("Sandbox probe timed out."), "Sandbox probe timed out."),
+        (TimeoutError(), "TimeoutError"),
         (RuntimeError("Sandbox launch failed."), "Sandbox launch failed."),
     ],
 )
@@ -104,7 +141,7 @@ def test_runtime_reports_sandbox_startup_failure(
     """Distinguish installed but unusable sandboxes without preventing startup."""
     monkeypatch.setattr(stat_service.platform, "system", lambda: system)
     monkeypatch.setattr(
-        stat_service,
+        process_sandbox,
         "shutil",
         SimpleNamespace(which=lambda name, **kwargs: f"/usr/bin/{name}"),
     )
@@ -113,16 +150,22 @@ def test_runtime_reports_sandbox_startup_failure(
         sandbox.run.side_effect = outcome
     else:
         sandbox.run.return_value = outcome
-    monkeypatch.setattr(stat_service, "create_process_sandbox", lambda: sandbox)
-    monkeypatch.setattr(stat_service, "get_astrbot_temp_path", lambda: str(tmp_path))
+    monkeypatch.setattr(process_sandbox, "create_process_sandbox", lambda: sandbox)
+    monkeypatch.setattr(process_sandbox, "get_astrbot_temp_path", lambda: str(tmp_path))
 
     service = _make_service(MagicMock())
 
     assert service.runtime["sandbox"] == {
-        "backend": "bubblewrap" if system == "Linux" else "seatbelt",
+        "backend": {
+            "Linux": "bubblewrap",
+            "Darwin": "seatbelt",
+            "Windows": "appcontainer",
+        }[system],
         "status": "unavailable",
         "error": error,
     }
+    assert process_sandbox.get_process_sandbox_status() == service.runtime["sandbox"]
+    sandbox.run.assert_called_once()
     assert not list(tmp_path.iterdir())
 
 
@@ -131,26 +174,33 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
     """Seeded rows must aggregate into windowed platform sums and a global total."""
     now = datetime.now()
     seed = [
-        ("aiocqhttp", 3, now - timedelta(hours=1)),
-        ("aiocqhttp", 5, now - timedelta(hours=1, minutes=30)),
-        ("qqofficial", 2, now - timedelta(hours=2)),
-        ("webchat", 7, now - timedelta(minutes=10)),
+        ("minecraft-bot", "minecraft", 3, now - timedelta(hours=1)),
+        ("minecraft-bot", "minecraft", 5, now - timedelta(hours=1, minutes=30)),
+        ("qqofficial", "qq_official", 2, now - timedelta(hours=2)),
+        ("webchat", "webchat", 7, now - timedelta(minutes=10)),
         # Outside the 24h window: counted in the total but not in window stats.
-        ("aiocqhttp", 4, now - timedelta(hours=26)),
+        ("minecraft-bot", "minecraft", 4, now - timedelta(hours=26)),
     ]
-    for platform_id, count, ts in seed:
-        await temp_db.insert_platform_stats(platform_id, platform_id, count, ts)
+    for platform_id, platform_type, count, ts in seed:
+        await temp_db.insert_platform_stats(platform_id, platform_type, count, ts)
 
     result = await _make_service(temp_db).get_stat(86400)
 
     # Global total counts every row, including the one outside the window.
     assert result["message_count"] == 21
 
-    # Windowed per-platform sums, serialized with the legacy response keys.
-    platform = {entry["name"]: entry["count"] for entry in result["platform"]}
-    assert platform == {"aiocqhttp": 8, "qqofficial": 2, "webchat": 7}
+    # Windowed per-instance sums include the adapter type for icon lookup.
+    platform = {
+        entry["name"]: (entry["platform_type"], entry["count"])
+        for entry in result["platform"]
+    }
+    assert platform == {
+        "minecraft-bot": ("minecraft", 8),
+        "qqofficial": ("qq_official", 2),
+        "webchat": ("webchat", 7),
+    }
     for entry in result["platform"]:
-        assert set(entry) == {"name", "count", "timestamp"}
+        assert set(entry) == {"name", "platform_type", "count", "timestamp"}
 
     # Hourly buckets cover [now - offset, now) in ascending order.
     series = result["message_time_series"]
@@ -174,6 +224,48 @@ async def test_get_stat_aggregates_platform_stats(temp_db):
         "cpu_percent",
         "thread_count",
         "start_time",
+        "daily_usage",
+        "system",
+    }
+
+
+@pytest.mark.asyncio
+async def test_platform_ranking_uses_the_instance_id_recorded_by_message_events(
+    temp_db, monkeypatch
+):
+    """Keep same-type instances separate and preserve existing type-level totals."""
+    pending_uploads: asyncio.Queue[dict[str, object]] = asyncio.Queue()
+    monkeypatch.setattr(metrics, "db_helper", temp_db)
+    monkeypatch.setattr(metrics.Metric, "_is_disabled", lambda: False)
+    monkeypatch.setattr(metrics.Metric, "_add_pending_metrics", pending_uploads.put)
+    await temp_db.insert_platform_stats("minecraft", "unknown", 4)
+
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.sender = MessageMember(user_id="sender")
+    message.message = []
+    for adapter_id in ("minecraft-bot", "minecraft-backup", "minecraft-bot"):
+        event = AstrMessageEvent(
+            message_str="Hello",
+            message_obj=message,
+            platform_meta=PlatformMetadata("minecraft", "Minecraft", adapter_id),
+            session_id="session",
+        )
+        await event.send(MessageChain().message("Reply"))
+        payload = await asyncio.wait_for(pending_uploads.get(), timeout=2)
+        assert payload["adapter_name"] == "minecraft"
+        assert "adapter_id" not in payload
+
+    result = await _make_service(temp_db).get_stat(86400, sections="messages")
+
+    assert result["message_count"] == 7
+    assert {
+        entry["name"]: (entry["platform_type"], entry["count"])
+        for entry in result["platform"]
+    } == {
+        "minecraft": ("unknown", 4),
+        "minecraft-bot": ("minecraft", 2),
+        "minecraft-backup": ("minecraft", 1),
     }
 
 
@@ -198,12 +290,23 @@ async def test_provider_token_ranking_includes_umo_display_names(temp_db):
     await temp_db.insert_provider_stat(
         umo=aliased_umo,
         provider_id="provider-1",
-        stats={"token_usage": {"input_other": 3, "input_cached": 4, "output": 5}},
+        status="aborted",
+        stats={
+            "token_usage": {"input_other": 3, "input_cached": 4, "output": 5},
+            "start_time": 100,
+            "end_time": 102,
+            "time_to_first_token": 0.25,
+        },
     )
     await temp_db.insert_provider_stat(
         umo=raw_umo,
         provider_id="provider-1",
-        stats={"token_usage": {"input_other": 1, "input_cached": 1, "output": 1}},
+        status="error",
+        stats={
+            "token_usage": {"input_other": 1, "input_cached": 1, "output": 1},
+            "start_time": 100,
+            "end_time": 104,
+        },
     )
     await temp_db.upsert_umo_alias(
         umo=aliased_umo,
@@ -218,6 +321,11 @@ async def test_provider_token_ranking_includes_umo_display_names(temp_db):
     }
     result = await service.get_provider_token_stats(1)
 
+    assert result["range_total_calls"] == 2
+    assert result["range_success_rate"] == 0.5
+    assert result["range_avg_ttft_ms"] == 250
+    assert result["range_avg_duration_ms"] == 3000
+    assert result["range_avg_tpm"] == 60
     assert result["range_by_umo"] == [
         {
             "umo": aliased_umo,

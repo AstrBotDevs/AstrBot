@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import traceback
 import uuid
 from collections.abc import Awaitable, Callable
@@ -50,6 +51,7 @@ class UpdateService:
         pip_install_func: Callable[..., Awaitable[Any]],
         demo_mode: bool,
         clear_site_data_headers: dict,
+        dashboard_static_folder: str | None = None,
     ) -> None:
         self._updater = astrbot_updater
         self.core_lifecycle = core_lifecycle
@@ -57,6 +59,7 @@ class UpdateService:
         self.pip_install = pip_install_func
         self.demo_mode = demo_mode
         self.clear_site_data_headers = clear_site_data_headers
+        self.dashboard_static_folder = dashboard_static_folder
         self.update_progress: dict[str, dict] = {}
         self._update_tasks: dict[str, asyncio.Task] = {}
 
@@ -73,7 +76,9 @@ class UpdateService:
 
     async def check_update(self, update_type: str | None) -> UpdateServiceResult:
         try:
-            dashboard_version = await self.get_dashboard_version()
+            dashboard_version = await self.get_dashboard_version(
+                self.dashboard_static_folder
+            )
             if update_type == "dashboard":
                 return UpdateServiceResult(
                     data={
@@ -170,6 +175,20 @@ class UpdateService:
             reboot: Whether to restart AstrBot after applying files.
             proxy: Optional GitHub proxy URL.
         """
+        if os.environ.get("ASTRBOT_CLI") == "1":
+            self.update_progress[progress_id].update(
+                status="error",
+                error_code="cli_update_required",
+                message=(
+                    "AstrBot was started via the CLI and cannot be updated from the WebUI. "
+                    "For a uv tool install, run uv tool upgrade astrbot. For a pip install, "
+                    "run python -m pip install --upgrade astrbot in the original Python "
+                    "environment. Then restart AstrBot. "
+                    "Upgrade guide: https://docs.astrbot.app/en/deploy/update#package"
+                ),
+            )
+            return
+
         try:
 
             async def observe_update(event: UpdateProgress) -> None:
@@ -213,7 +232,10 @@ class UpdateService:
             )
             logger.info("Updating dependencies...")
             try:
-                await self.pip_install(requirements_path="requirements.txt")
+                await self.pip_install(
+                    requirements_path="requirements.txt",
+                    bypass_core_constraints=True,
+                )
             except Exception as exc:
                 logger.error(f"Failed to update dependencies: {exc}")
             self._set_update_stage(

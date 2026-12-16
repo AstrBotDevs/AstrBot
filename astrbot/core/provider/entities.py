@@ -2,14 +2,11 @@ from __future__ import annotations
 
 import enum
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeAlias
 
-from anthropic.types import Message as AnthropicMessage
 from deprecated import deprecated
-from google.genai.types import GenerateContentResponse
-from openai.types.chat.chat_completion import ChatCompletion
-from openai.types.responses import Response
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
@@ -18,7 +15,6 @@ from astrbot.core.agent.message import (
     ContentPart,
     ToolCall,
     ToolCallMessageSegment,
-    is_checkpoint_message,
 )
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.db.po import Conversation
@@ -29,6 +25,12 @@ from astrbot.core.utils.media_utils import (
     resolve_image_ref_to_base64_data,
 )
 
+if TYPE_CHECKING:
+    from anthropic.types import Message as AnthropicMessage
+    from google.genai.types import GenerateContentResponse
+    from openai.types.chat.chat_completion import ChatCompletion
+    from openai.types.responses import Response
+
 
 class ProviderType(enum.Enum):
     CHAT_COMPLETION = "chat_completion"
@@ -36,6 +38,106 @@ class ProviderType(enum.Enum):
     TEXT_TO_SPEECH = "text_to_speech"
     EMBEDDING = "embedding"
     RERANK = "rerank"
+    DECISION = "decision"
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionChoiceQuestion:
+    """A decision question with a fixed set of choices.
+
+    Attributes:
+        instructions: The question or instruction evaluated by the model.
+        criteria: Mapping of option IDs to descriptions. At least two entries are required.
+    """
+
+    instructions: str
+    criteria: Mapping[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionBooleanQuestion:
+    """A decision question that asks for the probability of a statement being true.
+
+    Attributes:
+        instructions: The statement or question evaluated by the model.
+        criteria: Optional descriptions for the "true" and/or "false" outcomes.
+    """
+
+    instructions: str
+    criteria: Mapping[str, str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionScoreQuestion:
+    """A decision question scored against ordered levels.
+
+    Attributes:
+        instructions: The question or instruction evaluated by the model.
+        criteria: Two to ten level descriptions, ordered from lowest to highest.
+    """
+
+    instructions: str
+    criteria: list[str]
+
+
+DecisionQuestion: TypeAlias = (
+    DecisionChoiceQuestion | DecisionBooleanQuestion | DecisionScoreQuestion
+)
+DecisionState: TypeAlias = str | list[Any] | dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionChoiceAnswer:
+    """The normalized answer for a choice question.
+
+    Attributes:
+        choice: Selected option ID.
+        probability: Probability of the selected option.
+        probabilities: Full probability distribution over option IDs.
+        confidence: Model confidence in the selected option.
+    """
+
+    choice: str
+    probability: float
+    probabilities: Mapping[str, float]
+    confidence: float
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionBooleanAnswer:
+    """The normalized answer for a boolean question.
+
+    Attributes:
+        probability: Probability of the statement being true.
+    """
+
+    probability: float
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionScoreAnswer:
+    """The normalized answer for a score question.
+
+    Attributes:
+        score: Probability-weighted level number, possibly fractional.
+        legend: Mapping of string level numbers to descriptions.
+        probabilities: Full probability distribution over string level numbers.
+        confidence: Model confidence in the score.
+    """
+
+    score: float
+    legend: Mapping[str, str]
+    probabilities: Mapping[str, float]
+    confidence: float
+
+
+DecisionAnswer: TypeAlias = (
+    DecisionChoiceAnswer | DecisionBooleanAnswer | DecisionScoreAnswer
+)
+
+
+class DecisionError(RuntimeError):
+    """Raised when a decision provider is unavailable or returns an invalid answer."""
 
 
 @dataclass
@@ -118,6 +220,7 @@ class ProviderRequest:
     """附加的上次请求后工具调用的结果。参考: https://platform.openai.com/docs/guides/function-calling#handling-function-calls"""
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
+    _plugin_id: str | None = field(default=None, init=False, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -152,8 +255,6 @@ class ProviderRequest:
         result_parts = []
 
         for ctx in self.contexts:
-            if is_checkpoint_message(ctx):
-                continue
             role = ctx.get("role", "unknown")
             content = ctx.get("content", "")
 
@@ -385,6 +486,8 @@ class LLMResponse:
     """The ID of the response. For chunked responses, it's the ID of the chunk; for non-chunked responses, it's the ID of the response."""
     usage: TokenUsage | None = None
     """The usage of the response. For chunked responses, it's the usage of the chunk; for non-chunked responses, it's the usage of the response."""
+    context_token_usage: int | None = None
+    """Provider estimate of tokens retained in the conversation after this response."""
 
     def __init__(
         self,
@@ -470,7 +573,11 @@ class LLMResponse:
                 "id": self.tools_call_ids[idx],
                 "function": {
                     "name": self.tools_call_name[idx],
-                    "arguments": json.dumps(tool_call_arg),
+                    # backslashreplace re-escapes lone surrogates as \uXXXX so
+                    # the request body stays valid UTF-8.
+                    "arguments": json.dumps(tool_call_arg, ensure_ascii=False)
+                    .encode("utf-8", "backslashreplace")
+                    .decode("utf-8"),
                 },
                 "type": "function",
             }
@@ -490,7 +597,11 @@ class LLMResponse:
                     id=self.tools_call_ids[idx],
                     function=ToolCall.FunctionBody(
                         name=self.tools_call_name[idx],
-                        arguments=json.dumps(tool_call_arg),
+                        # backslashreplace re-escapes lone surrogates as \uXXXX
+                        # so the request body stays valid UTF-8.
+                        arguments=json.dumps(tool_call_arg, ensure_ascii=False)
+                        .encode("utf-8", "backslashreplace")
+                        .decode("utf-8"),
                     ),
                     # the extra_content will not serialize if it's None when calling ToolCall.model_dump()
                     extra_content=self.tools_call_extra_content.get(

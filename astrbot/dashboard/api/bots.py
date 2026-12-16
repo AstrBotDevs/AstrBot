@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request
 
 from astrbot.dashboard.responses import error, ok
-from astrbot.dashboard.schemas import BotConfigRequest, EnabledPatch
+from astrbot.dashboard.schemas import BotCleanupTarget, BotConfigRequest, EnabledPatch
 from astrbot.dashboard.services.config_service import BotConfigService
 
 from .auth import AuthContext, ScopeDependency
@@ -19,7 +19,7 @@ legacy_router = APIRouter(
 require_bot_scope = ScopeDependency("bot")
 
 
-def get_service(request: Request) -> BotConfigService:
+async def get_service(request: Request) -> BotConfigService:
     return request.app.state.services.bots
 
 
@@ -55,10 +55,14 @@ def _alias_error(message: str):
 
 @router.get("/bot-types")
 async def list_bot_types(
+    request: Request,
     _auth: AuthContext = Depends(require_bot_scope),
     service: BotConfigService = Depends(get_service),
 ):
-    return ok(service.list_bot_types())
+    logo_tokens = (
+        await request.app.state.services.config_display.get_platform_logo_tokens()
+    )
+    return ok(service.list_bot_types(logo_tokens=logo_tokens))
 
 
 @router.get("/bots")
@@ -115,10 +119,11 @@ async def update_bot_by_id(
 @router.delete("/bots/by-id")
 async def delete_bot_by_id(
     bot_id: str = Query(...),
+    cleanup: list[BotCleanupTarget] | None = Query(default=None),
     _auth: AuthContext = Depends(require_bot_scope),
     service: BotConfigService = Depends(get_service),
 ):
-    await service.delete_bot(bot_id)
+    await service.delete_bot(bot_id, cleanup=cleanup)
     return ok(message="删除平台配置成功~")
 
 
@@ -184,10 +189,11 @@ async def update_bot(
 @router.delete("/bots/{bot_id:path}")
 async def delete_bot(
     bot_id: str,
+    cleanup: list[BotCleanupTarget] | None = Query(default=None),
     _auth: AuthContext = Depends(require_bot_scope),
     service: BotConfigService = Depends(get_service),
 ):
-    await service.delete_bot(bot_id)
+    await service.delete_bot(bot_id, cleanup=cleanup)
     return ok(message="删除平台配置成功~")
 
 
