@@ -1381,6 +1381,70 @@ async def test_fallback_provider_used_when_primary_raises(
 
 
 @pytest.mark.asyncio
+async def test_fallback_skips_oversized_and_preserves_primary_error(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    primary = MockFailingProvider()
+    primary.provider_config.update({"id": "primary-1m", "max_context_tokens": 1_000_000})
+    primary.model_name = "gpt-6.3-astra"
+    fb_small = MockProvider()
+    fb_small.provider_config.update({"id": "fb-small"})
+    fb_err = MockErrProvider()
+    fb_err.provider_config.update({"id": "fb-err", "max_context_tokens": 1_000_000})
+    provider_request.conversation = SimpleNamespace(cid="conv-1", token_usage=722_874)
+
+    await runner.reset(
+        provider=primary,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        fallback_providers=[fb_small, fb_err],
+        fallback_context_limits={"fb-small": 163_840},
+    )
+    async for _ in runner.step_until_done(5):
+        pass
+
+    final_resp = runner.get_final_llm_resp()
+    assert final_resp is not None and final_resp.role == "err"
+    assert "primary-1m (gpt-6.3-astra)" in final_resp.completion_text
+    assert "RuntimeError: primary provider failed" in final_resp.completion_text
+    assert "1 fallback(s) skipped due to context limit" in final_resp.completion_text
+    assert fb_small.call_count == 0 and fb_err.call_count == 1
+    assert runner.provider is primary
+
+
+@pytest.mark.asyncio
+async def test_fallback_skips_oversized_and_uses_fitting_provider(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    primary = MockFailingProvider()
+    primary.provider_config.update({"id": "primary-1m", "max_context_tokens": 1_000_000})
+    fb_small = MockProvider()
+    fb_small.provider_config.update({"id": "fb-small", "max_context_tokens": 163_840})
+    fb_large = MockProvider()
+    fb_large.provider_config.update({"id": "fb-1m", "max_context_tokens": 1_000_000})
+    fb_small.should_call_tools = fb_large.should_call_tools = False
+    provider_request.conversation = SimpleNamespace(cid="conv-2", token_usage=722_874)
+
+    await runner.reset(
+        provider=primary,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        fallback_providers=[fb_small, fb_large],
+    )
+    async for _ in runner.step_until_done(5):
+        pass
+
+    assert runner.get_final_llm_resp().role == "assistant"
+    assert fb_small.call_count == 0 and fb_large.call_count == 1
+
+
+@pytest.mark.asyncio
 async def test_fallback_provider_used_when_primary_returns_err(
     runner, provider_request, mock_tool_executor, mock_hooks
 ):
