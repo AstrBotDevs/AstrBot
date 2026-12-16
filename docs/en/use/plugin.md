@@ -154,7 +154,7 @@ If a plugin is waiting or shows **Starting**, wait for **Healthy** before sendin
 
 - **In progress** counts unfinished calls. The page shows up to five of the longest running calls. Elapsed time includes waits between generator yields. Search the logs for a call ID to investigate.
 - **Failed** and **Cancelled** are counted separately. Automatic restarts and reconnections preserve the counts. Reloading the plugin resets them. The last error includes the error category, time, and call identifiers when available.
-- **SDK plugins** also show the SDK package, API level and protocol from the last successful connection, along with heartbeat information. If an external Runner disconnects, check its process and network. If the circuit opens after repeated failures, check the logs before reloading the plugin.
+- **SDK plugins** also show the SDK package and RPC protocol versions from the Runner’s last successful connection, along with the latest heartbeat. If you see a version error, check the installed SDK package against both **SDK versions supported by Core** and `runtime.sdk_version` in the plugin’s `metadata.yaml`. If an external Runner disconnects, check its process and network. If the circuit opens after repeated failures, check the logs before reloading the plugin.
 
 ### Update, reload, close, or delete
 

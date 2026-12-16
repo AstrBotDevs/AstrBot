@@ -37,6 +37,7 @@ def host(monkeypatch):
 def static_handshake():
     return PluginHandshake(
         protocol_version=1,
+        sdk_version="0.0.1a1",
         plugin_id="test/test",
         name="test",
         version="1",

@@ -159,7 +159,7 @@
                 "cancelled": "Отменено"
             },
             "versions": "Версии Runner",
-            "supported": "Поддержка SDK API в Core",
+            "supported": "Версии SDK, поддерживаемые Core",
             "heartbeat": "Последний сигнал",
             "missed": "Пропусков подряд — {count}",
             "restarts": "Автоперезапуски",
@@ -172,7 +172,7 @@
             "runner_exited": "Runner неожиданно завершился",
             "runner_disconnected": "Соединение с внешним Runner потеряно",
             "UNSUPPORTED_SDK_PACKAGE": "Версия SDK в Runner не соответствует требованию плагина runtime.sdk_version.",
-            "UNSUPPORTED_SDK_VERSION": "Несовместимая версия SDK API. Проверьте версии SDK в Runner и Core.",
+            "UNSUPPORTED_SDK_VERSION": "Текущая версия Core не поддерживает версию SDK, установленную в Runner.",
             "sampling": "Обновляется каждые 5 секунд. Счётчики сбрасываются при перезагрузке плагина."
         },
         "info": {

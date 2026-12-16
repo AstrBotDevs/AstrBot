@@ -174,14 +174,13 @@ function duration(seconds: number) {
         <div>
           <dt>{{ tm("detail.runtime.versions") }}</dt>
           <dd>
-            SDK {{ runner.sdk_version ?? tm("status.unknown") }} · API
-            {{ runner.sdk_api_version ?? "—" }} · RPC
+            SDK {{ runner.sdk_version ?? tm("status.unknown") }} · RPC
             {{ runner.protocol_version ?? "—" }}
           </dd>
         </div>
         <div>
           <dt>{{ tm("detail.runtime.supported") }}</dt>
-          <dd>{{ runner.supported_sdk_api_versions }}</dd>
+          <dd>{{ runner.supported_sdk_versions }}</dd>
         </div>
         <div>
           <dt>{{ tm("detail.runtime.heartbeat") }}</dt>

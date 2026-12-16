@@ -32,6 +32,7 @@ def registration():
     )
     handshake = PluginHandshake(
         protocol_version=1,
+        sdk_version="0.0.1a1",
         plugin_id=owner.plugin_id,
         name=owner.name,
         version="1",

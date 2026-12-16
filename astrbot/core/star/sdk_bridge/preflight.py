@@ -8,10 +8,12 @@ from importlib.metadata import distributions
 from pathlib import Path
 
 from astrbot_sdk import __version__ as sdk_version
-from astrbot_sdk.errors import InvalidPluginMetadata
+from astrbot_sdk.errors import InvalidPluginMetadata, InvalidRequest
+from astrbot_sdk.runtime.compatibility import check_sdk_version
 from astrbot_sdk.runtime.metadata import load_metadata
 from packaging.specifiers import SpecifierSet
 
+from .supervisor import SUPPORTED_SDK_VERSIONS
 from .venv import ensure_plugin_venv
 
 
@@ -51,9 +53,12 @@ async def prepare_sdk_installation(plugin_root: Path, *, installation: str) -> N
             local = next(distributions(name="astrbot-sdk", path=[library]), None)
             if local is not None:
                 version = local.version
+        check_sdk_version(version, SUPPORTED_SDK_VERSIONS)
         supported = SpecifierSet(runtime.sdk_version).contains(
             version, prereleases=True
         )
+    except InvalidRequest as exc:
+        raise ValueError(str(exc)) from exc
     except (OSError, RuntimeError, ValueError, TypeError) as exc:
         raise ValueError("Could not prepare SDK plugin dependencies.") from exc
     if not supported:

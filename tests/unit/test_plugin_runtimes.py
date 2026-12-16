@@ -11,6 +11,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
+from astrbot_sdk import __version__ as sdk_version
+from packaging.specifiers import SpecifierSet
 
 from astrbot.core.pipeline.context import PipelineContext
 from astrbot.core.pipeline.process_stage.method.star_request import StarRequestSubStage
@@ -114,7 +116,12 @@ class TestPlugin(Star):
     provider, consumer = star_registry
     assert provider.runtime_kind is PluginRuntimeKind.SDK
     assert consumer.runtime_kind is PluginRuntimeKind.IN_PROCESS
-    assert manager.get_runtime_status(provider)["runner"]["transport"] == "stdio"
+    runner = manager.get_runtime_status(provider)["runner"]
+    assert runner["transport"] == "stdio"
+    assert runner["sdk_version"] == sdk_version
+    assert SpecifierSet(runner["supported_sdk_versions"]).contains(
+        sdk_version, prereleases=True
+    )
     assert manager.get_runtime_status(consumer)["state"] == "ready"
     assert await manager.load() == (True, None)
     assert star_registry == [provider, consumer]

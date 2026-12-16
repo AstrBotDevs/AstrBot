@@ -15,7 +15,7 @@ from ..sdk_bridge.host import PluginHost
 from ..sdk_bridge.policy import resolve_grants
 from ..sdk_bridge.services.assets import AssetStore
 from ..sdk_bridge.supervisor import (
-    SUPPORTED_SDK_API_VERSIONS,
+    SUPPORTED_SDK_VERSIONS,
     ExternalRunnerSupervisor,
     RunnerSupervisor,
 )
@@ -231,9 +231,8 @@ class SDKPluginRuntime:
         status["runner"] = {
             "transport": "websocket" if external else "stdio",
             "protocol_version": handshake.protocol_version if handshake else None,
-            "sdk_version": getattr(handshake, "sdk_version", None),
-            "sdk_api_version": getattr(handshake, "sdk_api_version", None),
-            "supported_sdk_api_versions": SUPPORTED_SDK_API_VERSIONS,
+            "sdk_version": handshake.sdk_version if handshake else None,
+            "supported_sdk_versions": SUPPORTED_SDK_VERSIONS,
             "last_heartbeat_at": supervisor.last_heartbeat_at,
             "missed_heartbeats": supervisor.missed_heartbeats,
             "restart_count": supervisor.restart_count,

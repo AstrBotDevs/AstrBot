@@ -159,7 +159,7 @@
         "cancelled": "Cancelled"
       },
       "versions": "Runner versions",
-      "supported": "SDK API supported by Core",
+      "supported": "SDK versions supported by Core",
       "heartbeat": "Last heartbeat",
       "missed": "{count} missed in a row",
       "restarts": "Automatic restarts",
@@ -172,7 +172,7 @@
       "runner_exited": "Runner exited unexpectedly",
       "runner_disconnected": "External Runner disconnected",
       "UNSUPPORTED_SDK_PACKAGE": "The Runner SDK does not meet the plugin’s runtime.sdk_version requirement.",
-      "UNSUPPORTED_SDK_VERSION": "Incompatible SDK API. Check the Runner SDK and Core versions.",
+      "UNSUPPORTED_SDK_VERSION": "This version of Core does not support the SDK version installed in the Runner.",
       "sampling": "Updates every 5 seconds. Call counters reset when the plugin reloads."
     },
     "info": {

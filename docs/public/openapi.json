@@ -7996,8 +7996,7 @@
               "transport",
               "protocol_version",
               "sdk_version",
-              "sdk_api_version",
-              "supported_sdk_api_versions",
+              "supported_sdk_versions",
               "last_heartbeat_at",
               "missed_heartbeats",
               "restart_count",
@@ -8022,16 +8021,12 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Version of the astrbot-sdk package reported by the Runner."
               },
-              "sdk_api_version": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "supported_sdk_api_versions": {
-                "type": "string"
+              "supported_sdk_versions": {
+                "type": "string",
+                "description": "PEP 440 range of astrbot-sdk package versions supported by Core."
               },
               "last_heartbeat_at": {
                 "type": [

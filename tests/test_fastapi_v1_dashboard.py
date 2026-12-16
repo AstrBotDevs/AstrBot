@@ -2528,7 +2528,7 @@ async def test_plugin_install_is_bound_to_staging_and_single_use(
     if runtime_kind == "sdk":
         metadata += (
             "schema_version: 2\n"
-            "runtime: {api: sdk, entrypoint: 'main:Star', sdk_version: '>=0.2'}\n"
+            "runtime: {api: sdk, entrypoint: 'main:Star', sdk_version: '>=0.0.1a1,<0.1'}\n"
             "capabilities: {optional: [{id: plugin.reload}]}\n"
         )
     archive = io.BytesIO()

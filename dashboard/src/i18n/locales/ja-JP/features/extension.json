@@ -159,7 +159,7 @@
         "cancelled": "キャンセル"
       },
       "versions": "Runner のバージョン",
-      "supported": "Core 対応 SDK API",
+      "supported": "Core が対応する SDK バージョン",
       "heartbeat": "最終ハートビート",
       "missed": "連続 {count} 回失敗",
       "restarts": "自動再起動回数",
@@ -172,7 +172,7 @@
       "runner_exited": "Runner が予期せず終了しました",
       "runner_disconnected": "外部 Runner が切断されました",
       "UNSUPPORTED_SDK_PACKAGE": "Runner の SDK がプラグインの runtime.sdk_version 要件を満たしていません。",
-      "UNSUPPORTED_SDK_VERSION": "SDK API に互換性がありません。Runner の SDK と Core のバージョンを確認してください。",
+      "UNSUPPORTED_SDK_VERSION": "現在の Core は Runner にインストールされた SDK のバージョンに対応していません。",
       "sampling": "5 秒ごとに更新します。呼び出し回数はプラグインの再読み込み時にリセットされます。"
     },
     "info": {

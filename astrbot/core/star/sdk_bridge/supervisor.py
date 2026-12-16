@@ -27,8 +27,8 @@ from astrbot_sdk.runtime.ws_client import WSPluginClient
 from astrbot.api.util import get_astrbot_version
 from astrbot.core.utils.plugin_scope import current_invocation_id, plugin_failure
 
-# Host API levels implemented by the bridge, independent of SDK patch releases.
-SUPPORTED_SDK_API_VERSIONS = ">=0.1,<0.3"
+# Runner package versions supported by this bridge, including the first alpha.
+SUPPORTED_SDK_VERSIONS = ">=0.0.1a1,<0.1"
 
 
 class CircuitOpenError(RuntimeError):
@@ -134,7 +134,7 @@ class RunnerSupervisor:
         """
         self._client = await self._make_client()
         self._client.astrbot_version = get_astrbot_version()
-        self._client.sdk_api_versions = SUPPORTED_SDK_API_VERSIONS
+        self._client.sdk_versions = SUPPORTED_SDK_VERSIONS
         self._client.invocation_id_provider = current_invocation_id.get
         self._started_at = time.monotonic()
         async with self._config_lock:
@@ -247,7 +247,7 @@ class RunnerSupervisor:
                 return
             client = await self._make_client()
             client.astrbot_version = get_astrbot_version()
-            client.sdk_api_versions = SUPPORTED_SDK_API_VERSIONS
+            client.sdk_versions = SUPPORTED_SDK_VERSIONS
             client.invocation_id_provider = current_invocation_id.get
             try:
                 async with self._config_lock:
