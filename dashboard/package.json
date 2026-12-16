@@ -34,7 +34,7 @@
     "lodash": "4.18.1",
     "markdown-it-ts": "^1.1.7",
     "markstream-vue": "2.0.26",
-    "mermaid": "^11.12.2",
+    "mermaid": "^12.4.1",
     "monaco-editor": "^0.52.2",
     "pinia": "2.1.6",
     "pinyin-pro": "^3.26.0",
