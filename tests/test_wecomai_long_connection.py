@@ -81,14 +81,14 @@ async def test_proactive_send_waits_for_subscription_and_does_not_retry(monkeypa
     session.ws_connect.return_value.__aenter__.return_value = socket
     monkeypatch.setattr(aiohttp, "ClientSession", lambda **_: session)
     monkeypatch.setattr(
-        client,
-        "_send_and_wait_response",
-        partial(client._send_and_wait_response, timeout=0),
+        "astrbot.core.platform.sources.wecom_ai_bot.wecomai_long_connection.COMMAND_ACK_TIMEOUT",
+        0,
     )
 
     async def receive(timeout=None):
         if timeout is None:
             assert not await client.send_command("aibot_send_msg", "test-request", {})
+            await client.shutdown()
             return SimpleNamespace(type=aiohttp.WSMsgType.CLOSED)
         with pytest.raises(RuntimeError):
             await client.send_command("aibot_send_msg", "too-early", {})
@@ -99,11 +99,13 @@ async def test_proactive_send_waits_for_subscription_and_does_not_retry(monkeypa
         )
 
     socket.receive.side_effect = receive
-    await client._run_once()
-    assert [call.args[0]["cmd"] for call in socket.send_json.await_args_list] == [
-        "aibot_subscribe",
-        "aibot_send_msg",
+    await asyncio.wait_for(client.start(), timeout=1)
+    proactive_requests = [
+        call.args[0]["headers"]["req_id"]
+        for call in socket.send_json.await_args_list
+        if call.args[0]["cmd"] == "aibot_send_msg"
     ]
+    assert proactive_requests == ["test-request"]
 
 
 @pytest.mark.asyncio
@@ -140,12 +142,8 @@ async def test_cron_delivery_respects_selected_conversation(monkeypatch, caplog)
     with event_context(cron_event(session=group)):
         await bot.send_by_session(group, message)
     send_command.assert_awaited_once()
-    command, _, body = send_command.await_args.args
-    assert (command, body["chat_type"], body["chatid"]) == (
-        "aibot_send_msg",
-        2,
-        "room_2",
-    )
+    body = send_command.await_args.args[2]
+    assert (body["chat_type"], body["chatid"]) == (2, "room_2")
 
     bot.connection_mode = "webhook"
     target = MessageSession(

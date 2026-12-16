@@ -15,6 +15,7 @@ from astrbot.core.platform.astr_message_event import (
 )
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_session import MessageSession
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 
 if TYPE_CHECKING:
@@ -72,6 +73,19 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.source = source
         self.source_id = source_id
         self.config_umo = config_umo
+        self.access_group_id: str | None = None
+        if source == "cron" and platform_meta.name == "wecom_ai_bot":
+            access_session = (
+                MessageSession.from_str(config_umo) if config_umo else session
+            )
+            if access_session.message_type == MessageType.GROUP_MESSAGE:
+                from astrbot.core.platform.sources.wecom_ai_bot.wecomai_utils import (
+                    parse_session_id,
+                )
+
+                kind, chat_id = parse_session_id(access_session.session_id)
+                if kind == "wecomai":
+                    self.access_group_id = chat_id
         self.agent_session = agent_session
         self.tool_result = tool_result
 

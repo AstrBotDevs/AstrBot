@@ -17,6 +17,7 @@ class CronService:
     def __init__(self, core_lifecycle: AstrBotCoreLifecycle) -> None:
         self.core_lifecycle = core_lifecycle
         self._background_tasks: set[asyncio.Task] = set()
+        self._update_lock = asyncio.Lock()
 
     def _get_cron_manager(self):
         cron_mgr = self.core_lifecycle.cron_manager
@@ -118,33 +119,34 @@ class CronService:
             if not isinstance(payload, dict):
                 raise CronServiceError("Invalid payload")
 
-            job = await cron_mgr.db.get_cron_job(job_id)
-            if not job:
-                raise CronServiceError("Job not found")
+            async with self._update_lock:
+                job = await cron_mgr.db.get_cron_job(job_id)
+                if not job:
+                    raise CronServiceError("Job not found")
 
-            updates = {}
-            if "name" in payload:
-                name = str(payload.get("name") or "").strip()
-                if not name:
-                    raise CronServiceError("name cannot be empty")
-                updates["name"] = name
+                updates = {}
+                if "name" in payload:
+                    name = str(payload.get("name") or "").strip()
+                    if not name:
+                        raise CronServiceError("name cannot be empty")
+                    updates["name"] = name
 
-            if "enabled" in payload:
-                updates["enabled"] = bool(payload.get("enabled"))
+                if "enabled" in payload:
+                    updates["enabled"] = bool(payload.get("enabled"))
 
-            if "timezone" in payload:
-                timezone_name = payload.get("timezone")
-                updates["timezone"] = str(timezone_name).strip() or None
+                if "timezone" in payload:
+                    timezone_name = payload.get("timezone")
+                    updates["timezone"] = str(timezone_name).strip() or None
 
-            if job.job_type == "active_agent":
-                self._merge_active_agent_updates(job, payload, updates)
-            else:
-                self._merge_generic_updates(payload, updates)
+                if job.job_type == "active_agent":
+                    self._merge_active_agent_updates(job, payload, updates)
+                else:
+                    self._merge_generic_updates(payload, updates)
 
-            updated_job = await cron_mgr.update_job(job_id, **updates)
-            if not updated_job:
-                raise CronServiceError("Job not found")
-            return self.serialize_job(updated_job)
+                updated_job = await cron_mgr.update_job(job_id, **updates)
+                if not updated_job:
+                    raise CronServiceError("Job not found")
+                return self.serialize_job(updated_job)
         except CronServiceError:
             raise
         except Exception as exc:

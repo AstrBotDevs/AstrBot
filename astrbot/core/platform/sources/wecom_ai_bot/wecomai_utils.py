@@ -113,7 +113,15 @@ def parse_session_id(formatted_session_id: str) -> tuple[str, str]:
 
 
 def split_markdown_content(content: str, max_bytes: int = 4096) -> list[str]:
-    """Split Markdown on character boundaries within WeCom's UTF-8 byte limit."""
+    """Split Markdown into chunks without breaking UTF-8 characters.
+
+    Args:
+        content: Markdown text to send.
+        max_bytes: UTF-8 byte limit for each chunk, at least four bytes.
+
+    Returns:
+        Chunks in message order, or an empty list for empty content.
+    """
     if not content:
         return []
     chunks: list[str] = []

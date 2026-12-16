@@ -1,6 +1,7 @@
 """Verify dashboard cron edits against the database and scheduler."""
 
-from datetime import datetime, timezone
+import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -28,13 +29,10 @@ async def cron_store(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_clearing_wecom_delivery_preserves_its_route(cron_store):
+async def test_clearing_wecom_delivery_preserves_its_route(cron_store, monkeypatch):
     db, manager = cron_store
     config = {
-        "platform": [
-            {"id": "other", "type": "wecom_ai_bot"},
-            {"id": "wecom", "type": "wecom_ai_bot"},
-        ]
+        "platform": [{"id": bot, "type": "wecom_ai_bot"} for bot in ("other", "wecom")]
     }
     service = CronService(SimpleNamespace(cron_manager=manager, astrbot_config=config))
     target = "wecom:FriendMessage:wecom_ai_bot_wecomai_private"
@@ -43,24 +41,50 @@ async def test_clearing_wecom_delivery_preserves_its_route(cron_store):
         cron_expression="0 9 * * 1",
         payload={"note": "Send the report", "session": target},
     )
-    for update in ({"session": ""}, {"payload": {"session": "  "}}):
-        await service.update_job(job.job_id, update)
-        cleared = (await db.get_cron_job(job.job_id)).payload
-        assert cleared.get("session") is None
-        assert cleared["wecom_webhook_platform_id"] == "wecom"
-        assert cleared["wecom_webhook_source_umo"] == target
+    get_job, update_job = db.get_cron_job, manager.update_job
 
-        await service.update_job(job.job_id, {"session": target})
-        selected = (await db.get_cron_job(job.job_id)).payload
-        assert selected["session"] == target
-        assert {"wecom_webhook_platform_id", "wecom_webhook_source_umo"}.isdisjoint(
-            selected
-        )
+    async def read(job_id):
+        # A read before the first commit can immediately see the original row.
+        return await get_job(job_id) if clear_task.done() else job
+
+    async def write(job_id, **updates):
+        if updates["payload"]["note"] == "Updated report":
+            await clear_task
+        else:
+            # Let the note edit start before the delivery change is saved.
+            await asyncio.sleep(0)
+        return await update_job(job_id, **updates)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "get_cron_job", read)
+        patch.setattr(manager, "update_job", write)
+        async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+            clear_task = tasks.create_task(
+                service.update_job(job.job_id, {"session": ""})
+            )
+            tasks.create_task(
+                service.update_job(job.job_id, {"note": "Updated report"})
+            )
+
+    webhook_payload = {
+        "note": "Updated report",
+        "wecom_webhook_platform_id": "wecom",
+        "wecom_webhook_source_umo": target,
+    }
+    assert (await get_job(job.job_id)).payload == webhook_payload
+
+    await service.update_job(job.job_id, {"session": target})
+    assert (await get_job(job.job_id)).payload == {
+        "note": "Updated report",
+        "session": target,
+    }
 
 
 @pytest.mark.parametrize("expression", ["not a cron", "60 9 * * *", "0 9 * * 8"])
 @pytest.mark.asyncio
-async def test_invalid_dashboard_edit_preserves_job_and_schedule(cron_store, expression):
+async def test_invalid_dashboard_edit_preserves_job_and_schedule(
+    cron_store, expression
+):
     """A rejected edit must not stop a previously working reminder.
 
     Args:
@@ -110,7 +134,7 @@ async def test_invalid_dashboard_edit_preserves_job_and_schedule(cron_store, exp
 async def test_invalid_one_shot_edit_preserves_original_deadline(cron_store):
     """Reject malformed one-shot timestamps before mutating the saved task."""
     db, manager = cron_store
-    deadline = datetime(2099, 1, 1, 9, tzinfo=timezone.utc)
+    deadline = datetime(2099, 1, 1, 9, tzinfo=UTC)
     job = await manager.add_active_job(
         name="One-shot reminder",
         cron_expression=None,

@@ -815,12 +815,25 @@ class WecomAIBotAdapter(Platform):
         flush_text()
         if not payloads:
             raise ValueError("Empty WeCom proactive message.")
-        for payload in payloads:
+        for part_number, payload in enumerate(payloads, start=1):
             payload.update(chatid=chat_id, chat_type=2 if is_group else 1)
-            if not await client.send_command(
-                "aibot_send_msg", client.gen_req_id(), payload
-            ):
-                raise RuntimeError("WeCom AI Bot did not confirm the proactive send.")
+            try:
+                if not await client.send_command(
+                    "aibot_send_msg", client.gen_req_id(), payload
+                ):
+                    raise RuntimeError(
+                        "WeCom AI Bot did not confirm the proactive send."
+                    )
+            except Exception:
+                if part_number > 1:
+                    logger.warning(
+                        "WeCom AI Bot delivery stopped at part %d of %d. "
+                        "Confirmed parts: %d.",
+                        part_number,
+                        len(payloads),
+                        part_number - 1,
+                    )
+                raise
         await super().send_by_session(session, message_chain)
 
     def run(self) -> Awaitable[Any]:

@@ -47,8 +47,11 @@ async def delete_bot_data(
 
     if "cron_jobs" in targets:
         for job in await core.db.list_cron_jobs():
-            session = (job.payload or {}).get("session")
-            if isinstance(session, str) and session.partition(":")[0] == bot_id:
+            payload = job.payload or {}
+            session = payload.get("session")
+            if (
+                isinstance(session, str) and session.partition(":")[0] == bot_id
+            ) or payload.get("wecom_webhook_platform_id") == bot_id:
                 if core.cron_manager:
                     await core.cron_manager.delete_job(job.job_id)
                 else:

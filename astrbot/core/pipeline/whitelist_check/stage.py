@@ -47,17 +47,19 @@ class WhitelistCheckStage(Stage):
 
         umo = event.unified_msg_origin
         message_type = event.get_message_type()
-        if (
-            isinstance(event, AgentWakeupEvent)
-            and event.source == "cron"
-            and event.get_platform_name() == "wecom_ai_bot"
-            and message_type == MessageType.OTHER_MESSAGE
-            and event.config_umo
-        ):
-            # The original conversation remains the authorization source.
-            session = MessageSession.from_str(event.config_umo)
-            umo = str(session)
-            message_type = session.message_type
+        group_id = event.get_group_id()
+        if isinstance(event, AgentWakeupEvent):
+            group_id = event.access_group_id or group_id
+            if (
+                event.source == "cron"
+                and event.get_platform_name() == "wecom_ai_bot"
+                and message_type == MessageType.OTHER_MESSAGE
+                and event.config_umo
+            ):
+                # The original conversation remains the authorization source.
+                session = MessageSession.from_str(event.config_umo)
+                umo = str(session)
+                message_type = session.message_type
 
         # 检查是否在白名单
         if self.wl_ignore_admin_on_group:
@@ -66,10 +68,7 @@ class WhitelistCheckStage(Stage):
         if self.wl_ignore_admin_on_friend:
             if event.role == "admin" and message_type == MessageType.FRIEND_MESSAGE:
                 return
-        if (
-            umo not in self.whitelist
-            and str(event.get_group_id()).strip() not in self.whitelist
-        ):
+        if umo not in self.whitelist and str(group_id).strip() not in self.whitelist:
             if self.wl_log:
                 logger.info(
                     f"Session ID {umo} is not in the session "

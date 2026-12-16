@@ -22,13 +22,15 @@ class SessionStatusCheckStage(Stage):
         # 检查会话是否整体启用
         umo = event.unified_msg_origin
         source_umo = None
-        if (
-            isinstance(event, AgentWakeupEvent)
-            and event.source == "cron"
-            and event.get_platform_name() == "wecom_ai_bot"
-            and event.get_message_type() == MessageType.OTHER_MESSAGE
-        ):
-            source_umo = event.config_umo
+        group_id = event.get_group_id()
+        if isinstance(event, AgentWakeupEvent):
+            group_id = event.access_group_id or group_id
+            if (
+                event.source == "cron"
+                and event.get_platform_name() == "wecom_ai_bot"
+                and event.get_message_type() == MessageType.OTHER_MESSAGE
+            ):
+                source_umo = event.config_umo
         # The pipeline binds the source configuration snapshot to the execution UMO.
         config = self.ctx.plugin_manager.context.get_config(umo=umo)
         raw_blacklist = config.get("platform_settings", {}).get("id_blacklist")
@@ -39,7 +41,7 @@ class SessionStatusCheckStage(Stage):
         if (
             umo in blacklist
             or source_umo in blacklist
-            or str(event.get_group_id()).strip() in blacklist
+            or str(group_id).strip() in blacklist
         ):
             logger.debug(f"Session {umo} is disabled; event propagation was stopped.")
 

@@ -88,17 +88,25 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
                         timestamp=datetime(2026, 1, 1),
                     ),
                     ProviderStat(umo=umo, provider_id="shared"),
-                    CronJob(
-                        job_id=platform,
-                        name="Reminder",
-                        job_type="active_agent",
-                        payload={"session": umo},
-                        enabled=False,
-                    ),
                 ]
             )
+            for suffix, payload in (
+                ("", {"session": umo}),
+                (":webhook", {"wecom_webhook_platform_id": platform}),
+            ):
+                records.append(
+                    CronJob(
+                        job_id=f"{platform}{suffix}",
+                        name="Reminder",
+                        job_type="active_agent",
+                        payload=payload,
+                        enabled=False,
+                    )
+                )
             await preferences.session_put(
-                umo, "config_binding", {"profile_id": None, "overrides": {"provider_settings.enable": False}}
+                umo,
+                "config_binding",
+                {"profile_id": None, "overrides": {"provider_settings.enable": False}},
             )
             await preferences.session_put(umo, "session_variables", {"name": platform})
             await preferences.session_put(umo, "sel_conv_id", platform)
@@ -127,6 +135,12 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
         )
 
         await delete_bot_data(core, bot_id, targets)
+        assert {job.job_id for job in await temp_db.list_cron_jobs()} == {
+            f"{platform}{suffix}"
+            for platform in ids
+            if platform != bot_id or "cron_jobs" not in targets
+            for suffix in ("", ":webhook")
+        }
 
         async with temp_db.get_db() as session:
             for model, category, field in [
@@ -136,7 +150,6 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
                 (UmoSender, "message_history", "umo"),
                 (PlatformStat, "shared_platform_totals", "platform_id"),
                 (ProviderStat, "stats", "umo"),
-                (CronJob, "cron_jobs", "job_id"),
             ]:
                 rows = (await session.execute(select(model))).scalars().all()
                 owners = {getattr(row, field).partition(":")[0] for row in rows}
@@ -147,7 +160,12 @@ async def test_cleanup_is_selective_and_matches_exact_platform(
             rules_removed = selected and "custom_rules" in targets
             prefs_removed = selected and "preferences" in targets
             assert await preferences.session_get(umo, "config_binding") == (
-                None if rules_removed else {"profile_id": None, "overrides": {"provider_settings.enable": False}}
+                None
+                if rules_removed
+                else {
+                    "profile_id": None,
+                    "overrides": {"provider_settings.enable": False},
+                }
             )
             assert await preferences.session_get(umo, "session_variables") == (
                 None if prefs_removed else {"name": platform}

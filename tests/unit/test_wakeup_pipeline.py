@@ -44,6 +44,7 @@ from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
+from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils import trace as trace_module
 
 
@@ -88,7 +89,9 @@ async def runtime(monkeypatch):
         get_event_queue=lambda: queue,
         get_platform_inst=lambda _: SimpleNamespace(meta=lambda: metadata),
         get_config=lambda **_: config,
-        get_locale=AsyncMock(return_value=config["platform_settings"].get("locale", "zh-CN")),
+        get_locale=AsyncMock(
+            return_value=config["platform_settings"].get("locale", "zh-CN")
+        ),
         astrbot_config_mgr=SimpleNamespace(
             _create_message_config=lambda _: (copy.deepcopy(config), frozenset())
         ),
@@ -176,7 +179,9 @@ async def runtime(monkeypatch):
             provider=provider,
             request=prepared.request,
             run_context=ContextWrapper(
-                context=SimpleNamespace(event=event, send_to_user=True, _output_turn=None)
+                context=SimpleNamespace(
+                    event=event, send_to_user=True, _output_turn=None
+                )
             ),
             tool_executor=MagicMock(),
             agent_hooks=BaseAgentRunHooks(),
@@ -185,6 +190,9 @@ async def runtime(monkeypatch):
         return MainAgentBuildResult(runner, prepared.request, provider)
 
     monkeypatch.setattr(native_builder, "build_main_agent", build)
+    monkeypatch.setattr(
+        star_handlers_registry, "get_handlers_by_event_type", lambda *args, **kwargs: []
+    )
     monkeypatch.setattr(native_session.Metric, "upload", AsyncMock())
     monkeypatch.setitem(trace_module.astrbot_config, "trace_enable", True)
     monkeypatch.setattr(
@@ -232,7 +240,9 @@ async def runtime(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["cron", "background_task", "plugin"])
-async def test_wakeup_output_policy_preserves_explicit_sends_and_history(runtime, source):
+async def test_wakeup_output_policy_preserves_explicit_sends_and_history(
+    runtime, source
+):
     """Keep explicit sends and history when automatic replies are disabled.
 
     Args:
@@ -278,7 +288,7 @@ async def test_wakeup_respects_session_access_rules(runtime):
         s for s in runtime.scheduler.stages if type(s).__name__ == "WhitelistCheckStage"
     )
     stage.enable_whitelist_check = True
-    stage.whitelist = ["another:FriendMessage:user"]
+    stage.whitelist = {"another:FriendMessage:user"}
     await wake_main_agent(
         runtime.context,
         umo="target:FriendMessage:user",
@@ -289,9 +299,9 @@ async def test_wakeup_respects_session_access_rules(runtime):
     assert not runtime.events
     runtime.context.conversation_manager.get_conversation.assert_not_awaited()
 
-    source = "target:GroupMessage:original-group"
+    group_id = "original-group"
+    source = f"target:GroupMessage:wecom_ai_bot_wecomai_{group_id}"
     delivery = "target:OtherMessage:scheduled-job"
-    stage.whitelist = {source}
     metadata = PlatformMetadata(id="target", name="wecom_ai_bot", description="WeCom")
     runtime.context.get_platform_inst = lambda _: SimpleNamespace(meta=lambda: metadata)
     runtime.bus.astrbot_config_mgr.get_conf_info = lambda umo: (
@@ -302,29 +312,22 @@ async def test_wakeup_respects_session_access_rules(runtime):
         side_effect=config_mgr._create_message_config
     )
     runtime.deliver = True
-    await wake_main_agent(
-        runtime.context,
-        umo=delivery,
-        config_umo=source,
-        user_prompt="Run",
-        source="cron",
-    )
-    await asyncio.wait_for(runtime.drain(), 1)
+    stage.whitelist = {group_id}
+    settings = runtime.context.get_config()["platform_settings"]
+    for blacklist, prompt in (([], "Allowed"), ([group_id], "Blocked")):
+        settings["id_blacklist"] = blacklist
+        await wake_main_agent(
+            runtime.context,
+            umo=delivery,
+            config_umo=source,
+            user_prompt=prompt,
+            source="cron",
+        )
+        await asyncio.wait_for(runtime.drain(), 1)
     config_mgr._create_message_config.assert_called_with(source)
+    assert [event.message_str for event in runtime.events] == ["Allowed"]
+    runtime.context.send_message.assert_awaited_once()
     assert str(runtime.context.send_message.await_args.args[0]) == delivery
-
-    runtime.context.get_config()["platform_settings"]["id_blacklist"] = [source]
-    runtime.context.send_message.reset_mock()
-    await wake_main_agent(
-        runtime.context,
-        umo=delivery,
-        config_umo=source,
-        user_prompt="Run again",
-        source="cron",
-    )
-    await asyncio.wait_for(runtime.drain(), 1)
-    assert len(runtime.events) == 1
-    runtime.context.send_message.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -583,8 +586,12 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
 
     original = native_builder.build_main_agent
     store = database.conversation_store
-    conversation = await store.create(umo="target:FriendMessage:alice", platform_id="target")
-    writer = ConversationEventWriter(store, await store.read(conversation.conversation_id))
+    conversation = await store.create(
+        umo="target:FriendMessage:alice", platform_id="target"
+    )
+    writer = ConversationEventWriter(
+        store, await store.read(conversation.conversation_id)
+    )
 
     async def build(**kwargs):
         result = await original(**kwargs)
@@ -668,7 +675,11 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
     assert output not in json.dumps(history)
     events = await store.events(conversation.conversation_id)
     assert not any(event.type == "context.rebased" for event in events)
-    assert sum(
-        event.type == "message.appended" and event.payload["message"]["role"] == "user"
-        for event in events
-    ) == 1
+    assert (
+        sum(
+            event.type == "message.appended"
+            and event.payload["message"]["role"] == "user"
+            for event in events
+        )
+        == 1
+    )

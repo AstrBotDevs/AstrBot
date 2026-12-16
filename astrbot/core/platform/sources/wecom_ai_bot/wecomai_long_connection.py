@@ -10,6 +10,8 @@ import aiohttp
 
 from astrbot.api import logger
 
+COMMAND_ACK_TIMEOUT = 10
+
 
 class WecomAIBotLongConnectionClient:
     """企业微信智能机器人 WebSocket 长连接客户端。"""
@@ -219,14 +221,13 @@ class WecomAIBotLongConnectionClient:
         self,
         req_id: str,
         payload: dict[str, Any],
-        timeout: float = 10.0,
     ) -> dict[str, Any] | None:
         loop = asyncio.get_running_loop()
         waiter: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._response_waiters[req_id] = waiter
         try:
             await self._send_json(payload)
-            return await asyncio.wait_for(waiter, timeout=timeout)
+            return await asyncio.wait_for(waiter, timeout=COMMAND_ACK_TIMEOUT)
         except TimeoutError:
             logger.warning(
                 "[WecomAI][LongConn] 等待命令响应超时: cmd=%s req_id=%s",
