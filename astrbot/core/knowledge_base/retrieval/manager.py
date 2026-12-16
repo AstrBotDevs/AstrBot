@@ -6,6 +6,7 @@
 import re
 import time
 import weakref
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -305,46 +306,88 @@ class RetrievalManager:
         if not kb_ids:
             return []
 
+        # Re-resolve provider instances after a reload, including KBs that
+        # failed to initialize at startup. Keep both searches on the same store.
+        with ExitStack() as stores:
+            available = []
+            dense_ids = []
+            errors = []
+            for kb_id in kb_ids:
+                helper = kb_id_helper_map.get(kb_id)
+                if helper is None:
+                    continue
+                try:
+                    if await helper.refresh_embedding_provider():
+                        dense_ids.append(kb_id)
+                    elif not helper.storage_open or helper.init_error:
+                        raise ValueError(
+                            helper.init_error or "Embedding provider unavailable"
+                        )
+                except Exception as exc:
+                    errors.append(f"{helper.kb.kb_name}: {exc}")
+                    logger.warning("KB %s is unavailable: %s", kb_id, exc)
+                    continue
+                # An open document store can still serve keyword matches
+                # while its embedding provider is temporarily disabled.
+                stores.enter_context(helper.use_storage())
+                available.append(kb_id)
+            if not available and errors:
+                raise ValueError("所有请求的知识库均不可用: " + "; ".join(errors))
+            if not available:
+                return []
+            return await self._retrieve(
+                query,
+                available,
+                dense_ids,
+                kb_id_helper_map,
+                top_k_fusion,
+                top_m_final,
+                dense_weight,
+            )
+
+    async def _retrieve(
+        self,
+        query: str,
+        kb_ids: list[str],
+        dense_ids: list[str],
+        kb_id_helper_map: dict[str, KBHelper],
+        top_k_fusion: int,
+        top_m_final: int,
+        dense_weight: float | None,
+    ) -> list[RetrievalResult]:
         kb_options: dict = {}
         kb_weights: dict[str, float] = {}
-        new_kb_ids = []
         for kb_id in kb_ids:
-            kb_helper = kb_id_helper_map.get(kb_id)
-            if kb_helper:
-                kb = kb_helper.kb
-                try:
-                    weight = validate_dense_weight(kb.dense_weight)
-                except ValueError:
-                    logger.warning(
-                        "Invalid dense_weight for KB %s, using the request default",
-                        kb_id,
-                    )
-                else:
-                    if weight is not None:
-                        kb_weights[kb_id] = weight
-                kb_options[kb_id] = {
-                    "top_k_dense": kb.top_k_dense or 50,
-                    "top_k_sparse": kb.top_k_sparse or 50,
-                    "top_m_final": kb.top_m_final or 5,
-                    "vec_db": kb_helper.vec_db,
-                    "rerank_provider_id": kb.rerank_provider_id,
-                }
-                new_kb_ids.append(kb_id)
+            kb_helper = kb_id_helper_map[kb_id]
+            kb = kb_helper.kb
+            try:
+                weight = validate_dense_weight(kb.dense_weight)
+            except ValueError:
+                logger.warning(
+                    "Invalid dense_weight for KB %s, using the request default",
+                    kb_id,
+                )
             else:
-                logger.warning(f"知识库 ID {kb_id} 实例未找到, 已跳过该知识库的检索")
-
-        kb_ids = new_kb_ids
+                if weight is not None:
+                    kb_weights[kb_id] = weight
+            kb_options[kb_id] = {
+                "top_k_dense": kb.top_k_dense or 50,
+                "top_k_sparse": kb.top_k_sparse or 50,
+                "top_m_final": kb.top_m_final or 5,
+                "vec_db": kb_helper.vec_db,
+                "rerank_provider_id": kb.rerank_provider_id,
+            }
 
         # 1. 稠密检索
         time_start = time.time()
         dense_results = await self._dense_retrieve(
             query=query,
-            kb_ids=kb_ids,
+            kb_ids=dense_ids,
             kb_options=kb_options,
         )
         time_end = time.time()
         logger.debug(
-            f"Dense retrieval across {len(kb_ids)} bases took {time_end - time_start:.2f}s and returned {len(dense_results)} results.",
+            f"Dense retrieval across {len(dense_ids)} bases took {time_end - time_start:.2f}s and returned {len(dense_results)} results.",
         )
 
         # 2. 稀疏检索

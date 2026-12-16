@@ -4,7 +4,7 @@ import json
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
@@ -312,6 +312,8 @@ async def test_save_during_import_keeps_the_index_after_another_write_and_restar
             await kb_service.update_kb({"kb_id": kb_id, "dense_weight": 0.25})
             with pytest.raises(ValueError, match="write in progress"):
                 await manager.update_kb(kb_id, "Docs", embedding_provider_id="another")
+            with pytest.raises(ValueError, match="write in progress"):
+                await manager.delete_kb(kb_id)
 
     await helper.upload_document(
         "a.txt",
@@ -329,6 +331,109 @@ async def test_save_during_import_keeps_the_index_after_another_write_and_restar
     assert (reloaded.kb.dense_weight, reloaded.kb.chunk_count) == (0.25, 2)
     results = await reloaded.vec_db.retrieve("first")
     assert {hit.data["text"] for hit in results} == {"first", "second"}
+
+
+@pytest.mark.asyncio
+async def test_same_provider_id_recovers_after_reload_and_unavailable_startup(
+    kb_service,
+):
+    manager = kb_service.get_kb_manager()
+    helper = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    kb_id = helper.kb.kb_id
+    await helper.upload_document("a.txt", None, "txt", pre_chunked_text=["orchid"])
+    provider = manager.provider_manager.get_provider_by_id
+    store = helper.vec_db
+    await manager.update_kb(kb_id, dense_weight=0.6)
+    assert helper.vec_db is store
+
+    provider.return_value = FakeEmbeddingProvider()
+    await kb_service.update_kb({"kb_id": kb_id, "chunk_size": 640})
+    assert (
+        await manager.get_kb(kb_id)
+    ).vec_db.embedding_provider is provider.return_value
+
+    provider.return_value = None
+    result = await manager.retrieve("orchid", ["Docs"])
+    assert [r["content"] for r in result["results"]] == ["orchid"]
+    assert await manager.retrieve("unrelated", ["Docs"]) is None
+
+    await manager.terminate()
+    await manager.initialize()
+    assert (await manager.get_kb(kb_id)).init_error
+    provider.return_value = FakeEmbeddingProvider()
+    result = await manager.retrieve("unrelated", ["Docs"])
+    assert [r["content"] for r in result["results"]] == ["orchid"]
+    assert (await manager.get_kb(kb_id)).init_error is None
+
+
+@pytest.mark.asyncio
+async def test_delete_serializes_with_provider_switch_and_retires_helper(
+    kb_service, monkeypatch
+):
+    manager = kb_service.get_kb_manager()
+    helper = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    kb_id = helper.kb.kb_id
+    closing, resume = asyncio.Event(), asyncio.Event()
+    close = helper.vec_db.close
+
+    async def pause_close():
+        closing.set()
+        await resume.wait()
+        await close()
+
+    monkeypatch.setattr(helper.vec_db, "close", pause_close)
+    async with asyncio.timeout(10):
+        deletion = asyncio.create_task(manager.delete_kb(kb_id))
+        await closing.wait()
+        switch = asyncio.create_task(
+            manager.update_kb(kb_id, embedding_provider_id="new")
+        )
+        await asyncio.sleep(0)
+        resume.set()
+        assert await deletion
+        assert await switch is None
+    assert await manager.get_kb(kb_id) is None
+    assert await manager.kb_db.get_kb_by_id(kb_id) is None
+    with pytest.raises(ValueError, match="retry"):
+        await helper.upload_document("late.txt", None, "txt", pre_chunked_text=["late"])
+    assert not helper.kb_dir.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_id", [False, True], ids=["switch", "reload"])
+async def test_replace_retries_pending_close_before_changing_either_database(
+    kb_service, temp_db, tmp_path, same_id
+):
+    manager = kb_service.get_kb_manager()
+    old = await manager.create_kb("Docs", embedding_provider_id="embedding-1")
+    await old.upload_document("a.txt", None, "txt", pre_chunked_text=["orchid"])
+    await temp_db.upsert_umo_sender("qq:GroupMessage:1", "123", "Alice")
+    archive = tmp_path / "replace.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"astrbot_version": VERSION}))
+        zf.writestr("databases/main_db.json", '{"umo_senders":[]}')
+        zf.writestr("databases/kb_metadata.json", '{"knowledge_bases":[]}')
+
+    importer = AstrBotImporter(temp_db, manager)
+    with patch.object(old.vec_db, "close", side_effect=OSError("store busy")):
+        if same_id:
+            provider = manager.provider_manager.get_provider_by_id
+            provider.return_value = FakeEmbeddingProvider()
+            hits = await manager.retrieve("unrelated", ["Docs"])
+            assert hits["results"][0]["content"] == "orchid"
+        else:
+            await manager.update_kb(old.kb.kb_id, embedding_provider_id="embedding-2")
+        result = await importer.import_all(str(archive))
+        assert not result.success and "store busy" in result.errors[0]
+        assert (await temp_db.get_umo_senders())[0][0].sender_name == "Alice"
+        assert await manager.kb_db.get_kb_by_id(old.kb.kb_id) is not None
+        hits = await manager.retrieve("orchid", ["Docs"])
+        assert hits["results"][0]["content"] == "orchid"
+
+    assert (await importer.import_all(str(archive))).success
+    assert await temp_db.get_umo_senders() == []
+    assert await manager.kb_db.get_kb_by_id(old.kb.kb_id) is None
+    assert await manager.get_kb(old.kb.kb_id) is None
 
 
 @pytest.mark.asyncio

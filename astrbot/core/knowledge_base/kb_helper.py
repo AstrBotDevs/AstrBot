@@ -3,7 +3,8 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Concatenate
@@ -125,21 +126,15 @@ def _compact_chunks(chunks: list[str]) -> list[str]:
     return [chunk.strip() for chunk in chunks if chunk and chunk.strip()]
 
 
-def _vector_write[**P, T](
+def _vector_operation[**P, T](
     method: Callable[Concatenate["KBHelper", P], Awaitable[T]],
 ) -> Callable[Concatenate["KBHelper", P], Awaitable[T]]:
-    """Pin the index through a write, including its compensating cleanup."""
+    """Keep the store open through an operation and its compensating cleanup."""
 
     @wraps(method)
     async def guarded(self: "KBHelper", *args: P.args, **kwargs: P.kwargs) -> T:
-        # No await between checking the gate and registering the writer.
-        if self.writes_blocked:
-            raise ValueError("Knowledge base providers changed. Please retry.")
-        self.active_writes += 1
-        try:
+        with self.use_storage():
             return await method(self, *args, **kwargs)
-        finally:
-            self.active_writes -= 1
 
     return guarded
 
@@ -148,8 +143,8 @@ class KBHelper:
     vec_db: "FaissVecDB"
     kb: KnowledgeBase
     init_error: str | None
-    active_writes: int = 0
-    writes_blocked: bool = False
+    active_operations: int = 0
+    storage_blocked: bool = False
 
     def __init__(
         self,
@@ -166,6 +161,7 @@ class KBHelper:
         self.chunker = chunker
         self.init_error = None
         self._vec_db_lock = asyncio.Lock()
+        self._retired_stores: set[FaissVecDB] = set()
 
         self.kb_dir = Path(self.kb_root_dir) / self.kb.kb_id
         self.kb_medias_dir = Path(self.kb_dir) / "medias" / self.kb.kb_id
@@ -174,8 +170,55 @@ class KBHelper:
         self.kb_medias_dir.mkdir(parents=True, exist_ok=True)
         self.kb_files_dir.mkdir(parents=True, exist_ok=True)
 
+    @contextmanager
+    def use_storage(self) -> Iterator[None]:
+        """Keep this helper alive until a read or write finishes."""
+        # Checking and registering must not yield to a concurrent switch.
+        if self.storage_blocked:
+            raise ValueError("Knowledge base or providers changed. Please retry.")
+        self.active_operations += 1
+        try:
+            yield
+        finally:
+            self.active_operations -= 1
+
+    def block_storage(self) -> None:
+        """Reject new users only if the current store is idle."""
+        if self.storage_blocked or self.active_operations:
+            raise ValueError("Knowledge base read or write in progress. Please retry.")
+        self.storage_blocked = True
+
+    @property
+    def storage_open(self) -> bool:
+        """Check the connection too, in case closing a store failed partway."""
+        store = getattr(self, "vec_db", None)
+        return store is not None and store.document_storage.engine is not None
+
+    @_vector_operation
     async def initialize(self) -> None:
         await self._ensure_vec_db()
+
+    @_vector_operation
+    async def refresh_embedding_provider(self) -> bool:
+        """Recover a failed or stale binding without rebuilding a healthy store.
+
+        Returns:
+            False if the configured provider is offline. Metadata edits and
+            keyword search on an open store remain available.
+        """
+        provider_id = self.kb.embedding_provider_id
+        if not provider_id:
+            return False
+        provider = await self.prov_mgr.get_provider_by_id(provider_id)
+        if provider is None:
+            return False
+        if (
+            self.init_error
+            or not self.storage_open
+            or self.vec_db.embedding_provider is not provider
+        ):
+            await self._ensure_vec_db()
+        return True
 
     async def get_ep(self) -> EmbeddingProvider:
         if not self.kb.embedding_provider_id:
@@ -217,6 +260,7 @@ class KBHelper:
             current = getattr(self, "vec_db", None)
             if (
                 current is not None
+                and self.storage_open
                 and current.embedding_provider is ep
                 and current.rerank_provider is rp
             ):
@@ -225,39 +269,67 @@ class KBHelper:
 
             from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB
 
+            # The caller holds one use. Only an idle store can be replaced.
+            if current is not None and self.active_operations > 1:
+                raise ValueError(
+                    "Knowledge base read or write in progress. Please retry."
+                )
             vec_db = FaissVecDB(
                 doc_store_path=str(self.kb_dir / "doc.db"),
                 index_store_path=str(self.kb_dir / "index.faiss"),
                 embedding_provider=ep,
                 rerank_provider=rp,
             )
+            if current is not None:
+                self.storage_blocked = True
             try:
                 await vec_db.initialize()
             except BaseException:
-                await vec_db.close()
+                await self._retire_store(vec_db)
                 raise
+            finally:
+                if current is not None:
+                    self.storage_blocked = False
 
             self.vec_db = vec_db
             self.init_error = None
             if current is not None:
-                await asyncio.shield(current.close())
+                await self._retire_store(current)
             return vec_db
+
+    async def _retire_store(self, store: "FaissVecDB") -> None:
+        """Keep failed or cancelled closes reachable for the removal preflight."""
+        # Under _vec_db_lock, retain ownership until close actually completes.
+        self._retired_stores.add(store)
+        try:
+            await store.close()
+        except Exception:
+            logger.warning(
+                "Failed to close retired store for KB %s", self.kb.kb_id, exc_info=True
+            )
+        else:
+            self._retired_stores.remove(store)
 
     async def delete_vec_db(self) -> None:
         """删除知识库的向量数据库和所有相关文件"""
         import shutil
 
-        await self.terminate()
+        if hasattr(self, "vec_db"):
+            await self.terminate()
         if self.kb_dir.exists():
             shutil.rmtree(self.kb_dir)
 
     async def terminate(self) -> None:
         async with self._vec_db_lock:
+            # A same-ID reload replaces the store inside this same helper.
+            for store in tuple(self._retired_stores):
+                await store.close()
+                self._retired_stores.remove(store)
             if hasattr(self, "vec_db"):
                 await self.vec_db.close()
                 del self.vec_db
 
-    @_vector_write
+    @_vector_operation
     async def upload_document(
         self,
         file_name: str,
@@ -661,7 +733,7 @@ class KBHelper:
         doc = await self.kb_db.get_document_by_id(doc_id)
         return doc
 
-    @_vector_write
+    @_vector_operation
     async def delete_document(self, doc_id: str) -> None:
         """删除单个文档及其相关数据"""
         await self.kb_db.delete_document_by_id(
@@ -674,7 +746,7 @@ class KBHelper:
         )
         await self.refresh_kb()
 
-    @_vector_write
+    @_vector_operation
     async def delete_chunk(self, chunk_id: str, doc_id: str) -> None:
         """删除单个文本块及其相关数据"""
         vec_db: FaissVecDB = self.vec_db  # type: ignore
@@ -706,6 +778,7 @@ class KBHelper:
                 await session.commit()
             await session.refresh(doc)
 
+    @_vector_operation
     async def get_chunks_by_doc_id(
         self,
         doc_id: str,
@@ -734,6 +807,7 @@ class KBHelper:
             )
         return result
 
+    @_vector_operation
     async def get_chunk_count_by_doc_id(self, doc_id: str) -> int:
         """获取文档的块数量"""
         vec_db: FaissVecDB = self.vec_db  # type: ignore

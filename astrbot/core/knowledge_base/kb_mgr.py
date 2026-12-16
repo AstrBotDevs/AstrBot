@@ -1,4 +1,6 @@
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from types import EllipsisType
 
@@ -38,6 +40,7 @@ class KnowledgeBaseManager:
 
         self.kb_insts: dict[str, KBHelper] = {}
         self._pending_close: set[KBHelper] = set()
+        self._creation_lock = asyncio.Lock()
 
     async def initialize(self) -> None:
         """初始化知识库模块"""
@@ -125,7 +128,7 @@ class KnowledgeBaseManager:
             dense_weight=validate_dense_weight(dense_weight),
         )
         try:
-            async with self.kb_db.get_db() as session:
+            async with self._creation_lock, self.kb_db.get_db() as session:
                 session.add(kb)
                 await session.flush()
 
@@ -136,8 +139,8 @@ class KnowledgeBaseManager:
                     kb_root_dir=FILES_PATH,
                     chunker=CHUNKER,
                 )
-                await kb_helper.initialize()
                 try:
+                    await kb_helper.initialize()
                     await session.commit()
                 except BaseException:
                     await self._close_helper(kb_helper)
@@ -176,19 +179,76 @@ class KnowledgeBaseManager:
 
         return None
 
+    @asynccontextmanager
+    async def prepare_storage_removal(
+        self, kb_id: str | None = None
+    ) -> AsyncIterator[None]:
+        """Close stores before removing a KB or replacing all KB data.
+
+        Args:
+            kb_id: The KB to delete, or None for a replace restore.
+
+        Raises:
+            ValueError: If a selected store is busy.
+        """
+        async with AsyncExitStack() as locks:
+            if kb_id is None:
+                # Keep the registry stable while acquiring each KB's update lock.
+                await locks.enter_async_context(self._creation_lock)
+                ids = sorted(self.kb_insts)
+            else:
+                ids = [kb_id]
+            for key in ids:
+                await locks.enter_async_context(
+                    self.kb_db.metadata_locks.acquire_lock(key)
+                )
+
+            blocked = []
+            try:
+                # Fail fast: an uploader may need the metadata lock to finish.
+                for key in ids:
+                    if helper := self.kb_insts.get(key):
+                        helper.block_storage()
+                        blocked.append(helper)
+
+                # Retired helpers may still hold Windows file handles. A failed
+                # retry must abort before either database is changed.
+                for old in tuple(self._pending_close):
+                    if kb_id is None or old.kb.kb_id == kb_id:
+                        await old.terminate()
+                        self._pending_close.discard(old)
+                for helper in blocked:
+                    await helper.terminate()
+                yield
+            finally:
+                # On abort, release every surviving helper before awaiting I/O.
+                remaining = [
+                    helper
+                    for helper in blocked
+                    if self.kb_insts.get(helper.kb.kb_id) is helper
+                ]
+                for helper in remaining:
+                    helper.storage_blocked = False
+                for helper in remaining:
+                    if not helper.storage_open and not helper.init_error:
+                        try:
+                            await helper.initialize()
+                        except Exception as exc:
+                            helper.init_error = str(exc)
+                            logger.exception("Failed to reopen KB %s", helper.kb.kb_id)
+
     async def delete_kb(self, kb_id: str) -> bool:
         """删除知识库实例"""
-        kb_helper = await self.get_kb(kb_id)
-        if not kb_helper:
-            return False
-
-        await kb_helper.delete_vec_db()
-        async with self.kb_db.get_db() as session:
-            await session.delete(kb_helper.kb)
-            await session.commit()
-
-        self.kb_insts.pop(kb_id, None)
-        return True
+        async with self.prepare_storage_removal(kb_id):
+            kb_helper = await self.get_kb(kb_id)
+            if not kb_helper:
+                return False
+            async with self.kb_db.get_db() as session:
+                await session.delete(kb_helper.kb)
+                await session.commit()
+                self.kb_insts.pop(kb_id)
+            await kb_helper.delete_vec_db()
+            return True
 
     async def list_kbs(self) -> list[KnowledgeBase]:
         """列出所有知识库实例"""
@@ -249,12 +309,11 @@ class KnowledgeBaseManager:
                 kb.dense_weight = validate_dense_weight(dense_weight)
 
             replacement = None
-            if (
+            changing_provider = (
                 kb.embedding_provider_id != current.kb.embedding_provider_id
                 or kb.rerank_provider_id != current.kb.rerank_provider_id
-            ):
-                if current.active_writes:
-                    raise ValueError("Knowledge base write in progress. Please retry.")
+            )
+            if changing_provider:
                 replacement = KBHelper(
                     kb_db=self.kb_db,
                     kb=kb,
@@ -262,8 +321,9 @@ class KnowledgeBaseManager:
                     kb_root_dir=FILES_PATH,
                     chunker=CHUNKER,
                 )
-                # Fence queued writers before taking a new FAISS snapshot.
-                current.writes_blocked = True
+                current.block_storage()
+            else:
+                await current.refresh_embedding_provider()
 
             published = False
             try:
@@ -288,12 +348,12 @@ class KnowledgeBaseManager:
                     published = True
             finally:
                 if replacement is not None and not published:
-                    current.writes_blocked = False
+                    current.storage_blocked = False
                     await self._close_helper(replacement)
 
-        # Cleanup cannot roll back the committed configuration.
-        await self._close_helper(current)
-        return replacement
+            # Record failed cleanup before a delete or restore can take the lock.
+            await self._close_helper(current)
+            return replacement
 
     async def _close_helper(self, helper: KBHelper) -> None:
         """Retry incomplete cleanup at shutdown without masking the update result."""
@@ -318,20 +378,10 @@ class KnowledgeBaseManager:
         """从指定知识库中检索相关内容"""
         kb_ids = []
         kb_id_helper_map = {}
-        unavailable_kbs = []
         for kb_name in kb_names:
             if kb_helper := await self.get_kb_by_name(kb_name):
-                if kb_helper.init_error:
-                    unavailable_kbs.append((kb_name, kb_helper.init_error))
-                    logger.warning(f"知识库 {kb_name} 不可用: {kb_helper.init_error}")
-                    continue
                 kb_ids.append(kb_helper.kb.kb_id)
                 kb_id_helper_map[kb_helper.kb.kb_id] = kb_helper
-
-        # all requested KBs are unavailable
-        if not kb_ids and unavailable_kbs:
-            errors = "; ".join(f"{n}: {e}" for n, e in unavailable_kbs)
-            raise ValueError(f"所有请求的知识库均不可用: {errors}")
 
         if not kb_ids:
             return {}

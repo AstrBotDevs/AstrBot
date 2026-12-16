@@ -14,6 +14,7 @@ import os
 import shutil
 import zipfile
 from collections.abc import Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -479,7 +480,8 @@ class AstrBotImporter:
         logger.info(f"开始从 {zip_path} 导入备份")
 
         try:
-            with zipfile.ZipFile(zip_path, "r") as zf:
+            async with AsyncExitStack() as resources:
+                zf = resources.enter_context(zipfile.ZipFile(zip_path, "r"))
                 # 1. 读取并验证 manifest
                 if progress_callback:
                     await progress_callback("validate", 0, 100, "正在验证备份文件...")
@@ -558,6 +560,20 @@ class AstrBotImporter:
                             raise ValueError(
                                 f"main_db.json is missing manifest-declared tables: {missing}"
                             )
+                    if (
+                        mode == "replace"
+                        and self.kb_manager
+                        and kb_meta_data is not None
+                    ):
+                        try:
+                            await resources.enter_async_context(
+                                self.kb_manager.prepare_storage_removal()
+                            )
+                        except Exception as exc:
+                            result.add_error(
+                                f"Restore stopped before replacing data: {exc}"
+                            )
+                            return result
                     imported = await self._import_main_database(
                         main_data,
                         clear_existing=(mode == "replace"),
@@ -829,10 +845,8 @@ class AstrBotImporter:
                     await session.execute(delete(model_class))
                     logger.debug(f"已清空知识库表 {table_name}")
 
-        # Terminate and delete loaded KB instances first so file handles close.
+        # The manager closed active and retired stores before the main DB import.
         for kb_id in list(self.kb_manager.kb_insts.keys()):
-            kb_helper = self.kb_manager.kb_insts[kb_id]
-            await kb_helper.terminate()
             target_dir = resolve_safe_kb_dir(kb_root, kb_id)
             if target_dir is not None and target_dir.exists():
                 shutil.rmtree(target_dir)
