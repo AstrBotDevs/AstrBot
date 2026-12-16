@@ -34,7 +34,7 @@
     },
     "geminiDecisionHints": {
       "apiBase": "Gemini API base URL, https://generativelanguage.googleapis.com/v1beta by default. /decisions is appended unless the URL already ends with it.",
-      "model": "Gemini Decisions model ID, such as gemini-decision-1."
+      "model": "Gemini Decisions model ID, such as gemini-decision-2."
     },
     "openaiDecisionHints": {
       "apiBase": "OpenAI API base URL, https://api.openai.com/v1 by default. /decisions is appended unless the URL already ends with it.",

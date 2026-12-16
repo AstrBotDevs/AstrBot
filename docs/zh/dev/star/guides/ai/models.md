@@ -56,13 +56,15 @@ print(strategy.choice)
 
 ### 使用 Gemini Decisions
 
-在 WebUI「模型提供商」→「判断」中新增「Gemini Decisions」模板。填写 Gemini API Key（支持 `$ENV_NAME` 环境变量引用），接口基础地址默认为 `https://generativelanguage.googleapis.com/v1beta`，模型填写 `gemini-decision-1`。AstrBot 会自动补全 `/decisions`（路径已以它结尾时不重复追加），通过 `x-goog-api-key` 请求头发送密钥。保存后使用提供商的连接测试检查访问权限。你的 Google API 项目需要具有该模型的访问权限与可用额度，添加配置本身不会开通它们。
+在 WebUI「模型提供商」→「判断」中新增「Gemini Decisions」模板。填写 Gemini API Key（支持 `$ENV_NAME` 环境变量引用），接口基础地址默认为 `https://generativelanguage.googleapis.com/v1beta`，默认模型为 `gemini-decision-2`。AstrBot 会自动补全 `/decisions`（路径已以它结尾时不重复追加），通过 `x-goog-api-key` 请求头发送密钥。保存后使用提供商的连接测试检查访问权限。你的 Google API 项目需要具有该模型的访问权限与可用额度，添加配置本身不会开通它们。
 
 适配器直接调用 REST 接口，无需升级 Google SDK。超时、总超时（包含排队与重试）、最大并发、代理和自定义请求头与 OpenAI Decisions 使用同一套约定。处理大媒体时，请按需调高 `timeout`（默认 5 秒）和 `total_timeout`（默认 10 秒）。它只在插件显式调用判断服务时运行，不会自动参与主对话流程。
 
 使用上文通用的 `ask()`、`choose()` 和 `yes_no()` 方法，并指定 `provider_id="gemini_decision"`。
 
-Gemini 布尔题使用 `noul`，表示**为真**的概率（通常位于 `[0.01, 0.99]`）。`yes_no()` 将此概率与阈值比较。适配器尚未暴露可选布尔判定描述 `true_description` 和 `false_description`，可将相应定义写入 `instructions`。
+Gemini 布尔题使用 `noul`，表示**为真**的概率。`yes_no()` 将此概率与阈值比较。适配器尚未暴露可选布尔判定描述 `true_description` 和 `false_description`，可将相应定义写入 `instructions`。
+
+Gemini Decision 1 的 `noul` 范围为 `[0.01, 0.99]`，Gemini Decision 2 扩展到 `[0, 1]`。Decision 2 的 `score` 置信度会考虑预测结果在评分附近的集中程度。如需获取各档概率的最大值，请使用 `max(answer.probabilities.values())`。[切换模型](https://aistudio.google.com/docs/decisions-api#calibration-migration)时，请使用实际业务中的标注样本，按题型重新校准阈值。
 
 每次请求支持 1–1,000 道题，每道单选支持 2–255 个选项，评分支持 2–255 档（推荐 2–10 档）。选项 ID 须为非空字符串，描述可以为空。非法输入会在发送前抛出 `ValueError`，其余接口约束由 Google 服务端校验。调用方的问题 ID 在内部映射，返回答案仍保留原始键。
 

@@ -56,13 +56,15 @@ An unavailable provider, failed request, or invalid response raises `DecisionErr
 
 ### Using Gemini Decisions
 
-In **Model Providers → Decision**, add the **Gemini Decisions** template. Enter a Gemini API key (or an `$ENV_NAME` reference), keep the default API base `https://generativelanguage.googleapis.com/v1beta`, and use model `gemini-decision-1`. AstrBot appends `/decisions` unless the path already ends with it, and sends the key in the `x-goog-api-key` header. Save the provider and use its connection test to check access. The model must be available to your Google API project; configuring a provider does not enable access or quota.
+In **Model Providers → Decision**, add the **Gemini Decisions** template. Enter a Gemini API key (or an `$ENV_NAME` reference), keep the default API base `https://generativelanguage.googleapis.com/v1beta`, and keep the default model `gemini-decision-2`. AstrBot appends `/decisions` unless the path already ends with it, and sends the key in the `x-goog-api-key` header. Save the provider and use its connection test to check access. The model must be available to your Google API project; configuring a provider does not enable access or quota.
 
 The adapter calls the REST endpoint directly and does not require a Google SDK upgrade. It uses the same timeout, total timeout (including queueing and retries), max concurrency, proxy, and custom-header settings as OpenAI Decisions. For large media, increase `timeout` (default 5 seconds) and `total_timeout` (default 10 seconds) as needed. It runs only when a plugin explicitly calls the decision service; it does not join the main chat flow.
 
 Use the common `ask()`, `choose()`, and `yes_no()` methods above with `provider_id="gemini_decision"`.
 
-Gemini boolean questions use `noul`, the probability of **true** (typically in `[0.01, 0.99]`). `yes_no()` compares that probability with its threshold. The adapter does not expose the optional boolean criteria `true_description` and `false_description`; include those definitions in `instructions` instead.
+Gemini boolean questions use `noul`, the probability of **true**. `yes_no()` compares that probability with its threshold. The adapter does not expose the optional boolean criteria `true_description` and `false_description`; include those definitions in `instructions` instead.
+
+Gemini Decision 1 returns `noul` values in `[0.01, 0.99]`. Gemini Decision 2 uses the full `[0, 1]` range. Its `score` confidence reflects how closely predictions cluster around the score. For the highest level probability, use `max(answer.probabilities.values())`. When [switching models](https://aistudio.google.com/docs/decisions-api#calibration-migration), recalibrate thresholds for each question type using labeled examples from your workload.
 
 Requests accept 1–1,000 questions, 2–255 options per choice, and 2–255 score levels (2–10 recommended). Option IDs must be non-empty strings; descriptions may be empty. Invalid inputs raise `ValueError` before sending, and additional wire constraints are enforced by Google's API. Caller question IDs are mapped internally, and answers retain the original keys.
 

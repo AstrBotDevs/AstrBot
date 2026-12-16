@@ -45,7 +45,7 @@ CHOICE_ANSWER = {
 SCORE_ANSWER = {
     "type": "score",
     "score": 1.35,
-    "confidence": 0.45,
+    "confidence": 0.72,
     "probabilities": {"2": 0.45, "0": 0.1, "1": 0.45},
     "legend": {"2": "Down", "0": "None", "1": "Degraded"},
 }
@@ -66,7 +66,7 @@ async def provider_factory():
             "type": "gemini_decision",
             "provider_type": "decision",
             "api_base": "https://gemini.test/v1beta",
-            "model": "gemini-decision-1",
+            "model": "gemini-decision-2",
             "key": "test-key",
             "custom_headers": {"X-Test": "yes", "X-Goog-Api-Key": "old-key"},
         }
@@ -93,6 +93,18 @@ def _manager():
     persona_manager = MagicMock()
     persona_manager.default_persona = ""
     return ProviderManager(acm, MagicMock(), persona_manager)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("probability", [0.0, 1.0])
+async def test_noul_accepts_full_probability_range(provider_factory, probability):
+    def handler(request):
+        answer = {"type": "noul", "noul": probability, "confidence": 1.0}
+        return httpx.Response(200, json={"answers": {"q0": answer}})
+
+    provider = provider_factory(handler)
+    answers = await provider.ask({"answer": BOOLEAN})
+    assert answers["answer"].probability == probability
 
 
 @pytest.mark.asyncio
@@ -134,7 +146,7 @@ async def test_mixed_questions_match_names_and_preserve_answer_semantics(
     assert request.headers["x-test"] == "yes"
     assert request.headers["content-type"] == "application/json"
     assert json.loads(request.content) == {
-        "model": "gemini-decision-1",
+        "model": "gemini-decision-2",
         "input": "The service is down.",
         "questions": {
             "q0": {"type": "noul", "instructions": BOOLEAN.instructions},
@@ -155,7 +167,7 @@ async def test_mixed_questions_match_names_and_preserve_answer_semantics(
         "reply", 0.8, {"reply": 0.8, "wait": 0.2}, 0.8
     )
     assert answers["severity"] == DecisionScoreAnswer(
-        1.35, SCORE_ANSWER["legend"], SCORE_ANSWER["probabilities"], 0.45
+        1.35, SCORE_ANSWER["legend"], SCORE_ANSWER["probabilities"], 0.72
     )
 
 
@@ -585,7 +597,7 @@ async def test_template_config_save_manager_reload_and_test(monkeypatch):
     template = CONFIG_METADATA_2["provider_group"]["metadata"]["provider"][
         "config_template"
     ]["Gemini Decisions"]
-    assert template["model"] == "gemini-decision-1"
+    assert template["model"] == "gemini-decision-2"
     assert template["api_base"] == "https://generativelanguage.googleapis.com/v1beta"
     assert template["provider"] == "google"
     monkeypatch.setenv("ASTRBOT_TEST_GEMINI_DECISION_KEY", "env-key")

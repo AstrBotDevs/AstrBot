@@ -34,7 +34,7 @@
         },
         "geminiDecisionHints": {
             "apiBase": "Базовый URL Gemini API, по умолчанию https://generativelanguage.googleapis.com/v1beta. Если URL не заканчивается на /decisions, этот путь добавляется автоматически.",
-            "model": "Идентификатор модели Gemini Decisions, например gemini-decision-1."
+            "model": "Идентификатор модели Gemini Decisions, например gemini-decision-2."
         },
         "openaiDecisionHints": {
             "apiBase": "Базовый URL OpenAI API, по умолчанию https://api.openai.com/v1. Если URL не оканчивается на /decisions, этот путь добавляется автоматически.",

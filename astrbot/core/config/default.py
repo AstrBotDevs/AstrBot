@@ -2247,7 +2247,7 @@ CONFIG_METADATA_2 = {
                         "enable": True,
                         "key": "",
                         "api_base": "https://generativelanguage.googleapis.com/v1beta",
-                        "model": "gemini-decision-1",
+                        "model": "gemini-decision-2",
                         "timeout": 5,
                         "total_timeout": 10,
                         "max_concurrency": 4,
