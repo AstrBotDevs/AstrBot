@@ -3197,64 +3197,50 @@ async def test_running_tool_returns_its_real_result_before_steering(
     wakeup.assert_not_awaited()
 
 
-class CapturingArgsToolExecutor:
-    def __init__(self):
-        self.received_args: dict[str, Any] | None = None
+async def _strict_demo_handler(event, target: str):
+    return target
 
-    def execute(self, tool, run_context, **tool_args):
-        self.received_args = tool_args
 
-        async def generator():
-            from mcp.types import CallToolResult, TextContent
-
-            yield CallToolResult(content=[TextContent(type="text", text="ok")])
-
-        return generator()
+async def _dynamic_demo_handler(event, target: str, **kwargs):
+    return target
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("has_handler", "schema_extra", "expected_args"),
+    ("handler", "schema_extra", "expected_args"),
     [
-        (True, {}, {"target": "x"}),
-        (False, {}, {"target": "x", "_": True}),
-        (True, {"additionalProperties": True}, {"target": "x", "_": True}),
+        (_strict_demo_handler, {"additionalProperties": True}, {"target": "x"}),
+        (_dynamic_demo_handler, {"additionalProperties": {}}, {"target": "x", "_": True}),
+        (_dynamic_demo_handler, {"additionalProperties": False}, {"target": "x"}),
+        (None, {}, {"target": "x", "_": True}),
     ],
-    ids=["plugin_tool_filtered", "mcp_tool_passthrough", "additional_properties"],
+    ids=["strict_filtered", "kwargs_open", "kwargs_closed", "mcp_passthrough"],
 )
 async def test_permission_guarded_tool_args_filtered_by_wrapped_handler(
-    runner, mock_hooks, has_handler, schema_extra, expected_args
+    runner, mock_tool_executor, mock_hooks, handler, schema_extra, expected_args
 ):
     from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
 
-    inner = FunctionTool(
-        name="demo_tool",
-        description="demo",
-        parameters={
-            "type": "object",
-            "properties": {"target": {"type": "string"}},
-            **schema_extra,
-        },
-        handler=AsyncMock() if has_handler else None,
-    )
-    guarded = _PermissionGuardedTool(inner, MagicMock())
-    assert guarded.handler is None
-    executor = CapturingArgsToolExecutor()
-
-    await runner.reset(
-        provider=SingleToolThenFinalProvider("demo_tool", {"target": "x", "_": True}),
-        request=ProviderRequest(
-            prompt="hi", func_tool=ToolSet(tools=[guarded]), contexts=[]
+    guarded = _PermissionGuardedTool(
+        FunctionTool(
+            name="demo_tool",
+            description="demo",
+            parameters={"type": "object", "properties": {"target": {"type": "string"}}, **schema_extra},
+            handler=handler,
         ),
+        MagicMock(),
+    )
+    await runner.reset(
+        provider=MockToolCallProvider("demo_tool", {"target": "x", "_": True}),
+        request=ProviderRequest(prompt="hi", func_tool=ToolSet(tools=[guarded]), contexts=[]),
         run_context=ContextWrapper(context=None),
-        tool_executor=executor,
+        tool_executor=mock_tool_executor,
         agent_hooks=mock_hooks,
         streaming=False,
     )
-    async for _ in runner.step_until_done(3):
-        pass
-
-    assert executor.received_args == expected_args
+    events = await collect_events(runner.step())
+    started = [e for e in events if e.type == "tool.started"]
+    assert len(started) == 1 and started[0].arguments == expected_args
 
 
 @pytest.mark.asyncio
