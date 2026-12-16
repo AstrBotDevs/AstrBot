@@ -17,24 +17,62 @@ async def test_fixed_size_chunker_stops_after_covering_the_input() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("chunk_size", "chunk_overlap", "text", "message"),
+    ("constructor_kwargs", "call_kwargs", "text", "message"),
     [
-        (0, 0, "", "chunk_size must be greater than 0"),
-        (-1, 0, "", "chunk_size must be greater than 0"),
-        (5, -1, "abc", "chunk_overlap must be non-negative"),
-        (5, 5, "abc", "chunk_overlap must be less than chunk_size"),
+        (
+            {"chunk_size": 0, "chunk_overlap": 0},
+            {},
+            "",
+            "chunk_size must be greater than 0",
+        ),
+        (
+            {"chunk_size": -1, "chunk_overlap": 0},
+            {},
+            "",
+            "chunk_size must be greater than 0",
+        ),
+        (
+            {"chunk_size": 5, "chunk_overlap": -1},
+            {},
+            "abc",
+            "chunk_overlap must be non-negative",
+        ),
+        (
+            {"chunk_size": 5, "chunk_overlap": 5},
+            {},
+            "abc",
+            "chunk_overlap must be less than chunk_size",
+        ),
+        (
+            {},
+            {"chunk_size": 0, "chunk_overlap": 0},
+            "",
+            "chunk_size must be greater than 0",
+        ),
+        (
+            {},
+            {"chunk_size": 5, "chunk_overlap": -1},
+            "abc",
+            "chunk_overlap must be non-negative",
+        ),
+        (
+            {},
+            {"chunk_size": 5, "chunk_overlap": 5},
+            "abc",
+            "chunk_overlap must be less than chunk_size",
+        ),
     ],
 )
 async def test_fixed_size_chunker_rejects_invalid_parameters(
-    chunk_size: int,
-    chunk_overlap: int,
+    constructor_kwargs: dict[str, int],
+    call_kwargs: dict[str, int],
     text: str,
     message: str,
 ) -> None:
-    chunker = FixedSizeChunker(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    chunker = FixedSizeChunker(**constructor_kwargs)
 
     with pytest.raises(ValueError, match=message):
-        await chunker.chunk(text)
+        await chunker.chunk(text, **call_kwargs)
 
 
 @pytest.mark.asyncio
