@@ -80,7 +80,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "astrbot-sdk @ git+https://github.com/AstrBotDevs/astrbot-sdk.git@bca304ccedadf177891330a15b4b535b1b4a6cd9",
+  "astrbot-sdk @ git+https://github.com/AstrBotDevs/astrbot-sdk.git@63e65894898224035e86d56d291ef5bc13b44940",
   "commitizen>=4.9.1",
   "pytest>=8.4.1",
   "pytest-asyncio>=1.1.0",

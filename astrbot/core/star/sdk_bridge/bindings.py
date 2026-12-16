@@ -33,7 +33,9 @@ class PluginBindings:
         self.tools = ToolRegisterService(
             host.module_path, partial(make_tool_stub, host)
         )
-        self.web = WebRouteService(host.context.registered_web_apis, host.client)
+        self.web = WebRouteService(
+            host.context.registered_web_apis, host.client, host.transfer_dir
+        )
 
     def publish(
         self,

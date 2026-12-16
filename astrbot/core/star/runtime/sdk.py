@@ -76,6 +76,7 @@ class SDKPluginRuntime:
             grants=grants,
             assets=AssetStore(_asset_root(), metadata.plugin_id),
             client=self._client,
+            transfer_dir=lambda: self.session.supervisor.runner.transfer_dir,
             logger=logger,
             reload_plugin=reload_plugin,
         )

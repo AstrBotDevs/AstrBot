@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
     from astrbot_sdk.events import MessageEvent
+    from astrbot_sdk.file_transfer import TransferDirectory
     from astrbot_sdk.runtime.client import PluginClient
 
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
@@ -62,6 +63,7 @@ class PluginHost:
     client: Callable[[], PluginClient]
     logger: logging.Logger
     reload_plugin: Callable[[str], Awaitable[tuple[bool, str | None]]]
+    transfer_dir: TransferDirectory = lambda: None
     ready: bool = field(default=False, init=False)
     services: dict[str, HostService] = field(default_factory=dict, init=False)
     plugin_services: ServiceCallService = field(init=False)
@@ -82,7 +84,7 @@ class PluginHost:
                 self.context, allow_create=self.grants.has("conversation.write")
             ),
             ConversationWriteService(self.context, self.plugin_id, self.assets),
-            AssetTransferService(self.assets, self._sources),
+            AssetTransferService(self.assets, self._sources, self.transfer_dir),
             PluginInspectService(),
             PluginReloadService(
                 self.plugin_id,

@@ -8,12 +8,14 @@ response chunks are pumped back as a starlette StreamingResponse.
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Any
 
 from astrbot_sdk.errors import HostUnavailable, InvalidRequest, NotFound
+from astrbot_sdk.file_transfer import WEB_FILE_LIMIT, FileTicket, TransferDirectory
 from astrbot_sdk.web import INLINE_BODY_LIMIT, WebRequestInfo
 
 from .base import HostService
@@ -39,9 +41,11 @@ class WebRouteService(HostService):
         self,
         registered: list[RegisteredWebApi],
         client: Callable[[], PluginClient],
+        transfer_dir: TransferDirectory = lambda: None,
     ) -> None:
         self._registered = registered
         self._client = client
+        self._transfer_dir = transfer_dir
         self._owned: list[RegisteredWebApi] = []
         self._body_tokens: dict[str, tuple[bytes, float]] = {}
 
@@ -148,6 +152,8 @@ class WebRouteService(HostService):
             query_pairs = tuple(
                 (str(key), str(value)) for key, value in plugin_request.query.items()
             )
+            directory = service._transfer_dir()
+            ticket = FileTicket.issue(directory) if directory is not None else None
             request = WebRequestInfo(
                 route=route,
                 method=method.upper(),
@@ -160,8 +166,10 @@ class WebRouteService(HostService):
                 body_token=body_token,
                 username=plugin_request.username,
                 client_host=plugin_request.client_host,
+                file_ticket=ticket.path.name if ticket else None,
             )
             stream = client.invoke_web(request)
+            reader = None
             try:
                 first = await anext(stream)
                 info = first.get("info")
@@ -169,7 +177,15 @@ class WebRouteService(HostService):
                     raise InvalidRequest(
                         "web route stream must start with response info"
                     )
+                if first.get("local_file") is True:
+                    if ticket is None or await anext(stream, None) is not None:
+                        raise InvalidRequest("unexpected file handoff")
+                    reader = ticket.open(WEB_FILE_LIMIT, consume=True)
+                    if body_token is not None:
+                        service._body_tokens.pop(body_token, None)
             except BaseException:
+                if ticket:
+                    ticket.discard()
                 if body_token is not None:
                     service._body_tokens.pop(body_token, None)
                 await stream.aclose()
@@ -177,11 +193,23 @@ class WebRouteService(HostService):
 
             async def chunks() -> AsyncIterator[bytes]:
                 try:
+                    if reader is not None:
+                        remaining = WEB_FILE_LIMIT
+                        while remaining and (
+                            chunk := await asyncio.to_thread(
+                                reader.read, min(remaining, _BODY_CHUNK_SIZE)
+                            )
+                        ):
+                            remaining -= len(chunk)
+                            yield chunk
+                        return
                     async for item in stream:
                         chunk = item.get("chunk")
                         if chunk:
                             yield chunk
                 finally:
+                    if reader is not None:
+                        reader.close()
                     if body_token is not None:
                         service._body_tokens.pop(body_token, None)
                     await stream.aclose()
