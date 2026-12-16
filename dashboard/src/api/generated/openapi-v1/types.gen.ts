@@ -432,10 +432,22 @@ export type McpServerConfig = {
 
 export type transport = 'stdio' | 'sse' | 'streamable_http';
 
+/**
+ * A message part. Flat parts place component fields next to `type` (for example `{"type": "at", "qq": "123"}`); parts copied from a component `toDict()` payload may wrap fields in `data`.
+ */
 export type MessagePart = {
-    type: 'text' | 'plain' | 'image' | 'file' | 'audio' | 'record' | 'video' | 'reply';
+    /**
+     * Component type. Supported values: plain (alias text), image, record, video, file, reply, button_interaction, at, at_all, face, node, nodes, poke, json, actionrow, button, share, location, music, contact, forward, rps, dice, shake.
+     */
+    type: 'text' | 'plain' | 'image' | 'file' | 'audio' | 'record' | 'video' | 'reply' | 'button_interaction' | 'at' | 'at_all' | 'face' | 'node' | 'nodes' | 'poke' | 'json' | 'actionrow' | 'button' | 'share' | 'location' | 'music' | 'contact' | 'forward' | 'rps' | 'dice' | 'shake';
     text?: string;
+    /**
+     * Uploaded attachment ID for image, record, video and file parts.
+     */
     attachment_id?: string;
+    /**
+     * HTTP(S) media URL for image, record, video, file and share parts.
+     */
     url?: string;
     filename?: string;
     stored_filename?: string;
@@ -443,7 +455,10 @@ export type MessagePart = {
     [key: string]: unknown | string;
 };
 
-export type type = 'text' | 'plain' | 'image' | 'file' | 'audio' | 'record' | 'video' | 'reply';
+/**
+ * Component type. Supported values: plain (alias text), image, record, video, file, reply, button_interaction, at, at_all, face, node, nodes, poke, json, actionrow, button, share, location, music, contact, forward, rps, dice, shake.
+ */
+export type type = 'text' | 'plain' | 'image' | 'file' | 'audio' | 'record' | 'video' | 'reply' | 'button_interaction' | 'at' | 'at_all' | 'face' | 'node' | 'nodes' | 'poke' | 'json' | 'actionrow' | 'button' | 'share' | 'location' | 'music' | 'contact' | 'forward' | 'rps' | 'dice' | 'shake';
 
 export type ModelScopeSyncRequest = {
     access_token?: string;

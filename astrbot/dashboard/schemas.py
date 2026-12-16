@@ -254,8 +254,22 @@ class OpenApiChatRequest(OpenModel):
 
 
 class ImMessageRequest(OpenModel):
-    umo: str | None = None
-    message: Any = None
+    umo: str | None = Field(
+        default=None,
+        description="Unified message origin in the form platform_id:message_type:session_id.",
+    )
+    message: Any = Field(
+        default=None,
+        description=(
+            "A plain string or a list of message parts. Supported part types: "
+            "plain/text, image, record, video, file, reply, button_interaction, "
+            "at, at_all, face, node, nodes, poke, json, actionrow, button, share, "
+            "location, music, contact, forward, rps, dice, shake. "
+            "Media parts accept either attachment_id or an http(s) url. "
+            "Parts may use the flat shape (type + fields) or the component "
+            "toDict shape (type + data)."
+        ),
+    )
     type: str | None = None
 
 

@@ -8037,9 +8037,11 @@
         "required": [
           "type"
         ],
+        "description": "A message part. Flat parts place component fields next to `type` (for example `{\"type\": \"at\", \"qq\": \"123\"}`); parts copied from a component `toDict()` payload may wrap fields in `data`.",
         "properties": {
           "type": {
             "type": "string",
+            "description": "Component type. Supported values: plain (alias text), image, record, video, file, reply, button_interaction, at, at_all, face, node, nodes, poke, json, actionrow, button, share, location, music, contact, forward, rps, dice, shake.",
             "enum": [
               "text",
               "plain",
@@ -8048,17 +8050,37 @@
               "audio",
               "record",
               "video",
-              "reply"
+              "reply",
+              "button_interaction",
+              "at",
+              "at_all",
+              "face",
+              "node",
+              "nodes",
+              "poke",
+              "json",
+              "actionrow",
+              "button",
+              "share",
+              "location",
+              "music",
+              "contact",
+              "forward",
+              "rps",
+              "dice",
+              "shake"
             ]
           },
           "text": {
             "type": "string"
           },
           "attachment_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Uploaded attachment ID for image, record, video and file parts."
           },
           "url": {
-            "type": "string"
+            "type": "string",
+            "description": "HTTP(S) media URL for image, record, video, file and share parts."
           },
           "filename": {
             "type": "string"

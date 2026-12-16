@@ -26,6 +26,7 @@ import astrbot.dashboard.services.stat_service as stat_service
 from astrbot.core import file_token_service
 from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.db import BaseDatabase
+from astrbot.core.message import components as Comp
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.star.star_manager import PluginManager
 from astrbot.core.utils import llm_metadata
@@ -4628,6 +4629,53 @@ async def test_v1_im_routes_use_im_scope_and_running_platform(
     session, message_chain = sent_messages[0]
     assert str(session) == "webchat-main:FriendMessage:test-session"
     assert message_chain.chain[0].text == "hello"
+
+
+@pytest.mark.asyncio
+async def test_v1_im_route_accepts_rich_message_chain(
+    asgi_client: httpx.AsyncClient,
+    fake_core_lifecycle,
+    fake_db: FakeDb,
+):
+    raw_key = "abk_fastapi_v1_im_rich"
+    fake_db.add_api_key(raw_key, scopes=["im"])
+
+    response = await asgi_client.post(
+        "/api/v1/im/messages",
+        json={
+            "umo": "webchat-main:FriendMessage:test-session",
+            "message": [
+                {"type": "at", "qq": "123"},
+                {"type": "plain", "text": " hi"},
+                {"type": "image", "url": "https://example.com/a.png"},
+                {
+                    "type": "actionrow",
+                    "buttons": [
+                        {
+                            "id": "ok",
+                            "label": "OK",
+                            "action": {"type": "url", "url": "https://example.com"},
+                        }
+                    ],
+                },
+            ],
+        },
+        headers={"X-API-Key": raw_key},
+    )
+
+    assert response.status_code == 200
+    sent_messages = fake_core_lifecycle.platform_manager.fake_platform.sent_messages
+    assert len(sent_messages) == 1
+    _, message_chain = sent_messages[0]
+    kinds = [type(component) for component in message_chain.chain]
+    assert kinds == [
+        Comp.At,
+        Comp.Plain,
+        Comp.Image,
+        Comp.ActionRow,
+    ]
+    assert message_chain.chain[1].text == " hi"
+    assert message_chain.chain[2].file == "https://example.com/a.png"
 
 
 @pytest.mark.asyncio
