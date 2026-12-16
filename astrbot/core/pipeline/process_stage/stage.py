@@ -12,7 +12,7 @@ from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.star_handler import StarHandlerMetadata
-from astrbot.core.utils.session_waiter import FILTERS, USER_SESSIONS, SessionWaiter
+from astrbot.core.utils.session_waiter import FILTERS, SessionWaiter
 
 from ..context import PipelineContext
 from ..stage import Stage, register_stage
@@ -46,8 +46,7 @@ class ProcessStage(Stage):
             else tuple(FILTERS)
         ):
             session_id = session_filter.filter(event)
-            session = USER_SESSIONS.get(session_id)
-            if session and not session.session_controller.future.done():
+            if SessionWaiter.get_active(session_id) is not None:
                 await SessionWaiter.trigger(session_id, event)
                 event.stop_event()
                 return
