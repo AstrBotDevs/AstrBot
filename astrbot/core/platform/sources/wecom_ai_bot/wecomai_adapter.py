@@ -35,7 +35,7 @@ from .wecomai_api import (
 from .wecomai_event import WecomAIBotMessageEvent
 from .wecomai_long_connection import WecomAIBotLongConnectionClient
 from .wecomai_queue_mgr import WecomAIQueueMgr
-from .wecomai_server import WecomAIBotServer
+from .wecomai_server import WecomAIBotServer, WecomAIEventRejected
 from .wecomai_utils import (
     WecomAIBotConstants,
     format_session_id,
@@ -209,13 +209,14 @@ class WecomAIBotAdapter(Platform):
             try:
                 # create a brand-new unique stream_id for this message session
                 stream_id = f"{session_id}_{generate_random_string(10)}"
-                await self._enqueue_message(
+                if not await self._submit_webhook_message(
                     message_data,
                     callback_params,
                     stream_id,
                     session_id,
-                )
-                self.queue_mgr.set_pending_response(stream_id, callback_params)
+                ):
+                    self.queue_mgr.remove_queues(stream_id)
+                    raise WecomAIEventRejected
 
                 if self.only_use_webhook_url_to_send and self.webhook_client:
                     return None
@@ -230,6 +231,8 @@ class WecomAIBotAdapter(Platform):
                         callback_params["nonce"],
                         callback_params["timestamp"],
                     )
+            except WecomAIEventRejected:
+                raise
             except Exception as e:
                 logger.error("处理消息时发生异常: %s", e)
                 return None
@@ -398,13 +401,14 @@ class WecomAIBotAdapter(Platform):
                     "task_id": str(interaction.get("task_id") or ""),
                 }
                 self.queue_mgr.get_or_create_back_queue(stream_id)
-                self.queue_mgr.set_pending_response(stream_id, interaction_params)
-                await self._enqueue_message(
+                if not await self._submit_webhook_message(
                     message_data,
                     interaction_params,
                     stream_id,
                     session_id,
-                )
+                ):
+                    self.queue_mgr.remove_queues(stream_id)
+                    raise WecomAIEventRejected
 
                 queue = self.queue_mgr.get_or_create_back_queue(stream_id)
                 try:
@@ -575,6 +579,25 @@ class WecomAIBotAdapter(Platform):
         else:
             user_id = message_data.get("from", {}).get("userid", "default_user")
             return format_session_id("wecomai", user_id)
+
+    async def _submit_webhook_message(
+        self,
+        message_data: dict[str, Any],
+        callback_params: dict[str, str],
+        stream_id: str,
+        session_id: str,
+    ) -> bool:
+        """Synchronously admit a webhook message before acknowledging it."""
+        self.queue_mgr.get_or_create_back_queue(stream_id)
+        self.queue_mgr.set_pending_response(stream_id, callback_params)
+        payload = {
+            "message_data": message_data,
+            "callback_params": callback_params,
+            "session_id": session_id,
+            "stream_id": stream_id,
+        }
+        message = await self.convert_message(payload)
+        return await self.handle_msg(message, report_overload=False)
 
     async def _enqueue_message(
         self,
@@ -823,12 +846,26 @@ class WecomAIBotAdapter(Platform):
             message_event.is_wake = True
         return message_event
 
-    async def handle_msg(self, message: AstrBotMessage) -> None:
-        """处理消息，创建消息事件并提交到事件队列"""
-        try:
-            self.commit_event(self.create_event(message))
-        except Exception as e:
-            logger.error("处理消息时发生异常: %s", e)
+    async def handle_msg(
+        self, message: AstrBotMessage, *, report_overload: bool = True
+    ) -> bool:
+        """Submit a message, optionally sending a user-visible overload terminal."""
+        event = self.create_event(message)
+        if self.commit_event(event):
+            return True
+        if report_overload:
+            try:
+                await event.send(
+                    event.plain_result(
+                        "AstrBot is busy processing messages. Please try again shortly."
+                    )
+                )
+                await event.send(MessageChain([]))
+            except Exception:
+                logger.exception(
+                    "[WecomAI] Failed to send event-queue overload response."
+                )
+        return False
 
     def get_client(self) -> WecomAIBotAPIClient | None:
         """获取 API 客户端"""

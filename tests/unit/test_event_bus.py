@@ -3,12 +3,14 @@
 import asyncio
 from contextlib import suppress
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 
-from astrbot.core.event_bus import EventBus
+from astrbot.core.event_bus import EventBus, EventQueue, EventQueuePutClosed
 from astrbot.core.message.components import Plain
+from astrbot.core.platform import platform as platform_module
+from astrbot.core.platform.platform import Platform
 from astrbot.core.pipeline.scheduler import PipelineScheduler
 from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
@@ -16,6 +18,7 @@ from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.utils.active_event_registry import ActiveEventRegistry
+from astrbot.core.utils.session_waiter import DefaultSessionFilter, SessionWaiter
 
 
 @pytest.fixture
@@ -81,6 +84,173 @@ class TestEventBusInit:
         assert bus.event_queue == event_queue
         assert bus.pipeline_scheduler_mapping == {"test": mock_pipeline_scheduler}
         assert bus.astrbot_config_mgr == mock_config_manager
+
+
+def _queue_event(platform_id: str = "test-platform", *, control: bool = False):
+    event = MagicMock()
+    extras = {}
+    event.event_kind = "agent_wakeup" if control else "message"
+    event.get_extra.side_effect = lambda key, default=None: extras.get(key, default)
+    event.set_extra.side_effect = lambda key, value: extras.__setitem__(key, value)
+    event.get_platform_id.return_value = platform_id
+    event.unified_msg_origin = f"{platform_id}:friend:user"
+    return event
+
+
+def test_event_queue_bounds_normal_events_and_prioritizes_control():
+    queue = EventQueue(maxsize=8)
+    ordinary_events = [_queue_event() for _ in range(7)]
+    for event in ordinary_events:
+        queue.put_nowait(event)
+
+    assert not queue.full()
+    assert queue.ordinary_full()
+    with pytest.raises(asyncio.QueueFull):
+        queue.put_nowait(_queue_event())
+    assert queue.rejected_count == 1
+
+    control_event = _queue_event(control=True)
+    queue.put_nowait(control_event)
+    assert queue.qsize() == queue.maxsize
+    assert queue.full()
+    assert queue.enqueued_count == 8
+    assert queue.get_nowait() is control_event
+    assert [queue.get_nowait() for _ in ordinary_events] == ordinary_events
+
+
+@pytest.mark.asyncio
+async def test_session_waiter_input_uses_reserved_control_capacity():
+    waiter = SessionWaiter(
+        DefaultSessionFilter(), "test-platform:friend:user", record_history_chains=False
+    )
+    waiter.start_wait(lambda *_: asyncio.sleep(0))
+    queue = EventQueue(maxsize=8)
+    try:
+        for index in range(7):
+            ordinary = _queue_event()
+            ordinary.unified_msg_origin = f"test-platform:friend:ordinary-{index}"
+            queue.put_nowait(ordinary)
+        matching_event = _queue_event()
+        matching_event.unified_msg_origin = waiter.session_id
+
+        queue.put_nowait(matching_event)
+
+        assert queue.qsize() == 8
+        assert queue.get_nowait() is matching_event
+        assert matching_event.get_extra("_event_bus_control") is True
+    finally:
+        waiter.close()
+
+
+@pytest.mark.asyncio
+async def test_event_queue_async_producer_waits_while_control_uses_reserved_slot():
+    queue = EventQueue(maxsize=8)
+    for _ in range(7):
+        queue.put_nowait(_queue_event())
+
+    waiting_event = _queue_event()
+    producer = asyncio.create_task(queue.put(waiting_event))
+    await asyncio.sleep(0)
+    assert not producer.done()
+
+    control_event = _queue_event(control=True)
+    await queue.put(control_event)
+    assert queue.get_nowait() is control_event
+    queue.get_nowait()  # free one ordinary slot
+    await asyncio.wait_for(producer, timeout=1)
+    assert queue.enqueued_count == 9
+    assert waiting_event in [queue.get_nowait() for _ in range(queue.qsize())]
+
+
+@pytest.mark.asyncio
+async def test_event_bus_close_wakes_dispatch_and_blocked_putters(mock_config_manager):
+    empty_bus = EventBus(EventQueue(maxsize=8), {}, mock_config_manager)
+    dispatcher = asyncio.create_task(empty_bus.dispatch())
+    await asyncio.sleep(0)
+    await empty_bus.close()
+    await asyncio.wait_for(dispatcher, timeout=1)
+    assert not dispatcher.cancelled()
+
+    queue = EventQueue(maxsize=8)
+    queued_events = [_queue_event() for _ in range(7)]
+    for event in queued_events:
+        queue.put_nowait(event)
+    producer = asyncio.create_task(queue.put(_queue_event()))
+    await asyncio.sleep(0)
+    assert not producer.done()
+
+    bus = EventBus(queue, {}, mock_config_manager)
+    await bus.close()
+    result = await asyncio.gather(producer, return_exceptions=True)
+    assert isinstance(result[0], EventQueuePutClosed)
+    assert queue.empty()
+    queued_events[0].trace.record.assert_called_once_with(
+        "pipeline_end", status="cancelled"
+    )
+
+
+@pytest.mark.asyncio
+async def test_control_pipeline_runs_while_ordinary_pipeline_is_busy(
+    mock_config_manager,
+):
+    queue = EventQueue(maxsize=8)
+    ordinary = _queue_event()
+    queue.put_nowait(ordinary)
+    scheduler = MagicMock()
+    scheduler.ctx.astrbot_config = {"platform_settings": {}}
+    ordinary_started = asyncio.Event()
+    control_started = asyncio.Event()
+    release = asyncio.Event()
+    active = 0
+    max_active = 0
+
+    async def execute(event):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        try:
+            if event.event_kind == "agent_wakeup":
+                control_started.set()
+            else:
+                ordinary_started.set()
+            await release.wait()
+        finally:
+            active -= 1
+
+    scheduler.execute = AsyncMock(side_effect=execute)
+    bus = EventBus(queue, {"test-conf-id": scheduler}, mock_config_manager, 2)
+    dispatcher = asyncio.create_task(bus.dispatch())
+    try:
+        await asyncio.wait_for(ordinary_started.wait(), timeout=1)
+        queue.put_nowait(_queue_event(control=True))
+        await asyncio.wait_for(control_started.wait(), timeout=1)
+        assert len(bus._pending_tasks) == 2
+        assert max_active == 2
+    finally:
+        release.set()
+        await bus.close()
+        await asyncio.gather(dispatcher, return_exceptions=True)
+
+
+def test_platform_commit_event_reports_queue_overload(monkeypatch):
+    monkeypatch.setattr(platform_module, "logger", Mock())
+    queue = EventQueue(maxsize=8)
+    for _ in range(7):
+        queue.put_nowait(_queue_event())
+    rejected = _queue_event()
+
+    accepted = Platform.commit_event(SimpleNamespace(_event_queue=queue), rejected)
+
+    assert accepted is False
+    rejected.trace.record.assert_called_once()
+    assert rejected.trace.record.call_args.kwargs["status"] == "overloaded"
+    platform_module.logger.warning.assert_called_once_with(
+        "Rejected event from platform test-platform "
+        "(test-platform:friend:user): AstrBot is busy; the event queue is full. "
+        "Please try again."
+    )
+    assert queue.rejected_count == 1
+
 
 
 @pytest.mark.asyncio
@@ -153,6 +323,54 @@ class TestEventBusDispatch:
             "test-platform:group:123"
         )
         assert not event_bus._pending_tasks
+
+    @pytest.mark.asyncio
+    async def test_dispatch_caps_active_pipeline_tasks(self, mock_config_manager):
+        scheduler = MagicMock()
+        scheduler.ctx.astrbot_config = {"platform_settings": {}}
+        active = 0
+        max_active = 0
+        started = 0
+        two_started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def execute(_event):
+            nonlocal active, max_active, started
+            active += 1
+            max_active = max(max_active, active)
+            started += 1
+            if started == 2:
+                two_started.set()
+            try:
+                await release.wait()
+            finally:
+                active -= 1
+
+        scheduler.execute = AsyncMock(side_effect=execute)
+        events = [_queue_event() for _ in range(3)]
+        for index, event in enumerate(events):
+            event.unified_msg_origin = f"test-platform:friend:{index}"
+        queue = _finite_event_queue(*events)
+        bus = EventBus(queue, {"test-conf-id": scheduler}, mock_config_manager, 2)
+        dispatch_task = asyncio.create_task(bus.dispatch())
+        try:
+            await asyncio.wait_for(two_started.wait(), timeout=1)
+            assert len(bus._pending_tasks) == 2
+            assert queue.get.await_count == 2
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(dispatch_task, timeout=1)
+            await asyncio.gather(*list(bus._pending_tasks), return_exceptions=True)
+            assert scheduler.execute.await_count == 3
+            assert max_active == 2
+        finally:
+            release.set()
+            if not dispatch_task.done():
+                dispatch_task.cancel()
+            await asyncio.gather(
+                dispatch_task, *list(bus._pending_tasks), return_exceptions=True
+            )
+
 
     @pytest.mark.asyncio
     async def test_dispatch_handles_missing_scheduler(

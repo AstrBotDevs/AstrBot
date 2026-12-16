@@ -14,7 +14,6 @@ import os
 import threading
 import time
 import traceback
-from asyncio import Queue
 from pathlib import Path
 
 from astrbot.api import logger, sp
@@ -52,9 +51,22 @@ from astrbot.core.utils.migra_helper import migra
 from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
 
 from . import astrbot_config, html_renderer
-from .event_bus import EventBus
+from .event_bus import (
+    DEFAULT_EVENT_QUEUE_CAPACITY,
+    DEFAULT_PIPELINE_CONCURRENCY,
+    EventBus,
+    EventQueue,
+)
 
 PLATFORM_RESTART_TIMEOUT = 10
+
+
+def _positive_event_bus_setting(settings: object, key: str, default: int) -> int:
+    if isinstance(settings, dict):
+        value = settings.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return default
 
 
 class AstrBotCoreLifecycle:
@@ -202,8 +214,21 @@ class AstrBotCoreLifecycle:
             logger.error(f"AstrBot migration failed: {e!s}")
             logger.error(traceback.format_exc())
 
-        # 初始化事件队列
-        self.event_queue = Queue()
+        # Create a bounded event queue with capacity reserved for control events.
+        event_bus_settings = self.astrbot_config.get("event_bus", {})
+        event_queue_capacity = max(
+            2,
+            _positive_event_bus_setting(
+                event_bus_settings, "queue_capacity", DEFAULT_EVENT_QUEUE_CAPACITY
+            ),
+        )
+        pipeline_concurrency = max(
+            2,
+            _positive_event_bus_setting(
+                event_bus_settings, "pipeline_concurrency", DEFAULT_PIPELINE_CONCURRENCY
+            ),
+        )
+        self.event_queue = EventQueue(maxsize=event_queue_capacity)
 
         # 初始化人格管理器
         self.persona_mgr = PersonaManager(self.db, self.astrbot_config_mgr)
@@ -287,6 +312,7 @@ class AstrBotCoreLifecycle:
             self.event_queue,
             self.pipeline_scheduler_mapping,
             self.astrbot_config_mgr,
+            max_concurrency=pipeline_concurrency,
         )
 
         # 记录启动时间

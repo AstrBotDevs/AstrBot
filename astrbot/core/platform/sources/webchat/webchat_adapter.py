@@ -344,7 +344,35 @@ class WebChatAdapter(Platform):
         return message_event
 
     async def handle_msg(self, message: AstrBotMessage) -> None:
-        self.commit_event(self.create_event(message))
+        event = self.create_event(message)
+        if self.commit_event(event):
+            return
+
+        message_id = message.message_id
+        if message_id is None:
+            return
+        request_id = str(message_id)
+        await self._webchat_queue_mgr.put_back_queue(
+            request_id,
+            {
+                "type": "error",
+                "data": {
+                    "code": "eventQueueFull",
+                    "message": "AstrBot is busy processing messages. Please try again shortly.",
+                },
+                "streaming": False,
+                "message_id": message_id,
+            },
+        )
+        await self._webchat_queue_mgr.put_back_queue(
+            request_id,
+            {
+                "type": "end",
+                "data": "",
+                "streaming": False,
+                "message_id": message_id,
+            },
+        )
 
     async def terminate(self) -> None:
         self._shutdown_event.set()

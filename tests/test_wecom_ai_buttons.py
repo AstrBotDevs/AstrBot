@@ -1,6 +1,7 @@
+import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -201,6 +202,14 @@ async def test_wecom_webhook_click_can_return_immediate_card_update():
         encrypt_message=AsyncMock(side_effect=lambda payload, _nonce, _time: payload)
     )
     adapter.queue_mgr = WecomAIQueueMgr()
+
+    def accept_event(event):
+        asyncio.get_running_loop().create_task(
+            event.send(MessageChain([Plain("Approved")]))
+        )
+        return True
+
+    adapter.commit_event = Mock(side_effect=accept_event)
     adapter.only_use_webhook_url_to_send = False
     adapter.webhook_client = None
     adapter.initial_respond_text = ""
@@ -214,12 +223,6 @@ async def test_wecom_webhook_click_can_return_immediate_card_update():
     )
     callback_key = build_wecom_button_card([_button_row()])["button_list"][0]["key"]
 
-    async def reply_to_click(payload: dict) -> None:
-        message = await adapter.convert_message(payload)
-        event = adapter.create_event(message)
-        await event.send(MessageChain([Plain("Approved")]))
-
-    adapter.queue_mgr.set_listener(reply_to_click)
     response = await adapter._process_message(
         {
             "msgtype": "event",

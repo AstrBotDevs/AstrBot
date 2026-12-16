@@ -13,6 +13,10 @@ from .wecomai_api import WecomAIBotAPIClient
 from .wecomai_utils import WecomAIBotConstants
 
 
+class WecomAIEventRejected(Exception):
+    """Raised when an inbound message cannot be admitted for processing."""
+
+
 class WecomAIBotServer:
     """企业微信智能机器人 HTTP 服务器"""
 
@@ -147,6 +151,12 @@ class WecomAIBotServer:
                     response = await self.message_handler(
                         message_data,
                         {"nonce": nonce, "timestamp": timestamp},
+                    )
+                except WecomAIEventRejected:
+                    return (
+                        "AstrBot is busy processing messages. Please try again shortly.",
+                        503,
+                        {"Content-Type": "text/plain"},
                     )
                 except Exception as e:
                     logger.error("消息处理器执行异常: %s", e)

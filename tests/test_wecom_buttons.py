@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -16,11 +17,16 @@ from astrbot.api.platform import (
     MessageType,
     PlatformMetadata,
 )
+from astrbot.core.event_bus import EventQueue
 from astrbot.core.platform.button_interaction import (
     decode_button_callback,
     encode_button_callback,
 )
-from astrbot.core.platform.sources.wecom.wecom_adapter import WecomPlatformAdapter
+from astrbot.core.platform.sources.wecom import wecom_adapter as wecom_adapter_module
+from astrbot.core.platform.sources.wecom.wecom_adapter import (
+    WecomPlatformAdapter,
+    WecomServer,
+)
 from astrbot.core.platform.sources.wecom.wecom_event import WecomPlatformEvent
 from astrbot.core.platform.sources.wecom.wecom_kf_message import WeChatKFMessage
 
@@ -243,3 +249,51 @@ async def test_wecom_customer_service_menu_click_becomes_button_interaction():
     assert interaction.interaction_id == "click-1"
     assert interaction.source_message_id is None
     adapter.handle_msg.assert_awaited_once_with(message)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("queue_full", [False, True])
+async def test_wecom_webhook_reports_event_queue_admission(monkeypatch, queue_full):
+    event_queue = EventQueue(maxsize=8)
+    if queue_full:
+        for _ in range(7):
+            event_queue.put_nowait(SimpleNamespace(event_kind="message"))
+
+    adapter = object.__new__(WecomPlatformAdapter)
+    adapter._event_queue = event_queue
+    event = MagicMock()
+    event.get_platform_id.return_value = "wecom"
+    event.unified_msg_origin = "wecom:friend:alice"
+    adapter.create_event = MagicMock(return_value=event)
+    message = _message()
+
+    async def callback(_parsed_message):
+        return await adapter.handle_msg(message)
+
+    server = object.__new__(WecomServer)
+    server.crypto = MagicMock()
+    server.crypto.decrypt_message.return_value = "<xml/>"
+    server.callback = callback
+    monkeypatch.setattr(
+        wecom_adapter_module, "parse_message", MagicMock(return_value=object())
+    )
+
+    class Request:
+        args = {
+            "msg_signature": "signature",
+            "timestamp": "123",
+            "nonce": "nonce",
+        }
+
+        async def get_data(self):
+            return b"<xml/>"
+
+    response = await server.handle_callback(Request())
+
+    if queue_full:
+        assert response.status_code == 503
+        assert event.trace.record.call_args.kwargs["status"] == "overloaded"
+        assert event_queue.rejected_count == 1
+    else:
+        assert response == "success"
+        assert event_queue.qsize() == 1

@@ -200,9 +200,11 @@ async def _handle_interaction_create(client: Any, interaction: Interaction) -> N
         await client.api.on_interaction_result(interaction.id, 1)
         return
 
-    await client.api.on_interaction_result(interaction.id, 0)
     client.platform.remember_session_scene(abm.session_id, interaction.scene)
-    client.platform.commit_event(client.platform.create_event(abm))
+    accepted = client.platform.commit_event(client.platform.create_event(abm))
+    await client.api.on_interaction_result(
+        interaction.id, 1 if accepted is False else 0
+    )
 
 
 class ManagedBotWebSocket(BotWebSocket):
@@ -254,7 +256,7 @@ class botClient(Client):
         abm.group_id = cast(str, message.group_openid)
         abm.session_id = abm.group_id
         self.platform.remember_session_scene(abm.session_id, "group")
-        self._commit(abm)
+        await self._commit(abm)
 
     # 收到频道消息
     async def on_at_message_create(self, message: botpy.message.Message) -> None:
@@ -265,7 +267,7 @@ class botClient(Client):
         abm.group_id = message.channel_id
         abm.session_id = abm.group_id
         self.platform.remember_session_scene(abm.session_id, "channel")
-        self._commit(abm)
+        await self._commit(abm)
 
     # 收到私聊消息
     async def on_direct_message_create(
@@ -277,7 +279,7 @@ class botClient(Client):
         )
         abm.session_id = abm.sender.user_id
         self.platform.remember_session_scene(abm.session_id, "friend")
-        self._commit(abm)
+        await self._commit(abm)
 
     # 收到 C2C 消息
     async def on_c2c_message_create(self, message: botpy.message.C2CMessage) -> None:
@@ -287,7 +289,7 @@ class botClient(Client):
         )
         abm.session_id = abm.sender.user_id
         self.platform.remember_session_scene(abm.session_id, "friend")
-        self._commit(abm)
+        await self._commit(abm)
 
     async def on_interaction_create(self, interaction: Interaction) -> None:
         """Handle a QQ inline-keyboard click.
@@ -297,9 +299,20 @@ class botClient(Client):
         """
         await _handle_interaction_create(self, interaction)
 
-    def _commit(self, abm: AstrBotMessage) -> None:
+    async def _commit(self, abm: AstrBotMessage) -> None:
         self.platform.remember_session_message_id(abm.session_id, abm.message_id)
-        self.platform.commit_event(self.platform.create_event(abm))
+        event = self.platform.create_event(abm)
+        if self.platform.commit_event(event) is False:
+            try:
+                await event.send(
+                    event.plain_result(
+                        "AstrBot is busy or stopping. Please try again shortly."
+                    )
+                )
+            except Exception:
+                logger.exception(
+                    "[QQOfficial] Failed to send event rejection response."
+                )
 
     async def bot_connect(self, session) -> None:
         logger.info("[QQOfficial] Websocket session starting.")

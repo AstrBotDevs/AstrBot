@@ -1,5 +1,6 @@
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -17,6 +18,7 @@ from astrbot.core.pipeline.result_decorate.stage import ResultDecorateStage
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
+from astrbot.core.platform.sources.webchat.webchat_adapter import WebChatAdapter
 from astrbot.core.platform.sources.webchat.webchat_event import WebChatMessageEvent
 from astrbot.core.platform.sources.webchat.webchat_queue_mgr import webchat_queue_mgr
 
@@ -44,6 +46,42 @@ def _event(message_id: str) -> WebChatMessageEvent:
         PlatformMetadata(name="webchat", description="webchat", id="webchat"),
         "webchat!alice!session-1",
     )
+
+
+@pytest.mark.asyncio
+async def test_webchat_overload_sends_error_and_end():
+    adapter = object.__new__(WebChatAdapter)
+    responses = AsyncMock(return_value=True)
+    adapter._webchat_queue_mgr = SimpleNamespace(put_back_queue=responses)
+    adapter.create_event = Mock(return_value=Mock())
+    adapter.commit_event = Mock(return_value=False)
+    message = SimpleNamespace(message_id="overloaded-request")
+
+    await adapter.handle_msg(message)
+
+    assert [call.args for call in responses.await_args_list] == [
+        (
+            "overloaded-request",
+            {
+                "type": "error",
+                "data": {
+                    "code": "eventQueueFull",
+                    "message": "AstrBot is busy processing messages. Please try again shortly.",
+                },
+                "streaming": False,
+                "message_id": "overloaded-request",
+            },
+        ),
+        (
+            "overloaded-request",
+            {
+                "type": "end",
+                "data": "",
+                "streaming": False,
+                "message_id": "overloaded-request",
+            },
+        ),
+    ]
 
 
 @pytest.mark.asyncio

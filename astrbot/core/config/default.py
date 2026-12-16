@@ -94,6 +94,10 @@ WEBHOOK_SUPPORTED_PLATFORMS = [
 # 默认配置
 DEFAULT_CONFIG = {
     "config_version": 6,
+    "event_bus": {
+        "queue_capacity": 256,
+        "pipeline_concurrency": 8,
+    },
     "platform_settings": {
         "locale": "zh-CN",
         "unique_session": False,
@@ -5107,6 +5111,16 @@ CONFIG_METADATA_3_SYSTEM = {
                 "description": "系统配置",
                 "type": "object",
                 "items": {
+                    "event_bus.queue_capacity": {
+                        "description": "事件队列容量",
+                        "hint": "消息处理压力较大时可调高；调整后需重启 AstrBot 生效。",
+                        "type": "int",
+                    },
+                    "event_bus.pipeline_concurrency": {
+                        "description": "事件流水线最大并发数",
+                        "hint": "最小为 2，其中 1 个执行槽保留给控制事件；调整后需重启 AstrBot 生效。",
+                        "type": "int",
+                    },
                     "log_level": {
                         "description": "控制台日志级别",
                         "type": "string",
