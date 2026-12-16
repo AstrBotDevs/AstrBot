@@ -6303,7 +6303,7 @@ components:
         runner:
           type: object
           description: Present when a supervisor exists. Version information reflects the last verified connection.
-          required: [transport, protocol_version, sdk_version, sdk_api_version, supported_sdk_api_versions, last_heartbeat_at, missed_heartbeats, restart_count, next_retry_at, last_exit_code]
+          required: [transport, protocol_version, sdk_version, supported_sdk_versions, last_heartbeat_at, missed_heartbeats, restart_count, next_retry_at, last_exit_code]
           properties:
             transport:
               type: string
@@ -6312,10 +6312,10 @@ components:
               type: [integer, "null"]
             sdk_version:
               type: [string, "null"]
-            sdk_api_version:
-              type: [string, "null"]
-            supported_sdk_api_versions:
+              description: Version of the astrbot-sdk package reported by the Runner.
+            supported_sdk_versions:
               type: string
+              description: PEP 440 range of astrbot-sdk package versions supported by Core.
             last_heartbeat_at:
               type: [number, "null"]
             missed_heartbeats:

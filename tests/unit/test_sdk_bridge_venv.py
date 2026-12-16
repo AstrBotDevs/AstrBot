@@ -86,6 +86,18 @@ class TestPlugin(Star):
 
 
 @pytest.mark.asyncio
+async def test_preflight_rejects_sdk_outside_core_range(tmp_path, monkeypatch):
+    """Reject a plugin-compatible SDK that Core cannot run before stopping the old plugin."""
+    staged = tmp_path / "staged"
+    write_sdk_plugin(staged, "raise AssertionError('unexpected plugin import')")
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.preflight.SUPPORTED_SDK_VERSIONS", ">=1"
+    )
+    with pytest.raises(ValueError, match="Host supports >=1"):
+        await prepare_sdk_installation(staged, installation="installed")
+
+
+@pytest.mark.asyncio
 async def test_failed_upgrade_preserves_previous_environment(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "astrbot.core.star.sdk_bridge.venv.get_astrbot_data_path",

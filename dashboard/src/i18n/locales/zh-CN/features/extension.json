@@ -159,7 +159,7 @@
         "cancelled": "取消"
       },
       "versions": "Runner 版本",
-      "supported": "Core 支持的 SDK API",
+      "supported": "Core 支持的 SDK 版本",
       "heartbeat": "最近一次心跳",
       "missed": "连续丢失 {count} 次",
       "restarts": "自动重启次数",
@@ -172,7 +172,7 @@
       "runner_exited": "Runner 意外退出",
       "runner_disconnected": "外部 Runner 断开连接",
       "UNSUPPORTED_SDK_PACKAGE": "Runner 安装的 SDK 版本不满足插件的 runtime.sdk_version 要求。",
-      "UNSUPPORTED_SDK_VERSION": "SDK API 版本不兼容，请检查 Runner 的 SDK 和 Core 版本。",
+      "UNSUPPORTED_SDK_VERSION": "当前 Core 不支持 Runner 安装的 SDK 版本。",
       "sampling": "每 5 秒刷新。调用从插件加载时开始统计，重载后清零。"
     },
     "info": {
