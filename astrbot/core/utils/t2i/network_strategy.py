@@ -16,11 +16,13 @@ from . import RenderStrategy
 
 ASTRBOT_T2I_DEFAULT_ENDPOINT = "https://t2i.soulter.top/text2img"
 SHIKI_RUNTIME_SCRIPT_ID = "astrbot-t2i-shiki-runtime"
-SHIKI_RUNTIME_TEMPLATE_PATTERN = re.compile(r"\{\{\s*shiki_runtime\s*\|\s*safe\s*\}\}")
+SHIKI_RUNTIME_TEMPLATE_PATTERN = re.compile(
+    r"\{\{-?\s*shiki_runtime\s*\|\s*safe\s*-?\}\}"
+)
 JINJA_RAW_OPEN_PATTERN = re.compile(r"\{%-?\s*raw\s*-?%\}")
 JINJA_RAW_CLOSE_PATTERN = re.compile(r"\{%-?\s*endraw\s*-?%\}")
 CODE_BLOCK_PATTERN = re.compile(r"```|~~~|<pre\b|<code\b", re.IGNORECASE)
-INDENTED_CODE_PATTERN = re.compile(r"(?:^|\r?\n[ \t]*\r?\n)(?:>[ \t]*)?(?: {4,}|\t)\S")
+INDENTED_CODE_PATTERN = re.compile(r"(?:^|\r?\n[ \t]*\r?\n)(?:>[ \t]*)*(?: {4,}|\t)\S")
 
 logger = logging.getLogger("astrbot")
 
@@ -218,18 +220,6 @@ class NetworkRenderStrategy(RenderStrategy):
         return False
 
     @staticmethod
-    def _is_inside_raw_block(tmpl_str: str, index: int) -> bool:
-        last_open = max(
-            (m.start() for m in JINJA_RAW_OPEN_PATTERN.finditer(tmpl_str, 0, index)),
-            default=-1,
-        )
-        last_close = max(
-            (m.start() for m in JINJA_RAW_CLOSE_PATTERN.finditer(tmpl_str, 0, index)),
-            default=-1,
-        )
-        return last_open > last_close
-
-    @staticmethod
     def _prepare_template_sync(tmpl_str: str, tmpl_data: dict) -> tuple[str, dict]:
         """Keep the runtime in template data so Jinja can cache the template."""
         if SHIKI_RUNTIME_TEMPLATE_PATTERN.search(tmpl_str):
@@ -240,6 +230,7 @@ class NetworkRenderStrategy(RenderStrategy):
 
         if not (
             "renderCodeToHtml" in tmpl_str
+            or "normalizeLanguage" in tmpl_str
             or NetworkRenderStrategy._has_code_marker(tmpl_data)
             or CODE_BLOCK_PATTERN.search(tmpl_str)
         ):
@@ -255,7 +246,15 @@ class NetworkRenderStrategy(RenderStrategy):
         )
         head = re.search(r"</head\s*>", tmpl_str, re.IGNORECASE)
         index = head.start() if head else 0
-        if NetworkRenderStrategy._is_inside_raw_block(tmpl_str, index):
+        last_open = max(
+            (m.start() for m in JINJA_RAW_OPEN_PATTERN.finditer(tmpl_str, 0, index)),
+            default=-1,
+        )
+        last_close = max(
+            (m.start() for m in JINJA_RAW_CLOSE_PATTERN.finditer(tmpl_str, 0, index)),
+            default=-1,
+        )
+        if last_open > last_close:
             script = f"{{% endraw %}}{script}{{% raw %}}"
         tmpl_str = tmpl_str[:index] + script + tmpl_str[index:]
         return tmpl_str, tmpl_data | {"shiki_runtime": runtime}
