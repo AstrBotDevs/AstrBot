@@ -579,7 +579,8 @@ async def test_gemini_thinking_usage_preserves_context_estimate(
     )
     async for _ in runner.step_until_done(3):
         pass
-    last_call = (stream_query if streaming else query).call_args
+    # Requests are always streamed upstream, even for non-streaming output.
+    last_call = stream_query.call_args
     sent_contents = last_call.kwargs["contents"]
     assert any(
         part.text == "Previous question"
@@ -832,3 +833,15 @@ async def test_gemini_tool_image_continuation_keeps_bypass_sentinel_on_active_ca
     assert active_parts is not None
     assert active_parts[0].function_call is not None
     assert active_parts[0].thought_signature == b"skip_thought_signature_validator"
+
+
+@pytest.mark.asyncio
+async def test_gemini_image_modal_stream_routes_to_text_chat(provider):
+    provider.provider_config = {"gm_resp_image_modal": True}
+    expected = LLMResponse(role="assistant", completion_text="image answer")
+    provider.text_chat = AsyncMock(return_value=expected)
+
+    responses = [response async for response in provider.text_chat_stream(prompt="draw")]
+
+    assert responses == [expected]
+    provider.text_chat.assert_awaited_once()

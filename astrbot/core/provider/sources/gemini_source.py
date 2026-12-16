@@ -1330,6 +1330,27 @@ class ProviderGoogleGenAI(Provider):
         extra_user_content_parts=None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
+        if self.provider_config.get("gm_resp_image_modal", False):
+            # Streaming does not support the IMAGE response modality
+            # (see _prepare_query_config), so image generation stays on the
+            # non-streaming request path.
+            response = await self.text_chat(
+                prompt=prompt,
+                session_id=session_id,
+                image_urls=image_urls,
+                audio_urls=audio_urls,
+                func_tool=func_tool,
+                contexts=contexts,
+                system_prompt=system_prompt,
+                tool_calls_result=tool_calls_result,
+                model=model,
+                extra_user_content_parts=extra_user_content_parts,
+                tool_choice=tool_choice,
+                request_max_retries=request_max_retries,
+                **kwargs,
+            )
+            yield response
+            return
         conversation_id = kwargs.pop("conversation_id", None)
         if contexts is None:
             contexts = []
