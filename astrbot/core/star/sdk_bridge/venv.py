@@ -161,6 +161,8 @@ def _install_env() -> dict[str, str]:
 
     env = runner_env()
     for key in (
+        # uv looks up "git" without an extension for VCS dependencies on Windows.
+        "PATHEXT",
         "PIP_INDEX_URL",
         "PIP_EXTRA_INDEX_URL",
         "PIP_FIND_LINKS",
