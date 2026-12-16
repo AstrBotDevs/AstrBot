@@ -608,3 +608,98 @@ async def test_sdk_new_permission_and_failed_start_restore_old_runner(
     assert restored is not original and restored.initialized
     assert json.loads(config.read_text("utf-8")) == {"saved": True}
     assert not manager.failed_plugin_dict
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["reload", "crash", "retry"])
+async def test_trusted_sdk_runner_lifecycle(
+    manager, temp_data_dir, monkeypatch, action
+):
+    """Exercise independent dispatch, member reload and recovery in real processes."""
+    from astrbot.core.star.sdk_bridge.supervisor import SupervisorTiming
+
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.venv.get_astrbot_data_path",
+        lambda: str(temp_data_dir),
+    )
+    policy = {}
+    names = ["alpha", "beta", "other"]
+    for name in names:
+        capabilities = [{"id": "message.receive"}]
+        if name == "other" and action == "crash":
+            capabilities.append({"id": "plugin.reload"})
+        write_sdk_plugin(
+            Path(manager.plugin_store_path) / name,
+            f"""import os
+from pathlib import Path
+from astrbot_sdk import Star, on
+
+fail_once = Path(__file__).with_name("fail_once")
+if fail_once.exists():
+    fail_once.unlink()
+    raise ValueError("transient initialization failure")
+
+class TestPlugin(Star):
+    @on.command("{name}")
+    async def who(self, event):
+        yield f"{name}:{{os.getpid()}}"
+""",
+            capabilities=capabilities,
+        )
+        policy[f"astrbot/plugin_{name}"] = {
+            "installation": name,
+            "trust_group": "trusted",
+        }
+    # Exercise each reason that the third plugin must stay independent.
+    if action == "reload":
+        policy["astrbot/plugin_other"]["trust_group"] = "other"
+    elif action == "retry":
+        policy["astrbot/plugin_other"]["installation"] = "old_name"
+    (Path(manager.plugin_config_path) / "sdk_bridge_grants.json").write_text(
+        json.dumps(policy), "utf-8"
+    )
+
+    async def pid(name):
+        event = core_event(name)
+        handler = star_handlers_registry.star_handlers_map[f"sdk_bridge.{name}_who"]
+        async for _ in handler.handler(event):
+            pass
+        member, process = event.get_result().chain[0].text.split(":")
+        assert member == name
+        return int(process)
+
+    async with asyncio.timeout(45):
+        assert await manager.load(background=True) == (True, None)
+        assert all(await asyncio.gather(*manager._pending_starts.values()))
+        first, second, other = await asyncio.gather(*(pid(n) for n in names))
+        assert first == second != other
+        a, b = [manager._runtimes[f"sdk_bridge.{n}"] for n in names[:2]]
+        original = b._client()
+        if action != "reload":
+            if action == "retry":
+                (a.root / "fail_once").touch()
+            restarted = asyncio.Queue()
+            for runtime in (a, b):
+                runtime._supervisor.timing = SupervisorTiming(base_backoff=0.05)
+
+                def publish(handshake, member=runtime):
+                    member._publish_connection(handshake)
+                    restarted.put_nowait(member)
+
+                runtime._supervisor.on_restart = publish
+            for count in (1, 2) if action == "crash" else (1,):
+                a._client().kill_process()
+                assert {await restarted.get(), await restarted.get()} == {a, b}
+                assert all(r._supervisor.restart_count == count for r in (a, b))
+                left, right = await asyncio.gather(pid("alpha"), pid("beta"))
+                assert (left == right) == (action == "crash" and count == 1)
+                assert first not in (left, right)
+            assert a._supervisor.group is None
+            assert (b._supervisor.group is None) == (action == "crash")
+        else:
+            assert await manager.reload("plugin_alpha") == (True, None)
+            assert await pid("alpha") != first
+            assert await pid("beta") == second
+            await manager.turn_off_plugin("plugin_beta")
+        await asyncio.wait_for(original.wait_exited(), timeout=5)
+        assert await pid("other") == other

@@ -16,6 +16,7 @@ from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from types import ModuleType
+from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 import yaml
@@ -90,6 +91,9 @@ from .star import (
 )
 from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
+
+if TYPE_CHECKING:
+    from .sdk_bridge.pool import RunnerPool
 
 try:
     from watchfiles import PythonFilter, awatch
@@ -1691,6 +1695,37 @@ class PluginManager:
             specified_dir_name,
             is_plugin_disabled,
         )
+        # A pool is scoped to a fresh bulk load. A targeted reload or upgrade
+        # must never reclaim a slot in a worker that still serves its peers.
+        pool = None
+        if not (
+            specified_module_path
+            or specified_dir_name
+            or self._runtimes
+            or self._pending_starts
+        ):
+            local_sdk = [
+                candidate
+                for candidate in candidates
+                if candidate.runtime_kind is PluginRuntimeKind.SDK
+                and candidate.external is None
+                and not candidate.error
+                and candidate.manifest
+                and candidate.module_path not in star_map
+                and (
+                    ignore_version_check
+                    or self._validate_astrbot_version_specifier(
+                        candidate.manifest.astrbot_version
+                    )[0]
+                )
+                and not is_plugin_disabled(
+                    candidate.module_path, candidate.manifest.plugin_id
+                )
+            ]
+            if len(local_sdk) > 1:
+                from .sdk_bridge.pool import RunnerPool
+
+                pool = RunnerPool(Path(self.plugin_config_path), local_sdk)
         deferred: list[PluginLoadCandidate] = []
         pending_ids = {
             plugin.plugin_id for plugin in star_registry if plugin.startup_state
@@ -1727,6 +1762,7 @@ class PluginManager:
                     ignore_version_check=ignore_version_check,
                     settings=settings,
                     command_configs=command_configs,
+                    pool=pool,
                 )
                 record = self.failed_plugin_dict.get(name)
                 if (
@@ -1764,6 +1800,9 @@ class PluginManager:
                 self._cleanup_plugin_state(name, candidate.reserved)
                 self._rebuild_failed_plugin_info()
                 return False
+            finally:
+                if pool is not None:
+                    pool.discard(candidate.directory)
 
         for candidate in candidates:
             path = candidate.module_path
@@ -1942,6 +1981,7 @@ class PluginManager:
         alter_cmd: dict,
         settings: dict | None = None,
         command_configs: dict | None = None,
+        pool: "RunnerPool | None" = None,
         ignore_version_check: bool = False,
     ) -> PluginRuntime | None:
         """Apply common policy and run one installation from the dependency plan.
@@ -1953,6 +1993,7 @@ class PluginManager:
             alter_cmd: Saved command permission overrides.
             settings: Saved resource settings for late-bound tools.
             command_configs: Command overrides collected before background startup.
+            pool: Optional shared local workers for this bulk startup.
             ignore_version_check: Permit an explicitly requested version override.
 
         Returns:
@@ -2011,6 +2052,9 @@ class PluginManager:
                     reload_plugin=self._reload_from_plugin,
                     inactive_tools=inactive_tools,
                     listeners=self._sdk_listeners,
+                    group=await pool.for_plugin(candidate.directory)
+                    if pool and candidate.external is None
+                    else None,
                 )
             if path not in star_map:
                 star_map[path] = metadata
