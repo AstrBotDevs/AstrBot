@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +13,7 @@ from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from ..sdk_bridge.bindings import PluginBindings
 from ..sdk_bridge.host import PluginHost
 from ..sdk_bridge.policy import resolve_grants
+from ..sdk_bridge.pool import SharedRunner, local_runner_env
 from ..sdk_bridge.services.assets import AssetStore
 from ..sdk_bridge.supervisor import (
     SUPPORTED_SDK_VERSIONS,
@@ -57,6 +56,7 @@ class SDKPluginRuntime:
         reload_plugin: Callable[[str], Awaitable[tuple[bool, str | None]]],
         inactive_tools: Iterable[str],
         listeners: dict[tuple[str, int], ExternalRunnerListener],
+        group: SharedRunner | None = None,
     ) -> None:
         """Prepare the Host for one installation without launching the Runner.
 
@@ -68,6 +68,7 @@ class SDKPluginRuntime:
             reload_plugin: Manager callback for authorized reload requests.
             inactive_tools: Disabled tool names from the Host.
             listeners: Shared sockets for external installations on this manager.
+            group: Local worker assigned by this startup plan.
         """
         metadata = candidate.manifest
         assert metadata is not None and metadata.module_path
@@ -79,6 +80,7 @@ class SDKPluginRuntime:
         self._config = config
         self._inactive_tools = inactive_tools
         self._listeners = listeners
+        self._group = group
         self._listen = candidate.listen
         self._external = candidate.external
         self._slot: tuple[tuple[str, int], str] | None = None
@@ -130,28 +132,19 @@ class SDKPluginRuntime:
             "on_runner_exit": self._runner_exited,
         }
         if self._external is None:
-            python = await ensure_plugin_venv(self.root, self.host.logger)
-            # Keep the Core checkout off sys.path and use the plugin's Python
-            # when a plugin launches another program by name.
-            core_bin = (
-                Path(sys.executable).parent if sys.prefix != sys.base_prefix else None
+            python = (
+                self._group.python
+                if self._group
+                else await ensure_plugin_venv(self.root, self.host.logger)
             )
-            search_path = [
-                entry
-                for entry in os.get_exec_path()
-                if entry and Path(entry) != core_bin
-            ]
             self._supervisor = RunnerSupervisor(
                 self.root,
                 python_executable=python,
-                env={
-                    "ASTRBOT_SDK_DATA_DIR": str(_asset_root().parent / "plugin_data"),
-                    "VIRTUAL_ENV": str(python.parent.parent),
-                    "PATH": os.pathsep.join([str(python.parent), *search_path]),
-                    "PYTHONSAFEPATH": "1",
-                },
+                env=local_runner_env(python),
+                group=self._group,
                 **options,
             )
+            self._group = None
         else:
             assert self._listen
             address, _, port = self._listen.rpartition(":")

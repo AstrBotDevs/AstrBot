@@ -1,8 +1,8 @@
 """Runner supervision: crash restarts, backoff, circuit breaking, liveness.
 
-The supervisor owns the StdioPluginClient lifecycle for one isolated
-plugin. Unexpected exits trigger a restart with exponential backoff; a
-crash storm opens the circuit and marks the plugin failed instead of
+Each supervisor owns a single plugin session. Local sessions can share
+a physical worker through the Runner pool. Unexpected exits trigger a
+restart with exponential backoff. A crash storm opens the circuit instead of
 retrying forever. A periodic protocol ping kills unresponsive runners so
 they go through the same crash path. Deliberate stops never restart.
 """
@@ -26,6 +26,9 @@ from astrbot_sdk.runtime.ws_client import WSPluginClient
 
 from astrbot.api.util import get_astrbot_version
 from astrbot.core.utils.plugin_scope import current_invocation_id, plugin_failure
+
+from .pool import SharedRunner, local_runner_env
+from .venv import ensure_plugin_venv
 
 # Out-of-range SDK packages are allowed to try the negotiated RPC protocol.
 SUPPORTED_SDK_VERSIONS = ">=0.0.1a1,<1.0"
@@ -53,7 +56,7 @@ class SupervisorTiming:
 
 
 class RunnerSupervisor:
-    """Own one plugin Runner's process lifecycle."""
+    """Supervise a plugin session across dedicated or pooled worker generations."""
 
     def __init__(
         self,
@@ -68,6 +71,7 @@ class RunnerSupervisor:
         on_circuit_open: Callable[[], None] | None = None,
         on_runner_exit: Callable[[], Awaitable[None]] | None = None,
         timing: SupervisorTiming | None = None,
+        group: SharedRunner | None = None,
     ) -> None:
         """Initialize the supervisor for one plugin.
 
@@ -82,7 +86,9 @@ class RunnerSupervisor:
             on_circuit_open: Called once when the circuit opens.
             on_runner_exit: Clear connection-owned state before restarting.
             timing: Optional timing overrides.
+            group: Owner of the shared local process for a trusted installation.
         """
+        self.group = group
         self.plugin_root = plugin_root
         self.python_executable = python_executable
         self.env = dict(env)
@@ -117,6 +123,19 @@ class RunnerSupervisor:
 
     async def _make_client(self) -> StdioPluginClient:
         """Create the next client; external supervisors await a redial here."""
+        if self.group is not None:
+            client = await self.group.connect(self)
+            if client is not None:
+                return client
+            await self.group.release(self.plugin_root)
+            self.group = None
+            self.python_executable = None
+        if self.python_executable is None:
+            # Never use the shared venv once this session has left its group.
+            self.python_executable = await ensure_plugin_venv(
+                self.plugin_root, self.logger
+            )
+            self.env = local_runner_env(self.python_executable)
         return StdioPluginClient(
             self.plugin_root,
             python_executable=self.python_executable,
@@ -169,12 +188,16 @@ class RunnerSupervisor:
                 await asyncio.gather(task, return_exceptions=True)
         self._lifecycle_task = None
         self._health_task = None
-        if self._client is not None:
-            # A cancelled initialization cannot be expected to handle shutdown.
-            if self._client.handshake is None:
-                self._client.kill_process()
-            await self._client.close()
+        try:
+            if self._client is not None:
+                if self._client.handshake is None and self.group is None:
+                    self._client.kill_process()
+                await self._client.close()
+        finally:
             self._client = None
+            if self.group is not None:
+                await self.group.release(self.plugin_root)
+                self.group = None
 
     def require_client(self) -> StdioPluginClient:
         """Return the running client or fail the invocation fast."""
@@ -245,13 +268,14 @@ class RunnerSupervisor:
             self.next_retry_at = None
             if self._stopping:
                 return
-            client = await self._make_client()
-            client.astrbot_version = get_astrbot_version()
-            client.sdk_versions = SUPPORTED_SDK_VERSIONS
-            client.invocation_id_provider = current_invocation_id.get
+            client = None
             try:
+                self._started_at = time.monotonic()
+                client = await self._make_client()
+                client.astrbot_version = get_astrbot_version()
+                client.sdk_versions = SUPPORTED_SDK_VERSIONS
+                client.invocation_id_provider = current_invocation_id.get
                 async with self._config_lock:
-                    self._started_at = time.monotonic()
                     handshake = await client.start(
                         granted_capabilities=self.grants,
                         config=self.config,
@@ -264,9 +288,10 @@ class RunnerSupervisor:
                     self.missed_heartbeats = 0
             except asyncio.CancelledError:
                 # A reconnecting client is not owned by stop() until start returns.
-                if client.handshake is None:
-                    client.kill_process()
-                await client.close()
+                if client is not None:
+                    if client.handshake is None and self.group is None:
+                        client.kill_process()
+                    await client.close()
                 raise
             except Exception as exc:  # noqa: BLE001 - any start failure counts
                 self.last_error = plugin_failure(exc)
@@ -274,7 +299,14 @@ class RunnerSupervisor:
                     f"Plugin runner for {self.plugin_root.name} failed to "
                     f"restart: {exc}",
                 )
-                await client.close()
+                if client is not None:
+                    await client.close()
+                    if self.group is not None:
+                        # A failed handshake consumes this generation's slot.
+                        # Retry independently without restarting healthy peers.
+                        await self.group.release(self.plugin_root)
+                        self.group = None
+                        self.python_executable = None
                 # The next loop iteration registers this failed attempt.
                 self._client = None
                 continue
@@ -289,25 +321,43 @@ class RunnerSupervisor:
             client = self._client
             if client is None or self._stopping or self._failed:
                 continue
+            # One ping per physical process. Leadership passes to the next
+            # ready member when a plugin stops or is being reloaded.
+            peers = [self]
+            if self.group is not None:
+                peers = [
+                    peer
+                    for peer in self.group.sessions.values()
+                    if peer._client is not None
+                    and peer._client.handshake is not None
+                    and peer._client.is_running
+                    and not peer._stopping
+                ]
+                if not peers or peers[0] is not self:
+                    continue
             try:
-                await asyncio.wait_for(
-                    client.ping(),
-                    timeout=self.timing.ping_timeout,
-                )
-                if client is self._client:
-                    self.last_heartbeat_at = time.time()
-                    self.missed_heartbeats = 0
+                await asyncio.wait_for(client.ping(), timeout=self.timing.ping_timeout)
             except Exception:  # noqa: BLE001 - any ping failure is a miss
                 if client is not self._client or self._stopping:
                     continue
-                self.missed_heartbeats += 1
+                for peer in peers:
+                    peer.missed_heartbeats += 1
                 if self.missed_heartbeats >= self.timing.ping_max_misses:
-                    self.last_error = {"at": time.time(), "code": "heartbeat_timeout"}
+                    for peer in peers:
+                        peer.last_error = {
+                            "at": time.time(),
+                            "code": "heartbeat_timeout",
+                        }
                     self.logger.error(
                         f"Plugin runner for {self.plugin_root.name} is "
                         "unresponsive; killing it",
                     )
                     client.kill_process()
+            else:
+                if client is self._client:
+                    for peer in peers:
+                        peer.last_heartbeat_at = time.time()
+                        peer.missed_heartbeats = 0
 
 
 class ExternalRunnerSupervisor(RunnerSupervisor):

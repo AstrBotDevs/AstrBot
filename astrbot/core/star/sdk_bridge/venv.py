@@ -15,6 +15,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from weakref import WeakValueDictionary
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
@@ -24,8 +25,8 @@ from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 _INSTALL_TIMEOUT_SECONDS = 600
 _MARKER_NAME = ".astrbot-deps.json"
 
-# Serialize venv creation/installation per plugin directory.
-_venv_locks: dict[str, asyncio.Lock] = {}
+# Serialize builders for the same target without retaining obsolete generations.
+_venv_locks: WeakValueDictionary[Path, asyncio.Lock] = WeakValueDictionary()
 
 
 def _venv_dir(installation: str) -> Path:
@@ -285,9 +286,40 @@ async def ensure_plugin_venv(
     requirements, fingerprint = _dependency_plan(source)
 
     root = _venv_dir(installation if installation is not None else plugin_root.name)
-    lock = _venv_locks.setdefault(str(root), asyncio.Lock())
+    return await _ensure_venv(
+        root / fingerprint,
+        requirements,
+        plugin_root,
+        logger,
+        {"source": source.name if source else None},
+    )
+
+
+async def _ensure_venv(
+    venv_dir: Path,
+    requirements: list[str],
+    cwd: Path,
+    logger: logging.Logger,
+    metadata: dict[str, Any],
+) -> Path:
+    """Publish a fingerprinted environment only after installation completes.
+
+    Args:
+        venv_dir: Final path whose name is the environment fingerprint.
+        requirements: Installer arguments for the environment.
+        cwd: Base directory for resolving installer paths.
+        logger: Destination for setup logs.
+        metadata: Additional marker fields describing the dependency sources.
+
+    Returns:
+        The installed interpreter path.
+    """
+    root = venv_dir.parent
+    fingerprint = venv_dir.name
+    lock = _venv_locks.setdefault(
+        venv_dir if "profiles" in metadata else root, asyncio.Lock()
+    )
     async with lock:
-        venv_dir = root / fingerprint
         marker = venv_dir / _MARKER_NAME
         python = _venv_python(venv_dir)
         if python.is_file() and marker.is_file():
@@ -301,6 +333,9 @@ async def ensure_plugin_venv(
             ):
                 return python
 
+        if "profiles" in metadata and marker.exists():
+            # A published generation can still be serving another member.
+            raise RuntimeError("Shared environment is incomplete")
         logger.info(f"Creating plugin venv for {root.name} at {venv_dir}")
         root.mkdir(parents=True, exist_ok=True)
         # Virtual environments contain absolute paths, so build in their final
@@ -317,15 +352,15 @@ async def ensure_plugin_venv(
                     "--without-pip",
                     str(venv_dir),
                 ],
-                plugin_root,
+                cwd,
                 logger,
             )
-            await _install(requirements, plugin_root, python, logger)
+            await _install(requirements, cwd, python, logger)
             marker.write_text(
                 json.dumps(
                     {
                         "fingerprint": fingerprint,
-                        "source": source.name if source else None,
+                        **metadata,
                     }
                 ),
                 encoding="utf-8",

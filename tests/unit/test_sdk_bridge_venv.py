@@ -9,35 +9,43 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from astrbot.core.star.sdk_bridge.planner import EnvironmentPlanner
 from astrbot.core.star.sdk_bridge.preflight import prepare_sdk_installation
 from astrbot.core.star.sdk_bridge.venv import ensure_plugin_venv, prune_plugin_venvs
 from tests.unit.sdk_runtime import SDKTestPlugin, write_sdk_plugin
 
 
-def fabricate_wheel(target_dir: Path) -> Path:
-    """Build a tiny offline wheel exposing fake_sdk_dep.VALUE = 42."""
+def fabricate_wheel(
+    target_dir: Path,
+    name: str = "fake_sdk_dep",
+    version: str = "0.1",
+    requires: str = "",
+) -> Path:
+    """Build an offline wheel for installer and resolver tests."""
+    dist = f"{name}-{version}.dist-info"
+    dependency = f"Requires-Dist: {requires}\n" if requires else ""
     files = {
-        "fake_sdk_dep/__init__.py": "VALUE = 42\n",
-        "fake_sdk_dep-0.1.dist-info/METADATA": (
-            "Metadata-Version: 2.1\nName: fake-sdk-dep\nVersion: 0.1\n"
+        f"{name}/__init__.py": "VALUE = 42\n",
+        f"{dist}/METADATA": (
+            f"Metadata-Version: 2.1\nName: {name.replace('_', '-')}\nVersion: {version}\n{dependency}"
         ),
-        "fake_sdk_dep-0.1.dist-info/WHEEL": (
+        f"{dist}/WHEEL": (
             "Wheel-Version: 1.0\nGenerator: test\n"
             "Root-Is-Purelib: true\nTag: py3-none-any\n"
         ),
     }
     record_lines = []
-    for name, content in files.items():
+    for filename, content in files.items():
         data = content.encode()
         digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
-        record_lines.append(f"{name},sha256={digest.decode()},{len(data)}")
-    record_lines.append("fake_sdk_dep-0.1.dist-info/RECORD,,")
-    files["fake_sdk_dep-0.1.dist-info/RECORD"] = "\n".join(record_lines) + "\n"
+        record_lines.append(f"{filename},sha256={digest.decode()},{len(data)}")
+    record_lines.append(f"{dist}/RECORD,,")
+    files[f"{dist}/RECORD"] = "\n".join(record_lines) + "\n"
 
-    wheel_path = target_dir / "fake_sdk_dep-0.1-py3-none-any.whl"
+    wheel_path = target_dir / f"{name}-{version}-py3-none-any.whl"
     with zipfile.ZipFile(wheel_path, "w") as archive:
-        for name, content in files.items():
-            archive.writestr(name, content)
+        for filename, content in files.items():
+            archive.writestr(filename, content)
     return wheel_path
 
 
@@ -163,3 +171,48 @@ async def test_failed_upgrade_preserves_previous_environment(tmp_path, monkeypat
     assert previous.is_file()
     prune_plugin_venvs(plugin.name, [plugin])
     assert not previous.exists()
+
+
+@pytest.mark.asyncio
+async def test_groups_preserve_installed_and_transitive_pins(tmp_path, monkeypatch):
+    """A new release must not silently upgrade previously installed members."""
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    monkeypatch.setenv("UV_NO_INDEX", "1")
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    monkeypatch.setenv("UV_FIND_LINKS", str(wheels))
+    fabricate_wheel(wheels, "astrbot_sdk")
+    fabricate_wheel(wheels)
+    fabricate_wheel(wheels, "indirect", requires="fake-sdk-dep<0.2")
+
+    roots = []
+    for name, spec in (
+        ("installed", "fake-sdk-dep"),
+        ("indirect", "indirect"),
+        ("new", "fake-sdk-dep"),
+        ("recent", "fake-sdk-dep>=0.2"),
+        ("unresolvable", "missing"),
+        ("unsupported", "-r extra.txt"),
+    ):
+        root = tmp_path / name
+        root.mkdir()
+        (root / "requirements.txt").write_text(f"astrbot-sdk==0.1\n{spec}\n")
+        roots.append(root)
+    solo = await ensure_plugin_venv(roots[0])
+    fabricate_wheel(wheels, version="0.2")
+    groups = await EnvironmentPlanner().plan(roots)
+    assert {frozenset(members) for members, _ in groups} == {
+        frozenset(roots[:2]),
+        frozenset(roots[2:4]),
+    }
+    for members, python in groups:
+        version = "0.1" if roots[0] in members else "0.2"
+        assert list(python.parent.parent.rglob(f"fake_sdk_dep-{version}.dist-info"))
+
+    # Reload the same plan without a package source or a resolver cache.
+    monkeypatch.delenv("UV_FIND_LINKS")
+    assert await EnvironmentPlanner().plan(roots[:4]) == groups
+    keep, retire = (python for _, python in groups)
+    EnvironmentPlanner.prune({keep})
+    assert keep.is_file() and solo.is_file() and not retire.exists()
