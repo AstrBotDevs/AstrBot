@@ -210,11 +210,16 @@ class LLMGenerateService:
         )
         if inspect.isawaitable(stream):
             stream = await stream
-        async for response in stream:
-            yield ChatChunk(
-                delta=response.completion_text,
-                reasoning_delta=response.reasoning_content or None,
-            )
+        iterator = aiter(stream)
+        try:
+            async for response in iterator:
+                yield ChatChunk(
+                    delta=response.completion_text,
+                    reasoning_delta=response.reasoning_content or None,
+                )
+        finally:
+            if close := getattr(iterator, "aclose", None):
+                await close()
 
     async def _resolve_chat_provider(self, payload: dict[str, Any]) -> Any:
         """Resolve the chat provider for generate operations."""

@@ -29,6 +29,25 @@ async def test_generate_rejects_foreign_tools(monkeypatch, mock_context, mock_pr
 
 
 @pytest.mark.asyncio
+async def test_closing_bridge_stream_releases_provider(mock_context, mock_provider):
+    closed = False
+
+    async def provider_stream():
+        nonlocal closed
+        try:
+            yield LLMResponse(role="assistant", completion_text="first")
+        finally:
+            closed = True
+
+    # Retain the iterator so garbage collection cannot mask a missing aclose().
+    mock_provider.text_chat_stream.return_value = provider_stream()
+    stream = await LLMGenerateService(mock_context).handle("generate_stream", {})
+    assert (await anext(stream)).delta == "first"
+    await stream.aclose()
+    assert closed
+
+
+@pytest.mark.asyncio
 async def test_bridge_llm_end_to_end(
     tmp_path, mock_context, mock_provider, monkeypatch
 ):
