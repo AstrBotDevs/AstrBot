@@ -30,6 +30,7 @@
     "description": "自動メッセージ配信に対応しているのは次のプラットフォームのみです。スケジュールタスクの完了後、これらのプラットフォーム上の対象会話にのみ結果を配信できます。"
   },
   "card": {
+    "wecomWebhookTarget": "WeCom グループの Webhook（{bot}）",
     "onceAt": "1 回のみ · {time}",
     "runAt": "実行時刻：{time}",
     "nextRun": "次回実行：{time}",

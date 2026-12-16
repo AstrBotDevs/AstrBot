@@ -30,6 +30,7 @@
     "description": "只有以下平台支持主动推送消息。未来任务完成后，AstrBot 才能把结果投递回这些平台的目标会话。"
   },
   "card": {
+    "wecomWebhookTarget": "企业微信群 Webhook（{bot}）",
     "onceAt": "一次性 · {time}",
     "runAt": "执行时间：{time}",
     "nextRun": "下次执行：{time}",

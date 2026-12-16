@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
+from astrbot.core.platform.message_session import MessageSession
 
 
 class CronServiceError(Exception):
@@ -195,15 +196,44 @@ class CronService:
 
     def _merge_active_agent_updates(self, job, payload: dict, updates: dict) -> None:
         merged_payload = dict(job.payload) if isinstance(job.payload, dict) else {}
-        if "payload" in payload and isinstance(payload.get("payload"), dict):
-            merged_payload.update(payload["payload"])
+        previous_session = merged_payload.get("session")
+        webhook_platform_id = merged_payload.get("wecom_webhook_platform_id")
+        webhook_source_umo = merged_payload.get("wecom_webhook_source_umo")
+        payload_updates = payload.get("payload")
+        if isinstance(payload_updates, dict):
+            merged_payload.update(payload_updates)
 
-        if "session" in payload:
-            session = str(payload.get("session") or "").strip()
+        if "session" in payload or (
+            isinstance(payload_updates, dict) and "session" in payload_updates
+        ):
+            session = str(
+                payload.get("session", merged_payload.get("session")) or ""
+            ).strip()
             if session:
                 merged_payload["session"] = session
             else:
                 merged_payload.pop("session", None)
+                if isinstance(previous_session, str) and previous_session.strip():
+                    try:
+                        previous = MessageSession.from_str(previous_session.strip())
+                    except ValueError:
+                        previous = None
+                    if previous and any(
+                        config.get("id") == previous.platform_id
+                        and config.get("type") == "wecom_ai_bot"
+                        for config in self.core_lifecycle.astrbot_config.get(
+                            "platform", []
+                        )
+                    ):
+                        webhook_platform_id = previous.platform_id
+                        webhook_source_umo = str(previous)
+
+        merged_payload.pop("wecom_webhook_platform_id", None)
+        merged_payload.pop("wecom_webhook_source_umo", None)
+        if webhook_platform_id and not merged_payload.get("session"):
+            merged_payload["wecom_webhook_platform_id"] = webhook_platform_id
+            if webhook_source_umo:
+                merged_payload["wecom_webhook_source_umo"] = webhook_source_umo
 
         self._merge_note(payload, job, merged_payload, updates)
 

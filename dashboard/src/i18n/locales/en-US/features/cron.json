@@ -30,6 +30,7 @@
     "description": "Only the following platforms support proactive message delivery. AstrBot can send future task results back only to target conversations on these platforms."
   },
   "card": {
+    "wecomWebhookTarget": "WeCom group Webhook ({bot})",
     "onceAt": "One-off · {time}",
     "runAt": "Run at: {time}",
     "nextRun": "Next run: {time}",

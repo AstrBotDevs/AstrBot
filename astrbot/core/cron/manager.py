@@ -13,6 +13,8 @@ from apscheduler.triggers.date import DateTrigger
 from astrbot import logger
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.po import CronJob
+from astrbot.core.platform.message_session import MessageSession
+from astrbot.core.platform.message_type import MessageType
 
 if TYPE_CHECKING:
     from astrbot.core.star.context import Context
@@ -445,8 +447,26 @@ class CronJobManager:
     async def _run_active_agent_job(self, job: CronJob, start_time: datetime) -> None:
         payload = job.payload or {}
         umo = str(payload.get("session") or "").strip()
+        config_umo = None
         if not umo:
-            raise ValueError(f"Cron job {job.job_id!r} has no target UMO.")
+            platform_id = payload.get("wecom_webhook_platform_id")
+            if not platform_id:
+                raise ValueError(f"Cron job {job.job_id!r} has no target UMO.")
+            bot = self.ctx.get_platform_inst(platform_id)
+            if bot is None or bot.meta().name != "wecom_ai_bot":
+                raise ValueError(f"WeCom AI Bot {platform_id!r} is unavailable.")
+            # Keep the Webhook task's history separate from the previous chat.
+            umo = str(
+                MessageSession(platform_id, MessageType.OTHER_MESSAGE, job.job_id)
+            )
+            source_umo = payload.get("wecom_webhook_source_umo")
+            if isinstance(source_umo, str):
+                try:
+                    source_session = MessageSession.from_str(source_umo)
+                except ValueError:
+                    source_session = None
+                if source_session and source_session.platform_id == platform_id:
+                    config_umo = str(source_session)
         note = payload.get("note") or job.description or job.name
 
         extras = {
@@ -468,7 +488,7 @@ class CronJobManager:
 
         from astrbot.core.agent_wakeup import wake_main_agent
 
-        cfg = self.ctx.get_config(umo=umo)
+        cfg = self.ctx.get_config(umo=config_umo or umo)
         role = (
             "admin"
             if (
@@ -485,6 +505,7 @@ class CronJobManager:
             umo=umo,
             source="cron",
             source_id=job.job_id,
+            config_umo=config_umo,
             user_prompt=PROACTIVE_AGENT_CRON_WOKE_USER_PROMPT.format(
                 cron_job=json.dumps(extras["cron_job"], ensure_ascii=False)
             ),

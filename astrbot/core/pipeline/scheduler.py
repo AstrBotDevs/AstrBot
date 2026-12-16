@@ -7,6 +7,7 @@ from astrbot.core.config.runtime import MessageConfig, current_message_config
 from astrbot.core.log import log_context
 from astrbot.core.message.components import UIInteraction
 from astrbot.core.platform import AstrMessageEvent
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.platform.sources.webchat.webchat_event import WebChatMessageEvent
 from astrbot.core.platform.sources.wecom_ai_bot.wecomai_event import (
@@ -94,9 +95,12 @@ class PipelineScheduler:
             event (AstrMessageEvent): 事件对象
 
         """
+        config_umo = event.unified_msg_origin
+        if isinstance(event, AgentWakeupEvent) and event.config_umo:
+            config_umo = event.config_umo
         snapshot, override_paths = (
             self.ctx.plugin_manager.context.astrbot_config_mgr._create_message_config(
-                event.unified_msg_origin
+                config_umo
             )
         )
         scope = MessageConfig(

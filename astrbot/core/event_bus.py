@@ -18,6 +18,7 @@ from astrbot.core import logger
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 from astrbot.core.config import AstrBotConfig
 from astrbot.core.pipeline.scheduler import PipelineScheduler
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.message_type import MessageType
 
 from .platform import AstrMessageEvent
@@ -64,7 +65,10 @@ class EventBus:
                 event.trace.record("pipeline_end", status="cancelled")
                 continue
             original_umo = event.unified_msg_origin
-            conf_info = self.astrbot_config_mgr.get_conf_info(original_umo)
+            config_umo = original_umo
+            if isinstance(event, AgentWakeupEvent) and event.config_umo:
+                config_umo = event.config_umo
+            conf_info = self.astrbot_config_mgr.get_conf_info(config_umo)
             conf_id = conf_info["id"]
             scheduler = self.pipeline_scheduler_mapping.get(conf_id)
             if scheduler:

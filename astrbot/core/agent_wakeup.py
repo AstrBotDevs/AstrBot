@@ -21,6 +21,7 @@ async def wake_main_agent(
     user_prompt: str,
     source: WakeupSource,
     source_id: str | None = None,
+    config_umo: str | None = None,
     role: str = "member",
     stop_signal: asyncio.Event | None = None,
     agent_session: "AgentSessionRef | None" = None,
@@ -35,6 +36,7 @@ async def wake_main_agent(
         user_prompt: Trigger instructions and data, exclusively for this user turn.
         source: Trigger mechanism, independent of the target session's platform.
         source_id: Cron job ID, background task ID, or invoking plugin ID.
+        config_umo: Session whose configuration applies to this wakeup.
         role: Initiating caller's resolved permission role.
         stop_signal: Optional cancellation signal shared with a background task.
         agent_session: Original runtime conversation when selection must not drift.
@@ -60,6 +62,7 @@ async def wake_main_agent(
         prompt=user_prompt,
         source=source,
         source_id=source_id,
+        config_umo=config_umo,
         role=role,
         agent_session=agent_session,
         tool_result=tool_result,

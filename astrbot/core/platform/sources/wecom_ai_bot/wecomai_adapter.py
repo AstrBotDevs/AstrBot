@@ -28,7 +28,11 @@ from astrbot.api.platform import (
     Platform,
     PlatformMetadata,
 )
-from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+from astrbot.core.platform.astr_message_event import (
+    MessageSesion,
+    current_message_event,
+)
 from astrbot.core.platform.button_interaction import decode_button_callback_async
 from astrbot.core.utils.webhook_utils import log_webhook_info
 
@@ -730,7 +734,7 @@ class WecomAIBotAdapter(Platform):
         session: MessageSesion,
         message_chain: MessageChain,
     ) -> None:
-        """Send only to the requested WeCom conversation.
+        """Deliver scheduled tasks by target and other proactive messages by Webhook.
 
         Args:
             session: Persisted WeCom AI Bot session.
@@ -740,6 +744,21 @@ class WecomAIBotAdapter(Platform):
             ValueError: The target or message is invalid for this transport.
             RuntimeError: The configured transport cannot deliver to this target.
         """
+        event = current_message_event.get()
+        if not (isinstance(event, AgentWakeupEvent) and event.source == "cron") or (
+            event._execution_active
+            and session.message_type == MessageType.OTHER_MESSAGE
+            and event.source_id == session.session_id
+            and event.session == session
+        ):
+            if self.webhook_client is None:
+                raise RuntimeError(
+                    "Configure a WeCom group Webhook URL before sending."
+                )
+            await self.webhook_client.send_message_chain(message_chain)
+            await super().send_by_session(session, message_chain)
+            return
+
         session_type, chat_id = parse_session_id(session.session_id)
         if (
             session_type != "wecomai"
@@ -753,17 +772,20 @@ class WecomAIBotAdapter(Platform):
                 "Invalid WeCom AI Bot session. Select an existing conversation."
             )
 
+        client = self.long_connection_client
         if (
             self.connection_mode != "long_connection"
             or self.only_use_webhook_url_to_send
+            or not client
         ):
+            logger.warning(
+                "Skipping delivery to the selected WeCom conversation. "
+                "Use long connection mode with Webhook-only sending disabled."
+            )
             raise RuntimeError(
                 "Sending to a WeCom conversation requires long connection mode "
                 "with Webhook-only sending disabled."
             )
-        client = self.long_connection_client
-        if not client:
-            raise RuntimeError("WeCom AI Bot long connection is unavailable.")
 
         is_group = session.message_type == MessageType.GROUP_MESSAGE
         # Prepare the entire chain before sending any part of it.

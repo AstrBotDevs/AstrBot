@@ -272,8 +272,8 @@ async def test_wakeup_output_policy_preserves_explicit_sends_and_history(runtime
 
 
 @pytest.mark.asyncio
-async def test_wakeup_runs_normal_whitelist_check(runtime):
-    """Reject a target before constructing an agent when the allowlist denies it."""
+async def test_wakeup_respects_session_access_rules(runtime):
+    """Check the allowlist and disabled sessions before running the agent."""
     stage = next(
         s for s in runtime.scheduler.stages if type(s).__name__ == "WhitelistCheckStage"
     )
@@ -288,6 +288,43 @@ async def test_wakeup_runs_normal_whitelist_check(runtime):
     await asyncio.wait_for(runtime.drain(), 1)
     assert not runtime.events
     runtime.context.conversation_manager.get_conversation.assert_not_awaited()
+
+    source = "target:GroupMessage:original-group"
+    delivery = "target:OtherMessage:scheduled-job"
+    stage.whitelist = {source}
+    metadata = PlatformMetadata(id="target", name="wecom_ai_bot", description="WeCom")
+    runtime.context.get_platform_inst = lambda _: SimpleNamespace(meta=lambda: metadata)
+    runtime.bus.astrbot_config_mgr.get_conf_info = lambda umo: (
+        {"id": "profile" if umo == source else "default"}
+    )
+    config_mgr = runtime.context.astrbot_config_mgr
+    config_mgr._create_message_config = MagicMock(
+        side_effect=config_mgr._create_message_config
+    )
+    runtime.deliver = True
+    await wake_main_agent(
+        runtime.context,
+        umo=delivery,
+        config_umo=source,
+        user_prompt="Run",
+        source="cron",
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+    config_mgr._create_message_config.assert_called_with(source)
+    assert str(runtime.context.send_message.await_args.args[0]) == delivery
+
+    runtime.context.get_config()["platform_settings"]["id_blacklist"] = [source]
+    runtime.context.send_message.reset_mock()
+    await wake_main_agent(
+        runtime.context,
+        umo=delivery,
+        config_umo=source,
+        user_prompt="Run again",
+        source="cron",
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert len(runtime.events) == 1
+    runtime.context.send_message.assert_not_awaited()
 
 
 @pytest.mark.asyncio

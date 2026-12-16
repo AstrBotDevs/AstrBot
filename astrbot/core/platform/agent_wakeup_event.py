@@ -41,6 +41,7 @@ class AgentWakeupEvent(AstrMessageEvent):
         prompt: str,
         source: WakeupSource,
         source_id: str | None = None,
+        config_umo: str | None = None,
         role: str = "member",
         agent_session: AgentSessionRef | None = None,
         tool_result: tuple[str, CallToolResult] | None = None,
@@ -55,6 +56,7 @@ class AgentWakeupEvent(AstrMessageEvent):
             prompt: Current user input, including any trigger instructions.
             source: Mechanism that triggered the turn, independent of its platform.
             source_id: Cron job ID, background task ID, or invoking plugin ID.
+            config_umo: Session whose configuration applies to this wakeup.
             role: Caller permission role already resolved by the framework.
             agent_session: Explicit runtime conversation, independent of UMO selection.
             tool_result: Tool name and typed output to prepare in the receiving runner.
@@ -69,6 +71,7 @@ class AgentWakeupEvent(AstrMessageEvent):
             raise ValueError("Wakeup platform metadata must match the target session.")
         self.source = source
         self.source_id = source_id
+        self.config_umo = config_umo
         self.agent_session = agent_session
         self.tool_result = tool_result
 

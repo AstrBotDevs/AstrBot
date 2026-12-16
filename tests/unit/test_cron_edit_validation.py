@@ -1,4 +1,4 @@
-"""Verify rejected cron edits preserve durable jobs and their live schedules."""
+"""Verify dashboard cron edits against the database and scheduler."""
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -25,6 +25,37 @@ async def cron_store(tmp_path):
     finally:
         await manager.shutdown()
         await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_clearing_wecom_delivery_preserves_its_route(cron_store):
+    db, manager = cron_store
+    config = {
+        "platform": [
+            {"id": "other", "type": "wecom_ai_bot"},
+            {"id": "wecom", "type": "wecom_ai_bot"},
+        ]
+    }
+    service = CronService(SimpleNamespace(cron_manager=manager, astrbot_config=config))
+    target = "wecom:FriendMessage:wecom_ai_bot_wecomai_private"
+    job = await manager.add_active_job(
+        name="Daily reminder",
+        cron_expression="0 9 * * 1",
+        payload={"note": "Send the report", "session": target},
+    )
+    for update in ({"session": ""}, {"payload": {"session": "  "}}):
+        await service.update_job(job.job_id, update)
+        cleared = (await db.get_cron_job(job.job_id)).payload
+        assert cleared.get("session") is None
+        assert cleared["wecom_webhook_platform_id"] == "wecom"
+        assert cleared["wecom_webhook_source_umo"] == target
+
+        await service.update_job(job.job_id, {"session": target})
+        selected = (await db.get_cron_job(job.job_id)).payload
+        assert selected["session"] == target
+        assert {"wecom_webhook_platform_id", "wecom_webhook_source_umo"}.isdisjoint(
+            selected
+        )
 
 
 @pytest.mark.parametrize("expression", ["not a cron", "60 9 * * *", "0 9 * * 8"])

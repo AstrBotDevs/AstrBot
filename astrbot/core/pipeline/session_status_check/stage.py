@@ -1,5 +1,7 @@
 from astrbot.core import logger
+from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.message_type import MessageType
 
 from ..context import PipelineContext
 from ..stage import Stage, register_stage
@@ -18,30 +20,36 @@ class SessionStatusCheckStage(Stage):
         event: AstrMessageEvent,
     ) -> None:
         # 检查会话是否整体启用
-        config = self.ctx.plugin_manager.context.get_config(
-            umo=event.unified_msg_origin
-        )
+        umo = event.unified_msg_origin
+        source_umo = None
+        if (
+            isinstance(event, AgentWakeupEvent)
+            and event.source == "cron"
+            and event.get_platform_name() == "wecom_ai_bot"
+            and event.get_message_type() == MessageType.OTHER_MESSAGE
+        ):
+            source_umo = event.config_umo
+        # The pipeline binds the source configuration snapshot to the execution UMO.
+        config = self.ctx.plugin_manager.context.get_config(umo=umo)
         raw_blacklist = config.get("platform_settings", {}).get("id_blacklist")
         if not raw_blacklist:
             return
         blacklist = {str(item).strip() for item in raw_blacklist}
         blacklist.discard("")
         if (
-            event.unified_msg_origin in blacklist
+            umo in blacklist
+            or source_umo in blacklist
             or str(event.get_group_id()).strip() in blacklist
         ):
-            logger.debug(
-                f"Session {event.unified_msg_origin} is disabled; event propagation "
-                "was stopped."
-            )
+            logger.debug(f"Session {umo} is disabled; event propagation was stopped.")
 
             # workaround for #2309
             conv_id = await self.conv_mgr.get_curr_conversation_id(
-                event.unified_msg_origin,
+                umo,
             )
             if not conv_id:
                 await self.conv_mgr.new_conversation(
-                    event.unified_msg_origin,
+                    umo,
                     platform_id=event.get_platform_id(),
                 )
 

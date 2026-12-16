@@ -64,8 +64,8 @@ class WecomAIBotLongConnectionClient:
             async with session.ws_connect(
                 self.ws_url, heartbeat=None, autoping=True
             ) as ws:
+                await self._subscribe(ws)
                 self._ws = ws
-                await self._subscribe()
                 logger.info("[WecomAI][LongConn] 订阅成功，已建立长连接")
 
                 heartbeat_task = asyncio.create_task(self._heartbeat_loop())
@@ -81,14 +81,14 @@ class WecomAIBotLongConnectionClient:
                         }:
                             break
                 finally:
+                    self._ws = None
                     heartbeat_task.cancel()
                     try:
                         await heartbeat_task
                     except asyncio.CancelledError:
                         pass
-                    self._ws = None
 
-    async def _subscribe(self) -> None:
+    async def _subscribe(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         """发送 aibot_subscribe，并等待响应。"""
         req_id = self.gen_req_id()
         payload = {
@@ -96,16 +96,16 @@ class WecomAIBotLongConnectionClient:
             "headers": {"req_id": req_id},
             "body": {"bot_id": self.bot_id, "secret": self.secret},
         }
-        await self._send_json(payload)
-
-        if not self._ws:
-            raise RuntimeError("WebSocket 未建立")
-
-        reply = await self._ws.receive(timeout=10)
+        await ws.send_json(payload)
+        reply = await ws.receive(timeout=10)
         if reply.type != aiohttp.WSMsgType.TEXT:
             raise RuntimeError(f"订阅失败: 非文本响应 {reply.type}")
 
         data = json.loads(reply.data)
+        if (data.get("headers") or {}).get("req_id") != req_id:
+            raise RuntimeError(
+                "WeCom subscription acknowledgement request ID does not match."
+            )
         if data.get("errcode") != 0:
             raise RuntimeError(
                 f"订阅失败 errcode={data.get('errcode')} errmsg={data.get('errmsg')}"
@@ -238,10 +238,15 @@ class WecomAIBotLongConnectionClient:
             self._response_waiters.pop(req_id, None)
 
     async def _send_json(self, payload: dict[str, Any]) -> None:
-        ws = self._ws
-        if ws is None or ws.closed:
-            raise RuntimeError("长连接尚未建立")
         async with self._send_lock:
+            ws = self._ws
+            if ws is None or ws.closed:
+                if payload["cmd"] == "aibot_send_msg":
+                    logger.warning(
+                        "Skipping delivery to the selected WeCom conversation. "
+                        "The long connection is unavailable."
+                    )
+                raise RuntimeError("长连接尚未建立")
             await ws.send_json(payload)
 
     async def shutdown(self) -> None:

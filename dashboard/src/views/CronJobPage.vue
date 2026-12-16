@@ -75,7 +75,7 @@
                   @update:model-value="value => selectedUmoFilter = String(value || '')"
                 />
                 <v-checkbox
-                  v-if="jobs.some(job => !getJobSession(job))"
+                  v-if="jobs.some(job => !getJobSession(job) && !getJobWebhookPlatformId(job))"
                   :model-value="selectedUmoFilter === NO_DELIVERY_TARGET_FILTER"
                   :label="tm('filters.noDeliveryTarget')"
                   hide-details
@@ -454,7 +454,7 @@ const filteredJobs = computed(() => {
   const umo = selectedUmoFilter.value;
   return jobs.value.filter((job) => {
     const session = getJobSession(job);
-    if (umo === NO_DELIVERY_TARGET_FILTER && session) {
+    if (umo === NO_DELIVERY_TARGET_FILTER && (session || getJobWebhookPlatformId(job))) {
       return false;
     }
     if (umo && umo !== NO_DELIVERY_TARGET_FILTER && session !== umo) {
@@ -553,8 +553,15 @@ function getJobSession(job: any): string {
   return String(job.session || job?.payload?.session || "").trim();
 }
 
+function getJobWebhookPlatformId(job: any): string {
+  return String(job?.payload?.wecom_webhook_platform_id || "");
+}
+
 function deliveryTargetText(item: any): string {
-  return getJobSession(item) || tm("card.noDeliveryTarget");
+  const session = getJobSession(item);
+  if (session) return session;
+  const bot = getJobWebhookPlatformId(item);
+  return bot ? tm("card.wecomWebhookTarget", { bot }) : tm("card.noDeliveryTarget");
 }
 
 function nextRunText(item: any): string {
