@@ -807,7 +807,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             return
 
         initial_provider = self.provider
-        candidates = list(dict.fromkeys([initial_provider, *self.fallback_providers]))
+        candidates = list(
+            {id(p): p for p in (initial_provider, *self.fallback_providers)}.values()
+        )
         total_candidates = len(candidates)
         primary_failure: tuple[str, LLMResponse | Exception] | None = None
         skipped_for_context: list[tuple[str, int, int]] = []
