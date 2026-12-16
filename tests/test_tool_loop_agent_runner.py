@@ -26,6 +26,7 @@ from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest, TokenUsage
 from astrbot.core.provider.provider import Provider
+from astrbot.core.provider.sources.openai_oauth_source import ProviderOpenAIOAuth
 
 
 async def next_event(iterator, kind):
@@ -200,6 +201,14 @@ class MockFailingProvider(MockProvider):
         raise RuntimeError("primary provider failed")
 
 
+class MockRateLimitedProvider(MockProvider):
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.call_count += 1
+        error = RuntimeError("primary provider rate limited")
+        error.status_code = 429  # type: ignore[attr-defined]
+        raise error
+
+
 class MockErrProvider(MockProvider):
     async def text_chat(self, **kwargs) -> LLMResponse:
         self.call_count += 1
@@ -265,6 +274,23 @@ class MockAbortableStreamProvider(MockProvider):
             completion_text="partial final",
             is_chunk=False,
         )
+
+
+class MockPartialStreamFailureProvider(MockProvider):
+    """Emit one visible chunk before raising the configured stream failure."""
+
+    def __init__(self, exception_type: type[Exception]):
+        super().__init__()
+        self.exception_type = exception_type
+
+    async def text_chat_stream(self, **kwargs):
+        self.call_count += 1
+        yield LLMResponse(
+            role="assistant",
+            completion_text="visible partial",
+            is_chunk=True,
+        )
+        raise self.exception_type("stream failed after visible output")
 
 
 class MockBlockingProvider(MockProvider):
@@ -536,25 +562,41 @@ async def test_runner_skips_empty_unsigned_thinking_parts(
     mock_provider.text_chat = AsyncMock(
         side_effect=[
             LLMResponse(
-                role="assistant", reasoning_content="",
-                tools_call_name=["test_tool"], tools_call_args=[{"query": "a"}], tools_call_ids=["c1"],
+                role="assistant",
+                reasoning_content="",
+                tools_call_name=["test_tool"],
+                tools_call_args=[{"query": "a"}],
+                tools_call_ids=["c1"],
             ),
             LLMResponse(
-                role="assistant", reasoning_content="", reasoning_signature="sig",
-                tools_call_name=["test_tool"], tools_call_args=[{"query": "b"}], tools_call_ids=["c2"],
+                role="assistant",
+                reasoning_content="",
+                reasoning_signature="sig",
+                tools_call_name=["test_tool"],
+                tools_call_args=[{"query": "b"}],
+                tools_call_ids=["c2"],
             ),
-            LLMResponse(role="assistant", completion_text="Answer", reasoning_content=""),
+            LLMResponse(
+                role="assistant", completion_text="Answer", reasoning_content=""
+            ),
         ]
     )
     await runner.reset(
-        provider=mock_provider, request=provider_request,
-        run_context=ContextWrapper(context=None), tool_executor=mock_tool_executor,
-        agent_hooks=mock_hooks, streaming=False,
+        provider=mock_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
     )
     await collect_events(runner.step_until_done(5))
 
-    assert [m.content for m in runner.run_context.messages if m.role == "assistant"] == [
-        None, [ThinkPart(think="", encrypted="sig")], [TextPart(text="Answer")],
+    assert [
+        m.content for m in runner.run_context.messages if m.role == "assistant"
+    ] == [
+        None,
+        [ThinkPart(think="", encrypted="sig")],
+        [TextPart(text="Answer")],
     ]
 
 
@@ -1470,6 +1512,84 @@ async def test_empty_output_retries_exhausted_then_uses_fallback_provider(
     assert fallback_provider.call_count == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exception_type", [RuntimeError, EmptyModelOutputError])
+async def test_partial_stream_failure_does_not_retry_or_replay_fallback(
+    exception_type,
+    runner,
+    provider_request,
+    mock_tool_executor,
+    mock_hooks,
+    monkeypatch,
+):
+    monkeypatch.setattr(runner, "EMPTY_OUTPUT_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(runner, "EMPTY_OUTPUT_RETRY_WAIT_MAX_S", 0)
+    primary_provider = MockPartialStreamFailureProvider(exception_type)
+    primary_provider.provider_config["id"] = "primary"
+    fallback_provider = MockProvider()
+    fallback_provider.provider_config["id"] = "fallback"
+    fallback_provider.should_call_tools = False
+
+    await runner.reset(
+        provider=primary_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=True,
+        fallback_providers=[fallback_provider],
+    )
+
+    responses = [response async for response in runner.step()]
+
+    assert any(response.type == "text.delta" for response in responses)
+    assert any(
+        response.type == "request.finished" and response.status == "failed"
+        for response in responses
+    )
+    assert primary_provider.call_count == 1
+    assert fallback_provider.call_count == 0
+    final_resp = runner.get_final_llm_resp()
+    assert final_resp is not None
+    assert final_resp.role == "err"
+    assert "stream failed after visible output" in final_resp.completion_text
+
+
+@pytest.mark.asyncio
+async def test_stream_failure_before_first_chunk_still_uses_fallback(
+    runner,
+    provider_request,
+    mock_tool_executor,
+    mock_hooks,
+):
+    primary_provider = MockFailingProvider()
+    primary_provider.provider_config["id"] = "primary"
+    fallback_provider = MockProvider()
+    fallback_provider.provider_config["id"] = "fallback"
+    fallback_provider.should_call_tools = False
+
+    await runner.reset(
+        provider=primary_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=True,
+        fallback_providers=[fallback_provider],
+    )
+
+    responses = [response async for response in runner.step()]
+
+    assert any(response.type == "text.delta" for response in responses)
+    finished = [event for event in responses if event.type == "request.finished"]
+    assert [event.status for event in finished] == ["failed", "completed"]
+    assert primary_provider.call_count == 1
+    assert fallback_provider.call_count == 1
+    final_resp = runner.get_final_llm_resp()
+    assert final_resp is not None
+    assert final_resp.role == "assistant"
+    assert final_resp.completion_text == "这是我的最终回答"
+
 
 @pytest.mark.asyncio
 async def test_stop_signal_returns_aborted_and_discards_partial_message(
@@ -1523,7 +1643,11 @@ async def test_stop_signal_returns_aborted_and_discards_partial_message(
         for message in runner.run_context.messages
     )
 
-    cancelled = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+    cancelled = [
+        call.args[0]
+        for call in sink.await_args_list
+        if call.args[0].type == "message.appended"
+    ]
     assert len(cancelled) == 1
     assert cancelled[0].data["status"] == "cancelled"
     assert cancelled[0].data["usage"]["output_tokens"] == 1
@@ -1584,7 +1708,11 @@ async def test_stop_cancels_provider_before_first_response(
     with pytest.raises(StopAsyncIteration):
         await step_iter.__anext__()
 
-    cancelled = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+    cancelled = [
+        call.args[0]
+        for call in sink.await_args_list
+        if call.args[0].type == "message.appended"
+    ]
     assert len(cancelled) == 1
     assert cancelled[0].data["status"] == "cancelled"
     assert cancelled[0].data["message"]["_no_save"] is True
@@ -1730,12 +1858,14 @@ async def test_steering_appends_user_messages_after_all_tool_results(
         streaming=False,
     )
 
-    mock_provider.text_chat = AsyncMock(return_value=LLMResponse(
-        role="assistant",
-        tools_call_name=["test_tool"] * tool_count,
-        tools_call_args=[{"query": "test"}] * tool_count,
-        tools_call_ids=[f"call_{index}" for index in range(tool_count)],
-    ))
+    mock_provider.text_chat = AsyncMock(
+        return_value=LLMResponse(
+            role="assistant",
+            tools_call_name=["test_tool"] * tool_count,
+            tools_call_args=[{"query": "test"}] * tool_count,
+            tools_call_ids=[f"call_{index}" for index in range(tool_count)],
+        )
+    )
     tickets = []
     async for event in runner.step():
         if event.type == "tool.started" and not tickets:
@@ -1752,12 +1882,17 @@ async def test_steering_appends_user_messages_after_all_tool_results(
     assert provider_request.tool_calls_result
     results = provider_request.tool_calls_result[0].tool_calls_result
     assert [result.content for result in results] == ["工具执行结果"] * tool_count
-    tail = runner.run_context.messages[-(tool_count + 2):]
+    tail = runner.run_context.messages[-(tool_count + 2) :]
     assert [message.role for message in tail] == [
-        "assistant", *(["tool"] * tool_count), "user",
+        "assistant",
+        *(["tool"] * tool_count),
+        "user",
     ]
     first, second, reminder = tail[-1].content
-    assert [first, second] == [TextPart(text="follow up 1"), TextPart(text="\nfollow up 2")]
+    assert [first, second] == [
+        TextPart(text="follow up 1"),
+        TextPart(text="\nfollow up 2"),
+    ]
     assert reminder._no_save
     assert "<system_reminder>" in reminder.text
     assert "user-visible text" in reminder.text
@@ -1805,10 +1940,19 @@ async def test_skills_like_requery_passes_extra_user_content_parts(streaming):
     from astrbot.core.agent.message import TextPart
 
     captured_kwargs = {}
+    policy_scope_values = []
 
     class SkillsLikeProvider(MockProvider):
         async def text_chat(self, **kwargs) -> LLMResponse:
+            from astrbot.core.provider.sources.request_retry import (
+                provider_oauth_web_search,
+                provider_retry_rate_limits,
+            )
+
             self.call_count += 1
+            policy_scope_values.append(
+                (provider_oauth_web_search.get(), provider_retry_rate_limits.get())
+            )
             if self.call_count == 1:
                 # 第一次调用：返回工具选择（light schema）
                 return LLMResponse(
@@ -1852,6 +1996,8 @@ async def test_skills_like_requery_passes_extra_user_content_parts(streaming):
         func_tool=tool_set,
         contexts=[],
         extra_user_content_parts=[caption_part],
+        oauth_web_search="disabled",
+        retry_rate_limits=False,
     )
 
     event = MockEvent(umo="test_umo", sender_id="test_sender")
@@ -1879,6 +2025,10 @@ async def test_skills_like_requery_passes_extra_user_content_parts(streaming):
     parts = captured_kwargs["extra_user_content_parts"]
     assert len(parts) == 1
     assert parts[0].text == "<image_caption>一张猫的照片</image_caption>"
+    assert policy_scope_values == [
+        ("disabled", False),
+        ("disabled", False),
+    ]
 
 
 _SELECT_SIGNATURE = base64.b64encode(b"select-call").decode()
@@ -2543,9 +2693,326 @@ async def test_follow_up_after_stop_not_added_to_context(
     )
     assert ticket_before.resolved.is_set()
     assert ticket_before.consumed == any(
-        message.role == "user" and message.content == [TextPart(text="valid before stop")]
+        message.role == "user"
+        and message.content == [TextPart(text="valid before stop")]
         for message in runner.run_context.messages
     )
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_policy_stops_fallback_and_preserves_status_code(
+    provider_request, mock_tool_executor, mock_hooks
+):
+    primary_provider = MockRateLimitedProvider()
+    fallback_provider = MockProvider()
+    runner = ToolLoopAgentRunner()
+    provider_request.retry_rate_limits = False
+    provider_request.fallback_on_rate_limit = False
+
+    await runner.reset(
+        provider=primary_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        fallback_providers=[fallback_provider],
+    )
+
+    responses = [response async for response in runner.step()]
+
+    assert primary_provider.call_count == 1
+    assert fallback_provider.call_count == 0
+    assert any(
+        response.type == "request.finished" and response.status == "failed"
+        for response in responses
+    )
+    llm_response = runner.get_final_llm_resp()
+    assert llm_response is not None
+    assert llm_response.role == "err"
+    assert llm_response.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_error_response_stops_fallback(
+    provider_request, mock_tool_executor, mock_hooks
+):
+    class RateLimitResponseProvider(MockProvider):
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            self.call_count += 1
+            return LLMResponse(
+                role="err",
+                completion_text="rate limited",
+                status_code=429,
+            )
+
+    primary_provider = RateLimitResponseProvider()
+    fallback_provider = MockProvider()
+    provider_request.fallback_on_rate_limit = False
+    runner = ToolLoopAgentRunner()
+    await runner.reset(
+        provider=primary_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        fallback_providers=[fallback_provider],
+    )
+
+    async for _ in runner.step():
+        pass
+
+    assert primary_provider.call_count == 1
+    assert fallback_provider.call_count == 0
+    assert runner.get_final_llm_resp().status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_exception_supersedes_previous_error_response(
+    provider_request, mock_tool_executor, mock_hooks
+):
+    class ErrorResponseProvider(MockProvider):
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            self.call_count += 1
+            return LLMResponse(
+                role="err",
+                completion_text="first provider unavailable",
+                status_code=500,
+            )
+
+    class RateLimitExceptionProvider(MockProvider):
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            self.call_count += 1
+            error = RuntimeError("second provider rate limited")
+            error.status_code = 429  # type: ignore[attr-defined]
+            raise error
+
+    first = ErrorResponseProvider()
+    second = RateLimitExceptionProvider()
+    third = MockProvider()
+    provider_request.retry_rate_limits = False
+    provider_request.fallback_on_rate_limit = False
+    runner = ToolLoopAgentRunner()
+    await runner.reset(
+        provider=first,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        fallback_providers=[second, third],
+    )
+
+    async for _ in runner.step():
+        pass
+
+    assert first.call_count == 1
+    assert second.call_count == 1
+    assert third.call_count == 0
+    response = runner.get_final_llm_resp()
+    assert response.role == "err"
+    assert response.status_code == 429
+    assert "second provider rate limited" in response.completion_text
+
+
+@pytest.mark.asyncio
+async def test_oauth_http_429_is_requested_once_and_does_not_use_fallback(
+    mock_tool_executor, mock_hooks
+):
+    provider = ProviderOpenAIOAuth(
+        {
+            "id": "oauth-primary",
+            "type": "openai_oauth_chat_completion",
+            "model": "gpt-6-astra",
+            "oauth_access_token": "test-token",
+            "oauth_refresh_token": "test-refresh",
+            "oauth_account_id": "test-account",
+            "oauth_web_search": "live",
+            "custom_extra_body": {
+                "tools": [{"type": "web_search", "external_web_access": True}]
+            },
+        },
+        {},
+    )
+    backend_calls = 0
+    sent_payload = None
+
+    async def fake_request_backend_once(payload):
+        nonlocal backend_calls, sent_payload
+        backend_calls += 1
+        sent_payload = payload
+        return 429, '{"error":{"code":"rate_limit_exceeded"}}', 0
+
+    provider._request_backend_once = fake_request_backend_once
+    fallback_provider = MockProvider()
+    runner = ToolLoopAgentRunner()
+    function_tool = FunctionTool(
+        name="keep_me",
+        description="ordinary function",
+        parameters={"type": "object", "properties": {}},
+        handler=AsyncMock(),
+    )
+    request = ProviderRequest(
+        prompt="hello",
+        func_tool=ToolSet(tools=[function_tool]),
+        oauth_web_search="disabled",
+        retry_rate_limits=False,
+        fallback_on_rate_limit=False,
+    )
+    try:
+        await runner.reset(
+            provider=provider,
+            request=request,
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            fallback_providers=[fallback_provider],
+            request_max_retries=5,
+        )
+        async for _ in runner.step():
+            pass
+    finally:
+        await provider.terminate()
+
+    assert backend_calls == 1
+    assert fallback_provider.call_count == 0
+    assert runner.get_final_llm_resp().status_code == 429
+    assert [tool["type"] for tool in sent_payload["tools"]] == ["function"]
+    assert sent_payload["tools"][0]["name"] == "keep_me"
+
+
+@pytest.mark.asyncio
+async def test_request_policies_reach_every_tool_round(mock_tool_executor, mock_hooks):
+    captured: list[tuple[str, bool]] = []
+
+    class PolicyCapturingProvider(SingleToolThenFinalProvider):
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            from astrbot.core.provider.sources.request_retry import (
+                provider_oauth_web_search,
+                provider_retry_rate_limits,
+            )
+
+            captured.append(
+                (provider_oauth_web_search.get(), provider_retry_rate_limits.get())
+            )
+            return await super().text_chat(**kwargs)
+
+    provider = PolicyCapturingProvider("test_tool")
+    tool = FunctionTool(
+        name="test_tool",
+        description="test",
+        parameters={"type": "object", "properties": {}},
+        handler=AsyncMock(),
+    )
+    request = ProviderRequest(
+        prompt="run tool",
+        func_tool=ToolSet(tools=[tool]),
+        oauth_web_search="disabled",
+        retry_rate_limits=False,
+        fallback_on_rate_limit=False,
+    )
+    runner = ToolLoopAgentRunner()
+
+    await runner.reset(
+        provider=provider,
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+    )
+    async for _ in runner.step_until_done(3):
+        pass
+
+    assert captured == [("disabled", False), ("disabled", False)]
+
+
+@pytest.mark.asyncio
+async def test_oauth_sse_429_does_not_use_fallback(mock_tool_executor, mock_hooks):
+    provider = ProviderOpenAIOAuth(
+        {
+            "id": "oauth-primary",
+            "type": "openai_oauth_chat_completion",
+            "model": "gpt-6-astra",
+            "oauth_access_token": "test-token",
+            "oauth_refresh_token": "test-refresh",
+            "oauth_account_id": "test-account",
+        },
+        {},
+    )
+
+    async def fake_stream(_payload):
+        yield {
+            "type": "response.failed",
+            "response": {"error": {"code": "rate_limit_exceeded"}},
+        }
+
+    provider._stream_backend_events = fake_stream
+    fallback_provider = MockProvider()
+    runner = ToolLoopAgentRunner()
+    request = ProviderRequest(
+        prompt="hello",
+        retry_rate_limits=False,
+        fallback_on_rate_limit=False,
+    )
+    try:
+        await runner.reset(
+            provider=provider,
+            request=request,
+            run_context=ContextWrapper(context=None),
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
+            streaming=True,
+            fallback_providers=[fallback_provider],
+        )
+        async for _ in runner.step():
+            pass
+    finally:
+        await provider.terminate()
+
+    assert fallback_provider.call_count == 0
+    assert runner.get_final_llm_resp().status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_non_rate_limit_fallback_keeps_request_policy(
+    mock_tool_executor, mock_hooks
+):
+    captured = []
+
+    class PolicyCapturingFallback(MockProvider):
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            from astrbot.core.provider.sources.request_retry import (
+                provider_oauth_web_search,
+                provider_retry_rate_limits,
+            )
+
+            captured.append(
+                (provider_oauth_web_search.get(), provider_retry_rate_limits.get())
+            )
+            return await super().text_chat(**kwargs)
+
+    primary_provider = MockFailingProvider()
+    fallback_provider = PolicyCapturingFallback()
+    fallback_provider.should_call_tools = False
+    request = ProviderRequest(
+        prompt="hello",
+        oauth_web_search="disabled",
+        retry_rate_limits=False,
+        fallback_on_rate_limit=False,
+    )
+    runner = ToolLoopAgentRunner()
+    await runner.reset(
+        provider=primary_provider,
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        fallback_providers=[fallback_provider],
+    )
+
+    async for _ in runner.step():
+        pass
+
+    assert captured == [("disabled", False)]
+    assert runner.get_final_llm_resp().role == "assistant"
 
 
 if __name__ == "__main__":
@@ -2728,13 +3195,18 @@ async def test_event_journal_records_requests_tools_and_final_context(
     await db.initialize()
     try:
         conv = await db.create_conversation("umo", "p")
-        writer = ConversationEventWriter(db.conversation_store, await db.conversation_store.read(conv.conversation_id))
+        writer = ConversationEventWriter(
+            db.conversation_store,
+            await db.conversation_store.read(conv.conversation_id),
+        )
         provider = VaryingUsageProvider()
         sink = AsyncMock(wraps=writer.consume)
         await runner.reset(
-            provider=provider, request=provider_request,
+            provider=provider,
+            request=provider_request,
             run_context=ContextWrapper(context=None),
-            tool_executor=mock_tool_executor, agent_hooks=mock_hooks,
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
             streaming=streaming,
             conversation_event_sink=sink,
         )
@@ -2755,9 +3227,15 @@ async def test_event_journal_records_requests_tools_and_final_context(
         assert "request.started" not in types and "request.finished" not in types
         assert "tool.started" not in types and "tool.finished" not in types
         runtime_types = [event.type for event in runtime_events]
-        assert runtime_types.count("tool.started") == runtime_types.count("tool.finished") == 1
+        assert (
+            runtime_types.count("tool.started")
+            == runtime_types.count("tool.finished")
+            == 1
+        )
         assert types[-1] == "turn.finished"
-        assistant_events = [e for e in events if e.type == "message.appended" and "status" in e.payload]
+        assistant_events = [
+            e for e in events if e.type == "message.appended" and "status" in e.payload
+        ]
         assert [e.event_id for e in assistant_events] == [
             e.request_id for e in runtime_events if e.type == "request.started"
         ]
@@ -2767,11 +3245,21 @@ async def test_event_journal_records_requests_tools_and_final_context(
         assert sum(item["cached_input_tokens"] for item in usage) == 30
         finished_tool = next(e for e in runtime_events if e.type == "tool.finished")
         assert finished_tool.status == "completed"
-        tool_message = next(e.payload["message"] for e in events if e.type == "message.appended" and e.payload["message"]["role"] == "tool")
+        tool_message = next(
+            e.payload["message"]
+            for e in events
+            if e.type == "message.appended" and e.payload["message"]["role"] == "tool"
+        )
         assert tool_message["tool_call_id"] == "call_varying_usage"
         assert "工具执行结果" in str(tool_message["content"])
         history = (await db.conversation_store.read(conv.conversation_id)).messages
-        assert [m["role"] for m in history] == ["user", "assistant", "tool", "user", "assistant"]
+        assert [m["role"] for m in history] == [
+            "user",
+            "assistant",
+            "tool",
+            "user",
+            "assistant",
+        ]
         assert ticket is not None and ticket.consumed
         assert history[-2]["content"] == [{"type": "text", "text": "steering input"}]
         assert history[-1]["content"] == [{"type": "text", "text": "final"}]
@@ -2792,9 +3280,14 @@ async def test_journal_failure_does_not_retry_a_model_or_fallback(
 
     primary, fallback = MockProvider(), MockProvider()
     await runner.reset(
-        provider=primary, fallback_providers=[fallback], request=provider_request,
-        run_context=ContextWrapper(context=None), tool_executor=mock_tool_executor,
-        agent_hooks=mock_hooks, streaming=False, conversation_event_sink=persist,
+        provider=primary,
+        fallback_providers=[fallback],
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        conversation_event_sink=persist,
     )
     with pytest.raises(ConversationPersistenceError):
         await collect_events(runner.step())
@@ -2824,9 +3317,13 @@ async def test_tool_call_message_is_acknowledged_before_creating_executor(
         return True
 
     await runner.reset(
-        provider=provider, request=provider_request,
-        run_context=ContextWrapper(context=None), tool_executor=executor,
-        agent_hooks=mock_hooks, streaming=False, conversation_event_sink=persist,
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        conversation_event_sink=persist,
     )
     with pytest.raises(ConversationPersistenceError):
         await collect_events(runner.step_until_done(3))
@@ -3084,7 +3581,11 @@ async def test_lifecycle_cancellation_during_async_work(
     assert runner.run_context.run_end_reason == "cancelled"
     assert runner.done()
 
-    recorded = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+    recorded = [
+        call.args[0]
+        for call in sink.await_args_list
+        if call.args[0].type == "message.appended"
+    ]
     assert len(recorded) == 1 and recorded[0].data["status"] == "cancelled"
 
 
@@ -3108,7 +3609,9 @@ async def test_lifecycle_budget_exit_and_final_request_failure(
     event.get_platform_name.return_value = "test"
     if provider_error:
         mock_provider.text_chat = AsyncMock(
-            return_value=LLMResponse(role="err", completion_text="summary failed", usage=TokenUsage(output=3))
+            return_value=LLMResponse(
+                role="err", completion_text="summary failed", usage=TokenUsage(output=3)
+            )
         )
     await runner.reset(
         provider=mock_provider,
@@ -3132,7 +3635,11 @@ async def test_lifecycle_budget_exit_and_final_request_failure(
     )
 
     if provider_error:
-        failed = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+        failed = [
+            call.args[0]
+            for call in sink.await_args_list
+            if call.args[0].type == "message.appended"
+        ]
         assert len(failed) == 1
         assert failed[0].data["status"] == "failed"
         assert failed[0].data["usage"]["output_tokens"] == 3
@@ -3304,12 +3811,19 @@ async def test_steering_restarts_model_generation_in_the_same_step(
     assert original == TextPart(text="change direction")
     assert "user-visible text" in reminder.text
     assert [message.role for message in runner.run_context.messages] == [
-        "user", "user", "assistant",
+        "user",
+        "user",
+        "assistant",
     ]
     finished = [event for event in events if event.type == "request.finished"]
-    expected = ["completed", "cancelled", "completed"] if requery else [
-        "cancelled", "completed",
-    ]
+    expected = (
+        ["completed", "cancelled", "completed"]
+        if requery
+        else [
+            "cancelled",
+            "completed",
+        ]
+    )
     assert [event.status for event in finished] == expected
     assert all(event.error is None for event in finished)
     abandoned = [
@@ -3361,7 +3875,9 @@ async def test_running_tool_returns_its_real_result_before_steering(
             calls.append(tool.name)
             started.set()
             await release.wait()
-            yield CallToolResult(content=[TextContent(type="text", text="finished once")])
+            yield CallToolResult(
+                content=[TextContent(type="text", text="finished once")]
+            )
 
     provider = VaryingUsageProvider()
     original_chat = provider.text_chat
@@ -3372,9 +3888,13 @@ async def test_running_tool_returns_its_real_result_before_steering(
 
     provider.text_chat = capture_request
     await runner.reset(
-        provider=provider, request=provider_request,
-        run_context=ContextWrapper(context=context), tool_executor=SlowExecutor,
-        agent_hooks=mock_hooks, streaming=False, enforce_max_turns=1,
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=context),
+        tool_executor=SlowExecutor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        enforce_max_turns=1,
     )
     turn = asyncio.create_task(collect_events(runner.step_until_done(3)))
     try:
@@ -3395,7 +3915,10 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert ticket.consumed and ticket.resolved.is_set()
     assert len(requests) == 2
     assert [message.role for message in requests[1]] == [
-        "user", "assistant", "tool", "user",
+        "user",
+        "assistant",
+        "tool",
+        "user",
     ]
     assert requests[1][-2].content == "finished once"
     original, reminder = requests[1][-1].content

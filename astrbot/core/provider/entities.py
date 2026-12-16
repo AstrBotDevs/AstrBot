@@ -4,7 +4,7 @@ import enum
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from deprecated import deprecated
 
@@ -221,6 +221,12 @@ class ProviderRequest:
     model: str | None = None
     """模型名称，为 None 时使用提供商的默认模型"""
     _plugin_id: str | None = field(default=None, init=False, repr=False)
+    oauth_web_search: Literal["inherit", "disabled", "cached", "live"] = "inherit"
+    """请求级 Codex OAuth 托管搜索策略。"""
+    retry_rate_limits: bool = True
+    """是否允许 Provider 重试 HTTP 429。"""
+    fallback_on_rate_limit: bool = True
+    """是否允许 Agent 在 HTTP 429 后切换备用 Provider。"""
 
     def __repr__(self) -> str:
         return (
@@ -488,6 +494,8 @@ class LLMResponse:
     """The usage of the response. For chunked responses, it's the usage of the chunk; for non-chunked responses, it's the usage of the response."""
     context_token_usage: int | None = None
     """Provider estimate of tokens retained in the conversation after this response."""
+    status_code: int | None = None
+    """HTTP status code associated with an error response, when available."""
 
     def __init__(
         self,
@@ -508,6 +516,7 @@ class LLMResponse:
         is_chunk: bool = False,
         id: str | None = None,
         usage: TokenUsage | None = None,
+        status_code: int | None = None,
     ) -> None:
         """初始化 LLMResponse
 
@@ -545,6 +554,7 @@ class LLMResponse:
             self.id = id
         if usage is not None:
             self.usage = usage
+        self.status_code = status_code
 
     @property
     def completion_text(self):
