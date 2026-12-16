@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import sys
 from types import SimpleNamespace
@@ -230,10 +231,7 @@ async def test_native_running_followup_is_text_and_does_not_create_another_promp
     await env.service.send(
         env.root,
         agent["agent_id"],
-        [
-            {"type": "plain", "text": "Compare"},
-            {"type": "image", "path": "followup.png"},
-        ],
+        [{"type": "plain", "text": "Compare"}],
     )
     record = env.store.get(agent["agent_id"], env.scope)
     assert len(record.turns) == 2
@@ -252,15 +250,21 @@ async def test_native_running_followup_is_text_and_does_not_create_another_promp
             )
         ).history()
     )
-    assert "[image] followup.png" in history
     assert "Compare" in history
 
 
 @pytest.mark.asyncio
-async def test_native_followup_at_final_response_continues_against_same_history(
-    environment,
+async def test_native_running_image_followup_queues_a_turn_with_both_images(
+    environment, tmp_path
 ):
     env = environment
+    images = []
+    for color in ("blue", "red"):
+        path = tmp_path / f"{color}.png"
+        PILImage.new("RGB", (4, 4), color).save(path)
+        images.append(
+            "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()
+        )
     started, release = asyncio.Event(), asyncio.Event()
     calls = []
 
@@ -272,19 +276,25 @@ async def test_native_followup_at_final_response_continues_against_same_history(
         return LLMResponse(role="assistant", completion_text="Done")
 
     env.provider.text_chat.side_effect = respond
-    agent = await env.service.spawn(env.root, [{"type": "plain", "text": "Initial"}])
+    agent = await env.service.spawn(env.root, [{"type": "image", "url": images[0]}])
     await asyncio.wait_for(started.wait(), 2)
     await env.service.send(
-        env.root, agent["agent_id"], [{"type": "image", "path": "later.png"}]
+        env.root,
+        agent["agent_id"],
+        [
+            {"type": "image", "url": images[1]},
+            {"type": "plain", "text": "Compare"},
+        ],
     )
     task = env.service._workers[agent["agent_id"]]
     release.set()
     await asyncio.wait_for(task, 3)
     assert len(calls) == 2
-    assert "Initial" in str(calls[1]["contexts"])
-    assert "[image] later.png" in str(calls[1]["contexts"])
+    prompts = [m["content"] for m in calls[1]["contexts"] if m["role"] == "user"]
+    assert [prompt[0]["image_url"]["url"] for prompt in prompts] == images
+    assert prompts[1][1]["text"] == "Compare"
     record = env.store.get(agent["agent_id"], env.scope)
-    assert len(record.turns) == 1
+    assert len(record.turns) == 2
     assert all(turn.state == AgentState.COMPLETED for turn in record.turns)
 
 

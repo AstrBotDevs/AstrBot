@@ -291,6 +291,7 @@ class DelegatedAgentSession(NativeAgentSession):
         user_message = (
             await native_user_message(caller, request.content)
             if request.sequence == 1
+            or any(isinstance(item, ImageInput) for item in request.content)
             else Message(role="user", content=format_input_content(request.content))
         )
         history = [
