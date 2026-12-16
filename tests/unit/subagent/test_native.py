@@ -544,58 +544,39 @@ async def test_expert_same_name_variant_keeps_parent_selected_tool(
 
 
 @pytest.mark.asyncio
-async def test_spawn_agent_resolves_config_id_by_name_and_lists_selectable_ids():
-    """LLM tool calls passing a config name or typoed UUID should resolve or get actionable hints."""
-    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
-    from astrbot.core.platform.astr_message_event import AstrMessageEvent
-    from astrbot.core.star.context import Context
+async def test_spawn_agent_resolves_unique_name_and_reports_ambiguous_or_missing(
+    environment,
+):
+    """Name fallback resolves a unique selectable config, rejects ambiguous names, and lists hints."""
+    env = environment
+    worker = await env.save_agent("worker")
+    helper = await env.save_agent("helper")
 
-    event = MagicMock(spec=AstrMessageEvent)
-    event.unified_msg_origin = "umo:1"
-    ctx = MagicMock(spec=Context)
-    ctx.get_config.return_value = {
-        "agent": {
-            "config": {
-                "subagents": {
-                    "enabled": True,
-                    "config_ids": ["uuid-worker-1", "uuid-helper-2"],
-                }
-            }
-        }
-    }
-    sub_ctx = SimpleNamespace(event=event)
-
-    rt = AstrAgentRuntime.__new__(AstrAgentRuntime)
-    rt.context = ctx
-    spawn_mock = AsyncMock(return_value={"agent_id": "a1"})
-    rt.subagents = SimpleNamespace(runtimes={"astrbot": rt}, spawn=spawn_mock)
-    configs = {
-        "uuid-worker-1": SimpleNamespace(
-            config_id="uuid-worker-1",
-            name="worker",
-            enabled=True,
-            runtime="astrbot",
-            config={},
-        ),
-        "uuid-helper-2": SimpleNamespace(
-            config_id="uuid-helper-2",
-            name="helper",
-            enabled=True,
-            runtime="astrbot",
-            config={},
-        ),
-    }
-    rt.agent_configs = SimpleNamespace(
-        get=AsyncMock(side_effect=lambda cid: configs[cid])
+    # 1) Unique name (case-insensitive) resolves and spawns the configured worker
+    spawned = await env.native.spawn_agent(
+        env.root, [{"type": "plain", "text": "Run by name"}], config_id="WORKER"
     )
-    rt.normalize_config = lambda cfg, delegated=False: cfg
+    await env.service.wait(env.root, [spawned["agent_id"]], 2000, "all")
+    record = env.store.get(spawned["agent_id"], env.scope)
+    assert record is not None
+    assert record.config_id == worker.config_id
 
-    await rt.spawn_agent(sub_ctx, [{"type": "plain", "text": "hi"}], config_id="WORKER")
-    assert spawn_mock.await_args.kwargs["config_id"] == "uuid-worker-1"
-
-    with pytest.raises(ValueError) as exc_info:
-        await rt.spawn_agent(
-            sub_ctx, [{"type": "plain", "text": "hi"}], config_id="wrong-id"
+    # 2) Unknown config_id lists selectable name=id hints
+    with pytest.raises(ValueError) as missing_exc:
+        await env.native.spawn_agent(
+            env.root, [{"type": "plain", "text": "Wrong"}], config_id="nonexistent"
         )
-    assert "worker=uuid-worker-1" in str(exc_info.value)
-    assert "helper=uuid-helper-2" in str(exc_info.value)
+    missing_msg = str(missing_exc.value)
+    assert f"worker={worker.config_id}" in missing_msg
+    assert f"helper={helper.config_id}" in missing_msg
+
+    # 3) Duplicate selectable names raise ambiguity error instead of silently picking the first
+    dup_worker = await env.save_agent("Worker")
+    with pytest.raises(ValueError) as dup_exc:
+        await env.native.spawn_agent(
+            env.root, [{"type": "plain", "text": "Ambiguous"}], config_id="worker"
+        )
+    dup_msg = str(dup_exc.value)
+    assert "Ambiguous" in dup_msg
+    assert worker.config_id in dup_msg
+    assert dup_worker.config_id in dup_msg
