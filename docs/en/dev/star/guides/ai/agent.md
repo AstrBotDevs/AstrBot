@@ -4,6 +4,8 @@ Use `ctx.agent.run_turn()` to invoke an existing conversation’s Agent, or `too
 
 ## Run an Agent in an Existing Conversation {#run-session-agent}
 
+Programmatic turns created by `run_turn()`, cron jobs, background tasks, and subagent deliveries run as internal wakeups. They do not activate `AdapterMessageEvent` plugin handlers or command handlers (`@filter.event_message_type` / `@filter.command`); use Agent hooks such as `OnWaitingLLMRequestEvent`, `OnLLMRequestEvent`, or `OnAgentBeginEvent` to observe these turns. See [Pass metadata to hooks](#pass-metadata-to-hooks).
+
 Use `self.context.agent.run_turn()` to submit programmatic inputs to a conversation. With the built-in runtime, turns use that conversation’s persona, history, tools, skills, and Agent hooks. Plugins do not need to construct events or runners.
 
 ```py

@@ -60,6 +60,7 @@ def isolate_star_handlers():
     try:
         yield
     finally:
+        star_handlers_registry.clear()
         for handler in handlers:
             star_handlers_registry.append(handler)
 
