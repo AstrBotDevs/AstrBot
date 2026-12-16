@@ -39,10 +39,6 @@ class WhitelistCheckStage(Stage):
             # 白名单为空，不检查
             return
 
-        if event.get_platform_name() == "webchat":
-            # WebChat 豁免
-            return
-
         # 检查是否在白名单
         if self.wl_ignore_admin_on_group:
             if (
