@@ -105,10 +105,39 @@ class AstrAgentRuntime(AgentRuntime):
         selected_runtime = "astrbot"
         selected_config = self.normalize_config({}, delegated=True)
         if config_id is not None:
-            if config_id not in policy.get("config_ids", []):
-                raise ValueError(
-                    f"Agent configuration is not selected by this profile: {config_id}"
-                )
+            selected_ids = list(policy.get("config_ids", []))
+            if config_id not in selected_ids:
+                matched = None
+                for candidate in selected_ids:
+                    try:
+                        cfg = await self.agent_configs.get(candidate)
+                    except Exception:
+                        continue
+                    if (
+                        cfg.name
+                        and cfg.name.strip().lower() == config_id.strip().lower()
+                    ):
+                        matched = candidate
+                        break
+                if matched is None:
+                    hints = []
+                    for candidate in selected_ids:
+                        try:
+                            cfg = await self.agent_configs.get(candidate)
+                        except Exception:
+                            continue
+                        if not cfg.enabled:
+                            continue
+                        if cfg.runtime not in self.subagents.runtimes:
+                            continue
+                        hints.append(f"{cfg.name}={candidate}")
+                    raise ValueError(
+                        "Agent configuration is not selected by this profile: "
+                        f"{config_id}. Selectable config ids (name=id): "
+                        f"{', '.join(hints) or '(none)'}. "
+                        "Pass one of the exact config_id values above or the agent name directly."
+                    )
+                config_id = matched
             agent_config = await self.agent_configs.get(config_id)
             if not agent_config.enabled:
                 raise ValueError(f"Agent configuration is disabled: {config_id}")

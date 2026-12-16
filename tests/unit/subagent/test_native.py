@@ -541,3 +541,61 @@ async def test_expert_same_name_variant_keeps_parent_selected_tool(
     worker_tools = create_runner.call_args.args[2].func_tool
     assert worker_tools is not None
     assert worker_tools.get_tool("generate_image") is parent_tool
+
+
+@pytest.mark.asyncio
+async def test_spawn_agent_resolves_config_id_by_name_and_lists_selectable_ids():
+    """LLM tool calls passing a config name or typoed UUID should resolve or get actionable hints."""
+    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.context import Context
+
+    event = MagicMock(spec=AstrMessageEvent)
+    event.unified_msg_origin = "umo:1"
+    ctx = MagicMock(spec=Context)
+    ctx.get_config.return_value = {
+        "agent": {
+            "config": {
+                "subagents": {
+                    "enabled": True,
+                    "config_ids": ["uuid-worker-1", "uuid-helper-2"],
+                }
+            }
+        }
+    }
+    sub_ctx = SimpleNamespace(event=event)
+
+    rt = AstrAgentRuntime.__new__(AstrAgentRuntime)
+    rt.context = ctx
+    spawn_mock = AsyncMock(return_value={"agent_id": "a1"})
+    rt.subagents = SimpleNamespace(runtimes={"astrbot": rt}, spawn=spawn_mock)
+    configs = {
+        "uuid-worker-1": SimpleNamespace(
+            config_id="uuid-worker-1",
+            name="worker",
+            enabled=True,
+            runtime="astrbot",
+            config={},
+        ),
+        "uuid-helper-2": SimpleNamespace(
+            config_id="uuid-helper-2",
+            name="helper",
+            enabled=True,
+            runtime="astrbot",
+            config={},
+        ),
+    }
+    rt.agent_configs = SimpleNamespace(
+        get=AsyncMock(side_effect=lambda cid: configs[cid])
+    )
+    rt.normalize_config = lambda cfg, delegated=False: cfg
+
+    await rt.spawn_agent(sub_ctx, [{"type": "plain", "text": "hi"}], config_id="WORKER")
+    assert spawn_mock.await_args.kwargs["config_id"] == "uuid-worker-1"
+
+    with pytest.raises(ValueError) as exc_info:
+        await rt.spawn_agent(
+            sub_ctx, [{"type": "plain", "text": "hi"}], config_id="wrong-id"
+        )
+    assert "worker=uuid-worker-1" in str(exc_info.value)
+    assert "helper=uuid-helper-2" in str(exc_info.value)
