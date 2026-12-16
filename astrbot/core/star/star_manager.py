@@ -2211,7 +2211,7 @@ class PluginManager:
             The active view source or None for filesystem-backed views.
         """
         runtime = self._runtimes.get(metadata.module_path or "")
-        if metadata.startup_state:
+        if metadata.startup_state or not metadata.initialized:
             return None
         return runtime.views if runtime and runtime.metadata is metadata else None
 

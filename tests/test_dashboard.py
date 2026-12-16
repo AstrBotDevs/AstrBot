@@ -26,6 +26,7 @@ from astrbot.core.desktop_runtime import DESKTOP_MANAGED_RESTART_MESSAGE
 from astrbot.core.message.interactive_ui import ViewSpec
 from astrbot.core.resource_settings import ResourceRef
 from astrbot.core.skills.skill_manager import SkillInfo
+from astrbot.core.star.runtime.in_process import discover_local_views
 from astrbot.core.star.star import PluginRuntimeKind, StarMetadata, star_registry
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.auth_password import (
@@ -264,6 +265,7 @@ window.renderTabs = renderTabs;
         display_name="Plugin Page Demo",
         root_dir_name=PLUGIN_PAGE_DEMO_NAME,
         activated=True,
+        views=discover_local_views(plugin_root, []),
     )
 
     monkeypatch.setattr(

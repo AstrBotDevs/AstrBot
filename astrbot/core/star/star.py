@@ -108,10 +108,7 @@ class StarMetadata:
     """插件自带的国际化文案，按 locale 分组。"""
 
     views: list[ViewSpec] = field(default_factory=list)
-    """插件注册的 Views 元数据。"""
-
-    runner_view_names: frozenset[str] | None = None
-    """Entry names in the Runner manifest. None denotes a local plugin."""
+    """Declared views, resolved to available entries when the runtime loads."""
 
     contributors: list[PluginContributor] = field(default_factory=list)
     links: dict[str, str | PluginFunding] = field(default_factory=dict)
