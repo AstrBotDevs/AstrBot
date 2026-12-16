@@ -541,3 +541,42 @@ async def test_expert_same_name_variant_keeps_parent_selected_tool(
     worker_tools = create_runner.call_args.args[2].func_tool
     assert worker_tools is not None
     assert worker_tools.get_tool("generate_image") is parent_tool
+
+
+@pytest.mark.asyncio
+async def test_main_agent_hooks_skip_subagent_execution(monkeypatch):
+    """Subagent turns share MainAgentHooks and must not fire main-agent plugin hooks."""
+    from astrbot.core.agent.run_context import ContextWrapper
+    from astrbot.core.agent.runtime import AgentSessionRef
+    from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
+    from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.context import Context
+
+    event = MagicMock(spec=AstrMessageEvent)
+    ctx = MagicMock(spec=Context)
+    sub_ctx = SubAgentContext(
+        context=ctx,
+        event=event,
+        agent_session=AgentSessionRef("astrbot", "child-1"),
+        is_subagent=True,
+    )
+    run_ctx = ContextWrapper(context=sub_ctx)
+    req = SimpleNamespace(conversation=SimpleNamespace(cid="c1"), func_tool=None)
+    hooks = MainAgentHooks(req)
+    mock_call = AsyncMock()
+    monkeypatch.setattr("astrbot.core.astr_agent_runtime.hooks.call_event_hook", mock_call)
+
+    await hooks.on_agent_begin(run_ctx)
+    await hooks.on_llm_response(run_ctx, SimpleNamespace(reasoning_content="think"))
+    await hooks.on_agent_done(run_ctx, SimpleNamespace())
+    await hooks.on_tool_start(
+        run_ctx, FunctionTool(name="t", description="", parameters={}), {}
+    )
+    await hooks.on_tool_end(
+        run_ctx, FunctionTool(name="t", description="", parameters={}), {}, None
+    )
+
+    assert mock_call.await_count == 0
+    event.clear_result.assert_not_called()
+    event.set_extra.assert_not_called()
