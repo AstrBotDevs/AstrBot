@@ -6,7 +6,7 @@ import pytest
 from astrbot_sdk.capabilities import CapabilitySet
 from astrbot_sdk.errors import CapabilityDenied, InvalidRequest, NotFound
 from astrbot_sdk.registration import HandlerKind
-from astrbot_sdk.runtime.stdio_client import HandlerDescriptor, PluginHandshake
+from astrbot_sdk.runtime.client import HandlerDescriptor, PluginHandshake
 from astrbot_sdk.tools import ToolDefinition
 
 from astrbot.core.provider.register import llm_tools

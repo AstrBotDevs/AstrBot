@@ -1,50 +1,25 @@
-"""Automatic grouping for local SDK runners during a full plugin load."""
+"""Allocate SDK supervisors, keeping one bulk plan separate from live resources."""
 
 from __future__ import annotations
 
 import asyncio
-import os
-import sys
-import time
 from collections import Counter, defaultdict
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from astrbot.core import logger
-from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from .planner import EnvironmentPlanner
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-
-    from astrbot_sdk.runtime.group import StdioRunnerGroup
-    from astrbot_sdk.runtime.stdio_client import StdioPluginClient
+    from pathlib import Path
 
     from ..runtime.base import PluginLoadCandidate
     from .supervisor import RunnerSupervisor
+    from .ws_listener import ExternalRunnerListener
 
 
-def local_runner_env(python: Path) -> dict[str, str]:
-    """Keep Core off the child import and executable search paths.
-
-    Args:
-        python: Interpreter in the chosen local environment.
-
-    Returns:
-        Runner overrides applied after filtering inherited variables.
-    """
-    core_bin = Path(sys.executable).parent if sys.prefix != sys.base_prefix else None
-    search = [p for p in os.get_exec_path() if p and Path(p) != core_bin]
-    return {
-        "ASTRBOT_SDK_DATA_DIR": str(Path(get_astrbot_data_path()) / "plugin_data"),
-        "VIRTUAL_ENV": str(python.parent.parent),
-        "PATH": os.pathsep.join([str(python.parent), *search]),
-        "PYTHONSAFEPATH": "1",
-    }
-
-
-class RunnerPool:
+class RunnerPlan:
     """Group compatible local plugins that declare only basic capabilities."""
 
     def __init__(self, candidates: Iterable[PluginLoadCandidate]):
@@ -55,7 +30,8 @@ class RunnerPool:
         """
         self._planner = EnvironmentPlanner()
         self._pending: dict[Path, tuple[asyncio.Lock, list[Path]]] = {}
-        self._groups: dict[Path, SharedRunner] = {}
+        self._groups: dict[Path, tuple[tuple[Path, ...], Path]] = {}
+        self.runners: dict[tuple[Path, ...], RunnerSupervisor] = {}
         try:
             from astrbot_sdk.runtime.metadata import parse_metadata
 
@@ -104,14 +80,14 @@ class RunnerPool:
         """
         self._pending.pop(root, None)
 
-    async def for_plugin(self, root: Path) -> SharedRunner | None:
+    async def for_plugin(self, root: Path) -> tuple[tuple[Path, ...], Path] | None:
         """Prepare group environments once, outside the plugin startup semaphore.
 
         Args:
             root: Installation directory for this generation.
 
         Returns:
-            A worker shared by compatible plugins, or None for independent execution.
+            Shared roots and interpreter, or None for independent execution.
         """
         pending = self._pending.get(root)
         if pending is None:
@@ -133,16 +109,14 @@ class RunnerPool:
                     # uv was running. Do not publish that environment.
                     if not all(member in self._pending for member in members):
                         continue
-                    self._groups.update(
-                        dict.fromkeys(members, SharedRunner(members, python))
-                    )
+                    self._groups.update(dict.fromkeys(members, (members, python)))
                 for member in roots:
                     self._pending.pop(member, None)
                 if not self._pending:
                     try:
                         await asyncio.to_thread(
                             self._planner.prune,
-                            {g.python for g in self._groups.values()},
+                            {python for _, python in self._groups.values()},
                         )
                     except OSError as exc:
                         logger.warning(
@@ -151,79 +125,51 @@ class RunnerPool:
             return self._groups.get(root)
 
 
-class SharedRunner:
-    """Own the physical child while each member retains its own SDK session."""
+class RunnerPool:
+    """Own manager-wide listener slots and the local startup budget."""
 
-    def __init__(self, roots: tuple[Path, ...], python: Path):
-        self.python = python
-        self._roots = list(roots)
-        self._lock = asyncio.Lock()
-        self._worker: StdioRunnerGroup | None = None
-        self._last_crash: float | None = None
-        self._split = False
-        self.sessions: dict[Path, RunnerSupervisor] = {}
+    def __init__(self) -> None:
+        self.listeners: dict[tuple[str, int], ExternalRunnerListener] = {}
+        self._local_starts = asyncio.Semaphore(4)
 
-    async def connect(self, session: RunnerSupervisor) -> StdioPluginClient | None:
-        """Claim a slot without waiting for other installations to initialize.
+    def dedicated(self) -> RunnerSupervisor:
+        """Allocate a private environment for a new or separated installation."""
+        from .runners import LocalRunner
+        from .supervisor import RunnerSupervisor
+
+        return RunnerSupervisor(LocalRunner(), startup_limit=self._local_starts)
+
+    async def for_plugin(
+        self, candidate: PluginLoadCandidate, plan: RunnerPlan | None
+    ) -> RunnerSupervisor:
+        """Choose the supervisor without opening a connection or claiming a slot.
 
         Args:
-            session: Owner of the logical channel and its capability dispatcher.
+            candidate: Installation selected by the plugin manager.
+            plan: Fresh bulk plan, absent for targeted changes.
 
         Returns:
-            A fresh plugin client, or None to fall back to a private environment.
+            The supervisor shared by exactly the members of this Runner.
         """
-        from astrbot_sdk.errors import HostUnavailable
+        from .runners import ExternalRunner, LocalRunner
+        from .supervisor import RunnerSupervisor
 
-        async with self._lock:
-            if self._worker is not None and not self._worker.is_running:
-                lost, self._worker = self._worker, None
-                now = time.monotonic()
-                if (
-                    self._last_crash is not None
-                    and now - self._last_crash < session.timing.window_seconds
-                ):
-                    self._split = True
-                    logger.warning(
-                        "Repeated SDK group crashes, splitting %s", self._roots
-                    )
-                self._last_crash = now
-                await lost.close()
-            if self._split or (len(self._roots) < 2 and self._worker is None):
-                return None
-            if self._worker is None:
-                try:
-                    from astrbot_sdk.runtime.group import StdioRunnerGroup
-
-                    self._worker = await StdioRunnerGroup.spawn(
-                        self._roots,
-                        python_executable=self.python,
-                        env=local_runner_env(self.python),
-                        logger=session.logger,
-                    )
-                except (ImportError, HostUnavailable) as exc:
-                    # The worker proves protocol support before loading any plugin.
-                    self._split = True
-                    logger.warning("Using dedicated SDK runners: %s", exc)
-                    return None
-            client = self._worker.client(
-                session.plugin_root,
-                capability_handler=session.capability_handler,
-                logger=session.logger,
-                start_timeout=session.timing.start_timeout,
+        if candidate.external is not None:
+            assert candidate.listen
+            return RunnerSupervisor(
+                ExternalRunner(
+                    self.listeners, candidate.listen, candidate.external["token"]
+                )
             )
-            self.sessions[session.plugin_root] = session
-            return client
-
-    async def release(self, root: Path) -> None:
-        """Retire a slot permanently and reap the last member's worker.
-
-        Args:
-            root: Installation stopped or moved to a private process.
-        """
-        async with self._lock:
-            self.sessions.pop(root, None)
-            if root in self._roots:
-                self._roots.remove(root)
-            if not self.sessions and self._worker is not None:
-                worker, self._worker = self._worker, None
-                await worker.close()
+        root = candidate.directory
+        if plan is not None and (group := await plan.for_plugin(root)):
+            roots, python = group
+            if roots not in plan.runners:
+                plan.runners[roots] = RunnerSupervisor(
+                    LocalRunner(python),
+                    planned_roots=roots,
+                    startup_limit=self._local_starts,
+                    fallback=self.dedicated,
+                )
+            return plan.runners[roots]
+        return self.dedicated()

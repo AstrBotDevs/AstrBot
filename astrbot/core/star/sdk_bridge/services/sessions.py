@@ -15,7 +15,7 @@ from astrbot.core import logger
 from ..convert import to_sdk_event, to_umo_string
 
 if TYPE_CHECKING:
-    from astrbot_sdk.runtime.stdio_client import StdioPluginClient
+    from astrbot_sdk.runtime.client import PluginClient
 
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
@@ -226,7 +226,7 @@ class SessionWaitService:
 
     capability_id = "message.wait"
 
-    def __init__(self, plugin_id: str, client: Callable[[], StdioPluginClient]) -> None:
+    def __init__(self, plugin_id: str, client: Callable[[], PluginClient]) -> None:
         self.plugin_id = plugin_id
         self.client = client
 

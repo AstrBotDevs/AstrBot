@@ -93,7 +93,7 @@ from .star_handler import EventType, star_handlers_registry
 from .updater import PLUGIN_METADATA_FILENAMES, _PluginUpdater
 
 if TYPE_CHECKING:
-    from .sdk_bridge.pool import RunnerPool
+    from .sdk_bridge.pool import RunnerPlan, RunnerPool
 
 try:
     from watchfiles import PythonFilter, awatch
@@ -263,9 +263,8 @@ class PluginManager:
 
         # Module paths identify installations, even when plugin IDs collide.
         self._runtimes: dict[str, PluginRuntime] = {}
-        self._sdk_listeners = {}
+        self._runner_pool: RunnerPool | None = None
         self._pending_starts: dict[str, asyncio.Task[bool]] = {}
-        self._local_starts = asyncio.Semaphore(4)
         # Set before Core snapshots the OnAstrBotLoaded handlers.
         self.core_started = False
 
@@ -1695,9 +1694,9 @@ class PluginManager:
             specified_dir_name,
             is_plugin_disabled,
         )
-        # A pool is scoped to a fresh bulk load. A targeted reload or upgrade
+        # A plan is scoped to a fresh bulk load. A targeted reload or upgrade
         # must never reclaim a slot in a worker that still serves its peers.
-        pool = None
+        runner_plan = None
         if not (
             specified_module_path
             or specified_dir_name
@@ -1723,9 +1722,9 @@ class PluginManager:
                 )
             ]
             if len(local_sdk) > 1:
-                from .sdk_bridge.pool import RunnerPool
+                from .sdk_bridge.pool import RunnerPlan
 
-                pool = RunnerPool(local_sdk)
+                runner_plan = RunnerPlan(local_sdk)
         deferred: list[PluginLoadCandidate] = []
         pending_ids = {
             plugin.plugin_id for plugin in star_registry if plugin.startup_state
@@ -1762,7 +1761,7 @@ class PluginManager:
                     ignore_version_check=ignore_version_check,
                     settings=settings,
                     command_configs=command_configs,
-                    pool=pool,
+                    runner_plan=runner_plan,
                 )
                 record = self.failed_plugin_dict.get(name)
                 if (
@@ -1801,8 +1800,8 @@ class PluginManager:
                 self._rebuild_failed_plugin_info()
                 return False
             finally:
-                if pool is not None:
-                    pool.discard(candidate.directory)
+                if runner_plan is not None:
+                    runner_plan.discard(candidate.directory)
 
         for candidate in candidates:
             path = candidate.module_path
@@ -1981,7 +1980,7 @@ class PluginManager:
         alter_cmd: dict,
         settings: dict | None = None,
         command_configs: dict | None = None,
-        pool: "RunnerPool | None" = None,
+        runner_plan: "RunnerPlan | None" = None,
         ignore_version_check: bool = False,
     ) -> PluginRuntime | None:
         """Apply common policy and run one installation from the dependency plan.
@@ -1993,7 +1992,7 @@ class PluginManager:
             alter_cmd: Saved command permission overrides.
             settings: Saved resource settings for late-bound tools.
             command_configs: Command overrides collected before background startup.
-            pool: Optional shared local workers for this bulk startup.
+            runner_plan: Optional grouping plan for this bulk startup.
             ignore_version_check: Permit an explicitly requested version override.
 
         Returns:
@@ -2043,7 +2042,10 @@ class PluginManager:
         if candidate.runtime_kind is PluginRuntimeKind.SDK:
             if metadata.activated:
                 from .runtime.sdk import SDKPluginRuntime
+                from .sdk_bridge.pool import RunnerPool
 
+                if self._runner_pool is None:
+                    self._runner_pool = RunnerPool()
                 runtime = SDKPluginRuntime(
                     self.context,
                     candidate,
@@ -2051,10 +2053,9 @@ class PluginManager:
                     config=runner_config,
                     reload_plugin=self._reload_from_plugin,
                     inactive_tools=inactive_tools,
-                    listeners=self._sdk_listeners,
-                    group=await pool.for_plugin(candidate.directory)
-                    if pool and candidate.external is None
-                    else None,
+                    supervisor=await self._runner_pool.for_plugin(
+                        candidate, runner_plan
+                    ),
                 )
             if path not in star_map:
                 star_map[path] = metadata
@@ -2064,13 +2065,8 @@ class PluginManager:
             return None
         deferred = bool(metadata.startup_state)
         try:
-            local = (
-                candidate.runtime_kind is PluginRuntimeKind.SDK
-                and candidate.external is None
-            )
-            async with self._local_starts if local else contextlib.nullcontext():
-                self._runtimes[path] = runtime
-                await runtime.start()
+            self._runtimes[path] = runtime
+            await runtime.start()
             self._apply_command_permissions(metadata, alter_cmd)
             if deferred:
                 self._check_plugin_dependencies(metadata)

@@ -13,7 +13,7 @@ from astrbot.core.star.service_contract import (
 from astrbot.core.utils.plugin_scope import plugin_scope
 
 if TYPE_CHECKING:
-    from astrbot_sdk.runtime.stdio_client import PluginHandshake
+    from astrbot_sdk.runtime.client import PluginHandshake
 
     from astrbot.core.star.star import StarMetadata
 
