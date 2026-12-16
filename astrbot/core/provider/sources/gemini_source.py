@@ -6,18 +6,26 @@ import random
 import re
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
+from pathlib import Path
 from typing import Literal, cast
 
 import httpx
 from google import genai
 from google.genai import types
+from google.genai.client import AsyncClient
 from google.genai.errors import APIError
 
 import astrbot.core.message.components as Comp
 from astrbot import logger
 from astrbot.api.provider import Provider
 from astrbot.core import astrbot_config
-from astrbot.core.agent.message import AudioURLPart, ContentPart, ImageURLPart, TextPart
+from astrbot.core.agent.message import (
+    AudioURLPart,
+    ContentPart,
+    FileURLPart,
+    ImageURLPart,
+    TextPart,
+)
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.i18n import get_config_locale, translate
 from astrbot.core.message.message_event_result import MessageChain
@@ -51,6 +59,53 @@ GEMINI_4_THINKING_LEVELS = {
     "gemini-4-neon": ("LOW", "MEDIUM", "HIGH", "XHIGH"),
     "gemini-4-hydrogen": ("LOW", "MEDIUM", "HIGH", "XHIGH"),
 }
+
+# Supported document MIME types per Gemini Document Processing docs.
+GEMINI_DOCUMENT_MIME_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".dotx": "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+    ".odt": "application/vnd.oasis.opendocument.text",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".odp": "application/vnd.oasis.opendocument.presentation",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+}
+# Supported video MIME types per Gemini Video Understanding docs.
+GEMINI_VIDEO_MIME_TYPES: dict[str, str] = {
+    ".mp4": "video/mp4",
+    ".mpeg": "video/mpeg",
+    ".mov": "video/mov",
+    ".avi": "video/avi",
+    ".flv": "video/x-flv",
+    ".mpg": "video/mpg",
+    ".webm": "video/webm",
+    ".wmv": "video/wmv",
+    ".3gp": "video/3gpp",
+    ".3gpp": "video/3gpp",
+}
+GEMINI_FILE_MIME_TYPES: dict[str, str] = {
+    **GEMINI_DOCUMENT_MIME_TYPES,
+    **GEMINI_VIDEO_MIME_TYPES,
+}
+GEMINI_FILE_MIME_VALUES = frozenset(GEMINI_FILE_MIME_TYPES.values())
+# Inline requests are capped at 20 MB total including base64 overhead (~4/3x).
+GEMINI_INLINE_FILE_MAX_BYTES = 15 * 1024 * 1024
+# Gemini Document Processing accepts up to 50 MB per document file via Files API.
+GEMINI_FILE_MAX_BYTES = 50 * 1024 * 1024
+# Gemini Files API accepts up to 2 GB per video file on the free tier.
+GEMINI_VIDEO_MAX_BYTES = 2 * 1024 * 1024 * 1024
+
+# Match input part errors without treating response MIME settings as file errors.
+_GEMINI_FILE_INPUT_ERROR_RE = re.compile(
+    r"\b(?:inline_?data|file_?data|file_?uri)\b"
+    r"|unable to process input: (?:file data and uri|the file or media data)\b"
+    r"|^unsupported mime type\b|\b(?:unsupported|invalid) (?:input )?file (?:type|format)\b",
+    re.IGNORECASE,
+)
 
 _SERVER_SIDE_PART_ATTRS = (
     "tool_call",
@@ -101,6 +156,8 @@ logging.getLogger("google_genai.types").addFilter(SuppressNonTextPartsWarning())
     "Google Gemini Chat Completion 提供商适配器",
 )
 class ProviderGoogleGenAI(Provider):
+    supports_file_input: bool = True
+
     CATEGORY_MAPPING = {
         "harassment": types.HarmCategory.HARM_CATEGORY_HARASSMENT,
         "hate_speech": types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
@@ -113,6 +170,12 @@ class ProviderGoogleGenAI(Provider):
         "BLOCK_ONLY_HIGH": types.HarmBlockThreshold.BLOCK_ONLY_HIGH,
         "BLOCK_MEDIUM_AND_ABOVE": types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
         "BLOCK_LOW_AND_ABOVE": types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+    }
+
+    MEDIA_RESOLUTION_MAPPING = {
+        "LOW": types.MediaResolution.MEDIA_RESOLUTION_LOW,
+        "MEDIUM": types.MediaResolution.MEDIA_RESOLUTION_MEDIUM,
+        "HIGH": types.MediaResolution.MEDIA_RESOLUTION_HIGH,
     }
 
     def __init__(
@@ -399,6 +462,35 @@ class ProviderGoogleGenAI(Provider):
         # Remove the AstrBot setting after preparing the SDK thinking config.
         generation_config.pop("reasoning_effort", None)
 
+        if "media_resolution" in generation_config:
+            raw_resolution = generation_config["media_resolution"]
+            if isinstance(raw_resolution, str):
+                normalized_resolution = (
+                    raw_resolution.strip().upper().removeprefix("MEDIA_RESOLUTION_")
+                )
+                if normalized_resolution in {"", "AUTO", "UNSPECIFIED"}:
+                    generation_config.pop("media_resolution")
+                elif normalized_resolution in self.MEDIA_RESOLUTION_MAPPING:
+                    generation_config["media_resolution"] = (
+                        self.MEDIA_RESOLUTION_MAPPING[normalized_resolution]
+                    )
+        else:
+            raw_resolution = self.provider_config.get("gm_media_resolution")
+            if isinstance(raw_resolution, str):
+                normalized_resolution = (
+                    raw_resolution.strip().upper().removeprefix("MEDIA_RESOLUTION_")
+                )
+                if normalized_resolution not in {"", "AUTO", "UNSPECIFIED"}:
+                    resolved = self.MEDIA_RESOLUTION_MAPPING.get(normalized_resolution)
+                    if resolved is not None:
+                        generation_config["media_resolution"] = resolved
+                    else:
+                        logger.warning(
+                            "Invalid media resolution %s for %s, using model default",
+                            raw_resolution,
+                            model_name,
+                        )
+
         # The adapter owns transport settings and expects a parsed SDK response.
         if "should_return_http_response" in sdk_fields:
             generation_config["should_return_http_response"] = None
@@ -421,7 +513,13 @@ class ProviderGoogleGenAI(Provider):
         )
         return types.GenerateContentConfig(**generation_config)
 
-    async def _prepare_conversation(self, payloads: dict) -> list[types.Content]:
+    async def _prepare_conversation(
+        self,
+        payloads: dict,
+        *,
+        client: AsyncClient,
+        include_files: bool = True,
+    ) -> list[types.Content]:
         """准备 Gemini SDK 的 Content 列表"""
 
         def create_text_part(text: str) -> types.Part:
@@ -474,6 +572,86 @@ class ProviderGoogleGenAI(Provider):
             return types.Part.from_bytes(
                 data=base64.b64decode(audio_data.base64_data),
                 mime_type=audio_data.mime_type,
+            )
+
+        inline_file_bytes = 0
+
+        async def process_file_url(file_url_dict: dict) -> types.Part | None:
+            nonlocal inline_file_bytes
+            url = file_url_dict["url"]
+            name = file_url_dict.get("name")
+            mime_type = file_url_dict.get("mime_type")
+            if mime_type not in GEMINI_FILE_MIME_VALUES:
+                suffix = Path(name).suffix.lower() if name else ""
+                if suffix not in GEMINI_FILE_MIME_TYPES:
+                    suffix = Path(url).suffix.lower()
+                mime_type = GEMINI_FILE_MIME_TYPES.get(suffix)
+            if not mime_type:
+                return None
+
+            path = Path(url)
+            if not path.is_file():
+                logger.warning(
+                    "Gemini file attachment not found on disk; skipping: %s",
+                    name or path.name,
+                )
+                return None
+
+            file_size = path.stat().st_size
+            max_bytes = (
+                GEMINI_VIDEO_MAX_BYTES
+                if mime_type.startswith("video/")
+                else GEMINI_FILE_MAX_BYTES
+            )
+            if file_size > max_bytes:
+                logger.warning(
+                    "Gemini file attachment exceeds size limit (%d > %d bytes); skipping: %s",
+                    file_size,
+                    max_bytes,
+                    name or path.name,
+                )
+                return None
+
+            if inline_file_bytes + file_size <= GEMINI_INLINE_FILE_MAX_BYTES:
+                data = await asyncio.to_thread(path.read_bytes)
+                inline_file_bytes += file_size
+                return types.Part.from_bytes(data=data, mime_type=mime_type)
+
+            try:
+                uploaded = await client.files.upload(
+                    file=path,
+                    config=types.UploadFileConfig(
+                        mime_type=mime_type,
+                        display_name=name or path.name,
+                    ),
+                )
+            except APIError as e:
+                if e.code == 400:
+                    logger.warning(
+                        "Gemini Files API rejected attachment with HTTP 400 (%s); "
+                        "falling back to text attachment hints: %s",
+                        e.message or "",
+                        name or path.name,
+                    )
+                    return None
+                raise
+            deadline = asyncio.get_running_loop().time() + self.timeout
+            while uploaded.state == types.FileState.PROCESSING:
+                if not uploaded.name:
+                    raise RuntimeError("Gemini file upload returned no file name.")
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise TimeoutError(
+                        f"Timed out waiting for Gemini file processing: {uploaded.name}"
+                    )
+                await asyncio.sleep(1)
+                uploaded = await client.files.get(name=uploaded.name)
+            if uploaded.state == types.FileState.FAILED:
+                raise RuntimeError(f"Gemini file processing failed: {uploaded.name}")
+            if not uploaded.uri:
+                raise RuntimeError("Gemini file upload returned no file URI.")
+            return types.Part.from_uri(
+                file_uri=uploaded.uri,
+                mime_type=uploaded.mime_type or mime_type,
             )
 
         def append_or_extend(
@@ -534,6 +712,11 @@ class ProviderGoogleGenAI(Provider):
                                 )
                         elif item["type"] == "audio_url":
                             parts.append(await process_audio_url(item["audio_url"]))
+                        elif item["type"] == "file_url":
+                            if include_files:
+                                file_part = await process_file_url(item["file_url"])
+                                if file_part is not None:
+                                    parts.append(file_part)
                     if not parts and not (
                         gemini_contents
                         and isinstance(gemini_contents[-1], types.UserContent)
@@ -884,7 +1067,19 @@ class ProviderGoogleGenAI(Provider):
         if self.provider_config.get("gm_resp_image_modal", False):
             modalities.append("IMAGE")
 
-        conversation = await self._prepare_conversation(payloads)
+        conversation = await self._prepare_conversation(payloads, client=client)
+        can_retry_without_files = any(
+            (
+                part.inline_data is not None
+                and part.inline_data.mime_type in GEMINI_FILE_MIME_VALUES
+            )
+            or (
+                part.file_data is not None
+                and part.file_data.mime_type in GEMINI_FILE_MIME_VALUES
+            )
+            for content in conversation
+            for part in (content.parts or ())
+        )
         recitation_retries = 0
 
         result: types.GenerateContentResponse | None = None
@@ -957,6 +1152,23 @@ class ProviderGoogleGenAI(Provider):
                         f"{model} does not support multimodal output; falling back to TEXT modality.",
                     )
                     modalities = ["TEXT"]
+                elif (
+                    can_retry_without_files
+                    and e.code == 400
+                    and _GEMINI_FILE_INPUT_ERROR_RE.search(e.message)
+                ):
+                    logger.warning(
+                        "%s rejected native file attachment with HTTP 400 (%s); "
+                        "falling back to text attachment hints.",
+                        model,
+                        e.message,
+                    )
+                    can_retry_without_files = False
+                    conversation = await self._prepare_conversation(
+                        payloads,
+                        client=client,
+                        include_files=False,
+                    )
                 else:
                     raise
                 continue
@@ -994,7 +1206,19 @@ class ProviderGoogleGenAI(Provider):
             None,
         )
         model = payloads.get("model", self.get_model())
-        conversation = await self._prepare_conversation(payloads)
+        conversation = await self._prepare_conversation(payloads, client=client)
+        can_retry_without_files = any(
+            (
+                part.inline_data is not None
+                and part.inline_data.mime_type in GEMINI_FILE_MIME_VALUES
+            )
+            or (
+                part.file_data is not None
+                and part.file_data.mime_type in GEMINI_FILE_MIME_VALUES
+            )
+            for content in conversation
+            for part in (content.parts or ())
+        )
 
         # Accumulate the complete response text for the final response
         accumulated_text = ""
@@ -1008,6 +1232,7 @@ class ProviderGoogleGenAI(Provider):
 
         async with AsyncExitStack() as request_stack:
             while True:
+                result = None
                 try:
                     config = await self._prepare_query_config(
                         payloads,
@@ -1016,40 +1241,77 @@ class ProviderGoogleGenAI(Provider):
                         system_instruction,
                         conversation_id=conversation_id,
                     )
-                    result, request = await request_stack.enter_async_context(
-                        chat_request(
-                            self,
-                            "Gemini",
-                            model,
-                            lambda: client.models.generate_content_stream(
-                                model=model,
-                                contents=cast(types.ContentListUnion, conversation),
-                                config=config,
-                            ),
-                            conversation_id=conversation_id,
-                            max_attempts=request_max_retries,
-                            streaming=True,
-                        )
+                    request_context = chat_request(
+                        self,
+                        "Gemini",
+                        model,
+                        lambda: client.models.generate_content_stream(
+                            model=model,
+                            contents=cast(types.ContentListUnion, conversation),
+                            config=config,
+                        ),
+                        conversation_id=conversation_id,
+                        max_attempts=request_max_retries,
+                        streaming=True,
                     )
+                    async with AsyncExitStack() as attempt:
+                        result, request = await attempt.enter_async_context(
+                            request_context
+                        )
+                        chunks = aiter(result)
+                        first_chunk = await anext(chunks, None)
+                        # Only a successfully opened stream stays alive during processing.
+                        request_stack.push_async_exit(attempt.pop_all())
                     break
                 except APIError as e:
                     if e.message is None:
                         e.message = ""
-                    if "Developer instruction is not enabled" in e.message:
+                    if (
+                        result is None
+                        and "Developer instruction is not enabled" in e.message
+                    ):
                         logger.warning(
                             f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
                         )
                         system_instruction = None
-                    elif "Function calling is not enabled" in e.message:
+                    elif (
+                        result is None
+                        and "Function calling is not enabled" in e.message
+                    ):
                         logger.warning(
                             f"{model} does not support function calling; removing tools automatically."
                         )
                         tools = None
+                    elif (
+                        can_retry_without_files
+                        and e.code == 400
+                        and _GEMINI_FILE_INPUT_ERROR_RE.search(e.message)
+                    ):
+                        logger.warning(
+                            "%s rejected native file attachment with HTTP 400 (%s); "
+                            "falling back to text attachment hints.",
+                            model,
+                            e.message,
+                        )
+                        can_retry_without_files = False
+                        conversation = await self._prepare_conversation(
+                            payloads,
+                            client=client,
+                            include_files=False,
+                        )
                     else:
                         raise
                     continue
 
-            async for chunk in result:
+            while True:
+                chunk = (
+                    first_chunk
+                    if first_chunk is not None
+                    else await anext(chunks, None)
+                )
+                if chunk is None:
+                    break
+                first_chunk = None
                 if chunk.usage_metadata is not None:
                     request.usage = self._extract_usage(chunk.usage_metadata)
                     context_token_usage = request.usage.total - (
@@ -1433,6 +1695,8 @@ class ProviderGoogleGenAI(Provider):
                     audio_part = await resolve_audio_part(part.audio_url.url)
                     if audio_part:
                         content_blocks.append(audio_part)
+                elif isinstance(part, FileURLPart):
+                    content_blocks.append(part.model_dump())
                 else:
                     raise ValueError(
                         f"Unsupported extra content part type: {type(part)}"
