@@ -103,6 +103,7 @@ def test_convert_chat_history_preserves_response_items_and_function_calls():
                         "type": "think",
                         "think": "hidden",
                         "encrypted": reasoning_state,
+                        "signature_source": "openai_responses",
                     },
                     {"type": "text", "text": "calling"},
                 ],
@@ -322,6 +323,7 @@ async def test_parse_response_extracts_text_reasoning_usage_and_replay_state():
     assert result.usage.output == 4
     assert result.raw_completion is response
     state = json.loads(result.reasoning_signature)
+    assert result.reasoning_signature_source == "openai_responses"
     assert state["type"] == provider._REASONING_STATE_TYPE
     assert state["items"][0]["id"] == "rs_1"
     assert state["items"][0]["content"] == [

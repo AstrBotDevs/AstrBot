@@ -598,7 +598,8 @@ class ProviderGoogleGenAI(Provider):
                     for part in content:
                         # for most cases, assistant content only contains two parts: think and text
                         if part.get("type") == "think":
-                            thinking_signature = part.get("encrypted") or None
+                            if part.get("signature_source") == "google":
+                                thinking_signature = part.get("encrypted") or None
                         else:
                             text += str(part.get("text"))
 
@@ -840,6 +841,7 @@ class ProviderGoogleGenAI(Provider):
             elif ts := part.thought_signature:
                 # Only keep the last thinking signature from non-server-side parts.
                 llm_response.reasoning_signature = base64.b64encode(ts).decode("utf-8")
+                llm_response.reasoning_signature_source = "google"
 
         # Store server-side parts on the first custom tool call for replay.
         if server_side_parts and llm_response.tools_call_ids:

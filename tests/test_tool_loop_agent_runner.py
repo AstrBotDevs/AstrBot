@@ -541,6 +541,7 @@ async def test_runner_skips_empty_unsigned_thinking_parts(
             ),
             LLMResponse(
                 role="assistant", reasoning_content="", reasoning_signature="sig",
+                reasoning_signature_source="google",
                 tools_call_name=["test_tool"], tools_call_args=[{"query": "b"}], tools_call_ids=["c2"],
             ),
             LLMResponse(role="assistant", completion_text="Answer", reasoning_content=""),
@@ -554,7 +555,9 @@ async def test_runner_skips_empty_unsigned_thinking_parts(
     await collect_events(runner.step_until_done(5))
 
     assert [m.content for m in runner.run_context.messages if m.role == "assistant"] == [
-        None, [ThinkPart(think="", encrypted="sig")], [TextPart(text="Answer")],
+        None,
+        [ThinkPart(think="", encrypted="sig", signature_source="google")],
+        [TextPart(text="Answer")],
     ]
 
 

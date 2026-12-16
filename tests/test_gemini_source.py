@@ -139,6 +139,40 @@ async def test_gemini_prepare_conversation_keeps_normal_user_first_history():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("origin", "expected_signature"),
+    [
+        ({"signature_source": "google"}, b"sig"),
+        ({"signature_source": "anthropic"}, None),
+        ({}, None),
+    ],
+)
+async def test_gemini_replays_only_google_thought_signatures(
+    origin, expected_signature
+):
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    contents = await provider._prepare_conversation(
+        {
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "think", "think": "t", "encrypted": "c2ln", **origin},
+                        {"type": "text", "text": "answer"},
+                    ],
+                },
+                {"role": "user", "content": "next"},
+            ]
+        }
+    )
+
+    (reply,) = contents[1].parts
+    assert reply.text == "answer"
+    assert reply.thought_signature == expected_signature
+
+
+@pytest.mark.asyncio
 async def test_gemini_prepare_conversation_preserves_user_model_history():
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
 
