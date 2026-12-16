@@ -34,9 +34,20 @@ class FixedSizeChunker(BaseChunker):
         Returns:
             list[str]: 分块后的文本列表
 
+        Raises:
+            ValueError: If chunk_size is not positive, chunk_overlap is
+                negative, or chunk_overlap is not smaller than chunk_size.
+
         """
         chunk_size = kwargs.get("chunk_size", self.chunk_size)
         chunk_overlap = kwargs.get("chunk_overlap", self.chunk_overlap)
+
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be greater than 0")
+        if chunk_overlap < 0:
+            raise ValueError("chunk_overlap must be non-negative")
+        if chunk_overlap >= chunk_size:
+            raise ValueError("chunk_overlap must be less than chunk_size")
 
         chunks = []
         start = 0
@@ -53,9 +64,5 @@ class FixedSizeChunker(BaseChunker):
 
             # 移动窗口,保留重叠部分
             start = end - chunk_overlap
-
-            # 防止无限循环: 如果重叠过大,直接移到end
-            if start >= end or chunk_overlap >= chunk_size:
-                start = end
 
         return chunks

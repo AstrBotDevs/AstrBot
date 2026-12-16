@@ -16,6 +16,28 @@ async def test_fixed_size_chunker_stops_after_covering_the_input() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("chunk_size", "chunk_overlap", "text", "message"),
+    [
+        (0, 0, "", "chunk_size must be greater than 0"),
+        (-1, 0, "", "chunk_size must be greater than 0"),
+        (5, -1, "abc", "chunk_overlap must be non-negative"),
+        (5, 5, "abc", "chunk_overlap must be less than chunk_size"),
+    ],
+)
+async def test_fixed_size_chunker_rejects_invalid_parameters(
+    chunk_size: int,
+    chunk_overlap: int,
+    text: str,
+    message: str,
+) -> None:
+    chunker = FixedSizeChunker(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+
+    with pytest.raises(ValueError, match=message):
+        await chunker.chunk(text)
+
+
+@pytest.mark.asyncio
 async def test_markdown_chunker_heading_merge_depth_and_overlap():
     # Nested heading-only sections do not duplicate ancestors (#11798)
     assert await MarkdownChunker(chunk_size=1024).chunk(
