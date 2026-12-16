@@ -48,7 +48,6 @@ def write_sdk_plugin(plugin_root: Path, source: str, *, capabilities=None) -> No
                 "runtime": {
                     "api": "sdk",
                     "entrypoint": "main:TestPlugin",
-                    "sdk_version": ">=0.0.1a1,<0.1",
                 },
                 "capabilities": {"required": capabilities or []},
             },

@@ -27,8 +27,8 @@ from astrbot_sdk.runtime.ws_client import WSPluginClient
 from astrbot.api.util import get_astrbot_version
 from astrbot.core.utils.plugin_scope import current_invocation_id, plugin_failure
 
-# Runner package versions supported by this bridge, including the first alpha.
-SUPPORTED_SDK_VERSIONS = ">=0.0.1a1,<0.1"
+# Out-of-range SDK packages are allowed to try the negotiated RPC protocol.
+SUPPORTED_SDK_VERSIONS = ">=0.0.1a1,<1.0"
 
 
 class CircuitOpenError(RuntimeError):
