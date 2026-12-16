@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
     from astrbot_sdk.capabilities import CapabilityGrant, CapabilitySet
     from astrbot_sdk.events import MessageEvent
-    from astrbot_sdk.runtime.stdio_client import StdioPluginClient
+    from astrbot_sdk.runtime.client import PluginClient
 
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
@@ -59,7 +59,7 @@ class PluginHost:
     context: Context
     grants: CapabilitySet
     assets: AssetStore
-    client: Callable[[], StdioPluginClient]
+    client: Callable[[], PluginClient]
     logger: logging.Logger
     reload_plugin: Callable[[str], Awaitable[tuple[bool, str | None]]]
     ready: bool = field(default=False, init=False)
@@ -127,7 +127,7 @@ class PluginHost:
         self,
         grant: CapabilityGrant,
         operation: str,
-        payload: dict[str, Any],
+        payload: Mapping[str, Any],
     ) -> Any:
         """Route an authorized call to its Host service.
 
@@ -145,7 +145,7 @@ class PluginHost:
                 self.services,
                 grant.id,
                 operation,
-                payload,
+                payload if isinstance(payload, dict) else dict(payload),
                 plugin_id=self.plugin_id,
                 logger=self.logger,
             )

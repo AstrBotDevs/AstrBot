@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import sys
 from pathlib import Path
 
@@ -13,8 +12,10 @@ from astrbot_sdk.capabilities import CapabilitySet
 from astrbot_sdk.runtime.env import runner_env
 from astrbot_sdk.runtime.ws_runner import RUNNER_TOKEN_ENV
 
+from astrbot.core.star.sdk_bridge.runners import ExternalRunner
+from astrbot.core.star.sdk_bridge.session import PluginSession
 from astrbot.core.star.sdk_bridge.supervisor import (
-    ExternalRunnerSupervisor,
+    RunnerSupervisor,
     SupervisorTiming,
 )
 from astrbot.core.star.sdk_bridge.ws_listener import ExternalRunnerListener
@@ -87,37 +88,54 @@ async def test_listener_routes_connections_by_token(unused_tcp_port: int) -> Non
 
 
 @pytest.mark.asyncio
-async def test_cancelling_initial_handshake_releases_external_connection() -> None:
-    """An unresponsive first connection must not stall plugin shutdown."""
+@pytest.mark.parametrize("offline", [True, False])
+async def test_cancelling_initial_handshake_releases_external_connection(
+    offline, monkeypatch
+) -> None:
+    """Both an offline slot and an unresponsive peer must stop promptly."""
     listener = ExternalRunnerListener("127.0.0.1", 0)
-    await listener.start()
-    supervisor = ExternalRunnerSupervisor(
-        "pending",
-        claims=listener.register("pending"),
+    ready = asyncio.Event()
+    start = listener.start
+
+    async def bind():
+        await start()
+        ready.set()
+
+    monkeypatch.setattr(listener, "start", bind)
+    listeners = {("127.0.0.1", 0): listener}
+    session = PluginSession(
+        RunnerSupervisor(ExternalRunner(listeners, "127.0.0.1:0", "pending")),
+        Path("pending"),
         grants=CapabilitySet(),
         config=None,
         capability_handler=no_capabilities,
-        logger=logging.getLogger(__name__),
     )
-    startup = asyncio.create_task(supervisor.start())
+    startup = asyncio.create_task(session.start())
     try:
-        assert supervisor.waiting_for_connection
+        await asyncio.wait_for(ready.wait(), timeout=5)
+        assert session.state(ready=False, published=False) == "waiting_connection"
+        if offline:
+            await asyncio.wait_for(session.stop(), timeout=5)
+            with pytest.raises(asyncio.CancelledError):
+                await startup
+            return
         async with websockets.connect(
             f"ws://127.0.0.1:{listener.port}",
             additional_headers={"Authorization": "Bearer pending"},
             proxy=None,
         ) as runner:
             await asyncio.wait_for(runner.recv(), timeout=5)
-            assert not supervisor.waiting_for_connection
+            assert session.state(ready=False, published=False) == "starting"
             startup.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await startup
-            await asyncio.wait_for(supervisor.stop(), timeout=5)
+            await asyncio.wait_for(session.stop(), timeout=5)
             await asyncio.wait_for(runner.wait_closed(), timeout=5)
     finally:
         startup.cancel()
         await asyncio.gather(startup, return_exceptions=True)
-        await supervisor.stop()
+        await session.stop()
+        assert not listeners
         await listener.stop()
 
 
@@ -139,33 +157,38 @@ class TestPlugin(Star):
     listener = ExternalRunnerListener("127.0.0.1", 0)
     await listener.start()
     url = f"ws://127.0.0.1:{listener.port}"
-    claims = listener.register("token-1")
-    supervisor = ExternalRunnerSupervisor(
-        "plugin_ext_sdk",
-        claims=claims,
+    listeners = {("127.0.0.1", 0): listener}
+    session = PluginSession(
+        RunnerSupervisor(
+            ExternalRunner(listeners, "127.0.0.1:0", "token-1"),
+            timing=SupervisorTiming(base_backoff=0.05, max_backoff=0.1),
+        ),
+        plugin_root,
         grants=CapabilitySet.from_ids("storage.kv", "assets.transfer", "message.send"),
         config={"greeting": "fine"},
         capability_handler=no_capabilities,
-        logger=logging.getLogger("test.external_supervisor"),
-        timing=SupervisorTiming(base_backoff=0.05, max_backoff=0.1),
     )
+    startup = asyncio.create_task(session.start())
     process = await spawn_ws_runner(plugin_root, url, "token-1")
     try:
-        await supervisor.start()
-        first_client = supervisor.require_client()
-        await supervisor.reconfigure({"greeting": "updated"})
+        await asyncio.wait_for(startup, timeout=10)
+        first_client = session.require_client()
+        await session.reconfigure({"greeting": "updated"})
         # The runner dies; instead of respawning, the supervisor backs off
         # and waits for the operator's runner to dial back in.
         process.terminate()
         await asyncio.wait_for(process.wait(), timeout=10)
         process = await spawn_ws_runner(plugin_root, url, "token-1")
-        await wait_for_client(supervisor, old_client=first_client)
-        restarted = supervisor.require_client()
+        await wait_for_client(session, old_client=first_client)
+        restarted = session.require_client()
         assert restarted is not first_client
+        assert session.restart_count == 1
+        assert session.supervisor.last_exit_code is None
         results = [r async for r in restarted.invoke("ok", make_event())]
         assert [r.message.text for r in results if r is not None] == ["updated"]
     finally:
-        await supervisor.stop()
+        await session.stop()
+        assert not listeners
         await listener.stop()
         if process.returncode is None:
             process.terminate()

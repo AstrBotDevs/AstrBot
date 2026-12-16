@@ -17,7 +17,7 @@ from .services.web import WebRouteService
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from astrbot_sdk.runtime.stdio_client import PluginHandshake
+    from astrbot_sdk.runtime.client import PluginHandshake
 
     from astrbot.core.star.star import StarMetadata
 

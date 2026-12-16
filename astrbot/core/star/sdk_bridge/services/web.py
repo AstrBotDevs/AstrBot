@@ -19,7 +19,7 @@ from astrbot_sdk.web import INLINE_BODY_LIMIT, WebRequestInfo
 from .base import HostService
 
 if TYPE_CHECKING:
-    from astrbot_sdk.runtime.stdio_client import StdioPluginClient
+    from astrbot_sdk.runtime.client import PluginClient
 
     from astrbot.core.star.context import RegisteredWebApi
 
@@ -38,7 +38,7 @@ class WebRouteService(HostService):
     def __init__(
         self,
         registered: list[RegisteredWebApi],
-        client: Callable[[], StdioPluginClient],
+        client: Callable[[], PluginClient],
     ) -> None:
         self._registered = registered
         self._client = client

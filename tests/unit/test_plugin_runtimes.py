@@ -167,7 +167,7 @@ async def test_background_start_limits_local_runners_and_cancels_pending_work(
     manager: PluginManager, monkeypatch
 ):
     """An offline Runner must neither stall boot nor consume a local startup slot."""
-    from astrbot.core.star.sdk_bridge.supervisor import ExternalRunnerSupervisor
+    from astrbot.core.star.sdk_bridge.ws_listener import ExternalRunnerListener
 
     root = Path(manager.plugin_store_path)
     for i in range(5):
@@ -189,13 +189,13 @@ async def test_background_start_limits_local_runners_and_cancels_pending_work(
         "utf-8",
     )
     waiting = asyncio.Event()
-    connect = ExternalRunnerSupervisor._make_client
+    start = ExternalRunnerListener.start
     started = asyncio.Queue()
     active = set()
 
-    async def wait_for_connection(supervisor):
+    async def wait_for_connection(listener):
+        await start(listener)
         waiting.set()
-        return await connect(supervisor)
 
     async def prepare_env(directory, logger):
         active.add(directory.name)
@@ -205,8 +205,10 @@ async def test_background_start_limits_local_runners_and_cancels_pending_work(
         finally:
             active.remove(directory.name)
 
-    monkeypatch.setattr(ExternalRunnerSupervisor, "_make_client", wait_for_connection)
-    monkeypatch.setattr("astrbot.core.star.runtime.sdk.ensure_plugin_venv", prepare_env)
+    monkeypatch.setattr(ExternalRunnerListener, "start", wait_for_connection)
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.runners.ensure_plugin_venv", prepare_env
+    )
     async with asyncio.timeout(10):
         try:
             assert await manager.reload(background=True) == (True, None)
@@ -224,7 +226,7 @@ async def test_background_start_limits_local_runners_and_cancels_pending_work(
             assert manager.get_runtime_status(plugin)["state"] == "stopped"
         finally:
             await manager.cancel_pending_starts()
-    assert not active and not manager._sdk_listeners
+    assert not active and not manager._runner_pool.listeners
     assert not manager.failed_plugin_dict
 
 
@@ -283,7 +285,9 @@ class Main(Star):
         await release.wait()
         return await ensure_plugin_venv(directory, logger)
 
-    monkeypatch.setattr("astrbot.core.star.runtime.sdk.ensure_plugin_venv", prepare_env)
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.runners.ensure_plugin_venv", prepare_env
+    )
     handlers = star_handlers_registry.get_handlers_by_module_name
     async with asyncio.timeout(15):
         try:
@@ -433,7 +437,7 @@ async def test_external_runtimes_share_listener_until_last_stop(
     manager, tmp_path, monkeypatch
 ):
     """Verify ownership of a shared listener with two real remote Runners."""
-    from astrbot.core.star.sdk_bridge.supervisor import ExternalRunnerSupervisor
+    from astrbot.core.star.sdk_bridge.ws_listener import ExternalRunnerListener
 
     config = Path(manager.plugin_config_path) / "sdk_bridge_external.json"
     slots = []
@@ -450,20 +454,19 @@ async def test_external_runtimes_share_listener_until_last_stop(
         json.dumps({"listen": "127.0.0.1:0", "plugins": slots}), encoding="utf-8"
     )
     processes = []
-    connect = ExternalRunnerSupervisor._make_client
+    start = ExternalRunnerListener.start
 
-    async def dial(supervisor):
+    async def dial(listener):
         # Dial only after the slot is registered, using the actual ephemeral port.
-        (listener,) = manager._sdk_listeners.values()
-        name = supervisor.plugin_root.name
+        await start(listener)
+        name = slots[len(processes)]["name"]
         processes.append(
             await spawn_ws_runner(
                 tmp_path / name, f"ws://127.0.0.1:{listener.port}", name
             )
         )
-        return await connect(supervisor)
 
-    monkeypatch.setattr(ExternalRunnerSupervisor, "_make_client", dial)
+    monkeypatch.setattr(ExternalRunnerListener, "start", dial)
     try:
         # A failed external installation can be retried without a local directory.
         manager.failed_plugin_dict["first"] = {"error": "disconnected"}
@@ -481,11 +484,11 @@ async def test_external_runtimes_share_listener_until_last_stop(
         assert first.runtime_kind is second.runtime_kind is PluginRuntimeKind.SDK
         assert manager.get_runtime_status(first)["runner"]["transport"] == "websocket"
         await manager.turn_off_plugin(first.name)
-        assert len(manager._sdk_listeners) == 1
+        assert len(manager._runner_pool.listeners) == 1
         assert second.initialized
         assert await manager._runtimes[second.module_path].host.client().ping()
         await manager.turn_off_plugin(second.name)
-        assert not manager._sdk_listeners
+        assert not manager._runner_pool.listeners
     finally:
         for process in processes:
             if process.returncode is None:
@@ -631,9 +634,10 @@ async def test_automatic_sdk_runner_grouping(
             capabilities.append({"id": "plugin.reload"})
         write_sdk_plugin(
             Path(manager.plugin_store_path) / name,
-            f"""import os
+            f"""import asyncio
+import os
 from pathlib import Path
-from astrbot_sdk import Star, on
+from astrbot_sdk import Star, lifecycle, on
 
 fail_once = Path(__file__).with_name("fail_once")
 if fail_once.exists():
@@ -641,6 +645,16 @@ if fail_once.exists():
     raise ValueError("transient initialization failure")
 
 class TestPlugin(Star):
+    @lifecycle.startup
+    async def start(self):
+        while Path(__file__).with_name("wait").exists():
+            await asyncio.sleep(0.02)
+
+    @lifecycle.shutdown
+    async def shutdown(self, event):
+        await self.context.storage.get("shutdown")
+        Path(__file__).with_name("stopped").touch()
+
     @on.command("{name}")
     async def who(self, event):
         yield f"{name}:{{os.getpid()}}"
@@ -663,30 +677,44 @@ class TestPlugin(Star):
         first, second, other = await asyncio.gather(*(pid(n) for n in names))
         assert first == second != other
         a, b = [manager._runtimes[f"sdk_bridge.{n}"] for n in names[:2]]
-        original = b._client()
+        shared = a.session.supervisor
+        assert shared is b.session.supervisor
+        assert shared is not manager._runtimes["sdk_bridge.other"].session.supervisor
+        assert a.host.client() is not b.host.client()
+        original = shared.runner.worker
         if action != "reload":
             if action == "retry":
                 (a.root / "fail_once").touch()
+                (b.root / "wait").touch()
             restarted = asyncio.Queue()
+            shared.timing = SupervisorTiming(base_backoff=0.05)
             for runtime in (a, b):
-                runtime._supervisor.timing = SupervisorTiming(base_backoff=0.05)
 
                 def publish(handshake, member=runtime):
                     member._publish_connection(handshake)
                     restarted.put_nowait(member)
 
-                runtime._supervisor.on_restart = publish
+                runtime.session.on_restart = publish
             for count in (1, 2) if action == "crash" else (1,):
-                a._client().kill_process()
-                assert {await restarted.get(), await restarted.get()} == {a, b}
-                assert all(r._supervisor.restart_count == count for r in (a, b))
+                await shared.runner.abort()
+                if action == "retry":
+                    # A failed member must recover before its slow peer is ready.
+                    assert await restarted.get() is a
+                    (b.root / "wait").unlink()
+                    assert await restarted.get() is b
+                else:
+                    assert {await restarted.get(), await restarted.get()} == {a, b}
+                assert all(r.session.restart_count == count for r in (a, b))
                 left, right = await asyncio.gather(pid("alpha"), pid("beta"))
                 assert (left == right) == (action == "crash" and count == 1)
                 assert first not in (left, right)
-            assert a._supervisor.group is None
-            assert (b._supervisor.group is None) == (action == "crash")
+                if count == 1 and action == "crash":
+                    assert a.session.supervisor is b.session.supervisor is shared
+            assert a.session.supervisor is not b.session.supervisor
+            assert (b.session.supervisor is shared) == (action == "retry")
         else:
             assert await manager.reload("plugin_alpha") == (True, None)
+            assert (a.root / "stopped").exists()
             assert await pid("alpha") != first
             assert await pid("beta") == second
             await manager.turn_off_plugin("plugin_beta")

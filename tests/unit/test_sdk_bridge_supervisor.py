@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import sys
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,8 @@ from astrbot_sdk.errors import HostUnavailable
 from astrbot_sdk.events import MessageEvent
 
 from astrbot.core.star.sdk_bridge.convert import to_sdk_event
+from astrbot.core.star.sdk_bridge.runners import LocalRunner
+from astrbot.core.star.sdk_bridge.session import PluginSession
 from astrbot.core.star.sdk_bridge.supervisor import (
     CircuitOpenError,
     RunnerSupervisor,
@@ -33,14 +34,14 @@ async def no_capabilities(
 
 
 async def wait_for_client(
-    supervisor: RunnerSupervisor,
+    session: PluginSession,
     timeout: float = 10.0,
     old_client: Any = None,
 ) -> None:
     async with asyncio.timeout(timeout):
         while True:
             try:
-                if supervisor.require_client() is not old_client:
+                if session.require_client() is not old_client:
                     return
             except HostUnavailable:
                 pass
@@ -65,14 +66,7 @@ class TestPlugin(Star):
     )
     opened = asyncio.Event()
     supervisor = RunnerSupervisor(
-        plugin_root,
-        python_executable=Path(sys.executable),
-        env={},
-        grants=CapabilitySet.from_ids("storage.kv", "assets.transfer", "message.send"),
-        config=None,
-        capability_handler=no_capabilities,
-        logger=logging.getLogger(__name__),
-        on_circuit_open=opened.set,
+        LocalRunner(Path(sys.executable)),
         timing=SupervisorTiming(
             max_crashes=2,
             base_backoff=0.05,
@@ -81,24 +75,32 @@ class TestPlugin(Star):
             ping_max_misses=2,
         ),
     )
+    session = PluginSession(
+        supervisor,
+        plugin_root,
+        grants=CapabilitySet.from_ids("storage.kv", "assets.transfer", "message.send"),
+        config=None,
+        capability_handler=no_capabilities,
+        on_circuit_open=opened.set,
+    )
     try:
-        await supervisor.start()
-        first = supervisor.require_client()
+        await session.start()
+        first = session.require_client()
         wedged = asyncio.create_task(anext(first.invoke("wedge", make_event())))
         try:
-            await wait_for_client(supervisor, timeout=20, old_client=first)
+            await wait_for_client(session, timeout=20, old_client=first)
         finally:
             wedged.cancel()
             await asyncio.gather(wedged, return_exceptions=True)
-        replacement = supervisor.require_client()
-        assert supervisor.restart_count == 1
+        replacement = session.require_client()
+        assert session.restart_count == 1
         assert supervisor.last_error["code"] == "heartbeat_timeout"
         assert supervisor.missed_heartbeats == 0
         assert await replacement.ping()
-        replacement.kill_process()
+        await supervisor.runner.abort()
         await asyncio.wait_for(opened.wait(), timeout=15)
         assert supervisor.failed and supervisor.next_retry_at is None
         with pytest.raises(CircuitOpenError):
-            supervisor.require_client()
+            session.require_client()
     finally:
-        await supervisor.stop()
+        await session.stop()

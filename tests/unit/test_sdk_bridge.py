@@ -260,8 +260,9 @@ class TestPlugin(Star):
         dynamic = llm_tools.get_func("server_time")
         dynamic.active = False
         client = bridge.runtime.host.client()
-        client.kill_process()
-        await wait_for_client(bridge.runtime._supervisor, old_client=client)
+        session = bridge.runtime.session
+        await session.supervisor.runner.abort()
+        await wait_for_client(session, old_client=client)
         with pytest.raises(HostUnavailable):
             await client.capability_handler(
                 bridge.runtime.host.grants["llm.tool.register"],

@@ -29,7 +29,7 @@ from .hooks import (
 )
 
 if TYPE_CHECKING:
-    from astrbot_sdk.runtime.stdio_client import HandlerDescriptor
+    from astrbot_sdk.runtime.client import HandlerDescriptor
 
     from .host import PluginHost
 

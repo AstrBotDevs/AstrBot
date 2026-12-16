@@ -12,7 +12,7 @@ from astrbot.core import logger
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from astrbot_sdk.runtime.stdio_client import PluginHandshake, StdioPluginClient
+    from astrbot_sdk.runtime.client import PluginClient, PluginHandshake
 
     from astrbot.core.star.star import StarMetadata
 
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 class SDKViews:
     """Manifest and file access for a running plugin."""
 
-    def __init__(self, client: Callable[[], StdioPluginClient], external: bool):
+    def __init__(self, client: Callable[[], PluginClient], external: bool):
         self._client = client
         self.external = external
         self.names: tuple[str, ...] = ()
