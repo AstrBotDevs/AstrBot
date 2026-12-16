@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import {
+  buildSearchQuery,
+  matchesPluginSearch,
+} from "../src/utils/pluginSearch.js";
 
 const locale = { value: "en-US" };
 const source = readFileSync(
@@ -87,4 +91,31 @@ test("page labels react to locale changes and resolve metadata by view name", ()
     labels.pluginViewDescription({ views: [page] }, "context"),
     "Default description",
   );
+});
+
+test("plugin search matches the current translations and the original metadata", () => {
+  const plugin = {
+    name: "astrbot_plugin_sky",
+    display_name: "天气助手",
+    i18n: {
+      "en-US": {
+        metadata: {
+          display_name: "Weather Assistant",
+          desc: "Plan your trip",
+          short_desc: "Local forecast",
+        },
+      },
+    },
+  };
+  const labels = usePluginI18n();
+  const matches = (text) =>
+    matchesPluginSearch(plugin, buildSearchQuery(text), labels);
+
+  locale.value = "en-US";
+  assert.equal(matches("Weather Assistant"), true);
+  assert.equal(matches("trip"), true);
+  assert.equal(matches("forecast"), true);
+  assert.equal(matches("天气助手"), true);
+  locale.value = "zh-CN";
+  assert.equal(matches("Weather Assistant"), false);
 });
