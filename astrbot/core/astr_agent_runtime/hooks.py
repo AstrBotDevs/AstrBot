@@ -30,9 +30,29 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         self._request = request
         self._context_observer = context_observer
 
+    @staticmethod
+    def _is_subagent(run_context: Any) -> bool:
+        """Return True when the run belongs to a delegated subagent.
+
+        Delegated subagents share the caller's mutable ``AstrMessageEvent``.
+        Even when a construction path bypasses the runner-level
+        ``EmptyAgentHooks`` wiring, the main-session hooks must never mutate
+        that event or broadcast plugin lifecycle hooks on the subagent's behalf.
+
+        Args:
+            run_context: Native agent run context wrapper for the current turn.
+
+        Returns:
+            True if ``run_context.context.is_subagent`` is truthy; False otherwise.
+        """
+        context = getattr(run_context, "context", None)
+        return bool(getattr(context, "is_subagent", False))
+
     async def on_agent_begin(
         self, run_context: ContextWrapper[AstrAgentContext]
     ) -> None:
+        if self._is_subagent(run_context):
+            return
         if self._request is not None:
             from astrbot.core.astr_agent_runtime.main_agent import subagent
 
@@ -50,6 +70,8 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         )
 
     async def on_llm_response(self, run_context, llm_response) -> None:
+        if self._is_subagent(run_context):
+            return
         if llm_response.reasoning_content:
             # we will use this in result_decorate stage to inject reasoning content to chain
             run_context.context.event.set_extra(
@@ -64,6 +86,8 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         )
 
     async def on_agent_done(self, run_context, llm_response) -> None:
+        if self._is_subagent(run_context):
+            return
         await call_event_hook(
             run_context.context.event,
             EventType.OnAgentDoneEvent,
@@ -78,6 +102,8 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         tool: FunctionTool[Any],
         tool_args: dict | None,
     ) -> None:
+        if self._is_subagent(run_context):
+            return
         await call_event_hook(
             run_context.context.event,
             EventType.OnUsingLLMToolEvent,
@@ -93,6 +119,8 @@ class MainAgentHooks(BaseAgentRunHooks[AstrAgentContext]):
         tool_args: dict | None,
         tool_result: CallToolResult | None,
     ) -> None:
+        if self._is_subagent(run_context):
+            return
         run_context.context.event.clear_result()
         await call_event_hook(
             run_context.context.event,
