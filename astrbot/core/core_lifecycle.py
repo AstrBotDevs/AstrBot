@@ -49,6 +49,7 @@ from astrbot.core.utils.event_loop_diagnostics import (
 )
 from astrbot.core.utils.llm_metadata import update_llm_metadata
 from astrbot.core.utils.migra_helper import migra
+from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
 
 from . import astrbot_config, html_renderer
@@ -380,10 +381,14 @@ class AstrBotCoreLifecycle:
         )
         for handler in handlers:
             try:
+                plugin = star_map[handler.handler_module_path]
                 logger.info(
-                    f"hook(on_astrbot_loaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
+                    f"hook(on_astrbot_loaded) -> {plugin.name} - {handler.handler_name}",
                 )
-                with self.star_context.service._lifecycle():
+                with (
+                    plugin_scope(plugin.plugin_id),
+                    self.star_context.service._lifecycle(),
+                ):
                     await handler.handler()
             except asyncio.CancelledError:
                 raise
