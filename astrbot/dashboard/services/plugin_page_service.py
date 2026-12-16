@@ -93,7 +93,7 @@ class PluginPageService:
             plugin: Registered installation owning the requested views.
 
         Returns:
-            Active runtime views, or None for filesystem-backed plugins.
+            The external Runner's view source, or None for a local installation.
 
         Raises:
             FileNotFoundError: A runtime-backed plugin has no live view source.
@@ -103,7 +103,7 @@ class PluginPageService:
         source = self.plugin_manager.get_plugin_views(plugin)
         if source is None:
             raise FileNotFoundError("Plugin views are unavailable")
-        return source
+        return source if source.external else None
 
     @staticmethod
     def get_by_path(source: dict | None, key: str):
@@ -399,7 +399,7 @@ class PluginPageService:
                 )
                 content_type, content = await source.read(page_name, path)
                 suffix = Path(path).suffix.lower()
-        except (FileNotFoundError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             raise PluginPageServiceError(
                 "Plugin view asset not found",
                 status_code=404,
@@ -497,8 +497,8 @@ class PluginPageService:
         return plugin_root
 
     async def resolve_plugin_pages_root(self, plugin: StarMetadata) -> Path:
-        if plugin.runtime_kind is PluginRuntimeKind.SDK:
-            raise FileNotFoundError("Plugin views are served by the runtime")
+        if self._view_source(plugin) is not None:
+            raise FileNotFoundError("Plugin views are served by an external Runner")
         return local_views_root(self.get_plugin_root_dir(plugin))
 
     async def discover_plugin_pages(self, plugin: StarMetadata) -> list[ViewSpec]:
@@ -701,7 +701,7 @@ class PluginPageService:
                 raise ValueError("Expected a plugin-relative path")
             relative_path = self.normalize_plugin_page_path(declaration.icon)
             source = self._view_source(plugin)
-            if source is not None and source.external:
+            if source is not None:
                 media_type = PLUGIN_PAGE_ICON_MEDIA_TYPES.get(
                     Path(relative_path).suffix.lower()
                 )
@@ -737,9 +737,9 @@ class PluginPageService:
             page = await self.get_plugin_page(plugin, view_name)
             if page.target != target:
                 return None
-            if plugin.runtime_kind is PluginRuntimeKind.IN_PROCESS:
+            if self._view_source(plugin) is None:
                 await self.resolve_plugin_page_file(plugin, page.name, "")
-        except (FileNotFoundError, ValueError):
+        except (OSError, RuntimeError, ValueError):
             return None
 
         page_data = {

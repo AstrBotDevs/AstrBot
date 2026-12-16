@@ -16,7 +16,9 @@ async def test_web_route_forwards_identity_without_dashboard_credentials(tmp_pat
     write_sdk_plugin(
         root,
         """
+from pathlib import Path
 from astrbot_sdk import Star
+from astrbot_sdk.web import file_response
 
 class TestPlugin(Star):
     def __init__(self, ctx):
@@ -24,6 +26,8 @@ class TestPlugin(Star):
 
         @self.context.web.route("/plugin/items/<item_id>", methods=["GET"])
         async def get_item(request, item_id: str):
+            if item_id == "download":
+                return file_response(Path(__file__), filename="demo.py")
             return {"id": item_id, "user": request.username, "headers": dict(request.headers)}
 """,
         capabilities=[{"id": "web.route"}],
@@ -61,6 +65,15 @@ class TestPlugin(Star):
             "user": "admin",
             "headers": {"x-custom": "keep"},
         }
+        with bind_request_context(plugin_request):
+            download = await handler(item_id="download")
+            assert "demo.py" in download.headers["content-disposition"]
+            assert b"".join([part async for part in download.body_iterator]) == (
+                root / "main.py"
+            ).read_bytes()
+            cancelled = await handler(item_id="download")
+            await cancelled.body_iterator.aclose()
+            assert not list(bridge.runtime.host.transfer_dir().iterdir())
     finally:
         await bridge.stop()
     assert context.registered_web_apis == []

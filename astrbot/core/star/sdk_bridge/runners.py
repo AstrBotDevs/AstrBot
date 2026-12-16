@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -43,6 +44,7 @@ def local_runner_env(python: Path) -> dict[str, str]:
 class Runner(Protocol):
     """Resources controlled by one supervisor across successive generations."""
 
+    transfer_dir: Path | None
     transport: str
     initial_state: str
     offline_state: str
@@ -85,6 +87,8 @@ class LocalRunner:
         """
         self.python = python
         self.worker: StdioRunner | None = None
+        self.transfer_dir: Path | None = None
+        self._exchange: tempfile.TemporaryDirectory | None = None
 
     async def open(self, roots: tuple[Path, ...]) -> None:
         """Prepare the environment lazily and spawn one worker.
@@ -95,12 +99,27 @@ class LocalRunner:
         if self.python is None:
             (root,) = roots
             self.python = await ensure_plugin_venv(root, logger)
-        self.worker = await StdioRunner.spawn(
-            list(roots),
-            python_executable=self.python,
-            env=local_runner_env(self.python),
-            logger=logger,
-        )
+        env = local_runner_env(self.python)
+        try:
+            exchange_root = Path(get_astrbot_data_path()) / "sdk_transfers"
+            exchange_root.mkdir(parents=True, exist_ok=True)
+            self._exchange = tempfile.TemporaryDirectory(
+                dir=exchange_root, prefix="sdk_runner_", ignore_cleanup_errors=True
+            )
+            self.transfer_dir = Path(self._exchange.name)
+            env["ASTRBOT_SDK_TRANSFER_DIR"] = self._exchange.name
+        except OSError:
+            logger.warning("Local file handoff unavailable, using RPC", exc_info=True)
+        try:
+            self.worker = await StdioRunner.spawn(
+                list(roots),
+                python_executable=self.python,
+                env=env,
+                logger=logger,
+            )
+        except BaseException:
+            await self.close()
+            raise
 
     def client(
         self, root: Path, dispatch: HostCapabilityHandler, start_timeout: float
@@ -126,14 +145,21 @@ class LocalRunner:
 
     async def close(self, *, final: bool = False) -> None:
         """Reap the worker after all active channels have closed."""
-        if self.worker:
-            await self.worker.close()
+        try:
+            if self.worker:
+                await self.worker.close()
+        finally:
             self.worker = None
+            self.transfer_dir = None
+            if self._exchange:
+                self._exchange.cleanup()
+                self._exchange = None
 
 
 class ExternalRunner:
     """Accept one authenticated connection per generation on a shared listener."""
 
+    transfer_dir = None
     transport = "websocket"
     initial_state = "waiting_connection"
     offline_state = "disconnected"

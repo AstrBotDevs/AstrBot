@@ -20,6 +20,7 @@ from astrbot_sdk.errors import (
     NotFound,
     RateLimited,
 )
+from astrbot_sdk.file_transfer import FileTicket, TransferDirectory
 
 from astrbot.core.platform.astr_message_event import (
     AstrMessageEvent,
@@ -35,6 +36,7 @@ _CHUNK_BYTES = 256 * 1024
 _MAX_ASSET_BYTES = 50 * 1024 * 1024
 _MAX_TOTAL_BYTES = 256 * 1024 * 1024
 _PENDING_TTL_SECONDS = 3600
+_DOWNLOAD_CLAIM_SECONDS = 60
 
 
 class AssetStore:
@@ -257,7 +259,8 @@ class AssetStore:
         self._check_quota(size)
         upload_id = f"up_{uuid.uuid4().hex[:16]}"
         part = self._pending_dir / f"{upload_id}_{_HOST_ID}.part"
-        part.touch(exist_ok=False)
+        if meta.get("ticket") is None:
+            part.touch(exist_ok=False)
         self._pending[upload_id] = {**meta, "seq": 0, "part": part}
         try:
             loop = asyncio.get_running_loop()
@@ -275,7 +278,8 @@ class AssetStore:
             raise NotFound(f"unknown upload: {upload_id}")
         part = meta["part"]
         if (
-            seq != meta["seq"]
+            meta.get("ticket") is not None
+            or seq != meta["seq"]
             or not 0 < len(data) <= _CHUNK_BYTES
             or part.stat().st_size + len(data) > meta["size"]
         ):
@@ -285,17 +289,23 @@ class AssetStore:
             handle.write(data)
         meta["seq"] += 1
 
-    def commit_pending(self, upload_id: str) -> AssetRef:
+    async def commit_pending(self, upload_id: str) -> AssetRef:
         """Commit a complete upload, removing its staging file even on error."""
-        meta = self._pending.pop(upload_id, None)
-        if meta is None:
+        meta = self._pending.get(upload_id)
+        if meta is None or meta.get("committing"):
             raise NotFound(f"unknown upload: {upload_id}")
-        if timer := meta.get("timer"):
-            timer.cancel()
+        meta["committing"] = True
         part = meta["part"]
         try:
+            if ticket := meta.get("ticket"):
+                # Keep the reservation while copying. The event or connection
+                # may expire before the private snapshot finishes.
+                await ticket.snapshot(part, meta["size"])
+                if self._pending.get(upload_id) is not meta:
+                    raise NotFound("upload expired during handoff")
             if part.stat().st_size != meta["size"]:
                 raise InvalidRequest("uploaded size does not match declaration")
+            self._pending.pop(upload_id)
             return self.put(
                 part,
                 filename=meta.get("filename"),
@@ -304,11 +314,20 @@ class AssetStore:
                 ttl_seconds=meta.get("ttl_seconds"),
             )
         finally:
+            self._pending.pop(upload_id, None)
+            if timer := meta.get("timer"):
+                timer.cancel()
+            if ticket := meta.get("ticket"):
+                ticket.discard()
             part.unlink(missing_ok=True)
 
     def abort_pending(self, upload_id: str) -> None:
         """Discard only a pending upload belonging to this connection."""
         if meta := self._pending.pop(upload_id, None):
+            if meta.get("committing"):
+                return  # The active commit owns both files until its worker returns.
+            if ticket := meta.get("ticket"):
+                ticket.discard()
             if timer := meta.get("timer"):
                 timer.cancel()
             meta["part"].unlink(missing_ok=True)
@@ -366,19 +385,25 @@ class AssetTransferService:
     capability_id = "assets.transfer"
 
     def __init__(
-        self, store: AssetStore, sources: Mapping[str, AstrMessageEvent]
+        self,
+        store: AssetStore,
+        sources: Mapping[str, AstrMessageEvent],
+        transfer_dir: TransferDirectory = lambda: None,
     ) -> None:
         """Initialize the service.
 
         Args:
             store: Plugin-namespaced asset store.
             sources: Active events bound to the calling Runner.
+            transfer_dir: Directory shared with this Runner, if available.
         """
         self._store = store
         self._sources = sources
+        self._transfer_dir = transfer_dir
 
     async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
         """Serve transfers, resolving all lifetime claims on the Host."""
+        directory = self._transfer_dir() if payload.get("local_file") is True else None
         if operation in {
             "upload",
             "upload_begin",
@@ -412,11 +437,19 @@ class AssetTransferService:
                 "ttl_seconds": ttl,
             }
             if operation.startswith("upload_begin"):
-                return {
-                    "upload_id": self._store.begin_pending(
-                        {**metadata, "size": payload.get("size"), "source_token": token}
-                    ),
-                }
+                ticket = FileTicket.issue(directory) if directory is not None else None
+                upload_id = self._store.begin_pending(
+                    {
+                        **metadata,
+                        "size": payload.get("size"),
+                        "source_token": token,
+                        "ticket": ticket,
+                    }
+                )
+                result = {"upload_id": upload_id}
+                if ticket:
+                    result["file_ticket"] = ticket.path.name
+                return result
             return {
                 "asset": self._store.put(_decode_chunk(payload, "data"), **metadata)
             }
@@ -428,12 +461,26 @@ class AssetTransferService:
             )
             return {}
         if operation == "upload_commit":
-            return {"asset": self._store.commit_pending(str(payload["upload_id"]))}
+            return {
+                "asset": await self._store.commit_pending(str(payload["upload_id"]))
+            }
         if operation == "upload_abort":
             self._store.abort_pending(str(payload["upload_id"]))
             return {}
         if operation == "stat":
-            return self._store.stat(str(payload["asset_id"]))
+            asset_id = str(payload["asset_id"])
+            stat = self._store.stat(asset_id)
+            if directory is not None:
+                ticket = FileTicket.issue(directory)
+                await ticket.write(
+                    self._store.resolve(AssetRef(id=asset_id)), stat["size"]
+                )
+                # A dropped reply leaves no Runner to claim the disposable copy.
+                asyncio.get_running_loop().call_later(
+                    _DOWNLOAD_CLAIM_SECONDS, ticket.discard, context=Context()
+                )
+                stat["file_ticket"] = ticket.path.name
+            return stat
         if operation == "read":
             data = self._store.read(
                 str(payload["asset_id"]),

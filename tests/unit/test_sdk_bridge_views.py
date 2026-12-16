@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from functools import partial
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -34,7 +34,7 @@ def test_chat_views_require_a_live_sdk_plugin(
 
 
 @pytest.mark.asyncio
-async def test_bridge_views_served_via_pipeline(tmp_path):
+async def test_bridge_views_only_fetch_external_files_over_rpc(tmp_path, monkeypatch):
     plugin_root = tmp_path / "views_bridge_test"
     write_sdk_plugin(
         plugin_root, "from astrbot_sdk import Star\nclass TestPlugin(Star): pass\n"
@@ -83,10 +83,22 @@ async def test_bridge_views_served_via_pipeline(tmp_path):
             locale="zh-CN",
             theme=None,
         )
+        source = bridge.runtime.views
+        read = AsyncMock(wraps=source.read)
+        monkeypatch.setattr(source, "read", read)
         html = await serve(asset_path="")
         assert "logo.png" in html.content and "/api/plugin/page/" in html.content
         asset = await serve(asset_path="logo.png")
         assert asset.content == b"png-bytes"
         assert asset.content_type == "image/png"
+        read.assert_not_awaited()
+
+        # Exercise the same Runner with no installation on the dashboard side.
+        monkeypatch.setattr(source, "external", True)
+        monkeypatch.setattr(
+            bridge.manager, "plugin_store_path", str(tmp_path / "absent")
+        )
+        assert await serve(asset_path="") == html
+        assert await serve(asset_path="logo.png") == asset
     finally:
         await bridge.stop()
