@@ -112,9 +112,8 @@ X-API-Key: abk_xxx
 
 `POST /api/v1/chat` 仅支持上表中的 `attachment_id` 形式。`POST /api/v1/im/messages`（以及别名 `POST /api/v1/im/message`）还支持：
 
-- `plain` 的别名 `text`；
-- 媒体段（`image/record/file/video`）直接传入 http(s) `url`；
-- 消息段包装写法（组件 `toDict()` 的 `data` 字段），以及以下完整消息段（目标适配器不支持某类消息段时会由适配器处理或返回对应错误）：
+- `plain` 的别名 `text`，以及 `record` 的别名 `audio`；
+- 消息段包装写法（组件 `toDict()` 的 `data` 字段），以及以下完整消息段（目标适配器不支持某类消息段时会由适配器处理或返回对应错误；平台原生消息段请通过插件发送，接口会在错误中提示目标平台名称）：
 
 | type | 必填字段 | 说明 |
 | --- | --- | --- |
@@ -136,8 +135,9 @@ X-API-Key: abk_xxx
 
 说明：
 
-- `attachment_id` 来自已存在的附件记录，或使用 `file` scope 调用 `POST /api/v1/file` 上传附件后的返回值；IM 接口也支持直接传入 http(s) 媒体 `url`。
+- `attachment_id` 来自已存在的附件记录，或使用 `file` scope 调用 `POST /api/v1/file` 上传附件后的返回值；媒体段不支持直接传入外部 URL。
 - 消息段支持扁平写法（字段与 `type` 同级）；IM 接口还支持组件 `toDict()` 的包装写法（字段放在 `data` 中）。
+- `at`、`node` 中的 `qq`、`name`、`uin` 等字段会校验并拒绝引号、尖括号、`&` 等可能破坏适配器标记的字符。
 - `reply` 不能单独作为唯一内容，至少需要一个有实际内容的段（如 `plain/image/file/...`）。
 - 仅 `reply` 或空内容会返回错误；未知的消息段类型或缺失必填字段会返回明确的参数错误。
 

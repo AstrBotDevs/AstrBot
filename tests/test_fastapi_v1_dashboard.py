@@ -4647,7 +4647,7 @@ async def test_v1_im_route_accepts_rich_message_chain(
             "message": [
                 {"type": "at", "qq": "123"},
                 {"type": "plain", "text": " hi"},
-                {"type": "image", "url": "https://example.com/a.png"},
+                {"type": "face", "id": 7},
                 {
                     "type": "actionrow",
                     "buttons": [
@@ -4671,11 +4671,11 @@ async def test_v1_im_route_accepts_rich_message_chain(
     assert kinds == [
         Comp.At,
         Comp.Plain,
-        Comp.Image,
+        Comp.Face,
         Comp.ActionRow,
     ]
     assert message_chain.chain[1].text == " hi"
-    assert message_chain.chain[2].file == "https://example.com/a.png"
+    assert message_chain.chain[2].id == 7
 
 
 @pytest.mark.asyncio

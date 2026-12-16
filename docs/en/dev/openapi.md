@@ -112,9 +112,8 @@ Supported `type` values (for both `POST /api/v1/chat` and `POST /api/v1/im/messa
 
 `POST /api/v1/chat` only supports the `attachment_id` form above. `POST /api/v1/im/messages` (and its alias `POST /api/v1/im/message`) additionally supports:
 
-- `text` as an alias of `plain`;
-- media parts (`image/record/file/video`) with a direct http(s) `url`;
-- the component `toDict()` wrapped shape (`data` field), and the following outbound components (if the target adapter does not support a component, the adapter handles it or returns the corresponding error):
+- `text` as an alias of `plain`, and `audio` as an alias of `record`;
+- the component `toDict()` wrapped shape (`data` field), and the following outbound components (if the target adapter does not support a component, the adapter handles it or returns the corresponding error; platform-native segments must be sent through plugins, and the error includes the target platform name):
 
 | type | Required Fields | Description |
 | --- | --- | --- |
@@ -136,8 +135,9 @@ Supported `type` values (for both `POST /api/v1/chat` and `POST /api/v1/im/messa
 
 Notes:
 
-- `attachment_id` comes from an existing attachment record, or from `POST /api/v1/file` after uploading an attachment with the `file` scope. The IM endpoint also accepts a direct http(s) media `url`.
+- `attachment_id` comes from an existing attachment record, or from `POST /api/v1/file` after uploading an attachment with the `file` scope. Media parts do not accept external URLs.
 - Message parts use the flat shape (fields next to `type`). The IM endpoint also accepts the component `toDict()` wrapped shape (fields under `data`).
+- `qq`, `name`, and `uin` fields in `at` and `node` parts are validated and reject quotes, angle brackets, `&`, and control characters that could break adapter markup.
 - `reply` cannot be the only segment; at least one content segment (e.g. `plain/image/file/...`) is required.
 - A request with only `reply` or empty content returns an error. Unknown part types or missing required fields return a clear validation error.
 

@@ -6566,26 +6566,58 @@ components:
     MessagePart:
       type: object
       required: [type]
+      description: A WebChat message part used by POST /api/v1/chat.
+      properties:
+        type:
+          type: string
+          enum: [text, plain, image, file, audio, record, video, reply, button_interaction]
+        text:
+          type: string
+        attachment_id:
+          type: string
+          description: Uploaded attachment ID from POST /api/v1/file.
+        filename:
+          type: string
+        stored_filename:
+          type: string
+        mime_type:
+          type: string
+      additionalProperties: true
+
+    ImMessagePart:
+      type: object
+      required: [type]
       description: >-
-        A message part. Flat parts place component fields next to `type`
-        (for example `{"type": "at", "qq": "123"}`); parts copied from a
-        component `toDict()` payload may wrap fields in `data`.
+        A message part for POST /api/v1/im/messages. Flat parts place component
+        fields next to `type` (for example `{"type": "at", "qq": "123"}`); parts
+        copied from a component `toDict()` payload may wrap fields in `data`.
+        Media parts require an uploaded attachment_id. Field sets by type:
+        plain/text -> text; image/record/audio/video/file -> attachment_id,
+        filename; reply -> message_id, selected_text; button_interaction ->
+        callback_data; at -> qq, name; at_all, rps, dice, shake -> no fields;
+        face -> id; poke -> id/qq, poke_type; json -> data; actionrow ->
+        buttons, fallback_text, action_timeout; button -> id, label, action,
+        style; share -> url, title, content, image; location -> lat, lon,
+        title, content; music -> url, audio, title, etc.; contact -> id, etc.;
+        node -> content, name/nickname, uin/user_id; nodes -> nodes; forward ->
+        id. If the target adapter does not support a part, the adapter handles
+        or rejects it; platform-native segments must be sent via plugins.
       properties:
         type:
           type: string
           description: >-
-            Component type. Supported values: plain (alias text), image, record,
-            video, file, reply, button_interaction, at, at_all, face, node,
-            nodes, poke, json, actionrow, button, share, location, music,
-            contact, forward, rps, dice, shake.
+            Component type. Supported values: plain (alias text), image,
+            record (alias audio), video, file, reply, button_interaction, at,
+            at_all, face, node, nodes, poke, json, actionrow, button, share,
+            location, music, contact, forward, rps, dice, shake.
           enum:
             - text
             - plain
             - image
-            - file
             - audio
             - record
             - video
+            - file
             - reply
             - button_interaction
             - at
@@ -6607,18 +6639,94 @@ components:
             - shake
         text:
           type: string
+          description: Text for plain/text parts.
         attachment_id:
           type: string
           description: Uploaded attachment ID for image, record, video and file parts.
-        url:
-          type: string
-          description: HTTP(S) media URL for image, record, video, file and share parts.
         filename:
           type: string
-        stored_filename:
+          description: Optional display filename for media parts.
+        message_id:
           type: string
-        mime_type:
+          description: Quoted message ID for reply parts.
+        selected_text:
           type: string
+          description: Quoted message text preview for reply parts.
+        callback_data:
+          type: string
+          description: Callback payload for button_interaction parts.
+        qq:
+          type: string
+          description: Target user ID for at and poke parts.
+        name:
+          type: string
+          description: Optional display name for at and node parts.
+        nickname:
+          type: string
+          description: Alias of name for node parts.
+        uin:
+          type: string
+          description: Sender user ID for node parts.
+        id:
+          type: string
+          description: Component ID for face, poke, forward, button and related parts.
+        poke_type:
+          type: string
+          description: Poke type for poke parts; defaults to 126.
+        lat:
+          type: number
+          description: Latitude for location parts.
+        lon:
+          type: number
+          description: Longitude for location parts.
+        title:
+          type: string
+          description: Title for share, location and music parts.
+        url:
+          type: string
+          description: Link target for share parts or media link for music parts.
+        content:
+          type: array
+          description: Nested message parts for node parts.
+          items:
+            $ref: "#/components/schemas/ImMessagePart"
+        nodes:
+          type: array
+          description: Forwarded nodes for nodes parts.
+          items:
+            type: object
+            required: [content]
+            properties:
+              content:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ImMessagePart"
+            additionalProperties: true
+        buttons:
+          type: array
+          description: Buttons for actionrow parts.
+          items:
+            type: object
+            required: [id, label, action]
+            properties:
+              id:
+                type: string
+              label:
+                type: string
+              style:
+                type: string
+              action:
+                type: object
+            additionalProperties: true
+        fallback_text:
+          type: string
+          description: Fallback text for actionrow parts.
+        action_timeout:
+          type: number
+          description: Button interaction timeout in seconds for actionrow parts.
+        data:
+          type: object
+          description: JSON card payload for json parts.
       additionalProperties: true
 
     ImMessageRequest:
@@ -6632,7 +6740,7 @@ components:
             - type: string
             - type: array
               items:
-                $ref: "#/components/schemas/MessagePart"
+                $ref: "#/components/schemas/ImMessagePart"
       additionalProperties: false
 
     FileUploadRequest:

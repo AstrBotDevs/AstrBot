@@ -331,9 +331,126 @@ export type HTTPValidationError = {
     detail?: Array<ValidationError>;
 };
 
+/**
+ * A message part for POST /api/v1/im/messages. Flat parts place component fields next to `type` (for example `{"type": "at", "qq": "123"}`); parts copied from a component `toDict()` payload may wrap fields in `data`. Media parts require an uploaded attachment_id. Field sets by type: plain/text -> text; image/record/audio/video/file -> attachment_id, filename; reply -> message_id, selected_text; button_interaction -> callback_data; at -> qq, name; at_all, rps, dice, shake -> no fields; face -> id; poke -> id/qq, poke_type; json -> data; actionrow -> buttons, fallback_text, action_timeout; button -> id, label, action, style; share -> url, title, content, image; location -> lat, lon, title, content; music -> url, audio, title, etc.; contact -> id, etc.; node -> content, name/nickname, uin/user_id; nodes -> nodes; forward -> id. If the target adapter does not support a part, the adapter handles or rejects it; platform-native segments must be sent via plugins.
+ */
+export type ImMessagePart = {
+    /**
+     * Component type. Supported values: plain (alias text), image, record (alias audio), video, file, reply, button_interaction, at, at_all, face, node, nodes, poke, json, actionrow, button, share, location, music, contact, forward, rps, dice, shake.
+     */
+    type: 'text' | 'plain' | 'image' | 'audio' | 'record' | 'video' | 'file' | 'reply' | 'button_interaction' | 'at' | 'at_all' | 'face' | 'node' | 'nodes' | 'poke' | 'json' | 'actionrow' | 'button' | 'share' | 'location' | 'music' | 'contact' | 'forward' | 'rps' | 'dice' | 'shake';
+    /**
+     * Text for plain/text parts.
+     */
+    text?: string;
+    /**
+     * Uploaded attachment ID for image, record, video and file parts.
+     */
+    attachment_id?: string;
+    /**
+     * Optional display filename for media parts.
+     */
+    filename?: string;
+    /**
+     * Quoted message ID for reply parts.
+     */
+    message_id?: string;
+    /**
+     * Quoted message text preview for reply parts.
+     */
+    selected_text?: string;
+    /**
+     * Callback payload for button_interaction parts.
+     */
+    callback_data?: string;
+    /**
+     * Target user ID for at and poke parts.
+     */
+    qq?: string;
+    /**
+     * Optional display name for at and node parts.
+     */
+    name?: string;
+    /**
+     * Alias of name for node parts.
+     */
+    nickname?: string;
+    /**
+     * Sender user ID for node parts.
+     */
+    uin?: string;
+    /**
+     * Component ID for face, poke, forward, button and related parts.
+     */
+    id?: string;
+    /**
+     * Poke type for poke parts; defaults to 126.
+     */
+    poke_type?: string;
+    /**
+     * Latitude for location parts.
+     */
+    lat?: number;
+    /**
+     * Longitude for location parts.
+     */
+    lon?: number;
+    /**
+     * Title for share, location and music parts.
+     */
+    title?: string;
+    /**
+     * Link target for share parts or media link for music parts.
+     */
+    url?: string;
+    /**
+     * Nested message parts for node parts.
+     */
+    content?: Array<ImMessagePart>;
+    /**
+     * Forwarded nodes for nodes parts.
+     */
+    nodes?: Array<{
+        content: Array<ImMessagePart>;
+        [key: string]: unknown | ImMessagePart;
+    }>;
+    /**
+     * Buttons for actionrow parts.
+     */
+    buttons?: Array<{
+        id: string;
+        label: string;
+        style?: string;
+        action: {
+            [key: string]: unknown;
+        };
+        [key: string]: unknown | string;
+    }>;
+    /**
+     * Fallback text for actionrow parts.
+     */
+    fallback_text?: string;
+    /**
+     * Button interaction timeout in seconds for actionrow parts.
+     */
+    action_timeout?: number;
+    /**
+     * JSON card payload for json parts.
+     */
+    data?: {
+        [key: string]: unknown;
+    };
+    [key: string]: unknown | string | number | ImMessagePart;
+};
+
+/**
+ * Component type. Supported values: plain (alias text), image, record (alias audio), video, file, reply, button_interaction, at, at_all, face, node, nodes, poke, json, actionrow, button, share, location, music, contact, forward, rps, dice, shake.
+ */
+export type type = 'text' | 'plain' | 'image' | 'audio' | 'record' | 'video' | 'file' | 'reply' | 'button_interaction' | 'at' | 'at_all' | 'face' | 'node' | 'nodes' | 'poke' | 'json' | 'actionrow' | 'button' | 'share' | 'location' | 'music' | 'contact' | 'forward' | 'rps' | 'dice' | 'shake';
+
 export type ImMessageRequest = {
     umo: string;
-    message: (string | Array<MessagePart>);
+    message: (string | Array<ImMessagePart>);
 };
 
 export type InstalledPlugin = {
@@ -433,32 +550,22 @@ export type McpServerConfig = {
 export type transport = 'stdio' | 'sse' | 'streamable_http';
 
 /**
- * A message part. Flat parts place component fields next to `type` (for example `{"type": "at", "qq": "123"}`); parts copied from a component `toDict()` payload may wrap fields in `data`.
+ * A WebChat message part used by POST /api/v1/chat.
  */
 export type MessagePart = {
-    /**
-     * Component type. Supported values: plain (alias text), image, record, video, file, reply, button_interaction, at, at_all, face, node, nodes, poke, json, actionrow, button, share, location, music, contact, forward, rps, dice, shake.
-     */
-    type: 'text' | 'plain' | 'image' | 'file' | 'audio' | 'record' | 'video' | 'reply' | 'button_interaction' | 'at' | 'at_all' | 'face' | 'node' | 'nodes' | 'poke' | 'json' | 'actionrow' | 'button' | 'share' | 'location' | 'music' | 'contact' | 'forward' | 'rps' | 'dice' | 'shake';
+    type: 'text' | 'plain' | 'image' | 'file' | 'audio' | 'record' | 'video' | 'reply' | 'button_interaction';
     text?: string;
     /**
-     * Uploaded attachment ID for image, record, video and file parts.
+     * Uploaded attachment ID from POST /api/v1/file.
      */
     attachment_id?: string;
-    /**
-     * HTTP(S) media URL for image, record, video, file and share parts.
-     */
-    url?: string;
     filename?: string;
     stored_filename?: string;
     mime_type?: string;
     [key: string]: unknown | string;
 };
 
-/**
- * Component type. Supported values: plain (alias text), image, record, video, file, reply, button_interaction, at, at_all, face, node, nodes, poke, json, actionrow, button, share, location, music, contact, forward, rps, dice, shake.
- */
-export type type = 'text' | 'plain' | 'image' | 'file' | 'audio' | 'record' | 'video' | 'reply' | 'button_interaction' | 'at' | 'at_all' | 'face' | 'node' | 'nodes' | 'poke' | 'json' | 'actionrow' | 'button' | 'share' | 'location' | 'music' | 'contact' | 'forward' | 'rps' | 'dice' | 'shake';
+export type type2 = 'text' | 'plain' | 'image' | 'file' | 'audio' | 'record' | 'video' | 'reply' | 'button_interaction';
 
 export type ModelScopeSyncRequest = {
     access_token?: string;

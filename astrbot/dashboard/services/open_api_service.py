@@ -661,10 +661,13 @@ class OpenApiService:
     def get_chat_configs(self) -> dict:
         return {"configs": self.get_chat_config_list()}
 
-    async def build_message_chain_from_payload(self, message_payload: str | list):
+    async def build_message_chain_from_payload(
+        self, message_payload: str | list, *, platform_name: str | None = None
+    ):
         return await build_im_message_chain_from_payload(
             message_payload,
             get_attachment_by_id=self.db.get_attachment_by_id,
+            platform_name=platform_name,
         )
 
     async def send_message(self, post_data: object) -> None:
@@ -697,7 +700,9 @@ class OpenApiService:
             )
 
         try:
-            message_chain = await self.build_message_chain_from_payload(message_payload)
+            message_chain = await self.build_message_chain_from_payload(
+                message_payload, platform_name=platform_inst.meta().name
+            )
             await platform_inst.send_by_session(session, message_chain)
         except OpenApiServiceError:
             raise

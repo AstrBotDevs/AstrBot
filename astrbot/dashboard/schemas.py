@@ -262,12 +262,12 @@ class ImMessageRequest(OpenModel):
         default=None,
         description=(
             "A plain string or a list of message parts. Supported part types: "
-            "plain/text, image, record, video, file, reply, button_interaction, "
-            "at, at_all, face, node, nodes, poke, json, actionrow, button, share, "
-            "location, music, contact, forward, rps, dice, shake. "
-            "Media parts accept either attachment_id or an http(s) url. "
-            "Parts may use the flat shape (type + fields) or the component "
-            "toDict shape (type + data)."
+            "plain/text, image, record/audio, video, file, reply, "
+            "button_interaction, at, at_all, face, node, nodes, poke, json, "
+            "actionrow, button, share, location, music, contact, forward, rps, "
+            "dice, shake. Media parts reference uploaded attachments through "
+            "attachment_id. Parts may use the flat shape (type + fields) or the "
+            "component toDict shape (type + data)."
         ),
     )
     type: str | None = None

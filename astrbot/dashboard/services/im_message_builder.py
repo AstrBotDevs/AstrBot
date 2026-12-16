@@ -18,14 +18,13 @@ from astrbot.core.db.po import Attachment
 from astrbot.core.message import components as Comp
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.button_interaction import decode_button_callback_async
-from astrbot.core.utils.media_utils import MediaResolver
 
 AttachmentGetter = Callable[[str], Awaitable[Attachment | None]]
 
 _SUPPORTED_PART_TYPE_LABELS = (
     "plain (alias: text)",
     "image",
-    "record",
+    "record (alias: audio)",
     "video",
     "file",
     "reply",
@@ -51,10 +50,9 @@ _SUPPORTED_PART_TYPE_LABELS = (
 
 _TYPE_ALIASES = {
     "text": "plain",
-    "atall": "atall",
-    "buttoninteraction": "buttoninteraction",
-    "actionrow": "actionrow",
+    "audio": "record",
 }
+_MARKUP_UNSAFE_CHARS = frozenset("\"'<>&")
 _SUPPORTED_KINDS = frozenset(
     {
         "plain",
@@ -116,6 +114,42 @@ def _safe_display_filename(filename: Any) -> str:
         PurePosixPath(filename.replace("\\", "/")).name.replace("\x00", "").strip()
     )
     return "" if basename in {"", ".", ".."} else basename
+
+
+def _require_markup_safe(value: Any, label: str) -> str:
+    """Validate values that adapters may interpolate into markup attributes.
+
+    Args:
+        value: Raw field value.
+        label: Human-readable field label for error messages.
+
+    Returns:
+        The value coerced to a string.
+
+    Raises:
+        ValueError: If the value contains markup-breaking or control characters.
+    """
+    text = str(value)
+    if any(ch in _MARKUP_UNSAFE_CHARS or ord(ch) < 32 for ch in text):
+        raise ValueError(f"{label} contains unsupported characters")
+    return text
+
+
+def _component_subtype(fields: dict[str, Any], default: str) -> str:
+    """Resolve a wrapped component's serialized subtype.
+
+    Args:
+        fields: Component fields, possibly from an unwrapped ``toDict()`` payload.
+        default: Fallback subtype when none is provided.
+
+    Returns:
+        The subtype string.
+    """
+    for key in ("_type", "type", "platform"):
+        value = fields.get(key)
+        if value is not None and str(value).strip():
+            return str(value)
+    return default
 
 
 def _require_value(fields: dict[str, Any], key: str, part_type: str) -> Any:
@@ -188,46 +222,28 @@ async def _build_media_component(
     get_attachment_by_id: AttachmentGetter,
 ) -> Comp.BaseMessageComponent:
     attachment_id = fields.get("attachment_id")
-    if attachment_id:
-        attachment = await get_attachment_by_id(str(attachment_id))
-        if not attachment:
-            raise ValueError(f"attachment not found: {attachment_id}")
-        attachment_path = Path(attachment.path)
-        if not attachment_path.exists():
-            raise ValueError(f"file not found: {attachment_path}")
-        file_path_str = str(attachment_path.resolve())
-        if part_type == "image":
-            return Comp.Image.fromFileSystem(file_path_str)
-        if part_type == "record":
-            path_wav = await MediaResolver(
-                file_path_str,
-                media_type="audio",
-                default_suffix=".wav",
-            ).to_path(target_format="wav")
-            return Comp.Record(file=path_wav, url=path_wav)
-        if part_type == "video":
-            return Comp.Video.fromFileSystem(file_path_str)
-        display_name = (
-            _safe_display_filename(fields.get("filename")) or attachment_path.name
+    if not attachment_id:
+        raise ValueError(
+            f"message part #{part_index} ({part_type}) requires attachment_id; "
+            "upload files through POST /api/v1/file first"
         )
-        return Comp.File(name=display_name, file=file_path_str)
-
-    if fields.get("url") is not None:
-        url = _require_http_url(fields, f"message part #{part_index} ({part_type})")
-        if part_type == "image":
-            return Comp.Image.fromURL(url)
-        if part_type == "record":
-            return Comp.Record(file=url, url=url)
-        if part_type == "video":
-            return Comp.Video.fromURL(url)
-        filename = _safe_display_filename(fields.get("filename"))
-        if not filename:
-            filename = PurePosixPath(url.split("?", 1)[0]).name or "file"
-        return Comp.File(name=filename, url=url)
-
-    raise ValueError(
-        f"message part #{part_index} ({part_type}) requires attachment_id or url"
+    attachment = await get_attachment_by_id(str(attachment_id))
+    if not attachment:
+        raise ValueError(f"attachment not found: {attachment_id}")
+    attachment_path = Path(attachment.path)
+    if not attachment_path.exists():
+        raise ValueError(f"file not found: {attachment_path}")
+    file_path_str = str(attachment_path.resolve())
+    if part_type == "image":
+        return Comp.Image.fromFileSystem(file_path_str)
+    if part_type == "record":
+        return Comp.Record.fromFileSystem(file_path_str)
+    if part_type == "video":
+        return Comp.Video.fromFileSystem(file_path_str)
+    display_name = (
+        _safe_display_filename(fields.get("filename")) or attachment_path.name
     )
+    return Comp.File(name=display_name, file=file_path_str)
 
 
 async def _build_node(
@@ -245,10 +261,14 @@ async def _build_node(
         raise ValueError(
             f"message part #{part_index} (node) content has no sendable components"
         )
+    node_name = fields.get("name") or fields.get("nickname") or ""
+    node_uin = fields.get("uin", fields.get("user_id", "0")) or "0"
     kwargs: dict[str, Any] = {
         "content": content,
-        "name": str(fields.get("name") or ""),
-        "uin": str(fields.get("uin", fields.get("user_id", "0")) or "0"),
+        "name": _require_markup_safe(
+            node_name, f"message part #{part_index} (node) name"
+        ),
+        "uin": _require_markup_safe(node_uin, f"message part #{part_index} (node) uin"),
     }
     if fields.get("id") is not None:
         kwargs["id"] = fields["id"]
@@ -320,7 +340,10 @@ async def _build_component(
 
     if kind == "at":
         qq = _require_value(fields, "qq", label)
-        return Comp.At(qq=qq, name=str(fields.get("name") or ""))
+        return Comp.At(
+            qq=_require_markup_safe(qq, f"{label} qq"),
+            name=_require_markup_safe(fields.get("name") or "", f"{label} name"),
+        )
 
     if kind == "atall":
         return Comp.AtAll()
@@ -333,13 +356,22 @@ async def _build_component(
             raise ValueError(f"{label} id must be an integer") from exc
 
     if kind == "poke":
-        poke_type = fields.get("poke_type", fields.get("_type", "126"))
+        poke_type = fields.get("poke_type")
+        if poke_type is None:
+            poke_type = _component_subtype(fields, "126")
         target_id = fields.get("id", fields.get("qq"))
         kwargs = {"poke_type": poke_type}
         if target_id is not None:
             kwargs["id"] = target_id
             kwargs["qq"] = target_id
-        return Comp.Poke(**kwargs)
+        if poke_type in (None, ""):
+            poke_type = "126"
+        component = Comp.Poke(**kwargs)
+        if str(poke_type) not in ("poke", "Poke", "126"):
+            # Pydantic ignores leading-underscore arguments, so keep the
+            # serialized subtype reachable by adapters and toDict().
+            component.__dict__["_type"] = str(poke_type)
+        return component
 
     if kind == "json":
         data = fields.get("data")
@@ -374,9 +406,9 @@ async def _build_component(
             raise ValueError(f"{label} lat/lon must be numbers") from exc
 
     if kind == "music":
-        music_type = fields.get("_type", fields.get("platform", "custom"))
-        return Comp.Music(
-            _type=str(music_type),
+        music_type = _component_subtype(fields, "custom")
+        component = Comp.Music(
+            _type=music_type,
             id=fields.get("id"),
             url=str(fields.get("url") or ""),
             audio=str(fields.get("audio") or ""),
@@ -384,15 +416,19 @@ async def _build_component(
             content=str(fields.get("content") or ""),
             image=str(fields.get("image") or ""),
         )
+        component.__dict__["_type"] = music_type
+        return component
 
     if kind == "contact":
-        contact_type = fields.get("_type", fields.get("platform", "qq"))
+        contact_type = _component_subtype(fields, "qq")
         contact_id = fields.get("id")
         try:
             contact_id = int(contact_id) if contact_id is not None else 0
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{label} id must be an integer") from exc
-        return Comp.Contact(_type=str(contact_type), id=contact_id)
+        component = Comp.Contact(_type=contact_type, id=contact_id)
+        component.__dict__["_type"] = contact_type
+        return component
 
     if kind == "node":
         return await _build_node(fields, part_index, get_attachment_by_id)
@@ -490,6 +526,7 @@ async def build_im_message_chain_from_payload(
     message_payload: str | list,
     *,
     get_attachment_by_id: AttachmentGetter,
+    platform_name: str | None = None,
 ) -> MessageChain:
     """Build a MessageChain for the public IM message endpoint.
 
@@ -498,6 +535,7 @@ async def build_im_message_chain_from_payload(
             may use the flat shape (``{"type": "at", "qq": "123"}``) or the
             component ``toDict`` shape (``{"type": "at", "data": {...}}``).
         get_attachment_by_id: Resolver for uploaded attachment IDs.
+        platform_name: Optional target platform adapter name for clearer errors.
 
     Returns:
         The parsed message chain.
@@ -514,7 +552,18 @@ async def build_im_message_chain_from_payload(
     if not isinstance(message_payload, list):
         raise ValueError("message must be a string or a list of message parts")
 
-    components, has_content = await _build_parts(message_payload, get_attachment_by_id)
+    try:
+        components, has_content = await _build_parts(
+            message_payload, get_attachment_by_id
+        )
+    except ValueError as exc:
+        if platform_name and "has unsupported type" in str(exc):
+            raise ValueError(
+                f"{exc} (target platform: {platform_name}). Message parts only "
+                "cover portable component types; platform-native segments must "
+                "be sent through plugins or adapters that support them."
+            ) from exc
+        raise
     if not components or not has_content:
         raise ValueError("Message content is empty (reply only is not allowed)")
     return MessageChain(chain=components)
