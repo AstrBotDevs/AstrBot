@@ -1,12 +1,4 @@
-"""Per-plugin virtual environments for isolated plugins.
-
-Isolated plugins declare third-party dependencies in pyproject.toml
-([project.dependencies], preferred) or requirements.txt. The bridge creates
-a venv at data/plugin_venvs/{installation}/{fingerprint} with --system-site-packages
-(plugins keep access to the core environment, mirroring in-process
-behavior) and installs the declared dependencies into it. A content hash
-marker skips reinstalls until the declaration changes.
-"""
+"""Install the SDK and plugin dependencies in a private venv per local Runner."""
 
 from __future__ import annotations
 
@@ -18,10 +10,14 @@ import os
 import re
 import shutil
 import sys
-import sysconfig
 import tomllib
+from importlib.metadata import distribution
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
@@ -73,9 +69,21 @@ def resolve_dependency_source(plugin_root: Path) -> Path | None:
     return None
 
 
-def _dependency_plan(source: Path) -> tuple[list[str], str]:
-    """Resolve installer arguments and a cache key independent of the staging path."""
-    if source.name == "pyproject.toml":
+def _dependency_plan(source: Path | None) -> tuple[list[str], str]:
+    """Choose the SDK and dependencies before creating or pruning environments.
+
+    Args:
+        source: Plugin dependency file, or None for an SDK-only environment.
+
+    Returns:
+        Installer arguments and a fingerprint independent of the staging path.
+
+    Raises:
+        ValueError: A dependency declaration has an invalid format.
+    """
+    if source is None:
+        requirements = []
+    elif source.name == "pyproject.toml":
         with source.open("rb") as file:
             requirements = tomllib.load(file)["project"]["dependencies"]
     else:
@@ -88,11 +96,27 @@ def _dependency_plan(source: Path) -> tuple[list[str], str]:
         isinstance(r, str) for r in requirements
     ):
         raise ValueError("Plugin dependencies must be a list of strings")
-    digest = hashlib.sha256(json.dumps(requirements).encode())
+    # Never reuse environments that inherited Core's site-packages.
+    digest = hashlib.sha256(b"isolated-venv-v1")
+    digest.update(json.dumps(requirements).encode())
     digest.update(sys.version.encode())
     digest.update(sys.executable.encode())
     effective: list[str] = []
+    has_sdk = False
     for requirement in requirements:
+        assert source is not None
+        try:
+            parsed = Requirement(requirement)
+        except InvalidRequirement:
+            # Bare wheel paths and URLs are also accepted by the installer.
+            parsed = None
+        if parsed is not None and canonicalize_name(parsed.name) == "astrbot-sdk":
+            if parsed.marker is None or parsed.marker.evaluate():
+                has_sdk = True
+        elif re.fullmatch(
+            r"astrbot_sdk-[^/]+\.whl", Path(urlsplit(requirement).path).name, re.I
+        ):
+            has_sdk = True
         candidate = source.parent / requirement
         # A bundled wheel can change between releases without changing its name.
         if (
@@ -109,6 +133,24 @@ def _dependency_plan(source: Path) -> tuple[list[str], str]:
         ):
             requirement = str(candidate)
         effective.append(requirement)
+
+    if not has_sdk:
+        # The development SDK may only exist at a pinned Git revision. Reuse
+        # its install source, never its site-packages or editable .pth file.
+        sdk = distribution("astrbot-sdk")
+        origin = json.loads(sdk.read_text("direct_url.json") or "{}")
+        vcs = origin.get("vcs_info")
+        if vcs:
+            default_sdk = (
+                f"astrbot-sdk @ {vcs['vcs']}+{origin['url']}@{vcs['commit_id']}"
+            )
+        elif origin:
+            default_sdk = f"astrbot-sdk @ {origin['url']}"
+        else:
+            default_sdk = f"astrbot-sdk=={sdk.version}"
+        effective.append(default_sdk)
+        digest.update(sdk.version.encode())
+        digest.update(default_sdk.encode())
     return effective, digest.hexdigest()
 
 
@@ -120,13 +162,21 @@ def _install_env() -> dict[str, str]:
     for key in (
         "PIP_INDEX_URL",
         "PIP_EXTRA_INDEX_URL",
+        "PIP_FIND_LINKS",
+        "PIP_NO_INDEX",
+        "UV_CACHE_DIR",
+        "UV_DEFAULT_INDEX",
+        "UV_FIND_LINKS",
         "UV_INDEX_URL",
         "UV_EXTRA_INDEX_URL",
+        "UV_NO_INDEX",
+        "UV_OFFLINE",
     ):
         if key in os.environ:
             env[key] = os.environ[key]
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     env["UV_NO_PROGRESS"] = "1"
+    env["UV_LINK_MODE"] = "copy"
     return env
 
 
@@ -180,6 +230,7 @@ async def _install(
                 "install",
                 "--python",
                 str(venv_python),
+                "--",
                 *requirements,
             ],
             cwd,
@@ -191,45 +242,22 @@ async def _install(
     except RuntimeError as exc:
         if "No module named uv" not in str(exc):
             raise
-    # Fallback: stdlib venv pip.
+    # Core's pip can target a new, unseeded venv when uv is unavailable.
     await _run(
-        [str(venv_python), "-I", "-m", "pip", "install", *requirements],
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "pip",
+            "--python",
+            str(venv_python),
+            "install",
+            "--",
+            *requirements,
+        ],
         cwd,
         logger,
     )
-
-
-def _link_core_site_packages(venv_dir: Path) -> None:
-    """Expose the core environment's site-packages inside the plugin venv.
-
-    --system-site-packages only chains the base interpreter's packages; a
-    venv created from another venv does not inherit the parent's. A .pth
-    file adds the running environment's site-packages (including editable
-    installs like astrbot_sdk) at the end of the plugin venv's sys.path, so
-    plugin-installed packages still win on name conflicts.
-    """
-    core_purelib = sysconfig.get_path("purelib")
-    if not core_purelib:
-        return
-    venv_purelib = Path(
-        sysconfig.get_path(
-            "purelib",
-            scheme="venv",
-            vars={"base": str(venv_dir), "platbase": str(venv_dir)},
-        ),
-    )
-    venv_purelib.mkdir(parents=True, exist_ok=True)
-    marker = venv_purelib / "00-astrbot-core.pth"
-    # .pth lines starting with "import" are executed; addsitedir also
-    # processes the .pth files inside (editable installs like astrbot_sdk),
-    # which a plain path entry would not.
-    line = f"import site; site.addsitedir({core_purelib!r})"
-    lines = marker.read_text(encoding="utf-8").splitlines() if marker.is_file() else []
-    if line not in lines:
-        marker.write_text(
-            "\n".join([line, *lines]) + "\n",
-            encoding="utf-8",
-        )
 
 
 async def ensure_plugin_venv(
@@ -237,8 +265,8 @@ async def ensure_plugin_venv(
     logger: logging.Logger | None = None,
     *,
     installation: str | None = None,
-) -> Path | None:
-    """Ensure the plugin venv exists with declared dependencies installed.
+) -> Path:
+    """Ensure the plugin venv contains the SDK and declared dependencies.
 
     Args:
         plugin_root: Plugin directory with pyproject.toml/requirements.txt.
@@ -246,8 +274,7 @@ async def ensure_plugin_venv(
         installation: Final directory name when preparing a staged installation.
 
     Returns:
-        The venv Python executable, or None when the plugin declares no
-        third-party dependencies (the core interpreter is used instead).
+        The Python executable in the plugin's isolated environment.
 
     Raises:
         RuntimeError: Venv creation or dependency installation failed.
@@ -255,11 +282,7 @@ async def ensure_plugin_venv(
     """
     logger = logger or logging.getLogger("astrbot.plugin_venv")
     source = resolve_dependency_source(plugin_root)
-    if source is None:
-        return None
     requirements, fingerprint = _dependency_plan(source)
-    if not requirements:
-        return None
 
     root = _venv_dir(installation if installation is not None else plugin_root.name)
     lock = _venv_locks.setdefault(str(root), asyncio.Lock())
@@ -291,16 +314,20 @@ async def ensure_plugin_venv(
                     "-I",
                     "-m",
                     "venv",
-                    "--system-site-packages",
+                    "--without-pip",
                     str(venv_dir),
                 ],
                 plugin_root,
                 logger,
             )
-            _link_core_site_packages(venv_dir)
             await _install(requirements, plugin_root, python, logger)
             marker.write_text(
-                json.dumps({"fingerprint": fingerprint, "source": source.name}),
+                json.dumps(
+                    {
+                        "fingerprint": fingerprint,
+                        "source": source.name if source else None,
+                    }
+                ),
                 encoding="utf-8",
             )
         except BaseException:
@@ -324,9 +351,8 @@ def prune_plugin_venvs(installation: str, roots: list[Path]) -> None:
         for root in roots:
             if not root.is_dir():
                 return
-            if source := resolve_dependency_source(root):
-                _, fingerprint = _dependency_plan(source)
-                keep.add(fingerprint)
+            _, fingerprint = _dependency_plan(resolve_dependency_source(root))
+            keep.add(fingerprint)
 
         for entry in base.iterdir():
             if (

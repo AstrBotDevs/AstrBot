@@ -42,6 +42,43 @@ def fabricate_wheel(target_dir: Path) -> Path:
 
 
 @pytest.mark.asyncio
+async def test_sdk_only_runner_cannot_import_core_packages(tmp_path, monkeypatch):
+    """Check the live Runner's import path even when the plugin declares no packages."""
+    monkeypatch.setattr(
+        "astrbot.core.star.sdk_bridge.venv.get_astrbot_data_path",
+        lambda: str(tmp_path / "data"),
+    )
+    root = tmp_path / "sdk_only"
+    write_sdk_plugin(
+        root,
+        """
+import os
+import sys
+from importlib.util import find_spec
+from pathlib import Path
+
+import astrbot_sdk
+
+assert Path(sys.prefix) == Path(os.environ["VIRTUAL_ENV"])
+assert Path(astrbot_sdk.__file__).is_relative_to(sys.prefix)
+assert find_spec("astrbot") is None
+assert find_spec("sqlalchemy") is None
+
+class TestPlugin(astrbot_sdk.Star):
+    pass
+""",
+    )
+    bridge = SDKTestPlugin(root, MagicMock())
+    try:
+        await bridge.start()
+        python = await ensure_plugin_venv(root)
+        prune_plugin_venvs(root.name, [root])
+        assert python.is_file()
+    finally:
+        await bridge.stop()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["requirements.txt", "pyproject.toml"])
 async def test_runner_imports_isolated_dependency(tmp_path, monkeypatch, source):
     monkeypatch.setattr(
@@ -54,6 +91,7 @@ async def test_runner_imports_isolated_dependency(tmp_path, monkeypatch, source)
     write_sdk_plugin(
         staged,
         """
+from importlib.util import find_spec
 from astrbot_sdk import Star
 from fake_sdk_dep import VALUE
 
@@ -61,6 +99,7 @@ class TestPlugin(Star):
     def __init__(self, ctx):
         super().__init__(ctx)
         assert VALUE == 42
+        assert find_spec("sqlalchemy") is None
 """,
     )
     declaration = (
@@ -92,7 +131,7 @@ async def test_preflight_warns_outside_core_range(tmp_path, monkeypatch, caplog)
 
     staged = tmp_path / "staged"
     write_sdk_plugin(staged, "raise AssertionError('unexpected plugin import')")
-    monkeypatch.setattr(preflight, "sdk_version", "1.0.0")
+    monkeypatch.setattr(preflight, "SUPPORTED_SDK_VERSIONS", ">=1.0.0")
     monkeypatch.setattr(preflight.logger, "propagate", True)
     await prepare_sdk_installation(staged, installation="installed")
     assert "Host range" in caplog.text
@@ -111,8 +150,6 @@ async def test_failed_upgrade_preserves_previous_environment(tmp_path, monkeypat
     wheel = fabricate_wheel(backup)
     (backup / "requirements.txt").write_text(wheel.name, "utf-8")
     previous = await ensure_plugin_venv(backup, installation=plugin.name)
-    assert previous is not None
-
     broken = plugin / wheel.name
     broken.write_bytes(b"invalid wheel")
     (plugin / "requirements.txt").write_text(broken.name, "utf-8")

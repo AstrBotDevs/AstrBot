@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -128,10 +130,26 @@ class SDKPluginRuntime:
             "on_runner_exit": self._runner_exited,
         }
         if self._external is None:
+            python = await ensure_plugin_venv(self.root, self.host.logger)
+            # Keep the Core checkout off sys.path and use the plugin's Python
+            # when a plugin launches another program by name.
+            core_bin = (
+                Path(sys.executable).parent if sys.prefix != sys.base_prefix else None
+            )
+            search_path = [
+                entry
+                for entry in os.get_exec_path()
+                if entry and Path(entry) != core_bin
+            ]
             self._supervisor = RunnerSupervisor(
                 self.root,
-                python_executable=await ensure_plugin_venv(self.root, self.host.logger),
-                env={"ASTRBOT_SDK_DATA_DIR": str(_asset_root().parent / "plugin_data")},
+                python_executable=python,
+                env={
+                    "ASTRBOT_SDK_DATA_DIR": str(_asset_root().parent / "plugin_data"),
+                    "VIRTUAL_ENV": str(python.parent.parent),
+                    "PATH": os.pathsep.join([str(python.parent), *search_path]),
+                    "PYTHONSAFEPATH": "1",
+                },
                 **options,
             )
         else:
