@@ -31,6 +31,7 @@ from astrbot.dashboard.schemas import (
     PluginInstallDecision,
     PluginInstallRequest,
     PluginLogLevelPayload,
+    PluginRollbackRequest,
     PluginSourceBindRequest,
     PluginSourceRequest,
     PluginUninstallRequest,
@@ -625,6 +626,16 @@ async def install_plugin_from_url(
         ),
         log_label="/api/plugin/install",
     )
+
+
+@router.post("/plugins/{plugin_id}/rollback")
+async def rollback_plugin(
+    plugin_id: str,
+    payload: PluginRollbackRequest,
+    _auth: AuthContext = Depends(require_plugin_scope),
+    service: PluginService = Depends(get_service),
+):
+    return await _run_service(service.rollback_plugin(plugin_id, payload.version))
 
 
 @router.post("/plugins/install/upload")

@@ -614,6 +614,12 @@ class PluginInstallDecision(BaseModel):
     approve: bool = Field(strict=True)
 
 
+class PluginRollbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = Field(min_length=1)
+
+
 class PluginInstallRequest(OpenModel):
     repository: str | None = None
     url: str | None = None

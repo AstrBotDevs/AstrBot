@@ -1327,6 +1327,11 @@ export const pluginApi = {
       openApiV1.installPlugin({ body: { token, approve } }),
     );
   },
+  rollback(pluginId: string, version: string) {
+    return typed<OpenConfig>(
+      openApiV1.rollbackPlugin({ path: { plugin_id: pluginId }, body: { version } }),
+    );
+  },
   update(pluginId: string, body?: OpenConfig) {
     return typed<OpenConfig>(
       openApiV1.updatePlugins({

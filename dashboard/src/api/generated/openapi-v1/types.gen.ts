@@ -2496,6 +2496,23 @@ export type InstallPluginResponse = ((SuccessEnvelope | ErrorEnvelope));
 
 export type InstallPluginError = unknown;
 
+export type RollbackPluginData = {
+    body: {
+        version: string;
+    };
+    path: {
+        plugin_id: string;
+    };
+};
+
+export type RollbackPluginResponse = ((SuccessEnvelope | (ErrorEnvelope & {
+    data?: {
+        permission_review?: PluginPermissionReview;
+    };
+})));
+
+export type RollbackPluginError = unknown;
+
 export type InstallPluginFromGithubData = {
     body: PluginRepositoryInstallRequest;
 };
