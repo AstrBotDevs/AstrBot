@@ -230,8 +230,15 @@ class NetworkRenderStrategy(RenderStrategy):
                             return f"{endpoint}/{ret['data']['id']}"
                         data = await resp.read()
                         ctype = (getattr(resp, "content_type", "") or "").lower()
-                        if not data or ctype.startswith(
-                            ("text/", "application/json", "application/xml")
+                        if (
+                            not data
+                            or ctype.startswith(
+                                ("text/", "application/json", "application/xml")
+                            )
+                            or (
+                                ctype.startswith("application/")
+                                and ctype.endswith(("+json", "+xml"))
+                            )
                         ):
                             raise RuntimeError(
                                 f"Invalid image response (content_type={ctype or 'unknown'}, bytes={len(data)})"
@@ -240,7 +247,7 @@ class NetworkRenderStrategy(RenderStrategy):
                         break
                     if resp.status in T2I_NON_RETRYABLE_STATUS_CODES:
                         non_retryable = RuntimeError(
-                            f"Endpoint {endpoint} rejected request with HTTP {resp.status}"
+                            f"Render endpoint rejected request with HTTP {resp.status}"
                         )
                         break
                     raise RuntimeError(f"HTTP {resp.status}")

@@ -129,8 +129,13 @@ async def download_image_by_url(
             _raise_for_download_status(resp, url)
             data = await resp.read()
             ctype = (getattr(resp, "content_type", "") or "").lower()
-            if not data or ctype.startswith(
-                ("text/", "application/json", "application/xml")
+            if (
+                not data
+                or ctype.startswith(("text/", "application/json", "application/xml"))
+                or (
+                    ctype.startswith("application/")
+                    and ctype.endswith(("+json", "+xml"))
+                )
             ):
                 raise DownloadFileHTTPError(
                     f"Invalid image response from {_safe_url_for_log(url)} "

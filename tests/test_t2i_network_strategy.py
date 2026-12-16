@@ -23,7 +23,7 @@ async def test_download_image_by_url_checks_status_and_post_tls(monkeypatch, tmp
     session = MagicMock()
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
-    session.post.return_value = _resp(429, b'{"err":1}', "application/json")
+    session.post.return_value = _resp(429, b"JPEG", "image/jpeg")
     monkeypatch.setattr(aiohttp, "ClientSession", lambda **kw: session)
 
     with pytest.raises(io_utils.DownloadFileHTTPError):
@@ -46,7 +46,7 @@ async def test_download_image_by_url_checks_status_and_post_tls(monkeypatch, tmp
 @pytest.mark.asyncio
 async def test_network_render_reuses_session_and_fast_fails_413(monkeypatch, tmp_path):
     resps = [
-        _resp(503, b"busy", "text/plain"),
+        _resp(503, b"JPEG", "image/jpeg"),
         _resp(200, b"<html>err</html>", "text/html"),
         _resp(200, b"JPEG", "image/jpeg"),
         _resp(413, b"too large", "text/plain"),
