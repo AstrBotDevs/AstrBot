@@ -942,11 +942,6 @@ class ProviderGoogleGenAI(Provider):
                         f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
                     )
                     system_instruction = None
-                elif "Function calling is not enabled" in e.message:
-                    logger.warning(
-                        f"{model} does not support function calling; removing tools automatically."
-                    )
-                    tools = None
                 elif (
                     "Multi-modal output is not supported" in e.message
                     or "Model does not support the requested response modalities"
@@ -1040,11 +1035,6 @@ class ProviderGoogleGenAI(Provider):
                             f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
                         )
                         system_instruction = None
-                    elif "Function calling is not enabled" in e.message:
-                        logger.warning(
-                            f"{model} does not support function calling; removing tools automatically."
-                        )
-                        tools = None
                     else:
                         raise
                     continue
