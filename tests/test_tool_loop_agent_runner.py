@@ -3585,12 +3585,21 @@ class _StreamingOnlyProvider(MockProvider):
         )
 
 
-class _NoStreamProvider(MockProvider):
+class _NoStreamProvider(Provider):
     """Provider that does not implement text_chat_stream."""
 
     def __init__(self):
-        super().__init__()
+        super().__init__({}, {})
         self.text_calls = 0
+
+    def get_current_key(self) -> str:
+        return "test_key"
+
+    def set_key(self, key: str):
+        pass
+
+    async def get_models(self) -> list[str]:
+        return ["test_model"]
 
     async def text_chat(self, **kwargs) -> LLMResponse:
         self.text_calls += 1
@@ -3599,10 +3608,6 @@ class _NoStreamProvider(MockProvider):
             completion_text="non-stream answer",
             usage=TokenUsage(input_other=10, output=5),
         )
-
-    async def text_chat_stream(self, **kwargs):
-        raise NotImplementedError
-        yield  # pragma: no cover
 
 
 @pytest.mark.asyncio
@@ -3628,6 +3633,9 @@ async def test_non_streaming_request_uses_provider_stream(
     assert assistant[-1].content == [TextPart(text="streamed final answer")]
     # Chunks are drained internally; the caller only sees the completed message.
     assert not [r for r in responses if r.type == "text.delta"]
+    # Request telemetry reports the provider invocation that actually runs.
+    started = [r for r in responses if r.type == "request.started"]
+    assert started and started[0].streaming is True
 
 
 @pytest.mark.asyncio
@@ -3644,12 +3652,14 @@ async def test_non_streaming_request_falls_back_when_stream_unsupported(
         agent_hooks=mock_hooks,
         streaming=False,
     )
-    await collect_events(runner.step_until_done(2))
+    responses = await collect_events(runner.step_until_done(2))
 
     assert provider.text_calls == 1
     assert runner.done()
     assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
     assert assistant[-1].content == [TextPart(text="non-stream answer")]
+    started = [r for r in responses if r.type == "request.started"]
+    assert started and started[0].streaming is False
 
 
 class _SlowThinkingProvider(MockProvider):
