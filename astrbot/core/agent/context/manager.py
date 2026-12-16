@@ -27,6 +27,7 @@ class ContextManager:
         """
         self.config = config
         self.revision = 0
+        self.extra_overhead_tokens: int = 0
 
         self.token_counter = config.custom_token_counter or EstimateTokenCounter()
         self.truncator = ContextTruncator()
@@ -40,11 +41,35 @@ class ContextManager:
                 instruction_text=config.llm_compress_instruction,
                 token_counter=self.token_counter,
                 request_event_emitter=config.request_event_emitter,
+                func_tool=config.llm_compress_func_tool,
             )
         else:
             self.compressor = TruncateByTurnsCompressor(
                 truncate_turns=config.truncate_turns
             )
+
+    def _count_context_tokens(
+        self, messages: list[Message], trusted_token_usage: int = 0
+    ) -> int:
+        """Count context tokens, including extra prompt overhead on the built-in counter.
+
+        Args:
+            messages: Conversation messages to measure.
+            trusted_token_usage: Provider-reported token usage, or 0 when unavailable.
+
+        Returns:
+            Estimated or trusted token count.
+        """
+        if (
+            type(self.token_counter) is EstimateTokenCounter
+            and self.extra_overhead_tokens > 0
+        ):
+            return self.token_counter.count_tokens(
+                messages,
+                trusted_token_usage,
+                extra_overhead_tokens=self.extra_overhead_tokens,
+            )
+        return self.token_counter.count_tokens(messages, trusted_token_usage)
 
     async def process(
         self, messages: list[Message], trusted_token_usage: int = 0
@@ -53,13 +78,14 @@ class ContextManager:
 
         Args:
             messages: The original message list.
+            trusted_token_usage: Provider-reported token usage, or 0 when unavailable.
 
         Returns:
             The processed message list.
         """
         result = messages
         try:
-            # 1. 基于轮次的截断 (Enforce max turns)
+            # 1. Enforce max turns before token-based compression.
             if self.config.enforce_max_turns != -1:
                 result = self.truncator.truncate_by_turns(
                     result,
@@ -81,11 +107,9 @@ class ContextManager:
                         else 0
                     )
 
-            # 2. 基于 token 的压缩
+            # 2. Token-based compression.
             if self.config.max_context_tokens > 0:
-                total_tokens = self.token_counter.count_tokens(
-                    result, trusted_token_usage
-                )
+                total_tokens = self._count_context_tokens(result, trusted_token_usage)
 
                 if self.compressor.should_compress(
                     result, total_tokens, self.config.max_context_tokens
@@ -100,6 +124,69 @@ class ContextManager:
         except Exception as e:
             logger.error(f"Error during context processing: {e}", exc_info=True)
             return result
+
+    async def force_compress(self, messages: list[Message]) -> list[Message]:
+        """Force emergency context compaction after an upstream context-overflow error.
+
+        Runs the configured compressor even when ``max_context_tokens`` is unset
+        or when the previous token usage estimate stayed below the trigger
+        threshold. If the summary call fails or fails to shrink the history,
+        oldest complete rounds are dropped while preserving leading system
+        messages and the latest round.
+
+        Args:
+            messages: Current working messages that overflowed the provider limit.
+
+        Returns:
+            Compacted message list (or the original list if no older rounds exist).
+        """
+        prev_tokens = self._count_context_tokens(messages)
+        compressor_ran = False
+        if self.config.max_context_tokens > 0:
+            compressor_ran = True
+            compacted = await self._run_compression(messages, prev_tokens)
+            if compacted is not messages and (
+                len(compacted) < len(messages)
+                or self._count_context_tokens(compacted) < prev_tokens
+            ):
+                self.revision += 1
+                return compacted
+            # If the provider's true window was smaller than max_context_tokens,
+            # fall through to drop oldest rounds without re-running the compressor.
+            messages = compacted
+
+        first_non_system = next(
+            (i for i, msg in enumerate(messages) if msg.role != "system"),
+            len(messages),
+        )
+        system_messages = messages[:first_non_system]
+        rounds = [
+            [seg for seg in rnd if isinstance(seg, Message)]
+            for rnd in split_into_rounds(messages[first_non_system:])
+        ]
+        if len(rounds) <= 1:
+            return messages
+
+        if not compressor_ran:
+            compressed = await self.compressor(messages)
+            if compressed is not messages and (
+                len(compressed) < len(messages)
+                or self._count_context_tokens(compressed) < prev_tokens
+            ):
+                self.revision += 1
+                return compressed
+
+        # Summary failed or did not shrink; drop the oldest half of rounds while
+        # keeping at least the latest round intact.
+        drop_count = max(1, len(rounds) // 2)
+        if len(rounds) - drop_count < 1:
+            drop_count = len(rounds) - 1
+        self.revision += 1
+        logger.warning(
+            "Emergency context compaction dropped %d oldest round(s) after overflow.",
+            drop_count,
+        )
+        return system_messages + [msg for rnd in rounds[drop_count:] for msg in rnd]
 
     async def _run_compression(
         self, messages: list[Message], prev_tokens: int
@@ -135,7 +222,7 @@ class ContextManager:
             )
 
         # double check
-        local_tokens = self.token_counter.count_tokens(messages)
+        local_tokens = self._count_context_tokens(messages)
         unchanged = messages == original_messages
         scale = (
             prev_tokens / local_tokens
@@ -147,12 +234,23 @@ class ContextManager:
         )
 
         # calculate compress rate
-        compress_rate = (tokens_after_summary / self.config.max_context_tokens) * 100
-        logger.info(
-            f"Compress completed."
-            f" {prev_tokens} -> {tokens_after_summary} tokens,"
-            f" compression rate: {compress_rate:.2f}%.",
-        )
+        before_count = max(0, prev_tokens)
+        after_count = max(0, tokens_after_summary)
+        budget_limit = max(0, self.config.max_context_tokens)
+        if budget_limit > 0:
+            compress_rate = (after_count / budget_limit) * 100
+            logger.info(
+                "Compress completed. %d -> %d tokens, compression rate: %.2f%%.",
+                before_count,
+                after_count,
+                compress_rate,
+            )
+        else:
+            logger.info(
+                "Compress completed. %d -> %d tokens.",
+                before_count,
+                after_count,
+            )
 
         # last check
         if not self.compressor.should_compress(
@@ -195,7 +293,7 @@ class ContextManager:
                 messages = system_messages + [
                     msg for rnd in rounds[dropped_rounds:] for msg in rnd
                 ]
-                remaining_local = self.token_counter.count_tokens(messages)
+                remaining_local = self._count_context_tokens(messages)
             if scale > 1.0:
                 tokens = int(remaining_local * scale)
             elif unchanged and prev_tokens > local_tokens == 0:

@@ -52,7 +52,7 @@ from astrbot.core.provider.provider import Provider
 from astrbot.core.utils.async_generator import iterate_in_task
 from astrbot.core.utils.event_id import new_event_id
 
-from ..context.compressor import ContextCompressor
+from ..context.compressor import ContextCompressor, LLMSummaryCompressor
 from ..context.config import ContextConfig
 from ..context.manager import ContextManager
 from ..context.token_counter import EstimateTokenCounter, TokenCounter
@@ -125,6 +125,47 @@ class _ModelInterruptedBySteering(Exception):
     """Restart generation within the current step using queued steering input."""
 
 
+class _ContextOverflowRetry(Exception):
+    """Trigger one emergency compaction pass after an upstream context-limit error."""
+
+
+_CONTEXT_OVERFLOW_MARKERS: tuple[str, ...] = (
+    "input token count exceeds",
+    "exceeds the maximum number of tokens",
+    "context_length_exceeded",
+    "maximum context length",
+    "prompt is too long",
+    "token limit exceeded",
+    "too many tokens",
+    "request too large",
+)
+
+
+def _is_context_overflow_error(
+    exc: BaseException | None = None,
+    message: str | None = None,
+) -> bool:
+    """Return True when an exception or provider error indicates context overflow.
+
+    Args:
+        exc: Optional exception raised by the provider SDK.
+        message: Optional error message string (e.g. from ``LLMResponse.completion_text``).
+
+    Returns:
+        True when the status code (if present) is 400/413 and the error text
+        matches a known context-window overflow indicator.
+    """
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        status_code = getattr(exc, "code", None)
+    if isinstance(status_code, int) and status_code not in (400, 413):
+        return False
+    text = (message if message is not None else str(exc or "")).lower()
+    if not text:
+        return False
+    return any(marker in text for marker in _CONTEXT_OVERFLOW_MARKERS)
+
+
 ToolExecutorResultT = T.TypeVar("ToolExecutorResultT")
 AwaitableResultT = T.TypeVar("AwaitableResultT")
 
@@ -136,6 +177,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     EMPTY_OUTPUT_RETRY_ATTEMPTS = 3
     EMPTY_OUTPUT_RETRY_WAIT_MIN_S = 1
     EMPTY_OUTPUT_RETRY_WAIT_MAX_S = 4
+    SUSPECT_USAGE_WARN_INTERVAL_S = 300.0
+    SUSPECT_USAGE_WARN_CACHE_MAX = 256
+    _suspect_usage_warn_at: T.ClassVar[dict[tuple[str, str], float]] = {}
     USER_INTERRUPTION_REQUEST = "Stop output."
     USER_INTERRUPTION_MESSAGE = "Output stopped."
     MAX_STEPS_REACHED_PROMPT = (
@@ -317,27 +361,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.tool_result_overflow_dir = tool_result_overflow_dir
         self.read_tool = read_tool
         self._tool_result_token_counter = EstimateTokenCounter()
-        self.request_context_manager_config = ContextConfig(
-            # <=0 disables token-based guarding.
-            max_context_tokens=(
-                max_context_tokens
-                if max_context_tokens is not None
-                else provider.provider_config.get("max_context_tokens", 0)
-            ),
-            # Enforce max turns before token-based guarding.
-            enforce_max_turns=self.enforce_max_turns,
-            truncate_turns=self.truncate_turns,
-            llm_compress_instruction=self.llm_compress_instruction,
-            llm_compress_keep_recent_ratio=self.llm_compress_keep_recent_ratio,
-            llm_compress_provider=self.llm_compress_provider,
-            custom_token_counter=self.custom_token_counter,
-            custom_compressor=self.custom_compressor,
-            request_event_emitter=conversation_event_sink,
-        )
-        self.request_context_manager = ContextManager(
-            self.request_context_manager_config
-        )
-
         self.provider = provider
         self._primary_provider = provider
         self._trusted_token_usage_valid = True
@@ -357,6 +380,42 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             self.fallback_providers.append(fallback_provider)
             if fallback_id:
                 seen_provider_ids.add(fallback_id)
+        self.tool_schema_mode = tool_schema_mode
+        self._light_tool_set: ToolSet | None = None
+        self._tool_schema_param_set: ToolSet | None = None
+        self._last_reported_input_tokens: int | None = None
+        self._last_effective_input_tokens: int | None = None
+        self._pending_appended_tokens: int = 0
+        self._cached_tool_overhead_key: tuple[int, int] | None = None
+        self._cached_tool_overhead_tokens: int = 0
+        self.request_context_manager_config = ContextConfig(
+            # <=0 disables token-based guarding.
+            max_context_tokens=(
+                max_context_tokens
+                if max_context_tokens is not None
+                else provider.provider_config.get("max_context_tokens", 0)
+            ),
+            # Enforce max turns before token-based guarding.
+            enforce_max_turns=self.enforce_max_turns,
+            truncate_turns=self.truncate_turns,
+            llm_compress_instruction=self.llm_compress_instruction,
+            llm_compress_keep_recent_ratio=self.llm_compress_keep_recent_ratio,
+            llm_compress_provider=self.llm_compress_provider,
+            custom_token_counter=self.custom_token_counter,
+            custom_compressor=self.custom_compressor,
+            request_event_emitter=conversation_event_sink,
+            llm_compress_func_tool=(
+                self._func_tool_for_provider()
+                if (
+                    self.llm_compress_provider is None
+                    or self.llm_compress_provider is self.provider
+                )
+                else None
+            ),
+        )
+        self.request_context_manager = ContextManager(
+            self.request_context_manager_config
+        )
         self.final_llm_resp = None
         self._state = AgentState.IDLE
         self.tool_executor = tool_executor
@@ -377,10 +436,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self._step_budget_max: int | None = None
         self._step_budget_used = 0
         self._step_budget_notified: set[int] = set()
-
-        self.tool_schema_mode = tool_schema_mode
-        self._light_tool_set: ToolSet | None = None
-        self._tool_schema_param_set: ToolSet | None = None
 
         # append existing messages in the run context
         messages = load_messages(request.contexts or [])
@@ -794,6 +849,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self,
         *,
         trusted_token_usage: int = 0,
+        allow_overflow_retry: bool = False,
     ) -> T.AsyncGenerator[LLMResponse, None]:
         """Wrap _iter_llm_responses with provider fallback handling."""
         if not self.run_context.messages:
@@ -915,6 +971,20 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                             continue
 
                                         if resp.role == "err" and not has_stream_output:
+                                            if (
+                                                allow_overflow_retry
+                                                and _is_context_overflow_error(
+                                                    message=resp.completion_text
+                                                )
+                                            ):
+                                                logger.warning(
+                                                    "Chat Model %s returned context-overflow error; "
+                                                    "triggering emergency compaction retry.",
+                                                    candidate_label,
+                                                )
+                                                raise _ContextOverflowRetry(
+                                                    resp.completion_text or ""
+                                                )
                                             if primary_failure is None:
                                                 primary_failure = (
                                                     candidate_label,
@@ -950,9 +1020,25 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 raise
                         if self._is_stop_requested():
                             return
-                except (_ModelInterruptedBySteering, ConversationPersistenceError):
+                except (
+                    _ModelInterruptedBySteering,
+                    _ContextOverflowRetry,
+                    ConversationPersistenceError,
+                ):
                     raise
                 except Exception as exc:  # noqa: BLE001
+                    if (
+                        allow_overflow_retry
+                        and not stream_emitted
+                        and _is_context_overflow_error(exc)
+                    ):
+                        logger.warning(
+                            "Chat Model %s raised context-overflow error (%s); "
+                            "triggering emergency compaction retry.",
+                            candidate_label,
+                            exc,
+                        )
+                        raise _ContextOverflowRetry(str(exc)) from exc
                     if primary_failure is None:
                         primary_failure = (candidate_label, exc)
                     logger.warning(
@@ -1340,6 +1426,37 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if not completed or self.done():
                 await self._finish_run()
 
+    def _should_warn_suspect_usage(self) -> bool:
+        """Rate-limit suspect token-usage warnings per provider and session."""
+        provider_cfg = getattr(self.provider, "provider_config", None)
+        provider_id = (
+            str(provider_cfg.get("id", "")) if isinstance(provider_cfg, dict) else ""
+        )
+        conv = getattr(self.req, "conversation", None)
+        session_key = str(
+            getattr(conv, "cid", None) or getattr(self.req, "session_id", None) or ""
+        )
+        key = (provider_id, session_key)
+        now = time.monotonic()
+        cache = ToolLoopAgentRunner._suspect_usage_warn_at
+        last_warn_at = cache.get(key)
+        if (
+            last_warn_at is not None
+            and now - last_warn_at < self.SUSPECT_USAGE_WARN_INTERVAL_S
+        ):
+            return False
+        if key in cache:
+            del cache[key]
+        elif len(cache) >= self.SUSPECT_USAGE_WARN_CACHE_MAX:
+            cutoff = now - self.SUSPECT_USAGE_WARN_INTERVAL_S
+            expired = [k for k, ts in cache.items() if ts <= cutoff]
+            for k in expired:
+                del cache[k]
+            if len(cache) >= self.SUSPECT_USAGE_WARN_CACHE_MAX:
+                cache.pop(next(iter(cache)), None)
+        cache[key] = now
+        return True
+
     async def _step(self) -> T.AsyncGenerator[RunnerEventPayload | AgentResponse, None]:
         """Process a single step of the agent.
         This method should return the result of the step.
@@ -1355,6 +1472,36 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             await self._finalize_aborted_step()
             return
         await self._append_pending_follow_ups()
+
+        # Keep summary compressor aligned with the exact active wire tools
+        # (including deferred/light tool sets) and measure schema token overhead.
+        wire_tools = self._func_tool_for_provider()
+        if isinstance(
+            self.request_context_manager.compressor, LLMSummaryCompressor
+        ) and (
+            self.llm_compress_provider is None
+            or self.llm_compress_provider is self.provider
+        ):
+            self.request_context_manager.compressor.func_tool = wire_tools
+        tool_overhead = 0
+        if wire_tools is not None and not wire_tools.empty():
+            cache_key = (id(wire_tools), len(wire_tools.tools))
+            if self._cached_tool_overhead_key == cache_key:
+                tool_overhead = self._cached_tool_overhead_tokens
+            else:
+                try:
+                    schema_json = json.dumps(
+                        wire_tools.openai_schema(),
+                        ensure_ascii=False,
+                    )
+                    tool_overhead = self._tool_result_token_counter._estimate_tokens(
+                        schema_json
+                    )
+                except Exception:
+                    tool_overhead = 0
+                self._cached_tool_overhead_key = cache_key
+                self._cached_tool_overhead_tokens = tool_overhead
+        self.request_context_manager.extra_overhead_tokens = tool_overhead
 
         # Process request-time context before sending it to the provider.
         raw_token_usage = (
@@ -1375,91 +1522,232 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             await self._finalize_aborted_step()
             return
         self.run_context.messages = processed_messages
-        compacted = (
+        compacted_before_call = (
             processed_messages is not previous_messages
             or self.request_context_manager.revision != context_revision
         )
         if processed_messages != previous_snapshot:
             self._trusted_token_usage_valid = False
-        if self._conversation_event_sink is not None and compacted:
-            yield self._context_response(reason="compaction", origin="system")
+        if compacted_before_call:
+            self._last_reported_input_tokens = None
+            self._last_effective_input_tokens = None
+            self._pending_appended_tokens = 0
+            if self._conversation_event_sink is not None:
+                yield self._context_response(reason="compaction", origin="system")
         self._simple_print_message_role("[AftCompact]", self.run_context.messages)
 
-        async with aclosing(
-            self._iter_llm_responses_with_fallback(
-                trusted_token_usage=(
-                    raw_token_usage if self._trusted_token_usage_valid else 0
-                )
-            )
-        ) as responses:
-            async for llm_response in responses:
-                if llm_response.is_chunk:
-                    if self.stats.time_to_first_token == 0:
-                        self.stats.time_to_first_token = (
-                            time.time() - self.stats.start_time
-                        )
+        primary_provider = self.provider
+        for overflow_attempt in range(2):
+            try:
+                async with aclosing(
+                    self._iter_llm_responses_with_fallback(
+                        trusted_token_usage=(
+                            raw_token_usage if self._trusted_token_usage_valid else 0
+                        ),
+                        allow_overflow_retry=overflow_attempt == 0,
+                    )
+                ) as responses:
+                    async for llm_response in responses:
+                        if llm_response.is_chunk:
+                            if self.stats.time_to_first_token == 0:
+                                self.stats.time_to_first_token = (
+                                    time.time() - self.stats.start_time
+                                )
 
-                    content = []
-                    if llm_response.reasoning_content:
-                        content.append(
-                            ReasoningOutput(text=llm_response.reasoning_content)
-                        )
-                    if llm_response.result_chain:
-                        content.extend(content_from_chain(llm_response.result_chain))
-                    elif llm_response.completion_text:
-                        content.append(PlainOutput(text=llm_response.completion_text))
-                    for reasoning in (True, False):
-                        text = "".join(
-                            part.text or ""
-                            for part in content
-                            if isinstance(
-                                part, ReasoningOutput if reasoning else PlainOutput
-                            )
-                        )
-                        if not text or self._message_closed:
+                            content = []
+                            if llm_response.reasoning_content:
+                                content.append(
+                                    ReasoningOutput(text=llm_response.reasoning_content)
+                                )
+                            if llm_response.result_chain:
+                                content.extend(
+                                    content_from_chain(llm_response.result_chain)
+                                )
+                            elif llm_response.completion_text:
+                                content.append(
+                                    PlainOutput(text=llm_response.completion_text)
+                                )
+                            for reasoning in (True, False):
+                                text = "".join(
+                                    part.text or ""
+                                    for part in content
+                                    if isinstance(
+                                        part,
+                                        ReasoningOutput if reasoning else PlainOutput,
+                                    )
+                                )
+                                if not text or self._message_closed:
+                                    continue
+                                key = "reasoning" if reasoning else "plain"
+                                if key not in self._message_indices:
+                                    self._message_indices[key] = len(
+                                        self._message_parts
+                                    )
+                                    self._message_parts.append(
+                                        ReasoningOutput(text="")
+                                        if reasoning
+                                        else PlainOutput(text="")
+                                    )
+                                index = self._message_indices[key]
+                                accumulated = (
+                                    self._message_parts[index].text or ""
+                                ) + text
+                                self._message_parts[index] = (
+                                    ReasoningOutput(text=accumulated)
+                                    if reasoning
+                                    else PlainOutput(text=accumulated)
+                                )
+                                event_type = ReasoningDelta if reasoning else TextDelta
+                                yield event_type(
+                                    message_id=self._message_id,
+                                    part_index=index,
+                                    text=text,
+                                )
+                            if self._is_stop_requested():
+                                break
                             continue
-                        key = "reasoning" if reasoning else "plain"
-                        if key not in self._message_indices:
-                            self._message_indices[key] = len(self._message_parts)
-                            self._message_parts.append(
-                                ReasoningOutput(text="")
-                                if reasoning
-                                else PlainOutput(text="")
-                            )
-                        index = self._message_indices[key]
-                        accumulated = (self._message_parts[index].text or "") + text
-                        self._message_parts[index] = (
-                            ReasoningOutput(text=accumulated)
-                            if reasoning
-                            else PlainOutput(text=accumulated)
-                        )
-                        event_type = ReasoningDelta if reasoning else TextDelta
-                        yield event_type(
-                            message_id=self._message_id, part_index=index, text=text
-                        )
-                    if self._is_stop_requested():
-                        break
-                    continue
-                llm_resp_result = llm_response
+                        llm_resp_result = llm_response
 
-                # Chunk responses have already continued above. A missing usage report
-                # means the latest context occupancy is unknown.
-                self.stats.current_context_tokens = 0
-                if llm_response.usage:
-                    # Keep cumulative usage for billing and expose the latest request
-                    # input separately for context-window occupancy displays.
-                    self._trusted_token_usage_valid = True
-                    self.stats.token_usage += llm_response.usage
-                    self.stats.current_context_tokens = llm_response.usage.input
+                        # Chunk responses have already continued above. A missing usage report
+                        # means the latest context occupancy is unknown.
+                        self.stats.current_context_tokens = 0
+                        if llm_response.usage:
+                            # Keep cumulative usage for billing and expose the latest request
+                            # input separately for context-window occupancy displays.
+                            self._trusted_token_usage_valid = True
+                            self.stats.token_usage += llm_response.usage
+                            reported_input = llm_response.usage.input
+                            reported_context = (
+                                llm_response.context_token_usage
+                                if llm_response.context_token_usage is not None
+                                else llm_response.usage.total
+                            )
+                            local_est = self._tool_result_token_counter.count_tokens(
+                                self.run_context.messages,
+                                extra_overhead_tokens=tool_overhead,
+                            )
+                            has_generated_output = bool(
+                                (llm_response.completion_text or "").strip()
+                                or (llm_response.reasoning_content or "").strip()
+                                or llm_response.tools_call_name
+                            )
+                            zero_output_suspect = (
+                                has_generated_output and llm_response.usage.output == 0
+                            )
+                            non_monotonic_suspect = (
+                                self._last_reported_input_tokens is not None
+                                and self._pending_appended_tokens >= 256
+                                and reported_input <= self._last_reported_input_tokens
+                            )
+                            underreport_suspect = (
+                                local_est >= 2048 and reported_context < local_est * 0.5
+                            )
+                            if (
+                                zero_output_suspect
+                                or non_monotonic_suspect
+                                or underreport_suspect
+                            ):
+                                monotonic_floor = (
+                                    (
+                                        max(
+                                            self._last_reported_input_tokens,
+                                            self._last_effective_input_tokens or 0,
+                                        )
+                                        + self._pending_appended_tokens
+                                    )
+                                    if non_monotonic_suspect
+                                    and self._last_reported_input_tokens is not None
+                                    else 0
+                                )
+                                guarded_input = max(
+                                    reported_input, local_est, monotonic_floor
+                                )
+                                guarded_context = max(
+                                    reported_context, local_est, monotonic_floor
+                                )
+                                if (
+                                    guarded_context > reported_context
+                                    or guarded_input > reported_input
+                                ):
+                                    log_fn = (
+                                        logger.warning
+                                        if self._should_warn_suspect_usage()
+                                        else logger.debug
+                                    )
+                                    reported_in = max(0, reported_input)
+                                    reported_out = max(0, llm_response.usage.output)
+                                    estimated_count = max(0, local_est)
+                                    pending_count = max(
+                                        0, self._pending_appended_tokens
+                                    )
+                                    guarded_count = max(0, guarded_context)
+                                    log_fn(
+                                        "Suspect provider token usage (reported_input=%d, "
+                                        "reported_output=%d, local_est=%d, pending_appended=%d); "
+                                        "guarding context occupancy at %d tokens.",
+                                        reported_in,
+                                        reported_out,
+                                        estimated_count,
+                                        pending_count,
+                                        guarded_count,
+                                    )
+                                if guarded_context > reported_context:
+                                    llm_response.context_token_usage = guarded_context
+                                self.stats.current_context_tokens = guarded_input
+                                self._last_effective_input_tokens = guarded_input
+                                if self.req.conversation:
+                                    self.req.conversation.token_usage = guarded_context
+                            else:
+                                self.stats.current_context_tokens = reported_input
+                                self._last_effective_input_tokens = reported_input
+                                if self.req.conversation:
+                                    self.req.conversation.token_usage = reported_context
+                            self._last_reported_input_tokens = reported_input
+                            self._pending_appended_tokens = 0
+                        # Preserve legacy statistics for history and plugin readers.
+                        self.stats.end_time = time.time()
+                        break  # got final response
+                break
+            except _ContextOverflowRetry as overflow_exc:
+                self.provider = primary_provider
+                force_compress = getattr(
+                    self.request_context_manager, "force_compress", None
+                )
+                if not callable(force_compress):
+                    llm_resp_result = LLMResponse(
+                        role="err",
+                        completion_text=f"Context overflow: {overflow_exc}",
+                    )
+                    break
+                before_messages = self.run_context.messages
+                before_revision = self.request_context_manager.revision
+                compacted_messages = await self._await_or_stop(
+                    force_compress(before_messages)
+                )
+                if compacted_messages is None:
+                    await self._finalize_aborted_step()
+                    return
+                if (
+                    len(compacted_messages) < len(before_messages)
+                    or self.request_context_manager.revision != before_revision
+                ):
+                    self.run_context.messages = compacted_messages
+                    self._trusted_token_usage_valid = False
+                    self._last_reported_input_tokens = None
+                    self._last_effective_input_tokens = None
+                    self._pending_appended_tokens = 0
                     if self.req.conversation:
-                        self.req.conversation.token_usage = (
-                            llm_response.context_token_usage
-                            if llm_response.context_token_usage is not None
-                            else llm_response.usage.total
+                        self.req.conversation.token_usage = 0
+                    if self._conversation_event_sink is not None:
+                        yield self._context_response(
+                            reason="compaction", origin="system"
                         )
-                # Preserve legacy statistics for history and plugin readers.
-                self.stats.end_time = time.time()
-                break  # got final response
+                    continue
+                llm_resp_result = LLMResponse(
+                    role="err",
+                    completion_text=f"Context overflow after emergency compaction: {overflow_exc}",
+                )
+                break
 
         if self._is_stop_requested():
             await self._finalize_aborted_step()
@@ -1554,6 +1842,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             await self._append_context_messages(
                 [tool_call_message], record_response=True
             )
+            self._pending_appended_tokens += (
+                self._tool_result_token_counter.count_tokens([tool_call_message])
+            )
 
             tool_call_result_blocks = []
             image_parts: list[ContentPart] = []
@@ -1622,11 +1913,17 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 tool_calls_result=tool_call_result_blocks,
             )
             await self._append_context_messages(tool_call_result_blocks)
+            self._pending_appended_tokens += (
+                self._tool_result_token_counter.count_tokens(tool_call_result_blocks)
+            )
 
             if image_parts:
                 image_message = Message(role="user", content=image_parts)
                 image_message._turn_continuation = True
                 await self._append_context_messages([image_message])
+                self._pending_appended_tokens += (
+                    self._tool_result_token_counter.count_tokens([image_message])
+                )
 
             self.req.append_tool_calls_result(tool_calls_result)
 

@@ -1,8 +1,19 @@
 import json
 import re
-from typing import Protocol, runtime_checkable
+import time
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from ..message import AudioURLPart, ImageURLPart, Message, TextPart, ThinkPart
+
+if TYPE_CHECKING:
+    from astrbot import logger
+else:
+    try:
+        from astrbot import logger
+    except ImportError:
+        import logging
+
+        logger = logging.getLogger("astrbot")
 
 
 @runtime_checkable
@@ -53,27 +64,53 @@ class EstimateTokenCounter:
     are all counted so that the context compressor can trigger in time.
     """
 
-    def count_tokens(
-        self, messages: list[Message], trusted_token_usage: int = 0
-    ) -> int:
-        if trusted_token_usage > 0:
-            return trusted_token_usage
+    _UNDERREPORT_RATIO: float = 0.5
+    _UNDERREPORT_MIN_TEXT_TOKENS: int = 512
+    _UNDERREPORT_MIN_TOTAL_TOKENS: int = 2048
+    _UNDERREPORT_WARN_INTERVAL_S: float = 60.0
+    _last_underreport_warn_at: float = 0.0
 
-        total = 0
+    def count_tokens(
+        self,
+        messages: list[Message],
+        trusted_token_usage: int = 0,
+        extra_overhead_tokens: int = 0,
+    ) -> int:
+        """Count tokens in ``messages`` with a guarded floor against under-reporting.
+
+        When an upstream provider or relay severely under-reports
+        ``trusted_token_usage`` relative to the local estimate (for example,
+        counting only plain text while omitting tool calls, tool results, or
+        tool schemas), fall back to ``max(trusted_token_usage, local_est)`` so
+        context compaction still triggers before hitting API context limits.
+
+        Args:
+            messages: Conversation messages to measure.
+            trusted_token_usage: Provider-reported prompt/context token count,
+                or 0 when unavailable.
+            extra_overhead_tokens: Additional estimated prompt overhead not
+                represented in ``messages`` (such as active tool schemas or a
+                separately supplied system prompt).
+
+        Returns:
+            Guarded total token count estimate.
+        """
+        text_and_tool_total = max(0, int(extra_overhead_tokens))
+        media_total = 0
         for msg in messages:
             content = msg.content
             if isinstance(content, str):
-                total += self._estimate_tokens(content)
+                text_and_tool_total += self._estimate_tokens(content)
             elif isinstance(content, list):
                 for part in content:
                     if isinstance(part, TextPart):
-                        total += self._estimate_tokens(part.text)
+                        text_and_tool_total += self._estimate_tokens(part.text)
                     elif isinstance(part, ThinkPart):
-                        total += self._estimate_tokens(part.think)
+                        text_and_tool_total += self._estimate_tokens(part.think)
                     elif isinstance(part, ImageURLPart):
-                        total += IMAGE_TOKEN_ESTIMATE
+                        media_total += IMAGE_TOKEN_ESTIMATE
                     elif isinstance(part, AudioURLPart):
-                        total += AUDIO_TOKEN_ESTIMATE
+                        media_total += AUDIO_TOKEN_ESTIMATE
 
             if msg.tool_calls:
                 for tc in msg.tool_calls:
@@ -81,9 +118,42 @@ class EstimateTokenCounter:
                         tc if isinstance(tc, dict) else tc.model_dump(),
                         ensure_ascii=False,
                     )
-                    total += self._estimate_tokens(tc_str)
+                    text_and_tool_total += self._estimate_tokens(tc_str)
 
-        return total
+        local_est = text_and_tool_total + media_total
+
+        if trusted_token_usage > 0:
+            # Small single-image turns may legitimately bill far fewer API
+            # tokens than IMAGE_TOKEN_ESTIMATE. Only override severely
+            # under-reported counts once text/tool or total size is substantial.
+            substantial_local = (
+                text_and_tool_total >= self._UNDERREPORT_MIN_TEXT_TOKENS
+                or local_est >= self._UNDERREPORT_MIN_TOTAL_TOKENS
+            )
+            if (
+                substantial_local
+                and trusted_token_usage < local_est * self._UNDERREPORT_RATIO
+            ):
+                now = time.monotonic()
+                if (
+                    now - self._last_underreport_warn_at
+                    >= self._UNDERREPORT_WARN_INTERVAL_S
+                ):
+                    self._last_underreport_warn_at = now
+                    reported_count = max(0, trusted_token_usage)
+                    estimated_count = max(0, local_est)
+                    guarded_count = max(reported_count, estimated_count)
+                    logger.warning(
+                        "Provider reported suspiciously low token usage (%d vs local estimate %d); "
+                        "using guarded lower bound %d for context tracking.",
+                        reported_count,
+                        estimated_count,
+                        guarded_count,
+                    )
+                return max(trusted_token_usage, local_est)
+            return trusted_token_usage
+
+        return local_est
 
     def _estimate_tokens(self, text: str) -> int:
         if text.isascii():
