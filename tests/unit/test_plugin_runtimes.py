@@ -612,6 +612,129 @@ async def test_in_process_preview_waits_for_confirmation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("broken_schema", [False, True])
+async def test_disabled_native_upgrade_stays_disabled_until_enabled(
+    manager, resource_preferences, tmp_path, broken_schema
+):
+    """Switching runtimes must not run a disabled plugin, even after reload."""
+    root = Path(manager.plugin_store_path) / "plugin_test"
+    root.mkdir()
+    (root / "metadata.yaml").write_text(
+        "name: plugin_test\nauthor: AstrBot\nversion: 1.0.0\ndesc: Native\n", "utf-8"
+    )
+    (root / "main.py").write_text(
+        """from astrbot.api.star import Star, StarTools
+class Main(Star):
+    async def initialize(self):
+        (StarTools.get_data_dir() / "saved").write_text("native")
+""",
+        "utf-8",
+    )
+    assert await manager.load() == (True, None)
+    await manager.turn_off_plugin("plugin_test")
+    marker = tmp_path / "started"
+    source = tmp_path / "test"
+    write_sdk_plugin(
+        source,
+        f"""from pathlib import Path
+from astrbot_sdk import Star, lifecycle
+
+class TestPlugin(Star):
+    @lifecycle.startup
+    async def start(self):
+        assert (self.context.data_dir / "saved").read_text() == "native"
+        Path({str(marker)!r}).touch()
+""",
+    )
+    manifest = source / "metadata.yaml"
+    manifest.write_text(manifest.read_text("utf-8").replace("1.0.0", "2.0.0"), "utf-8")
+    if broken_schema:
+        (source / "_conf_schema.json").write_text("{", "utf-8")
+    archive = shutil.make_archive(
+        str(tmp_path / "release"), "zip", tmp_path, source.name
+    )
+    pending = await manager.install_plugin_from_file(archive, preview=True)
+    with pending.directory:
+        if broken_schema:
+            with pytest.raises(PluginInstallError, match="已恢复原版本"):
+                await manager.confirm_plugin_install(pending)
+            original = "data.plugins.plugin_test.main"
+            assert await resource_preferences.global_get("inactivated_plugins") == [
+                original
+            ]
+            assert not star_map[original].activated and not marker.exists()
+            return
+        await manager.confirm_plugin_install(pending)
+    path = "sdk_bridge.plugin_test"
+    assert not marker.exists()
+    assert await resource_preferences.global_get("inactivated_plugins") == [path]
+    assert await manager.reload() == (True, None)
+    current = star_map[path]
+    assert (
+        current.version == "2.0.0" and not current.activated and not current.initialized
+    )
+    assert path not in manager._runtimes and not marker.exists()
+    await manager.turn_on_plugin(current.name)
+    assert marker.exists() and star_map[path].initialized
+    assert await resource_preferences.global_get("inactivated_plugins") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late_failure", [False, True])
+async def test_native_update_isolated_from_broken_external_config(
+    manager, tmp_path, monkeypatch, late_failure
+):
+    """Disk, registrations and live runtime must agree after commit or rollback."""
+    root = Path(manager.plugin_store_path) / "native"
+    root.mkdir()
+    manifest = "name: native\nauthor: AstrBot\nversion: 1.0.0\ndesc: Native\n"
+    (root / "metadata.yaml").write_text(manifest, "utf-8")
+    (root / "main.py").write_text(
+        "from astrbot.api.star import Star\nclass Main(Star): pass\n", "utf-8"
+    )
+    assert await manager.load() == (True, None)
+    (Path(manager.plugin_config_path) / "sdk_bridge_external.json").write_text(
+        "{", "utf-8"
+    )
+    source = tmp_path / "native"
+    source.mkdir()
+    (source / "metadata.yaml").write_text(manifest.replace("1.0.0", "2.0.0"), "utf-8")
+    stopped = tmp_path / "stopped"
+    (source / "main.py").write_text(
+        "from pathlib import Path\nfrom astrbot.api.star import Star\n"
+        f"class Main(Star):\n    async def terminate(self):\n        Path({str(stopped)!r}).touch()\n",
+        "utf-8",
+    )
+    archive = shutil.make_archive(
+        str(tmp_path / "upgrade"), "zip", tmp_path, source.name
+    )
+    path = "data.plugins.native.main"
+    if late_failure:
+        load = manager.load
+
+        async def fail_after_start(**kwargs):
+            result = await load(**kwargs)
+            if star_map[path].version == "2.0.0":
+                return False, "late load failure"
+            return result
+
+        monkeypatch.setattr(manager, "load", fail_after_start)
+        with pytest.raises(Exception, match="late load failure"):
+            await manager.install_plugin_from_file(archive)
+        assert stopped.exists()
+    else:
+        await manager.install_plugin_from_file(archive)
+        assert await manager.reload("native") == (True, None)
+        assert not (await manager.load())[0]
+    (current,) = star_registry
+    assert star_map[path] is current is manager._runtimes[path].metadata
+    assert current.initialized and current.version == (
+        "1.0.0" if late_failure else "2.0.0"
+    )
+    assert current.version in (root / "metadata.yaml").read_text("utf-8")
+
+
+@pytest.mark.asyncio
 async def test_sdk_upload_approval_and_upgrade(manager: PluginManager, tmp_path):
     """Approve the archive once, then upgrade with the same permissions."""
     source = tmp_path / "approved"

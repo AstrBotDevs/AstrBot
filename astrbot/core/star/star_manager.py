@@ -1730,13 +1730,22 @@ class PluginManager:
 
         has_load_error = False
         plugin_modules = list(plugin_modules)
-        try:
-            plugin_modules.extend(
-                self._external_modules({module["pname"] for module in plugin_modules})
+        installations = {module["pname"] for module in plugin_modules}
+        # Local installs and reloads do not depend on the external listener.
+        if specified_module_path:
+            prefix = f"{_BRIDGE_MODULE_PREFIX}."
+            include_external = (
+                specified_module_path.startswith(prefix)
+                and specified_module_path.removeprefix(prefix) not in installations
             )
-        except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
-            logger.error("Invalid external SDK configuration: %s", exc)
-            has_load_error = True
+        else:
+            include_external = specified_dir_name not in installations
+        if include_external:
+            try:
+                plugin_modules.extend(self._external_modules(installations))
+            except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+                logger.error("Invalid external SDK configuration: %s", exc)
+                has_load_error = True
 
         candidates = self._plan_plugin_loads(
             plugin_modules,
@@ -3094,6 +3103,7 @@ class PluginManager:
                 backup_complete = False
                 keep_backup = False
                 previous_failure = self.failed_plugin_dict.get(dir_name)
+                previous_disabled = None
                 try:
                     if plugin:
                         try:
@@ -3113,31 +3123,58 @@ class PluginManager:
                     remove_dir(str(target_plugin_path))
                     shutil.move(desti_dir, str(target_plugin_path))
                     desti_dir = str(target_plugin_path)
+                    # The reviewed identity and installation are unchanged, but
+                    # the SDK uses a new module path for the activation switch.
+                    if (
+                        sdk
+                        and plugin is not None
+                        and plugin.root_dir_name == dir_name
+                        and plugin.runtime_kind is PluginRuntimeKind.IN_PROCESS
+                        and not plugin.activated
+                    ):
+                        previous_disabled = await sp.global_get(
+                            "inactivated_plugins", []
+                        )
+                        new_path = f"{_BRIDGE_MODULE_PREFIX}.{dir_name}"
+                        disabled = [
+                            path
+                            for path in previous_disabled
+                            if path != plugin.module_path
+                        ]
+                        if new_path not in disabled:
+                            disabled.append(new_path)
+                        await sp.global_put("inactivated_plugins", disabled)
                     success, error_message = await self.load(
                         specified_dir_name=dir_name,
                         ignore_version_check=ignore_version_check,
                     )
-                    if not success or (
-                        (sdk or failed_dir_name is not None)
-                        and not any(
-                            star.root_dir_name == dir_name
-                            and not star.reserved
-                            and (not sdk or not star.activated or star.initialized)
-                            for star in self.context.get_all_stars()
-                        )
+                    if not success or not any(
+                        star.root_dir_name == dir_name
+                        and not star.reserved
+                        and (plugin is None or star.activated == plugin.activated)
+                        and (not sdk or not star.activated or star.initialized)
+                        for star in self.context.get_all_stars()
                     ):
                         raise Exception(error_message or f"更新插件 {dir_name} 失败。")
                     keep_backup = False
                 except BaseException as install_error:
                     restored = False
                     try:
-                        if sdk:
-                            # A late load failure can leave a live replacement in the runtime map.
-                            replacement = self._runtimes.get(
-                                f"{_BRIDGE_MODULE_PREFIX}.{dir_name}"
-                            )
-                            if replacement is not None:
-                                await self._terminate_plugin(replacement.metadata)
+                        # A late failure may leave either runtime running. Stop it
+                        # before removing its registrations and loading the backup.
+                        for runtime in list(self._runtimes.values()):
+                            replacement = runtime.metadata
+                            if (
+                                replacement.reserved
+                                or replacement.root_dir_name != dir_name
+                            ):
+                                continue
+                            try:
+                                await self._terminate_plugin(replacement)
+                            except Exception:
+                                logger.exception(
+                                    "Failed to stop replacement for %s", dir_name
+                                )
                         self._cleanup_plugin_state(dir_name)
                         if backup_complete:
                             if target_plugin_path.exists():
@@ -3145,6 +3182,10 @@ class PluginManager:
                             shutil.copytree(
                                 backup_path, target_plugin_path, symlinks=True
                             )
+                            if previous_disabled is not None:
+                                await sp.global_put(
+                                    "inactivated_plugins", previous_disabled
+                                )
                             if sdk:
                                 restore_sdk_config(
                                     backup_dir / "config.json", config_path
@@ -3164,9 +3205,11 @@ class PluginManager:
                                     plugin.name
                                 )
                                 restored = bool(
-                                    restored_plugin
+                                    restored
+                                    and restored_plugin
                                     and restored_plugin.plugin_id == plugin.plugin_id
                                     and restored_plugin.root_dir_name == dir_name
+                                    and restored_plugin.activated == plugin.activated
                                     and (
                                         not plugin.activated
                                         or restored_plugin.initialized
