@@ -699,7 +699,7 @@ async def test_gemini_tool_rejection_reaches_caller(streaming, choice):
         },
         {"role": "tool", "tool_call_id": "call_1", "content": "done"},
     ]
-    with pytest.raises(APIError, match="Function calling is not enabled"):
+    with pytest.raises(APIError, match="Function calling is not enabled") as exc_info:
         if streaming:
             async for _ in provider.text_chat_stream(
                 contexts=contexts, func_tool=tools, tool_choice=choice
@@ -709,6 +709,7 @@ async def test_gemini_tool_rejection_reaches_caller(streaming, choice):
             await provider.text_chat(
                 contexts=contexts, func_tool=tools, tool_choice=choice
             )
+    assert exc_info.value is error
     query.assert_awaited_once()
     request = query.await_args.kwargs
     assert request["contents"][-1].parts[0].function_response.id == "call_1"

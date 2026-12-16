@@ -573,6 +573,9 @@ def test_forced_tool_choice_skips_thinking_only_for_that_request(choice, thinkin
     provider.thinking_config = thinking
     forced = {"tool_choice": provider._normalize_tool_choice(choice)}
     provider._apply_thinking_config(forced)
+    assert forced["tool_choice"] == (
+        {"type": "any"} if choice == "required" else {"type": "tool", "name": "lookup"}
+    )
     assert "thinking" not in forced
     assert "output_config" not in forced
 
