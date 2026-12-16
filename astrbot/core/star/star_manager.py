@@ -1797,21 +1797,16 @@ class PluginManager:
                     plugin_disabled = is_plugin_disabled(path, metadata.plugin_id)
 
                     if not plugin_disabled:
-                        # 只有没有禁用插件时才实例化插件类
-                        if plugin_config:
-                            try:
-                                obj = plugin_cls(
-                                    context=self.context,
-                                    config=plugin_config,
-                                )  # 实例化插件类
-                            except TypeError as _:
-                                obj = plugin_cls(
-                                    context=self.context,
-                                )  # 实例化插件类
-                        else:
-                            obj = plugin_cls(
-                                context=self.context,
-                            )  # 实例化插件类
+                        with plugin_scope(metadata.plugin_id):
+                            if plugin_config:
+                                try:
+                                    obj = plugin_cls(
+                                        context=self.context, config=plugin_config
+                                    )
+                                except TypeError:
+                                    obj = plugin_cls(context=self.context)
+                            else:
+                                obj = plugin_cls(context=self.context)
 
                     plugin_logger = logging.LoggerAdapter(
                         logger, {"plugin_name": metadata.name or root_dir_name}
