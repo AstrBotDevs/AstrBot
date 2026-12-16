@@ -60,6 +60,10 @@ async def test_gemini_thinking_level_is_serialized_on_every_request(provider, mo
             },
         ),
         ("gemini-4-argon", {"custom_extra_body": {"reasoning_effort": "xhigh"}}),
+        (
+            "gemini-3.1-pro-preview",
+            {"custom_extra_body": {"reasoning_effort": "minimal"}},
+        ),
         ("gemini-3.8-flash", {"gm_thinking_config": {"level": "MINIMAL"}}),
     ],
 )

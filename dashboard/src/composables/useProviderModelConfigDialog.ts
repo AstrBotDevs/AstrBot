@@ -15,6 +15,7 @@ interface UseProviderModelConfigDialogOptions {
 
 const GEMINI_3_DEFAULT_REASONING_LEVELS = ['auto', 'minimal', 'low', 'medium', 'high']
 const GEMINI_3_REASONING_LEVELS = {
+  'gemini-3.1-pro-preview': ['auto', 'low', 'medium', 'high'],
   'gemini-3.5-flash-lite': ['auto', 'minimal', 'low', 'medium', 'high'],
   'gemini-3.8-flash': ['auto', 'low', 'medium', 'high']
 }

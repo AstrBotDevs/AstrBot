@@ -2750,6 +2750,9 @@ CONFIG_METADATA_2 = {
                             },
                         },
                     },
+                    # Keep the removed legacy key invisible so saved Gemini configs
+                    # do not render a raw fallback input in the dashboard.
+                    "gm_thinking_config": {"invisible": True},
                     "anth_thinking_config": {
                         "description": "思考配置",
                         "type": "object",

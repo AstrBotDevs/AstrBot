@@ -38,6 +38,7 @@ from .request_retry import retry_provider_request
 
 GEMINI_3_FALLBACK_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
 GEMINI_3_THINKING_LEVELS = {
+    "gemini-3.1-pro-preview": ("LOW", "MEDIUM", "HIGH"),
     "gemini-3.5-flash-lite": ("MINIMAL", "LOW", "MEDIUM", "HIGH"),
     "gemini-3.8-flash": ("LOW", "MEDIUM", "HIGH"),
 }
