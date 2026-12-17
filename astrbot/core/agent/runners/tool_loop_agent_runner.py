@@ -163,6 +163,27 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     REPEATED_TOOL_NOTICE_L2_THRESHOLD = 4
     REPEATED_TOOL_NOTICE_L3_THRESHOLD = 5
     MALFORMED_TOOL_NAME_PLACEHOLDER = "__malformed_tool_name__"
+    STEERING_ADJUSTMENT_REMINDER = (
+        "\n<system_reminder>\n"
+        "This is a steer for the current turn. If it changes your plan, "
+        "first explain the adjustment in 1–2 sentences of user-visible text, "
+        "then continue.\n"
+        "</system_reminder>"
+    )
+    _FLOATED_TEMP_CONTEXT_OPEN = (
+        '<active_turn_context_carryover kind="tool_continuation" new_user_message="false">\n'
+        "[System Note: Same-turn context carryover — NOT a new user message or a new @mention. "
+        "The user has NOT spoken again after your tool call. "
+        "The temporary scene/speaker metadata below belongs to the turn-opening user message above; "
+        "continue answering that original request with the tool results.]\n"
+    )
+    _FLOATED_TEMP_CONTEXT_OPEN_WITH_STEERING = (
+        '<active_turn_context_carryover kind="tool_continuation_with_steering">\n'
+        "[System Note: Same-turn context carryover — the temporary scene/speaker metadata below "
+        "belongs to the turn-opening user message above, not to the user's new steering follow-up "
+        "in this message. Address the steering follow-up while retaining that turn-opening context.]\n"
+    )
+    _FLOATED_TEMP_CONTEXT_CLOSE = "\n</active_turn_context_carryover>"
     REPEATED_TOOL_NOTICE_L1_TEMPLATE = (
         "\n\n[SYSTEM NOTICE] By the way, you have executed the same tool "
         "`{tool_name}` with the same arguments {streak} times consecutively. "
@@ -603,7 +624,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         """
         request_id = new_event_id()
         await self._flush_pending_response()
-        payload["contexts"] = self._sanitize_contexts_for_provider(contexts)
+        payload["contexts"] = self._sanitize_contexts_for_provider(
+            self._float_temporary_parts_to_tail(contexts)
+        )
         if self._events.active:
             if completed := self._finish_message():
                 await self._events.emit(completed)
@@ -1009,6 +1032,329 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             if not succeeded:
                 self.provider = initial_provider
 
+    @classmethod
+    def _is_turn_opening_user_message(cls, item: T.Any) -> bool:
+        """Return True for a persisted user message that opens a turn."""
+        if isinstance(item, Message):
+            return (
+                item.role == "user"
+                and not item._turn_continuation
+                and not item._no_save
+            )
+        if isinstance(item, dict):
+            return (
+                item.get("role") == "user"
+                and not item.get("_turn_continuation")
+                and not item.get("_no_save")
+            )
+        return False
+
+    @classmethod
+    def _should_float_temp_part(cls, part: T.Any) -> bool:
+        """Return False for one-shot transient reminders that expire once consumed."""
+        if isinstance(part, ContentPart):
+            if getattr(part, "_float_in_tool_loop", True) is False:
+                return False
+            if (
+                isinstance(part, TextPart)
+                and part.text == cls.STEERING_ADJUSTMENT_REMINDER
+            ):
+                return False
+            return True
+        if isinstance(part, dict):
+            if part.get("_float_in_tool_loop") is False:
+                return False
+            if (
+                part.get("type") == "text"
+                and part.get("text") == cls.STEERING_ADJUSTMENT_REMINDER
+            ):
+                return False
+            return True
+        return True
+
+    @classmethod
+    def _is_steering_follow_up_message(cls, item: T.Any) -> bool:
+        """Return True when a tail user message carries a new user steering follow-up."""
+        if isinstance(item, Message):
+            if item.role != "user" or item._no_save:
+                return False
+            content = item.content
+            is_continuation = bool(item._turn_continuation)
+        elif isinstance(item, dict):
+            if item.get("role") != "user" or item.get("_no_save"):
+                return False
+            content = item.get("content")
+            is_continuation = bool(item.get("_turn_continuation"))
+        else:
+            return False
+
+        max_steps_text = cls.MAX_STEPS_REACHED_PROMPT.strip()
+        if isinstance(content, str):
+            stripped = content.strip()
+            if not stripped:
+                return False
+            if cls.STEERING_ADJUSTMENT_REMINDER in content:
+                return True
+            return (
+                is_continuation
+                and stripped != max_steps_text
+                and not stripped.startswith("[Image from tool ")
+            )
+
+        if not isinstance(content, list):
+            return False
+
+        has_user_follow_up_text = False
+        for part in content:
+            if isinstance(part, TextPart):
+                if part.text == cls.STEERING_ADJUSTMENT_REMINDER:
+                    return True
+                if not getattr(part, "_no_save", False):
+                    stripped = part.text.strip()
+                    if (
+                        stripped
+                        and stripped != max_steps_text
+                        and not stripped.startswith("[Image from tool ")
+                    ):
+                        has_user_follow_up_text = True
+            elif isinstance(part, dict) and part.get("type") == "text":
+                text = part.get("text")
+                if isinstance(text, str):
+                    if text == cls.STEERING_ADJUSTMENT_REMINDER:
+                        return True
+                    if not part.get("_no_save"):
+                        stripped = text.strip()
+                        if (
+                            stripped
+                            and stripped != max_steps_text
+                            and not stripped.startswith("[Image from tool ")
+                        ):
+                            has_user_follow_up_text = True
+
+        return is_continuation and has_user_follow_up_text
+
+    @classmethod
+    def _wrap_floated_parts(
+        cls,
+        floated_parts: list[T.Any],
+        *,
+        as_dicts: bool,
+        has_steering_follow_up: bool = False,
+    ) -> list[T.Any]:
+        """Wrap floated temporary parts in a paired same-turn carryover envelope.
+
+        Preserves multimodal parts (e.g. ``ImageURLPart``, ``AudioURLPart``)
+        intact between the opening and closing ``_no_save`` text delimiters.
+        """
+        open_text = (
+            cls._FLOATED_TEMP_CONTEXT_OPEN_WITH_STEERING
+            if has_steering_follow_up
+            else cls._FLOATED_TEMP_CONTEXT_OPEN
+        )
+        if as_dicts:
+            open_part: dict[str, T.Any] = {
+                "type": "text",
+                "text": open_text,
+                "_no_save": True,
+            }
+            close_part: dict[str, T.Any] = {
+                "type": "text",
+                "text": cls._FLOATED_TEMP_CONTEXT_CLOSE,
+                "_no_save": True,
+            }
+            normalized_dicts: list[T.Any] = []
+            for part in floated_parts:
+                if isinstance(part, ContentPart):
+                    normalized_dicts.append(part.model_dump_for_context())
+                elif isinstance(part, dict):
+                    part_copy = {
+                        k: v for k, v in part.items() if k != "_float_in_tool_loop"
+                    }
+                    part_copy["_no_save"] = True
+                    normalized_dicts.append(part_copy)
+                else:
+                    normalized_dicts.append(part)
+            return [open_part, *normalized_dicts, close_part]
+
+        open_msg_part = TextPart(text=open_text).mark_as_temp()
+        close_msg_part = TextPart(text=cls._FLOATED_TEMP_CONTEXT_CLOSE).mark_as_temp()
+        normalized_parts: list[T.Any] = [
+            ContentPart.model_validate(part) if isinstance(part, dict) else part
+            for part in floated_parts
+        ]
+        return [open_msg_part, *normalized_parts, close_msg_part]
+
+    @classmethod
+    def _float_temporary_parts_to_tail(
+        cls,
+        contexts: list[Message] | list[dict[str, T.Any]],
+    ) -> list[Message] | list[dict[str, T.Any]]:
+        """Isolate active-turn temporary user parts at the message tail for tool loops.
+
+        During multi-step tool turns (R2..Rn), temporary ``_no_save`` parts attached
+        to earlier user messages in the active turn sit between the persisted user
+        prompt and the subsequent tool call/result chain. Because those parts are
+        stripped when the next turn reloads history, leaving them mid-prefix
+        invalidates the entire post-user KV-cache prefix. Floating them to the tail
+        inside a paired carryover envelope keeps the persisted prefix byte-identical
+        between R2..Rn and Turn T+1 while making clear to the model that the
+        carried-over metadata is not a new user message or @mention.
+
+        Args:
+            contexts: Outgoing messages for a single provider request.
+
+        Returns:
+            Either ``contexts`` unchanged when no floating is needed, or a shallow
+            projected list with active-turn temporary user parts relocated to the
+            tail inside the carryover envelope.
+        """
+        if len(contexts) < 2:
+            return contexts
+
+        last_tool_or_assistant = -1
+        for idx in range(len(contexts) - 1, -1, -1):
+            item = contexts[idx]
+            role = item.role if isinstance(item, Message) else item.get("role")
+            if role in ("assistant", "tool"):
+                last_tool_or_assistant = idx
+                break
+        if last_tool_or_assistant <= 0:
+            return contexts
+
+        turn_start_idx = -1
+        for idx in range(len(contexts) - 1, -1, -1):
+            if cls._is_turn_opening_user_message(contexts[idx]):
+                turn_start_idx = idx
+                break
+        if turn_start_idx < 0 or turn_start_idx >= last_tool_or_assistant:
+            return contexts
+
+        floated_parts: list[T.Any] = []
+        projected: list[T.Any] = []
+        changed = False
+        uses_dicts = any(isinstance(item, dict) for item in contexts)
+
+        for idx, item in enumerate(contexts):
+            if turn_start_idx <= idx < last_tool_or_assistant:
+                if (
+                    isinstance(item, Message)
+                    and item.role == "user"
+                    and not item._no_save
+                    and isinstance(item.content, list)
+                ):
+                    kept = [
+                        p for p in item.content if not getattr(p, "_no_save", False)
+                    ]
+                    temp = [p for p in item.content if getattr(p, "_no_save", False)]
+                    if kept and temp:
+                        cloned = item.model_copy(update={"content": kept})
+                        cloned._no_save = item._no_save
+                        cloned._turn_continuation = item._turn_continuation
+                        projected.append(cloned)
+                        floated_parts.extend(
+                            p for p in temp if cls._should_float_temp_part(p)
+                        )
+                        changed = True
+                        continue
+                elif (
+                    isinstance(item, dict)
+                    and item.get("role") == "user"
+                    and not item.get("_no_save")
+                    and isinstance(item.get("content"), list)
+                ):
+                    parts = item["content"]
+                    kept = [
+                        p
+                        for p in parts
+                        if not (
+                            p.get("_no_save")
+                            if isinstance(p, dict)
+                            else getattr(p, "_no_save", False)
+                        )
+                    ]
+                    temp = [
+                        p
+                        for p in parts
+                        if (
+                            p.get("_no_save")
+                            if isinstance(p, dict)
+                            else getattr(p, "_no_save", False)
+                        )
+                    ]
+                    if kept and temp:
+                        projected.append({**item, "content": kept})
+                        floated_parts.extend(
+                            p for p in temp if cls._should_float_temp_part(p)
+                        )
+                        changed = True
+                        continue
+            projected.append(item)
+
+        if not changed:
+            return contexts
+        if not floated_parts:
+            return projected
+
+        tail = projected[-1]
+        tail_is_steering = cls._is_steering_follow_up_message(tail)
+        if isinstance(tail, Message) and tail.role == "user":
+            wrapped = cls._wrap_floated_parts(
+                floated_parts,
+                as_dicts=False,
+                has_steering_follow_up=tail_is_steering,
+            )
+            if isinstance(tail.content, list):
+                merged_content = [*tail.content, *wrapped]
+            elif isinstance(tail.content, str):
+                merged_content = (
+                    [TextPart(text=tail.content), *wrapped]
+                    if tail.content
+                    else list(wrapped)
+                )
+            else:
+                merged_content = list(wrapped)
+            cloned_tail = tail.model_copy(update={"content": merged_content})
+            cloned_tail._no_save = tail._no_save
+            cloned_tail._turn_continuation = tail._turn_continuation
+            projected[-1] = cloned_tail
+        elif isinstance(tail, dict) and tail.get("role") == "user":
+            wrapped_dicts = cls._wrap_floated_parts(
+                floated_parts,
+                as_dicts=True,
+                has_steering_follow_up=tail_is_steering,
+            )
+            tail_content = tail.get("content")
+            if isinstance(tail_content, list):
+                merged_dicts = [*tail_content, *wrapped_dicts]
+            elif isinstance(tail_content, str):
+                merged_dicts = (
+                    [{"type": "text", "text": tail_content}, *wrapped_dicts]
+                    if tail_content
+                    else list(wrapped_dicts)
+                )
+            else:
+                merged_dicts = list(wrapped_dicts)
+            projected[-1] = {**tail, "content": merged_dicts}
+        elif uses_dicts:
+            projected.append(
+                {
+                    "role": "user",
+                    "content": cls._wrap_floated_parts(floated_parts, as_dicts=True),
+                    "_no_save": True,
+                    "_turn_continuation": True,
+                }
+            )
+        else:
+            tail_msg = Message(
+                role="user",
+                content=cls._wrap_floated_parts(floated_parts, as_dicts=False),
+            )
+            tail_msg._no_save = True
+            tail_msg._turn_continuation = True
+            projected.append(tail_msg)
+
+        return projected
+
     def _sanitize_contexts_for_provider(
         self,
         contexts: list[Message] | list[dict[str, T.Any]],
@@ -1087,17 +1433,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             content.append(TextPart(text=("\n" if index else "") + ticket.text))
             if ticket.temp_text:
                 content.append(TextPart(text=ticket.temp_text).mark_as_temp())
-        content.append(
-            TextPart(
-                text=(
-                    "\n<system_reminder>\n"
-                    "This is a steer for the current turn. If it changes your plan, "
-                    "first explain the adjustment in 1–2 sentences of user-visible text, "
-                    "then continue.\n"
-                    "</system_reminder>"
-                )
-            ).mark_as_temp()
-        )
+        content.append(TextPart(text=self.STEERING_ADJUSTMENT_REMINDER).mark_as_temp())
         message = Message(role="user", content=content)
         message._turn_continuation = True
         await self._append_context_messages([message])

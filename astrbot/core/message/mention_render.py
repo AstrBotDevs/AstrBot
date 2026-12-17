@@ -64,7 +64,7 @@ def render_mention_body(
 def _self_reminder_text(event: AstrMessageEvent, label: str) -> str:
     self_id = str(event.get_self_id() or "")
     return (
-        f"<system_reminder>@{label} refers to you "
+        f"<system_reminder>In the user message above, @{label} refers to you "
         f"(Your ID: {self_id}).</system_reminder>"
     )
 
