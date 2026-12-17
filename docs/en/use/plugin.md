@@ -71,7 +71,9 @@ The dialog groups SDK permissions under **Special permissions** and **Basic perm
 
 AstrBot waits for confirmation before installing dependencies or starting the plugin. Going back, cancelling, or leaving the decision unanswered for ten minutes discards the staged package.
 
-Each local SDK plugin runs in its own process and Python virtual environment. AstrBot installs the SDK and the plugin's dependencies there. By default, the SDK version matches Core's. The first installation may need network access to download packages missing from the local cache. After installation, check **Installed** for loading errors.
+AstrBot installs the SDK and dependencies for local SDK plugins. By default, the SDK version matches Core's. The first installation may need network access to download packages missing from the local cache. After installation, check **Installed** for loading errors.
+
+At startup or during a full reload, AstrBot can group local Python SDK plugins that have compatible dependencies and request only basic permissions. Up to five plugins share a Runner process and Python virtual environment. If one plugin blocks the event loop or crashes the process, the others in its group are affected. A plugin installed, updated, or reloaded individually starts in a dedicated Runner.
 
 If the plugin card is marked **Failed to load**, read the error on the card and follow the [troubleshooting advice](#troubleshooting).
 
@@ -100,7 +102,7 @@ The market is a place to discover and install community plugins. Installed plugi
 The market provides search and sorting. Category options come from the selected market source. Beginners can usually use the **default plugin source**. If needed, use plugin source management to add or switch custom sources. A source determines the plugin list you browse; adding a source does not install all its plugins.
 
 ::: warning Understand the source before installing
-Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. In-process plugins share Core's Python environment. A local SDK plugin's virtual environment isolates Python packages, but the plugin can still access files and networks allowed by the operating system. Agent local isolation settings apply to agent execution and do not automatically restrict plugin code.
+Install plugins from sources you trust. Inclusion in the market does not guarantee stability or security. In-process plugins share Core's Python environment. Each local SDK group keeps its Python packages separate from Core and other groups. Plugins can still access files and networks allowed by the operating system. Agent local isolation settings apply to agent execution and do not automatically restrict plugin code.
 :::
 
 For authors, **Submit My Extension** at the bottom of the market opens the [AstrBot Cloud publishing page](https://cloud.astrbot.app/publish). See [Publishing Plugins](../dev/star/plugin-publish.md) for the full process.
@@ -173,6 +175,8 @@ On the **Installed** page, you can:
 | Delete | Uninstall a plugin. The dialog lets you separately choose whether to also delete its configuration and persistent data. |
 
 Plugins with an available update are listed first so you can handle them before anything else; they return to their original position once updated.
+
+Disabled local plugins stay disabled across updates and restarts. This also applies when an update changes the entry point or switches from in-process to SDK execution, provided the installation directory, author, and plugin name stay the same. Until you enable the plugin, AstrBot defers importing in-process plugins with complete metadata and skips Runner startup for disabled SDK plugins.
 
 Local SDK updates require confirmation for new permissions, scope changes, or optional permissions that become required. You can skip individual plugins during batch updates. The old version continues running while AstrBot prepares the new dependencies. If calls are still active at switch time, retry when the plugin is idle. If the new version fails to load, AstrBot attempts to restore the original version and settings.
 
