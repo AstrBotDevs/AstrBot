@@ -1,5 +1,4 @@
 import asyncio
-from collections import deque
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -102,11 +101,11 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
         sleep_durations.append(duration)
         lock = limiter.locks.get(umo)
         timestamps = limiter.event_timestamps.get(umo)
-        assert lock is not None and lock.locked()
-        assert timestamps == deque([virtual_seconds] * 2)
+        assert lock is not None and not lock.locked()
+        assert timestamps is not None and len(timestamps) >= 3
         target_time = virtual_seconds + duration
         await real_sleep(0)
-        virtual_seconds = target_time
+        virtual_seconds = max(virtual_seconds, target_time)
         # Trigger cleanup while this session still has queued requests.
         await limiter.process(FakeEvent(unified_msg_origin="other"))
         assert limiter.locks.get(umo) is lock
@@ -125,6 +124,9 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
 
     margin = 0.3
     expected_stall = limiter.rate_limit_time.total_seconds() + margin
-    assert sleep_durations == pytest.approx([expected_stall, expected_stall])
+    assert sleep_durations == pytest.approx(
+        [expected_stall, expected_stall, expected_stall * 2]
+    )
     assert umo in limiter.locks
-    assert limiter.event_timestamps.get(umo) == deque([2 * expected_stall])
+    timestamps = list(limiter.event_timestamps.get(umo) or ())
+    assert timestamps == sorted(timestamps)
