@@ -1,7 +1,7 @@
 """Tests for cron tool metadata."""
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -355,12 +355,129 @@ async def test_targetless_nested_task_isolated_from_other_parents_and_chats(tmp_
             ordinary_ctx, action="delete", job_id=nested.job_id
         )
 
+        for message_type, umo, is_admin in (
+            (MessageType.FRIEND_MESSAGE, "test:FriendMessage:user-1", False),
+            (MessageType.GROUP_MESSAGE, "test:GroupMessage:shared", True),
+        ):
+            spoofed_ctx = _context(
+                cron_mgr,
+                umo=umo,
+                sender_id=nested.job_id,
+                message_type=message_type,
+                is_admin=is_admin,
+                tz_name="UTC",
+            )
+            assert nested.job_id not in await tool.call(spoofed_ctx, action="list")
+            assert "was not created by you" in await tool.call(
+                spoofed_ctx, action="edit", job_id=nested.job_id, note="hijacked"
+            )
+            assert "was not created by you" in await tool.call(
+                spoofed_ctx, action="delete", job_id=nested.job_id
+            )
+
         stored = await db.get_cron_job(nested.job_id)
         assert stored is not None
         assert stored.payload["note"] == "owner note"
         assert (
             await tool.call(parent_ctx, action="delete", job_id=nested.job_id)
         ).startswith("Deleted cron job ")
+    finally:
+        await asyncio.sleep(0)
+        await cron_mgr.shutdown()
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_targetless_orphaned_child_can_manage_itself(tmp_path):
+    """A child remains manageable when its one-shot parent is cleaned up."""
+    db = SQLiteDatabase(str(tmp_path / "cron.db"))
+    await db.initialize()
+    cron_mgr = CronJobManager(db)
+    await cron_mgr.start(SimpleNamespace())
+    cron_mgr.scheduler.pause()
+    try:
+        parent = await cron_mgr.add_active_job(
+            name="one-shot targetless parent",
+            cron_expression=None,
+            payload={"session": "", "note": "parent", "origin": "api"},
+            timezone="UTC",
+            run_once=True,
+            run_at=datetime(2099, 1, 1, tzinfo=UTC),
+        )
+        tool = FutureTaskTool()
+        parent_ctx = await _targetless_tool_context(cron_mgr, parent.job_id)
+        created = await tool.call(
+            parent_ctx,
+            action="create",
+            name="orphan follow-up",
+            cron_expression="0 10 * * *",
+            note="orphan prompt",
+        )
+        assert created.startswith("Scheduled future task ")
+        child = next(
+            job for job in await cron_mgr.list_jobs() if job.name == "orphan follow-up"
+        )
+        assert child.payload["session"] == ""
+        assert child.payload["sender_id"] == parent.job_id
+
+        # Simulate one-shot completion cleanup: the parent row disappears while
+        # the child still stores the parent's job ID as its creator.
+        await cron_mgr.delete_job(parent.job_id)
+        assert await db.get_cron_job(parent.job_id) is None
+
+        child_ctx = await _targetless_tool_context(cron_mgr, child.job_id)
+        listed = await tool.call(child_ctx, action="list")
+        assert child.job_id in listed
+
+        other_parent_ctx = await _targetless_tool_context(
+            cron_mgr, "another-targetless-parent"
+        )
+        assert child.job_id not in await tool.call(other_parent_ctx, action="list")
+        assert "was not created by you" in await tool.call(
+            other_parent_ctx, action="edit", job_id=child.job_id, note="hijacked"
+        )
+        assert "was not created by you" in await tool.call(
+            other_parent_ctx, action="delete", job_id=child.job_id
+        )
+
+        for message_type, umo, is_admin in (
+            (MessageType.FRIEND_MESSAGE, "test:FriendMessage:user-1", False),
+            (MessageType.GROUP_MESSAGE, "test:GroupMessage:shared", True),
+        ):
+            spoofed_ctx = _context(
+                cron_mgr,
+                umo=umo,
+                sender_id=child.job_id,
+                message_type=message_type,
+                is_admin=is_admin,
+                tz_name="UTC",
+            )
+            assert child.job_id not in await tool.call(spoofed_ctx, action="list")
+            assert "was not created by you" in await tool.call(
+                spoofed_ctx, action="edit", job_id=child.job_id, note="hijacked"
+            )
+            assert "was not created by you" in await tool.call(
+                spoofed_ctx, action="delete", job_id=child.job_id
+            )
+
+        stored = await db.get_cron_job(child.job_id)
+        assert stored is not None and stored.payload["note"] == "orphan prompt"
+
+        edited = await tool.call(
+            child_ctx,
+            action="edit",
+            job_id=child.job_id,
+            note="self-updated prompt",
+        )
+        assert edited == f"Updated future task {child.job_id} (orphan follow-up)."
+        stored = await db.get_cron_job(child.job_id)
+        assert stored is not None
+        assert stored.payload["note"] == "self-updated prompt"
+        assert stored.payload["sender_id"] == parent.job_id
+
+        deleted = await tool.call(child_ctx, action="delete", job_id=child.job_id)
+        assert deleted == f"Deleted cron job {child.job_id}."
+        assert await db.get_cron_job(child.job_id) is None
     finally:
         await asyncio.sleep(0)
         await cron_mgr.shutdown()

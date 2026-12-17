@@ -43,13 +43,18 @@ def _job_belongs_to_current_sender(
         job: Stored cron job whose payload carries ownership fields.
         current_umo: Unified message origin of the calling event.
         current_sender_id: Sender ID of the calling event.
-        allow_targetless: Match empty-session jobs created by a targetless cron run.
+        allow_targetless: Match empty-session jobs created by or running as the
+            current targetless cron task.
 
     Returns:
         Whether the job is owned by the current sender in this scope.
     """
     session = _extract_job_session(job)
-    return _extract_job_sender(job) == current_sender_id and (
+    job_id = getattr(job, "job_id", None)
+    sender_matches = _extract_job_sender(job) == current_sender_id or (
+        allow_targetless and bool(job_id) and str(job_id) == current_sender_id
+    )
+    return sender_matches and (
         session == current_umo or (allow_targetless and session == "")
     )
 
