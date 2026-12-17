@@ -401,10 +401,12 @@ class DelegatedAgentSession(NativeAgentSession):
         )
         if build_config.llm_safety_mode:
             apply_safety_instructions(build_config, instructions)
+        worker_event = copy.copy(caller.event)
+        worker_event.clear_result()
         context = SubAgentContext(
             _runtime=self.runtime,
             context=caller.context,
-            event=caller.event,
+            event=worker_event,
             subagent_scope=caller.scope,
             is_subagent=True,
             permissions=request.permissions,

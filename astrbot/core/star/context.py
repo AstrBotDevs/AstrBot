@@ -48,6 +48,8 @@ from astrbot.core.star.filter.platform_adapter_type import (
     PlatformAdapterType,
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
+from astrbot.core.utils.plugin_kv_store import PluginStorage
+from astrbot.core.utils.plugin_scope import current_plugin_id
 
 from ..exceptions import ProviderNotFoundError
 from .filter.command import CommandFilter
@@ -192,6 +194,18 @@ class Context:
             self, agent_runtimes if agent_runtimes is not None else {}
         )
         """Programmatic agent integration; closed by the core lifecycle."""
+
+    @property
+    def storage(self) -> PluginStorage:
+        """Get persistent key-value storage for the current plugin.
+
+        Returns:
+            A handle that stays bound to the plugin that acquired it.
+
+        Raises:
+            RuntimeError: Accessed outside a plugin scope.
+        """
+        return PluginStorage(current_plugin_id.get())
 
     async def llm_generate(
         self,
