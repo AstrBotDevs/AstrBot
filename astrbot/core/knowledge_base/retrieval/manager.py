@@ -450,7 +450,7 @@ class RetrievalManager:
         query: str,
         kb_ids: list[str],
         kb_options: dict,
-    ):
+    ) -> list[Result]:
         """稠密检索 (向量相似度)
 
         为每个知识库使用独立的向量数据库进行检索,然后合并结果。
@@ -458,21 +458,25 @@ class RetrievalManager:
         Args:
             query: 查询文本
             kb_ids: 知识库 ID 列表
-            top_k: 返回结果数量
+            kb_options: Retrieval options and vector store for each knowledge base.
 
         Returns:
             List[Result]: 检索结果列表
 
         """
         all_results: list[Result] = []
+        query_embeddings: dict[int, list[float]] = {}
         for kb_id in kb_ids:
-            if kb_id not in kb_options:
-                continue
             try:
                 vec_db: FaissVecDB = kb_options[kb_id]["vec_db"]
                 dense_k = int(kb_options[kb_id]["top_k_dense"])
+                provider = vec_db.embedding_provider
+                provider_key = id(provider)
+                if provider_key not in query_embeddings:
+                    query_embeddings[provider_key] = await provider.get_embedding(query)
                 vec_results = await vec_db.retrieve(
                     query=query,
+                    query_embedding=query_embeddings[provider_key],
                     k=dense_k,
                     fetch_k=dense_k * 2,
                     rerank=False,  # 稠密检索阶段不进行 rerank
@@ -487,9 +491,7 @@ class RetrievalManager:
                 )
                 # skip the faulty KB and continue
 
-        # 按相似度排序并返回 top_k
         all_results.sort(key=lambda x: x.similarity, reverse=True)
-        # return all_results[: len(all_results) // len(kb_ids)]
         return all_results
 
     async def _rerank(
