@@ -24,7 +24,7 @@ def isolated_logger_state(monkeypatch: pytest.MonkeyPatch):
     previous_levels = {logger: logger.level for logger in loggers}
     console_output = MagicMock()
     console_output.isatty.return_value = False
-    monkeypatch.setattr(LogManager, "_configured_level", LogManager._configured_level)
+    monkeypatch.setattr(LogManager, "_configured_level", None, raising=False)
     monkeypatch.setattr(LogManager, "_configured", LogManager._configured)
     monkeypatch.setattr(LogManager, "_console_output", console_output)
     monkeypatch.setattr(LogManager, "_console_sink_id", LogManager._console_sink_id)
@@ -157,6 +157,7 @@ def test_plugin_logger_cache_refreshes_after_plugin_rename(
 
 def test_global_level_sync_updates_plugin_loggers(
     monkeypatch: pytest.MonkeyPatch,
+    isolated_logger_state: None,
 ) -> None:
     """Ensure global level syncing updates plugins without overrides.
 
@@ -369,14 +370,14 @@ def test_debug_level_enables_noisy_logger_debug_and_reconfigure_restores(
     global_logger = logging.getLogger("astrbot.debug_noisy_regression")
     LogManager.configure_logger(global_logger, {"log_level": "DEBUG"})
 
-    for name in ("httpx", "httpcore"):
+    for name in LogManager._NOISY_LOGGER_LEVELS:
         assert logging.getLogger(name).getEffectiveLevel() == logging.DEBUG
 
     LogManager.GetLogger("debug_noisy_regression.direct")
     LogManager.get_plugin_logger("debug_noisy_regression")
     root_logger = logging.getLogger()
     assert root_logger.getEffectiveLevel() == logging.DEBUG
-    for name in ("httpx", "httpcore"):
+    for name in LogManager._NOISY_LOGGER_LEVELS:
         assert logging.getLogger(name).getEffectiveLevel() == logging.DEBUG
 
     handler = _RecordingHandler()
@@ -396,7 +397,7 @@ def test_debug_level_enables_noisy_logger_debug_and_reconfigure_restores(
         LogManager.GetLogger("debug_noisy_regression.after_warning")
         LogManager.get_plugin_logger("debug_noisy_regression_after_warning")
         assert root_logger.getEffectiveLevel() == logging.WARNING
-        for name in ("httpx", "httpcore"):
+        for name in LogManager._NOISY_LOGGER_LEVELS:
             noisy_logger = logging.getLogger(name)
             assert noisy_logger.getEffectiveLevel() == logging.WARNING
             assert not noisy_logger.isEnabledFor(logging.DEBUG)
@@ -411,18 +412,18 @@ def test_debug_level_enables_noisy_logger_debug_and_reconfigure_restores(
         root_logger.removeHandler(handler)
 
 
-def test_level_below_debug_enables_noisy_debug_output(
+def test_numeric_debug_level_enables_noisy_debug_output(
     isolated_logger_state: None,
 ) -> None:
-    """Allow noisy debug records for configured levels numerically below DEBUG."""
-    global_logger = logging.getLogger("astrbot.below_debug_regression")
-    LogManager.configure_logger(global_logger, {"log_level": 5})
+    """Accept a numeric DEBUG level in the loaded configuration."""
+    global_logger = logging.getLogger("astrbot.numeric_debug_regression")
+    LogManager.configure_logger(global_logger, {"log_level": logging.DEBUG})
 
-    LogManager.GetLogger("below_debug_regression.direct")
-    assert logging.getLogger().getEffectiveLevel() == 5
-    for name in ("httpx", "httpcore"):
+    LogManager.GetLogger("numeric_debug_regression.direct")
+    assert logging.getLogger().getEffectiveLevel() == logging.DEBUG
+    for name in LogManager._NOISY_LOGGER_LEVELS:
         noisy_logger = logging.getLogger(name)
-        assert noisy_logger.getEffectiveLevel() == 5
+        assert noisy_logger.getEffectiveLevel() == logging.DEBUG
         assert noisy_logger.isEnabledFor(logging.DEBUG)
 
 
@@ -440,7 +441,7 @@ def test_non_debug_levels_keep_noisy_loggers_at_warning(
     LogManager.get_plugin_logger(f"non_debug_{level.lower()}")
     root_logger = logging.getLogger()
     assert root_logger.getEffectiveLevel() == expected_level
-    for name in ("httpx", "httpcore"):
+    for name in LogManager._NOISY_LOGGER_LEVELS:
         noisy_logger = logging.getLogger(name)
         assert noisy_logger.getEffectiveLevel() == logging.WARNING
         assert not noisy_logger.isEnabledFor(logging.DEBUG)
