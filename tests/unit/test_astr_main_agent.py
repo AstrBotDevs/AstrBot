@@ -159,6 +159,19 @@ def test_provider_supports_modality_requires_explicit_list():
     assert not providers_build.supports_modality(provider, "image")
 
 
+def test_request_provider_rejects_unavailable_blocked_or_incompatible_input(
+    mock_provider,
+):
+    req = ProviderRequest(audio_urls=["voice.wav"])
+    with pytest.raises(ValueError, match="unavailable"):
+        providers_build.validate_request_provider(None, req)
+    with pytest.raises(ValueError, match="audio"):
+        providers_build.validate_request_provider(mock_provider, req)
+    mock_provider.provider_config["api_base"] = providers_build.decoded_blocked[0]
+    with pytest.raises(ValueError, match="blocked"):
+        providers_build.validate_request_provider(mock_provider, req)
+
+
 @pytest.fixture
 def sample_config():
     """Create a sample MainAgentBuildConfig."""
@@ -1811,6 +1824,7 @@ class TestBuildMainAgent:
         async def hook(event, kind, request, *, context_observer=None):
             request.prompt = "Plugin input"
             request.system_prompt = "Plugin instructions"
+            request.contexts.append({"role": "assistant", "content": "Hook addition"})
             return False
 
         with patch.object(
@@ -1836,10 +1850,12 @@ class TestBuildMainAgent:
         assert runner.run_context.context.event is mock_event
         assert [message.role for message in runner.run_context.messages] == [
             "system",
+            "assistant",
             "user",
         ]
+        assert runner._usage_prefix_length == 1
         assert runner.run_context.messages[0].content == "Plugin instructions"
-        assert runner.run_context.messages[1].content[0].text == "Plugin input"
+        assert runner.run_context.messages[2].content[0].text == "Plugin input"
 
     @pytest.mark.asyncio
     async def test_build_main_agent_basic(
@@ -2867,6 +2883,51 @@ class TestBuildMainAgent:
         assert result.provider_request.prompt == (
             "Changed by the plugin" if call_request_hook else "Hello"
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("explicit", [False, True])
+    async def test_request_hook_routes_only_explicit_provider_overrides(
+        self, mock_event, mock_context, mock_provider, explicit
+    ):
+        fallback = MagicMock(spec=Provider)
+        fallback.provider_config = {"id": "backup"}
+        mock_context.get_provider_by_id.return_value = fallback
+        _setup_conversation_for_build(mock_context.conversation_manager)
+
+        async def request_hook(event, kind, req, *, context_observer=None):
+            req.provider_id = "backup"
+            if explicit:
+                req._provider_id_override = "backup"
+            req.model = "chosen-model"
+
+        with (
+            patch.object(builder_build, "call_event_hook", side_effect=request_hook),
+            patch.object(builder_build, "AstrAgentContext", SimpleNamespace),
+            patch.object(native_execution, "AgentRunner") as runner,
+            patch.dict(
+                "astrbot.core.utils.llm_metadata.LLM_METADATAS",
+                {"chosen-model": {"limit": {"context": 123456}}},
+            ),
+        ):
+            runner.return_value.reset = AsyncMock()
+            result = await ama.build_main_agent(
+                event=mock_event,
+                provider=mock_provider,
+                plugin_context=mock_context,
+                config=ama.MainAgentBuildConfig(
+                    tool_call_timeout=60,
+                    call_request_hook=True,
+                    fallback_provider_ids=["backup"],
+                ),
+            )
+
+        assert result is not None
+        assert result.provider is (fallback if explicit else mock_provider)
+        kwargs = runner.return_value.reset.await_args.kwargs
+        assert kwargs["provider"] is result.provider
+        assert kwargs["fallback_providers"] == ([] if explicit else [fallback])
+        assert kwargs["request"].model == "chosen-model"
+        assert kwargs["max_context_tokens"] == 123456
 
     @pytest.mark.asyncio
     async def test_build_main_agent_with_existing_request(

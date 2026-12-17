@@ -15,6 +15,57 @@ from tests.unit.sdk_runtime import SDKTestPlugin, core_event, write_sdk_plugin
 
 
 @pytest.mark.asyncio
+async def test_lazy_media_is_private_cached_and_bound_to_event(tmp_path):
+    store = AssetStore(tmp_path / "assets", "author/plugin")
+    foreign = AssetStore(tmp_path / "assets", "other/plugin")
+    service = AssetTransferService(store, {}, lambda: tmp_path)
+    original = tmp_path / "input.png"
+    original.write_bytes(b"image")
+    event = core_event()
+    with event_context(event):
+        with pytest.raises(InvalidRequest):
+            store.lazy_media(event, original)
+        local = store.lazy_media(event, original, trusted_local=True)
+        inline = store.lazy_media(event, "data:audio/wav;base64,YWJj")
+        assert store.lazy_media(event, "data:audio/wav;base64,YWJj") == inline
+        unused = store.lazy_media(event, "base64://invalid")
+        assert not list((tmp_path / "assets").rglob("ast_*"))
+        with pytest.raises(CapabilityDenied):
+            foreign.resolve(local)
+        request = {"asset_id": inline.id}
+        stat, chunk = await asyncio.gather(
+            service.handle("stat", request),
+            service.handle("read", {**request, "offset": 0, "length": 3}),
+        )
+        assert stat["media_type"] == "audio/wav" and stat["size"] == 3
+        assert chunk["data"] == "YWJj"
+        assert len(list((tmp_path / "assets").rglob("ast_*.bin"))) == 1
+        info = await service.handle("stat", {"asset_id": local.id, "local_file": True})
+        assert (tmp_path / info["file_ticket"]).read_bytes() == b"image"
+        assert store.resolve(local) != original
+        with pytest.raises(InvalidRequest):
+            foreign.lazy_media(event, store.resolve(local), trusted_local=True)
+        assert (
+            store.resolve(store.lazy_media(event, "base64://YQ==")).read_bytes() == b"a"
+        )
+    assert original.read_bytes() == b"image"
+    assert not list((tmp_path / "assets").rglob("ast_*"))
+    for asset in (local, inline, unused):
+        with pytest.raises(CapabilityDenied):
+            store.resolve(asset)
+
+
+@pytest.mark.asyncio
+async def test_lazy_media_download_rejects_private_destinations(tmp_path):
+    store = AssetStore(tmp_path, "author/plugin")
+    event = core_event()
+    with event_context(event):
+        asset = store.lazy_media(event, "http://127.0.0.1/file")
+        with pytest.raises(InvalidRequest, match="public address"):
+            await store.materialize(asset.id)
+
+
+@pytest.mark.asyncio
 async def test_store_chunked_upload_lifecycle(tmp_path: Path, monkeypatch) -> None:
     store = AssetStore(tmp_path, "author/plugin")
     upload_id = store.begin_pending({"filename": "big.bin", "size": 11})
@@ -127,7 +178,16 @@ async def test_uninstall_assets_respects_owner_and_legacy_history(tmp_path):
     )
     timer = _EXPIRY_TIMERS[expiring]
 
+    event = core_event()
+    with event_context(event):
+        if history.samefile(original):
+            media = store.lazy_media(event, history)
+            assert store.read(media.id, 0, 7) == b"history"
+        with pytest.raises(InvalidRequest):
+            other.lazy_media(event, history)
     AssetStore.cleanup_plugin_assets(root, "a_b/c")
+    with pytest.raises(InvalidRequest):
+        store.lazy_media(event, history)
 
     for path in (original, expiring):
         assert not path.exists() and not path.with_suffix(".json").exists()

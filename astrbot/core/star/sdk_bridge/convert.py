@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from uuid import uuid4
 from astrbot_sdk.assets import AssetRef
 from astrbot_sdk.chatui import ViewResult as SDKViewResult
 from astrbot_sdk.context import PluginInfo, PluginRuntimeKind
+from astrbot_sdk.errors import InvalidRequest
 from astrbot_sdk.events import (
     UMO,
     CommandInvocation,
@@ -107,9 +109,36 @@ def _json_safe(value: Any) -> Any:
     return str(value)
 
 
+def request_text(text: str) -> str:
+    """Hide Core-generated media locations in SDK request text.
+
+    Args:
+        text: Prompt, message text or attachment notice produced by Core.
+
+    Returns:
+        Text with attachment labels in place of private paths and URLs.
+    """
+    if "[" not in text:
+        return text
+    notice = re.fullmatch(
+        r"\[((?:(?:Audio|File|Video) Attachment|Image (?:\d+|Attachment))"
+        r"(?: in quoted message)?): (?:name .*?, )?(?:original path|path|ref) .*\]",
+        text,
+        re.DOTALL,
+    )
+    if notice:
+        return f"[{notice[1]}]"
+    # format_input_content includes the location after the optional caption.
+    return re.sub(
+        r"(?m)^(\[(?:image|file)\](?: [^\n]*?)?) (?:/|[A-Za-z]:[\\/]|https?://|file://|data:|base64://)[^\n]*",
+        r"\1",
+        text,
+    )
+
+
 def _http_source(component: Any) -> str | None:
     """Prefer an existing URL before accessing File.file, which can download it."""
-    for field in ("url", "file"):
+    for field in ("url", "file_" if isinstance(component, core_comp.File) else "file"):
         candidate = getattr(component, field, None)
         if isinstance(candidate, str) and candidate.startswith(("http://", "https://")):
             return candidate
@@ -151,6 +180,7 @@ def to_sdk_chain(
     components: list,
     *,
     asset_store: Any = None,
+    media_event: AstrMessageEvent | None = None,
     _ancestors: tuple[int, ...] = (),
 ) -> MessageChain:
     """Convert core inbound components into an SDK message chain.
@@ -159,6 +189,7 @@ def to_sdk_chain(
         components: Core message components.
         asset_store: Optional AssetStore; local media is registered into it
             and surfaces as an AssetRef the plugin can echo back or download.
+        media_event: Event that owns deferred request-hook media, if any.
         _ancestors: Object identities on the current path through quoted and
             forwarded messages, allowing repeated siblings but stopping cycles.
 
@@ -178,7 +209,13 @@ def to_sdk_chain(
                 At(user_id=str(component.qq), name=component.name or None),
             )
         elif isinstance(component, core_comp.Plain):
-            segments.append(Plain(component.text))
+            segments.append(
+                Plain(
+                    request_text(component.text)
+                    if media_event is not None
+                    else component.text
+                )
+            )
         elif isinstance(component, core_comp.Face):
             segments.append(Face(id=int(component.id)))
         elif isinstance(component, core_comp.Forward):
@@ -189,10 +226,16 @@ def to_sdk_chain(
                     id=str(component.id),
                     sender_id=str(component.sender_id),
                     sender_name=component.sender_nickname or None,
-                    text=component.message_str or None,
+                    text=(
+                        request_text(component.message_str or "")
+                        if media_event is not None
+                        else component.message_str
+                    )
+                    or None,
                     chain=to_sdk_chain(
                         component.chain or [],
                         asset_store=asset_store,
+                        media_event=media_event,
                         _ancestors=(*_ancestors, id(component)),
                     ).segments,
                 ),
@@ -205,6 +248,7 @@ def to_sdk_chain(
                     content=to_sdk_chain(
                         getattr(node, "content", []) or [],
                         asset_store=asset_store,
+                        media_event=media_event,
                         _ancestors=(*_ancestors, id(component)),
                     ),
                 )
@@ -219,6 +263,7 @@ def to_sdk_chain(
                     content=to_sdk_chain(
                         component.content or [],
                         asset_store=asset_store,
+                        media_event=media_event,
                         _ancestors=(*_ancestors, id(component)),
                     ),
                 ),
@@ -228,7 +273,27 @@ def to_sdk_chain(
             core_comp.Image | core_comp.Record | core_comp.Video | core_comp.File,
         ):
             source: Any = _http_source(component)
-            if source is None and asset_store is not None:
+            if media_event is not None and asset_store is not None:
+                is_file = isinstance(component, core_comp.File)
+                for ref in (
+                    source,
+                    component.file_ if is_file else component.file,
+                    component.url,
+                    getattr(component, "path", None),
+                ):
+                    if not ref:
+                        continue
+                    try:
+                        source = asset_store.lazy_media(
+                            media_event,
+                            ref,
+                            filename=component.name if is_file else None,
+                            trusted_local=True,
+                        )
+                        break
+                    except (InvalidRequest, OSError, ValueError):
+                        source = None
+            elif source is None and asset_store is not None:
                 payload = _local_media_payload(component)
                 if payload is not None:
                     data, filename = payload
@@ -285,6 +350,7 @@ def to_sdk_chain(
                     buttons=to_sdk_chain(
                         component.buttons,
                         asset_store=asset_store,
+                        media_event=media_event,
                         _ancestors=(*_ancestors, id(component)),
                     ).segments,
                     fallback_text=component.fallback_text,
@@ -341,6 +407,7 @@ def to_sdk_event(
     command_path: str | None = None,
     arguments: dict[str, Any] | None = None,
     asset_store: Any = None,
+    lazy_media: bool = False,
 ) -> MessageEvent:
     """Convert a core message event into the immutable SDK event DTO."""
     platform_id, message_type_value, session_id = event.unified_msg_origin.split(
@@ -376,7 +443,11 @@ def to_sdk_event(
         umo=UMO(platform_id, sdk_message_type, session_id),
         message=IncomingMessage(
             id=message_id,
-            chain=to_sdk_chain(event.get_messages(), asset_store=asset_store),
+            chain=to_sdk_chain(
+                event.get_messages(),
+                asset_store=asset_store,
+                media_event=event if lazy_media else None,
+            ),
             sender=Sender(id=event.get_sender_id(), name=event.get_sender_name()),
             timestamp=timestamp,
             type=_CORE_TO_SDK_MESSAGE_TYPE.get(
@@ -393,7 +464,9 @@ def to_sdk_event(
             "agent_metadata": event.get_extra("agent_metadata", {}) or {},
             **event.get_extra(SDK_EVENT_EXTRA_KEY, {}),
         },
-        _message_str=event.get_message_str(),
+        _message_str=request_text(event.get_message_str())
+        if lazy_media
+        else event.get_message_str(),
     )
 
 

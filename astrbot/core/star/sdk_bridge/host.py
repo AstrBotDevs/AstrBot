@@ -32,6 +32,7 @@ from .services import (
     dispatch_capability,
 )
 from .services.llm import RerankService
+from .services.llm_request import LLMRequestService
 from .services.plugin_service import ServiceCallService
 from .services.plugins import PluginReloadService
 
@@ -70,6 +71,7 @@ class PluginHost:
     ready: bool = field(default=False, init=False)
     services: dict[str, HostService] = field(default_factory=dict, init=False)
     plugin_services: ServiceCallService = field(init=False)
+    llm_requests: LLMRequestService = field(init=False)
     _sources: dict[str, AstrMessageEvent] = field(default_factory=dict, init=False)
     _message_configs: dict[str, MessageConfig] = field(default_factory=dict, init=False)
 
@@ -80,8 +82,10 @@ class PluginHost:
             bindings: Registration services bound to this installation.
         """
         self.plugin_services = ServiceCallService(self)
+        self.llm_requests = LLMRequestService(self.context, self.assets)
         services: tuple[HostService, ...] = (
             self.plugin_services,
+            self.llm_requests,
             StorageService(self.plugin_id),
             MessageSendService(self.context, self.assets, self._sources),
             ConversationReadService(
@@ -158,6 +162,15 @@ class PluginHost:
             token = current_message_config.set(scope)
         try:
             with self.assets.call_scope():
+                if grant.id in {
+                    "message.send",
+                    "agent.run",
+                    "llm.agent",
+                    "llm.generate",
+                    "speech.transcribe",
+                    "conversation.write",
+                }:
+                    await self.assets.prepare_references(payload)
                 return await dispatch_capability(
                     self.services,
                     grant.id,
@@ -222,6 +235,8 @@ class PluginHost:
         self.ready = False
         self._sources.clear()
         self._message_configs.clear()
+        if "llm.observe" in self.services:
+            self.llm_requests.clear()
         self.assets.abort_all_pending()
         waits = self.services.get("message.wait")
         if isinstance(waits, SessionWaitService):

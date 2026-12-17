@@ -3,17 +3,27 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import mimetypes
+import os
 import re
 import shutil
+import stat
 import time
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from contextvars import Context, ContextVar
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import timedelta
+from io import BytesIO
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+from weakref import WeakValueDictionary
 
+import aiohttp
 from astrbot_sdk.assets import AssetRef
 from astrbot_sdk.errors import (
     CapabilityDenied,
@@ -21,6 +31,7 @@ from astrbot_sdk.errors import (
     NotFound,
     RateLimited,
 )
+from astrbot_sdk.events import MessageEvent
 from astrbot_sdk.file_transfer import FileTicket, TransferDirectory
 
 from astrbot.core import logger
@@ -41,6 +52,77 @@ _PENDING_TTL_SECONDS = 3600
 _DOWNLOAD_CLAIM_SECONDS = 60
 
 
+class _MediaConnector(aiohttp.TCPConnector):
+    """Check the actual connection addresses, including redirects and IP literals."""
+
+    async def _resolve_host(self, host: str, port: int, traces=None):
+        addresses = await super()._resolve_host(host, port, traces)
+        for address in addresses:
+            ip = ip_address(address["host"])
+            ip = getattr(ip, "ipv4_mapped", None) or ip
+            if not ip.is_global or ip.is_multicast:
+                raise InvalidRequest("media URL must resolve to a public address")
+        return addresses
+
+
+@dataclass(repr=False)
+class _LazyMedia:
+    """Event-owned media with a single, plugin-private snapshot on first use."""
+
+    event: AstrMessageEvent
+    source: str | Path
+    ref: AssetRef
+    local_stat: os.stat_result | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    snapshot: AssetRef | None = None
+
+    def check_active(self, store: AssetStore) -> None:
+        """Reject outstanding transfers after event cleanup."""
+        if self.event._temporary_resources.get((store, self.source)) is not self:
+            raise CapabilityDenied("media event has expired")
+
+    def local_bytes(self) -> bytes:
+        """Read a bounded file or decode local data only when requested."""
+        source = self.source
+        if isinstance(source, Path):
+            try:
+                with source.open("rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    if not self.local_stat or not os.path.samestat(
+                        self.local_stat, info
+                    ):
+                        raise InvalidRequest("media file has changed")
+                    if info.st_size > _MAX_ASSET_BYTES:
+                        raise RateLimited("asset exceeds the single-file size limit")
+                    return stream.read(info.st_size)
+            except OSError:
+                raise InvalidRequest("media file is unavailable") from None
+        if source.startswith(("http://", "https://")):
+            raise InvalidRequest("download remote media before synchronous use")
+        start = source.index(",") + 1 if source.startswith("data:") else 0
+        if source.startswith("base64://"):
+            start = len("base64://")
+        if len(source) - start > ((_MAX_ASSET_BYTES + 2) // 3) * 4:
+            raise RateLimited("asset exceeds the single-file size limit")
+        try:
+            payload = source[start:]
+            return base64.b64decode(payload + "=" * (-len(payload) % 4), validate=True)
+        except ValueError:
+            raise InvalidRequest("invalid base64 media") from None
+
+    def commit(self, store: AssetStore, data: bytes) -> AssetRef:
+        """Commit at most once, even if a synchronous read won the race."""
+        self.check_active(store)
+        if self.snapshot is None:
+            self.snapshot = store.put(
+                data,
+                filename=self.ref.filename,
+                media_type=self.ref.media_type,
+                event=self.event,
+            )
+        return self.snapshot
+
+
 class AssetStore:
     """Filesystem-backed asset store namespaced per plugin."""
 
@@ -58,6 +140,8 @@ class AssetStore:
         self._pending_dir.mkdir(parents=True, exist_ok=True)
 
         self._pending: dict[str, dict[str, Any]] = {}
+        # The event is the sole owner, including media that is never downloaded.
+        self._lazy: WeakValueDictionary[str, _LazyMedia] = WeakValueDictionary()
         # Staged uploads and reader links cannot survive their Host process.
         # A plugin reload in this process may still have an active reader.
         for part in self._pending_dir.iterdir():
@@ -137,6 +221,170 @@ class AssetStore:
                 yield
             finally:
                 _CALL_FILES.reset(token)
+
+    def lazy_media(
+        self,
+        event: AstrMessageEvent,
+        source: str | Path,
+        *,
+        media_type: str | None = None,
+        filename: str | None = None,
+        trusted_local: bool = False,
+    ) -> AssetRef:
+        """Register media without reading, downloading or decoding it.
+
+        Args:
+            event: Owner of the reference and its eventual file.
+            source: Media URL, inline data or Core-managed file.
+            media_type: Optional MIME type.
+            filename: Optional display name.
+            trusted_local: Set only for a file prepared by Core, never raw history.
+
+        Returns:
+            A reference reusable by this plugin until event cleanup.
+
+        Raises:
+            InvalidRequest: The source is malformed or an untrusted file.
+        """
+        local_stat = None
+        if isinstance(source, str) and source.startswith("data:"):
+            header = re.match(r"data:([^;,]{0,96})(?:;[^,]{0,128})?;base64,", source)
+            if not header:
+                raise InvalidRequest("expected base64 media")
+            media_type = media_type or header[1] or None
+        elif isinstance(source, Path) or (
+            not source.startswith(("base64://", "https://", "http://"))
+            # Third-party runtimes also supply unprefixed base64 images.
+            and not re.fullmatch(r"[a-zA-Z0-9+/]{48,}={0,2}", source)
+        ):
+            if isinstance(source, str) and source.startswith("file://"):
+                url = urlsplit(source)
+                if url.netloc:
+                    raise InvalidRequest("unsupported media location")
+                source = url2pathname(url.path)
+            path = Path(source)
+            managed = path.parent in (
+                self._dir,
+                self._dir / "retained",
+            ) and re.fullmatch(r"ast_[0-9a-f]{16}\.bin", path.name)
+            if (
+                not trusted_local
+                and not managed
+                and str(source) not in getattr(event, "_temporary_local_files", ())
+            ):
+                raise InvalidRequest("untrusted media path")
+            try:
+                local_stat = path.lstat()
+                if not stat.S_ISREG(local_stat.st_mode):
+                    raise InvalidRequest("expected a regular media file")
+                source = path.resolve(strict=True)
+                root = self._dir.parent.resolve()
+                if managed:
+                    # A retained path has no descriptor of its own; only trust
+                    # hard links to a live upload with a verified full owner ID.
+                    namespace = root / self._dir.name
+                    if (
+                        source.parent not in (namespace, namespace / "retained")
+                        or source.stem in self._lazy
+                        or (self._dir / source.name).with_suffix(".json").is_symlink()
+                    ):
+                        raise InvalidRequest("untrusted media path")
+                    original, meta = self._lookup(source.stem)
+                    if meta.get("owner") != self._plugin_id or not os.path.samestat(
+                        original.lstat(), local_stat
+                    ):
+                        raise InvalidRequest("untrusted media path")
+                    filename = filename or meta.get("filename")
+                    media_type = media_type or meta.get("media_type")
+                elif source.is_relative_to(root) and source.parent != root:
+                    # Even prepared input must not reference a different plugin's
+                    # uploads, transfer directory or private asset descriptors.
+                    raise InvalidRequest("untrusted media path")
+            except (OSError, ValueError, RuntimeError, CapabilityDenied):
+                raise InvalidRequest("media file is unavailable") from None
+            filename = filename or source.name
+        if not isinstance(getattr(event, "_temporary_resources", None), dict):
+            event._temporary_resources = {}
+        key = (self, source)
+        if existing := event._temporary_resources.get(key):
+            return existing.ref
+        if filename and not media_type:
+            media_type = mimetypes.guess_type(filename)[0]
+        ref = AssetRef(
+            id=f"ast_{uuid.uuid4().hex[:16]}",
+            filename=filename,
+            media_type=media_type,
+            size=local_stat.st_size if local_stat else None,
+        )
+        media = _LazyMedia(event, source, ref, local_stat)
+        event._temporary_resources[key] = media
+        self._lazy[ref.id] = media
+        return ref
+
+    async def materialize(self, asset_id: str) -> None:
+        """Prepare lazy media for consumption, coalescing concurrent downloads.
+
+        Args:
+            asset_id: Plugin-scoped reference. Existing uploads need no preparation.
+        """
+        media = self._lazy.get(asset_id)
+        if media is None or media.snapshot is not None:
+            return
+        async with media.lock:
+            media.check_active(self)
+            if media.snapshot is not None:
+                return
+            source = media.source
+            if isinstance(source, str) and source.startswith(("http://", "https://")):
+                try:
+                    async with (
+                        aiohttp.ClientSession(
+                            connector=_MediaConnector(),
+                            timeout=aiohttp.ClientTimeout(total=30),
+                            auto_decompress=False,
+                            headers={"Accept-Encoding": "identity"},
+                        ) as session,
+                        session.get(source) as response,
+                    ):
+                        response.raise_for_status()
+                        if (response.content_length or 0) > _MAX_ASSET_BYTES:
+                            raise RateLimited(
+                                "asset exceeds the single-file size limit"
+                            )
+                        body = BytesIO()
+                        async for chunk in response.content.iter_chunked(_CHUNK_BYTES):
+                            if body.tell() + len(chunk) > _MAX_ASSET_BYTES:
+                                raise RateLimited(
+                                    "asset exceeds the single-file size limit"
+                                )
+                            body.write(chunk)
+                        data = body.getvalue()
+                except (TimeoutError, aiohttp.ClientError, ValueError):
+                    raise InvalidRequest("media download failed") from None
+            else:
+                data = await asyncio.to_thread(media.local_bytes)
+            media.commit(self, data)
+
+    async def prepare_references(self, value: Any) -> None:
+        """Prepare explicit media arguments before synchronous DTO conversion.
+
+        Args:
+            value: Decoded arguments of an authorized media consumer. An ambient
+                event supplies identity only and never triggers a download.
+        """
+        if not self._lazy or isinstance(value, MessageEvent):
+            return
+        if isinstance(value, AssetRef):
+            await self.materialize(value.id)
+        elif isinstance(value, Mapping):
+            for item in value.values():
+                await self.prepare_references(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                await self.prepare_references(item)
+        elif is_dataclass(value):
+            for item in fields(value):
+                await self.prepare_references(getattr(value, item.name))
 
     def resolve(self, asset: AssetRef, *, retain: bool = False) -> Path:
         """Resolve an asset and protect consumers that may outlive its reference.
@@ -257,6 +505,8 @@ class AssetStore:
         Raises:
             CapabilityDenied: The reference is foreign or predates ownership records.
         """
+        if asset_id in self._lazy:
+            return  # Event cleanup owns the snapshot, if any.
         path, meta = self._lookup(asset_id)
         if "owner" not in meta:
             raise CapabilityDenied("legacy assets may still belong to Core history")
@@ -388,6 +638,10 @@ class AssetStore:
                 self.abort_pending(upload_id)
 
     def _lookup(self, asset_id: str) -> tuple[Path, dict[str, Any]]:
+        if media := self._lazy.get(asset_id):
+            media.check_active(self)
+            snapshot = media.snapshot or media.commit(self, media.local_bytes())
+            asset_id = snapshot.id
         safe = _safe_name(asset_id)
         path = self._dir / f"{safe}.bin"
         if not path.is_file():
@@ -518,6 +772,7 @@ class AssetTransferService:
             return {}
         if operation == "stat":
             asset_id = str(payload["asset_id"])
+            await self._store.materialize(asset_id)
             stat = self._store.stat(asset_id)
             if directory is not None:
                 ticket = FileTicket.issue(directory)
@@ -531,6 +786,7 @@ class AssetTransferService:
                 stat["file_ticket"] = ticket.path.name
             return stat
         if operation == "read":
+            await self._store.materialize(str(payload["asset_id"]))
             data = self._store.read(
                 str(payload["asset_id"]),
                 int(payload["offset"]),

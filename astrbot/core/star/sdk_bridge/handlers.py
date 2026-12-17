@@ -79,6 +79,19 @@ def _make_hook_stub(host: PluginHost, handler_id: str, stage: str) -> Any:
 
     async def stub(event, *args):
         client = host.client()
+        if stage == "llm_request":
+            (request,) = args
+            sdk_event = to_sdk_event(event, asset_store=host.assets, lazy_media=True)
+            with (
+                host.event_scope(event, sdk_event) as source,
+                host.llm_requests.scope(event, request) as payload,
+            ):
+                result = await client.invoke_hook(handler_id, source, stage, payload)
+            if writes := result.get("writes"):
+                host.authorize("llm.modify")
+                with host.assets.call_scope():
+                    await host.llm_requests.apply(request, writes)
+            return
         if is_metadata_stage(stage):
             # Plugin lifecycle hooks receive metadata instead of an event.
             payload = snapshot_stage(stage, None, (event,))

@@ -1,0 +1,353 @@
+"""Expose one live ProviderRequest to its SDK hook without copying history."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
+from copy import copy
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from astrbot_sdk.assets import AssetRef
+from astrbot_sdk.conversations import (
+    AudioPart,
+    ContentPart,
+    ImagePart,
+    Message,
+    TextPart,
+)
+from astrbot_sdk.errors import InvalidRequest, NotFound
+from astrbot_sdk.protocol.codec import encode_value
+
+from astrbot.core.agent.message import ContentPart as CorePart
+from astrbot.core.utils.media_utils import resolve_media_ref_to_base64_data
+
+from ..convert import request_text
+
+if TYPE_CHECKING:
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.provider.entities import ProviderRequest
+    from astrbot.core.star.context import Context
+
+    from .assets import AssetStore
+
+# Leave room for RPC envelopes, escaping and the group Runner's outer frame.
+_BATCH_BYTES = 1024 * 1024
+
+
+class LLMRequestService:
+    """Scope request access to the installation and the active hook invocation."""
+
+    capability_id = "llm.observe"
+
+    def __init__(self, context: Context, assets: AssetStore) -> None:
+        self.context = context
+        self.assets = assets
+        self._active: dict[str, tuple[AstrMessageEvent, ProviderRequest]] = {}
+
+    def clear(self) -> None:
+        """Revoke open requests when the Runner disconnects."""
+        self._active.clear()
+
+    def _parts(
+        self, event: AstrMessageEvent, parts: list, *, trusted_local: bool = False
+    ) -> Iterator[ContentPart]:
+        """Project Core content onto SDK text and opaque media references.
+
+        Args:
+            event: Event that owns the media references.
+            parts: Core message parts in their original order.
+            trusted_local: Allow paths prepared for the current input by Core.
+
+        Yields:
+            Public content parts, excluding private thinking and signatures.
+        """
+        for part in parts:
+            if isinstance(part, CorePart):
+                part = part.model_dump()
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type")
+            if kind == "text":
+                text = part.get("text", "")
+                if isinstance(text, str):
+                    yield TextPart(request_text(text))
+            elif kind in ("image_url", "audio_url"):
+                source = part.get(kind)
+                if isinstance(source, dict):
+                    source = source.get("url")
+                try:
+                    if not isinstance(source, str) or not source:
+                        raise InvalidRequest("missing media source")
+                    ref = self.assets.lazy_media(
+                        event, source, trusted_local=trusted_local
+                    )
+                except (InvalidRequest, OSError, ValueError):
+                    yield TextPart(
+                        "[Image unavailable]"
+                        if kind == "image_url"
+                        else "[Audio unavailable]"
+                    )
+                else:
+                    yield ImagePart(ref) if kind == "image_url" else AudioPart(ref)
+
+    @contextmanager
+    def scope(
+        self, event: AstrMessageEvent, request: ProviderRequest
+    ) -> Iterator[dict[str, Any]]:
+        """Bind a request without walking the history or accessing media bytes.
+
+        Args:
+            event: Current message event.
+            request: Live Core request awaiting hook completion.
+
+        Yields:
+            The immediate input and an opaque handle for lazy reads.
+        """
+        prompt = request_text(request.prompt or "")
+        extras = list(
+            self._parts(
+                event, request.extra_user_content_parts or [], trusted_local=True
+            )
+        )
+        parts: list[ContentPart] = [TextPart(prompt)] if prompt else []
+        parts.extend(extras)
+        for kind, urls in (
+            ("image_url", request.image_urls),
+            ("audio_url", request.audio_urls),
+        ):
+            parts.extend(
+                self._parts(
+                    event,
+                    [{"type": kind, kind: url} for url in urls or ()],
+                    trusted_local=True,
+                )
+            )
+
+        request_id = uuid4().hex
+        self._active[request_id] = (event, request)
+        try:
+            yield {
+                "request_id": request_id,
+                "input": Message(
+                    "user",
+                    tuple(parts)
+                    if extras or request.image_urls or request.audio_urls
+                    else prompt,
+                ),
+                "has_prompt": bool(prompt),
+                "input_extra_count": len(extras),
+                "provider_id": request.provider_id,
+                "model": request.model,
+                "context_count": len(request.contexts or ()),
+            }
+        finally:
+            self._active.pop(request_id, None)
+
+    async def handle(self, operation: str, payload: dict[str, Any]) -> Any:
+        """Read only from the request bound to this installation.
+
+        Args:
+            operation: Read operation issued by the SDK.
+            payload: Scoped request ID and optional absolute history range.
+
+        Returns:
+            A system prompt or a stream of history batches.
+
+        Raises:
+            NotFound: The invocation has ended or the operation is unknown.
+            InvalidRequest: The requested range is invalid.
+        """
+        key = payload.get("request_id")
+        if not isinstance(key, str) or key not in self._active:
+            raise NotFound("LLM request is unavailable")
+        if operation == "get_system_prompt":
+            return self._active[key][1].system_prompt or ""
+        if operation == "get_contexts":
+            start, limit = payload.get("start"), payload.get("limit")
+            if (
+                type(start) is not int
+                or start < 0
+                or type(limit) is not int
+                or limit <= 0
+            ):
+                raise InvalidRequest("invalid context range")
+            return self._history(key, start, limit)
+        raise NotFound(f"unknown llm.observe operation: {operation}")
+
+    async def _history(self, key: str, start: int, limit: int) -> AsyncIterator[Any]:
+        """Read the requested slice only, bounded by both message count and size.
+
+        Args:
+            key: Live request handle.
+            start: Absolute index from the oldest message.
+            limit: Maximum message count.
+
+        Yields:
+            Chronological batches or fragments of one oversized message.
+        """
+        if key not in self._active:
+            raise NotFound("LLM request has ended")
+        event, request = self._active[key]
+        history = request.contexts or ()
+        batch: list[Message] = []
+        size = 0
+        for index in range(start, min(start + limit, len(history))):
+            if key not in self._active:
+                raise NotFound("LLM request has ended")
+            raw = history[index]
+            content = raw.get("content")
+            if isinstance(content, (list, tuple)):
+                content = tuple(self._parts(event, content))
+            elif isinstance(content, str):
+                content = request_text(content)
+            message = Message(
+                role=raw["role"],
+                content=content,
+                tool_calls=raw.get("tool_calls"),
+                tool_call_id=raw.get("tool_call_id"),
+            )
+            encoded = json.dumps(
+                encode_value(message), ensure_ascii=False, separators=(",", ":")
+            )
+            length = len(encoded.encode())
+            if batch and (size + length > _BATCH_BYTES or len(batch) >= 32):
+                yield batch
+                batch, size = [], 0
+            if length > _BATCH_BYTES:
+                step = _BATCH_BYTES // 4
+                for offset in range(0, len(encoded), step):
+                    if key not in self._active:
+                        raise NotFound("LLM request has ended")
+                    yield {
+                        "fragment": encoded[offset : offset + step],
+                        "final": offset + step >= len(encoded),
+                    }
+            else:
+                batch.append(message)
+                size += length
+        if batch and key in self._active:
+            yield batch
+
+    async def _content(self, parts: tuple) -> list[dict]:
+        """Validate additions and capture assets before their event can expire.
+
+        Args:
+            parts: SDK parts from an untrusted Runner.
+
+        Returns:
+            Portable Core content with no plugin-supplied URLs or local paths.
+
+        Raises:
+            InvalidRequest: A part is empty, not supported or unreadable.
+        """
+        result = []
+        for part in parts:
+            if isinstance(part, TextPart) and isinstance(part.text, str):
+                result.append({"type": "text", "text": part.text})
+            elif isinstance(part, (ImagePart, AudioPart)) and isinstance(
+                part.source, AssetRef
+            ):
+                await self.assets.materialize(part.source.id)
+                path = self.assets.resolve(part.source)
+                media = await resolve_media_ref_to_base64_data(
+                    str(path),
+                    media_type="image" if isinstance(part, ImagePart) else "audio",
+                )
+                if media is None:
+                    raise InvalidRequest("unreadable request media")
+                result.append(
+                    {"type": part.type, part.type: {"url": media.to_data_url()}}
+                )
+            else:
+                raise InvalidRequest("expected text or an AssetRef content part")
+        if all(p["type"] == "text" and not p["text"].strip() for p in result):
+            raise InvalidRequest("empty content")
+        return result
+
+    async def apply(self, request: ProviderRequest, writes: list[dict]) -> None:
+        """Validate the complete edit batch before changing the live request.
+
+        Args:
+            request: Core request from the successful hook invocation.
+            writes: Ordered edits from a Runner granted llm.modify.
+
+        Raises:
+            InvalidRequest: An operation or resulting provider selection is invalid.
+        """
+        from astrbot.core.astr_agent_runtime.main_agent.providers import (
+            validate_request_provider,
+        )
+
+        if not isinstance(writes, list):
+            raise InvalidRequest("expected a list of request edits")
+        candidate = copy(request)
+        candidate.extra_user_content_parts = list(
+            request.extra_user_content_parts or ()
+        )
+        additions = []
+        for edit in writes:
+            if not isinstance(edit, dict):
+                raise InvalidRequest("invalid request edit")
+            op, value = edit.get("op"), edit.get("value")
+            if op in ("set_provider", "set_model"):
+                if not request.provider_id:
+                    raise InvalidRequest(
+                        "this runtime does not support provider or model selection"
+                    )
+                if op == "set_model" and "value" not in edit:
+                    raise InvalidRequest("missing model")
+                if op == "set_provider":
+                    provider_id = edit.get("provider_id")
+                    if not isinstance(provider_id, str) or not provider_id.strip():
+                        raise InvalidRequest("invalid provider_id")
+                    candidate.provider_id = provider_id
+                    candidate._provider_id_override = provider_id
+                    value = edit.get("model")
+                if value is not None and (
+                    not isinstance(value, str) or not value.strip()
+                ):
+                    raise InvalidRequest("invalid model")
+                candidate.model = value
+            elif op == "set_prompt" and isinstance(value, str):
+                candidate.prompt = value
+            elif op == "append_user_content":
+                (part,) = await self._content((value,))
+                candidate.extra_user_content_parts.append(CorePart.model_validate(part))
+            elif op == "append_context" and isinstance(value, Message):
+                if (
+                    value.role not in ("user", "assistant")
+                    or value.tool_calls is not None
+                    or value.tool_call_id is not None
+                ):
+                    raise InvalidRequest(
+                        "expected user or assistant content without tool calls"
+                    )
+                content = value.content
+                if isinstance(content, tuple):
+                    content = await self._content(content)
+                elif not isinstance(content, str) or not content.strip():
+                    raise InvalidRequest("invalid context content")
+                additions.append({"role": value.role, "content": content})
+            else:
+                raise InvalidRequest("unsupported LLM request edit")
+
+        if candidate._provider_id_override:
+            try:
+                validate_request_provider(
+                    self.context.get_provider_by_id(candidate._provider_id_override),
+                    candidate,
+                )
+            except ValueError as exc:
+                raise InvalidRequest(str(exc)) from exc
+
+        request.prompt = candidate.prompt
+        request.model = candidate.model
+        request.provider_id = candidate.provider_id
+        request._provider_id_override = candidate._provider_id_override
+        request.extra_user_content_parts = candidate.extra_user_content_parts
+        if additions:
+            if request.contexts is None:
+                request.contexts = []
+            request.contexts.extend(additions)

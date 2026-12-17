@@ -204,6 +204,7 @@ async def build_main_agent(
         req.model = None
         fallbacks = [item for item in fallbacks if item is not provider]
     req.provider_id = provider.provider_config.get("id")
+    req._provider_id_override = None
     await prepare_request_images(
         req,
         event,
@@ -232,6 +233,7 @@ async def build_main_agent(
             snapshot=conversation_snapshot,
             link_display=event.get_platform_name() == "webchat",
         )
+    history_prefix_length = len(req.contexts or ())
     if config.call_request_hook:
         if await call_event_hook(
             event,
@@ -242,6 +244,20 @@ async def build_main_agent(
             else None,
         ):
             return None
+        if req._provider_id_override is not None:
+            # Registry entries and input may have changed in subsequent hooks.
+            try:
+                provider = providers.validate_request_provider(
+                    plugin_context.get_provider_by_id(req._provider_id_override), req
+                )
+            except ValueError as exc:
+                providers.set_llm_error_message(event, "requestFailed", detail=str(exc))
+                logger.error("Cannot apply request provider override: %s", exc)
+                return None
+            req.provider_id = req._provider_id_override
+            fallbacks = providers.resolve_fallback_providers(
+                provider, plugin_context, config.fallback_provider_ids
+            )
         # Hooks may add images; preserve the cache from input preparation.
         await prepare_request_images(
             req,
@@ -260,6 +276,7 @@ async def build_main_agent(
         config,
         agent_context,
         fallback_providers=fallbacks,
+        history_prefix_length=history_prefix_length,
         writer=writer,
     )
     return MainAgentBuildResult(

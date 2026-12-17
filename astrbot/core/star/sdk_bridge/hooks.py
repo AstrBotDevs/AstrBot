@@ -74,17 +74,6 @@ def snapshot_stage(
         args: Stage-specific core hook arguments.
         store: Optional AssetStore for local media registration.
     """
-    if stage == "llm_request":
-        (req,) = args
-        return {
-            "prompt": req.prompt,
-            "system_prompt": req.system_prompt,
-            "contexts": list(req.contexts or []),
-            "image_urls": list(req.image_urls or []),
-            "audio_urls": list(req.audio_urls or []),
-            "model": req.model,
-            "provider_id": req.provider_id,
-        }
     if stage == "llm_response":
         (resp,) = args
         return {
@@ -189,10 +178,7 @@ def _apply_write(
 ) -> None:
     """Apply one recorded write operation to the core stage object."""
     field = op["field"]
-    if stage == "llm_request":
-        (req,) = args
-        _apply_field(req, field, op)
-    elif stage == "llm_response":
+    if stage == "llm_response":
         (resp,) = args
         if field == "content":
             resp.completion_text = op["value"]
@@ -216,28 +202,6 @@ def _apply_write(
         if field == "chain" and result is not None:
             chain = _ops_to_chain(result.chain, op, store)
             result.chain = chain
-
-
-def _apply_field(target: Any, field: str, op: dict[str, Any]) -> None:
-    """Apply only writable request fields, including for external Runners."""
-    name = op["op"]
-    if name == "set" and field in {"prompt", "system_prompt", "model"}:
-        setattr(target, field, op["value"])
-        return
-    if field not in {"contexts", "image_urls", "audio_urls"}:
-        return
-    current = getattr(target, field, None)
-    if current is None:
-        current = []
-        setattr(target, field, current)
-    if name == "append":
-        current.append(op["value"])
-    elif name == "extend":
-        current.extend(op["value"])
-    elif name == "clear":
-        current.clear()
-    elif name == "set":
-        setattr(target, field, list(op["value"]))
 
 
 def _ops_to_chain(current: list, op: dict[str, Any], store: AssetStore | None) -> list:
