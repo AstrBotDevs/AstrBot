@@ -32,7 +32,7 @@ legacy_router = APIRouter(
 )
 
 
-def get_service(request: Request) -> SkillsService:
+async def get_service(request: Request) -> SkillsService:
     return request.app.state.services.skills
 
 

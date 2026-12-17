@@ -1,5 +1,4 @@
 import asyncio
-import copy
 import inspect
 import json
 import random
@@ -10,11 +9,16 @@ from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
 
 import httpx
-from openai import AsyncAzureOpenAI, AsyncOpenAI
+from openai import (
+    AsyncAzureOpenAI,
+    AsyncOpenAI,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+)
 from openai._exceptions import NotFoundError
 from openai.lib.streaming.chat._completions import ChatCompletionStreamState
 from openai.types.chat.chat_completion import ChatCompletion
-from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import ChatCompletionChunk, ChoiceDelta
 from openai.types.completion_usage import CompletionUsage
 
 import astrbot.core.message.components as Comp
@@ -570,26 +574,49 @@ class ProviderOpenAIOfficial(Provider):
             return value.strip().lower() in {"1", "true", "yes", "on"}
         return bool(value)
 
+    def _unwrap_nested_extra_body(self, extra_body: dict[str, Any]) -> None:
+        """Unwrap accidental ``extra_body`` double-wrapping from ``custom_extra_body``.
+
+        OpenAI SDK examples (such as Google's Gemini OpenAI-compatible docs) pass
+        ``extra_body={"google": ...}`` as a keyword argument. When users copy that
+        outer key verbatim into AstrBot's ``custom_extra_body`` (which is already
+        forwarded as ``extra_body``), the wire JSON becomes
+        ``{"extra_body": {"google": ...}}`` and upstream endpoints ignore or reject
+        it. Promote nested keys to top-level ``extra_body`` without overwriting
+        explicit sibling keys.
+        """
+        unwrapped = False
+        for _ in range(4):
+            nested = extra_body.get("extra_body")
+            if not isinstance(nested, dict):
+                break
+            extra_body.pop("extra_body", None)
+            for key, value in nested.items():
+                if key == "extra_body" and isinstance(value, dict):
+                    extra_body["extra_body"] = value
+                else:
+                    extra_body.setdefault(key, value)
+            unwrapped = True
+
+        if unwrapped and not getattr(self, "_warned_nested_extra_body", False):
+            self._warned_nested_extra_body = True
+            provider_id = getattr(self, "provider_config", {}).get("id") or getattr(
+                self, "model_name", "unknown"
+            )
+            logger.warning(
+                "Detected nested 'extra_body' in custom_extra_body for provider %s; "
+                "unwrapping it into top-level request parameters. Place those keys "
+                "directly in custom_extra_body instead.",
+                provider_id,
+            )
+
     def _apply_provider_specific_request_overrides(
         self,
-        payloads: dict[str, Any],
         extra_body: dict[str, Any],
     ) -> None:
-        provider = self.provider_config.get("provider")
-        model = str(payloads.get("model", "")).lower()
+        self._unwrap_nested_extra_body(extra_body)
 
-        # NVIDIA's hosted MiniMax M3 endpoint can return empty choices when
-        # max_tokens is omitted (#9206). Scope the compatibility default to
-        # that model; other NVIDIA models have different token limits.
-        if (
-            provider == "nvidia"
-            and model == "minimaxai/minimax-m3"
-            and "max_tokens" not in payloads
-            and "max_tokens" not in extra_body
-        ):
-            payloads["max_tokens"] = 8192
-
-        if provider != "ollama":
+        if self.provider_config.get("provider") != "ollama":
             return
         if not self._ollama_disable_thinking_enabled():
             return
@@ -762,7 +789,8 @@ class ProviderOpenAIOfficial(Provider):
             if role == "assistant" and msg.get("tool_calls"):
                 pending_assistant = msg
                 pending_tool_call_ids = {}
-                for tc in msg["tool_calls"]:
+                tool_calls_copied = False
+                for tc_idx, tc in enumerate(msg["tool_calls"]):
                     original_id = tc["id"]
                     call_id = original_id
                     if (
@@ -777,7 +805,10 @@ class ProviderOpenAIOfficial(Provider):
                         ):
                             suffix += 1
                             call_id = f"call_astrbot_{msg_index}_{suffix}"
-                        tc["id"] = call_id
+                        if not tool_calls_copied:
+                            msg["tool_calls"] = list(msg["tool_calls"])
+                            tool_calls_copied = True
+                        msg["tool_calls"][tc_idx] = {**tc, "id": call_id}
                     used_tool_call_ids.add(call_id)
                     if original_id in unresolved_original_ids:
                         # An earlier call with this original ID went unanswered or
@@ -836,7 +867,7 @@ class ProviderOpenAIOfficial(Provider):
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
-        self._apply_provider_specific_request_overrides(payloads, extra_body)
+        self._apply_provider_specific_request_overrides(extra_body)
 
         self._sanitize_assistant_messages(payloads)
 
@@ -899,7 +930,7 @@ class ProviderOpenAIOfficial(Provider):
                 to_del.append(key)
         for key in to_del:
             del payloads[key]
-        self._apply_provider_specific_request_overrides(payloads, extra_body)
+        self._apply_provider_specific_request_overrides(extra_body)
 
         self._sanitize_assistant_messages(payloads)
 
@@ -995,12 +1026,14 @@ class ProviderOpenAIOfficial(Provider):
                         tc.id = id_delta
                         if tc.function:
                             tc.function.name = name_delta
-                # 跳过 delta=None 的 chunk，避免 SDK 内部 _convert_initial_chunk_into_snapshot
-                # 第 747 行 choice.delta.to_dict() 抛出 NoneType 错误。
-                # refs: AstrBot#6689 / openai-python#5069 / #5047
-                # 例外：流末尾的 usage chunk（choices=[]，delta=None 但有 usage 数据）
-                # 需要传给 state，否则最终 completion 会丢失 usage 信息
-                if delta is not None or chunk.usage:
+                # Normalize terminal/usage null-delta frames so SDK state keeps finish_reason and usage
+                # without hitting NoneType in choice.delta.to_dict() (AstrBot#6689).
+                for choice in chunk.choices:
+                    if choice.delta is None and (
+                        choice.finish_reason is not None or chunk.usage
+                    ):
+                        choice.delta = ChoiceDelta()
+                if any(c.delta is not None for c in chunk.choices) or chunk.usage:
                     try:
                         state.handle_chunk(chunk)
                     except Exception as e:
@@ -1036,12 +1069,15 @@ class ProviderOpenAIOfficial(Provider):
 
         try:
             final_completion = state.get_final_completion()
-            llm_response = await self._parse_openai_completion(final_completion, tools)
-            yield llm_response
+        except (LengthFinishReasonError, ContentFilterFinishReasonError):
+            # SDK refuses parsed output for cut-off finish reasons, but the snapshot
+            # holds the accumulated reply; drop incomplete tool calls.
+            final_completion = state.current_completion_snapshot
+            tools = None
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
-            # 流式内容已通过 yield 发出，记录错误后正常结束即可
             return
+        yield await self._parse_openai_completion(final_completion, tools)
 
     def _extract_reasoning_content(
         self,
@@ -1150,7 +1186,9 @@ class ProviderOpenAIOfficial(Provider):
                         import ast
 
                         parsed = ast.literal_eval(check_content)
-                    except (ValueError, SyntaxError):
+                    except (ValueError, SyntaxError, TypeError):
+                        # TypeError: unhashable set elements / dict keys,
+                        # e.g. "[ {{...}} ]" is parsed as a set containing a dict
                         parsed = None
 
                 if isinstance(parsed, list):
@@ -1257,7 +1295,7 @@ class ProviderOpenAIOfficial(Provider):
                     func_name_ls.append(tool_call.function.name)
                     tool_call_ids.append(tool_call.id)
 
-                    # gemini-2.5 / gemini-3 series extra_content handling
+                    # Preserve extra tool-call metadata such as thought signatures.
                     extra_content = getattr(tool_call, "extra_content", None)
                     if extra_content is not None:
                         tool_call_extra_content_dict[tool_call.id] = extra_content
@@ -1317,7 +1355,7 @@ class ProviderOpenAIOfficial(Provider):
                 audio_urls,
                 extra_user_content_parts,
             )
-        context_query = copy.deepcopy(self._ensure_message_to_dicts(contexts))
+        context_query = [dict(m) for m in self._ensure_message_to_dicts(contexts)]
         if new_record:
             context_query.append(new_record)
         if system_prompt:

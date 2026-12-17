@@ -45,14 +45,11 @@ AstrBot 是一个开源的一站式 Agent 聊天机器人平台，可接入主�
 ## 主要功能
 
 1. 💯 免费 & 开源。
-2. ✨ AI 大模型对话，多模态，Agent，MCP，Skills，知识库，人格设定，自动压缩对话。
-3. 🤖 支持接入 Dify、阿里云百炼、Coze 等智能体平台。
-4. 🌐 多平台，支持 QQ、企业微信、飞书、钉钉、微信公众号、Telegram、Slack 以及[更多](#支持的消息平台)。
-5. 📦 插件扩展，已有 1000+ 个插件可一键安装。
-6. 🛡️ [Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html) 隔离化环境，安全地执行任何代码、调用 Shell、会话级资源复用。
-7. 💻 WebUI 支持。
-8. 🌈 Web ChatUI 支持，ChatUI 内置代理沙盒、网页搜索等。
-9. 🌐 国际化（i18n）支持。
+2. ✨ 内置出色的智能体运行框架（Agent Harness）。
+3. 🧩 [3000+ 个插件](https://cloud.astrbot.app/)可一键安装。
+4. 🌐 支持接入 QQ、微信、飞书、钉钉、Telegram、Slack 以及[更多平台](#支持的消息平台)。
+5. 🛡️ [Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html) 支持在隔离环境中安全地执行代码、调用 Shell，并在会话内复用资源。
+6. 🌈 支持 Web ChatUI。
 
 ## 快速开始
 
@@ -64,39 +61,35 @@ AstrBot 是一个开源的一站式 Agent 聊天机器人平台，可接入主�
 
 ### 一键部署
 
-> [!NOTE]
-> 需要安装 [uv](https://docs.astral.sh/uv/)。
-> 对于 macOS 用户：由于 macOS 安全检查，首次运行 `astrbot` 命令可能需要较长时间（约 10-20 秒）。
-
-对于想快速体验 AstrBot、且熟悉命令行并能够自行安装 `uv` 环境的用户，我们推荐使用 `uv` 一键部署方式 ⚡️。
+**macOS / Linux / WSL**
 
 ```bash
-uv tool install astrbot --python 3.12
-astrbot init # 仅首次执行此命令以初始化环境
-astrbot run
+curl -fsSL https://docs.astrbot.app/install.sh | bash
 ```
 
-后续更新 `astrbot`：
+**Windows（PowerShell）**
 
-```bash
-uv tool upgrade astrbot --python 3.12
+```powershell
+irm https://docs.astrbot.app/install.ps1 | iex
 ```
+
+后续升级请运行 `uv tool upgrade astrbot --python 3.12`。
 
 ### Docker 部署
 
-对于熟悉容器、希望获得更稳定且更适合生产环境部署方式的用户，我们推荐使用 Docker / Docker Compose 部署 AstrBot。
+适合熟悉容器、需要更稳定的生产环境部署方式的用户。
 
 请参考官方文档 [使用 Docker 部署 AstrBot](https://docs.astrbot.app/deploy/astrbot/docker.html#%E4%BD%BF%E7%94%A8-docker-%E9%83%A8%E7%BD%B2-astrbot)。
 
 ### 桌面客户端部署
 
-对于希望在桌面端使用 AstrBot、并以 ChatUI 为主要入口的用户，我们推荐使用 AstrBot App。
+适合在桌面端使用 AstrBot、并以 ChatUI 为主要入口的用户。
 
 前往 [AstrBot-desktop](https://github.com/AstrBotDevs/AstrBot-desktop) 下载并安装；该方式面向桌面使用，不推荐服务器场景。
 
 ### 启动器部署
 
-同样在桌面端，希望快速部署并实现环境隔离多开的用户，我们推荐使用 AstrBot Launcher。
+适合希望快速部署、让多个实例在独立环境中运行的桌面用户。
 
 前往 [AstrBot Launcher](https://github.com/Raven95676/astrbot-launcher) 下载并安装。
 

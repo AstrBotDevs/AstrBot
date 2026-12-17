@@ -231,3 +231,31 @@ async def test_assistant_usage_survives_rebase_without_entering_context(database
     for kind in ("request.started", "request.finished"):
         with pytest.raises(ValueError, match="Unknown event type"):
             await store.append(writer.cid, [{"type": kind, "payload": {}}])
+
+
+@pytest.mark.asyncio
+async def test_compaction_rebase_keeps_newest_duplicate_identities(database):
+    store = database.conversation_store
+    sys_msg = {"role": "system", "content": "note"}
+    user = {"role": "user", "content": "continue"}
+    reply = {"role": "assistant", "content": "Working."}
+    conv = await store.create(
+        umo="umo",
+        platform_id="p",
+        content=[sys_msg, user, reply, sys_msg, user, reply, user],
+    )
+    before = await store.read(conv.conversation_id)
+    writer = ConversationEventWriter(store, before)
+    compacted = [
+        sys_msg,
+        {"role": "user", "content": "summary"},
+        {"role": "assistant", "content": "ack"},
+        *before.messages[4:],
+    ]
+    writer.stage_history(compacted, reason="compaction", origin="system")
+    await writer.flush()
+
+    after = await store.read(writer.cid)
+    assert after.messages == compacted
+    assert after.entries[0] == before.entries[0]
+    assert after.entries[3:] == before.entries[4:]

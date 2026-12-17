@@ -196,6 +196,8 @@ metadata.author + "/" + metadata.name
 | `support_platforms` | string[] | 支持的平台 key。 |
 | `astrbot_version` | string | AstrBot 版本要求表达式。 |
 | `social_link` | string | 作者或项目 HTTPS URL。 |
+| `contributors` | object[] | 按顺序展示的贡献者列表。每项包含非空字符串 `name`，可在 `contact.email` 提供公开邮箱，也可在 `contact.homepage` 提供 HTTPS 主页地址。列表没有有效条目时，详情页显示 `author`。 |
+| `links` | object | 可选填 `homepage`、`issues`、`documentation` 和 `community` 的 HTTPS 地址，以及 `funding` 对象。`funding` 的 `github`、`afdian`、`open_collective`、`buy_me_a_coffee`、`patreon` 和 `ko_fi` 各填写一个 HTTPS 地址，`custom` 填写有序的 HTTPS 地址列表。 |
 | `updated_at` | string | ISO 8601 时间戳。 |
 | `i18n` | object | 本地化展示字段。 |
 | `pinned` | boolean | 市场推荐标记。 |

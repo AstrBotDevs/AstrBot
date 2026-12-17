@@ -20,7 +20,7 @@ import astrbot.core.provider.sources.request_retry as request_retry
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.db.po import ChatRequestStat
 from astrbot.core.exceptions import EmptyModelOutputError
-from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 from astrbot.core.provider.sources import chat_request
 from astrbot.core.provider.sources.groq_source import ProviderGroq
 from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
@@ -777,6 +777,34 @@ async def test_handle_api_error_invalid_attachment_after_fallback_raises():
 
 
 @pytest.mark.asyncio
+async def test_inline_image_history_reuses_only_normalized_data_urls():
+    """Keep one copy of a valid image while correcting MIME and base64 variants."""
+    buffer = BytesIO()
+    PILImage.new("RGB", (2, 2), "red").save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode()
+    url = f"data:image/png;base64,{encoded}"
+    request = ProviderRequest(
+        prompt="look",
+        image_urls=[
+            url,
+            url.replace("image/png", "image/jpeg"),
+            url.rstrip("=") + "\n",
+        ],
+    )
+    message = await request.assemble_context()
+    assert message["content"][1]["image_url"]["url"] is url
+    provider = _make_provider()
+    try:
+        assert await provider.encode_image_bs64(url) is url
+        payload, _ = await provider._prepare_chat_payload(None, contexts=[message])
+        parts = payload["messages"][0]["content"][1:]
+        assert [part["image_url"]["url"] for part in parts] == [url] * 3
+        assert parts[0]["image_url"]["url"] is url
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
 async def test_prepare_chat_payload_materializes_context_http_image_urls(monkeypatch):
     provider = _make_provider()
     try:
@@ -1360,75 +1388,12 @@ async def test_apply_provider_specific_request_overrides_disables_ollama_thinkin
             "temperature": 0.2,
         }
 
-        provider._apply_provider_specific_request_overrides({}, extra_body)
+        provider._apply_provider_specific_request_overrides(extra_body)
 
         assert extra_body["reasoning_effort"] == "none"
         assert "reasoning" not in extra_body
         assert "think" not in extra_body
         assert extra_body["temperature"] == 0.2
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_provider_specific_request_overrides_sets_minimax_m3_max_tokens():
-    provider = _make_provider({"provider": "nvidia"})
-    try:
-        payloads = {"model": "minimaxai/minimax-m3"}
-        extra_body = {"temperature": 0.2}
-
-        provider._apply_provider_specific_request_overrides(payloads, extra_body)
-
-        assert payloads["max_tokens"] == 8192
-        assert extra_body == {"temperature": 0.2}
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_minimax_m3_max_tokens_preserves_custom_extra_body_value():
-    provider = _make_provider({"provider": "nvidia"})
-    try:
-        payloads = {"model": "minimaxai/minimax-m3"}
-        extra_body = {"max_tokens": 4096}
-
-        provider._apply_provider_specific_request_overrides(payloads, extra_body)
-
-        assert "max_tokens" not in payloads
-        assert extra_body["max_tokens"] == 4096
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_minimax_m3_max_tokens_preserves_standard_payload_value():
-    provider = _make_provider({"provider": "nvidia"})
-    try:
-        payloads = {
-            "model": "minimaxai/minimax-m3",
-            "max_tokens": 2048,
-        }
-        extra_body = {}
-
-        provider._apply_provider_specific_request_overrides(payloads, extra_body)
-
-        assert payloads["max_tokens"] == 2048
-        assert extra_body == {}
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
-async def test_nvidia_request_does_not_set_max_tokens_for_other_models():
-    provider = _make_provider({"provider": "nvidia"})
-    try:
-        payloads = {"model": "nvidia/usdcode"}
-        extra_body = {}
-
-        provider._apply_provider_specific_request_overrides(payloads, extra_body)
-
-        assert "max_tokens" not in payloads
-        assert "max_tokens" not in extra_body
     finally:
         await provider.terminate()
 
@@ -1572,6 +1537,11 @@ async def test_parse_openai_completion_reads_nested_data_choices():
         await provider.terminate()
 
 
+def test_normalize_content_keeps_text_when_literal_eval_raises_type_error():
+    raw = '[ {{"topic": "a"}} ]'
+    assert ProviderOpenAIOfficial._normalize_content(raw) == raw
+
+
 @pytest.mark.asyncio
 async def test_query_stream_extracts_usage_from_empty_choices_chunk(
     monkeypatch, temp_db
@@ -1679,6 +1649,63 @@ async def test_query_stream_extracts_usage_from_empty_choices_chunk(
         ]
         assert rows[0].token_input_other == 62
         assert rows[0].time_to_first_token is not None
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_query_stream_ends_with_final_response_when_output_is_cut_off(
+    monkeypatch,
+):
+    """Cut-off streams (including null-delta terminals) emit a final response or raise."""
+    provider = _make_provider()
+
+    async def run(frames, *, tools=None) -> list[LLMResponse]:
+        async def fake_stream():
+            for delta, finish in frames:
+                chunk = ChatCompletionChunk.model_validate(
+                    {
+                        "id": "chatcmpl-stream",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "gpt-4o-mini",
+                        "choices": [{"index": 0, "delta": delta or {}, "finish_reason": finish}],
+                    }
+                )
+                if delta is None:
+                    chunk.choices[0].delta = None
+                yield chunk
+
+        async def fake_create(**_):
+            return fake_stream()
+
+        monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+        return [
+            r
+            async for r in provider._query_stream(
+                payloads={"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]},
+                tools=tools,
+            )
+        ]
+
+    try:
+        # Length cut-off with null-delta terminal keeps text and drops truncated tool call.
+        res = await run(
+            [
+                ({"role": "assistant", "content": "partial answer"}, None),
+                ({"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "fn", "arguments": '{"k":'}}]}, None),
+                (None, "length"),
+            ],
+            tools=ToolSet(),
+        )
+        assert not res[-1].is_chunk and res[-1].completion_text == "partial answer"
+        assert not res[-1].tools_call_name
+
+        with pytest.raises(Exception, match="内容安全过滤"):
+            await run([({"role": "assistant", "content": "bad"}, None), (None, "content_filter")])
+
+        with pytest.raises(EmptyModelOutputError):
+            await run([({"role": "assistant", "content": "   "}, None), ({}, "stop")])
     finally:
         await provider.terminate()
 
@@ -2668,5 +2695,107 @@ async def test_query_filters_empty_list_content_assistant_message(monkeypatch):
         assert len(messages) == 2
         assert messages[0] == {"role": "user", "content": "hi"}
         assert messages[1] == {"role": "user", "content": "again"}
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_query_unwraps_double_wrapped_extra_body_on_wire(streaming):
+    import json
+
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.read()))
+        if streaming:
+            chunk = {
+                "id": "chatcmpl-stream",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "gemini-3.8-flash",
+                "choices": [
+                    {"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}
+                ],
+            }
+            sse = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=sse,
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gemini-3.8-flash",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    raw_custom = {
+        "temperature": 0.4,
+        "extra_body": {
+            "temperature": 0.9,
+            "google": {"thinking_config": {"thinking_level": "low"}},
+        },
+    }
+    original_custom = copy.deepcopy(raw_custom)
+    provider = _make_provider(
+        {
+            "provider": "google",
+            "model": "gemini-3.8-flash",
+            "custom_extra_body": raw_custom,
+        }
+    )
+    provider.client._client._mounts.clear()
+    provider.client._client._transport = httpx.MockTransport(handler)
+    try:
+        payloads = {
+            "model": "gemini-3.8-flash",
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        if streaming:
+            chunks = [c async for c in provider._query_stream(payloads, None)]
+            assert chunks[-1].completion_text == "ok"
+        else:
+            resp = await provider._query(payloads, None)
+            assert resp.completion_text == "ok"
+
+        assert len(captured) == 1
+        wire = captured[0]
+        assert "extra_body" not in wire
+        assert wire["google"] == {"thinking_config": {"thinking_level": "low"}}
+        assert wire["temperature"] == 0.4
+        # Original provider_config must remain unmutated.
+        assert provider.provider_config["custom_extra_body"] == original_custom
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_unwrap_nested_extra_body_handles_multi_level_and_non_dict():
+    provider = _make_provider({"provider": "google"})
+    try:
+        nested = {
+            "extra_body": {
+                "a": 1,
+                "extra_body": {"a": 2, "b": 3},
+            }
+        }
+        provider._apply_provider_specific_request_overrides(nested)
+        assert nested == {"a": 1, "b": 3}
+
+        non_dict = {"extra_body": "literal"}
+        provider._apply_provider_specific_request_overrides(non_dict)
+        assert non_dict == {"extra_body": "literal"}
     finally:
         await provider.terminate()

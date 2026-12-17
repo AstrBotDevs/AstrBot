@@ -45,14 +45,11 @@ AstrBot is an open-source all-in-one Agent chatbot platform that integrates with
 ## Key Features
 
 1. 💯 Free & Open Source.
-2. ✨ AI LLM Conversations, Multimodal, Agent, MCP, Skills, Knowledge Base, Persona Settings, Auto Context Compression.
-3. 🤖 Supports integration with Dify, Alibaba Cloud Bailian, Coze, and other agent platforms.
-4. 🌐 Multi-Platform: QQ, WeChat Work, Feishu, DingTalk, WeChat Official Accounts, Telegram, Slack, and [more](#supported-messaging-platforms).
-5. 📦 Plugin Extensions with 1000+ plugins available for one-click installation.
-6. 🛡️ [Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html) for isolated, safe execution of code, shell calls, and session-level resource reuse.
-7. 💻 WebUI Support.
-8. 🌈 Web ChatUI Support with built-in agent sandbox and web search.
-9. 🌐 Internationalization (i18n) Support.
+2. ✨ Excellent built-in agent harness.
+3. 🧩 [3000+ plugins](https://cloud.astrbot.app/) available for one-click installation.
+4. 🌐 Integration with QQ, WeChat, Feishu, DingTalk, Telegram, Slack, and [more](#supported-messaging-platforms).
+5. 🛡️ [Agent Sandbox](https://docs.astrbot.app/use/astrbot-agent-sandbox.html) for isolated, safe execution of code, shell calls, and session-level resource reuse.
+6. 🌈 Web ChatUI support.
 
 ## Quick Start
 
@@ -64,39 +61,35 @@ For users who want one-click 24-hour-online deployment and do not want to manage
 
 ### One-Click Deployment
 
-> [!NOTE]
-> Requires [uv](https://docs.astral.sh/uv/) to be installed.
-> For macOS users: due to macOS security checks, the first run of the `astrbot` command may take longer (about 10-20s).
-
-For users who want to quickly experience AstrBot, are familiar with command-line usage, and can install a `uv` environment on their own, we recommend the `uv` one-click deployment method ⚡️:
+MacOS / Linux / Windows WSL:
 
 ```bash
-uv tool install astrbot --python 3.12
-astrbot init # Only execute this command for the first time to initialize the environment
-astrbot run
+curl -fsSL https://docs.astrbot.app/install.sh | bash
+# For future upgrades, please use `uv tool upgrade astrbot --python 3.12`
 ```
 
-Update `astrbot`:
+Windows:
 
-```bash
-uv tool upgrade astrbot --python 3.12
+```powershell
+irm https://docs.astrbot.app/install.ps1 | iex
+# For future upgrades, please use `uv tool upgrade astrbot --python 3.12`
 ```
 
 ### Docker Deployment
 
-For users familiar with containers and looking for a more stable, production-ready deployment method, we recommend deploying AstrBot with Docker / Docker Compose.
+For users familiar with containers and looking for a more stable, production-ready deployment method.
 
 Please refer to the official documentation: [Deploy AstrBot with Docker](https://docs.astrbot.app/deploy/astrbot/docker.html#%E4%BD%BF%E7%94%A8-docker-%E9%83%A8%E7%BD%B2-astrbot).
 
 ### Desktop Application Deployment
 
-For users who want to use AstrBot on desktop and mainly use ChatUI, we recommend AstrBot App.
+For users who want to use AstrBot on desktop and mainly use ChatUI.
 
 Visit [AstrBot-desktop](https://github.com/AstrBotDevs/AstrBot-desktop) to download and install; this method is designed for desktop usage and is not recommended for server scenarios.
 
 ### Launcher Deployment
 
-For desktop users who also want fast deployment and isolated multi-instance usage, we recommend AstrBot Launcher.
+For desktop users who also want fast deployment and isolated multi-instance usage.
 
 Visit [AstrBot Launcher](https://github.com/Raven95676/astrbot-launcher) to download and install.
 

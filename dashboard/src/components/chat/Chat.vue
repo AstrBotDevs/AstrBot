@@ -3,12 +3,13 @@
     v-if="props.active"
     class="chat-ui"
     :style="{
-      '--astrbot-chat-sidebar-width': `${isMobile ? 0 : (isSidebarCollapsed ? 56 : sidebarWidth) + (pairedNavigation ? 56 : 0)}px`,
+      '--astrbot-chat-sidebar-width': `${isMobile || isOnboardingWorkspace ? 0 : (isSidebarCollapsed ? 56 : sidebarWidth) + (pairedNavigation ? 56 : 0)}px`,
       '--astrbot-workbench-preferred-width': chatHeader.workbenchWidth ? `${chatHeader.workbenchWidth}px` : undefined,
     }"
     :class="{ 'is-dark': isDark, 'sidebar-collapsed': isSidebarCollapsed }"
   >
     <v-navigation-drawer
+      v-if="!isOnboardingWorkspace"
       class="chat-sidebar"
       :class="{ collapsed: isSidebarCollapsed, 'sidebar-page-navigation': sidebarNavigation, 'chat-sidebar--paired': pairedNavigation, resizing: sidebarResizing }"
       :model-value="isMobile ? mobileDrawer.open : true"
@@ -168,7 +169,9 @@
             class="session-item"
             :class="{
               active:
-                !isProviderWorkspace && currSessionId === session.session_id,
+                !isProviderWorkspace &&
+                !isOnboardingWorkspace &&
+                currSessionId === session.session_id,
               running: isSessionRunning(session.session_id),
             }"
             role="button"
@@ -288,7 +291,7 @@
     >
       <transition name="drop-fade">
         <div
-          v-if="isDragging && !isProviderWorkspace"
+          v-if="isDragging && !isProviderWorkspace && !isOnboardingWorkspace"
           class="chat-drop-overlay"
         >
           <div class="chat-drop-overlay-content">
@@ -308,6 +311,13 @@
           class="provider-workspace-page"
           :default-tab="providerWorkspaceType"
           embedded
+        />
+      </section>
+
+      <section v-else-if="isOnboardingWorkspace" class="onboarding-workspace-shell">
+        <OnboardingSetup
+          @model-saved="handleOnboardingModelSaved"
+          @session-created="handleOnboardingSessionCreated"
         />
       </section>
 
@@ -644,6 +654,7 @@
 <script setup lang="ts">
 import {
   computed,
+  defineAsyncComponent,
   markRaw,
   nextTick,
   onBeforeUnmount,
@@ -710,6 +721,9 @@ import { useMobileDrawerStore } from "@/stores/mobileDrawer";
 import { CHAT_SIDEBAR_WIDTH, chatSidebarWidthFor, useCustomizerStore } from "@/stores/customizer";
 import ProviderPage from "@/views/ProviderPage.vue";
 import ProviderChatCompletionPanel from "@/components/provider/ProviderChatCompletionPanel.vue";
+const OnboardingSetup = defineAsyncComponent(
+  () => import("@/components/onboarding/OnboardingSetup.vue"),
+);
 import { useI18n, useModuleI18n } from "@/i18n/composables";
 import { askForConfirmation, useConfirmDialog } from "@/utils/confirmDialog";
 import {
@@ -720,13 +734,11 @@ import {
 } from "@/utils/providerMetadata";
 import { useToast } from "@/utils/toast";
 import { readChatDraft, writeChatDraft } from "@/utils/chatDraftStorage";
+import { resolveModeRoute } from "@/router/chatNavigation";
 
 const props = withDefaults(
-  defineProps<{ chatboxMode?: boolean; active?: boolean }>(),
-  {
-    chatboxMode: false,
-    active: true,
-  },
+  defineProps<{ active?: boolean }>(),
+  { active: true },
 );
 
 const route = useRoute();
@@ -745,9 +757,10 @@ watch(
 );
 onUnmounted(() => headerContext.SET_COMPONENT(null));
 const customizer = useCustomizerStore();
-const sidebarNavigation = computed(() => customizer.chatNavigationInSidebar && !props.chatboxMode);
+const sidebarNavigation = computed(() => customizer.chatNavigationInSidebar);
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
+const { tm: welcomeTm } = useModuleI18n("features/welcome");
 const confirmDialog = useConfirmDialog();
 const toast = useToast();
 const {
@@ -759,7 +772,7 @@ const {
   newChat,
   deleteSession,
   updateSessionTitle,
-} = useSessions(props.chatboxMode);
+} = useSessions();
 const {
   projects,
   selectedProjectId,
@@ -792,18 +805,19 @@ const {
 } = useMediaHandling();
 
 const { isDragging, dragEvents } = useDragUpload((files) => {
-  if (isProviderWorkspace.value) return;
+  if (isProviderWorkspace.value || isOnboardingWorkspace.value) return;
   handleFilesSelected(files);
 });
-
-type WorkspaceView = "chat" | "providers";
 
 interface TokenProviderConfig extends ProviderMetadataSource {
   id: string;
   enable?: boolean;
 }
 
-const activeWorkspace = ref<WorkspaceView>("chat");
+const activeWorkspace = computed(() => route.meta.chatWorkspace ?? "chat");
+const routeSessionId = computed(() =>
+  typeof route.params.conversationId === "string" ? route.params.conversationId : "",
+);
 const projectDialogOpen = ref(false);
 const editingProject = ref<Project | null>(null);
 const projectDialogError = ref("");
@@ -923,6 +937,9 @@ const isSidebarCollapsed = computed(
 const isProviderWorkspace = computed(
   () => activeWorkspace.value === "providers",
 );
+const isOnboardingWorkspace = computed(
+  () => activeWorkspace.value === "onboarding",
+);
 
 const providerWorkspaceType = computed(() =>
   route.query.type === "speech_to_text" || route.query.type === "text_to_speech"
@@ -931,8 +948,7 @@ const providerWorkspaceType = computed(() =>
 );
 
 async function backToNavigation() {
-  const previousRoute = sessionStorage.getItem("astrbot:last_bot_route") || "/";
-  await router.push(previousRoute.startsWith("/chat") ? "/" : previousRoute);
+  await router.push(resolveModeRoute(router, "bot"));
   if (isMobile.value) mobileDrawer.SET(true);
 }
 
@@ -1088,7 +1104,7 @@ const selectedProject = computed(
     ) || null,
 );
 const activeProject = computed(() => {
-  if (isProviderWorkspace.value) return null;
+  if (isProviderWorkspace.value || isOnboardingWorkspace.value) return null;
   if (selectedProject.value) return selectedProject.value;
   const projectId = sessionProject.value?.project_id;
   return (
@@ -1098,13 +1114,19 @@ const activeProject = computed(() => {
 const isEmptyChat = computed(
   () =>
     !isProviderWorkspace.value &&
+    !isOnboardingWorkspace.value &&
     !selectedProject.value &&
     !loadingMessages.value &&
     !activeMessages.value.length,
 );
 const { state: workbench, closeTab: closeWorkbenchTab, openPage: openWorkbenchPage } = useChatWorkbench(currSessionId, toRef(chatHeader, "workbenchWidth"));
 const workbenchVisible = computed(() =>
-  Boolean(workbench.value?.open && !isProviderWorkspace.value && !selectedProject.value),
+  Boolean(
+    workbench.value?.open &&
+      !isProviderWorkspace.value &&
+      !isOnboardingWorkspace.value &&
+      !selectedProject.value,
+  ),
 );
 watch(workbenchVisible, (open) => {
   if (open) closeSecondaryPanels();
@@ -1112,11 +1134,13 @@ watch(workbenchVisible, (open) => {
 watch([threadPanelOpen, refsSidebarOpen, () => chatHeader.workspaceFilesOpen], (panels) => {
   if (panels.some(Boolean) && workbench.value) workbench.value.open = false;
 });
-const chatHeaderTitle = computed(
-  () => currentSessionTitle.value || selectedProject.value?.title || "",
+const chatHeaderTitle = computed(() =>
+  isOnboardingWorkspace.value
+    ? welcomeTm("guide.title")
+    : currentSessionTitle.value || selectedProject.value?.title || "",
 );
 const chatHeaderSubtitle = computed(() =>
-  currentSessionTitle.value
+  !isOnboardingWorkspace.value && currentSessionTitle.value
     ? sessionProject.value?.title || selectedProject.value?.title || ""
     : "",
 );
@@ -1228,14 +1252,13 @@ watch([currentProviderId, currentModelName], ([providerId, modelName]) => {
 provide("isDark", isDark);
 
 watch(
-  [chatHeaderTitle, chatHeaderSubtitle, activeProject, currentSession, isProviderWorkspace],
-  ([title, subtitle, project, session, providers]) => {
+  [chatHeaderTitle, chatHeaderSubtitle, activeProject, currentSession, isProviderWorkspace, isOnboardingWorkspace],
+  ([title, subtitle, project, session, providers, onboarding]) => {
     chatHeader.SET_CONTEXT({
       title,
       subtitle,
       projectId: project?.project_id,
-      // Only the chat workspace renames its conversation, not the model pages.
-      titleSessionId: session && !providers ? session.session_id : "",
+      titleSessionId: session && !providers && !onboarding ? session.session_id : "",
     });
   },
   { immediate: true },
@@ -1338,11 +1361,9 @@ onMounted(async () => {
   loadingSessions.value = true;
   try {
     await Promise.all([getSessions(), getProjects(), loadTokenProviders()]);
-    const routeSessionId = getRouteSessionId();
-    if (routeSessionId === "models") {
-      activeWorkspace.value = "providers";
-    } else if (routeSessionId) {
-      await selectSession(routeSessionId, false);
+    const sessionId = routeSessionId.value;
+    if (sessionId && sessionId !== currSessionId.value) {
+      await selectSession(sessionId, false);
     }
   } finally {
     loadingSessions.value = false;
@@ -1399,20 +1420,20 @@ watch(
 );
 
 watch(
-  () => route.params.conversationId,
-  async () => {
-    const routeSessionId = getRouteSessionId();
-    if (routeSessionId === "models") {
-      activeWorkspace.value = "providers";
+  [activeWorkspace, routeSessionId],
+  async ([workspace, sessionId]) => {
+    if (workspace === "onboarding") {
+      closeSecondaryPanels();
+      selectedProjectId.value = null;
+      currSessionId.value = "";
+      replyTarget.value = null;
       return;
     }
-    if (routeSessionId && routeSessionId !== currSessionId.value) {
-      showChatWorkspace();
-      selectedProjectId.value = null;
-      await selectSession(routeSessionId, false);
-    } else if (!routeSessionId && currSessionId.value) {
-      showChatWorkspace();
+    if (workspace !== "chat") return;
+    if (!sessionId) {
       currSessionId.value = "";
+    } else if (sessionId !== currSessionId.value) {
+      await selectSession(sessionId, false);
     }
   },
 );
@@ -1423,15 +1444,6 @@ watch(activeMessages, () => {
   }
 });
 
-function getRouteSessionId() {
-  const raw = route.params.conversationId;
-  return Array.isArray(raw) ? raw[0] : raw || "";
-}
-
-function basePath() {
-  return props.chatboxMode ? "/chatbox" : "/chat";
-}
-
 function closeSecondaryPanels() {
   threadSelection.visible = false;
   threadPanelOpen.value = false;
@@ -1441,15 +1453,24 @@ function closeSecondaryPanels() {
   chatHeader.SET_WORKSPACE_FILES_OPEN(false);
 }
 
-function showChatWorkspace() {
-  activeWorkspace.value = "chat";
+function handleOnboardingModelSaved(payload: {
+  providerId: string;
+  modelName: string;
+}) {
+  if (payload.providerId) {
+    setProviderSelection(payload.providerId, payload.modelName);
+  }
+  void loadTokenProviders();
+}
+
+function handleOnboardingSessionCreated() {
+  void getSessions();
 }
 
 async function openProviderWorkspace(type = "chat_completion") {
   closeSecondaryPanels();
   settingsOpen.value = false;
-  activeWorkspace.value = "providers";
-  await router.push({ path: `${basePath()}/models`, query: { type } });
+  await router.push({ path: "/chat/models", query: { type } });
 }
 
 function sessionTitle(session: Session) {
@@ -1491,10 +1512,9 @@ function formatUsagePercent(value: number) {
 }
 
 async function startNewChat() {
-  showChatWorkspace();
   selectedProjectId.value = null;
   replyTarget.value = null;
-  newChat();
+  await newChat();
   await focusChatInput();
 }
 
@@ -1511,11 +1531,10 @@ function openEditProjectDialog(project: Project) {
 }
 
 async function selectProject(projectId: string) {
-  showChatWorkspace();
   selectedProjectId.value = projectId;
   currSessionId.value = "";
   replyTarget.value = null;
-  await router.push(basePath());
+  await router.push("/chat");
   await loadProjectSessions(projectId);
   await focusChatInput();
 }
@@ -1629,7 +1648,7 @@ async function deleteSidebarSession(session: Session) {
   await deleteSession(session.session_id);
   if (wasCurrent) {
     selectedProjectId.value = null;
-    await router.push(basePath());
+    await router.push("/chat");
   }
 }
 
@@ -1694,7 +1713,6 @@ watch(projectDialogOpen, (open) => {
 });
 
 async function selectSession(sessionId: string, pushRoute = true) {
-  showChatWorkspace();
   selectedProjectId.value = null;
   currSessionId.value = sessionId;
   replyTarget.value = null;
@@ -1702,8 +1720,8 @@ async function selectSession(sessionId: string, pushRoute = true) {
   const messagesReady = loadedSessions[sessionId]
     ? Promise.resolve()
     : loadSessionMessages(sessionId);
-  if (pushRoute && route.path !== `${basePath()}/${sessionId}`) {
-    await router.push(`${basePath()}/${sessionId}`);
+  if (pushRoute && route.path !== `/chat/${sessionId}`) {
+    await router.push(`/chat/${sessionId}`);
     if (currSessionId.value !== sessionId) return;
   }
   await messagesReady;
@@ -2330,6 +2348,8 @@ async function stopCurrentSession() {
   --chat-section-label: rgba(var(--v-theme-on-surface), 0.48);
   --chat-content-width: 76%;
   --chat-content-max-width: 760px;
+  /* Containing block for right panels positioned inside the chat area. */
+  position: relative;
   display: flex;
   height: 100%;
   min-height: 0;
@@ -2899,6 +2919,14 @@ async function stopCurrentSession() {
 .provider-workspace-shell {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+}
+
+.onboarding-workspace-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 

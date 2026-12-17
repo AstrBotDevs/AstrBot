@@ -69,7 +69,7 @@ def event_context(event: "AstrMessageEvent") -> Iterator[None]:
         yield
     finally:
         try:
-            event.cleanup_temporary_local_files()
+            active_event_registry.cleanup_or_defer_temp_files(event)
         finally:
             try:
                 active_event_registry.unregister(event)
@@ -416,7 +416,11 @@ class AstrMessageEvent(abc.ABC):
         Fallback仅支持 aiocqhttp。
         """
         asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name),
+            Metric.upload(
+                msg_event_tick=1,
+                adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
+            ),
         )
         self._has_send_oper = True
 
@@ -631,6 +635,7 @@ class AstrMessageEvent(abc.ABC):
             Metric.upload(
                 msg_event_tick=1,
                 adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
                 sid=sid,
             ),
         )

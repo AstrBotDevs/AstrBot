@@ -59,7 +59,9 @@ hintMarkdown.renderer.rules.link_open = (tokens, index, options, env, renderer) 
 const renderHint = (value) => {
   const text = translateIfKey(value)
   if (!text) return ''
-  return hintMarkdown.renderInline(text)
+  // Hints are rendered as inline Markdown with raw HTML disabled, so HTML
+  // comments would otherwise show up as literal text.
+  return hintMarkdown.renderInline(text.replace(/<!--[\s\S]*?-->/g, ''))
 }
 
 // 处理labels翻译 - labels可以是数组或国际化键
