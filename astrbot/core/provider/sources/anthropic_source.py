@@ -624,6 +624,9 @@ class ProviderAnthropic(Provider):
                     extra_headers=build_conversation_headers(conversation_id),
                 ),
                 conversation_id=conversation_id,
+                wire_tools=extra_body.get("tools", payloads.get("tools")) or (),
+                wire_messages=extra_body.get("messages", payloads.get("messages")),
+                wire_system=extra_body.get("system", payloads.get("system")),
                 max_attempts=request_max_retries,
             ) as (completion, request):
                 if isinstance(completion, Message) and completion.usage is not None:
@@ -752,6 +755,9 @@ class ProviderAnthropic(Provider):
                 extra_headers=build_conversation_headers(conversation_id),
             ),
             conversation_id=conversation_id,
+            wire_tools=extra_body.get("tools", payloads.get("tools")) or (),
+            wire_messages=extra_body.get("messages", payloads.get("messages")),
+            wire_system=extra_body.get("system", payloads.get("system")),
             max_attempts=request_max_retries,
             streaming=True,
         ) as (stream, request):

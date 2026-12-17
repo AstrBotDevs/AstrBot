@@ -3,6 +3,12 @@
 from sqlalchemy import literal, union_all
 from sqlmodel import func, select
 
+from astrbot.core.provider.cache_health import (
+    evaluate_channel_cache_health,
+    get_cache_health_message,
+    summarize_channels_cache_health,
+)
+
 from .po import ChatRequestStat, ProviderStat
 
 # Native turns stopped writing ProviderStat when the request ledger was added.
@@ -21,6 +27,7 @@ chat_usage = union_all(
         ChatRequestStat.status,
         ChatRequestStat.duration,
         ChatRequestStat.time_to_first_token,
+        ChatRequestStat.wire_profile,
         literal(True).label("is_request"),
     ),
     select(
@@ -36,6 +43,14 @@ chat_usage = union_all(
         ProviderStat.status,
         (ProviderStat.end_time - ProviderStat.start_time).label("duration"),
         func.nullif(ProviderStat.time_to_first_token, 0).label("time_to_first_token"),
+        literal(None).label("wire_profile"),
         literal(False).label("is_request"),
     ).where(ProviderStat.agent_type == "internal"),
 ).subquery("chat_usage")
+
+__all__ = [
+    "chat_usage",
+    "evaluate_channel_cache_health",
+    "get_cache_health_message",
+    "summarize_channels_cache_health",
+]

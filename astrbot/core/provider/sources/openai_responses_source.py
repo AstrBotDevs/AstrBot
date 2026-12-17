@@ -362,6 +362,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 extra_headers=build_conversation_headers(conversation_id),
             ),
             conversation_id=conversation_id,
+            wire_tools=extra_body.get("tools", payloads.get("tools")) or (),
+            wire_messages=extra_body.get("input", payloads.get("input")),
+            wire_system=extra_body.get("instructions", payloads.get("instructions")),
             max_attempts=request_max_retries,
         ) as (response, request):
             request.usage = self._extract_response_usage(response)
@@ -438,6 +441,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             ),
             streaming=True,
             conversation_id=conversation_id,
+            wire_tools=extra_body.get("tools", payloads.get("tools")) or (),
+            wire_messages=extra_body.get("input", payloads.get("input")),
+            wire_system=extra_body.get("instructions", payloads.get("instructions")),
             max_attempts=request_max_retries,
         ) as (stream, request):
             response_id: str | None = None

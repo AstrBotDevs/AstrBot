@@ -1,7 +1,7 @@
 """Wrap each upstream chat attempt with usage accounting."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -14,11 +14,12 @@ from inspect import isawaitable
 from time import monotonic
 from typing import TYPE_CHECKING
 
-from astrbot.core import db_helper
+from astrbot.core import db_helper, logger
 from astrbot.core.config.runtime import current_message_config
 from astrbot.core.db.po import ChatRequestStat
 from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.provider.entities import TokenUsage
+from astrbot.core.provider.wire_profile import measure_wire_profile
 from astrbot.core.utils.plugin_scope import current_plugin_id
 
 from .request_retry import retry_provider_request_context
@@ -52,6 +53,10 @@ async def chat_request[T](
     conversation_id: str | None,
     max_attempts: int | None,
     streaming: bool = False,
+    wire_messages: Sequence[object] | str | None = None,
+    wire_tools: Sequence[object] | None = None,
+    wire_system: object = None,
+    cached_content: str | None = None,
 ) -> AsyncIterator[tuple[T, ChatAttempt]]:
     """Track each attempt, including failed opens and interrupted streams.
 
@@ -74,6 +79,39 @@ async def chat_request[T](
     )
     provider_id = provider.provider_config.get("id") or "default"
     plugin_id = current_plugin_id.get()
+    profile = None
+    if wire_messages is not None:
+        try:
+            persona = (
+                event.get_extra("_trace_persona_id") if event is not None else None
+            )
+            profile_scope = (
+                (
+                    provider_id,
+                    model,
+                    plugin_id,
+                    umo,
+                    conversation_id,
+                    getattr(event, "role", None),
+                    persona,
+                )
+                if (umo or conversation_id)
+                else (
+                    plugin_id,
+                    provider_id,
+                    model,
+                )
+            )
+            profile = measure_wire_profile(
+                wire_messages,
+                wire_tools,
+                wire_system,
+                cached_content=cached_content,
+                scope=profile_scope,
+            )
+        except Exception as exc:
+            # An unrecognized extension payload must not prevent a model call.
+            logger.debug("Request profile unavailable (%s)", type(exc).__name__)
     if max_attempts is None:
         scope = current_message_config.get()
         if scope is not None and scope.active:
@@ -118,6 +156,7 @@ async def chat_request[T](
                 token_output=usage.output if usage is not None else None,
                 duration=monotonic() - request.started,
                 time_to_first_token=request.time_to_first_token,
+                wire_profile=profile,
             )
             db_helper.chat_usage_writer.enqueue(record)
 

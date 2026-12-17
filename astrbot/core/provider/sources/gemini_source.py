@@ -871,6 +871,10 @@ class ProviderGoogleGenAI(Provider):
                         config=config,
                     ),
                     conversation_id=conversation_id,
+                    wire_tools=config.tools or (),
+                    wire_messages=conversation,
+                    wire_system=config.system_instruction,
+                    cached_content=config.cached_content,
                     max_attempts=request_max_retries,
                 ) as (result, request):
                     if result.usage_metadata is not None:
@@ -990,6 +994,10 @@ class ProviderGoogleGenAI(Provider):
                                 config=config,
                             ),
                             conversation_id=conversation_id,
+                            wire_tools=config.tools or (),
+                            wire_messages=conversation,
+                            wire_system=config.system_instruction,
+                            cached_content=config.cached_content,
                             max_attempts=request_max_retries,
                             streaming=True,
                         )

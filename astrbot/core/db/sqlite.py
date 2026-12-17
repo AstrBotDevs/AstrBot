@@ -23,6 +23,7 @@ from astrbot.core.db.migration.migra_conversation_events import migrate_conversa
 from astrbot.core.db.po import (
     ApiKey,
     Attachment,
+    ChatRequestStat,
     ChatUIProject,
     CommandConfig,
     CommandConflict,
@@ -180,6 +181,16 @@ class SQLiteDatabase(BaseDatabase):
             await self._ensure_persona_columns(conn)
             await self._ensure_platform_message_history_event_columns(conn)
             await self._ensure_chatui_project_workspace_columns(conn)
+            columns = await conn.execute(text("PRAGMA table_info(chat_request_stats)"))
+            existing = {row[1] for row in columns}
+            for column in ChatRequestStat.__table__.columns:
+                if column.nullable and column.name not in existing:
+                    ddl = column.type.compile(dialect=sqlite_dialect())
+                    await conn.execute(
+                        text(
+                            f"ALTER TABLE chat_request_stats ADD COLUMN {column.name} {ddl}"
+                        )
+                    )
             result = await conn.execute(text("PRAGMA table_info(cron_jobs)"))
             cron_columns = {row[1] for row in result.fetchall()}
             for column, sql_type in (

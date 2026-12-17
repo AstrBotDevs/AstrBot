@@ -105,6 +105,9 @@ class ChatRequestStat(SQLModel, table=True):
     token_output: int | None = None
     duration: float
     time_to_first_token: float | None = None
+    wire_profile: dict | None = Field(
+        default=None, sa_column=Column(JSON, nullable=True)
+    )
 
 
 @dataclass(frozen=True, slots=True)

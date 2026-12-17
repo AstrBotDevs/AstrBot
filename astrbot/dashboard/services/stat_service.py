@@ -8,6 +8,7 @@ import threading
 import time
 import traceback
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from functools import cmp_to_key
 from html.parser import HTMLParser
@@ -30,13 +31,17 @@ from astrbot.core.dashboard_assets import (
     get_dashboard_version,
 )
 from astrbot.core.db import BaseDatabase
-from astrbot.core.db.chat_usage import chat_usage
+from astrbot.core.db.chat_usage import (
+    chat_usage,
+    summarize_channels_cache_health,
+)
 from astrbot.core.db.po import PlatformStat
 from astrbot.core.desktop_runtime import (
     DESKTOP_MANAGED_RESTART_MESSAGE,
     is_desktop_managed_backend,
     is_desktop_session_auth_enabled,
 )
+from astrbot.core.i18n import get_config_locale
 from astrbot.core.umo_alias import build_umo_alias_map, serialize_umo_alias
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_path
 from astrbot.core.utils.auth_password import (
@@ -473,10 +478,19 @@ class StatService:
             return value.replace(tzinfo=UTC)
         return value.astimezone(UTC)
 
-    async def get_provider_token_stats(self, days: int) -> dict:
+    async def get_provider_token_stats(
+        self, days: int, locale: str | None = None
+    ) -> dict:
         try:
             if days not in (1, 3, 7):
                 days = 1
+
+            resolved_locale = (locale or "").strip() or (
+                get_config_locale(self.config)
+                if isinstance(self.config, Mapping)
+                and isinstance(self.config.get("platform_settings"), Mapping)
+                else "zh-CN"
+            )
 
             local_tz = datetime.now().astimezone().tzinfo or UTC
             now_local = datetime.now(local_tz)
@@ -515,6 +529,7 @@ class StatService:
             range_total_output_tokens = 0
             range_total_calls = 0
             range_unknown_usage_calls = 0
+            range_completed_requests = []
             range_success_calls = 0
             range_ttft_total_ms = 0.0
             range_ttft_samples = 0
@@ -549,6 +564,8 @@ class StatService:
                     range_cached_input_tokens += cached_input
                     range_total_calls += 1
                     if record.is_request:
+                        if record.status == "completed":
+                            range_completed_requests.append(record)
                         if record.plugin_id:
                             total_by_plugin[record.plugin_id] += token_total
                             calls_by_plugin[record.plugin_id] += 1
@@ -674,6 +691,10 @@ class StatService:
                 ),
                 "range_success_rate": (
                     range_success_calls / range_total_calls if range_total_calls else 0
+                ),
+                "channel_health": summarize_channels_cache_health(
+                    range_completed_requests,
+                    locale=resolved_locale,
                 ),
                 "range_cache_hit_rate": (
                     range_cached_input_tokens / range_input_tokens

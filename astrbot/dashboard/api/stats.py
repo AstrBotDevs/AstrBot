@@ -52,6 +52,16 @@ def _parse_int(value: object, default: int, name: str) -> int:
         raise ApiError(f"{name} must be an integer") from exc
 
 
+def _extract_request_locale(request: Request) -> str | None:
+    raw_locale = request.headers.get("Accept-Language", "").strip()
+    if not raw_locale:
+        return None
+    locale = raw_locale.split(",", 1)[0].split(";", 1)[0].strip()
+    if not locale or len(locale) > 32:
+        return None
+    return locale
+
+
 @router.get("/stats")
 async def get_stats(
     offset_sec: int = Query(default=86400),
@@ -64,11 +74,14 @@ async def get_stats(
 
 @router.get("/stats/provider-tokens")
 async def get_provider_token_stats(
+    request: Request,
     days: int = Query(default=1),
+    locale: str | None = Query(default=None),
     _auth: AuthContext = Depends(require_system_scope),
     service: StatService = Depends(get_service),
 ):
-    return await _run(service.get_provider_token_stats(days))
+    resolved_locale = (locale or "").strip() or _extract_request_locale(request)
+    return await _run(service.get_provider_token_stats(days, locale=resolved_locale))
 
 
 @router.get("/stats/version")
@@ -199,11 +212,19 @@ async def get_dashboard_stats(
 
 @legacy_router.get("/provider-tokens")
 async def get_dashboard_provider_token_stats(
+    request: Request,
     days: int | None = Query(default=1),
+    locale: str | None = Query(default=None),
     _username: str = Depends(require_dashboard_user),
     service: StatService = Depends(get_service),
 ):
-    return await _run(service.get_provider_token_stats(_parse_int(days, 1, "days")))
+    resolved_locale = (locale or "").strip() or _extract_request_locale(request)
+    return await _run(
+        service.get_provider_token_stats(
+            _parse_int(days, 1, "days"),
+            locale=resolved_locale,
+        )
+    )
 
 
 @legacy_router.get("/version")

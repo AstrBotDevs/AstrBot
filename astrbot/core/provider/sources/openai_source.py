@@ -260,6 +260,13 @@ class ProviderOpenAIOfficial(Provider):
                     _create_request,
                     streaming=stream,
                     conversation_id=conversation_id,
+                    wire_tools=active_extra_body.get(
+                        "tools", active_payloads.get("tools")
+                    )
+                    or (),
+                    wire_messages=active_extra_body.get(
+                        "messages", active_payloads.get("messages")
+                    ),
                     max_attempts=request_max_retries,
                 ) as result:
                     entered = True
