@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import json
 import sys
@@ -189,3 +190,37 @@ async def test_sparse_retriever_bm25_fallback_tokenizes_query_once(monkeypatch):
 
     assert [result.chunk_id for result in results] == ["chunk-3"]
     assert tokenized_inputs.count("grape") == 1
+
+
+@pytest.mark.asyncio
+async def test_sparse_failure_stops_in_flight_dense_retrieval():
+    from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB
+    from astrbot.core.knowledge_base.models import KnowledgeBase
+    from astrbot.core.knowledge_base.retrieval.manager import RetrievalManager
+
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def get_embedding(query):
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            await asyncio.sleep(0)
+            stopped.set()
+
+    async def sparse(**kwargs):
+        await started.wait()
+        raise RuntimeError("sparse search failed")
+
+    kb = KnowledgeBase(kb_name="test")
+    vec_db = FaissVecDB.__new__(FaissVecDB)
+    vec_db.embedding_provider = SimpleNamespace(get_embedding=get_embedding)
+    vec_db.document_storage = SimpleNamespace(search_sparse=sparse)
+    helper = SimpleNamespace(kb=kb, vec_db=vec_db)
+    manager = RetrievalManager(SparseRetriever(None), rank_fusion=None, kb_db=None)
+
+    async with asyncio.timeout(5):
+        with pytest.raises(RuntimeError, match="sparse search failed"):
+            await manager.retrieve("apple", [kb.kb_id], {kb.kb_id: helper})
+    assert stopped.is_set()
