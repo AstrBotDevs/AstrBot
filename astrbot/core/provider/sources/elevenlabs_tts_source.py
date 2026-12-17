@@ -65,7 +65,18 @@ def _validate_output_format(output_format: str) -> None:
             "Use an mp3, wav, or opus output format instead."
         )
     parts = fmt.split("_")
-    if parts[0] in SUPPORTED_CONTAINER_OUTPUT_PREFIXES and all(parts):
+    if fmt in SUPPORTED_CONTAINER_OUTPUT_PREFIXES:
+        return
+    # Keep exact sample-rate/bitrate catalogs out of this local check so new
+    # provider formats remain usable, but require the documented numeric
+    # `<container>_<rate>[_<bitrate>]` shape.
+    if (
+        parts[0] in SUPPORTED_CONTAINER_OUTPUT_PREFIXES
+        and len(parts) >= 2
+        and all(
+            part.isascii() and part.isdigit() and int(part) > 0 for part in parts[1:]
+        )
+    ):
         return
     raise ValueError(
         "Unsupported ElevenLabs output format. Use an mp3, wav, or opus output format."
