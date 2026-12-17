@@ -831,7 +831,6 @@ class ProviderGoogleGenAI(Provider):
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
         client=None,
-        purpose: str | None = None,
     ) -> LLMResponse:
         """非流式请求 Gemini API"""
         client = client if client is not None else self.client
@@ -885,8 +884,6 @@ class ProviderGoogleGenAI(Provider):
                     raise Exception("Gemini request failed: candidates is empty.")
 
                 if result.candidates[0].finish_reason == types.FinishReason.RECITATION:
-                    if purpose == "compaction":
-                        raise RuntimeError("Gemini stopped generation with RECITATION.")
                     if recitation_retries >= 2:
                         raise Exception(
                             "Gemini recitation still occurred after 2 retries."
@@ -901,8 +898,6 @@ class ProviderGoogleGenAI(Provider):
                 break
 
             except APIError as e:
-                if purpose == "compaction":
-                    raise
                 if e.message is None:
                     e.message = ""
                 if "Developer instruction is not enabled" in e.message:
@@ -1162,7 +1157,6 @@ class ProviderGoogleGenAI(Provider):
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
-        purpose = kwargs.pop("purpose", None)
         if contexts is None:
             contexts = []
         new_record = None
@@ -1209,8 +1203,6 @@ class ProviderGoogleGenAI(Provider):
                 query_kwargs = {}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
-                if purpose == "compaction":
-                    query_kwargs["purpose"] = purpose
                 return await self._query(
                     payloads,
                     func_tool,
@@ -1219,8 +1211,6 @@ class ProviderGoogleGenAI(Provider):
                     **query_kwargs,
                 )
             except APIError as e:
-                if purpose == "compaction":
-                    raise
                 if await self._handle_api_error(e, keys, request_key):
                     continue
                 break

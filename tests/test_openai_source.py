@@ -243,36 +243,6 @@ async def test_text_chat_passes_request_max_retries_to_query():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", ["maximum context length exceeded", "429 rate limited"])
-async def test_summary_failure_does_not_trim_history_or_rotate_keys(error):
-    from astrbot.core.agent.context.compressor import LLMSummaryCompressor
-    from astrbot.core.agent.message import Message
-
-    provider = _make_provider({"key": ["first", "second"]})
-    calls = 0
-
-    async def query(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise RuntimeError(error)
-        return LLMResponse(role="assistant", completion_text="partial summary")
-
-    provider._query = query
-    try:
-        messages = [
-            Message(role="user", content="Remember this"),
-            Message(role="assistant", content="OK"),
-            Message(role="user", content="Continue"),
-        ]
-        with pytest.raises(RuntimeError, match=error):
-            await LLMSummaryCompressor(provider)(messages)
-        assert calls == 1
-    finally:
-        await provider.terminate()
-
-
-@pytest.mark.asyncio
 async def test_handle_api_error_content_moderated_removes_images():
     provider = _make_provider(
         {"image_moderation_error_patterns": ["file:content-moderated"]}

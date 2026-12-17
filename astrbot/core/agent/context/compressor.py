@@ -302,7 +302,6 @@ class LLMSummaryCompressor:
             response = await self.provider.text_chat(
                 contexts=sanitized_summary_contexts,
                 request_max_retries=1,
-                purpose="compaction",
             )
             summary_content = (response.completion_text or "").strip()
             if response.role == "err":
