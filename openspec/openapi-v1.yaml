@@ -7166,8 +7166,9 @@ components:
           type: string
           description: Five-field Cron expression. Empty for interval or one-shot jobs.
         interval_seconds:
-          type: integer
-          nullable: true
+          type:
+            - integer
+            - "null"
           minimum: 60
           maximum: 2147483647
           multipleOf: 60

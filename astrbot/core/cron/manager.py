@@ -532,8 +532,17 @@ class CronJobManager:
                     next_run_time=next_run,
                 )
                 if job.run_once and delete_run_once and status != "cancelled":
-                    # One-shot runs remove themselves, excluding their own task.
-                    await self.delete_job(job_id)
+                    # Only auto-delete if the job was not converted to another
+                    # schedule while this run was in flight.
+                    async with self._lock:
+                        latest = await self.db.get_cron_job(job_id)
+                        if (
+                            latest
+                            and latest.run_once
+                            and (latest.payload or {}).get("run_at")
+                            == (job.payload or {}).get("run_at")
+                        ):
+                            await self.delete_job(job_id)
         finally:
             running = self._running_tasks.get(job_id)
             if running is not None:

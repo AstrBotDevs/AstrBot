@@ -428,6 +428,11 @@ type ScheduleMode =
   | "monthly"
   | "cron";
 type IntervalUnit = "minutes" | "hours" | "days";
+const INTERVAL_UNIT_SECONDS: Record<IntervalUnit, number> = {
+  minutes: 60,
+  hours: 3600,
+  days: 86400,
+};
 const newJob = ref({
   schedule_mode: "once" as ScheduleMode,
   name: "",
@@ -871,7 +876,7 @@ function readScheduleFromJob(job: any) {
     const unit: IntervalUnit = seconds % 86400 === 0
       ? "days"
       : seconds % 3600 === 0 ? "hours" : "minutes";
-    const divisor = { minutes: 60, hours: 3600, days: 86400 }[unit];
+    const divisor = INTERVAL_UNIT_SECONDS[unit];
     return {
       ...fallback,
       schedule_mode: "interval" as ScheduleMode,
@@ -945,7 +950,7 @@ function buildPayload() {
   const cronExpression = runOnce || isInterval ? "" : buildCronExpression();
   const intervalSeconds = isInterval
     ? Number(newJob.value.interval_value) *
-      { minutes: 60, hours: 3600, days: 86400 }[newJob.value.interval_unit]
+      INTERVAL_UNIT_SECONDS[newJob.value.interval_unit]
     : null;
   return {
     run_once: runOnce,
@@ -987,8 +992,7 @@ function validateScheduleFields(): boolean {
     const validUnit = ["minutes", "hours", "days"].includes(
       newJob.value.interval_unit,
     );
-    const seconds = value *
-      { minutes: 60, hours: 3600, days: 86400 }[newJob.value.interval_unit];
+    const seconds = value * INTERVAL_UNIT_SECONDS[newJob.value.interval_unit];
     if (!Number.isInteger(value) || value < 1 || !validUnit ||
         !Number.isSafeInteger(seconds) || seconds > 2147483647) {
       toast(tm("messages.intervalRequired"), "warning");

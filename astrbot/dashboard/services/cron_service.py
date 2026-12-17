@@ -239,6 +239,9 @@ class CronService:
 
     @staticmethod
     def _merge_generic_updates(payload: dict, updates: dict) -> None:
+        if payload.get("interval_seconds") is not None:
+            raise CronServiceError("interval_seconds is not supported for basic jobs")
+
         if "cron_expression" in payload:
             cron_expression = str(payload.get("cron_expression") or "").strip()
             if not cron_expression:
