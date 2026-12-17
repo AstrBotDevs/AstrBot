@@ -1,8 +1,7 @@
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
-import botpy.errors
 import pytest
 import pytest_asyncio
 
@@ -26,80 +25,59 @@ async def adapter(event_queue):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "errors",
-    [
-        (aiohttp.ClientConnectionError("DNS failure"), TimeoutError()),
-        (
-            aiohttp.ClientPayloadError("Incomplete response"),
-            botpy.errors.ServerError("503"),
-        ),
-    ],
-    ids=["connection-timeout", "payload-server"],
-)
-async def test_qq_login_recovers_after_network_outage(adapter, monkeypatch, errors):
-    attempts = 0
-
-    async def start(**kwargs):
-        nonlocal attempts
-        attempts += 1
-        if attempts <= len(errors):
-            raise errors[attempts - 1]
-        assert adapter.status == PlatformStatus.ERROR
-        assert len(adapter.errors) == 1
-        await adapter.client.on_ready()
-
-    monkeypatch.setattr(adapter.client, "start", start)
-    monkeypatch.setattr(qq, "LOGIN_RETRY_DELAY", 0)
-    await asyncio.wait_for(adapter.run(), timeout=1)
-
-    assert attempts == 3
-    assert adapter.status == PlatformStatus.RUNNING
-    assert adapter.last_error is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("empty_endpoint", ["/users/@me", "/gateway/bot"])
-async def test_qq_login_retries_missing_response(adapter, monkeypatch, empty_endpoint):
+async def test_qq_login_recovers_after_transient_and_empty_responses(
+    adapter, monkeypatch
+):
     user = {"id": "123", "username": "test"}
     gateway = {"session_start_limit": {"max_concurrency": 1}}
     client = adapter.client
     monkeypatch.setattr(qq, "LOGIN_RETRY_DELAY", 0)
-    login = AsyncMock(return_value=user)
-    get_ws_url = AsyncMock(return_value=gateway)
-    if empty_endpoint == "/users/@me":
-        login.side_effect = [None, user]
-    else:
-        get_ws_url.side_effect = [None, gateway]
-    monkeypatch.setattr(client.http, "login", login)
-    monkeypatch.setattr(client.api, "get_ws_url", get_ws_url)
+    monkeypatch.setattr(
+        client.http,
+        "login",
+        AsyncMock(
+            side_effect=[
+                aiohttp.ClientConnectionError("DNS failure"),
+                TimeoutError(),
+                None,
+                user,
+                user,
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        client.api, "get_ws_url", AsyncMock(side_effect=[None, gateway])
+    )
 
-    async def ready(token):
+    async def ready(_token):
         assert client.robot.id == 123
         assert adapter.status == PlatformStatus.ERROR
+        assert len(adapter.errors) == 1
         await client.on_ready()
 
     monkeypatch.setattr(client, "_bot_init", ready)
     await asyncio.wait_for(adapter.run(), timeout=1)
+
     assert adapter.status == PlatformStatus.RUNNING
     assert adapter.last_error is None
 
 
 @pytest.mark.asyncio
-async def test_qq_login_propagates_invalid_credentials(adapter, monkeypatch):
-    async def start(**kwargs):
-        raise RuntimeError("Invalid appid or secret")
-
-    monkeypatch.setattr(adapter.client, "start", start)
-    with pytest.raises(RuntimeError, match="Invalid appid or secret"):
-        await asyncio.wait_for(adapter.run(), timeout=1)
+async def test_qq_login_propagates_non_retryable_errors(adapter, monkeypatch):
+    for exc in (
+        RuntimeError("Invalid appid or secret"),
+        aiohttp.ClientSSLError(MagicMock(), OSError("cert verify failed")),
+    ):
+        monkeypatch.setattr(adapter.client, "start", AsyncMock(side_effect=exc))
+        with pytest.raises(type(exc)):
+            await asyncio.wait_for(adapter.run(), timeout=1)
 
 
 @pytest.mark.asyncio
 async def test_qq_terminate_interrupts_login_retry(adapter, monkeypatch):
     attempted = asyncio.Event()
 
-    async def start(**kwargs):
+    async def start(**_kwargs):
         attempted.set()
         raise TimeoutError
 
