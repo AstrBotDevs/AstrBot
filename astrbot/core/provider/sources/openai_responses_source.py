@@ -658,6 +658,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         retry_cnt: int,
         max_retries: int,
         image_fallback_used: bool = False,
+        allow_context_trim: bool = True,
     ) -> tuple:
         """Reuse common recovery behavior with chat-format source history.
 
@@ -671,6 +672,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             retry_cnt: Current retry index.
             max_retries: Maximum provider-level retries.
             image_fallback_used: Whether image fallback already ran.
+            allow_context_trim: Whether to retry with shorter history on overflow.
 
         Returns:
             The common retry state tuple with a rebuilt Responses input payload.
@@ -687,6 +689,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             retry_cnt,
             max_retries,
             image_fallback_used=image_fallback_used,
+            allow_context_trim=allow_context_trim,
         )
 
         (

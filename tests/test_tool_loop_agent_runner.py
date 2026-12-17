@@ -579,6 +579,7 @@ async def test_summary_error_stops_before_chat_and_preserves_context(
         provider=mock_provider,
         request=ProviderRequest(
             prompt="continue",
+            conversation=SimpleNamespace(cid="test", token_usage=None),
             contexts=[
                 {"role": "user", "content": "old request" * 100},
                 {"role": "assistant", "content": "old reply"},
@@ -2115,6 +2116,7 @@ async def test_skills_like_requery_keeps_tool_call_extra_content(same_ids):
             completion_text="选择工具",
             reasoning_content="pick a tool",
             reasoning_signature=_SELECT_SIGNATURE,
+            usage=TokenUsage(input_other=10),
             tools_call_name=["test_tool"],
             tools_call_args=[{"query": "select"}],
             tools_call_ids=[first_id],
@@ -2135,6 +2137,7 @@ async def test_skills_like_requery_keeps_tool_call_extra_content(same_ids):
     runner = await _run_skills_like_requery_step(provider, ["test_tool"])
 
     assert provider.call_count == 2
+    assert runner._usage_prefix_length is None
     turn = _recorded_tool_turn(runner)
     assert [call.id for call in turn.tool_calls] == [second_id]
     assert turn.tool_calls[0].function.arguments == json.dumps({"query": "actual"})
@@ -3390,6 +3393,7 @@ async def test_steering_restarts_model_generation_in_the_same_step(
         if len(requests) == 1 and requery:
             return LLMResponse(
                 role="assistant",
+                usage=TokenUsage(input_other=10),
                 tools_call_name=["test_tool"],
                 tools_call_args=[{}],
                 tools_call_ids=["obsolete"],
@@ -3426,6 +3430,8 @@ async def test_steering_restarts_model_generation_in_the_same_step(
     turn = asyncio.create_task(collect_events(runner.step_until_done(1)))
     try:
         await asyncio.wait_for(started.wait(), 2)
+        if requery:
+            assert runner._usage_prefix_length is None
         ticket = runner.follow_up(message_text="change direction")
         events = await asyncio.wait_for(turn, 2)
     finally:

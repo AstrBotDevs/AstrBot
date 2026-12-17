@@ -1352,7 +1352,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         prefix = self._usage_prefix_length
         if (
             self.req.conversation
-            and self.req.conversation.token_usage > 0
+            and (self.req.conversation.token_usage or 0) > 0
             and prefix is not None
             and prefix <= len(self.run_context.messages)
         ):
@@ -1495,6 +1495,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         # 如果有工具调用，还需处理工具调用
         if llm_resp.tools_call_name:
             if self.tool_schema_mode == "skills_like":
+                self._usage_prefix_length = None
                 requery_resp, _ = await self._resolve_tool_exec(llm_resp)
                 if self._is_stop_requested():
                     await self._finalize_aborted_step()

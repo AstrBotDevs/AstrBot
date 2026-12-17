@@ -11,7 +11,7 @@ from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.subagents.caller import DelegatedAgentInput
 from astrbot.core.astr_agent_runtime.subagents.store import AgentState
 from astrbot.core.message.components import Image
-from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.provider.entities import LLMResponse, TokenUsage
 
 
 @pytest.mark.asyncio
@@ -52,6 +52,22 @@ async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
     saved = await restored.history()
     assert saved[: len(history)] == history
     assert len(saved) == len(history) + 2
+
+
+@pytest.mark.asyncio
+async def test_native_followup_counts_new_input_beyond_reported_usage(environment):
+    env = environment
+    env.provider.provider_config["max_context_tokens"] = 10_000
+    env.provider.text_chat.return_value.usage = TokenUsage(input_other=8_200)
+    agent = await env.service.spawn(env.root, [{"type": "plain", "text": "Initial"}])
+    agent_id = agent["agent_id"]
+    await env.service.wait(env.root, [agent_id], 2000, "all")
+
+    await env.service.send(env.root, agent_id, [{"type": "plain", "text": "Continue"}])
+    await env.service.wait(env.root, [agent_id], 2000, "all")
+    contexts = env.provider.text_chat.await_args.kwargs["contexts"]
+    assert "Our previous history conversation summary" in str(contexts)
+    assert contexts[-1]["content"] == "Continue"
 
 
 @pytest.mark.asyncio
