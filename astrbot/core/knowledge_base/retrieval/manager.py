@@ -15,6 +15,7 @@ from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
 from astrbot.core.knowledge_base.retrieval.rank_fusion import RankFusion
 from astrbot.core.knowledge_base.retrieval.sparse_retriever import SparseRetriever
 from astrbot.core.provider.provider import RerankProvider
+from astrbot.core.utils.error_redaction import safe_error
 
 from ..kb_helper import KBHelper
 
@@ -29,7 +30,6 @@ _HTTP_STATUS_TEXT_RE = re.compile(
     r"\b(?:HTTP\s*|status[_\s]*code[:=\s]*)(401|402|403)\b",
     re.IGNORECASE,
 )
-_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-~+/=]+")
 _SECRET_KV_RE = re.compile(
     r"(?i)\b(api[_-]?key|token|secret|authorization)\s*([=:])\s*[^\s,;'\"]+"
 )
@@ -102,8 +102,7 @@ def _sanitize_error_summary(exc: BaseException, *, max_len: int = 200) -> str:
     Returns:
         Sanitized single-line error description.
     """
-    text = " ".join(str(exc).split())
-    text = _BEARER_RE.sub("Bearer ***", text)
+    text = " ".join(safe_error("", exc).split())
     text = _SECRET_KV_RE.sub(r"\1\2***", text)
     text = _URL_QUERY_RE.sub(r"\1?***", text)
     if len(text) > max_len:
@@ -394,8 +393,8 @@ class RetrievalManager:
                 rerank_provider = await kb_id_helper_map[kb_id].get_rp()
             except Exception as e:
                 logger.warning(
-                    f"知识库 {kb_id} 解析 Rerank Provider 失败，将跳过该知识库的重排序: {type(e).__name__}: {e}",
-                    exc_info=True,
+                    f"Failed to resolve rerank provider for knowledge base {kb_id}: "
+                    f"{type(e).__name__}: {_sanitize_error_summary(e)}"
                 )
                 continue
             if rerank_provider is not None:
@@ -438,9 +437,8 @@ class RetrievalManager:
                         )
                     else:
                         logger.warning(
-                            f"Rerank failed; skipping rerank and falling back to fused results: "
-                            f"{type(e).__name__}: {summary}",
-                            exc_info=True,
+                            f"Rerank provider '{provider_id}' failed, using fused results: "
+                            f"{type(e).__name__}: {summary}"
                         )
 
         return retrieval_results[:top_m_final]
