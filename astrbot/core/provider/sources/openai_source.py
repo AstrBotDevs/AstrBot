@@ -1442,16 +1442,18 @@ class ProviderOpenAIOfficial(Provider):
                 # 缺失时 API 返回 400。参见 MiMo 官方文档。
                 message["reasoning_content"] = ""
 
-            # Gemini 的 function_response 要求 google.protobuf.Struct（即 JSON 对象），
-            # 纯文本会触发 400 Invalid argument，需要包一层 JSON。
+            # Gemini's function_response requires a google.protobuf.Struct (a JSON
+            # object). Wrap plain or non-object JSON tool results in {"result": ...}.
             if is_gemini and message.get("role") == "tool":
                 content = message.get("content", "")
                 if isinstance(content, str):
                     try:
-                        json.loads(content)
+                        parsed_content = json.loads(content)
                     except (json.JSONDecodeError, ValueError):
+                        parsed_content = content
+                    if not isinstance(parsed_content, dict):
                         message["content"] = json.dumps(
-                            {"result": content}, ensure_ascii=False
+                            {"result": parsed_content}, ensure_ascii=False
                         )
 
     async def _handle_api_error(

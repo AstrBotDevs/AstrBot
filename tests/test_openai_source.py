@@ -1,6 +1,7 @@
 import base64
 import builtins
 import copy
+import json
 from contextlib import aclosing
 from io import BytesIO
 from pathlib import Path
@@ -433,6 +434,39 @@ async def test_openai_payload_keeps_reasoning_content_in_assistant_history():
         assert assistant_message["reasoning_content"] == "step 1"
     finally:
         await provider.terminate()
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_struct", "expected_content"),
+    [
+        ("plain text", {"result": "plain text"}, '{"result": "plain text"}'),
+        ("[1, 2]", {"result": [1, 2]}, '{"result": [1, 2]}'),
+        ("42", {"result": 42}, '{"result": 42}'),
+        ("true", {"result": True}, '{"result": true}'),
+        ("null", {"result": None}, '{"result": null}'),
+        ('"hello"', {"result": "hello"}, '{"result": "hello"}'),
+        ('{ "answer": 1 }', {"answer": 1}, '{ "answer": 1 }'),
+    ],
+    ids=["plain-text", "array", "number", "bool", "null", "json-string", "object"],
+)
+def test_gemini_tool_result_is_json_object(
+    content: str, expected_struct: dict, expected_content: str
+):
+    provider = ProviderOpenAIOfficial.__new__(ProviderOpenAIOfficial)
+    provider.client = SimpleNamespace(base_url=httpx.URL("https://gemini.example/v1"))
+    payloads = {
+        "model": "gemini-2.5-flash",
+        "messages": [{"role": "tool", "tool_call_id": "call_1", "content": content}],
+    }
+
+    provider._finally_convert_payload(payloads)
+
+    converted = payloads["messages"][0]["content"]
+    assert isinstance(converted, str)
+    assert converted == expected_content
+    parsed = json.loads(converted)
+    assert isinstance(parsed, dict)
+    assert parsed == expected_struct
 
 
 @pytest.mark.asyncio
