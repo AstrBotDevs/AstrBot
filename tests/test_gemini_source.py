@@ -1178,6 +1178,77 @@ async def test_gemini_stream_closes_on_early_consumer_close(
 
 
 @pytest.mark.asyncio
+async def test_gemini_stream_early_close_task_cancellation_propagates(
+    streaming_provider, monkeypatch
+):
+    close_started = asyncio.Event()
+    close_attempts = 0
+
+    class SlowCloseStream:
+        def __init__(self):
+            self._reads = 0
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self._reads == 0:
+                self._reads += 1
+                return _gemini_stream_chunk(types.Part(text="first"))
+            raise StopAsyncIteration
+
+        async def aclose(self) -> None:
+            nonlocal close_attempts
+            close_attempts += 1
+            close_started.set()
+            await asyncio.Event().wait()
+
+    stream = SlowCloseStream()
+
+    async def generate_content_stream(**kwargs):
+        return stream
+
+    client = streaming_provider.client
+    assert client is not None
+    monkeypatch.setattr(
+        client.models, "generate_content_stream", generate_content_stream
+    )
+    query = _stream_gemini_query(streaming_provider, request_max_retries=2)
+    first = await anext(query)
+    assert first.completion_text == "first"
+
+    close_task = asyncio.create_task(query.aclose())
+    await asyncio.wait_for(close_started.wait(), timeout=1)
+    close_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await close_task
+
+    assert close_task.cancelled() is True
+    assert close_attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_early_close_propagates_cancelled_error(
+    streaming_provider, monkeypatch
+):
+    close_error = asyncio.CancelledError("close-own-cancel")
+    stream = _FakeGeminiStream(
+        [_gemini_stream_chunk(types.Part(text="first"))],
+        close_error=close_error,
+    )
+    _install_gemini_streams(streaming_provider, monkeypatch, [stream])
+    query = _stream_gemini_query(streaming_provider, request_max_retries=2)
+
+    first = await anext(query)
+    with pytest.raises(asyncio.CancelledError) as exc_info:
+        await query.aclose()
+
+    assert first.completion_text == "first"
+    assert exc_info.value is close_error
+    assert stream.closed == 1
+
+
+@pytest.mark.asyncio
 async def test_gemini_stream_closes_raw_stream_when_replay_never_started(
     streaming_provider, monkeypatch
 ):

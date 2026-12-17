@@ -1071,7 +1071,9 @@ class ProviderGoogleGenAI(Provider):
                                 try:
                                     await replay.aclose()
                                 except asyncio.CancelledError:
-                                    if active_error is None:
+                                    if active_error is None or isinstance(
+                                        active_error, GeneratorExit
+                                    ):
                                         raise
                                     logger.debug(
                                         "Ignoring cancellation while closing Gemini stream replay",
@@ -1087,7 +1089,9 @@ class ProviderGoogleGenAI(Provider):
                             try:
                                 await close_stream()
                             except asyncio.CancelledError:
-                                if active_error is None:
+                                if active_error is None or isinstance(
+                                    active_error, GeneratorExit
+                                ):
                                     raise
                                 logger.debug(
                                     "Ignoring cancellation while closing Gemini stream",
