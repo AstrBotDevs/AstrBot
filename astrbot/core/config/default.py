@@ -320,6 +320,7 @@ DEFAULT_CONFIG = {
     "kb_dense_weight": 0.9,  # 知识库检索稠密权重, 稀疏权重为 1 - 该值
     "kb_final_top_k": 5,  # 知识库检索最终返回结果数量
     "kb_agentic_mode": False,
+    "kb_auto_timeout_seconds": 3.0,  # Automatic KB retrieval timeout in seconds (1.0 - 30.0)
     "disable_builtin_commands": False,
     "disable_metrics": False,
 }
@@ -3465,6 +3466,7 @@ CONFIG_METADATA_2 = {
             "kb_dense_weight": {"type": "float", "default": 0.9},
             "kb_final_top_k": {"type": "int", "default": 5},
             "kb_agentic_mode": {"type": "bool"},
+            "kb_auto_timeout_seconds": {"type": "float", "default": 3.0},
         },
     },
 }
@@ -3859,6 +3861,20 @@ CONFIG_METADATA_3 = {
                         "description": "Agentic 知识库检索",
                         "type": "bool",
                         "hint": "启用后，知识库检索将作为 LLM Tool，由模型自主决定何时调用知识库进行查询。需要模型支持函数调用能力。",
+                    },
+                    "kb_auto_timeout_seconds": {
+                        "description": "知识库自动检索限时（秒）",
+                        "type": "float",
+                        "default": 3.0,
+                        "min": 1.0,
+                        "max": 30.0,
+                        "hint": "每轮聊天自动查知识库最多等多久，默认 3.0 秒（范围 1.0–30.0 秒）。若远端向量或重排服务常触发 3秒截断、重排超时或知识库超时（kb deadline）导致结果残缺，可适当调大（如 7.0 秒）；模型主动调用 astr_kb_search 工具不受此限时影响。",
+                        "search_aliases": [
+                            "知识库超时",
+                            "3秒截断",
+                            "重排超时",
+                            "kb deadline",
+                        ],
                     },
                 },
                 "condition": {

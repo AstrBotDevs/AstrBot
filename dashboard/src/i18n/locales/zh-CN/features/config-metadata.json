@@ -210,6 +210,10 @@
       "kb_agentic_mode": {
         "description": "Agentic 知识库检索",
         "hint": "启用后,知识库检索将作为 LLM Tool,由模型自主决定何时调用知识库进行查询。需要模型支持函数调用能力。"
+      },
+      "kb_auto_timeout_seconds": {
+        "description": "知识库自动检索限时（秒）",
+        "hint": "每轮聊天自动查知识库最多等多久，默认 3.0 秒（范围 1.0–30.0 秒）。若远端向量或重排服务常触发 3秒截断、重排超时或知识库超时（kb deadline）导致结果残缺，可适当调大（如 7.0 秒）；模型主动调用 astr_kb_search 工具不受此限时影响。"
       }
     },
     "websearch": {

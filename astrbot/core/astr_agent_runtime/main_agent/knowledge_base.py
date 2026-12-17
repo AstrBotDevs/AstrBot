@@ -40,6 +40,9 @@ async def apply_knowledge_base(
                 query=req.prompt,
                 umo=event.unified_msg_origin,
                 context=plugin_context,
+                automatic=True,
+                auto_timeout_seconds=config.kb_auto_timeout_seconds,
+                turn_scope=event,
             )
             if not kb_result:
                 return

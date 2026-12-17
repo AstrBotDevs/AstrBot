@@ -6,6 +6,10 @@ import copy
 from dataclasses import dataclass, field
 
 from astrbot.core import logger
+from astrbot.core.astr_agent_runtime.tools.knowledge_base_tools import (
+    _AUTOMATIC_SEARCH_SECONDS,
+    normalize_kb_auto_timeout_seconds,
+)
 from astrbot.core.astr_agent_runtime.tools.web_search_tools import (
     normalize_legacy_web_search_config,
 )
@@ -39,6 +43,8 @@ class MainAgentBuildConfig:
     kb_agentic_mode: bool = False
     """Whether to use agentic mode for knowledge base retrieval.
     This will inject the knowledge base query tool into the main agent's toolset to allow dynamic querying."""
+    kb_auto_timeout_seconds: float = _AUTOMATIC_SEARCH_SECONDS
+    """Timeout in seconds for automatic KB retrieval (1.0 - 30.0, default 3.0)."""
     file_extract_enabled: bool = False
     """Whether to enable file content extraction for uploaded files."""
     file_extract_prov: str = "moonshotai"
@@ -121,6 +127,9 @@ class MainAgentBuildConfig:
                 "sanitize_context_by_modalities", False
             ),
             kb_agentic_mode=config.get("kb_agentic_mode", False),
+            kb_auto_timeout_seconds=normalize_kb_auto_timeout_seconds(
+                config.get("kb_auto_timeout_seconds")
+            ),
             file_extract_enabled=file_extract.get("enable", False),
             file_extract_prov=file_extract.get("provider", "moonshotai"),
             file_extract_msh_api_key=file_extract.get("moonshotai_api_key", ""),

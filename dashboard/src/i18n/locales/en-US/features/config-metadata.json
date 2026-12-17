@@ -194,6 +194,10 @@
       "kb_agentic_mode": {
         "description": "Agentic Knowledge Base Retrieval",
         "hint": "When enabled, knowledge base retrieval becomes an LLM Tool, allowing the model to autonomously decide when to query the knowledge base. Requires the model to support function calling."
+      },
+      "kb_auto_timeout_seconds": {
+        "description": "Automatic KB Retrieval Timeout (Seconds)",
+        "hint": "Maximum wait time in seconds for automatic pre-turn knowledge base retrieval. Defaults to 3.0s (range 1.0–30.0s). Increase this (e.g. 7.0s) if remote embedding or rerank providers frequently hit the 3s kb deadline and return incomplete results. Explicit astr_kb_search tool calls are not affected."
       }
     },
     "websearch": {
