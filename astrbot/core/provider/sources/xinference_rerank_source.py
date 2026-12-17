@@ -38,15 +38,14 @@ class XinferenceRerankProvider(RerankProvider):
         self.model_uid = None
 
     async def initialize(self) -> None:
-        if self.api_key:
-            logger.info("Xinference Rerank: Using API key for authentication.")
-            self.client = Client(self.base_url, api_key=self.api_key)
-        else:
-            logger.info("Xinference Rerank: No API key provided.")
-            self.client = Client(self.base_url)
-        self.client._headers.update(self.request_headers)
-
         try:
+            if self.api_key:
+                logger.info("Xinference Rerank: Using API key for authentication.")
+                self.client = Client(self.base_url, api_key=self.api_key)
+            else:
+                logger.info("Xinference Rerank: No API key provided.")
+                self.client = Client(self.base_url)
+            self.client._headers.update(self.request_headers)
             running_models = await self.client.list_models()
             for uid, model_spec in running_models.items():
                 if model_spec.get("model_name") == self.model_name:

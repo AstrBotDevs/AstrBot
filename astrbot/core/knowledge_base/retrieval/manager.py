@@ -15,7 +15,6 @@ from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
 from astrbot.core.knowledge_base.retrieval.rank_fusion import RankFusion
 from astrbot.core.knowledge_base.retrieval.sparse_retriever import SparseRetriever
 from astrbot.core.provider.provider import RerankProvider
-from astrbot.core.utils.error_redaction import safe_error
 
 from ..kb_helper import KBHelper
 
@@ -27,13 +26,9 @@ DEFAULT_RERANK_AUTH_COOLDOWN_SECONDS = 300.0
 DEFAULT_RERANK_AUTH_MAX_COOLDOWN_SECONDS = 1800.0
 
 _HTTP_STATUS_TEXT_RE = re.compile(
-    r"\b(?:HTTP\s*|status[_\s]*code[:=\s]*)(401|402|403)\b",
+    r"\b(?:HTTP\s*|status[_\s]*code[:=\s]*)([1-5][0-9]{2})\b",
     re.IGNORECASE,
 )
-_SECRET_KV_RE = re.compile(
-    r"(?i)\b(api[_-]?key|token|secret|authorization)\s*([=:])\s*[^\s,;'\"]+"
-)
-_URL_QUERY_RE = re.compile(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>]+")
 
 
 @dataclass
@@ -68,6 +63,7 @@ def _extract_http_status(exc: BaseException) -> int | None:
         The extracted HTTP status code (100-599), or None if unavailable.
     """
     seen: set[int] = set()
+    text_status = None
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
@@ -85,29 +81,15 @@ def _extract_http_status(exc: BaseException) -> int | None:
                     and 100 <= raw <= 599
                 ):
                     return raw
-        match = _HTTP_STATUS_TEXT_RE.search(str(current))
-        if match:
-            return int(match.group(1))
+        # A wrapper's status text must not hide an auth error in the cause.
+        for match in _HTTP_STATUS_TEXT_RE.finditer(str(current)):
+            code = int(match.group(1))
+            if code in RERANK_AUTH_BILLING_STATUS_CODES:
+                return code
+            if text_status is None:
+                text_status = code
         current = current.__cause__ or current.__context__
-    return None
-
-
-def _sanitize_error_summary(exc: BaseException, *, max_len: int = 200) -> str:
-    """Produce a concise, single-line, credential-free summary for logs.
-
-    Args:
-        exc: Exception to summarize.
-        max_len: Maximum summary length before truncation.
-
-    Returns:
-        Sanitized single-line error description.
-    """
-    text = " ".join(safe_error("", exc).split())
-    text = _SECRET_KV_RE.sub(r"\1\2***", text)
-    text = _URL_QUERY_RE.sub(r"\1?***", text)
-    if len(text) > max_len:
-        text = text[:max_len].rstrip() + "..."
-    return text or type(exc).__name__
+    return text_status
 
 
 def _resolve_rerank_provider_id(
@@ -394,7 +376,7 @@ class RetrievalManager:
             except Exception as e:
                 logger.warning(
                     f"Failed to resolve rerank provider for knowledge base {kb_id}: "
-                    f"{type(e).__name__}: {_sanitize_error_summary(e)}"
+                    f"{type(e).__name__}"
                 )
                 continue
             if rerank_provider is not None:
@@ -425,7 +407,6 @@ class RetrievalManager:
                     self._record_rerank_success(provider_id)
                 except Exception as e:
                     status_code = _extract_http_status(e)
-                    summary = _sanitize_error_summary(e)
                     if status_code in RERANK_AUTH_BILLING_STATUS_CODES:
                         cooldown = self._record_rerank_auth_failure(
                             provider_id, first_rerank, status_code, time.monotonic()
@@ -433,12 +414,13 @@ class RetrievalManager:
                         logger.warning(
                             f"Rerank provider '{provider_id}' returned HTTP {status_code} "
                             f"(auth/billing error); entering {int(cooldown)}s cooldown "
-                            f"and falling back to fused results: {summary}"
+                            f"and falling back to fused results: {type(e).__name__}"
                         )
                     else:
+                        status = f", HTTP {status_code}" if status_code else ""
                         logger.warning(
-                            f"Rerank provider '{provider_id}' failed, using fused results: "
-                            f"{type(e).__name__}: {summary}"
+                            f"Rerank provider '{provider_id}' failed "
+                            f"({type(e).__name__}{status}), using fused results."
                         )
 
         return retrieval_results[:top_m_final]

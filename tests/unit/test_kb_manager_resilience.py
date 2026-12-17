@@ -413,7 +413,9 @@ async def test_rerank_failures_do_not_log_credentials(helper, failure, caplog):
             "doc": {"document": MagicMock(doc_name="fruit"), "knowledge_base": kb}
         }
     )
-    error = RuntimeError("rejected Bearer test=private-suffix")
+    error = RuntimeError(
+        'HTTP 500: {"token": "private-token"} rejected Bearer test=private-suffix'
+    )
     lookup = helper.prov_mgr.get_provider_by_id
     if failure == "lookup":
         lookup.side_effect = error
@@ -427,5 +429,8 @@ async def test_rerank_failures_do_not_log_credentials(helper, failure, caplog):
     results = await manager.retrieve("apple", [kb.kb_id], {kb.kb_id: helper})
     assert results[0].content == "apple"
     assert "RuntimeError" in caplog.text
+    if failure == "rerank":
+        assert "HTTP 500" in caplog.text
+    assert "private-token" not in caplog.text
     assert "private-suffix" not in caplog.text
     assert "Traceback" not in caplog.text
