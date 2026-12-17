@@ -115,6 +115,17 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.set_extra("_role_resolved", True)
         self.set_extra("enable_streaming", False)
 
+    def can_be_mentioned(self) -> bool:
+        """Whether a reply may @-mention this wakeup's sender.
+
+        Cron wakeups have no inbound sender, so the session ID used as a
+        placeholder must not be mentioned.
+
+        Returns:
+            False for cron wakeups, True for other wakeup sources.
+        """
+        return self.source != "cron"
+
     async def react(self, emoji: str) -> None:
         """Ignore reactions: a wakeup has no inbound message to react to.
 
