@@ -209,7 +209,7 @@ class DelegatedAgentSession(NativeAgentSession):
             token_usage=token_usage,
             initial_dialogs=load_messages(
                 [
-                    {**item.model_dump(), "_no_save": item._no_save}
+                    item.model_dump_for_context()
                     if isinstance(item, Message)
                     else copy.deepcopy(item)
                     for item in dialogs
