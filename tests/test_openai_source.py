@@ -446,8 +446,46 @@ async def test_openai_payload_keeps_reasoning_content_in_assistant_history():
         ("null", {"result": None}, '{"result": null}'),
         ('"hello"', {"result": "hello"}, '{"result": "hello"}'),
         ('{ "answer": 1 }', {"answer": 1}, '{ "answer": 1 }'),
+        ("NaN", {"result": "NaN"}, '{"result": "NaN"}'),
+        ("Infinity", {"result": "Infinity"}, '{"result": "Infinity"}'),
+        ("-Infinity", {"result": "-Infinity"}, '{"result": "-Infinity"}'),
+        ("1e400", {"result": "1e400"}, '{"result": "1e400"}'),
+        ('{"x": 1e400}', {"x": "Infinity"}, '{"x": "Infinity"}'),
+        (
+            '{"values": [1e400, -1e400]}',
+            {"values": ["Infinity", "-Infinity"]},
+            '{"values": ["Infinity", "-Infinity"]}',
+        ),
+        (
+            '{"x":"\\ud800"}',
+            {"x": "\ud800"},
+            '{"x":"\\ud800"}',
+        ),
+        ('{"x":"\ud800"}', {"x": "\ud800"}, '{"x": "\\ud800"}'),
+        ('"\\ud800"', {"result": "\ud800"}, '{"result": "\\ud800"}'),
+        ('"中文"', {"result": "中文"}, '{"result": "中文"}'),
+        ('{"text": "中文"}', {"text": "中文"}, '{"text": "中文"}'),
     ],
-    ids=["plain-text", "array", "number", "bool", "null", "json-string", "object"],
+    ids=[
+        "plain-text",
+        "array",
+        "number",
+        "bool",
+        "null",
+        "json-string",
+        "object",
+        "nan",
+        "infinity",
+        "negative-infinity",
+        "overflowing-number",
+        "nested-object-overflow",
+        "nested-list-overflow",
+        "object-lone-surrogate",
+        "object-literal-lone-surrogate",
+        "string-lone-surrogate",
+        "chinese-scalar",
+        "chinese-object",
+    ],
 )
 def test_gemini_tool_result_is_json_object(
     content: str, expected_struct: dict, expected_content: str
@@ -464,9 +502,11 @@ def test_gemini_tool_result_is_json_object(
     converted = payloads["messages"][0]["content"]
     assert isinstance(converted, str)
     assert converted == expected_content
+    converted.encode("utf-8")
     parsed = json.loads(converted)
     assert isinstance(parsed, dict)
     assert parsed == expected_struct
+    assert json.dumps(parsed, allow_nan=False)
 
 
 @pytest.mark.asyncio

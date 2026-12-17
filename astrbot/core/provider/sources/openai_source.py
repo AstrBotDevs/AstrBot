@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import json
+import math
 import random
 import re
 from collections import Counter
@@ -50,6 +51,43 @@ from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
 from .request_retry import retry_provider_request
+
+
+def _reject_non_finite_constant(constant: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {constant}")
+
+
+def _sanitize_non_finite_values(value: Any) -> tuple[Any, bool]:
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return "NaN", True
+        return ("Infinity" if value > 0 else "-Infinity"), True
+    if isinstance(value, dict):
+        changed = False
+        sanitized = {}
+        for key, item in value.items():
+            sanitized_item, item_changed = _sanitize_non_finite_values(item)
+            sanitized[key] = sanitized_item
+            changed |= item_changed
+        return (sanitized, True) if changed else (value, False)
+    if isinstance(value, list):
+        changed = False
+        sanitized_list = []
+        for item in value:
+            sanitized_item, item_changed = _sanitize_non_finite_values(item)
+            sanitized_list.append(sanitized_item)
+            changed |= item_changed
+        return (sanitized_list, True) if changed else (value, False)
+    return value, False
+
+
+def _dumps_strict_json(value: Any) -> str:
+    text = json.dumps(value, ensure_ascii=False, allow_nan=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(value, ensure_ascii=True, allow_nan=False)
+    return text
 
 
 @register_provider_adapter(
@@ -1448,12 +1486,31 @@ class ProviderOpenAIOfficial(Provider):
                 content = message.get("content", "")
                 if isinstance(content, str):
                     try:
-                        parsed_content = json.loads(content)
+                        parsed_content = json.loads(
+                            content, parse_constant=_reject_non_finite_constant
+                        )
                     except (json.JSONDecodeError, ValueError):
                         parsed_content = content
-                    if not isinstance(parsed_content, dict):
-                        message["content"] = json.dumps(
-                            {"result": parsed_content}, ensure_ascii=False
+                    if isinstance(parsed_content, float) and not math.isfinite(
+                        parsed_content
+                    ):
+                        parsed_content = content
+                    sanitized_content, sanitized = _sanitize_non_finite_values(
+                        parsed_content
+                    )
+                    if isinstance(sanitized_content, dict):
+                        if sanitized:
+                            message["content"] = _dumps_strict_json(sanitized_content)
+                        else:
+                            try:
+                                content.encode("utf-8")
+                            except UnicodeEncodeError:
+                                message["content"] = _dumps_strict_json(
+                                    sanitized_content
+                                )
+                    else:
+                        message["content"] = _dumps_strict_json(
+                            {"result": sanitized_content}
                         )
 
     async def _handle_api_error(
