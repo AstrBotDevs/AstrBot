@@ -1,10 +1,13 @@
+import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import httpx
 import pytest
 from google.genai import types
 from google.genai.client import AsyncClient
+from google.genai.errors import ServerError
+from sqlmodel import select
 
 import astrbot.core.message.components as Comp
 import astrbot.core.provider.sources.gemini_source as gemini_source
@@ -13,9 +16,11 @@ from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.astr_agent_runtime.history import save_agent_history
-from astrbot.core.db.po import Conversation
+from astrbot.core.config.runtime import MessageConfig, current_message_config
+from astrbot.core.db.po import ChatRequestStat, Conversation
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
+from astrbot.core.provider.sources import chat_request as chat_request_module
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
 from astrbot.core.utils.io import DownloadFileHTTPError
 
@@ -311,6 +316,81 @@ def _gemini_stream_chunk(*parts: types.Part) -> types.GenerateContentResponse:
     )
 
 
+class _FakeGeminiStream:
+    def __init__(self, events: list[types.GenerateContentResponse | BaseException]):
+        self._events = list(events)
+        self.closed = 0
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> types.GenerateContentResponse:
+        if not self._events:
+            raise StopAsyncIteration
+        event = self._events.pop(0)
+        if isinstance(event, BaseException):
+            raise event
+        return event
+
+    async def aclose(self) -> None:
+        self.closed += 1
+
+
+def _gemini_server_error() -> ServerError:
+    request = httpx.Request("POST", "https://gemini.invalid/generate")
+    return ServerError(
+        500,
+        {
+            "error": {
+                "code": 500,
+                "status": "INTERNAL",
+                "message": "synthetic first-chunk failure",
+            }
+        },
+        httpx.Response(500, request=request),
+    )
+
+
+def _install_gemini_streams(
+    provider: ProviderGoogleGenAI,
+    monkeypatch: pytest.MonkeyPatch,
+    streams: list[_FakeGeminiStream],
+) -> list[str | None]:
+    observed_headers: list[str | None] = []
+    pending = iter(streams)
+
+    async def generate_content_stream(**kwargs):
+        http_options = kwargs["config"].http_options
+        headers = http_options.headers if http_options is not None else None
+        headers = headers or {}
+        observed_headers.append(headers.get("x-astrbot-conversation-id"))
+        return next(pending)
+
+    client = provider.client
+    assert client is not None
+    monkeypatch.setattr(
+        client.models, "generate_content_stream", generate_content_stream
+    )
+    return observed_headers
+
+
+def _stream_gemini_query(
+    provider: ProviderGoogleGenAI,
+    *,
+    request_max_retries: int | None = None,
+    conversation_id: str | None = None,
+):
+    return provider._query_stream(
+        payloads={
+            "messages": [{"role": "user", "content": "hello"}],
+            "model": provider.get_model(),
+        },
+        tools=None,
+        request_max_retries=request_max_retries,
+        conversation_id=conversation_id,
+    )
+
+
 @pytest.fixture
 def streaming_provider(provider: ProviderGoogleGenAI) -> ProviderGoogleGenAI:
     provider.chosen_api_key = "unused"
@@ -429,6 +509,358 @@ async def test_gemini_stream_keeps_conversation_header_until_consumed(
     assert responses[-1].completion_text == "ok"
     assert observed_headers == ["conversation-1"]
     assert shared_headers == {}
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_retries_error_before_first_chunk(
+    streaming_provider, monkeypatch, temp_db
+):
+    monkeypatch.setattr(chat_request_module, "db_helper", temp_db)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+    first = _FakeGeminiStream([_gemini_server_error()])
+    second = _FakeGeminiStream([_gemini_stream_chunk(types.Part(text="ok"))])
+    observed_headers = _install_gemini_streams(
+        streaming_provider, monkeypatch, [first, second]
+    )
+
+    responses = [
+        response
+        async for response in _stream_gemini_query(
+            streaming_provider,
+            request_max_retries=2,
+            conversation_id="conversation-1",
+        )
+    ]
+
+    assert responses[-1].completion_text == "ok"
+    assert observed_headers == ["conversation-1", "conversation-1"]
+    assert (first.closed, second.closed) == (1, 1)
+    await temp_db.chat_usage_writer.flush()
+    async with temp_db.get_db() as session:
+        rows = (
+            (
+                await session.execute(
+                    select(ChatRequestStat).order_by(ChatRequestStat.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [
+        (row.status, row.provider_id, row.provider_model, row.conversation_id)
+        for row in rows
+    ] == [
+        ("error", "default", streaming_provider.get_model(), "conversation-1"),
+        ("completed", "default", streaming_provider.get_model(), "conversation-1"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("max_retries", "expected_calls"), [(1, 1), (3, 3)])
+async def test_gemini_stream_first_chunk_retries_honor_limit(
+    streaming_provider, monkeypatch, max_retries, expected_calls
+):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+    streams = [
+        _FakeGeminiStream([_gemini_server_error()]) for _ in range(expected_calls)
+    ]
+    observed_headers = _install_gemini_streams(streaming_provider, monkeypatch, streams)
+
+    with pytest.raises(ServerError):
+        async for _ in _stream_gemini_query(
+            streaming_provider, request_max_retries=max_retries
+        ):
+            pass
+
+    assert len(observed_headers) == expected_calls
+    assert [stream.closed for stream in streams] == [1] * expected_calls
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_does_not_retry_after_output(
+    streaming_provider, monkeypatch
+):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+    first = _FakeGeminiStream(
+        [_gemini_stream_chunk(types.Part(text="PARTIAL")), _gemini_server_error()]
+    )
+    retry = _FakeGeminiStream([_gemini_stream_chunk(types.Part(text="SHOULD_NOT_RUN"))])
+    observed_headers = _install_gemini_streams(
+        streaming_provider, monkeypatch, [first, retry]
+    )
+    emitted: list[str | None] = []
+
+    with pytest.raises(ServerError):
+        async for response in _stream_gemini_query(
+            streaming_provider, request_max_retries=3
+        ):
+            emitted.append(response.completion_text)
+
+    assert emitted == ["PARTIAL"]
+    assert len(observed_headers) == 1
+    assert (first.closed, retry.closed) == (1, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "leading_chunk",
+    [
+        pytest.param(types.GenerateContentResponse(), id="no-candidates"),
+        pytest.param(
+            types.GenerateContentResponse(
+                usage_metadata=types.GenerateContentResponseUsageMetadata(
+                    prompt_token_count=1
+                )
+            ),
+            id="usage-only",
+        ),
+        pytest.param(
+            types.GenerateContentResponse(
+                candidates=[types.Candidate(content=types.Content(role="model"))]
+            ),
+            id="empty-content",
+        ),
+        pytest.param(
+            types.GenerateContentResponse(
+                candidates=[
+                    types.Candidate(
+                        content=None,
+                        finish_reason=types.FinishReason.STOP,
+                    )
+                ]
+            ),
+            id="no-content-with-finish-reason",
+        ),
+    ],
+)
+async def test_gemini_stream_retries_after_non_progress_leading_chunk(
+    streaming_provider, monkeypatch, leading_chunk
+):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+    first = _FakeGeminiStream([leading_chunk, _gemini_server_error()])
+    second = _FakeGeminiStream([_gemini_stream_chunk(types.Part(text="ok"))])
+    observed_headers = _install_gemini_streams(
+        streaming_provider, monkeypatch, [first, second]
+    )
+
+    responses = [
+        response
+        async for response in _stream_gemini_query(
+            streaming_provider, request_max_retries=2
+        )
+    ]
+
+    assert responses[-1].completion_text == "ok"
+    assert len(observed_headers) == 2
+    assert (first.closed, second.closed) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_replays_non_progress_leading_chunks(
+    streaming_provider, monkeypatch
+):
+    usage = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=7,
+        candidates_token_count=3,
+    )
+    stream = _FakeGeminiStream(
+        [
+            types.GenerateContentResponse(),
+            types.GenerateContentResponse(usage_metadata=usage),
+            _gemini_stream_chunk(types.Part(text="ok")),
+        ]
+    )
+    observed_headers = _install_gemini_streams(
+        streaming_provider, monkeypatch, [stream]
+    )
+
+    responses = [
+        response
+        async for response in _stream_gemini_query(
+            streaming_provider, request_max_retries=2
+        )
+    ]
+
+    final = responses[-1]
+    assert final.completion_text == "ok"
+    assert final.usage is not None
+    assert (final.usage.input, final.usage.output) == (7, 3)
+    assert len(observed_headers) == 1
+    assert stream.closed == 1
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_treats_terminal_finish_without_parts_as_progress(
+    streaming_provider, monkeypatch
+):
+    terminal = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(role="model"),
+                finish_reason=types.FinishReason.STOP,
+            )
+        ]
+    )
+    first = _FakeGeminiStream([terminal, _gemini_server_error()])
+    retry = _FakeGeminiStream([_gemini_stream_chunk(types.Part(text="SHOULD_NOT_RUN"))])
+    observed_headers = _install_gemini_streams(
+        streaming_provider, monkeypatch, [first, retry]
+    )
+
+    with pytest.raises(ServerError):
+        async for _ in _stream_gemini_query(streaming_provider, request_max_retries=3):
+            pass
+
+    assert len(observed_headers) == 1
+    assert (first.closed, retry.closed) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_retries_timeout_before_first_chunk(
+    streaming_provider, monkeypatch
+):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+    first = _FakeGeminiStream([TimeoutError("synthetic read timeout")])
+    second = _FakeGeminiStream([_gemini_stream_chunk(types.Part(text="ok"))])
+    observed_headers = _install_gemini_streams(
+        streaming_provider, monkeypatch, [first, second]
+    )
+
+    responses = [
+        response
+        async for response in _stream_gemini_query(
+            streaming_provider, request_max_retries=2
+        )
+    ]
+
+    assert responses[-1].completion_text == "ok"
+    assert len(observed_headers) == 2
+    assert (first.closed, second.closed) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_cancel_before_first_chunk_closes_without_retry(
+    streaming_provider, monkeypatch
+):
+    started = asyncio.Event()
+    state = {"calls": 0, "closed": 0}
+
+    class BlockingStream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            started.set()
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            state["closed"] += 1
+
+    async def generate_content_stream(**kwargs):
+        state["calls"] += 1
+        return BlockingStream()
+
+    client = streaming_provider.client
+    assert client is not None
+    monkeypatch.setattr(
+        client.models, "generate_content_stream", generate_content_stream
+    )
+    stream = _stream_gemini_query(streaming_provider, request_max_retries=3)
+    task = asyncio.create_task(anext(stream))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await stream.aclose()
+
+    assert state == {"calls": 1, "closed": 1}
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_closes_on_early_consumer_close(
+    streaming_provider, monkeypatch
+):
+    stream = _FakeGeminiStream(
+        [
+            _gemini_stream_chunk(types.Part(text="first")),
+            _gemini_stream_chunk(types.Part(text="second")),
+        ]
+    )
+    _install_gemini_streams(streaming_provider, monkeypatch, [stream])
+    query = _stream_gemini_query(streaming_provider, request_max_retries=2)
+
+    first = await anext(query)
+    await query.aclose()
+
+    assert first.completion_text == "first"
+    assert stream.closed == 1
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_closes_raw_stream_when_replay_never_started(
+    streaming_provider, monkeypatch
+):
+    stream = _FakeGeminiStream([_gemini_stream_chunk(types.Part(text="ok"))])
+    _install_gemini_streams(streaming_provider, monkeypatch, [stream])
+    captured_factory = None
+    sentinel = RuntimeError("stop before entering chat_request")
+
+    def capture_chat_request(provider, label, model, factory, **kwargs):
+        nonlocal captured_factory
+        captured_factory = factory
+        raise sentinel
+
+    monkeypatch.setattr(gemini_source, "chat_request", capture_chat_request)
+    with pytest.raises(RuntimeError, match="stop before entering chat_request"):
+        async for _ in _stream_gemini_query(streaming_provider, request_max_retries=2):
+            pass
+
+    assert captured_factory is not None
+    stream_context = captured_factory()
+    replay = await stream_context.__aenter__()
+    assert replay is not None
+    assert stream.closed == 0
+
+    await stream_context.__aexit__(None, None, None)
+
+    assert stream.closed == 1
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_retry_reads_active_message_config(
+    streaming_provider, monkeypatch
+):
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(request_retry, "REQUEST_RETRY_WAIT_MAX_S", 0)
+    streams = [
+        _FakeGeminiStream([_gemini_server_error()]),
+        _FakeGeminiStream([_gemini_server_error()]),
+    ]
+    observed_headers = _install_gemini_streams(streaming_provider, monkeypatch, streams)
+    token = current_message_config.set(
+        MessageConfig(
+            umo="test:FriendMessage:1",
+            config={"agent": {"config": {"model": {"request_max_retries": 2}}}},
+            context=MagicMock(),
+            override_paths=frozenset(),
+        )
+    )
+    try:
+        with pytest.raises(ServerError):
+            async for _ in _stream_gemini_query(
+                streaming_provider, request_max_retries=None
+            ):
+                pass
+    finally:
+        current_message_config.reset(token)
+
+    assert len(observed_headers) == 2
+    assert [stream.closed for stream in streams] == [1, 1]
 
 
 @pytest.mark.asyncio

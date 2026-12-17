@@ -5,7 +5,7 @@ import logging
 import random
 import re
 from collections.abc import AsyncGenerator
-from contextlib import AsyncExitStack, aclosing
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from typing import Literal, cast
 
 import httpx
@@ -979,16 +979,95 @@ class ProviderGoogleGenAI(Provider):
                         system_instruction,
                         conversation_id=conversation_id,
                     )
+
+                    @asynccontextmanager
+                    async def open_stream():
+                        stream = await client.models.generate_content_stream(
+                            model=model,
+                            contents=cast(types.ContentListUnion, conversation),
+                            config=config,
+                        )
+                        primed_chunks: list[types.GenerateContentResponse] = []
+                        closed = False
+                        stream_end = object()
+
+                        async def close_stream():
+                            nonlocal closed
+                            if closed:
+                                return
+                            closed = True
+                            aclose = getattr(stream, "aclose", None)
+                            if aclose is not None:
+                                await aclose()
+
+                        try:
+                            while True:
+                                chunk = await anext(stream, stream_end)
+                                if chunk is stream_end:
+                                    break
+                                primed_chunks.append(chunk)
+                                if not chunk.candidates:
+                                    continue
+                                candidate = chunk.candidates[0]
+                                if not candidate.content:
+                                    continue
+                                parts = candidate.content.parts or []
+                                has_visible_progress = any(
+                                    getattr(part, "function_call", None)
+                                    or (
+                                        getattr(part, "text", None)
+                                        and not getattr(part, "thought", False)
+                                    )
+                                    or any(
+                                        getattr(part, attr, None)
+                                        for attr in _SERVER_SIDE_PART_ATTRS
+                                    )
+                                    for part in parts
+                                )
+                                # Empty candidate/metadata frames stay retryable.
+                                # Terminal finishes and usable output close the
+                                # retry window before later errors can propagate.
+                                if (
+                                    candidate.finish_reason
+                                    or has_visible_progress
+                                    or self._extract_reasoning_content(candidate)
+                                ):
+                                    break
+
+                            async def replay_stream():
+                                try:
+                                    for chunk in primed_chunks:
+                                        yield chunk
+                                    async for chunk in stream:
+                                        yield chunk
+                                finally:
+                                    await close_stream()
+
+                            replay = replay_stream()
+                            try:
+                                yield replay
+                            finally:
+                                try:
+                                    await replay.aclose()
+                                except Exception:
+                                    logger.debug(
+                                        "Failed to close Gemini stream replay",
+                                        exc_info=True,
+                                    )
+                        finally:
+                            try:
+                                await close_stream()
+                            except Exception:
+                                logger.debug(
+                                    "Failed to close Gemini stream", exc_info=True
+                                )
+
                     result, request = await request_stack.enter_async_context(
                         chat_request(
                             self,
                             "Gemini",
                             model,
-                            lambda: client.models.generate_content_stream(
-                                model=model,
-                                contents=cast(types.ContentListUnion, conversation),
-                                config=config,
-                            ),
+                            open_stream,
                             conversation_id=conversation_id,
                             max_attempts=request_max_retries,
                             streaming=True,
