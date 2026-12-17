@@ -57,8 +57,45 @@ test("T2I parses grammars and themes only when highlighting a block", () => {
   );
 });
 
+function renderMarkdown(markdown) {
+  const { loaded, window } = loadRuntime();
+  return {
+    html: window.AstrBotT2IShiki.renderCodeToHtml(
+      markdown,
+      "markdown",
+      "github-light",
+    ),
+    loaded,
+  };
+}
+
+function assertHighlightedFences(fences) {
+  for (const { markdown, loadedLanguage, highlightedToken } of fences) {
+    const { html, loaded } = renderMarkdown(markdown);
+    assert.match(
+      html,
+      new RegExp(
+        `<span style="color:#[0-9A-Fa-f]{6}">\\s*${highlightedToken}</span>`,
+      ),
+      JSON.stringify(markdown),
+    );
+    assert.ok(loaded.includes(loadedLanguage), JSON.stringify(markdown));
+  }
+}
+
+function assertNoFenceLanguages(markdownBlocks) {
+  for (const markdown of markdownBlocks) {
+    const { loaded } = renderMarkdown(markdown);
+    assert.deepEqual(
+      loaded.sort(),
+      ["github-light", "markdown"],
+      JSON.stringify(markdown),
+    );
+  }
+}
+
 test("T2I preloads grammars for code fences nested in Markdown blockquotes", () => {
-  const cases = [
+  assertHighlightedFences([
     {
       markdown: "> ```python\n> print(1)\n> ```\n",
       loadedLanguage: "python",
@@ -79,39 +116,71 @@ test("T2I preloads grammars for code fences nested in Markdown blockquotes", () 
       loadedLanguage: "javascript",
       highlightedToken: "const",
     },
-  ];
+  ]);
 
-  for (const { markdown, loadedLanguage, highlightedToken } of cases) {
-    const { loaded, window } = loadRuntime();
-    const html = window.AstrBotT2IShiki.renderCodeToHtml(
-      markdown,
-      "markdown",
-      "github-light",
-    );
-    assert.match(
-      html,
-      new RegExp(
-        `<span style="color:#[0-9A-Fa-f]{6}">${highlightedToken}</span>`,
-      ),
-      JSON.stringify(markdown),
-    );
-    assert.ok(loaded.includes(loadedLanguage), JSON.stringify(markdown));
-  }
-
-  for (const markdown of [
+  assertNoFenceLanguages([
     "> ```\n> print(1)\n> ```\n",
     "> plain `code` and ``inline`` text\n> text ```python inline\n",
-  ]) {
-    const { loaded, window } = loadRuntime();
-    window.AstrBotT2IShiki.renderCodeToHtml(
-      markdown,
-      "markdown",
-      "github-light",
-    );
-    assert.deepEqual(
-      loaded.sort(),
-      ["github-light", "markdown"],
-      JSON.stringify(markdown),
-    );
-  }
+  ]);
+});
+
+test("T2I preloads grammars for code fences nested in Markdown lists and blockquotes", () => {
+  assertHighlightedFences([
+    {
+      markdown: "- > ```python\n  > print(1)\n  > ```\n",
+      loadedLanguage: "python",
+      highlightedToken: "print",
+    },
+    {
+      markdown: "> - ```python\n>   print(1)\n>   ```\n",
+      loadedLanguage: "python",
+      highlightedToken: "print",
+    },
+    {
+      markdown: "+ > ```python\n  > print(1)\n  > ```\n",
+      loadedLanguage: "python",
+      highlightedToken: "print",
+    },
+    {
+      markdown: "* > ```js\n  > const x = 1\n  > ```\n",
+      loadedLanguage: "javascript",
+      highlightedToken: "const",
+    },
+    {
+      markdown: "1. > ```js\n   > const x = 1\n   > ```\n",
+      loadedLanguage: "javascript",
+      highlightedToken: "const",
+    },
+    {
+      markdown: "> 1. ~~~js\n>    const x = 1\n>    ~~~\n",
+      loadedLanguage: "javascript",
+      highlightedToken: "const",
+    },
+    {
+      markdown: "12) > ~~~js\n    > const x = 1\n    > ~~~\n",
+      loadedLanguage: "javascript",
+      highlightedToken: "const",
+    },
+    {
+      markdown: "> - > 1. ~~~js\n>   >    const x = 1\n>   >    ~~~\n",
+      loadedLanguage: "javascript",
+      highlightedToken: "const",
+    },
+    {
+      markdown: "- ```python\n  print(1)\n  ```\n",
+      loadedLanguage: "python",
+      highlightedToken: "print",
+    },
+    {
+      markdown: "-\t> ```python\n  > print(1)\n  > ```\n",
+      loadedLanguage: "python",
+      highlightedToken: "print",
+    },
+  ]);
+
+  assertNoFenceLanguages([
+    "- > ```\n  > print(1)\n  > ```\n",
+    "- plain `code` and ```python inline\n> 1. text ~~~js inline\n",
+    "1.5 ```python\n-notalist ```python\n",
+  ]);
 });
