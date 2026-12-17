@@ -14,6 +14,7 @@
           class="provider-trigger"
           :class="`provider-trigger--${variant}`"
           type="button"
+          :title="modelOnly ? (modelValue as string) || undefined : undefined"
         >
           <span class="provider-trigger-copy">
             <span class="provider-trigger-title">{{ triggerTitle }}</span>
@@ -417,19 +418,21 @@
     </v-card>
   </v-overlay>
 
-  <v-dialog v-model="showProviderEditDialog" width="800">
+  <v-dialog v-model="showProviderEditDialog" width="700">
     <v-card>
       <v-card-title class="text-h3 pa-4 pb-0 pl-6">
         {{ providerEditDialogTitle }}
       </v-card-title>
       <v-card-text class="py-4 config-form">
-        <AstrBotConfig
-          v-if="providerEditData"
-          :iterable="providerEditData"
-          :metadata="providerModelConfigSchema"
-          metadata-key="provider"
-          :is-editing="true"
-        />
+        <v-form ref="providerEditForm" @submit.prevent="saveEditedProvider">
+          <AstrBotConfig
+            v-if="providerEditData"
+            :iterable="providerEditData"
+            :metadata="providerModelConfigSchema"
+            metadata-key="provider"
+            :is-editing="true"
+          />
+        </v-form>
       </v-card-text>
       <v-card-actions class="pa-4">
         <v-spacer />
@@ -491,6 +494,8 @@ const props = withDefaults(
     variant?: "config" | "input" | "header";
     allowEmpty?: boolean;
     multiple?: boolean;
+    // The trigger shows only the model name, with the provider ID as its tooltip.
+    modelOnly?: boolean;
   }>(),
   {
     modelValue: "",
@@ -535,6 +540,7 @@ const editingProviderId = ref("");
 const configSchema = ref<Record<string, any>>({});
 const selectedProviderSource = ref<any | null>(null);
 const {
+  providerEditForm,
   showProviderEditDialog,
   providerEditData,
   savingProviders,
@@ -545,6 +551,7 @@ const {
 } = useProviderModelConfigDialog({
   selectedProviderSource,
   configSchema,
+  getModelMetadata: (modelId) => modelMetadata.value[modelId],
   loadConfig: () => loadProviderConfigs(true),
   tm: providerTm,
   showMessage: (message, color) =>
@@ -572,6 +579,12 @@ const triggerTitle = computed(() => {
         })
       : sharedTm("providerSelector.notSelected");
   }
+  // Providers load when the menu opens; the saved model name covers until then.
+  // Once loaded, a provider without a model name (or no longer listed) shows its ID.
+  const modelName = providersLoaded.value
+    ? selectedProvider.value?.model
+    : props.fallbackModel;
+  if (props.modelOnly && props.modelValue && modelName) return modelName;
   if (selectedProvider.value?.id) return selectedProvider.value.id;
   if (typeof props.modelValue === "string" && props.modelValue) {
     return props.modelValue;
@@ -818,6 +831,10 @@ async function editProvider(provider: ProviderConfig) {
       throw new Error(providerTm("providerSources.saveError"));
     }
     configSchema.value = data.config_schema || {};
+    modelMetadata.value = {
+      ...modelMetadata.value,
+      ...(data.model_metadata as Record<string, ProviderModelMetadata> | undefined),
+    };
     selectedProviderSource.value =
       data.provider_sources?.find(
         (source) => source.id === storedProvider.provider_source_id,

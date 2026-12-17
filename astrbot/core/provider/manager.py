@@ -493,6 +493,10 @@ class ProviderManager:
                 from .sources.kimi_code_source import (
                     ProviderKimiCode as ProviderKimiCode,
                 )
+            case "opencode_go_chat_completion":
+                from .sources.opencode_go_source import (
+                    ProviderOpenCodeGo as ProviderOpenCodeGo,
+                )
             case "googlegenai_chat_completion":
                 from .sources.gemini_source import (
                     ProviderGoogleGenAI as ProviderGoogleGenAI,
@@ -524,6 +528,10 @@ class ProviderManager:
             case "openai_tts_api":
                 from .sources.openai_tts_api_source import (
                     ProviderOpenAITTSAPI as ProviderOpenAITTSAPI,
+                )
+            case "stepfun_tts_api":
+                from .sources.stepfun_tts_api_source import (
+                    ProviderStepFunTTSAPI as ProviderStepFunTTSAPI,
                 )
             case "deepseek_tts_api":
                 from .sources.deepseek_tts_api_source import (
@@ -963,6 +971,12 @@ class ProviderManager:
         if prov_inst in self.decision_provider_insts:
             if isinstance(prov_inst, DecisionProvider):
                 self.decision_provider_insts.remove(prov_inst)
+        if prov_inst in self.embedding_provider_insts:
+            if isinstance(prov_inst, EmbeddingProvider):
+                self.embedding_provider_insts.remove(prov_inst)
+        if prov_inst in self.rerank_provider_insts:
+            if isinstance(prov_inst, RerankProvider):
+                self.rerank_provider_insts.remove(prov_inst)
 
         if prov_inst == self.curr_provider_inst:
             self.curr_provider_inst = None
@@ -1061,7 +1075,12 @@ class ProviderManager:
             except asyncio.CancelledError:
                 pass
 
-        for provider_inst in [*self.provider_insts, *self.decision_provider_insts]:
+        for provider_inst in [
+            *self.provider_insts,
+            *self.embedding_provider_insts,
+            *self.rerank_provider_insts,
+            *self.decision_provider_insts,
+        ]:
             if hasattr(provider_inst, "terminate"):
                 await provider_inst.terminate()  # type: ignore
         try:

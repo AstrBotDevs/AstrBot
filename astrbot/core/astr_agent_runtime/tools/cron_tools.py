@@ -1,5 +1,4 @@
-from datetime import datetime
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -125,8 +124,11 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
             except Exception:
                 return "error: run_at must be ISO datetime, e.g., 2026-02-02T08:00:00+08:00"
 
+            is_targetless = getattr(context.context.event, "targetless", False) is True
             payload = {
-                "session": context.context.event.unified_msg_origin,
+                "session": ""
+                if is_targetless
+                else context.context.event.unified_msg_origin,
                 "sender_id": context.context.event.get_sender_id(),
                 "note": note,
                 "origin": "tool",
@@ -170,7 +172,7 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 # has no tz-aware column type), so restore the UTC label
                 # before converting to the display timezone.
                 if next_run.tzinfo is None:
-                    next_run = next_run.replace(tzinfo=dt_timezone.utc)
+                    next_run = next_run.replace(tzinfo=UTC)
                 next_run = (
                     next_run.astimezone(tzinfo) if tzinfo else next_run.astimezone()
                 )
@@ -242,9 +244,10 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 await cron_mgr.delete_job(str(job_id))
                 return f"Deleted cron job {job_id}."
 
-            payload = dict(job.payload) if isinstance(job.payload, dict) else {}
-
+            # The permission check above may have read an older schedule.
+            # Leave omitted fields for the manager to resolve under its lock.
             updates: dict[str, Any] = {}
+            patch = {}
             if "name" in kwargs:
                 name = str(kwargs.get("name") or "").strip()
                 if not name:
@@ -255,42 +258,25 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                 note = str(kwargs.get("note") or "").strip()
                 if not note:
                     return "error: note cannot be empty when action=edit."
-                payload["note"] = note
+                patch["note"] = note
                 updates["description"] = note
 
-            current_run_at = payload.get("run_at")
-            run_once = (
-                bool(kwargs["run_once"]) if "run_once" in kwargs else bool(job.run_once)
-            )
-            cron_expression = (
-                str(kwargs.get("cron_expression") or "").strip()
-                if "cron_expression" in kwargs
-                else job.cron_expression
-            )
-            cron_expression = cron_expression or None
-
-            try:
-                run_at_dt = (
-                    _parse_run_at(kwargs.get("run_at"))
-                    if "run_at" in kwargs
-                    else _parse_run_at(current_run_at)
+            if "run_at" in kwargs:
+                try:
+                    run_at_dt = _parse_run_at(kwargs["run_at"])
+                except (ValueError, TypeError):
+                    return "error: run_at must be ISO datetime, e.g., 2026-02-02T08:00:00+08:00"
+                patch["run_at"] = run_at_dt.isoformat() if run_at_dt else None
+            if patch:
+                updates["payload_patch"] = patch
+            if "run_once" in kwargs:
+                updates["run_once"] = bool(kwargs["run_once"])
+            if "cron_expression" in kwargs:
+                updates["cron_expression"] = (
+                    str(kwargs["cron_expression"] or "").strip() or None
                 )
-            except Exception:
-                return "error: run_at must be ISO datetime, e.g., 2026-02-02T08:00:00+08:00"
-
-            if run_once:
-                if run_at_dt is None:
-                    return "error: run_at is required when run_once=true."
-                cron_expression = None
-                payload["run_at"] = run_at_dt.isoformat()
-            else:
-                if not cron_expression:
-                    return "error: cron_expression is required when run_once=false."
-                payload.pop("run_at", None)
-
-            updates["run_once"] = run_once
-            updates["cron_expression"] = cron_expression
-            updates["payload"] = payload
+            if updates.get("run_once") or updates.get("cron_expression"):
+                updates["interval_seconds"] = None
 
             try:
                 job = await cron_mgr.update_job(str(job_id), **updates)
@@ -350,7 +336,7 @@ class FutureTaskTool(FunctionTool[AstrAgentContext]):
                     # no tz-aware column type), so restore the UTC label
                     # before converting to the display timezone.
                     if next_run.tzinfo is None:
-                        next_run = next_run.replace(tzinfo=dt_timezone.utc)
+                        next_run = next_run.replace(tzinfo=UTC)
                     next_run = (
                         next_run.astimezone(tzinfo) if tzinfo else next_run.astimezone()
                     )

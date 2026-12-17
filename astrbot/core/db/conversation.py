@@ -7,7 +7,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import insert, literal
 from sqlalchemy.orm import aliased
@@ -20,6 +20,7 @@ from astrbot.core.db.po import (
     ConversationRevision,
     ConversationV3,
     PlatformMessageHistory,
+    Preference,
 )
 from astrbot.core.db.webchat_projection import project_webchat_event_links
 from astrbot.core.sentinels import NOT_GIVEN
@@ -43,6 +44,26 @@ class ContextUnavailableError(ValueError):
 
 class ConversationConflictError(RuntimeError):
     """The conversation changed after a caller read its revision."""
+
+
+def main_conversation_filter():
+    """Exclude conversations registered to a native subagent.
+
+    Returns:
+        A correlated SQL predicate for main conversation queries.
+    """
+    return ~(
+        select(1)
+        .where(
+            Preference.scope == "subagent_session",
+            Preference.scope_id == ConversationV3.umo,
+            col(Preference.value)["runtime"].as_string() == "astrbot",
+            col(Preference.value)["conversation_id"].as_string()
+            == ConversationV3.conversation_id,
+        )
+        .correlate(ConversationV3)
+        .exists()
+    )
 
 
 def same_conversation_owner(source: str, target: str) -> bool:
@@ -158,7 +179,6 @@ def reconcile_history(
     projected = []
     raw_history = []
     current_temporary = Counter()
-    raw_prefix_changed = False
     for message in history:
         effective = persistent_messages([message], detach=False)
         raw_history.append((message, effective[0] if effective else None, False))
@@ -172,19 +192,13 @@ def reconcile_history(
         if current_temporary[fingerprint] <= known_temporary[fingerprint]:
             continue
         if effective:
-            # A newly changed temporary part on an existing message requires a
-            # replacement, not an append that would duplicate its visible part.
-            raw_prefix_changed |= len(projected) <= len(entries)
+            # Temporary-only edits preserve the persistent prefix.
             continue
         raw_history[-1] = (message, None, True)
     # The projection can share data with the plugin until it is staged.
     previous_count = len(entries)
-    if (
-        not raw_prefix_changed
-        and len(projected) >= previous_count
-        and all(
-            entry["message"] == message for entry, message in zip(entries, projected)
-        )
+    if len(projected) >= previous_count and all(
+        entry["message"] == message for entry, message in zip(entries, projected)
     ):
         position = 0
         for original, message, new_temporary in raw_history:
@@ -209,20 +223,40 @@ def reconcile_history(
                 entries.append({"id": identity, "message": deepcopy(message)})
     else:
         identity = new_event_id()
+        preserved_prefix = 0
+        if reason == "compaction":
+            while (
+                preserved_prefix < len(entries)
+                and preserved_prefix < len(projected)
+                and entries[preserved_prefix]["message"] == projected[preserved_prefix]
+                and projected[preserved_prefix].get("role") == "system"
+            ):
+                preserved_prefix += 1
         retained_ids = defaultdict(deque)
-        for entry in entries:
+        for entry in entries[preserved_prefix:]:
             retained_ids[json.dumps(entry["message"], sort_keys=True)].append(
                 entry["id"]
             )
+        if reason == "compaction":
+            # Compaction keeps recent turns, so discard the oldest surplus IDs.
+            kept_counts = Counter(
+                json.dumps(message, sort_keys=True)
+                for message in projected[preserved_prefix:]
+            )
+            for body, ids in retained_ids.items():
+                for _ in range(len(ids) - kept_counts[body]):
+                    ids.popleft()
+        prefix_ids = deque(entry["id"] for entry in entries[:preserved_prefix])
         entries = []
         raw_entries = []
         for original, message, _ in raw_history:
-            matches = (
-                retained_ids[json.dumps(message, sort_keys=True)]
-                if message is not None
-                else None
-            )
-            message_id = matches.popleft() if matches else new_event_id()
+            if message is None:
+                message_id = new_event_id()
+            elif prefix_ids:
+                message_id = prefix_ids.popleft()
+            else:
+                matches = retained_ids[json.dumps(message, sort_keys=True)]
+                message_id = matches.popleft() if matches else new_event_id()
             raw_entries.append({"id": message_id, "message": deepcopy(original)})
             if message is not None:
                 entries.append({"id": message_id, "message": deepcopy(message)})
@@ -346,7 +380,12 @@ class ConversationStore:
                     )
                 ).scalar_one_or_none()
                 owner = (
-                    await session.get(ConversationV3, source.conversation_ref)
+                    await session.scalar(
+                        select(ConversationV3).where(
+                            ConversationV3.id == source.conversation_ref,
+                            main_conversation_filter(),
+                        )
+                    )
                     if source
                     else None
                 )
@@ -367,8 +406,8 @@ class ConversationStore:
                 platform_id=platform_id,
                 title=title,
                 persona_id=persona_id,
-                created_at=created_at or datetime.now(timezone.utc),
-                updated_at=updated_at or created_at or datetime.now(timezone.utc),
+                created_at=created_at or datetime.now(UTC),
+                updated_at=updated_at or created_at or datetime.now(UTC),
             )
             session.add(conv)
             await session.flush()
@@ -1215,7 +1254,7 @@ class ConversationStore:
             ):
                 for key, value in metadata_changes.items():
                     setattr(conv, key, value)
-                conv.updated_at = datetime.now(timezone.utc)
+                conv.updated_at = datetime.now(UTC)
             # Display links are a derived projection, committed with the events.
             if link_display:
                 await project_webchat_event_links(session, committed)
@@ -1398,7 +1437,7 @@ class ConversationStore:
                         .where(PlatformMessageHistory.context_event_id == source)
                         .values(context_event_id=baseline.event_id)
                     )
-            conv.updated_at = datetime.now(timezone.utc)
+            conv.updated_at = datetime.now(UTC)
             session.add(conv)
             await session.commit()
 
@@ -1488,7 +1527,7 @@ class ConversationStore:
                         .where(PlatformMessageHistory.context_event_id == source_id)
                         .values(context_event_id=baseline.event_id)
                     )
-            conv.updated_at = datetime.now(timezone.utc)
+            conv.updated_at = datetime.now(UTC)
             # Old display records remain available to existing side threads.
             await session.execute(
                 update(PlatformMessageHistory)
@@ -1511,12 +1550,28 @@ class ConversationStore:
             await session.commit()
             return replacement
 
+    async def has_records(self, *, umo: str, cid: str | None = None) -> bool:
+        """Check whether a deletion target still exists without loading history.
+
+        Args:
+            umo: Exact owner of the target records.
+            cid: Optional single conversation ID within this origin.
+
+        Returns:
+            Whether at least one matching row remains.
+        """
+        query = select(ConversationV3.id).where(ConversationV3.umo == umo).limit(1)
+        if cid is not None:
+            query = query.where(ConversationV3.conversation_id == cid)
+        async with self.db.get_db() as session:
+            return await session.scalar(query) is not None
+
     async def delete(self, *, cid=None, umo=None) -> None:
         """Delete conversations; independent forks retain their own contexts.
 
         Args:
             cid: Optional single public identity.
-            umo: Optional owner whose conversations are deleted together.
+            umo: Optional owner filter, or owner whose conversations are deleted together.
 
         Raises:
             ValueError: The conversation selection is invalid.
@@ -1528,6 +1583,8 @@ class ConversationStore:
                 if cid
                 else select(ConversationV3.id).where(ConversationV3.umo == umo)
             )
+            if cid and umo is not None:
+                query = query.where(ConversationV3.umo == umo)
             ids = list((await session.execute(query)).scalars())
             if ids:
                 await session.execute(

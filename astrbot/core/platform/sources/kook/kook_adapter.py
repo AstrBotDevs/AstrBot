@@ -205,7 +205,7 @@ class KookPlatformAdapter(Platform):
                             await asyncio.wait_for(
                                 self.client.wait_until_closed(), timeout=1.0
                             )
-                        except asyncio.TimeoutError:
+                        except TimeoutError:
                             # 正常超时，继续下一轮 while 检查
                             continue
 
@@ -582,7 +582,7 @@ class KookPlatformAdapter(Platform):
     ) -> AstrBotMessage | None:
         if data.type == KookMessageType.SYSTEM:
             if data.extra.type == "message_btn_click":
-                return self._convert_button_interaction(data)
+                return await asyncio.to_thread(self._convert_button_interaction, data)
             return None
 
         abm = AstrBotMessage()
