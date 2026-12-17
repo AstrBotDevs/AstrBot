@@ -65,7 +65,6 @@ class OneBotClient:
             warn_on_all_failed = self._settings.warn_on_action_failure
 
         last_error: Exception | None = None
-        last_params: dict[str, Any] | None = None
         for params in params_list:
             call_params = (
                 {**self._routing_params, **params}
@@ -78,24 +77,16 @@ class OneBotClient:
                     return result
             except Exception as exc:
                 last_error = exc
-                last_params = params
                 logger.debug(
-                    "quoted_message_parser: action %s failed with params %s: %s",
+                    "quoted_message_parser: action %s failed (%s)",
                     action,
-                    {k: str(v)[:64] for k, v in params.items()},
-                    exc,
+                    type(exc).__name__,
                 )
         if warn_on_all_failed and last_error is not None:
             logger.warning(
-                "quoted_message_parser: all attempts failed for action %s, "
-                "last_params=%s, error=%s",
+                "quoted_message_parser: all attempts failed for action %s (%s)",
                 action,
-                (
-                    {k: str(v)[:64] for k, v in last_params.items()}
-                    if isinstance(last_params, dict)
-                    else None
-                ),
-                last_error,
+                type(last_error).__name__,
             )
         return None
 
