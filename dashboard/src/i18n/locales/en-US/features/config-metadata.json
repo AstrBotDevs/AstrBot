@@ -453,22 +453,6 @@
       "hint": "[Context Management](https://docs.astrbot.app/en/use/context-compress.html)",
       "description": "Context Management Strategy",
       "agent": { "config": { "compression": {
-        "max_turns": {
-          "description": "Max Turns Before Compression",
-          "hint": "Persistent conversation history is truncated or LLM-compressed by the strategy below only after it exceeds this many turns. Request-time contexts are also constrained by this value before sending. -1 means no turn-based limit."
-        },
-        "trim_turns": {
-          "description": "Turns to Discard When Limit Exceeded",
-          "hint": "When history exceeds 'Max Turns Before Compression' and LLM compression is unavailable, discard this many oldest turns at once. Request-time truncation also reuses this value."
-        },
-        "overflow_strategy": {
-          "description": "Compression Strategy",
-          "labels": [
-            "Truncate by Turns",
-            "Compress by LLM"
-          ],
-          "hint": "Strategy for handling model context limits."
-        },
         "instruction": {
           "description": "Context Compression Instruction",
           "hint": "If empty, the default prompt will be used."

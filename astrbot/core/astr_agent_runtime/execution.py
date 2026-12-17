@@ -20,13 +20,13 @@ from astrbot.core.agent.runtime import AgentTurn, TurnResult, TurnStatus
 from astrbot.core.agent_output_content import content_from_chain
 from astrbot.core.astr_agent_runtime.history import ConversationHistoryObserver
 from astrbot.core.astr_agent_runtime.runner import AgentRunner, _watch_agent_stop_signal
+from astrbot.core.provider.provider import Provider
 
 if TYPE_CHECKING:
     from astrbot.core.agent.conversation_events import ConversationEventWriter
     from astrbot.core.astr_agent_runtime.context import AstrAgentContext
     from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
     from astrbot.core.provider.entities import ProviderRequest
-    from astrbot.core.provider.provider import Provider
     from astrbot.core.star.context import Context
 
 
@@ -53,6 +53,9 @@ async def create_native_runner(
 
     Returns:
         A runner ready for the shared native execution lifecycle.
+
+    Raises:
+        ValueError: If the configured compression model is unavailable.
     """
     from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
     from astrbot.core.astr_agent_runtime.main_agent import providers
@@ -91,12 +94,15 @@ async def create_native_runner(
         if request.func_tool
         else None
     )
-    compression_provider = await providers.resolve_compression_provider(config, context)
-    if (
-        config.context_limit_reached_strategy == "llm_compress"
-        and compression_provider is None
-    ):
-        compression_provider = provider
+    compression_provider = provider
+    if config.llm_compress_provider_id:
+        compression_provider = context.get_provider_by_id(
+            config.llm_compress_provider_id
+        )
+        if not isinstance(compression_provider, Provider):
+            raise ValueError(
+                f"Context compression model '{config.llm_compress_provider_id}' is unavailable."
+            )
     context_observer = ConversationHistoryObserver(writer, request) if writer else None
     await runner.reset(
         provider=provider,
@@ -112,8 +118,6 @@ async def create_native_runner(
         llm_compress_instruction=config.llm_compress_instruction,
         llm_compress_keep_recent_ratio=config.llm_compress_keep_recent_ratio,
         llm_compress_provider=compression_provider,
-        truncate_turns=config.dequeue_context_length,
-        enforce_max_turns=config.max_context_length,
         tool_schema_mode=config.tool_schema_mode,
         fallback_providers=resolved_fallbacks,
         fallback_context_limits=fallback_context_limits,

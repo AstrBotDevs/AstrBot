@@ -5,6 +5,7 @@ from contextlib import aclosing
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -17,6 +18,8 @@ from sqlmodel import select
 
 import astrbot.core.provider.sources.openai_source as openai_source_module
 import astrbot.core.provider.sources.request_retry as request_retry
+from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+from astrbot.core.agent.message import Message
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.db.po import ChatRequestStat
 from astrbot.core.exceptions import EmptyModelOutputError
@@ -240,6 +243,22 @@ async def test_text_chat_passes_request_max_retries_to_query():
     await provider.text_chat(prompt="hello", request_max_retries=2)
 
     assert captured["request_max_retries"] == 2
+
+
+@pytest.mark.asyncio
+async def test_summary_context_overflow_never_retries_with_trimmed_history():
+    provider = _make_provider()
+    try:
+        provider._query = AsyncMock(side_effect=RuntimeError("maximum context length"))
+        messages = [
+            Message(role="user", content="Keep this decision"),
+            Message(role="assistant", content="Agreed"),
+        ]
+        with pytest.raises(RuntimeError, match="maximum context length"):
+            await LLMSummaryCompressor(provider, keep_recent_ratio=0)(messages)
+        provider._query.assert_awaited_once()
+    finally:
+        await provider.terminate()
 
 
 @pytest.mark.asyncio

@@ -293,10 +293,7 @@ class DelegatedAgentSession(NativeAgentSession):
             if request.sequence == 1
             else Message(role="user", content=format_input_content(request.content))
         )
-        history = [
-            *(conversation.messages or conversation.initial_dialogs),
-            user_message,
-        ]
+        prior_history = conversation.messages or conversation.initial_dialogs
 
         manager = caller.context.get_llm_tool_manager()
         plugin_tools = request.plugin_tools
@@ -420,7 +417,7 @@ class DelegatedAgentSession(NativeAgentSession):
         )
         req = ProviderRequest(
             system_prompt=instructions.system_prompt,
-            contexts=dump_messages(history, include_temporary=True),
+            contexts=dump_messages(prior_history, include_temporary=True),
             func_tool=tools if tools.tools else None,
             conversation=Conversation(
                 platform_id=caller.event.get_platform_id(),
@@ -433,6 +430,8 @@ class DelegatedAgentSession(NativeAgentSession):
         runner = await create_native_runner(
             caller.context, provider, req, build_config, context
         )
+        # The previous usage report covers only the system prompt and prior history.
+        runner.run_context.messages.append(user_message)
         return MainAgentBuildResult(
             agent_runner=runner, provider_request=req, provider=provider
         )

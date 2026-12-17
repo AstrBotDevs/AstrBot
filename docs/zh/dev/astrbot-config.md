@@ -74,8 +74,6 @@ AstrBot 默认配置如下：
         "default_personality": "default",
         "persona_pool": ["*"],
         "prompt_prefix": "{{prompt}}",
-        "max_context_length": -1,
-        "dequeue_context_length": 1,
         "streaming_response": False,
         "show_tool_use_status": False,
         "streaming_segmented": False,
@@ -364,14 +362,6 @@ SerpApi Google Search、Google News、Google Images Light、Google Finance 和 G
 #### `provider_settings.prompt_prefix`
 
 用户提示词。可使用 `{{prompt}}` 作为用户输入的占位符。如果不输入占位符则代表添加在用户输入的前面。
-
-#### `provider_settings.max_context_length`
-
-当对话上下文超出这个数量时丢弃最旧的部分，一轮聊天记为 1 条。-1 为不限制。
-
-#### `provider_settings.dequeue_context_length`
-
-当触发上面提到的 `max_context_length` 限制时，每次丢弃的对话轮数。
 
 #### `provider_settings.streaming_response`
 
