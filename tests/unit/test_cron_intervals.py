@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import pytest_asyncio
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from pydantic import ValidationError
 
@@ -17,7 +18,7 @@ from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
 from astrbot.core.cron.manager import CronJobManager
 from astrbot.core.db.po import CronJob
 from astrbot.core.db.sqlite import SQLiteDatabase
-from astrbot.dashboard.api.cron import _payload_dict
+from astrbot.dashboard.api.cron import _create_job, _payload_dict, _update_job
 from astrbot.dashboard.schemas import CronJobRequest
 from astrbot.dashboard.services.cron_service import CronService, CronServiceError
 
@@ -126,6 +127,102 @@ async def test_interval_lifecycle_validation_and_transitions(interval_store):
     )
     with pytest.raises(CronServiceError):
         await svc.update_job(basic.job_id, {"interval_seconds": 600})
+
+
+@pytest.mark.asyncio
+async def test_recurring_cron_drops_run_at_and_switches_to_interval(interval_store):
+    db, mgr, svc = interval_store
+    created = (
+        await _create_job(
+            CronJobRequest(
+                name="Recurring",
+                note="Recurring job",
+                cron_expression="0 9 * * *",
+                run_at="2027-01-01T09:00:00+00:00",
+                run_once=False,
+            ),
+            svc,
+        )
+    )["data"]
+    assert created["run_at"] is None
+    stored = await db.get_cron_job(created["job_id"])
+    assert stored.run_once is False
+    assert "run_at" not in stored.payload
+    assert isinstance(mgr.scheduler.get_job(created["job_id"]).trigger, CronTrigger)
+
+    legacy = await db.create_cron_job(
+        name="Legacy recurring",
+        job_type="active_agent",
+        cron_expression="0 9 * * *",
+        timezone="UTC",
+        payload={
+            "session": "test:FriendMessage:user",
+            "note": "Legacy job",
+            "run_at": "2026-12-17T09:00:00+00:00",
+            "origin": "api",
+        },
+        description="Legacy job",
+    )
+    delta = CronJobRequest(
+        run_once=False,
+        cron_expression="",
+        interval_seconds=3600,
+    )
+    assert "run_at" not in _payload_dict(delta)
+    updated = (await _update_job(legacy.job_id, delta, svc))["data"]
+    assert updated["run_at"] is None
+    assert updated["run_once"] is False
+    assert updated["cron_expression"] is None
+    assert updated["interval_seconds"] == 3600
+    assert "run_at" not in updated["payload"]
+    stored = await db.get_cron_job(legacy.job_id)
+    assert stored.interval_seconds == 3600
+    assert stored.cron_expression is None
+    assert stored.payload["note"] == "Legacy job"
+    assert "run_at" not in stored.payload
+    assert isinstance(mgr.scheduler.get_job(legacy.job_id).trigger, IntervalTrigger)
+
+
+@pytest.mark.asyncio
+async def test_run_once_keeps_date_trigger_and_still_switches_to_cron(interval_store):
+    db, mgr, svc = interval_store
+    deadline = "2099-01-01T00:00:00+00:00"
+    created = (
+        await _create_job(
+            CronJobRequest(
+                name="One-shot",
+                note="One-shot job",
+                run_once=True,
+                run_at=deadline,
+            ),
+            svc,
+        )
+    )["data"]
+    job_id = created["job_id"]
+    assert created["run_at"] == deadline
+    stored = await db.get_cron_job(job_id)
+    assert stored.run_once is True
+    assert stored.payload["run_at"] == deadline
+    trigger = mgr.scheduler.get_job(job_id).trigger
+    assert isinstance(trigger, DateTrigger)
+    assert trigger.run_date == datetime.fromisoformat(deadline)
+
+    switched = (
+        await _update_job(
+            job_id,
+            CronJobRequest(
+                run_once=False,
+                cron_expression="0 9 * * *",
+                run_at="",
+            ),
+            svc,
+        )
+    )["data"]
+    assert switched["run_at"] is None
+    stored = await db.get_cron_job(job_id)
+    assert stored.run_once is False
+    assert "run_at" not in stored.payload
+    assert isinstance(mgr.scheduler.get_job(job_id).trigger, CronTrigger)
 
 
 @pytest.mark.asyncio
