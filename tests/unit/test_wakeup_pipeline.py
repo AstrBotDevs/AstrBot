@@ -44,7 +44,24 @@ from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
+from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils import trace as trace_module
+
+
+@pytest.fixture(autouse=True)
+def isolate_star_handlers():
+    """Keep handlers registered by other test modules out of the offline pipeline.
+
+    Importing a star class in a test registers its unbound handlers globally;
+    without plugin activation the pipeline must not dispatch them.
+    """
+    handlers = list(star_handlers_registry)
+    star_handlers_registry.clear()
+    try:
+        yield
+    finally:
+        for handler in handlers:
+            star_handlers_registry.append(handler)
 
 
 @pytest_asyncio.fixture
@@ -130,7 +147,7 @@ async def runtime(monkeypatch):
 
     async def respond(**kwargs):
         event = current_message_event.get()
-        assert _log_context.get().platform_id == "target"
+        assert _log_context.get().platform_id == event.get_platform_id()
         assert (
             format_trace_id(get_current_span().get_span_context().trace_id)
             == event.trace.trace_id
@@ -288,6 +305,99 @@ async def test_wakeup_runs_normal_whitelist_check(runtime):
     await asyncio.wait_for(runtime.drain(), 1)
     assert not runtime.events
     runtime.context.conversation_manager.get_conversation.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_targetless_cron_isolation_and_explicit_cron_checks(runtime):
+    """Isolate targetless cron sessions from real adapters while guarding explicit targets."""
+    from astrbot.core.astr_agent_runtime.tools.message_tools import (
+        SendMessageToUserTool,
+    )
+
+    stage = next(
+        s for s in runtime.scheduler.stages if type(s).__name__ == "WhitelistCheckStage"
+    )
+    stage.enable_whitelist_check = True
+    stage.whitelist = {"another:FriendMessage:user"}
+
+    # Missing adapter fails for explicit targets; targetless rejects non-cron UMOs.
+    runtime.context.get_platform_inst = lambda _: None
+    with pytest.raises(ValueError, match="Platform adapter 'cron' not found"):
+        await wake_main_agent(
+            runtime.context,
+            umo="cron:GroupMessage:unlisted",
+            user_prompt="Explicit missing",
+            source="cron",
+            source_id="job-explicit",
+            role="member",
+        )
+    with pytest.raises(ValueError, match="Targetless wakeups require"):
+        await wake_main_agent(
+            runtime.context,
+            umo="qq:GroupMessage:123",
+            user_prompt="Bad targetless",
+            source="cron",
+            source_id="job-bad",
+            role="admin",
+            targetless=True,
+        )
+
+    # Targetless cron runs cleanly when no adapter exists and whitelist is enabled.
+    umo = "cron:OtherMessage:job-1"
+    await wake_main_agent(
+        runtime.context,
+        umo=umo,
+        user_prompt="Run without adapter",
+        source="cron",
+        source_id="job-1",
+        role="admin",
+        targetless=True,
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert len(runtime.events) == 1
+    assert runtime.events[0].unified_msg_origin == umo
+
+    # A colliding real adapter named "cron" must still enforce whitelist for explicit jobs,
+    # and stopping it must not block targetless cron jobs or receive their deliveries.
+    colliding_meta = PlatformMetadata(name="aiocqhttp", description="real", id="cron")
+    runtime.context.get_platform_inst = lambda pid: (
+        SimpleNamespace(meta=lambda: colliding_meta) if pid == "cron" else None
+    )
+    await wake_main_agent(
+        runtime.context,
+        umo="cron:GroupMessage:unlisted",
+        user_prompt="Explicit unlisted",
+        source="cron",
+        source_id="job-explicit",
+        role="member",
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert len(runtime.events) == 1
+
+    runtime.bus.stopped_platforms.add("cron")
+    await wake_main_agent(
+        runtime.context,
+        umo=umo,
+        user_prompt="Run independently",
+        source="cron",
+        source_id="job-1",
+        role="admin",
+        targetless=True,
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+
+    assert len(runtime.events) == 2
+    event = runtime.events[-1]
+    assert event.targetless is True and event.platform_meta.name == "cron"
+    await event.send(MessageChain().message("Should not deliver"))
+    tool_ctx = ContextWrapper(
+        context=SimpleNamespace(context=runtime.context, event=event)
+    )
+    tool_res = await SendMessageToUserTool().call(
+        tool_ctx, messages=[{"type": "text", "text": "hi"}]
+    )
+    assert "no default delivery target" in tool_res
+    runtime.context.send_message.assert_not_awaited()
 
 
 @pytest.mark.asyncio

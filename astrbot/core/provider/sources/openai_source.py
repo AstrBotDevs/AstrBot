@@ -9,11 +9,16 @@ from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
 
 import httpx
-from openai import AsyncAzureOpenAI, AsyncOpenAI
+from openai import (
+    AsyncAzureOpenAI,
+    AsyncOpenAI,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+)
 from openai._exceptions import NotFoundError
 from openai.lib.streaming.chat._completions import ChatCompletionStreamState
 from openai.types.chat.chat_completion import ChatCompletion
-from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import ChatCompletionChunk, ChoiceDelta
 from openai.types.completion_usage import CompletionUsage
 
 import astrbot.core.message.components as Comp
@@ -1021,12 +1026,14 @@ class ProviderOpenAIOfficial(Provider):
                         tc.id = id_delta
                         if tc.function:
                             tc.function.name = name_delta
-                # 跳过 delta=None 的 chunk，避免 SDK 内部 _convert_initial_chunk_into_snapshot
-                # 第 747 行 choice.delta.to_dict() 抛出 NoneType 错误。
-                # refs: AstrBot#6689 / openai-python#5069 / #5047
-                # 例外：流末尾的 usage chunk（choices=[]，delta=None 但有 usage 数据）
-                # 需要传给 state，否则最终 completion 会丢失 usage 信息
-                if delta is not None or chunk.usage:
+                # Normalize terminal/usage null-delta frames so SDK state keeps finish_reason and usage
+                # without hitting NoneType in choice.delta.to_dict() (AstrBot#6689).
+                for choice in chunk.choices:
+                    if choice.delta is None and (
+                        choice.finish_reason is not None or chunk.usage
+                    ):
+                        choice.delta = ChoiceDelta()
+                if any(c.delta is not None for c in chunk.choices) or chunk.usage:
                     try:
                         state.handle_chunk(chunk)
                     except Exception as e:
@@ -1062,12 +1069,15 @@ class ProviderOpenAIOfficial(Provider):
 
         try:
             final_completion = state.get_final_completion()
-            llm_response = await self._parse_openai_completion(final_completion, tools)
-            yield llm_response
+        except (LengthFinishReasonError, ContentFilterFinishReasonError):
+            # SDK refuses parsed output for cut-off finish reasons, but the snapshot
+            # holds the accumulated reply; drop incomplete tool calls.
+            final_completion = state.current_completion_snapshot
+            tools = None
         except Exception as e:
             logger.error("get_final_completion error: " + str(e))
-            # 流式内容已通过 yield 发出，记录错误后正常结束即可
             return
+        yield await self._parse_openai_completion(final_completion, tools)
 
     def _extract_reasoning_content(
         self,
@@ -1285,7 +1295,7 @@ class ProviderOpenAIOfficial(Provider):
                     func_name_ls.append(tool_call.function.name)
                     tool_call_ids.append(tool_call.id)
 
-                    # gemini-2.5 / gemini-3 series extra_content handling
+                    # Preserve extra tool-call metadata such as thought signatures.
                     extra_content = getattr(tool_call, "extra_content", None)
                     if extra_content is not None:
                         tool_call_extra_content_dict[tool_call.id] = extra_content
@@ -1457,6 +1467,9 @@ class ProviderOpenAIOfficial(Provider):
         image_fallback_used: bool = False,
     ) -> tuple:
         """处理API错误并尝试恢复"""
+        # An overflow message can mention tool support or token counts containing "429".
+        if "context length" in str(e).lower():
+            raise e
         if "429" in str(e):
             logger.warning(
                 f"API 调用过于频繁，尝试使用其他 Key 重试。当前 Key: {chosen_key[:12]}",
@@ -1478,21 +1491,6 @@ class ProviderOpenAIOfficial(Provider):
                     image_fallback_used,
                 )
             raise e
-        if "maximum context length" in str(e) or "context length" in str(e).lower():
-            logger.warning(
-                f"上下文长度超过限制。尝试弹出最早的记录然后重试。当前记录条数: {len(context_query)}",
-            )
-            await self.pop_record(context_query)
-            payloads["messages"] = context_query
-            return (
-                False,
-                chosen_key,
-                available_api_keys,
-                payloads,
-                context_query,
-                func_tool,
-                image_fallback_used,
-            )
         if "The model is not a VLM" in str(e):  # siliconcloud
             if image_fallback_used or not self._context_contains_image(context_query):
                 raise e

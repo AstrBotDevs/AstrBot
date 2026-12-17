@@ -620,6 +620,9 @@ class LogManager:
                 logging.getLogger(f"{PLUGIN_LOGGER_PREFIX}{name}")
                 for name in cls._plugin_logger_names
             )
+            # Both application entry points initialize the core logger here.
+            # Include Hypercorn so its records reach the dashboard broker too.
+            targets.append(cls.GetLogger("hypercorn.error"))
         for target in targets:
             cls._ensure_logger_enricher_filter(target)
 

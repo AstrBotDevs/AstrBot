@@ -164,6 +164,18 @@ If you only want to declare a minimum version, use:
 If the current AstrBot version does not satisfy this range, the plugin will be blocked from loading with a compatibility error.
 In the WebUI installation flow, you can choose to "Ignore Warning and Install" to bypass this check.
 
+#### Get the Current AstrBot Version
+
+If your plugin needs the running AstrBot version at runtime, for example to log it, display it in a status command, or include it in diagnostics, call `astrbot.api.util.get_astrbot_version()`:
+
+```python
+from astrbot.api.util import get_astrbot_version
+
+version = get_astrbot_version()  # e.g. "4.30.4"
+```
+
+The function returns the AstrBot Core version as a PEP 440 string without a leading `v` prefix; pre-release builds include their usual tag, for example `4.30.0-beta.1`. The WebUI version is not included.
+
 #### Recommended Marketplace Categories
 
 Set the optional `category` field in the `metadata.yaml` file at the root of your plugin. Choose one category ID that fits your plugin's main purpose. For example, a general-purpose utility plugin can use the following value.
