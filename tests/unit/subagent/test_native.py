@@ -595,3 +595,100 @@ async def test_spawn_agent_resolves_unique_name_and_enforces_profile_rules(
     assert "Ambiguous" in dup_msg
     assert worker.config_id in dup_msg
     assert dup_worker.config_id in dup_msg
+
+
+@pytest.mark.asyncio
+async def test_main_agent_hooks_skip_subagent_and_keep_main_agent_hooks(monkeypatch):
+    """Subagent turns skip plugin hooks while clearing their own result; main-agent hooks still fire."""
+    from astrbot.core.agent.run_context import ContextWrapper
+    from astrbot.core.agent.runtime import AgentSessionRef
+    from astrbot.core.astr_agent_runtime.context import AstrAgentContext
+    from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
+    from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
+    from astrbot.core.star.context import Context
+    from astrbot.core.star.star_handler import EventType
+
+    ctx = MagicMock(spec=Context)
+    tool = FunctionTool(name="t", description="", parameters={})
+    req = SimpleNamespace(conversation=SimpleNamespace(cid="c1"), func_tool=None)
+    mock_call = AsyncMock()
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.hooks.call_event_hook", mock_call
+    )
+
+    sub_event = MagicMock(spec=AstrMessageEvent)
+    sub_ctx = SubAgentContext(
+        context=ctx,
+        event=sub_event,
+        agent_session=AgentSessionRef("astrbot", "child-1"),
+        is_subagent=True,
+    )
+    sub_run = ContextWrapper(context=sub_ctx)
+    sub_hooks = MainAgentHooks(req)
+    await sub_hooks.on_agent_begin(sub_run)
+    await sub_hooks.on_llm_response(sub_run, SimpleNamespace(reasoning_content="think"))
+    await sub_hooks.on_agent_done(sub_run, SimpleNamespace())
+    await sub_hooks.on_tool_start(sub_run, tool, {})
+    await sub_hooks.on_tool_end(sub_run, tool, {}, None)
+    assert mock_call.await_count == 0
+    sub_event.set_extra.assert_not_called()
+    sub_event.clear_result.assert_called_once()
+
+    main_event = MagicMock(spec=AstrMessageEvent)
+    main_ctx = AstrAgentContext(
+        context=ctx,
+        event=main_event,
+        agent_session=AgentSessionRef("astrbot", "main-1"),
+    )
+    main_run = ContextWrapper(context=main_ctx)
+    main_hooks = MainAgentHooks(req)
+    await main_hooks.on_agent_begin(main_run)
+    await main_hooks.on_llm_response(
+        main_run, SimpleNamespace(reasoning_content="think")
+    )
+    await main_hooks.on_agent_done(main_run, SimpleNamespace())
+    await main_hooks.on_tool_start(main_run, tool, {})
+    await main_hooks.on_tool_end(main_run, tool, {}, None)
+    fired = [call.args[1] for call in mock_call.await_args_list]
+    assert fired == [
+        EventType.OnAgentBeginEvent,
+        EventType.OnLLMResponseEvent,
+        EventType.OnAgentDoneEvent,
+        EventType.OnUsingLLMToolEvent,
+        EventType.OnLLMToolRespondEvent,
+    ]
+    main_event.set_extra.assert_called_once_with("_llm_reasoning_content", "think")
+    main_event.clear_result.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_delegated_subagent_isolates_event_result_from_parent(
+    environment, monkeypatch
+):
+    """Delegated workers get a shallow-copied event so clearing tool results cannot touch the parent."""
+    from astrbot.core.astr_agent_runtime import delegated_session
+    from astrbot.core.message.message_event_result import MessageEventResult
+
+    env = environment
+    parent_result = MessageEventResult().message("parent-result")
+    env.root.event.set_result(parent_result)
+
+    captured_events = []
+    orig_create = delegated_session.create_native_runner
+
+    async def spy_create(*args, **kwargs):
+        captured_events.append(args[4].event)
+        return await orig_create(*args, **kwargs)
+
+    monkeypatch.setattr(delegated_session, "create_native_runner", spy_create)
+    selected = await env.save_agent("worker")
+    agent = await env.native.spawn_agent(
+        env.root, [{"type": "plain", "text": "Task"}], config_id=selected.config_id
+    )
+    await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
+
+    assert len(captured_events) == 1
+    assert captured_events[0] is not env.root.event
+    assert captured_events[0].get_result() is None
+    assert env.root.event.get_result() is parent_result

@@ -60,14 +60,31 @@ async def create_native_runner(
     from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
     from astrbot.core.utils.llm_metadata import LLM_METADATAS
 
-    max_context_tokens = provider.provider_config.get("max_context_tokens", 0)
-    if max_context_tokens <= 0:
-        model_info = LLM_METADATAS.get(provider.get_model())
-        max_context_tokens = (
-            model_info["limit"]["context"]
-            if model_info
-            else config.fallback_max_context_tokens
+    def _resolve_max_context_tokens(candidate: "Provider") -> int:
+        model_info = LLM_METADATAS.get(candidate.get_model())
+        limit = model_info.get("limit") if isinstance(model_info, dict) else None
+        for value in (
+            candidate.provider_config.get("max_context_tokens"),
+            limit.get("context") if isinstance(limit, dict) else None,
+            config.fallback_max_context_tokens,
+        ):
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+        return 0
+
+    max_context_tokens = _resolve_max_context_tokens(provider)
+    resolved_fallbacks = (
+        fallback_providers
+        if fallback_providers is not None
+        else providers.resolve_fallback_providers(
+            provider, context, config.fallback_provider_ids
         )
+    )
+    fallback_context_limits: dict[str, int] = {}
+    for fb in resolved_fallbacks:
+        fb_id = str(fb.provider_config.get("id", ""))
+        if fb_id:
+            fallback_context_limits.setdefault(fb_id, _resolve_max_context_tokens(fb))
     runner = AgentRunner()
     read_tool = (
         request.func_tool.get_tool("astrbot_file_read_tool")
@@ -98,11 +115,8 @@ async def create_native_runner(
         truncate_turns=config.dequeue_context_length,
         enforce_max_turns=config.max_context_length,
         tool_schema_mode=config.tool_schema_mode,
-        fallback_providers=fallback_providers
-        if fallback_providers is not None
-        else providers.resolve_fallback_providers(
-            provider, context, config.fallback_provider_ids
-        ),
+        fallback_providers=resolved_fallbacks,
+        fallback_context_limits=fallback_context_limits,
         request_max_retries=config.request_max_retries,
         tool_result_overflow_dir=get_astrbot_system_tmp_path() if read_tool else None,
         read_tool=read_tool,

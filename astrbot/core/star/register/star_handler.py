@@ -523,7 +523,7 @@ def register_on_llm_response(**kwargs):
 
 
 def register_on_agent_begin(**kwargs):
-    """当 Agent 开始运行时的事件
+    """当主 Agent 开始运行时的事件（委派子 Agent 运行期间不触发）
 
     Examples:
     ```py
@@ -551,7 +551,9 @@ def register_on_agent_begin(**kwargs):
 
 
 def register_on_agent_done(**kwargs):
-    """Register an Agent exit handler, including errors and cancellation.
+    """Register a main-Agent exit handler, including errors and cancellation.
+
+    Only emitted for main-agent runs; delegated subagent runs do not trigger this hook.
 
     The response can be None when execution exits without a final response.
     Inspect run_context.run_end_reason and run_context.run_error for details.
