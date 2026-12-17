@@ -463,6 +463,8 @@ async def resource_preferences(tmp_path, monkeypatch):
     preferences = SharedPreferences(database, json_storage_path=tmp_path / "old.json")
     monkeypatch.setattr(star_manager_module, "sp", preferences)
     monkeypatch.setattr(resource_settings, "sp", preferences)
+    monkeypatch.setattr(command_management, "db_helper", database)
+    monkeypatch.setattr(star_manager_module, "db_helper", database)
     monkeypatch.setattr("astrbot.core.utils.plugin_kv_store.sp", preferences)
     try:
         yield preferences

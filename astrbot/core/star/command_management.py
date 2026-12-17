@@ -49,26 +49,28 @@ class CommandDescriptor:
     sub_commands: list[CommandDescriptor] = field(default_factory=list)
 
 
-async def sync_command_configs() -> dict[str, CommandConfig]:
-    """Restore live commands while preserving overrides for pending plugins.
+async def sync_command_configs(
+    module_path: str | None = None,
+) -> dict[str, CommandConfig]:
+    """Apply saved settings to registered commands.
+
+    Args:
+        module_path: Restrict restoration to this plugin during activation.
 
     Returns:
         Saved overrides keyed by the full handler name for late registration.
     """
     config_records = await db_helper.get_command_configs()
-    descriptors = _collect_descriptors(include_sub_commands=False)
-    config_map = _bind_configs_to_descriptors(descriptors, config_records)
-    live_handlers = {desc.handler_full_name for desc in descriptors}
-
+    descriptors = _collect_descriptors(
+        include_sub_commands=True, module_path=module_path
+    )
+    _bind_configs_to_descriptors(descriptors, config_records)
     pending = {path for path, plugin in star_map.items() if plugin.startup_state}
-    stale_configs = [
-        key
-        for key, config in config_map.items()
-        if key not in live_handlers and config.module_path not in pending
-    ]
-    if stale_configs:
-        await db_helper.delete_command_configs(stale_configs)
-    return {key: cfg for key, cfg in config_map.items() if cfg.module_path in pending}
+    return {
+        cfg.handler_full_name: cfg
+        for cfg in config_records
+        if cfg.module_path in pending
+    }
 
 
 def apply_command_configs(module_path: str, configs: dict[str, CommandConfig]) -> None:
@@ -81,7 +83,7 @@ def apply_command_configs(module_path: str, configs: dict[str, CommandConfig]) -
     for handler in star_handlers_registry.get_handlers_by_module_name(module_path):
         if config := configs.get(handler.handler_full_name):
             descriptor = _build_descriptor(handler)
-            if descriptor and not descriptor.is_sub_command:
+            if descriptor:
                 _bind_descriptor_with_config(descriptor, config)
 
 

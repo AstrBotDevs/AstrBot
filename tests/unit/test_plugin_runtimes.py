@@ -617,9 +617,9 @@ async def test_in_process_preview_waits_for_confirmation(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("broken_schema", [False, True])
+@pytest.mark.parametrize("upgrade", ["zip", "broken_schema", "manual"])
 async def test_disabled_native_upgrade_stays_disabled_until_enabled(
-    manager, resource_preferences, tmp_path, broken_schema
+    manager, resource_preferences, tmp_path, upgrade
 ):
     """Switching runtimes must not run a disabled plugin, even after reload."""
     root = Path(manager.plugin_store_path) / "plugin_test"
@@ -653,23 +653,29 @@ class TestPlugin(Star):
     )
     manifest = source / "metadata.yaml"
     manifest.write_text(manifest.read_text("utf-8").replace("1.0.0", "2.0.0"), "utf-8")
-    if broken_schema:
-        (source / "_conf_schema.json").write_text("{", "utf-8")
-    archive = shutil.make_archive(
-        str(tmp_path / "release"), "zip", tmp_path, source.name
-    )
-    pending = await manager.install_plugin_from_file(archive, preview=True)
-    with pending.directory:
-        if broken_schema:
-            with pytest.raises(PluginInstallError, match="已恢复原版本"):
-                await manager.confirm_plugin_install(pending)
-            original = "data.plugins.plugin_test.main"
-            assert await resource_preferences.global_get("inactivated_plugins") == [
-                original
-            ]
-            assert not star_map[original].activated and not marker.exists()
-            return
-        await manager.confirm_plugin_install(pending)
+    if upgrade == "manual":
+        # CLI updates and direct replacements bypass the manager's installer.
+        shutil.rmtree(root)
+        source.rename(root)
+        assert await manager.reload() == (True, None)
+    else:
+        if upgrade == "broken_schema":
+            (source / "_conf_schema.json").write_text("{", "utf-8")
+        archive = shutil.make_archive(
+            str(tmp_path / "release"), "zip", tmp_path, source.name
+        )
+        pending = await manager.install_plugin_from_file(archive, preview=True)
+        with pending.directory:
+            if upgrade == "broken_schema":
+                with pytest.raises(PluginInstallError, match="已恢复原版本"):
+                    await manager.confirm_plugin_install(pending)
+                original = "data.plugins.plugin_test.main"
+                assert await resource_preferences.global_get("inactivated_plugins") == [
+                    original
+                ]
+                assert not star_map[original].activated and not marker.exists()
+                return
+            await manager.confirm_plugin_install(pending)
     path = "sdk_bridge.plugin_test"
     assert not marker.exists()
     assert await resource_preferences.global_get("inactivated_plugins") == [path]
@@ -682,6 +688,39 @@ class TestPlugin(Star):
     await manager.turn_on_plugin(current.name)
     assert marker.exists() and star_map[path].initialized
     assert await resource_preferences.global_get("inactivated_plugins") == []
+
+
+@pytest.mark.asyncio
+async def test_disabled_installation_tracks_entry_changes_and_owner(
+    manager, resource_preferences, tmp_path
+):
+    """Upgrade an old path-only switch without disabling another author's plugin."""
+    root = Path(manager.plugin_store_path) / "weather"
+    root.mkdir()
+    manifest = root / "metadata.yaml"
+    manifest.write_text("name: weather\nauthor: Alice\nversion: 1.0.0\ndesc: Test\n", "utf-8")
+    marker = tmp_path / "imported"
+    (root / "main.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        "from astrbot.api.star import Star\nclass Main(Star): pass\n",
+        "utf-8",
+    )
+    await resource_preferences.global_put(
+        "inactivated_plugins", ["data.plugins.weather.weather"]
+    )
+    assert await manager.load() == (True, None)
+    assert not marker.exists()
+    assert await resource_preferences.global_get("inactivated_plugins") == [
+        "data.plugins.weather.main"
+    ]
+    manifest.write_text(manifest.read_text("utf-8").replace("1.0.0", "2.0.0"), "utf-8")
+    assert await manager.reload("weather") == (True, None)
+    assert star_registry[0].version == "2.0.0" and not marker.exists()
+
+    manifest.write_text(manifest.read_text("utf-8").replace("Alice", "Bob"), "utf-8")
+    assert await manager.reload() == (True, None)
+    assert star_registry[0].plugin_id == "bob/weather" and star_registry[0].initialized
+    assert marker.exists()
 
 
 @pytest.mark.asyncio

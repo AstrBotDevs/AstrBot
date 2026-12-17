@@ -10,7 +10,6 @@ import shutil
 import tempfile
 import traceback
 from collections.abc import Callable, Iterable
-from copy import copy
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import partial
@@ -150,6 +149,7 @@ class ImportDependencyRecoveryState:
 
 
 PLUGIN_TOOL_STATE_MIGRATION_KEY = "inactivated_llm_tools_plugin_state_migrated_v1"
+DISABLED_PLUGIN_OWNERS = "inactivated_plugin_owners"
 
 
 @contextlib.contextmanager
@@ -471,7 +471,7 @@ class PluginManager:
         modules: list[dict],
         module_path: str | None,
         dir_name: str | None,
-        is_disabled: Callable[[str, str], bool],
+        is_disabled: Callable[[PluginLoadCandidate, StarMetadata], bool],
     ) -> list[PluginLoadCandidate]:
         """Read manifests before importing plugins and order their initialization.
 
@@ -530,10 +530,10 @@ class PluginManager:
                     )
             except Exception as exc:
                 candidate.error = exc
-            if candidate.manifest and not is_disabled(
-                path, candidate.manifest.plugin_id
-            ):
-                by_id.setdefault(candidate.manifest.plugin_id, []).append(path)
+            if manifest := candidate.manifest:
+                manifest.activated = not is_disabled(candidate, manifest)
+                if manifest.activated:
+                    by_id.setdefault(manifest.plugin_id, []).append(path)
 
         for paths in by_id.values():
             for path in paths:
@@ -1648,7 +1648,9 @@ class PluginManager:
                             "The plugin may not work correctly.",
                         )
                     if smd.name and (
-                        smd.activated or smd.runtime_kind is PluginRuntimeKind.SDK
+                        smd.activated
+                        or smd.import_deferred
+                        or smd.runtime_kind is PluginRuntimeKind.SDK
                     ):
                         await self._unbind_plugin(smd.name, specified_module_path)
 
@@ -1672,6 +1674,7 @@ class PluginManager:
         ignore_version_check: bool = False,
         *,
         background: bool = False,
+        _activating: StarMetadata | None = None,
     ):
         """载入插件。
         当 specified_module_path 或者 specified_dir_name 不为 None 时，只载入指定的插件。
@@ -1682,6 +1685,7 @@ class PluginManager:
             ignore_version_check: Allow an explicit Core version override.
             background: Return after scheduling SDK plugins and their dependents.
                 External slots always start asynchronously.
+            _activating: Installation being explicitly enabled under the manager lock.
 
         Returns:
             tuple: (success, error_message)
@@ -1709,24 +1713,59 @@ class PluginManager:
                 and key.count("/") == 1
                 and isinstance(value.get("enabled"), bool)
             }
-        inactivated_plugins = set(stored_inactive_plugins or recovered_plugins or [])
+        original_paths = set(stored_inactive_plugins or recovered_plugins or [])
+        inactivated_plugins = original_paths.copy()
+        stored_owners = await sp.global_get(DISABLED_PLUGIN_OWNERS, {})
+        owners = stored_owners.copy()
 
-        def is_plugin_disabled(path: str, plugin_id: str) -> bool:
-            """Apply a previous build's plugin switch before instantiating it.
+        def is_plugin_disabled(
+            candidate: PluginLoadCandidate, metadata: StarMetadata
+        ) -> bool:
+            """Resolve the switch before dependency planning, imports, or Runner setup.
 
             Args:
-                path: Module path used by the original plugin switch list.
-                plugin_id: Plugin identifier used by the previous build.
+                candidate: Discovered installation and its current entry point.
+                metadata: Manifest or registration from a legacy plugin.
 
             Returns:
                 Whether the plugin should remain disabled.
             """
+            path = candidate.module_path
+            name = candidate.root_dir_name
+            plugin_id = metadata.plugin_id
+            local = not candidate.reserved and candidate.external is None
+            paths = {path}
+            if local:
+                # Older switches only recorded the entry point. Match exact paths
+                # within this installation and remember the owner on first use.
+                paths = {
+                    f"data.plugins.{name}.main",
+                    f"data.plugins.{name}.{name}",
+                    f"{_BRIDGE_MODULE_PREFIX}.{name}",
+                }
             enabled = recovered_switches.get(plugin_id)
+            if _activating is not None and path == _activating.module_path:
+                if _activating.plugin_id != plugin_id:
+                    raise PluginDependencyError(
+                        "The installed plugin identity has changed."
+                    )
+                enabled = True
             if enabled is True:
-                inactivated_plugins.discard(path)
-            elif enabled is False:
-                inactivated_plugins.add(path)
-            return path in inactivated_plugins
+                inactivated_plugins.difference_update(paths)
+                if local:
+                    owners.pop(name, None)
+                return False
+            if enabled is None and paths.isdisjoint(inactivated_plugins):
+                return False
+            # A metadata-less registration may have no identity yet. Never treat
+            # that as proof that the disabled installation changed owners.
+            if local and metadata.author and metadata.name:
+                if enabled is None and owners.get(name, plugin_id) != plugin_id:
+                    return False
+                owners[name] = plugin_id
+            inactivated_plugins.difference_update(paths)
+            inactivated_plugins.add(path)
+            return True
 
         plugin_modules = self._get_plugin_modules()
         if plugin_modules is None:
@@ -1780,9 +1819,7 @@ class PluginManager:
                         candidate.manifest.astrbot_version
                     )[0]
                 )
-                and not is_plugin_disabled(
-                    candidate.module_path, candidate.manifest.plugin_id
-                )
+                and candidate.manifest.activated
             ]
             if len(local_sdk) > 1:
                 from .sdk_bridge.pool import RunnerPlan
@@ -1793,6 +1830,14 @@ class PluginManager:
             plugin.plugin_id for plugin in star_registry if plugin.startup_state
         }
         command_configs = {}
+        if _activating and _activating.import_deferred:
+            # Restore switches synchronously once decorators or SDK handlers
+            # register, before any callback can dispatch the new commands.
+            command_configs = {
+                cfg.handler_full_name: cfg
+                for cfg in await db_helper.get_command_configs()
+                if cfg.module_path == _activating.module_path
+            }
 
         async def load_one(
             candidate: PluginLoadCandidate,
@@ -1878,15 +1923,13 @@ class PluginManager:
             ):
                 continue
             manifest = candidate.manifest
-            if (
-                manifest
-                and not candidate.error
-                and not is_plugin_disabled(path, manifest.plugin_id)
-            ):
+            if manifest and not candidate.error and manifest.activated:
                 # Only the startup plan can defer dependents. A targeted directory
                 # install must report its actual outcome to the rollback transaction.
-                waiting = not specified_dir_name and not pending_ids.isdisjoint(
-                    manifest.dependencies
+                waiting = (
+                    not specified_dir_name
+                    and not _activating
+                    and not pending_ids.isdisjoint(manifest.dependencies)
                 )
                 if (
                     waiting
@@ -1911,9 +1954,9 @@ class PluginManager:
                 has_load_error = True
 
         full_load = not specified_module_path and not specified_dir_name
-        if full_load and (recovered_plugins is not None or recovered_switches):
-            await sp.global_put("inactivated_plugins", sorted(inactivated_plugins))
-        if full_load or activated_deferred_plugin:
+        if full_load or (
+            _activating and _activating.import_deferred and not has_load_error
+        ):
             inactivated_llm_tools = (
                 await self._migrate_legacy_plugin_tool_inactivation_state(
                     inactivated_llm_tools,
@@ -1950,6 +1993,17 @@ class PluginManager:
             task.add_done_callback(partial(self._start_finished, candidate.module_path))
 
         self._rebuild_failed_plugin_info()
+        # A failed replacement must keep the old switch. During bulk discovery,
+        # an unrelated failure must not discard recovered installation switches.
+        if has_load_error and not full_load:
+            return False, self.failed_plugin_info
+        if inactivated_plugins != original_paths or (
+            (full_load or _activating)
+            and (recovered_plugins is not None or recovered_switches)
+        ):
+            await sp.global_put("inactivated_plugins", sorted(inactivated_plugins))
+        if owners != stored_owners:
+            await sp.global_put(DISABLED_PLUGIN_OWNERS, owners)
         if has_load_error:
             return False, self.failed_plugin_info
         return True, None
@@ -2040,7 +2094,7 @@ class PluginManager:
         self,
         candidate: PluginLoadCandidate,
         *,
-        is_disabled: Callable[[str, str], bool],
+        is_disabled: Callable[[PluginLoadCandidate, StarMetadata], bool],
         inactive_tools: Iterable[str],
         alter_cmd: dict,
         settings: dict | None = None,
@@ -2056,12 +2110,12 @@ class PluginManager:
             inactive_tools: Disabled tool names.
             alter_cmd: Saved command permission overrides.
             settings: Saved resource settings for late-bound tools.
-            command_configs: Command overrides collected before background startup.
+            command_configs: Command overrides for late startup or explicit activation.
             runner_plan: Optional grouping plan for this bulk startup.
             ignore_version_check: Permit an explicitly requested version override.
 
         Returns:
-            The prepared runtime, or None for an inactive SDK installation.
+            The prepared runtime, or None for a metadata-only installation.
 
         Raises:
             PluginDependencyError: A required plugin is missing or incompatible.
@@ -2073,17 +2127,27 @@ class PluginManager:
             candidate.runtime_kind is PluginRuntimeKind.SDK and candidate.error
         ):
             raise candidate.error
-        if metadata and not is_disabled(path, metadata.plugin_id):
+        if metadata and metadata.activated:
             self._check_plugin_dependencies(metadata)
 
         # Native class decorators provide metadata during import. Isolated
         # plugins must have a manifest before any plugin code is executed.
         runtime: PluginRuntime | None = None
-        if candidate.runtime_kind is PluginRuntimeKind.IN_PROCESS:
+        previous = star_map.get(path)
+        if candidate.runtime_kind is PluginRuntimeKind.IN_PROCESS and (
+            metadata is None
+            or metadata.activated
+            or (previous is not None and not previous.import_deferred)
+        ):
             runtime = await InProcessPluginRuntime.prepare(
                 self.context, candidate, self._import_plugin_with_dependency_recovery
             )
             metadata = runtime.metadata
+            metadata.activated = (
+                candidate.manifest.activated
+                if candidate.manifest
+                else not is_disabled(candidate, metadata)
+            )
         elif metadata is None:
             raise ValueError(f"Missing SDK manifest: {candidate.root_dir_name}")
 
@@ -2095,7 +2159,6 @@ class PluginManager:
                 raise PluginVersionUnsupportedError(
                     error or "Unsupported AstrBot version"
                 )
-        metadata.activated = not is_disabled(path, metadata.plugin_id)
         metadata.root_dir_name = candidate.root_dir_name
         metadata.module_path = path
         metadata.reserved = candidate.reserved
@@ -2104,39 +2167,40 @@ class PluginManager:
         if candidate.external is None and logo.is_file():
             metadata.logo_path = str(logo)
 
-        if candidate.runtime_kind is PluginRuntimeKind.SDK:
-            if metadata.activated:
-                from .runtime.sdk import SDKPluginRuntime
-                from .sdk_bridge.pool import RunnerPool
+        if candidate.runtime_kind is PluginRuntimeKind.SDK and metadata.activated:
+            from .runtime.sdk import SDKPluginRuntime
+            from .sdk_bridge.pool import RunnerPool
 
-                if self._runner_pool is None:
-                    self._runner_pool = RunnerPool()
-                runtime = SDKPluginRuntime(
-                    self.context,
-                    candidate,
-                    config_dir=Path(self.plugin_config_path),
-                    config=runner_config,
-                    reload_plugin=self._reload_from_plugin,
-                    inactive_tools=inactive_tools,
-                    supervisor=await self._runner_pool.for_plugin(
-                        candidate, runner_plan
-                    ),
-                )
-            if path not in star_map:
-                star_map[path] = metadata
-                star_registry.append(metadata)
+            if self._runner_pool is None:
+                self._runner_pool = RunnerPool()
+            runtime = SDKPluginRuntime(
+                self.context,
+                candidate,
+                config_dir=Path(self.plugin_config_path),
+                config=runner_config,
+                reload_plugin=self._reload_from_plugin,
+                inactive_tools=inactive_tools,
+                supervisor=await self._runner_pool.for_plugin(candidate, runner_plan),
+            )
+        if path not in star_map:
+            star_map[path] = metadata
+            star_registry.append(metadata)
 
         if runtime is None:
+            metadata.import_deferred = True
             return None
         deferred = bool(metadata.startup_state)
         try:
             self._runtimes[path] = runtime
+            if command_configs and isinstance(runtime, InProcessPluginRuntime):
+                apply_command_configs(path, command_configs)
             await runtime.start()
             self._apply_command_permissions(metadata, alter_cmd)
+            if command_configs and candidate.runtime_kind is PluginRuntimeKind.SDK:
+                apply_command_configs(path, command_configs)
             if deferred:
                 self._check_plugin_dependencies(metadata)
                 self._apply_tool_settings(settings or {}, inactive_tools, path)
-                apply_command_configs(path, command_configs or {})
                 metadata.startup_state = None
             # Snapshot missed lifecycle notifications before another adapter or
             # Core itself can start. Only the newly ready plugin needs them.
@@ -2402,6 +2466,24 @@ class PluginManager:
                         f"Failed to delete the plugin configuration file "
                         f"({plugin_label}): {e!s}"
                     )
+
+            try:
+                prefix = f"data.plugins.{root_dir_name}"
+                sdk_path = f"{_BRIDGE_MODULE_PREFIX}.{root_dir_name}"
+                handlers = [
+                    cfg.handler_full_name
+                    for cfg in await db_helper.get_command_configs()
+                    if cfg.module_path == sdk_path
+                    or (
+                        not external
+                        and self._is_plugin_module_path(cfg.module_path, prefix)
+                    )
+                ]
+                await db_helper.delete_command_configs(handlers)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to delete command settings for %s: %s", plugin_label, exc
+                )
 
         if not delete_data:
             return
@@ -2790,6 +2872,16 @@ class PluginManager:
             await self._terminate_plugin(plugin)
 
             inactivated_plugins = await sp.global_get("inactivated_plugins", [])
+            if (
+                plugin.root_dir_name
+                and not plugin.reserved
+                and not plugin._external
+                and plugin.name
+                and plugin.author
+            ):
+                owners = await sp.global_get(DISABLED_PLUGIN_OWNERS, {})
+                owners[plugin.root_dir_name] = plugin.plugin_id
+                await sp.global_put(DISABLED_PLUGIN_OWNERS, owners)
             if plugin.module_path not in inactivated_plugins:
                 await sp.global_put(
                     "inactivated_plugins", [*inactivated_plugins, plugin.module_path]
@@ -2844,18 +2936,29 @@ class PluginManager:
             if plugin.activated:
                 return
             path = plugin.module_path
-            inactive = await sp.global_get("inactivated_plugins", [])
-            if path in inactive:
-                await sp.global_put(
-                    "inactivated_plugins", [p for p in inactive if p != path]
+            if path in self._runtimes:
+                await self._terminate_plugin(plugin)
+            # A fresh import must not mutate the manifest we need for retries.
+            if plugin.import_deferred or plugin.runtime_kind is PluginRuntimeKind.SDK:
+                await self._unbind_plugin(plugin_name, path)
+            try:
+                success, error = await self.load(
+                    specified_module_path=path, _activating=plugin
                 )
-
-            success, error = await self.load(specified_module_path=path)
-            current = star_map.get(path)
-            if not success or current is None or not current.activated:
-                if path in inactive:
-                    await sp.global_put("inactivated_plugins", inactive)
-                raise Exception(error or f"插件 {plugin_name} 启用失败。")
+                current = star_map.get(path)
+                if not success or current is None or not current.activated:
+                    raise Exception(error or f"插件 {plugin_name} 启用失败。")
+            except BaseException:
+                if path not in star_map:
+                    plugin.activated = False
+                    plugin.initialized = False
+                    plugin.star_cls = None
+                    star_map[path] = plugin
+                    star_registry.append(plugin)
+                    if plugin.root_dir_name:
+                        self.failed_plugin_dict.pop(plugin.root_dir_name, None)
+                        self._rebuild_failed_plugin_info()
+                raise
 
     async def install_plugin_from_file(
         self,
@@ -3110,7 +3213,7 @@ class PluginManager:
                 backup_complete = False
                 keep_backup = False
                 previous_failure = self.failed_plugin_dict.get(dir_name)
-                previous_disabled = None
+                previous_disabled = await sp.global_get("inactivated_plugins", None)
                 try:
                     if plugin:
                         try:
@@ -3130,27 +3233,6 @@ class PluginManager:
                     remove_dir(str(target_plugin_path))
                     shutil.move(desti_dir, str(target_plugin_path))
                     desti_dir = str(target_plugin_path)
-                    # The reviewed identity and installation are unchanged, but
-                    # the SDK uses a new module path for the activation switch.
-                    if (
-                        sdk
-                        and plugin is not None
-                        and plugin.root_dir_name == dir_name
-                        and plugin.runtime_kind is PluginRuntimeKind.IN_PROCESS
-                        and not plugin.activated
-                    ):
-                        previous_disabled = await sp.global_get(
-                            "inactivated_plugins", []
-                        )
-                        new_path = f"{_BRIDGE_MODULE_PREFIX}.{dir_name}"
-                        disabled = [
-                            path
-                            for path in previous_disabled
-                            if path != plugin.module_path
-                        ]
-                        if new_path not in disabled:
-                            disabled.append(new_path)
-                        await sp.global_put("inactivated_plugins", disabled)
                     success, error_message = await self.load(
                         specified_dir_name=dir_name,
                         ignore_version_check=ignore_version_check,
