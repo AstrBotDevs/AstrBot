@@ -459,6 +459,8 @@ async def resource_preferences(tmp_path, monkeypatch):
     preferences = SharedPreferences(database, json_storage_path=tmp_path / "old.json")
     monkeypatch.setattr(star_manager_module, "sp", preferences)
     monkeypatch.setattr(resource_settings, "sp", preferences)
+    monkeypatch.setattr(command_management, "db_helper", database)
+    monkeypatch.setattr(star_manager_module, "db_helper", database)
     try:
         yield preferences
     finally:
@@ -1538,7 +1540,6 @@ async def test_upload_update_reloads_runtime_and_preserves_activation(
             )
         return sys.modules[path]
 
-    monkeypatch.setattr(command_management, "db_helper", resource_preferences.db_helper)
     monkeypatch.setattr(
         plugin_manager_pm, "_import_plugin_with_dependency_recovery", import_plugin
     )
@@ -1635,7 +1636,6 @@ async def test_disabled_plugin_defers_import_and_restores_settings_on_enable(
     monkeypatch.setattr(pm.context, "stars", star_manager_module.star_registry)
     monkeypatch.setattr(pm, "reserved_plugin_path", str(tmp_path / "reserved"))
     monkeypatch.setattr(star_manager_module.llm_tools, "func_list", [])
-    monkeypatch.setattr(command_management, "db_helper", prefs.db_helper)
     (local_updater / "main.py").write_text(
         """from astrbot.api.event import filter
 from astrbot.api.star import Star
@@ -3108,6 +3108,59 @@ async def test_ensure_plugin_requirements_does_not_mask_install_error_when_clean
         "Failed to remove the temporary plugin requirements file" in log
         for log in warning_logs
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize(
+    "delete_config,delete_data", [(False, False), (False, True), (True, False)]
+)
+async def test_uninstall_only_deletes_requested_command_configs(
+    plugin_manager_pm,
+    local_updater,
+    resource_preferences,
+    monkeypatch,
+    tmp_path,
+    failed,
+    delete_config,
+    delete_data,
+):
+    """Missing handlers must survive sync and unrelated plugin removals."""
+    _clear_star_runtime_state()
+    pm = plugin_manager_pm
+    db = resource_preferences.db_helper
+    monkeypatch.syspath_prepend(tmp_path / "astrbot_root")
+    monkeypatch.setattr(pm.context, "stars", star_manager_module.star_registry)
+    monkeypatch.setattr(pm, "reserved_plugin_path", str(tmp_path / "reserved"))
+    monkeypatch.setattr(pm, "plugin_config_path", str(tmp_path / "config"))
+    root = f"data.plugins.{TEST_PLUGIN_DIR}"
+    owned = {f"{root}.main", f"{root}.commands"}
+    other = f"{root}_extra.main"
+    for path in owned | {other}:
+        await db.upsert_command_config(f"{path}_run", TEST_PLUGIN_NAME, path, "run")
+    if failed:
+        (local_updater / "main.py").write_text(
+            "raise RuntimeError('broken')\n", encoding="utf-8"
+        )
+    else:
+        await resource_preferences.global_put("inactivated_plugins", [f"{root}.main"])
+
+    try:
+        success, _ = await pm.load()
+        assert success is not failed
+        assert {c.module_path for c in await db.get_command_configs()} == owned | {
+            other
+        }
+        uninstall = pm.uninstall_failed_plugin if failed else pm.uninstall_plugin
+        await uninstall(
+            TEST_PLUGIN_DIR, delete_config=delete_config, delete_data=delete_data
+        )
+        assert {c.module_path for c in await db.get_command_configs()} == (
+            {other} if delete_config else owned | {other}
+        )
+    finally:
+        _clear_module_cache()
+        _clear_star_runtime_state()
 
 
 # --- Tests for plugin_id KV cleanup logic ---

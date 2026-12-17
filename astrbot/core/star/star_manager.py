@@ -27,6 +27,7 @@ from packaging.version import InvalidVersion, Version
 
 from astrbot.core import (
     DependencyConflictError,
+    db_helper,
     logger,
     pip_installer,
     sp,
@@ -2069,6 +2070,19 @@ class PluginManager:
                         f"({plugin_label}): {e!s}"
                     )
 
+            try:
+                prefix = f"data.plugins.{root_dir_name}"
+                handlers = [
+                    cfg.handler_full_name
+                    for cfg in await db_helper.get_command_configs()
+                    if self._is_plugin_module_path(cfg.module_path, prefix)
+                ]
+                await db_helper.delete_command_configs(handlers)
+            except Exception as e:
+                logger.warning(
+                    f"Failed to delete command settings for plugin {plugin_label}: {e!s}"
+                )
+
         if delete_data:
             data_base_dir = os.path.dirname(self.plugin_store_path)
             for data_dir_name in ("plugin_data", "plugins_data"):
@@ -2225,7 +2239,7 @@ class PluginManager:
 
         Args:
             plugin_name (str): 要卸载的插件名称
-            delete_config (bool): 是否删除插件配置文件，默认为 False
+            delete_config (bool): 是否删除插件配置文件和命令配置，默认为 False
             delete_data (bool): 是否删除插件数据，默认为 False
 
         Raises:

@@ -49,34 +49,16 @@ class CommandDescriptor:
 
 
 async def sync_command_configs(module_path: str | None = None) -> None:
-    """Apply saved command settings and prune stale records after loading.
+    """Apply saved settings to registered commands.
 
     Args:
-        module_path: Only restore this plugin's commands during activation.
-            Defer cleanup until all plugins have finished loading.
+        module_path: Restrict restoration to this plugin during activation.
     """
     config_records = await db_helper.get_command_configs()
-    if module_path is not None:
-        for cfg in config_records:
-            if cfg.module_path == module_path:
-                descriptor = _build_descriptor_by_full_name(cfg.handler_full_name)
-                if descriptor is not None:
-                    _bind_descriptor_with_config(descriptor, cfg)
-        return
-
-    descriptors = _collect_descriptors(include_sub_commands=False)
-    config_map = _bind_configs_to_descriptors(descriptors, config_records)
-    live_handlers = {desc.handler_full_name for desc in descriptors}
-
-    # Deferred plugins have no handlers until their first activation.
-    deferred = {path for path, plugin in star_map.items() if plugin.import_deferred}
-    stale_configs = [
-        key
-        for key, cfg in config_map.items()
-        if key not in live_handlers and cfg.module_path not in deferred
-    ]
-    if stale_configs:
-        await db_helper.delete_command_configs(stale_configs)
+    descriptors = _collect_descriptors(
+        include_sub_commands=True, module_path=module_path
+    )
+    _bind_configs_to_descriptors(descriptors, config_records)
 
 
 async def toggle_command(handler_full_name: str, enabled: bool) -> CommandDescriptor:
@@ -106,7 +88,6 @@ async def toggle_command(handler_full_name: str, enabled: bool) -> CommandDescri
         auto_managed=False,
     )
     _bind_descriptor_with_config(descriptor, config)
-    await sync_command_configs()
     return descriptor
 
 
@@ -157,8 +138,6 @@ async def rename_command(
         auto_managed=False,
     )
     _bind_descriptor_with_config(descriptor, config)
-
-    await sync_command_configs()
     return descriptor
 
 
@@ -277,10 +256,14 @@ def _is_plugin_activated(desc: CommandDescriptor) -> bool:
     return bool(plugin_meta.activated) if plugin_meta else True
 
 
-def _collect_descriptors(include_sub_commands: bool) -> list[CommandDescriptor]:
+def _collect_descriptors(
+    include_sub_commands: bool, module_path: str | None = None
+) -> list[CommandDescriptor]:
     """收集指令，按需包含子指令。"""
     descriptors: list[CommandDescriptor] = []
     for handler in star_handlers_registry:
+        if module_path is not None and handler.handler_module_path != module_path:
+            continue
         try:
             desc = _build_descriptor(handler)
             if not desc:
@@ -482,12 +465,11 @@ def _apply_config_to_runtime(
 def _bind_configs_to_descriptors(
     descriptors: list[CommandDescriptor],
     config_records: list[CommandConfig],
-) -> dict[str, CommandConfig]:
+) -> None:
     config_map = {cfg.handler_full_name: cfg for cfg in config_records}
     for desc in descriptors:
         if cfg := config_map.get(desc.handler_full_name):
             _bind_descriptor_with_config(desc, cfg)
-    return config_map
 
 
 def _group_conflicts(
