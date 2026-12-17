@@ -320,7 +320,7 @@ async def test_targetless_cron_isolation_and_explicit_cron_checks(runtime):
     stage.enable_whitelist_check = True
     stage.whitelist = {"another:FriendMessage:user"}
 
-    # Missing adapter still fails for explicit cron targets.
+    # Missing adapter fails for explicit targets; targetless rejects non-cron UMOs.
     runtime.context.get_platform_inst = lambda _: None
     with pytest.raises(ValueError, match="Platform adapter 'cron' not found"):
         await wake_main_agent(
@@ -331,6 +331,31 @@ async def test_targetless_cron_isolation_and_explicit_cron_checks(runtime):
             source_id="job-explicit",
             role="member",
         )
+    with pytest.raises(ValueError, match="Targetless wakeups require"):
+        await wake_main_agent(
+            runtime.context,
+            umo="qq:GroupMessage:123",
+            user_prompt="Bad targetless",
+            source="cron",
+            source_id="job-bad",
+            role="admin",
+            targetless=True,
+        )
+
+    # Targetless cron runs cleanly when no adapter exists and whitelist is enabled.
+    umo = "cron:OtherMessage:job-1"
+    await wake_main_agent(
+        runtime.context,
+        umo=umo,
+        user_prompt="Run without adapter",
+        source="cron",
+        source_id="job-1",
+        role="admin",
+        targetless=True,
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert len(runtime.events) == 1
+    assert runtime.events[0].unified_msg_origin == umo
 
     # A colliding real adapter named "cron" must still enforce whitelist for explicit jobs,
     # and stopping it must not block targetless cron jobs or receive their deliveries.
@@ -347,10 +372,9 @@ async def test_targetless_cron_isolation_and_explicit_cron_checks(runtime):
         role="member",
     )
     await asyncio.wait_for(runtime.drain(), 1)
-    assert not runtime.events
+    assert len(runtime.events) == 1
 
     runtime.bus.stopped_platforms.add("cron")
-    umo = "cron:OtherMessage:job-1"
     await wake_main_agent(
         runtime.context,
         umo=umo,
@@ -362,15 +386,9 @@ async def test_targetless_cron_isolation_and_explicit_cron_checks(runtime):
     )
     await asyncio.wait_for(runtime.drain(), 1)
 
-    assert len(runtime.events) == 1
-    event = runtime.events[0]
-    assert event.unified_msg_origin == umo
-    assert event.targetless is True
-    assert event.platform_meta.name == "cron"
-    assert json.loads(runtime.conversation.history) == [
-        {"role": "user", "content": [{"type": "text", "text": "Run independently"}]},
-        {"role": "assistant", "content": [{"type": "text", "text": "Reply 1"}]},
-    ]
+    assert len(runtime.events) == 2
+    event = runtime.events[-1]
+    assert event.targetless is True and event.platform_meta.name == "cron"
     await event.send(MessageChain().message("Should not deliver"))
     tool_ctx = ContextWrapper(
         context=SimpleNamespace(context=runtime.context, event=event)

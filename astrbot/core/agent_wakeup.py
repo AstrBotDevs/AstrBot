@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent, WakeupSource
 from astrbot.core.platform.message_session import MessageSession
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.star.context import Context
 
@@ -52,8 +53,14 @@ async def wake_main_agent(
         return
     session = MessageSession.from_str(umo)
     if targetless:
-        if source != "cron":
-            raise ValueError("Only cron wakeups support targetless execution.")
+        if (
+            source != "cron"
+            or session.platform_id != "cron"
+            or session.message_type != MessageType.OTHER_MESSAGE
+        ):
+            raise ValueError(
+                "Targetless wakeups require source='cron' and an internal cron:OtherMessage session."
+            )
         # Internal targetless cron session: never bind to or collide with a real adapter.
         platform_meta = PlatformMetadata(
             name="cron", description="CronJob", id=session.platform_id
