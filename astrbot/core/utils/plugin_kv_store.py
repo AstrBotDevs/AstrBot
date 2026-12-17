@@ -1,4 +1,4 @@
-import json
+import math
 from typing import Any, TypeVar
 
 from pydantic import JsonValue, TypeAdapter
@@ -8,6 +8,28 @@ from astrbot.core import sp
 SUPPORTED_VALUE_TYPES = int | float | str | bytes | bool | dict | list | None
 _VT = TypeVar("_VT")
 _JSON_VALUE = TypeAdapter(JsonValue)
+
+
+def _contains_non_finite_number(value: Any) -> bool:
+    """Return whether a JSON-like value contains a non-finite float."""
+    stack = [value]
+    seen: set[int] = set()
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                return True
+        elif isinstance(item, dict):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            stack.extend(item)
+    return False
 
 
 class PluginStorage:
@@ -59,12 +81,10 @@ class PluginStorage:
             ValueError: The value is not valid JSON or contains non-finite numbers.
         """
         validated = _JSON_VALUE.validate_python(value, strict=True)
-        try:
-            json.dumps(validated, allow_nan=False)
-        except ValueError as exc:
+        if _contains_non_finite_number(validated):
             raise ValueError(
                 "Storage values must contain only finite numbers",
-            ) from exc
+            )
 
         # SharedPreferences updates its cache before the database serializes the value.
         await sp.put_async(
@@ -125,6 +145,8 @@ class PluginKVStoreMixin:
         value: SUPPORTED_VALUE_TYPES,
     ) -> None:
         """为指定插件存储一个键值对"""
+        if _contains_non_finite_number(value):
+            raise ValueError("Storage values must contain only finite numbers")
         await sp.put_async("plugin", self.plugin_id, key, value)
 
     async def get_kv_data(self, key: str, default: _VT) -> _VT | None:

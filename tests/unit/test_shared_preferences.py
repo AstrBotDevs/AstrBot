@@ -14,6 +14,20 @@ from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.shared_preferences import SharedPreferences
 
 
+def _assert_same_json_value(actual, expected) -> None:
+    assert type(actual) is type(expected)
+    if isinstance(expected, dict):
+        assert actual.keys() == expected.keys()
+        for key, item in expected.items():
+            _assert_same_json_value(actual[key], item)
+    elif isinstance(expected, list):
+        assert len(actual) == len(expected)
+        for actual_item, expected_item in zip(actual, expected, strict=True):
+            _assert_same_json_value(actual_item, expected_item)
+    else:
+        assert actual == expected
+
+
 @pytest_asyncio.fixture
 async def preferences(tmp_path):
     database = SQLiteDatabase(str(tmp_path / "preferences.db"))
@@ -97,6 +111,31 @@ async def test_plugin_storage_rejects_non_finite_numbers(
 @pytest.mark.parametrize(
     "value",
     [
+        pytest.param(math.nan, id="nan"),
+        pytest.param({"rows": [{"ratio": math.inf}]}, id="nested-inf"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_plugin_kv_mixin_rejects_non_finite_numbers(
+    preferences, mock_context, monkeypatch, value
+):
+    store, _ = preferences
+    monkeypatch.setattr(plugin_kv_store, "sp", store)
+    plugin = Star(mock_context)
+    plugin.plugin_id = "alice/weather"
+    await plugin.put_kv_data("ratio", 1.5)
+
+    with pytest.raises(ValueError, match="only finite numbers"):
+        await plugin.put_kv_data("ratio", value)
+
+    assert await plugin.get_kv_data("ratio", None) == 1.5
+    store.invalidate_cache()
+    assert await plugin.get_kv_data("ratio", None) == 1.5
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
         pytest.param(0, id="zero"),
         pytest.param(42, id="int"),
         pytest.param(1.25, id="float"),
@@ -105,6 +144,7 @@ async def test_plugin_storage_rejects_non_finite_numbers(
         pytest.param(True, id="bool"),
         pytest.param("text", id="str"),
         pytest.param([0, 1.5, None, {"enabled": False}], id="list"),
+        pytest.param({"enabled": True, "flags": [False, 0, None]}, id="bools"),
         pytest.param({"limit": 1.5, "retries": 2, "tags": []}, id="dict"),
     ],
 )
@@ -118,9 +158,9 @@ async def test_plugin_storage_preserves_finite_json_values(
 
     await storage.set("value", value)
 
-    assert await storage.get("value", object()) == value
+    _assert_same_json_value(await storage.get("value", object()), value)
     store.invalidate_cache()
-    assert await storage.get("value", object()) == value
+    _assert_same_json_value(await storage.get("value", object()), value)
 
 
 @pytest.mark.asyncio
