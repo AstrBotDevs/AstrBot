@@ -31,6 +31,7 @@ from astrbot.core.astr_agent_runtime.runner import AgentRunner
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
 from astrbot.core.log import _log_context
+from astrbot.core.message.components import Plain
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.pipeline.context import PipelineContext
 from astrbot.core.pipeline.scheduler import PipelineScheduler
@@ -745,3 +746,163 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
         event.type == "message.appended" and event.payload["message"]["role"] == "user"
         for event in events
     ) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "ordered",
+        "cancel_head",
+        "cancel_middle",
+        "error",
+        "other_group",
+        "typing_timeout",
+        "hook_timeout",
+        "typing_swallow",
+        "hook_swallow",
+        "typing_late",
+        "hook_late",
+    ],
+)
+async def test_independent_group_inputs_keep_admission_order(
+    runtime, monkeypatch, scenario
+):
+    """Exercise reservations for independent inputs arriving in an idle group."""
+    from astrbot.core.pipeline.process_stage.method.agent_sub_stages import internal
+
+    runtime.context.get_config()["platform_settings"]["unique_session"] = False
+    platform = PlatformMetadata(id="target", name="aiocqhttp", description="Target")
+    queue = runtime.context.get_event_queue()
+    resume = asyncio.Event()
+
+    interrupted = asyncio.Event()
+
+    async def stall():
+        try:
+            await resume.wait()
+        except asyncio.CancelledError:
+            if not scenario.endswith(("_swallow", "_late")):
+                raise
+            interrupted.set()
+            try:
+                await resume.wait()
+            except asyncio.CancelledError:
+                if not scenario.endswith("_late"):
+                    raise
+                await resume.wait()
+
+    async def submit(sender, room="room", *, pause=False):
+        message = AstrBotMessage()
+        message.type = MessageType.GROUP_MESSAGE
+        message.group_id = room
+        message.self_id = "bot"
+        message.sender = MessageMember(user_id=sender)
+        text = f"/llm {sender}"
+        message.message = [Plain(text)]
+        event = AstrMessageEvent(text, message, platform, room)
+        started = asyncio.get_running_loop().create_future()
+
+        async def typing():
+            started.set_result(asyncio.current_task())
+            if pause:
+                await stall()
+
+        event.send_typing = typing
+        await queue.put(event)
+        return event, await asyncio.wait_for(started, 2)
+
+    if scenario.endswith(("_swallow", "_late")):
+        monkeypatch.setattr(internal, "GROUP_CANCEL_GRACE", 0.1)
+    if scenario.startswith("typing_"):
+        monkeypatch.setattr(internal, "GROUP_TYPING_TIMEOUT", 0.1)
+    elif scenario.startswith("hook_"):
+        from astrbot.core.pipeline import context_utils
+        from astrbot.core.star.star_handler import EventType
+
+        monkeypatch.setattr(internal, "GROUP_PREPARATION_TIMEOUT", 0.1)
+        original_hook = context_utils.call_event_hook
+
+        async def stall_hook(event, kind, *args, **kwargs):
+            if (
+                kind == EventType.OnWaitingLLMRequestEvent
+                and event.get_sender_id() == "alice"
+            ):
+                await stall()
+            return await original_hook(event, kind, *args, **kwargs)
+
+        monkeypatch.setattr(context_utils, "call_event_hook", stall_hook)
+
+    first, head = await submit("alice", pause=not scenario.startswith("hook_"))
+    second, middle = await submit("bob")
+    expected = [first, second]
+    if scenario.endswith(("_swallow", "_late")):
+        await asyncio.wait_for(interrupted.wait(), 2)
+        await asyncio.wait_for(asyncio.shield(middle), 2)
+        assert runtime.events == [second]
+        assert not runtime.agent_stage._group_admissions
+        if scenario.endswith("_late"):
+            assert not head.done()
+            resume.set()
+        await asyncio.wait_for(asyncio.gather(head, return_exceptions=True), 2)
+        expected = [second]
+    elif scenario in ("typing_timeout", "hook_timeout"):
+        # The second input must finish without unblocking the stalled operation.
+        await asyncio.wait_for(runtime.drain(), 2)
+        if scenario == "hook_timeout":
+            expected = [second]
+    elif scenario == "cancel_head":
+        head.cancel()
+        expected = [second]
+    elif scenario == "cancel_middle":
+        third, _ = await submit("carol")
+        middle.cancel()
+        await asyncio.wait_for(asyncio.gather(middle, return_exceptions=True), 2)
+        assert not runtime.events
+        expected = [first, third]
+    elif scenario == "error":
+        prepare = internal.prepare_agent_input
+        sending, release = asyncio.Event(), asyncio.Event()
+
+        async def fail_first(context, event, **kwargs):
+            if event is first:
+                raise RuntimeError("preparation failed")
+            return await prepare(context, event, **kwargs)
+
+        async def slow_error_reply(chain):
+            sending.set()
+            await release.wait()
+
+        monkeypatch.setattr(internal, "prepare_agent_input", fail_first)
+        first.send = slow_error_reply
+        resume.set()
+        await asyncio.wait_for(sending.wait(), 2)
+        await asyncio.wait_for(runtime.started.wait(), 2)
+        assert runtime.events == [second]
+        release.set()
+        expected = [second]
+    elif scenario == "other_group":
+        # The fixture normally shares one conversation ID across all inputs.
+        manager = runtime.context.conversation_manager
+        rooms = {}
+
+        async def conversation_for(origin):
+            rooms.setdefault(
+                origin,
+                SimpleNamespace(
+                    cid=origin, user_id=origin, history="[]", token_usage=0
+                ),
+            )
+            return origin
+
+        manager.get_curr_conversation_id.side_effect = conversation_for
+        manager.get_conversation.side_effect = lambda source, cid: rooms[cid]
+        other, task = await submit("carol", "other")
+        await asyncio.wait_for(task, 2)
+        assert runtime.events == [other]
+        expected = [other, first, second]
+
+    resume.set()
+    await asyncio.wait_for(runtime.drain(), 2)
+    assert runtime.events == expected
+    assert not runtime.agent_stage._group_admissions

@@ -1,7 +1,9 @@
 """Route registered AI input to its runtime and present the resulting turn."""
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections import deque
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from copy import deepcopy
 from functools import partial
 
@@ -30,6 +32,7 @@ from astrbot.core.persona_error_reply import (
 from astrbot.core.pipeline.stage import Stage
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.speech_output import stream_speech
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.plugin_scope import plugin_scope
@@ -40,6 +43,51 @@ from ...follow_up import (
     prepare_follow_up_capture,
     try_capture_follow_up,
 )
+
+# Only inputs holding a group reservation can block subsequent submissions.
+GROUP_TYPING_TIMEOUT = 5.0
+GROUP_PREPARATION_TIMEOUT = 120.0
+GROUP_CANCEL_GRACE = 1.0
+
+
+@asynccontextmanager
+async def _group_deadline(
+    admission: ExitStack, seconds: float | None
+) -> AsyncIterator[asyncio.Timeout]:
+    """Release a stalled reservation even if the operation suppresses cancellation."""
+    timeout = asyncio.timeout(seconds)
+    deadline = timeout.when()
+    if deadline is None:
+        async with timeout:
+            yield timeout
+        return
+
+    owner = asyncio.current_task()
+    assert owner is not None
+    abandoned = False
+
+    def abandon() -> None:
+        nonlocal abandoned
+        abandoned = True
+        admission.close()
+        owner.cancel()
+
+    # Keep plugin work in the event task. Give normal timeout cleanup a chance
+    # to finish before revoking the slot and retrying cancellation once.
+    timer = asyncio.get_running_loop().call_at(deadline + GROUP_CANCEL_GRACE, abandon)
+    try:
+        async with timeout:
+            yield timeout
+    except Exception:
+        if not abandoned:
+            raise
+    finally:
+        timer.cancel()
+    # Neither a late result nor a late typing error may resume submission.
+    if abandoned:
+        raise asyncio.CancelledError
+    if timeout.expired():
+        raise TimeoutError
 
 
 class InternalAgentSubStage(Stage):
@@ -60,6 +108,26 @@ class InternalAgentSubStage(Stage):
         )
         self.show_reasoning = settings.get("display_reasoning_text", False)
 
+        self._group_admissions: dict[str, deque[asyncio.Event]] = {}
+
+    @contextmanager
+    def _reserve_group_admission(self, origin: str) -> Iterator[asyncio.Event]:
+        """Keep preparation concurrent but submit independent turns in arrival order."""
+        queue = self._group_admissions.setdefault(origin, deque())
+        ready = asyncio.Event()
+        queue.append(ready)
+        if len(queue) == 1:
+            ready.set()
+        try:
+            yield ready
+        finally:
+            # A rejected or cancelled input can leave from any position.
+            queue.remove(ready)
+            if queue:
+                queue[0].set()
+            else:
+                del self._group_admissions[origin]
+
     async def process(
         self, event: AstrMessageEvent, provider_wake_prefix: str
     ) -> AsyncGenerator[None, None]:
@@ -72,6 +140,7 @@ class InternalAgentSubStage(Stage):
         Yields:
             Pipeline progress after setting a result for platform delivery.
         """
+        admission = ExitStack()
         capture = None
         consumed = activated = typing = False
         turn = None
@@ -121,24 +190,41 @@ class InternalAgentSubStage(Stage):
                         follow_up["_target_turn_id"] = target.get_extra("turn_id")
                     event.set_extra("_follow_up_captured", follow_up)
                     return
+            ready = None
+            if not is_wakeup and event.get_message_type() == MessageType.GROUP_MESSAGE:
+                ready = admission.enter_context(
+                    self._reserve_group_admission(event.unified_msg_origin)
+                )
             if not is_wakeup:
                 try:
                     typing = True
-                    await event.send_typing()
+                    async with _group_deadline(
+                        admission, GROUP_TYPING_TIMEOUT if ready is not None else None
+                    ):
+                        await event.send_typing()
                 except Exception:
                     logger.warning("send_typing failed", exc_info=True)
             streaming = self.streaming_response
             if event.get_extra("enable_streaming") is not None:
                 streaming = bool(event.get_extra("enable_streaming"))
-            input = await prepare_agent_input(
-                self.ctx.plugin_manager.context,
-                event,
-                provider_wake_prefix=provider_wake_prefix,
-                streaming=streaming,
-                content=[PlainInput(text=event.message_str)]
-                if target is not None
-                else None,
-            )
+            # Bound each input's own work, never the time spent waiting its turn.
+            try:
+                async with _group_deadline(
+                    admission, GROUP_PREPARATION_TIMEOUT if ready is not None else None
+                ) as preparation:
+                    input = await prepare_agent_input(
+                        self.ctx.plugin_manager.context,
+                        event,
+                        provider_wake_prefix=provider_wake_prefix,
+                        streaming=streaming,
+                        content=[PlainInput(text=event.message_str)]
+                        if target is not None
+                        else None,
+                    )
+            except TimeoutError as exc:
+                if preparation.expired():
+                    raise TimeoutError("Group input preparation timed out") from exc
+                raise
             if input is None:
                 return
             # Waiting hooks may override this event's presentation preference.
@@ -148,6 +234,8 @@ class InternalAgentSubStage(Stage):
             show_reasoning = self.show_reasoning
             if event.get_extra("enable_reasoning") is not None:
                 show_reasoning = bool(event.get_extra("enable_reasoning"))
+            if ready is not None:
+                await ready.wait()
             session = await runtime.open_session(
                 event.unified_msg_origin,
                 input=input,
@@ -165,6 +253,7 @@ class InternalAgentSubStage(Stage):
                         admit_agent_input, self.ctx.plugin_manager.context, input
                     ),
                 )
+            admission.close()
             active_event_registry.register_agent_stop_callback(event, turn.request_stop)
             stream_to_general = (
                 self.unsupported_streaming_strategy == "turn_off"
@@ -241,6 +330,7 @@ class InternalAgentSubStage(Stage):
                 await turn.cancel()
             raise
         except Exception as exc:
+            admission.close()
             if is_wakeup:
                 raise
             logger.exception("Error occurred while processing agent request")
@@ -267,6 +357,7 @@ class InternalAgentSubStage(Stage):
             else:
                 await event.send(MessageChain().message(str(error)))
         finally:
+            admission.close()
             if turn is not None:
                 active_event_registry.unregister_agent_stop_callback(
                     event, turn.request_stop
