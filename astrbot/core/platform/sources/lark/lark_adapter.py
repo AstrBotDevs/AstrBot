@@ -261,6 +261,9 @@ class LarkPlatformAdapter(Platform):
                     open_id = str(mention_id)
 
             mention_name = str(getattr(mention, "name", "") or "")
+            if key == "@_all":
+                at_map[key] = Comp.AtAll()
+                continue
             at_map[key] = Comp.At(qq=open_id, name=mention_name)
 
         return at_map
@@ -277,7 +280,7 @@ class LarkPlatformAdapter(Platform):
 
         if message_type == "text":
             message_str_raw = str(content.get("text", ""))
-            at_pattern = r"(@_user_\d+)"
+            at_pattern = r"(@_user_\d+|@_all)"
             parts = re.split(at_pattern, message_str_raw)
             for part in parts:
                 segment = part.strip()
