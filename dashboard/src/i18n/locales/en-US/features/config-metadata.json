@@ -513,6 +513,15 @@
           "description": "User Identification",
           "hint": "Prepend the user ID to the user prompt."
         },
+        "group_mention_policy": {
+          "description": "New group mentions during a turn",
+          "hint": "Applies when a group member directly mentions the bot. Queued mentions start separate turns in the same conversation, keeping the original message and replies.",
+          "labels": [
+            "Allow any member to follow up",
+            "Allow only the initiating member to follow up",
+            "Queue each mention separately"
+          ]
+        },
         "group_name_display": {
           "description": "Display Group Name",
           "hint": "Prepend the group name to user prompts in group chats on supported messaging platforms."
