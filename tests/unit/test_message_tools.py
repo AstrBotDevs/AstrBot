@@ -231,6 +231,22 @@ async def test_send_message_other_session_does_not_record_current_text():
 
 
 @pytest.mark.asyncio
+async def test_send_message_skips_duplicate_plain_text_in_same_turn():
+    """Repeated identical plain-text sends to the current session are skipped."""
+    tool = SendMessageToUserTool()
+    ctx = _make_context(current_session="feishu:GroupMessage:oc_xxx")
+
+    first = await tool.call(ctx, messages=[{"type": "plain", "text": "hello"}])
+    second = await tool.call(ctx, messages=[{"type": "plain", "text": " hello "}])
+    different = await tool.call(ctx, messages=[{"type": "plain", "text": "world"}])
+
+    assert "Message sent to session" in first
+    assert "Duplicate plain text message already sent" in second
+    assert "Message sent to session" in different
+    assert ctx.context.context.send_message.await_count == 2
+
+
+@pytest.mark.asyncio
 async def test_respond_stage_skips_same_text_after_send_message_to_user():
     """RespondStage skips only when the tool already sent the same text."""
     stage = _make_respond_stage()

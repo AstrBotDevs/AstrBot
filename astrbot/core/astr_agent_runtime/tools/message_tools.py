@@ -346,6 +346,31 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                 return f"error: failed to build messages[{idx}] component: {exc}"
 
         message_chain = MessageChain(chain=components)
+        is_current_session = str(target_session) == current_session
+        is_plain_only = all(
+            comp.type
+            in {
+                Comp.ComponentType.Plain,
+                Comp.ComponentType.Reply,
+                Comp.ComponentType.At,
+            }
+            for comp in message_chain.chain
+        )
+        sent_plain_text = message_chain.get_plain_text().strip()
+        if is_current_session and is_plain_only and sent_plain_text:
+            existing_plain_texts = context.context.event.get_extra(
+                "_send_message_to_user_current_session_plain_texts",
+                [],
+            )
+            if (
+                isinstance(existing_plain_texts, list)
+                and sent_plain_text in existing_plain_texts
+            ):
+                return (
+                    f"Duplicate plain text message already sent to session {target_session} "
+                    "in this turn; skipped sending. Do not call send_message_to_user again "
+                    "with the same text, and end your turn without repeating it."
+                )
         try:
             send_to_user = prepare_tool_output(
                 context.context, message_chain, target_umo=str(target_session)
@@ -366,9 +391,8 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
             return f"error: failed to send message to session {target_session}: {exc}"
         if not sent:
             return f"error: failed to find platform for session {target_session}."
-        if str(target_session) == current_session:
+        if is_current_session:
             context.context.event._has_send_oper = True
-            sent_plain_text = message_chain.get_plain_text().strip()
             if sent_plain_text:
                 sent_plain_texts = context.context.event.get_extra(
                     "_send_message_to_user_current_session_plain_texts",
