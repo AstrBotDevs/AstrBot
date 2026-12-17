@@ -133,6 +133,27 @@ async def test_plugin_kv_mixin_rejects_non_finite_numbers(
     assert await plugin.get_kv_data("ratio", None) == 1.5
 
 
+@pytest.mark.asyncio
+async def test_plugin_storage_rejects_integer_over_digit_limit(
+    preferences, monkeypatch
+):
+    store, _ = preferences
+    monkeypatch.setattr(plugin_kv_store, "sp", store)
+    storage = plugin_kv_store.PluginStorage("alice/weather")
+    await storage.set("ratio", 1.5)
+
+    for invalid in (10**4300, {"rows": [10**4300]}):
+        with pytest.raises(ValueError, match="digit limit"):
+            await storage.set("ratio", invalid)
+        assert await storage.get("ratio") == 1.5
+
+    store.invalidate_cache()
+    assert await storage.get("ratio") == 1.5
+    boundary = 10**4299
+    await storage.set("ratio", boundary)
+    assert await storage.get("ratio") == boundary
+
+
 @pytest.mark.parametrize(
     "value",
     [

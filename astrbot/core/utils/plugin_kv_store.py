@@ -10,15 +10,22 @@ _VT = TypeVar("_VT")
 _JSON_VALUE = TypeAdapter(JsonValue)
 
 
-def _contains_non_finite_number(value: Any) -> bool:
-    """Return whether a JSON-like value contains a non-finite float."""
+def _validate_storage_numbers(value: Any) -> None:
+    """Reject values Python's JSON encoder cannot represent safely."""
     stack = [value]
     seen: set[int] = set()
     while stack:
         item = stack.pop()
         if isinstance(item, float):
             if not math.isfinite(item):
-                return True
+                raise ValueError("Storage values must contain only finite numbers")
+        elif isinstance(item, int) and not isinstance(item, bool):
+            try:
+                str(item)
+            except ValueError as exc:
+                raise ValueError(
+                    "Storage integers exceed Python's JSON digit limit",
+                ) from exc
         elif isinstance(item, dict):
             if id(item) in seen:
                 continue
@@ -29,7 +36,6 @@ def _contains_non_finite_number(value: Any) -> bool:
                 continue
             seen.add(id(item))
             stack.extend(item)
-    return False
 
 
 class PluginStorage:
@@ -81,10 +87,7 @@ class PluginStorage:
             ValueError: The value is not valid JSON or contains non-finite numbers.
         """
         validated = _JSON_VALUE.validate_python(value, strict=True)
-        if _contains_non_finite_number(validated):
-            raise ValueError(
-                "Storage values must contain only finite numbers",
-            )
+        _validate_storage_numbers(validated)
 
         # SharedPreferences updates its cache before the database serializes the value.
         await sp.put_async(
@@ -145,8 +148,7 @@ class PluginKVStoreMixin:
         value: SUPPORTED_VALUE_TYPES,
     ) -> None:
         """为指定插件存储一个键值对"""
-        if _contains_non_finite_number(value):
-            raise ValueError("Storage values must contain only finite numbers")
+        _validate_storage_numbers(value)
         await sp.put_async("plugin", self.plugin_id, key, value)
 
     async def get_kv_data(self, key: str, default: _VT) -> _VT | None:
