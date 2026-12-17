@@ -118,11 +118,9 @@ class RespondStage(Stage):
 
     async def _word_cnt(self, text: str) -> int:
         """分段回复 统计字数"""
-        if all(ord(c) < 128 for c in text):
-            word_count = len(text.split())
-        else:
-            word_count = len([c for c in text if c.isalnum()])
-        return word_count
+        if text.isascii():
+            return len(text.split())
+        return sum(map(str.isalnum, text))
 
     async def _calc_comp_interval(self, comp: BaseMessageComponent) -> float:
         """分段回复 计算间隔时间"""
