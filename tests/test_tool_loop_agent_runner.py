@@ -529,6 +529,44 @@ def runner():
 
 
 @pytest.mark.asyncio
+async def test_summary_error_stops_before_chat_and_preserves_context(
+    runner, mock_provider, mock_tool_executor, mock_hooks
+):
+    """A provider error during compression must not fall through to chat."""
+    summary = MockErrProvider()
+    fallback = MockProvider()
+    sink = AsyncMock(return_value=True)
+    await runner.reset(
+        provider=mock_provider,
+        request=ProviderRequest(
+            prompt="continue",
+            contexts=[
+                {"role": "user", "content": "old request" * 100},
+                {"role": "assistant", "content": "old reply"},
+            ],
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        max_context_tokens=100,
+        llm_compress_provider=summary,
+        fallback_providers=[fallback],
+        conversation_event_sink=sink,
+    )
+    before = list(runner.run_context.messages)
+    with pytest.raises(RuntimeError, match="primary provider returned error"):
+        await collect_events(runner.step_until_done(3))
+
+    assert summary.call_count == 1
+    assert mock_provider.call_count == fallback.call_count == 0
+    assert runner.run_context.messages == before
+    assert runner.run_context.run_end_reason == "error"
+    recorded = [call.args[0].data for call in sink.await_args_list]
+    assert recorded[-1]["purpose"] == "compaction"
+    assert recorded[-1]["status"] == "failed"
+
+
+@pytest.mark.asyncio
 async def test_runner_skips_empty_unsigned_thinking_parts(
     runner, mock_provider, provider_request, mock_tool_executor, mock_hooks
 ):
@@ -2619,7 +2657,7 @@ if __name__ == "__main__":
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
-async def test_turn_limit_preserves_long_tool_history_on_next_saved_reply(
+async def test_long_tool_history_survives_next_saved_reply(
     tmp_path, runner, mock_provider, mock_tool_executor, mock_hooks, streaming
 ):
     """Keep a completed tool-heavy turn when the next reply is persisted."""
@@ -2666,7 +2704,6 @@ async def test_turn_limit_preserves_long_tool_history_on_next_saved_reply(
             tool_executor=mock_tool_executor,
             agent_hooks=mock_hooks,
             streaming=streaming,
-            enforce_max_turns=20,
             conversation_event_sink=writer.consume,
         )
         await writer.start_turn({"kind": "agent"})
@@ -2732,7 +2769,6 @@ async def test_internal_user_messages_preserve_current_turn_and_reloaded_history
             else MockToolExecutor,
             agent_hooks=mock_hooks,
             streaming=streaming,
-            enforce_max_turns=1,
             conversation_event_sink=writer.consume,
         )
         original_request = runner.run_context.messages[0]
@@ -2764,7 +2800,6 @@ async def test_internal_user_messages_preserve_current_turn_and_reloaded_history
             tool_executor=MockToolExecutor,
             agent_hooks=mock_hooks,
             streaming=streaming,
-            enforce_max_turns=2,
             conversation_event_sink=writer.consume,
         )
         await writer.start_turn({"kind": "agent"})
@@ -3345,7 +3380,6 @@ async def test_steering_restarts_model_generation_in_the_same_step(
         agent_hooks=hooks,
         streaming=phase == "streaming",
         tool_schema_mode="skills_like" if requery else "full",
-        enforce_max_turns=1,
         fallback_providers=[fallback],
         conversation_event_sink=sink,
     )
@@ -3438,7 +3472,7 @@ async def test_running_tool_returns_its_real_result_before_steering(
     await runner.reset(
         provider=provider, request=provider_request,
         run_context=ContextWrapper(context=context), tool_executor=SlowExecutor,
-        agent_hooks=mock_hooks, streaming=False, enforce_max_turns=1,
+        agent_hooks=mock_hooks, streaming=False,
     )
     turn = asyncio.create_task(collect_events(runner.step_until_done(3)))
     try:

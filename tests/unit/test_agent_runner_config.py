@@ -96,7 +96,11 @@ def test_each_runner_configuration_round_trips(tmp_path, runner_type: str):
             "astrbot" if runner_type == "local" else runner_type
         ),
     }
-    config["agent"] = expected
+    config["agent"] = copy.deepcopy(expected)
+    if runner_type == "local":
+        config["agent"]["config"]["compression"].update(
+            overflow_strategy="truncate_by_turns", max_turns=3, trim_turns=1
+        )
     config_path = tmp_path / f"{runner_type}.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
 
@@ -156,9 +160,6 @@ def test_local_legacy_fields_are_fully_migrated():
                 "safety_mode_strategy": "system_prompt",
             },
             "compression": {
-                "max_turns": 20,
-                "trim_turns": 3,
-                "overflow_strategy": "truncate_by_turns",
                 "instruction": "Summarize",
                 "keep_recent_ratio": 0.2,
                 "provider_id": "compressor",
@@ -236,9 +237,6 @@ def test_local_migration_replaces_default_root_inserted_before_version_bump():
                 "safety_mode_strategy": "system_prompt",
             },
             "compression": {
-                "max_turns": 24,
-                "trim_turns": 4,
-                "overflow_strategy": "llm_compress",
                 "instruction": "Keep decisions",
                 "keep_recent_ratio": 0.15,
                 "provider_id": "compressor",

@@ -20,7 +20,7 @@ async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
 ):
     """Reloading delegated history must not promote an internal notice to a turn."""
     env = environment
-    selected = await env.save_agent("worker", config={"compression": {"max_turns": 2}})
+    selected = await env.save_agent("worker")
     agent = await env.service.spawn(
         env.root, [{"type": "plain", "text": "Initial"}], config_id=selected.config_id
     )
