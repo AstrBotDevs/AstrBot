@@ -15,7 +15,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from pydantic import ValidationError
 
 from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
-from astrbot.core.cron.manager import CronJobManager
+from astrbot.core.cron.manager import CronJobManager, CronJobSchedulingError
 from astrbot.core.db.po import CronJob
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.dashboard.api.cron import _create_job, _payload_dict, _update_job
@@ -223,6 +223,34 @@ async def test_run_once_keeps_date_trigger_and_still_switches_to_cron(interval_s
     assert stored.run_once is False
     assert "run_at" not in stored.payload
     assert isinstance(mgr.scheduler.get_job(job_id).trigger, CronTrigger)
+
+
+@pytest.mark.asyncio
+async def test_explicit_run_at_on_existing_interval_is_rejected(interval_store):
+    db, mgr, svc = interval_store
+    created = await svc.create_job({"name": "Interval", "interval_seconds": 2400})
+    job_id = created["job_id"]
+    original = await db.get_cron_job(job_id)
+    scheduled = mgr.scheduler.get_job(job_id)
+    next_run = scheduled.next_run_time
+    deadline = "2099-01-01T00:00:00+00:00"
+
+    with pytest.raises(CronJobSchedulingError, match="interval cannot be combined"):
+        await mgr.update_job(job_id, payload_patch={"run_at": deadline})
+    with pytest.raises(CronServiceError, match="interval cannot be combined"):
+        await svc.update_job(job_id, {"run_at": deadline})
+
+    stored = await db.get_cron_job(job_id)
+    assert stored.interval_seconds == 2400
+    assert stored.interval_anchor_at == original.interval_anchor_at
+    assert stored.payload == original.payload
+    assert mgr.scheduler.get_job(job_id) is scheduled
+    assert scheduled.next_run_time == next_run
+
+    updated = await svc.update_job(job_id, {"run_at": "", "interval_seconds": 3600})
+    assert updated["interval_seconds"] == 3600
+    assert "run_at" not in updated["payload"]
+    assert isinstance(mgr.scheduler.get_job(job_id).trigger, IntervalTrigger)
 
 
 @pytest.mark.asyncio

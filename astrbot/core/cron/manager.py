@@ -278,7 +278,8 @@ class CronJobManager:
             # Legacy payload.run_at must not leak into an interval schedule.
             if schedule_changed and current_job.job_type == "active_agent":
                 if interval is not None:
-                    patch["run_at"] = None
+                    if not patch.get("run_at"):
+                        patch["run_at"] = None
                 elif kwargs.get("run_once", current_job.run_once):
                     kwargs["cron_expression"] = None
                 elif current_job.run_once or "run_at" in patch:
