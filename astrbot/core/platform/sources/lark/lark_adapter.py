@@ -640,6 +640,9 @@ class LarkPlatformAdapter(Platform):
 
         if message.mentions:
             for m in message.mentions:
+                if m.key == "@_all":
+                    at_list[m.key] = Comp.AtAll()
+                    continue
                 if m.id is None:
                     continue
                 # 飞书 open_id 可能是 None，这里做个防护
