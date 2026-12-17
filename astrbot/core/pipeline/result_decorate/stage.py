@@ -114,10 +114,9 @@ class ResultDecorateStage(Stage):
                 content = seg[0]
                 if not isinstance(content, str):
                     continue
-                for word in self.split_words:
-                    if content.endswith(word):
-                        content = content[: -len(word)]
-                        break
+                matched_delimiter = seg[1]
+                if matched_delimiter and content.endswith(matched_delimiter):
+                    content = content[: -len(matched_delimiter)]
                 if content.strip():
                     result.append(content)
             elif seg and seg.strip():
