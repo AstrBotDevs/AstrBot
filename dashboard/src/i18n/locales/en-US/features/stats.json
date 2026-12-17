@@ -69,6 +69,20 @@
   "modelRanking": {
     "title": "Model Usage Ranking"
   },
+  "usageDimensions": {
+    "session": "Session",
+    "source": "Source",
+    "provider": "Provider",
+    "model": "Model",
+    "plugin": "Plugin",
+    "kind": "Call type",
+    "unknownSession": "Unattributed session",
+    "unknownOther": "Unknown",
+    "sameCallsNote": "Each dimension groups the same calls; do not add dimensions together.",
+    "title": "Usage attribution",
+    "label": "Group by",
+    "coverage": "{reported} reported · {partial} partial · {missing} unknown · {legacy} historical"
+  },
   "sessionRanking": {
     "title": "{range} Session Model Usage Top 10",
     "openConversation": "View conversation"
