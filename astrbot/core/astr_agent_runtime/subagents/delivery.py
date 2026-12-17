@@ -266,6 +266,7 @@ class AgentResultDelivery:
             source="plugin",
             source_id="subagent",
             source_event=caller.event if caller else None,
+            sender_can_be_mentioned=agent.owner.get("can_be_mentioned", False),
         )
         event.set_extra(
             "_subagent_wakeup",

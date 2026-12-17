@@ -45,6 +45,7 @@ class AgentWakeupEvent(AstrMessageEvent):
         agent_session: AgentSessionRef | None = None,
         tool_result: tuple[str, CallToolResult] | None = None,
         source_event: AstrMessageEvent | None = None,
+        sender_can_be_mentioned: bool | None = None,
         targetless: bool = False,
     ) -> None:
         """Create a wakeup without changing the target session's identity.
@@ -60,6 +61,8 @@ class AgentWakeupEvent(AstrMessageEvent):
             agent_session: Explicit runtime conversation, independent of UMO selection.
             tool_result: Tool name and typed output to prepare in the receiving runner.
             source_event: Original caller identity and restrictions for background work.
+            sender_can_be_mentioned: Persisted sender provenance used only when
+                source_event is absent; omitted or None means not mentionable.
             targetless: Whether this wakeup runs in an internal session with no delivery adapter.
 
         Raises:
@@ -74,9 +77,10 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.agent_session = agent_session
         self.tool_result = tool_result
         self.targetless = targetless
-        self._sender_can_be_mentioned = (
-            source_event.can_be_mentioned() if source_event is not None else False
-        )
+        if source_event is not None:
+            self._sender_can_be_mentioned = source_event.can_be_mentioned()
+        else:
+            self._sender_can_be_mentioned = bool(sender_can_be_mentioned)
 
         message = AstrBotMessage()
         message.type = session.message_type

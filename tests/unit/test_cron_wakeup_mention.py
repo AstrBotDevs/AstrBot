@@ -10,6 +10,7 @@ import pytest
 from astrbot.core.agent.input import PlainInput
 from astrbot.core.agent.runtime import AgentSessionRef
 from astrbot.core.agent_service import AgentService
+from astrbot.core.astr_agent_runtime.subagents.caller import AgentCaller
 from astrbot.core.astr_agent_runtime.subagents.delivery import AgentResultDelivery
 from astrbot.core.astr_agent_runtime.subagents.store import AgentScope
 from astrbot.core.config import AstrBotConfig
@@ -65,6 +66,30 @@ def _make_wakeup(
         source_id="source-1",
         source_event=source_event,
     )
+
+
+def _make_delivery(
+    owner: dict,
+    caller_event: AstrMessageEvent | None = None,
+) -> tuple[AgentResultDelivery, AgentScope, AgentSessionRef]:
+    """Create a real delivery service with lightweight test dependencies."""
+    scope = AgentScope("test:GroupMessage:group-1", "conversation-1")
+    parent = AgentSessionRef("astrbot", "conversation-1")
+    platform_meta = _platform_meta()
+    agent = SimpleNamespace(owner=owner)
+    context = SimpleNamespace(
+        get_platform_inst=lambda platform_id: SimpleNamespace(
+            meta=lambda: platform_meta
+        ),
+        get_config=lambda umo: {"admins_id": []},
+    )
+    delivery = object.__new__(AgentResultDelivery)
+    delivery.context = context
+    delivery.store = SimpleNamespace(list=lambda scope: [agent])
+    delivery.callers = (
+        {} if caller_event is None else {scope: SimpleNamespace(event=caller_event)}
+    )
+    return delivery, scope, parent
 
 
 async def _decorate_event(
@@ -244,60 +269,116 @@ def test_agent_service_make_event_inherits_sender_provenance(
 
 
 @pytest.mark.parametrize(
-    ("caller_kind", "expected_mention", "expected_sender"),
+    ("event_kind", "expected_mention"),
     [
-        pytest.param("none", False, ("owner-user", "Owner"), id="no-caller-fallback"),
+        pytest.param("real", True, id="real-group-owner-mentionable"),
+        pytest.param("cron", False, id="cron-wakeup-owner-not-mentionable"),
+        pytest.param("plugin", False, id="plugin-wakeup-owner-not-mentionable"),
+    ],
+)
+def test_agent_caller_owner_metadata_records_mention_provenance(
+    event_kind: str,
+    expected_mention: bool,
+):
+    """Persist whether the caller's sender may be @-mentioned."""
+    event = _make_group_event() if event_kind == "real" else _make_wakeup(event_kind)
+    caller = AgentCaller(
+        context=SimpleNamespace(),
+        event=event,
+        scope=AgentScope("test:GroupMessage:group-1", "conversation-1"),
+        tools=SimpleNamespace(),
+        agent_context=SimpleNamespace(permissions=None),
+    )
+
+    metadata = caller.owner_metadata()
+
+    assert metadata["can_be_mentioned"] is expected_mention
+    assert metadata["sender_id"] == event.get_sender_id()
+    assert metadata["sender_name"] == event.get_sender_name()
+
+
+_OWNER_BASE = {
+    "sender_id": "owner-user",
+    "sender_name": "Owner",
+    "plugins_name": None,
+    "was_admin": False,
+    "group_id": "",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("caller_kind", "owner_provenance", "expected_mention", "expected_sender"),
+    [
+        pytest.param(
+            "none",
+            {"can_be_mentioned": True},
+            True,
+            ("owner-user", "Owner"),
+            id="restored-real-owner-mentionable",
+        ),
+        pytest.param(
+            "none",
+            {"can_be_mentioned": False},
+            False,
+            ("owner-user", "Owner"),
+            id="restored-synthetic-owner-not-mentionable",
+        ),
+        pytest.param(
+            "none",
+            {},
+            False,
+            ("owner-user", "Owner"),
+            id="legacy-owner-record-defaults-not-mentionable",
+        ),
         pytest.param(
             "cron",
+            {"can_be_mentioned": True},
+            False,
+            ("group-1", "System"),
+            id="cron-caller-overrides-mentionable-owner",
+        ),
+        pytest.param(
+            "cron",
+            {},
             False,
             ("group-1", "System"),
             id="cron-caller-not-mentionable",
         ),
         pytest.param(
             "real",
+            {},
             True,
             ("user-1", "Alice"),
             id="real-caller-mentionable",
         ),
     ],
 )
-def test_subagent_wakeup_inherits_caller_provenance(
+async def test_subagent_wakeup_inherits_caller_or_owner_provenance(
+    tmp_path: Path,
     caller_kind: str,
+    owner_provenance: dict,
     expected_mention: bool,
     expected_sender: tuple[str, str],
 ):
-    """Preserve caller copying and provenance in subagent result wakeups."""
-    scope = AgentScope("test:GroupMessage:group-1", "conversation-1")
-    parent = AgentSessionRef("astrbot", "conversation-1")
-    platform_meta = _platform_meta()
-    agent = SimpleNamespace(
-        owner={
-            "sender_id": "owner-user",
-            "sender_name": "Owner",
-            "plugins_name": None,
-            "was_admin": False,
-            "group_id": "",
-        }
-    )
-    context = SimpleNamespace(
-        get_platform_inst=lambda platform_id: SimpleNamespace(
-            meta=lambda: platform_meta
-        ),
-        get_config=lambda umo: {"admins_id": []},
-    )
+    """Restore owner provenance without letting it bypass a live caller."""
+    owner = {**_OWNER_BASE, **owner_provenance}
     caller_event = {
         "none": None,
         "cron": _make_wakeup("cron"),
         "real": _make_group_event(),
     }[caller_kind]
-    delivery = object.__new__(AgentResultDelivery)
-    delivery.context = context
-    delivery.store = SimpleNamespace(list=lambda scope: [agent])
-    delivery.callers = (
-        {} if caller_event is None else {scope: SimpleNamespace(event=caller_event)}
-    )
+    delivery, scope, parent = _make_delivery(owner, caller_event)
 
     event = delivery._wakeup_event(scope, parent, "result prompt")
+    result = await _decorate_event(event, tmp_path)
 
     assert event.can_be_mentioned() is expected_mention
     assert (event.get_sender_id(), event.get_sender_name()) == expected_sender
+    if expected_mention:
+        assert result.chain == [
+            At(qq=expected_sender[0], name=expected_sender[1]),
+            Plain("\nscheduled update"),
+        ]
+    else:
+        assert result.chain == [Plain("scheduled update")]
