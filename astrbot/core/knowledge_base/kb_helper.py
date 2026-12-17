@@ -502,7 +502,6 @@ class KBHelper:
             try:
                 await self.kb_db.update_kb_stats(kb_id=self.kb.kb_id, vec_db=vec_db)
                 await self.refresh_kb()
-                await self.refresh_document(doc_id)
             except KnowledgeBaseUploadError:
                 raise
             except Exception as exc:
