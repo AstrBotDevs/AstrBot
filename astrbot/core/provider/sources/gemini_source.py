@@ -4,6 +4,7 @@ import json
 import logging
 import random
 import re
+import sys
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
 from typing import Literal, cast
@@ -32,7 +33,7 @@ from astrbot.core.utils.network_utils import is_connection_error, log_connection
 
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
-from .chat_request import chat_request
+from .chat_request import ChatAttempt, chat_request
 from .gemini_api_common import gemini_api_version
 from .request_retry import retry_provider_request
 
@@ -58,6 +59,7 @@ _SERVER_SIDE_PART_ATTRS = (
     "executable_code",
     "code_execution_result",
 )
+_MAX_PRIMED_CHUNKS = 1024
 
 _GEMINI_MODEL_ID_RE = re.compile(r"(?<![a-z0-9])gemini-\d.*")
 
@@ -969,6 +971,11 @@ class ProviderGoogleGenAI(Provider):
         # Buffer server-side tool parts until a custom tool call is emitted.
         pending_server_side_parts: list[dict] = []
         stream_created = False
+        current_attempt: ChatAttempt | None = None
+
+        def remember_attempt(attempt: ChatAttempt) -> None:
+            nonlocal current_attempt
+            current_attempt = attempt
 
         async with AsyncExitStack() as request_stack:
             while True:
@@ -984,6 +991,7 @@ class ProviderGoogleGenAI(Provider):
                     @asynccontextmanager
                     async def open_stream():
                         nonlocal stream_created
+                        stream_created = False
                         stream = await client.models.generate_content_stream(
                             model=model,
                             contents=cast(types.ContentListUnion, conversation),
@@ -1009,6 +1017,15 @@ class ProviderGoogleGenAI(Provider):
                                 if chunk is stream_end:
                                     break
                                 primed_chunks.append(chunk)
+                                if (
+                                    chunk.usage_metadata is not None
+                                    and current_attempt is not None
+                                ):
+                                    current_attempt.usage = self._extract_usage(
+                                        chunk.usage_metadata
+                                    )
+                                if len(primed_chunks) >= _MAX_PRIMED_CHUNKS:
+                                    break
                                 if not chunk.candidates:
                                     continue
                                 candidate = chunk.candidates[0]
@@ -1025,6 +1042,7 @@ class ProviderGoogleGenAI(Provider):
                                         getattr(part, "text", None)
                                         and not getattr(part, "thought", False)
                                     )
+                                    or getattr(part, "inline_data", None)
                                     or any(
                                         getattr(part, attr, None)
                                         for attr in _SERVER_SIDE_PART_ATTRS
@@ -1049,16 +1067,32 @@ class ProviderGoogleGenAI(Provider):
                             try:
                                 yield replay
                             finally:
+                                active_error = sys.exception()
                                 try:
                                     await replay.aclose()
+                                except asyncio.CancelledError:
+                                    if active_error is None:
+                                        raise
+                                    logger.debug(
+                                        "Ignoring cancellation while closing Gemini stream replay",
+                                        exc_info=True,
+                                    )
                                 except Exception:
                                     logger.debug(
                                         "Failed to close Gemini stream replay",
                                         exc_info=True,
                                     )
                         finally:
+                            active_error = sys.exception()
                             try:
                                 await close_stream()
+                            except asyncio.CancelledError:
+                                if active_error is None:
+                                    raise
+                                logger.debug(
+                                    "Ignoring cancellation while closing Gemini stream",
+                                    exc_info=True,
+                                )
                             except Exception:
                                 logger.debug(
                                     "Failed to close Gemini stream", exc_info=True
@@ -1073,6 +1107,7 @@ class ProviderGoogleGenAI(Provider):
                             conversation_id=conversation_id,
                             max_attempts=request_max_retries,
                             streaming=True,
+                            on_attempt_created=remember_attempt,
                         )
                     )
                     break
