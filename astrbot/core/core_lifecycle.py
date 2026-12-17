@@ -49,10 +49,13 @@ from astrbot.core.utils.event_loop_diagnostics import (
 )
 from astrbot.core.utils.llm_metadata import update_llm_metadata
 from astrbot.core.utils.migra_helper import migra
+from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
 
 from . import astrbot_config, html_renderer
 from .event_bus import EventBus
+
+PLATFORM_RESTART_TIMEOUT = 10
 
 
 class AstrBotCoreLifecycle:
@@ -162,7 +165,9 @@ class AstrBotCoreLifecycle:
         await self.db.initialize()
         button_callback_db_path = getattr(self.db, "db_path", None)
         if isinstance(button_callback_db_path, (str, Path)):
-            configure_button_callback_registry(button_callback_db_path)
+            await asyncio.to_thread(
+                configure_button_callback_registry, button_callback_db_path
+            )
         if sp.db_helper is self.db:
             await sp.initialize()
 
@@ -376,10 +381,17 @@ class AstrBotCoreLifecycle:
         )
         for handler in handlers:
             try:
+                plugin = star_map[handler.handler_module_path]
                 logger.info(
-                    f"hook(on_astrbot_loaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
+                    f"hook(on_astrbot_loaded) -> {plugin.name} - {handler.handler_name}",
                 )
-                await handler.handler()
+                with (
+                    plugin_scope(plugin.plugin_id),
+                    self.star_context.service._lifecycle(),
+                ):
+                    await handler.handler()
+            except asyncio.CancelledError:
+                raise
             except BaseException:
                 logger.error(traceback.format_exc())
 
@@ -394,6 +406,9 @@ class AstrBotCoreLifecycle:
         # 请求停止所有正在运行的异步任务
         for task in self.curr_tasks:
             task.cancel()
+
+        if event_bus := getattr(self, "event_bus", None):
+            await event_bus.close()
 
         if self.cron_manager:
             await self.cron_manager.shutdown()
@@ -413,6 +428,9 @@ class AstrBotCoreLifecycle:
                     f"插件 {plugin.name} 未被正常终止 {e!s}, 可能会导致资源泄露等问题。",
                 )
 
+        if isinstance(context, Context):
+            await context.service._drain_components()
+
         await self.provider_manager.terminate()
         await self.platform_manager.terminate()
         await self.kb_manager.terminate()
@@ -429,10 +447,16 @@ class AstrBotCoreLifecycle:
             except Exception as e:
                 logger.error(f"任务 {task.get_name()} 发生错误: {e}")
 
+        try:
+            await html_renderer.close()
+        except Exception as e:
+            logger.warning(f"Failed to close html_renderer cleanly: {e}")
+
         # 释放数据库引擎连接池
         from astrbot.core.utils.trace_store import close_trace_store
 
         await asyncio.to_thread(close_trace_store)
+        await self.db.chat_usage_writer.close()
         try:
             await self.db.engine.dispose()
         except Exception as e:
@@ -440,13 +464,33 @@ class AstrBotCoreLifecycle:
 
     async def restart(self) -> None:
         """重启 AstrBot 核心生命周期管理类, 终止各个管理器并重新加载平台实例"""
+        if event_bus := getattr(self, "event_bus", None):
+            await event_bus.close()
         context = getattr(self, "star_context", None)
         if isinstance(context, Context):
             await context.agent.close()
         if self.subagents is not None:
             await self.subagents.close()
         await self.provider_manager.terminate()
-        await self.platform_manager.terminate()
+        # An adapter can block in server.wait_closed() even after cancellation.
+        # Bound only process restarts, where a new process will own the sockets.
+        shutdown = asyncio.create_task(self.platform_manager.terminate(concurrent=True))
+        try:
+            done, _ = await asyncio.wait({shutdown}, timeout=PLATFORM_RESTART_TIMEOUT)
+            if done:
+                shutdown.result()
+            else:
+                logger.warning(
+                    "Platform shutdown timed out after %s seconds. Continuing restart.",
+                    PLATFORM_RESTART_TIMEOUT,
+                )
+        finally:
+            if not shutdown.done():
+                shutdown.cancel()
+                # Observe late failures without waiting for cancellation to finish.
+                shutdown.add_done_callback(
+                    lambda task: None if task.cancelled() else task.exception()
+                )
         await self.kb_manager.terminate()
         from astrbot.core.utils.trace_store import close_trace_store
 
@@ -454,6 +498,7 @@ class AstrBotCoreLifecycle:
         if sp.db_helper is self.db:
             await sp.close()
         self.dashboard_shutdown_event.set()
+        await self.db.chat_usage_writer.close()
         threading.Thread(
             target=restart_process,
             name="restart",

@@ -74,10 +74,10 @@ class AgentWakeupEvent(AstrMessageEvent):
 
         message = AstrBotMessage()
         message.type = session.message_type
-        message.self_id = ""
+        message.self_id = "astrbot"
         message.session_id = session.session_id
         message.message_id = uuid.uuid4().hex
-        message.sender = MessageMember(user_id="astrbot", nickname="System")
+        message.sender = MessageMember(user_id=session.session_id, nickname="System")
         if source_event is not None:
             message.sender = copy.copy(source_event.message_obj.sender)
             message.self_id = source_event.message_obj.self_id
@@ -112,6 +112,17 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.set_extra("_role_resolved", True)
         self.set_extra("enable_streaming", False)
 
+    async def react(self, emoji: str) -> None:
+        """Ignore reactions: a wakeup has no inbound message to react to.
+
+        The default implementation sends the emoji as a message, which marks
+        the event as having sent and makes ProcessStage skip the agent turn.
+
+        Args:
+            emoji: Emoji the pre-ack path asked to react with.
+        """
+        return
+
     async def send(self, message: MessageChain) -> None:
         """Deliver through the target session and account only for successful sends.
 
@@ -130,7 +141,7 @@ class AgentWakeupEvent(AstrMessageEvent):
             await super().send(message)
 
     async def send_streaming(
-        self, generator: AsyncGenerator[MessageChain, None], use_fallback: bool = False
+        self, generator: AsyncGenerator[MessageChain], use_fallback: bool = False
     ) -> None:
         """Buffer streaming output and deliver it as one complete message.
 

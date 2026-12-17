@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -16,10 +16,10 @@ from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
 from astrbot.core.cron.manager import CronJobManager
 from astrbot.core.db.po import CronJob
 from astrbot.core.db.sqlite import SQLiteDatabase
-from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
 from astrbot.dashboard.api import cron
 from astrbot.dashboard.responses import ApiError
 from astrbot.dashboard.services.cron_service import CronService, CronServiceError
@@ -58,8 +58,8 @@ async def interval_store(tmp_path):
 @pytest.mark.parametrize(
     "anchor",
     [
-        datetime(2026, 3, 7, 14, tzinfo=timezone.utc),
-        datetime(2026, 10, 31, 13, tzinfo=timezone.utc),
+        datetime(2026, 3, 7, 14, tzinfo=UTC),
+        datetime(2026, 10, 31, 13, tzinfo=UTC),
     ],
 )
 def test_interval_fire_times_and_restart_phase(seconds, anchor):
@@ -133,7 +133,7 @@ async def test_interval_persistence_edits_and_restart(interval_store):
     assert anchor.utcoffset() == timedelta(0)
     assert manager.get_next_run_time(job_id) == anchor + timedelta(seconds=2400)
     stored = await db.get_cron_job(job_id)
-    assert stored.interval_anchor_at.replace(tzinfo=timezone.utc) == anchor
+    assert stored.interval_anchor_at.replace(tzinfo=UTC) == anchor
     assert stored.cron_expression is None
 
     for patch in (
@@ -395,9 +395,7 @@ async def test_legacy_database_migration_preserves_cron(tmp_path):
         assert job.interval_anchor_at is None
         trigger = CronJobManager(db)._build_trigger(job)
         assert isinstance(trigger, CronTrigger)
-        first = trigger.get_next_fire_time(
-            None, datetime(2026, 10, 3, tzinfo=timezone.utc)
-        )
+        first = trigger.get_next_fire_time(None, datetime(2026, 10, 3, tzinfo=UTC))
         second = trigger.get_next_fire_time(first, first)
         third = trigger.get_next_fire_time(second, second)
         assert (second - first).total_seconds() == 2400

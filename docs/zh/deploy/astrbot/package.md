@@ -62,4 +62,4 @@ astrbot init
 astrbot run
 ```
 
-> 通过脚本部署的 AstrBot 不支持在 WebUI 中升级。更新请执行 `uv tool upgrade astrbot --python 3.12`。
+> 通过脚本部署的 AstrBot 由 uv 管理。升级步骤见[更新项目](../update.md#package)。

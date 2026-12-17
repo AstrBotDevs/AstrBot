@@ -2,8 +2,7 @@ import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -208,7 +207,7 @@ class CronJobManager:
             payload = {**payload, "run_at": run_at.isoformat()}
         interval_anchor_at = None
         if interval_seconds is not None:
-            interval_anchor_at = datetime.now(dt_timezone.utc)
+            interval_anchor_at = datetime.now(UTC)
             self._build_trigger(
                 CronJob(
                     name=name,
@@ -246,9 +245,7 @@ class CronJobManager:
             and kwargs["interval_seconds"] != current_job.interval_seconds
         ):
             kwargs["interval_anchor_at"] = (
-                datetime.now(dt_timezone.utc)
-                if kwargs["interval_seconds"] is not None
-                else None
+                datetime.now(UTC) if kwargs["interval_seconds"] is not None else None
             )
         candidate = current_job.model_copy(update=kwargs)
         if candidate.enabled or candidate.interval_seconds is not None:
@@ -343,12 +340,12 @@ class CronJobManager:
                 # SQLite returns naive UTC timestamps. Keep elapsed durations
                 # independent of the display timezone and daylight saving time.
                 if anchor.tzinfo is None:
-                    anchor = anchor.replace(tzinfo=dt_timezone.utc)
-                anchor = anchor.astimezone(dt_timezone.utc)
+                    anchor = anchor.replace(tzinfo=UTC)
+                anchor = anchor.astimezone(UTC)
                 trigger = IntervalTrigger(
                     seconds=seconds,
                     start_date=anchor + timedelta(seconds=seconds),
-                    timezone=dt_timezone.utc,
+                    timezone=UTC,
                 )
             elif job.run_once:
                 run_at_str = None
@@ -409,7 +406,7 @@ class CronJobManager:
         aps_job = self.scheduler.get_job(job_id)
         if not aps_job or aps_job.next_run_time is None:
             return None
-        return aps_job.next_run_time.astimezone(dt_timezone.utc)
+        return aps_job.next_run_time.astimezone(UTC)
 
     def get_next_run_time(self, job_id: str) -> datetime | None:
         """Read the live next-run time straight from the scheduler.
@@ -449,7 +446,7 @@ class CronJobManager:
             job = await self.db.get_cron_job(job_id)
             if not job or (not job.enabled and not ignore_enabled):
                 return
-            start_time = datetime.now(dt_timezone.utc)
+            start_time = datetime.now(UTC)
             await self.db.update_cron_job(
                 job_id, status="running", last_run_at=start_time, last_error=None
             )

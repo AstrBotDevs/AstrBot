@@ -95,7 +95,7 @@
     "platformTooltips": {
       "qq_official": "QQ 官方机器人平台，支持私聊、拉入 QQ 群聊（只需要群主身份），支持 QQ 内 Markdown 渲染。一键扫码创建。",
       "qq_official_webhook": "QQ 官方机器人平台，支持私聊、拉入 QQ 群聊（只需要群主身份），支持 QQ 内 Markdown 渲染。一键扫码创建。该 Webhook 方法需要您的环境拥有公网 IP 地址，因此推荐使用上面的 WebSocket 方法。",
-      "aiocqhttp": "知名的即时聊天软件协议。可接入 NapCat 等第三方服务来对接即时聊天软件。",
+      "aiocqhttp": "知名的即时聊天软件协议。",
       "weixin_oc": "微信官方提供的微信机器人接入方式，仅支持私聊。一键扫码创建。"
     },
     "configFileTitle": "配置文件",
@@ -197,7 +197,15 @@
       "title": "个人微信扫码登录",
       "scanTitle": "请使用手机微信扫码",
       "created": "登录成功",
+      "codeLabel": "手机微信显示的验证码",
+      "codeRejected": "验证码不匹配，请重新输入手机上显示的数字。",
+      "submitCode": "提交验证码",
+      "newQr": "获取新二维码",
       "status": {
+        "verification_required": "请输入验证码",
+        "verifying": "正在验证",
+        "verification_blocked": "尝试次数过多，请获取新二维码。",
+        "already_bound": "该微信已绑定，请使用已有机器人。",
         "idle": "未开始",
         "starting": "正在获取二维码",
         "pending": "等待扫码确认",
