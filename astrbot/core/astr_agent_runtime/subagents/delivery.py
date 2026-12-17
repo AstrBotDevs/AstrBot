@@ -265,6 +265,7 @@ class AgentResultDelivery:
             agent_session=parent,
             source="plugin",
             source_id="subagent",
+            source_event=caller.event if caller else None,
         )
         event.set_extra(
             "_subagent_wakeup",

@@ -74,6 +74,9 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.agent_session = agent_session
         self.tool_result = tool_result
         self.targetless = targetless
+        self._sender_can_be_mentioned = (
+            source_event.can_be_mentioned() if source_event is not None else False
+        )
 
         message = AstrBotMessage()
         message.type = session.message_type
@@ -118,13 +121,11 @@ class AgentWakeupEvent(AstrMessageEvent):
     def can_be_mentioned(self) -> bool:
         """Whether a reply may @-mention this wakeup's sender.
 
-        Cron wakeups have no inbound sender, so the session ID used as a
-        placeholder must not be mentioned.
-
         Returns:
-            False for cron wakeups, True for other wakeup sources.
+            True only when the wakeup inherits a mentionable sender from its
+            source event; synthetic wakeup senders are not mentionable.
         """
-        return self.source != "cron"
+        return self._sender_can_be_mentioned
 
     async def react(self, emoji: str) -> None:
         """Ignore reactions: a wakeup has no inbound message to react to.
