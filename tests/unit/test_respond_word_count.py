@@ -12,29 +12,27 @@ def _legacy_word_cnt(text: str) -> int:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        pytest.param("", 0, id="empty"),
-        pytest.param(" \t\r\n ", 0, id="ascii-whitespace"),
-        pytest.param("hello", 1, id="ascii-word"),
-        pytest.param("  hello   world  ", 2, id="ascii-words"),
-        pytest.param("line one\nline two\r\n\tline three", 6, id="ascii-multiline"),
-        pytest.param("你好世界", 4, id="chinese"),
-        pytest.param("你好，世界！", 4, id="chinese-punctuation"),
-        pytest.param("Hello 世界", 7, id="mixed-ascii-chinese"),
-        pytest.param("你好 hello 123", 10, id="mixed-cjk-ascii-digits"),
-        pytest.param("abc123 !!!", 2, id="ascii-digits-symbols"),
-        pytest.param("a1 + b2 = c3", 5, id="ascii-symbols-as-words"),
-        pytest.param("😀😀", 0, id="emoji-only"),
-        pytest.param("hi 😀 3", 3, id="mixed-ascii-emoji"),
-        pytest.param("café", 4, id="non-ascii-letter"),
-        pytest.param("１２３", 3, id="fullwidth-digits"),
-    ],
-)
-async def test_word_cnt_matches_legacy_behavior(text: str, expected: int) -> None:
+async def test_word_cnt_matches_legacy_behavior() -> None:
     stage = RespondStage()
-    result = await stage._word_cnt(text)
-    assert type(result) is int
-    assert result == expected
-    assert result == _legacy_word_cnt(text)
+    cases = [
+        ("", 0),
+        (" \t\r\n ", 0),
+        ("hello", 1),
+        ("  hello   world  ", 2),
+        ("line one\nline two\r\n\tline three", 6),
+        ("你好世界", 4),
+        ("你好，世界！", 4),
+        ("Hello 世界", 7),
+        ("你好 hello 123", 10),
+        ("abc123 !!!", 2),
+        ("a1 + b2 = c3", 5),
+        ("😀😀", 0),
+        ("hi 😀 3", 3),
+        ("café", 4),
+        ("１２３", 3),
+    ]
+    for text, expected in cases:
+        result = await stage._word_cnt(text)
+        assert type(result) is int
+        assert result == expected
+        assert result == _legacy_word_cnt(text)
