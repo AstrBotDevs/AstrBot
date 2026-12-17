@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import warnings
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
@@ -45,6 +45,9 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.trace import trace_execution
 
 if TYPE_CHECKING:
+    from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
+    from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
+    from astrbot.core.message.message_event_result import MessageChain
     from astrbot.core.star.context import Context
 
 
@@ -228,6 +231,52 @@ class AgentRun:
             return self._turn.steer(input)
 
 
+class _PluginBackgroundEvent(AgentWakeupEvent):
+    """Run a plugin task without emitting messages to its originating session."""
+
+    async def send(self, message: MessageChain) -> None:
+        """Suppress direct event delivery; the result remains queryable.
+
+        Args:
+            message: Message chain requested by a background hook.
+        """
+
+    async def send_streaming(
+        self, generator: AsyncGenerator[MessageChain], use_fallback: bool = False
+    ) -> None:
+        """Close the stream without producing or delivering output.
+
+        Args:
+            generator: Stream requested by a background hook.
+            use_fallback: Compatibility argument; neither mode delivers output.
+        """
+        await generator.aclose()
+
+
+_PLUGIN_SUBAGENT_FIELDS = (
+    "agent_id",
+    "name",
+    "runtime",
+    "sender",
+    "turn_id",
+    "state",
+    "task",
+    "created_at",
+    "started_at",
+    "finished_at",
+    "completed_steps",
+    "updated_at",
+    "result",
+    "error",
+    "cancel_requested",
+)
+
+
+def _plugin_subagent_snapshot(snapshot: dict) -> dict:
+    """Project a task snapshot onto the public plugin SDK contract."""
+    return {key: snapshot[key] for key in _PLUGIN_SUBAGENT_FIELDS if key in snapshot}
+
+
 class AgentService:
     """Core integration shared by programmatic agent callers."""
 
@@ -341,6 +390,182 @@ class AgentService:
         enabled = self.context.get_config(umo=umo).get("plugin_set", ["*"])
         event.plugins_name = None if enabled == ["*"] else list(enabled)
         return event
+
+    async def _background_caller(self) -> tuple[AstrAgentRuntime, SubAgentContext]:
+        """Bind a live plugin event to its existing native main conversation."""
+        from astrbot.core.agent.tool import ToolSet
+        from astrbot.core.astr_agent_runtime.runtime import AstrAgentRuntime
+        from astrbot.core.astr_agent_runtime.subagents.context import SubAgentContext
+        from astrbot.core.astr_agent_runtime.subagents.store import AgentScope
+
+        if self._closed:
+            raise RuntimeError("Agent service is unavailable")
+        event = current_message_event.get()
+        if (
+            event is None
+            or not event._execution_active
+            or isinstance(event, AgentWakeupEvent)
+        ):
+            raise ValueError("A live incoming plugin event is required")
+        umo = event.unified_msg_origin
+        cfg = self.context.get_config(umo=umo)
+        agent = cfg.get("agent", {})
+        limits = agent.get("config", {}).get("subagents", {})
+        runtime = self._runtimes.get("astrbot")
+        if (
+            agent.get("runtime", "astrbot") != "astrbot"
+            or not isinstance(runtime, AstrAgentRuntime)
+            or not limits.get("enabled", False)
+            or cfg.get("provider_settings", {}).get("enable") is False
+        ):
+            raise ValueError("Native background agents are disabled for this profile")
+        cid = await self.context.conversation_manager.get_curr_conversation_id(umo)
+        if not cid:
+            raise ValueError("An existing main conversation is required")
+        parent = await runtime.open_session(umo, session_id=cid)
+        current_id = await self.context.conversation_manager.get_curr_conversation_id(
+            umo
+        )
+        if self._closed:
+            raise RuntimeError("Agent service is unavailable")
+        if not event._execution_active or current_message_event.get() is not event:
+            raise ValueError("A live incoming plugin event is required")
+        if current_id != parent.id:
+            raise ValueError("The active main conversation changed")
+        return runtime, SubAgentContext(
+            context=self.context,
+            event=event,
+            permissions=AgentPermissions.from_event(event),
+            agent_session=AgentSessionRef("astrbot", parent.id),
+            _runtime=runtime,
+            subagent_scope=AgentScope(umo, parent.id),
+            delegable_tools=ToolSet(),
+            plugin_tools=ToolSet(),
+            plugin_skills=[],
+            send_to_user=False,
+            sdk_limits=deepcopy(limits),
+        )
+
+    async def spawn_subagent(self, *, text: str, name: str | None = None) -> dict:
+        """Submit a text task without running or waking the main agent.
+
+        Args:
+            text: Nonempty task prompt.
+            name: Optional nonempty display name for the worker.
+
+        Returns:
+            Initial task snapshot including `agent_id` and `state`.
+            The worker may still be queued when this returns.
+
+        Raises:
+            ValueError: If the prompt or name is invalid, there is no
+                live incoming message with a sender ID, native
+                subagents are unavailable for the profile, or the main
+                conversation is missing or changes during admission.
+            RuntimeError: If the agent service is closed or the plugin task queue
+                is full (`queue_full`).
+            PermissionError: If called from a subagent execution.
+        """
+        from astrbot.core.astr_agent_runtime.subagents.context import (
+            in_subagent_execution,
+        )
+
+        if in_subagent_execution.get():
+            raise PermissionError("Subagents cannot create background subagents")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Nonempty task text is required")
+        runtime, caller = await self._background_caller()
+        source = caller.event
+        if active_event_registry.get_background_stop_signal(source).is_set():
+            raise ValueError("Cannot use subagents after the session was stopped")
+        permissions = AgentPermissions.from_event(source)
+        event = _PluginBackgroundEvent(
+            context=self.context,
+            session=MessageSession.from_str(source.unified_msg_origin),
+            platform_meta=source.platform_meta,
+            prompt=text,
+            source="plugin",
+            role=permissions.role.value,
+        )
+        event.message_obj.sender.user_id = source.get_sender_id()
+        event.message_obj.sender.nickname = source.get_sender_name()
+        event.message_obj.self_id = source.get_self_id()
+        event.message_obj.group_id = source.get_group_id()
+        event.plugins_name = (
+            None if source.plugins_name is None else list(source.plugins_name)
+        )
+        persona_id = source.get_extra("_trace_persona_id")
+        if isinstance(persona_id, str):
+            event.set_extra("_trace_persona_id", persona_id)
+        snapshot = await runtime.spawn_agent(
+            replace(caller, event=event, permissions=permissions),
+            [{"type": "plain", "text": text}],
+            name=name,
+        )
+        return _plugin_subagent_snapshot(snapshot)
+
+    async def list_subagents(self) -> list[dict]:
+        """List tasks in the current native conversation.
+
+        Returns:
+            Task metadata and state snapshots, without result text.
+
+        Raises:
+            ValueError: If there is no live incoming message, native
+                subagents are unavailable for the profile, or the main
+                conversation is missing or changes during admission.
+            RuntimeError: If the agent service is closed.
+        """
+        runtime, caller = await self._background_caller()
+        return [
+            _plugin_subagent_snapshot(snapshot)
+            for snapshot in runtime.subagents.list(caller)
+        ]
+
+    async def get_subagent_result(self, agent_id: str) -> dict:
+        """Read task state and result without acknowledging delivery.
+
+        Args:
+            agent_id: Task ID returned by `spawn_subagent` or `list_subagents`.
+
+        Returns:
+            Current task snapshot, including result text or an error when
+            available. Reading does not change the native delivery state.
+
+        Raises:
+            ValueError: If there is no live incoming message, native
+                subagents are unavailable for the profile, or the main
+                conversation is missing or changes during admission. Also raised if
+                the agent ID is unknown in the current conversation.
+            RuntimeError: If the agent service is closed.
+        """
+        runtime, caller = await self._background_caller()
+        return _plugin_subagent_snapshot(
+            runtime.subagents.inspect_result(caller, agent_id)
+        )
+
+    async def cancel_subagent(self, agent_id: str) -> dict:
+        """Cancel a plugin task started by the current sender without deleting it.
+
+        Args:
+            agent_id: Task ID returned by `spawn_subagent` or `list_subagents`.
+
+        Returns:
+            The resulting task snapshot with `cancel_requested`. If the task
+            was already terminal, use `state` to read its actual outcome.
+
+        Raises:
+            ValueError: If there is no live incoming message, native
+                subagents are unavailable for the profile, or the main
+                conversation is missing or changes during admission. Also raised if
+                the agent ID is unknown in the current conversation.
+            PermissionError: If the task was not started by the current sender
+                through the plugin API.
+            RuntimeError: If the agent service is closed.
+        """
+        runtime, caller = await self._background_caller()
+        snapshot = await runtime.subagents.cancel(caller, agent_id)
+        return _plugin_subagent_snapshot(snapshot)
 
     async def run_turn(
         self,

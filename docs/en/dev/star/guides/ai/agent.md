@@ -332,3 +332,51 @@ async def test(self, event: AstrMessageEvent):
     yield event.plain_result(llm_resp.completion_text)
 ```
 
+### Manage native background tasks from a plugin
+
+Call these methods from a live incoming message handler when the profile
+uses the native AstrBot runtime with subagents enabled. The current message
+must have an existing main conversation. Core binds all operations to that
+conversation; there is no target conversation or caller override.
+
+- `spawn_subagent(text=..., name=...)` returns an accepted task snapshot with
+  `agent_id` without waiting for the worker's response.
+- `list_subagents()` lists visible tasks and their current states.
+- `get_subagent_result(agent_id)` reads the state and any available result
+  without acknowledging or changing native result delivery.
+- `cancel_subagent(agent_id)` cancels a task started through the plugin API by
+  the current message sender, without deleting its record. Another member in
+  the same conversation can still list the task and read its result but
+  cannot cancel it.
+
+All four methods use the same public task fields: `agent_id`, `name`, `runtime`, `sender`,
+`turn_id`, `state`, `task`, `created_at`, `started_at`,
+`finished_at`, `completed_steps`, `updated_at`. Listing returns a list of these
+snapshots. Reading or cancelling also includes `result` and `error`; cancelling
+adds `cancel_requested`. Internal routing IDs and delivery receipts are not returned.
+
+These text-only tasks reuse the native worker queue and concurrency limits.
+Each unified message origin (UMO) can have up to 32 queued plugin submissions,
+excluding tasks that have started or ended. A full queue raises
+`RuntimeError` with a `queue_full` prefix and does not create a task.
+They are not given tools or skills and do not wake the parent when they finish.
+The worker uses a separate event. Ending the incoming handler with
+`event.stop_event()` does not cancel an accepted task, and background hooks
+cannot deliver messages through the worker event. Use `cancel_subagent()` to
+cancel a task explicitly. A subagent cannot call `spawn_subagent()`.
+Read the result in a later message handler in the same conversation. Visibility
+follows the native conversation boundary, not per-member access in a shared
+group conversation. Calls made outside an incoming message handler, including
+standalone web requests and timers, are not supported.
+
+```python
+@filter.command("background")
+async def background(self, event: AstrMessageEvent, text: str):
+    task = await self.context.agent.spawn_subagent(text=text)
+    yield event.plain_result(task["agent_id"])
+
+@filter.command("background_status")
+async def background_status(self, event: AstrMessageEvent, agent_id: str):
+    task = await self.context.agent.get_subagent_result(agent_id)
+    yield event.plain_result(task.get("result") or task["state"])
+```

@@ -55,6 +55,33 @@ async def test_native_followup_preserves_internal_turn_boundaries_after_restore(
 
 
 @pytest.mark.asyncio
+async def test_native_agent_still_accepts_followup_after_completion(environment):
+    env = environment
+    selected = await env.save_agent("worker")
+    env.provider.text_chat.side_effect = [
+        LLMResponse(role="assistant", completion_text="Initial result"),
+        LLMResponse(role="assistant", completion_text="Follow-up result"),
+    ]
+    task = await env.service.spawn(
+        env.root, [{"type": "plain", "text": "Initial"}], config_id=selected.config_id
+    )
+    agent_id = task["agent_id"]
+    initial = await env.service.wait(env.root, [agent_id], 2000, "all")
+    assert initial["agents"][0]["state"] == "completed"
+
+    accepted = await env.service.send(
+        env.root, agent_id, [{"type": "plain", "text": "Continue"}]
+    )
+
+    assert accepted["accepted"] is True
+    completed = await env.service.wait(env.root, [agent_id], 2000, "all")
+    assert completed["agents"][0]["state"] == "completed"
+    assert env.provider.text_chat.await_count == 2
+    record = env.store.get(agent_id, env.scope)
+    assert record.describe(result=True)["result"] == "Follow-up result"
+
+
+@pytest.mark.asyncio
 async def test_native_subagent_journal_is_scoped_to_umo(environment):
     """Allow delegated restores within the UMO and keep them out of main listings."""
     env = environment

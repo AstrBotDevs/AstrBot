@@ -333,3 +333,40 @@ async def test(self, event: AstrMessageEvent):
     yield event.plain_result(llm_resp.completion_text)
 ```
 
+### 在插件中管理原生后台任务
+
+在收到平台消息的处理函数中调用这些方法。当前配置必须使用 AstrBot 原生运行时并开启子代理，
+同时当前消息必须已有主会话。框架从消息绑定会话和调用身份，不接受调用方指定其他会话。
+
+- `spawn_subagent(text=..., name=...)` 提交任务，返回包含 `agent_id` 的快照，不等待模型回复。
+- `list_subagents()` 列出当前会话可见的任务及状态。
+- `get_subagent_result(agent_id)` 读取状态及已有结果，不改动原生结果投递状态。
+- `cancel_subagent(agent_id)` 仅允许当前消息发送者取消自己通过插件 API 发起的任务，并保留任务记录。
+  同一会话的其他成员仍可列出任务和读取结果，但不能取消。
+
+四个方法使用相同的公开任务字段：`agent_id`、`name`、`runtime`、`sender`、
+`turn_id`、`state`、`task`、`created_at`、`started_at`、
+`finished_at`、`completed_steps`、`updated_at`。列表返回这些快照组成的列表。
+读取和取消还返回 `result`、`error`；取消额外返回 `cancel_requested`。
+不会返回内部路由标识或投递对账标记。
+
+后台任务只接受文本，不开放工具和技能，沿用原生任务队列和并发限制，结束后也不会主动唤醒主会话。
+每个统一消息来源（UMO）最多可排队 32 个插件提交的任务，不计已开始或已结束的任务。
+队列满时抛出以 `queue_full` 开头的 `RuntimeError`，不创建任务。
+任务使用独立的后台事件。入站处理函数调用 `event.stop_event()` 不会取消已受理的任务，
+后台 Hook 也不能通过该后台事件发送消息。如需显式取消，请调用 `cancel_subagent()`。
+子代理不能调用 `spawn_subagent()`。
+可在同一会话的后续消息处理函数中读取结果。群聊可见性按原生会话隔离，不是按群成员单独隔离。
+不支持在消息处理之外调用，例如独立 Web 请求和定时任务。
+
+```python
+@filter.command("background")
+async def background(self, event: AstrMessageEvent, text: str):
+    task = await self.context.agent.spawn_subagent(text=text)
+    yield event.plain_result(task["agent_id"])
+
+@filter.command("background_status")
+async def background_status(self, event: AstrMessageEvent, agent_id: str):
+    task = await self.context.agent.get_subagent_result(agent_id)
+    yield event.plain_result(task.get("result") or task["state"])
+```
