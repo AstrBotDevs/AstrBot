@@ -187,7 +187,8 @@ class KBHelper:
                 rp = await self.get_rp()
             except Exception as e:
                 logger.warning(
-                    f"知识库 {self.kb.kb_name}({self.kb.kb_id}) 初始化重排序能力失败，将跳过重排序: {e}",
+                    f"Failed to initialize reranking for knowledge base "
+                    f"{self.kb.kb_id}: {type(e).__name__}",
                 )
 
             # Reloading a provider can replace its instance without changing its ID.
