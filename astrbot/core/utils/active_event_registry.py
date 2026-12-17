@@ -179,10 +179,26 @@ class ActiveEventRegistry:
             platform_id: Exact adapter instance whose data is being removed.
         """
         tasks = []
-        registered = {event.unified_msg_origin for event in self._agent_stop_callbacks}
+        registered = {
+            event.unified_msg_origin
+            for event in self._agent_stop_callbacks
+            if getattr(event, "targetless", False) is not True
+        }
         for umo in set(self._events) | set(self._background_tasks) | registered:
-            if umo.partition(":")[0] == platform_id:
-                tasks.extend(self._background_tasks.get(umo, {}))
+            if umo.partition(":")[0] != platform_id:
+                continue
+            owned_events = [
+                e
+                for e in self._events.get(umo, ())
+                if getattr(e, "targetless", False) is not True
+            ]
+            owned_bg = [
+                t
+                for t, e in self._background_tasks.get(umo, {}).items()
+                if getattr(e, "targetless", False) is not True
+            ]
+            if owned_events or owned_bg or umo in registered:
+                tasks.extend(owned_bg)
                 self.stop_all(umo)
         await asyncio.gather(*tasks, return_exceptions=True)
 
