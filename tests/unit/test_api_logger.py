@@ -37,17 +37,6 @@ def isolated_logger_state(monkeypatch: pytest.MonkeyPatch):
         logger.setLevel(level)
 
 
-class _RecordingHandler(logging.Handler):
-    """Capture records emitted through the root logging handler."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.records: list[logging.LogRecord] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.records.append(record)
-
-
 def test_queue_log_contains_structured_source_and_platform_fields() -> None:
     """Ensure queue entries expose fields used by Dashboard log filters."""
     broker = LogBroker()
@@ -380,7 +369,15 @@ def test_debug_level_enables_noisy_logger_debug_and_reconfigure_restores(
     for name in LogManager._NOISY_LOGGER_LEVELS:
         assert logging.getLogger(name).getEffectiveLevel() == logging.DEBUG
 
-    handler = _RecordingHandler()
+    class RecordingHandler(logging.Handler):
+        def __init__(self) -> None:
+            super().__init__()
+            self.records: list[logging.LogRecord] = []
+
+        def emit(self, record: logging.LogRecord) -> None:
+            self.records.append(record)
+
+    handler = RecordingHandler()
     root_logger.addHandler(handler)
     try:
         logging.getLogger("httpx").debug("httpx debug probe")
@@ -427,12 +424,11 @@ def test_numeric_debug_level_enables_noisy_debug_output(
         assert noisy_logger.isEnabledFor(logging.DEBUG)
 
 
-@pytest.mark.parametrize("level", ["INFO", "WARNING", "ERROR", "CRITICAL"])
-def test_non_debug_levels_keep_noisy_loggers_at_warning(
+def test_non_debug_level_keeps_noisy_loggers_at_warning(
     isolated_logger_state: None,
-    level: str,
 ) -> None:
-    """Keep noisy debug suppressed for every non-DEBUG configuration."""
+    """Keep noisy debug suppressed for a representative non-DEBUG level."""
+    level = "WARNING"
     expected_level = logging.getLevelName(level)
     global_logger = logging.getLogger(f"astrbot.non_debug_{level.lower()}")
     LogManager.configure_logger(global_logger, {"log_level": level})

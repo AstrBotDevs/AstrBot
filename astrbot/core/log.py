@@ -393,6 +393,7 @@ class LogManager:
     _plugin_level_overrides: dict[str, str] | None = None
     _log_broker: "LogBroker | None" = None
     _configured_level: int | None = None
+    _log_level_lock = threading.RLock()
     _NOISY_LOGGER_LEVELS: dict[str, int] = {
         "aiosqlite": logging.WARNING,
         "filelock": logging.WARNING,
@@ -459,7 +460,8 @@ class LogManager:
             handler = _LoguruInterceptHandler()
             setattr(handler, cls._LOGGER_HANDLER_FLAG, True)
             root_logger.addHandler(handler)
-        cls._apply_log_level(cls._configured_level)
+        with cls._log_level_lock:
+            cls._apply_log_level(cls._configured_level)
 
     @classmethod
     def _apply_log_level(cls, configured_level: int | None) -> None:
@@ -744,8 +746,9 @@ class LogManager:
             except Exception:
                 pass
 
-            cls._configured_level = logger.level
-            cls._apply_log_level(cls._configured_level)
+            with cls._log_level_lock:
+                cls._configured_level = logger.level
+                cls._apply_log_level(cls._configured_level)
 
             # Plugin loggers without an explicit override follow the global level.
             plugin_level = logger.level
