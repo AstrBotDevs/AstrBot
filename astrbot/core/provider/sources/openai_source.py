@@ -1585,6 +1585,7 @@ class ProviderOpenAIOfficial(Provider):
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
+        purpose = kwargs.pop("purpose", None)
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
             image_urls,
@@ -1621,6 +1622,8 @@ class ProviderOpenAIOfficial(Provider):
                 )
                 break
             except Exception as e:
+                if purpose == "compaction":
+                    raise
                 last_exception = e
                 (
                     success,

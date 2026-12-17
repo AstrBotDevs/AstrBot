@@ -272,6 +272,50 @@ class TestContextManager:
         assert len(result) == 2
 
     @pytest.mark.asyncio
+    async def test_single_tool_batch_keeps_unseen_image_and_steering(self):
+        """A text-only summary must not consume input the chat model has yet to see."""
+        provider = MockProvider()
+        provider.provider_config["modalities"] = ["text", "tool_use"]
+        manager = ContextManager(
+            ContextConfig(
+                max_context_tokens=500,
+                llm_compress_provider=provider,
+                llm_compress_keep_recent_ratio=0,
+            )
+        )
+        history = [
+            Message(role="user", content="Read this file."),
+            Message(
+                role="assistant",
+                tool_calls=[
+                    ToolCall(
+                        id="call_1",
+                        function=ToolCall.FunctionBody(name="read", arguments="{}"),
+                    )
+                ],
+            ),
+            Message(role="tool", tool_call_id="call_1", content="x" * 3000),
+        ]
+        image = Message(
+            role="user",
+            content=[
+                ImageURLPart(
+                    image_url=ImageURLPart.ImageURL(url="data:image/png;base64,AA")
+                )
+            ],
+        )
+        steer = Message(role="user", content="Read only the highlighted section.")
+        image._turn_continuation = steer._turn_continuation = True
+
+        result = await manager.process([*history, image, steer])
+
+        assert result[-2:] == [image, steer]
+        summary_input = provider.last_text_chat_kwargs["contexts"]
+        assert summary_input[2]["tool_call_id"] == "call_1"
+        assert "[Image]" not in str(summary_input)
+        assert steer.content not in str(summary_input)
+
+    @pytest.mark.asyncio
     async def test_llm_compressor_preserves_active_user_request(self):
         from astrbot.core.agent.context.compressor import LLMSummaryCompressor
 

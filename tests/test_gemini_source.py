@@ -322,6 +322,40 @@ def streaming_provider(provider: ProviderGoogleGenAI) -> ProviderGoogleGenAI:
     return provider
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        (429, "summary quota exhausted"),
+        (400, "Developer instruction is not enabled"),
+        (None, "RECITATION"),
+    ],
+)
+async def test_summary_preserves_gemini_error(streaming_provider, code, message):
+    from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+    from astrbot.core.agent.message import Message
+
+    provider = streaming_provider
+    provider.api_keys = [provider.chosen_api_key]
+    failure = (
+        gemini_source.APIError(code, {"error": {"message": message}})
+        if code
+        else types.GenerateContentResponse(
+            candidates=[types.Candidate(finish_reason=types.FinishReason.RECITATION)]
+        )
+    )
+    query = AsyncMock(side_effect=[failure, AssertionError("Unexpected summary retry")])
+    provider.client.models.generate_content = query
+    messages = [
+        Message(role="user", content="Earlier task"),
+        Message(role="assistant", content="Done"),
+        Message(role="user", content="Continue"),
+    ]
+    with pytest.raises(RuntimeError, match=message):
+        await LLMSummaryCompressor(provider)(messages)
+    query.assert_awaited_once()
+
+
 async def _drain_gemini_stream(
     provider: ProviderGoogleGenAI,
     monkeypatch: pytest.MonkeyPatch,

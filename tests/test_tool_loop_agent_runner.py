@@ -529,6 +529,45 @@ def runner():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["prompt", "tool"])
+@pytest.mark.parametrize("added_tokens", [395, 396])
+async def test_compression_counts_only_messages_after_reported_usage(
+    runner, provider_request, mock_hooks, source, added_tokens
+):
+    """A new prompt or tool result can push 15 reported tokens past 82% of 500."""
+    text = "x" * ((added_tokens * 10 + 2) // 3)
+    provider_request.contexts = [
+        {"role": "user", "content": "Earlier task"},
+        {"role": "assistant", "content": "Done"},
+    ]
+    provider_request.conversation = SimpleNamespace(cid="test", token_usage=15)
+    if source == "prompt":
+        provider_request.prompt = text
+        provider_request.func_tool = None
+    chat = SingleToolThenFinalProvider("test_tool")
+    summary = MockErrProvider()
+    await runner.reset(
+        provider=chat,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=LargeTextToolExecutor(text),
+        agent_hooks=mock_hooks,
+        max_context_tokens=500,
+        llm_compress_provider=summary,
+    )
+
+    if added_tokens == 395:
+        await collect_events(runner.step_until_done(3))
+        assert summary.call_count == 0
+        assert chat.call_count == (1 if source == "prompt" else 2)
+    else:
+        with pytest.raises(RuntimeError, match="primary provider returned error"):
+            await collect_events(runner.step_until_done(3))
+        assert summary.call_count == 1
+        assert chat.call_count == (0 if source == "prompt" else 1)
+
+
+@pytest.mark.asyncio
 async def test_summary_error_stops_before_chat_and_preserves_context(
     runner, mock_provider, mock_tool_executor, mock_hooks
 ):

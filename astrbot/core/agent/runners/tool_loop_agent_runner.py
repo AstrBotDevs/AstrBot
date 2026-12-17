@@ -330,7 +330,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         self.provider = provider
         self._primary_provider = provider
-        self._trusted_token_usage_valid = True
         self.fallback_providers: list[Provider] = []
         self._fallback_context_limits: dict[str, int] = {
             str(provider_id): limit
@@ -374,6 +373,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         # append existing messages in the run context
         messages = load_messages(request.contexts or [])
+        if request.system_prompt:
+            messages.insert(
+                0,
+                Message(role="system", content=request.system_prompt),
+            )
+        # The previous report covers history and the system prompt.
+        self._usage_prefix_length: int | None = len(messages)
         if (
             request.prompt is not None
             or request.image_urls
@@ -382,11 +388,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         ):
             m = await self._assemble_request_context_for_provider(request)
             messages.append(Message.model_validate(m))
-        if request.system_prompt:
-            messages.insert(
-                0,
-                Message(role="system", content=request.system_prompt),
-            )
         self.run_context.messages = messages
 
         self.stats = AgentStats()
@@ -1347,10 +1348,20 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         await self._append_pending_follow_ups()
 
         # Process request-time context before sending it to the provider.
-        raw_token_usage = (
-            self.req.conversation.token_usage if self.req.conversation else 0
-        )
-        token_usage = raw_token_usage if self._trusted_token_usage_valid else 0
+        token_usage = 0
+        prefix = self._usage_prefix_length
+        if (
+            self.req.conversation
+            and self.req.conversation.token_usage > 0
+            and prefix is not None
+            and prefix <= len(self.run_context.messages)
+        ):
+            token_usage = self.req.conversation.token_usage
+            # Count only new input, tool results and follow-ups since that report.
+            if prefix < len(self.run_context.messages):
+                token_usage += self.request_context_manager.token_counter.count_tokens(
+                    self.run_context.messages[prefix:]
+                )
         self._simple_print_message_role("[BefCompact]", self.run_context.messages)
         previous_messages = self.run_context.messages
         previous_snapshot = list(previous_messages)
@@ -1370,17 +1381,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             or self.request_context_manager.revision != context_revision
         )
         if processed_messages != previous_snapshot:
-            self._trusted_token_usage_valid = False
+            self._usage_prefix_length = None
+            token_usage = 0
         if self._conversation_event_sink is not None and compacted:
             yield self._context_response(reason="compaction", origin="system")
         self._simple_print_message_role("[AftCompact]", self.run_context.messages)
 
         async with aclosing(
-            self._iter_llm_responses_with_fallback(
-                trusted_token_usage=(
-                    raw_token_usage if self._trusted_token_usage_valid else 0
-                )
-            )
+            self._iter_llm_responses_with_fallback(trusted_token_usage=token_usage)
         ) as responses:
             async for llm_response in responses:
                 if llm_response.is_chunk:
@@ -1435,10 +1443,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 # Chunk responses have already continued above. A missing usage report
                 # means the latest context occupancy is unknown.
                 self.stats.current_context_tokens = 0
+                self._usage_prefix_length = None
                 if llm_response.usage:
-                    # Keep cumulative usage for billing and expose the latest request
-                    # input separately for context-window occupancy displays.
-                    self._trusted_token_usage_valid = True
+                    # Usage includes the assistant response about to be appended.
+                    self._usage_prefix_length = len(self.run_context.messages) + 1
                     self.stats.token_usage += llm_response.usage
                     self.stats.current_context_tokens = llm_response.usage.input
                     if self.req.conversation:

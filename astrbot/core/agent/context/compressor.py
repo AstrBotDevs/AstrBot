@@ -246,6 +246,14 @@ class LLMSummaryCompressor:
                     [*old_rounds, prefix],
                     [[*keep, *active[tail_start:]]],
                 )
+            elif active and active[-1] is not trailing:
+                # Keep images, steering and budget notices that arrived after the
+                # only tool batch. The chat model has not seen them yet.
+                end = len(active)
+                while end and active[end - 1] is not trailing:
+                    end -= 1
+                old_rounds = [*old_rounds, active[:end]]
+                recent_rounds = [active[end:]]
             else:
                 old_rounds, recent_rounds = message_rounds, []
             if not _has_summarizable(old_rounds):
@@ -294,6 +302,7 @@ class LLMSummaryCompressor:
             response = await self.provider.text_chat(
                 contexts=sanitized_summary_contexts,
                 request_max_retries=1,
+                purpose="compaction",
             )
             summary_content = (response.completion_text or "").strip()
             if response.role == "err":
