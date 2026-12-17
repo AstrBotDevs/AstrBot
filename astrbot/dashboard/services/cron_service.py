@@ -148,7 +148,7 @@ class CronService:
                 updates["timezone"] = str(timezone_name).strip() or None
 
             if job.job_type == "active_agent":
-                self._merge_active_agent_updates(job, payload, updates)
+                self._merge_active_agent_updates(payload, updates)
             else:
                 self._merge_generic_updates(payload, updates)
 
@@ -205,97 +205,37 @@ class CronService:
         except Exception as exc:
             raise CronServiceError("run_at must be ISO datetime") from exc
 
-    def _merge_active_agent_updates(self, job, payload: dict, updates: dict) -> None:
-        merged_payload = dict(job.payload) if isinstance(job.payload, dict) else {}
-        if "payload" in payload and isinstance(payload.get("payload"), dict):
-            merged_payload.update(payload["payload"])
-
+    def _merge_active_agent_updates(self, payload: dict, updates: dict) -> None:
+        # The initial read identifies the job type only. The manager merges
+        # these fields with the latest payload while holding its update lock.
+        patch = (
+            dict(payload["payload"]) if isinstance(payload.get("payload"), dict) else {}
+        )
         if "session" in payload:
-            session = str(payload.get("session") or "").strip()
-            if session:
-                merged_payload["session"] = session
-            else:
-                merged_payload.pop("session", None)
+            patch["session"] = str(payload.get("session") or "").strip() or None
 
-        self._merge_note(payload, job, merged_payload, updates)
-
-        next_run_once = (
-            bool(payload.get("run_once"))
-            if "run_once" in payload
-            else bool(job.run_once)
-        )
-        next_cron_expression = (
-            payload.get("cron_expression")
-            if "cron_expression" in payload
-            else job.cron_expression
-        )
-        if next_cron_expression is not None:
-            next_cron_expression = str(next_cron_expression).strip() or None
-
-        run_at_raw = (
-            payload.get("run_at")
-            if "run_at" in payload
-            else merged_payload.get("run_at")
-        )
-        run_at_iso = self._normalize_run_at_iso(run_at_raw)
-        next_interval_seconds = (
-            payload["interval_seconds"]
-            if "interval_seconds" in payload
-            else job.interval_seconds
-        )
-
-        if next_interval_seconds is not None:
-            if next_run_once or next_cron_expression or run_at_iso:
-                raise CronServiceError(
-                    "interval cannot be combined with cron or run_at"
-                )
-            merged_payload.pop("run_at", None)
-        elif next_run_once:
-            if not run_at_iso:
-                raise CronServiceError("run_at is required when run_once=true")
-            next_cron_expression = None
-            merged_payload["run_at"] = run_at_iso
-        else:
-            if not next_cron_expression:
-                raise CronServiceError(
-                    "cron_expression or interval_seconds is required when run_once=false"
-                )
-            merged_payload.pop("run_at", None)
-
-        updates["run_once"] = next_run_once
-        updates["cron_expression"] = next_cron_expression
-        updates["interval_seconds"] = next_interval_seconds
-        updates["payload"] = merged_payload
-
-    @staticmethod
-    def _merge_note(
-        payload: dict,
-        job,
-        merged_payload: dict,
-        updates: dict,
-    ) -> None:
-        note_updated = False
-        if "note" in payload:
-            note = str(payload.get("note") or "").strip()
+        if "note" in payload or "description" in payload:
+            key = "note" if "note" in payload else "description"
+            note = str(payload.get(key) or "").strip()
             if not note:
-                raise CronServiceError("note cannot be empty")
-            merged_payload["note"] = note
+                raise CronServiceError(f"{key} cannot be empty")
+            patch["note"] = note
             updates["description"] = note
-            note_updated = True
-        elif "description" in payload:
-            description = str(payload.get("description") or "").strip()
-            if not description:
-                raise CronServiceError("description cannot be empty")
-            updates["description"] = description
-            merged_payload["note"] = description
-            note_updated = True
 
-        if not note_updated and updates.get("description") is None:
-            existing_note = str(
-                merged_payload.get("note") or job.description or ""
-            ).strip()
-            if existing_note:
-                merged_payload["note"] = existing_note
+        if "run_at" in payload or "run_at" in patch:
+            patch["run_at"] = self._normalize_run_at_iso(
+                payload.get("run_at", patch.get("run_at"))
+            )
+        if patch:
+            updates["payload_patch"] = patch
+        if "run_once" in payload:
+            updates["run_once"] = bool(payload["run_once"])
+        if "cron_expression" in payload:
+            updates["cron_expression"] = (
+                str(payload["cron_expression"] or "").strip() or None
+            )
+        if "interval_seconds" in payload:
+            updates["interval_seconds"] = payload["interval_seconds"]
 
     @staticmethod
     def _merge_generic_updates(payload: dict, updates: dict) -> None:

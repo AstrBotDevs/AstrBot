@@ -171,6 +171,68 @@ async def test_interval_persistence_edits_and_restart(interval_store):
 
 
 @pytest.mark.parametrize(
+    "change",
+    [
+        {"interval_seconds": 3600},
+        {
+            "interval_seconds": None,
+            "run_once": True,
+            "run_at": "2099-01-01T09:00:00+00:00",
+        },
+    ],
+)
+@pytest.mark.asyncio
+async def test_rename_preserves_concurrent_schedule_change(
+    interval_store, monkeypatch, change
+):
+    """Resume a stale rename after a new interval or one-shot deadline commits.
+
+    Args:
+        interval_store: Real database, scheduler, and service.
+        monkeypatch: Fixture used to pause the rename after its first read.
+        change: Schedule update to commit while the rename is paused.
+    """
+    db, manager, service = interval_store
+    created = await service.create_job({"name": "Reminder", "interval_seconds": 2400})
+    job_id = created["job_id"]
+    get_job = db.get_cron_job
+    read = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def pause_first_read(job_id):
+        job = await get_job(job_id)
+        if not read.is_set():
+            read.set()
+            await resume.wait()
+        return job
+
+    monkeypatch.setattr(db, "get_cron_job", pause_first_read)
+    async with asyncio.timeout(5):
+        rename = asyncio.create_task(service.update_job(job_id, {"name": "Renamed"}))
+        try:
+            await read.wait()
+            changed = await service.update_job(job_id, {**change, "note": "New note"})
+            next_run = manager.get_next_run_time(job_id)
+        finally:
+            resume.set()
+            await rename
+
+    stored = await db.get_cron_job(job_id)
+    assert stored.name == "Renamed"
+    assert stored.interval_seconds == change["interval_seconds"]
+    if change["interval_seconds"] is not None:
+        anchor = datetime.fromisoformat(changed["interval_anchor_at"])
+        assert stored.interval_anchor_at.replace(tzinfo=UTC) == anchor
+        assert next_run == anchor + timedelta(hours=1)
+    else:
+        assert stored.interval_anchor_at is None
+        assert stored.run_once and stored.payload["run_at"] == change["run_at"]
+        assert next_run == datetime.fromisoformat(change["run_at"])
+    assert stored.payload["note"] == "New note"
+    assert manager.get_next_run_time(job_id) == next_run
+
+
+@pytest.mark.parametrize(
     ("switch", "trigger_type"),
     [
         ({"cron_expression": "0 9 * * *"}, CronTrigger),
@@ -209,11 +271,14 @@ async def test_future_task_tool_edits_interval_job(
     )
     tool = FutureTaskTool()
 
-    result = await tool.call(context, action="edit", job_id=job_id, name="Renamed")
+    result = await tool.call(
+        context, action="edit", job_id=job_id, name="Renamed", note="New note"
+    )
     assert result == f"Updated future task {job_id} (Renamed)."
     stored = await db.get_cron_job(job_id)
     assert stored.interval_seconds == 2400
     assert stored.interval_anchor_at == anchor
+    assert stored.payload == {**job.payload, "note": "New note"}
     assert manager.get_next_run_time(job_id) == next_run
 
     result = await tool.call(context, action="edit", job_id=job_id, **switch)

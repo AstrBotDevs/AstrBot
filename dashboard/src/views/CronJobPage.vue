@@ -417,6 +417,7 @@ const platformDialog = ref(false);
 const createDialog = ref(false);
 const creating = ref(false);
 const editingJobId = ref("");
+let originalPayload: Record<string, unknown> = {};
 const runningJobIds = ref(new Set<string>());
 const NO_DELIVERY_TARGET_FILTER = "__astrbot_no_delivery_target__";
 type ScheduleMode =
@@ -795,6 +796,7 @@ function openEdit(job: any) {
     timezone: job.timezone || "",
     enabled: job.enabled !== false,
   };
+  originalPayload = buildPayload();
   createDialog.value = true;
 }
 
@@ -1073,10 +1075,13 @@ async function updateJob() {
 
   creating.value = true;
   try {
-    const payload = {
-      ...buildPayload(),
-      description: newJob.value.note,
-    };
+    // Compare normalized form values so a rename never replays an old schedule.
+    const payload = Object.fromEntries(
+      Object.entries(buildPayload()).filter(
+        ([key, value]) => value !== originalPayload[key],
+      ),
+    );
+    if ("note" in payload) payload.description = payload.note;
     const res = await cronApi.update(editingJobId.value, payload);
     if (res.data.status === "ok") {
       toast(tm("messages.updateSuccess"));

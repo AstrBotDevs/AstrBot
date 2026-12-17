@@ -12,14 +12,24 @@ function setup() {
   const names = new Set([
     "buildPayload", "buildCronExpression", "readScheduleFromJob",
     "validateScheduleFields", "scheduleProductLabel", "parseTimeParts",
-    "padTimePart", "isCronTime",
+    "padTimePart", "isCronTime", "openEdit", "updateJob", "validateJobForm",
+    "toDatetimeLocalValue", "resetNewJob",
   ]);
   const definitions = ast.statements.filter(
     (node) => ts.isFunctionDeclaration(node) && names.has(node.name.text),
   );
   assert.equal(definitions.length, names.size);
   const warnings = [];
+  const patches = [];
   const context = vm.createContext({
+    editingJobId: { value: "" }, createDialog: {}, creating: {}, originalPayload: {},
+    cronApi: {
+      async update(id, patch) {
+        patches.push({ ...patch });
+        return { data: { status: "ok" } };
+      },
+    },
+    loadJobs: async () => {},
     newJob: { value: {
       schedule_mode: "interval", interval_value: 40, interval_unit: "minutes",
       name: "Reminder", note: "Reminder note", cron_expression: "",
@@ -36,8 +46,22 @@ function setup() {
     definitions.map((node) => node.getText(ast)).join("\n"),
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
   ).outputText, context);
-  return { context, form: context.newJob.value, warnings };
+  return { context, form: context.newJob.value, warnings, patches };
 }
+
+test("a rename omits the original schedule and switching to Cron clears the interval", async () => {
+  const { context, patches } = setup();
+  const job = { ...context.buildPayload(), job_id: "job-1" };
+  context.openEdit(job);
+  context.newJob.value.name = "Renamed";
+  await context.updateJob();
+  assert.deepEqual(patches[0], { name: "Renamed" });
+
+  context.openEdit(job);
+  context.newJob.value.schedule_mode = "daily";
+  await context.updateJob();
+  assert.deepEqual(patches[1], { cron_expression: "0 9 * * *", interval_seconds: null });
+});
 
 for (const [value, unit, seconds] of [
   [40, "minutes", 2400], [60, "minutes", 3600], [24, "hours", 86400],

@@ -236,29 +236,84 @@ class CronJobManager:
             self._schedule_job(job)
         return job
 
-    async def update_job(self, job_id: str, **kwargs) -> CronJob | None:
-        current_job = await self.db.get_cron_job(job_id)
-        if not current_job:
-            return None
-        if (
-            "interval_seconds" in kwargs
-            and kwargs["interval_seconds"] != current_job.interval_seconds
-        ):
-            kwargs["interval_anchor_at"] = (
-                datetime.now(UTC) if kwargs["interval_seconds"] is not None else None
-            )
-        candidate = current_job.model_copy(update=kwargs)
-        if candidate.enabled or candidate.interval_seconds is not None:
-            # Invalid edits must not overwrite the durable job or remove its
-            # working schedule. Disabled legacy jobs can still be corrected.
-            self._build_trigger(candidate)
-        job = await self.db.update_cron_job(job_id, **kwargs)
-        if not job:
-            return None
-        self._remove_scheduled(job_id)
-        if job.enabled:
-            self._schedule_job(job)
-        return job
+    async def update_job(
+        self, job_id: str, *, payload_patch: dict | None = None, **kwargs
+    ) -> CronJob | None:
+        """Apply a partial edit to the latest job and its live schedule together.
+
+        Args:
+            job_id: Job to edit.
+            payload_patch: Individual payload fields to merge. A null session
+                or run_at clears that field.
+            **kwargs: Explicit job fields, including any schedule changes.
+
+        Returns:
+            The updated job, or None if it no longer exists.
+
+        Raises:
+            CronJobSchedulingError: If the resulting schedule is invalid.
+        """
+        async with self._lock:
+            current_job = await self.db.get_cron_job(job_id)
+            if not current_job:
+                return None
+
+            patch = dict(payload_patch or {})
+            interval = kwargs.get("interval_seconds", current_job.interval_seconds)
+            schedule_changed = "run_at" in patch or not {
+                "run_once",
+                "cron_expression",
+                "interval_seconds",
+            }.isdisjoint(kwargs)
+            reschedule = schedule_changed or not {
+                "payload",
+                "enabled",
+                "timezone",
+            }.isdisjoint(kwargs)
+
+            # Clear the other mode's fields only on a schedule edit. An
+            # interval must be explicitly cleared before switching modes.
+            if (
+                schedule_changed
+                and current_job.job_type == "active_agent"
+                and interval is None
+            ):
+                if kwargs.get("run_once", current_job.run_once):
+                    kwargs["cron_expression"] = None
+                elif current_job.run_once or "run_at" in patch:
+                    patch["run_at"] = None
+
+            if patch:
+                payload = dict(kwargs.get("payload", current_job.payload) or {})
+                for key, value in patch.items():
+                    if key in ("session", "run_at") and value is None:
+                        payload.pop(key, None)
+                    else:
+                        payload[key] = value
+                kwargs["payload"] = payload
+            if not kwargs:
+                return current_job
+
+            if interval != current_job.interval_seconds:
+                kwargs["interval_anchor_at"] = (
+                    datetime.now(UTC) if interval is not None else None
+                )
+            candidate = current_job.model_copy(update=kwargs)
+            if (
+                candidate.enabled
+                or candidate.interval_seconds is not None
+                or schedule_changed
+            ):
+                # Validate before touching the durable job or its working schedule.
+                self._build_trigger(candidate)
+            job = await self.db.update_cron_job(job_id, **kwargs)
+            if not job:
+                return None
+            if reschedule:
+                self._remove_scheduled(job_id)
+                if job.enabled:
+                    self._schedule_job(job)
+            return job
 
     async def delete_job(self, job_id: str) -> None:
         """Remove a schedule and drain its active runs before deleting its row.
