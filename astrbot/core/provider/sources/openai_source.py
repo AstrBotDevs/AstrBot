@@ -1,12 +1,15 @@
 import asyncio
+import hashlib
 import inspect
 import json
 import random
 import re
+import time
 from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import httpx
 from openai import (
@@ -58,6 +61,21 @@ from .request_retry import retry_provider_request
 )
 class ProviderOpenAIOfficial(Provider):
     _ERROR_TEXT_CANDIDATE_MAX_CHARS = 4096
+    _OFFICIAL_OPENAI_HOSTS = frozenset({"api.openai.com"})
+    _PROMPT_CACHE_NEGATIVE_TTL_SECONDS: float = 1800.0
+    _PROMPT_CACHE_EXTRA_FIELDS = frozenset(
+        {"prompt_cache_key", "prompt_cache_retention"}
+    )
+    _VALID_PROMPT_CACHE_RETENTIONS = frozenset({"in_memory", "24h"})
+    _UNSUPPORTED_EXTRA_FIELD_PATTERNS = (
+        "extra inputs are not permitted",
+        "unrecognized request argument",
+        "unknown field",
+        "additional properties are not allowed",
+        "unexpected keyword",
+        "unknown parameter",
+        "unsupported parameter",
+    )
     _EMPTY_OBJECT_PROPERTIES_ERROR_PATTERNS = (
         "should be non-empty for object type",
         "must be non-empty for object type",
@@ -188,6 +206,107 @@ class ProviderOpenAIOfficial(Provider):
             return True
         return False
 
+    @staticmethod
+    def _extract_http_status_code(exc: Exception) -> int | None:
+        """Extract an integer HTTP status code from an SDK or transport error."""
+        for attr in ("status_code", "status", "code"):
+            value = getattr(exc, attr, None)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+        response = getattr(exc, "response", None)
+        resp_status = getattr(response, "status_code", None)
+        if isinstance(resp_status, int) and not isinstance(resp_status, bool):
+            return resp_status
+        body = getattr(exc, "body", None)
+        err_obj = body.get("error") if isinstance(body, dict) else None
+        err_code = err_obj.get("code") if isinstance(err_obj, dict) else None
+        if isinstance(err_code, int) and not isinstance(err_code, bool):
+            return err_code
+        return None
+
+    def _prompt_cache_neg_cache(self) -> dict[tuple[str, str], float]:
+        """Return lazy per-instance negative cache for rejected cache fields."""
+        cache = getattr(self, "_unsupported_prompt_cache_fields", None)
+        if cache is None:
+            cache = {}
+            self._unsupported_prompt_cache_fields = cache
+        return cache
+
+    def _resolve_cache_model_name(
+        self,
+        payloads: dict[str, Any] | None = None,
+        extra_body: dict[str, Any] | None = None,
+        model_name: str | None = None,
+    ) -> str:
+        if isinstance(model_name, str) and model_name.strip():
+            return model_name.strip()
+        if isinstance(extra_body, dict) and isinstance(extra_body.get("model"), str):
+            if extra_body["model"].strip():
+                return extra_body["model"].strip()
+        if isinstance(payloads, dict) and isinstance(payloads.get("model"), str):
+            if payloads["model"].strip():
+                return payloads["model"].strip()
+        cfg = getattr(self, "provider_config", None)
+        if isinstance(cfg, dict) and isinstance(cfg.get("model"), str):
+            if cfg["model"].strip():
+                return cfg["model"].strip()
+        raw_model = getattr(self, "model_name", None)
+        return raw_model.strip() if isinstance(raw_model, str) else ""
+
+    def _is_prompt_cache_field_unsupported(
+        self,
+        model_name: str,
+        field_name: str,
+    ) -> bool:
+        cache = self._prompt_cache_neg_cache()
+        return time.monotonic() < cache.get((model_name, field_name), 0.0)
+
+    def _mark_prompt_cache_field_unsupported(
+        self,
+        model_name: str,
+        field_name: str,
+    ) -> None:
+        cache = self._prompt_cache_neg_cache()
+        cache[(model_name, field_name)] = (
+            time.monotonic() + self._PROMPT_CACHE_NEGATIVE_TTL_SECONDS
+        )
+
+    def _detect_rejected_prompt_cache_fields(
+        self,
+        exc: Exception,
+        active_extra_body: dict[str, Any],
+        active_payloads: dict[str, Any],
+        *,
+        auto_prompt_cache_fields: frozenset[str],
+    ) -> set[str]:
+        """Identify auto-injected prompt cache fields rejected by an upstream relay."""
+        if not auto_prompt_cache_fields:
+            return set()
+        status_code = self._extract_http_status_code(exc)
+        if status_code not in (400, 422):
+            return set()
+        present = {
+            field
+            for field in auto_prompt_cache_fields
+            if field in active_extra_body or field in active_payloads
+        }
+        if not present:
+            return set()
+        candidates = [
+            candidate.lower() for candidate in self._extract_error_text_candidates(exc)
+        ]
+        if not candidates:
+            return set()
+        combined = " ".join(candidates)
+        explicitly_named = {field for field in present if field in combined}
+        if explicitly_named:
+            return explicitly_named
+        if any(
+            pattern in combined for pattern in self._UNSUPPORTED_EXTRA_FIELD_PATTERNS
+        ):
+            return present
+        return set()
+
     @asynccontextmanager
     async def _open_chat_request(
         self,
@@ -197,14 +316,16 @@ class ProviderOpenAIOfficial(Provider):
         stream: bool,
         conversation_id: str | None,
         request_max_retries: int | None,
+        auto_prompt_cache_fields: frozenset[str] = frozenset(),
     ) -> AsyncIterator[tuple[Any, Any]]:
-        """Open a chat completion request with legacy empty-schema 400 fallback.
+        """Open a chat completion request with relay-safe compatibility fallbacks.
 
         Defaults to sending standard JSON Schema ``parameters`` (including
-        ``properties: {}``) for zero-argument tools. If an upstream legacy
-        Gemini OpenAI-compatible endpoint rejects empty object properties with
-        HTTP 400 before a response/stream is opened, retries once on a shallow
-        copy with empty ``parameters`` omitted and the same pinned API key.
+        ``properties: {}``) for zero-argument tools and any configured prompt
+        cache hints. If an upstream relay rejects auto-injected prompt cache
+        fields (HTTP 400/422) or empty object properties (HTTP 400) before a
+        response/stream is opened, retries on a shallow copy with incompatible
+        fields stripped and negatively caches unsupported cache fields.
 
         Args:
             payloads: Top-level SDK request keyword arguments (not mutated on fallback).
@@ -212,6 +333,8 @@ class ProviderOpenAIOfficial(Provider):
             stream: Whether to request a streaming response.
             conversation_id: Optional conversation ID for correlation headers.
             request_max_retries: Transport retry budget forwarded to ``chat_request``.
+            auto_prompt_cache_fields: Cache hint keys injected from provider config
+                that may safely be downgraded on incompatible relays.
 
         Yields:
             Tuple of ``(response_or_stream, chat_attempt)`` from ``chat_request``.
@@ -247,6 +370,7 @@ class ProviderOpenAIOfficial(Provider):
             return self.client.chat.completions.create(**request_kwargs)
 
         retried_omit_empty_params = False
+        remaining_auto_cache_fields = set(auto_prompt_cache_fields)
         while True:
             # Track whether chat_request entered and yielded: retries are only
             # safe before yield (opening the request), never after stream chunks
@@ -266,31 +390,45 @@ class ProviderOpenAIOfficial(Provider):
                     yield result
                 return
             except Exception as exc:
-                if entered or retried_omit_empty_params:
+                if entered:
+                    raise
+                rejected_cache_fields = self._detect_rejected_prompt_cache_fields(
+                    exc,
+                    active_extra_body,
+                    active_payloads,
+                    auto_prompt_cache_fields=frozenset(remaining_auto_cache_fields),
+                )
+                if rejected_cache_fields:
+                    for field_name in sorted(rejected_cache_fields):
+                        self._mark_prompt_cache_field_unsupported(
+                            model_name, field_name
+                        )
+                    remaining_auto_cache_fields -= rejected_cache_fields
+                    active_extra_body = {
+                        k: v
+                        for k, v in active_extra_body.items()
+                        if k not in rejected_cache_fields
+                    }
+                    active_payloads = {
+                        k: v
+                        for k, v in active_payloads.items()
+                        if k not in rejected_cache_fields
+                    }
+                    logger.info(
+                        "OpenAI-compatible endpoint rejected %s for model %s "
+                        "(HTTP %s); retrying without rejected cache field(s) and "
+                        "cooling down for %ds.",
+                        ", ".join(sorted(rejected_cache_fields)),
+                        model_name,
+                        self._extract_http_status_code(exc),
+                        int(self._PROMPT_CACHE_NEGATIVE_TTL_SECONDS),
+                    )
+                    continue
+                if retried_omit_empty_params:
                     raise
                 # Only match HTTP 400 responses whose body indicates legacy
                 # Gemini OpenAPI 3.0 rejection of empty OBJECT properties.
-                status_code: int | None = None
-                for attr in ("status_code", "status", "code"):
-                    value = getattr(exc, attr, None)
-                    if isinstance(value, int) and not isinstance(value, bool):
-                        status_code = value
-                        break
-                if status_code is None:
-                    response = getattr(exc, "response", None)
-                    resp_status = getattr(response, "status_code", None)
-                    if isinstance(resp_status, int) and not isinstance(
-                        resp_status, bool
-                    ):
-                        status_code = resp_status
-                if status_code is None:
-                    body = getattr(exc, "body", None)
-                    err_obj = body.get("error") if isinstance(body, dict) else None
-                    err_code = (
-                        err_obj.get("code") if isinstance(err_obj, dict) else None
-                    )
-                    if isinstance(err_code, int) and not isinstance(err_code, bool):
-                        status_code = err_code
+                status_code = self._extract_http_status_code(exc)
                 if status_code != 400 or not any(
                     pattern in candidate.lower()
                     for candidate in self._extract_error_text_candidates(exc)
@@ -610,22 +748,147 @@ class ProviderOpenAIOfficial(Provider):
                 provider_id,
             )
 
+    def _apply_prompt_cache_key(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        *,
+        conversation_id: str | None = None,
+        persona_id: str | None = None,
+        model_name: str | None = None,
+    ) -> bool:
+        """Attach a relay-safe ``prompt_cache_key`` when absent and eligible.
+
+        Preserves any explicit ``custom_extra_body["prompt_cache_key"]`` as the
+        highest-precedence value. Automatic emission is restricted to official
+        ``api.openai.com`` endpoints (excluding Azure) unless explicitly enabled
+        via ``provider_config["enable_prompt_cache_key"]`` (``"auto"``/``"on"``/``"off"``).
+        """
+        custom_extra_body = self.provider_config.get("custom_extra_body")
+        configured_key_present = False
+        configured_key: Any = None
+        if isinstance(custom_extra_body, dict):
+            cur: Any = custom_extra_body
+            for _ in range(8):
+                if "prompt_cache_key" in cur:
+                    configured_key_present = True
+                    configured_key = cur["prompt_cache_key"]
+                nested = cur.get("extra_body")
+                if isinstance(nested, dict):
+                    cur = nested
+                else:
+                    break
+        if configured_key_present:
+            payloads.pop("prompt_cache_key", None)
+            extra_body["prompt_cache_key"] = configured_key
+            return False
+        if "prompt_cache_key" in payloads or "prompt_cache_key" in extra_body:
+            return False
+        resolved_model = self._resolve_cache_model_name(
+            payloads, extra_body, model_name
+        )
+        if self._is_prompt_cache_field_unsupported(resolved_model, "prompt_cache_key"):
+            return False
+        explicit = self.provider_config.get("enable_prompt_cache_key")
+        if explicit is not None and explicit != "":
+            if isinstance(explicit, str):
+                norm = explicit.strip().lower()
+                if norm == "auto":
+                    explicit = None
+                else:
+                    should_emit = norm in {"1", "true", "yes", "on"}
+            else:
+                should_emit = bool(explicit)
+        if explicit is None or explicit == "":
+            if self.provider_config.get("api_version"):
+                should_emit = False
+            else:
+                api_base = str(self.provider_config.get("api_base") or "").strip()
+                if not api_base:
+                    client_base_url = getattr(
+                        getattr(self, "client", None), "base_url", None
+                    )
+                    api_base = (
+                        str(client_base_url).strip()
+                        if client_base_url is not None
+                        else ""
+                    )
+                if not api_base:
+                    should_emit = True
+                else:
+                    parsed = urlparse(api_base)
+                    should_emit = parsed.scheme in {"https", "http"} and (
+                        (parsed.hostname or "").lower() in self._OFFICIAL_OPENAI_HOSTS
+                    )
+        if not should_emit or not isinstance(conversation_id, str):
+            return False
+        cleaned_cid = conversation_id.strip()
+        if not cleaned_cid:
+            return False
+        persona_token = persona_id.strip() if isinstance(persona_id, str) else ""
+        raw = f"{cleaned_cid}:{persona_token}"
+        extra_body["prompt_cache_key"] = hashlib.sha256(
+            raw.encode("utf-8")
+        ).hexdigest()[:32]
+        return True
+
+    def _apply_prompt_cache_retention(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        *,
+        model_name: str | None = None,
+    ) -> bool:
+        """Attach ``prompt_cache_retention`` when configured and not negatively cached."""
+        if (
+            "prompt_cache_retention" in payloads
+            or "prompt_cache_retention" in extra_body
+        ):
+            return False
+        resolved_model = self._resolve_cache_model_name(
+            payloads, extra_body, model_name
+        )
+        if self._is_prompt_cache_field_unsupported(
+            resolved_model, "prompt_cache_retention"
+        ):
+            return False
+        retention = self.provider_config.get("prompt_cache_retention")
+        if (
+            isinstance(retention, str)
+            and (normalized := retention.strip().lower())
+            in self._VALID_PROMPT_CACHE_RETENTIONS
+        ):
+            extra_body["prompt_cache_retention"] = normalized
+            return True
+        return False
+
     def _apply_provider_specific_request_overrides(
         self,
         extra_body: dict[str, Any],
-    ) -> None:
+        *,
+        payloads: dict[str, Any] | None = None,
+        model_name: str | None = None,
+    ) -> set[str]:
         self._unwrap_nested_extra_body(extra_body)
+        injected_cache_fields: set[str] = set()
+        if self._apply_prompt_cache_retention(
+            payloads or {},
+            extra_body,
+            model_name=model_name,
+        ):
+            injected_cache_fields.add("prompt_cache_retention")
 
         if self.provider_config.get("provider") != "ollama":
-            return
+            return injected_cache_fields
         if not self._ollama_disable_thinking_enabled():
-            return
+            return injected_cache_fields
 
         # Ollama's OpenAI-compatible endpoint reliably maps reasoning_effort=none
         # to think=false, while direct think=false passthrough is not stable.
         extra_body.pop("reasoning", None)
         extra_body.pop("think", None)
         extra_body["reasoning_effort"] = "none"
+        return injected_cache_fields
 
     async def get_models(self):
         try:
@@ -842,6 +1105,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        persona_id: str | None = None,
     ) -> LLMResponse:
         if tools:
             tool_list = (
@@ -867,7 +1131,22 @@ class ProviderOpenAIOfficial(Provider):
         custom_extra_body = self.provider_config.get("custom_extra_body", {})
         if isinstance(custom_extra_body, dict):
             extra_body.update(custom_extra_body)
-        self._apply_provider_specific_request_overrides(extra_body)
+        model_name = (
+            extra_body.get("model") or payloads.get("model") or self.get_model()
+        )
+        auto_cache_fields = self._apply_provider_specific_request_overrides(
+            extra_body,
+            payloads=payloads,
+            model_name=model_name,
+        )
+        if self._apply_prompt_cache_key(
+            payloads,
+            extra_body,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+            model_name=model_name,
+        ):
+            auto_cache_fields.add("prompt_cache_key")
 
         self._sanitize_assistant_messages(payloads)
 
@@ -877,6 +1156,7 @@ class ProviderOpenAIOfficial(Provider):
             stream=False,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
+            auto_prompt_cache_fields=frozenset(auto_cache_fields),
         ) as (completion, request):
             if isinstance(completion, ChatCompletion):
                 usage = completion.usage
@@ -903,6 +1183,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         request_max_retries: int | None = None,
         conversation_id: str | None = None,
+        persona_id: str | None = None,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式查询API，逐步返回结果"""
         if tools:
@@ -930,7 +1211,22 @@ class ProviderOpenAIOfficial(Provider):
                 to_del.append(key)
         for key in to_del:
             del payloads[key]
-        self._apply_provider_specific_request_overrides(extra_body)
+        model_name = (
+            extra_body.get("model") or payloads.get("model") or self.get_model()
+        )
+        auto_cache_fields = self._apply_provider_specific_request_overrides(
+            extra_body,
+            payloads=payloads,
+            model_name=model_name,
+        )
+        if self._apply_prompt_cache_key(
+            payloads,
+            extra_body,
+            conversation_id=conversation_id,
+            persona_id=persona_id,
+            model_name=model_name,
+        ):
+            auto_cache_fields.add("prompt_cache_key")
 
         self._sanitize_assistant_messages(payloads)
 
@@ -957,6 +1253,7 @@ class ProviderOpenAIOfficial(Provider):
             stream=True,
             conversation_id=conversation_id,
             request_max_retries=request_max_retries,
+            auto_prompt_cache_fields=frozenset(auto_cache_fields),
         ) as (stream, request):
             async for chunk in stream:
                 choice = chunk.choices[0] if chunk.choices else None
@@ -1585,6 +1882,7 @@ class ProviderOpenAIOfficial(Provider):
         **kwargs,
     ) -> LLMResponse:
         conversation_id = kwargs.pop("conversation_id", None)
+        persona_id = kwargs.pop("persona_id", None)
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
             image_urls,
@@ -1613,6 +1911,8 @@ class ProviderOpenAIOfficial(Provider):
                 query_kwargs = {}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
+                if persona_id:
+                    query_kwargs["persona_id"] = persona_id
                 llm_response = await self._query(
                     payloads,
                     func_tool,
@@ -1668,6 +1968,7 @@ class ProviderOpenAIOfficial(Provider):
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式对话，与服务商交互并逐步返回结果"""
         conversation_id = kwargs.pop("conversation_id", None)
+        persona_id = kwargs.pop("persona_id", None)
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
             image_urls,
@@ -1694,6 +1995,8 @@ class ProviderOpenAIOfficial(Provider):
                 query_kwargs = {}
                 if conversation_id:
                     query_kwargs["conversation_id"] = conversation_id
+                if persona_id:
+                    query_kwargs["persona_id"] = persona_id
                 async with aclosing(
                     self._query_stream(
                         payloads,

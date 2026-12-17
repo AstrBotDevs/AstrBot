@@ -1809,6 +1809,53 @@
           "hint": "Content that promotes, encourages, or assists harmful behavior"
         }
       },
+      "gm_explicit_cache_enabled": {
+        "description": "Enable Gemini Explicit Context Caching",
+        "hint": "Creates a Gemini CachedContent resource for stable system prompts, tool definitions, and optional history checkpoints (>= 4096 estimated tokens) to cut repeated input costs across long or spaced conversations. In auto mode, relays without /cachedContents support are negatively cached for 30 minutes and fall back inline with zero errors. Defaults to off.",
+        "labels": [
+          "Off (implicit caching only)",
+          "Auto (recommended: negative-cache fallback on unsupported relays)",
+          "On"
+        ]
+      },
+      "gm_explicit_cache_ttl": {
+        "description": "Gemini Explicit Cache TTL (seconds)",
+        "hint": "Time-to-live in seconds for Gemini explicit context caches. Default 1800 (30 minutes), minimum 60 seconds."
+      },
+      "gm_explicit_cache_history_enabled": {
+        "description": "Include Stable History Checkpoints in Gemini Explicit Cache",
+        "hint": "When enabled alongside Gemini explicit caching (auto / on), bundles stable earlier conversation turns into the CachedContent checkpoint at step intervals and sends only newer turns live, keeping high cache savings across 5–30 minute pauses. Unsupported relays automatically fall back to sending full history inline with zero data loss."
+      },
+      "gm_explicit_cache_history_step_tokens": {
+        "description": "Gemini History Cache Checkpoint Step (Tokens)",
+        "hint": "Estimated token threshold before advancing and refreshing the Gemini explicit history checkpoint when history checkpoint caching is enabled. Default 32768 (minimum 4096); larger steps refresh less often for steadier prefix reuse."
+      },
+      "enable_prompt_cache_key": {
+        "description": "Enable Prompt Cache Routing Key",
+        "hint": "Attaches a stable session-hashed prompt_cache_key on OpenAI Chat and Responses requests so multi-node relays route the same conversation to the same cache node. When set to auto, only official OpenAI endpoints receive it; when set to on, incompatible relays are automatically downgraded for 30 minutes with zero errors.",
+        "labels": [
+          "Auto (official OpenAI endpoints only)",
+          "On (recommended for multi-node relays)",
+          "Off"
+        ]
+      },
+      "prompt_cache_retention": {
+        "description": "Prompt Cache Retention",
+        "hint": "Controls prompt_cache_retention on OpenAI Chat and Responses requests. Selecting 24h keeps prefix caches warm up to 24 hours on compatible endpoints for spaced-out conversations; incompatible relays automatically downgrade for 30 minutes with zero errors.",
+        "labels": [
+          "Default (server default)",
+          "In-memory (in_memory, short intervals)",
+          "Extended 24 hours (24h, recommended for spaced chats)"
+        ]
+      },
+      "anthropic_cache_ttl": {
+        "description": "Anthropic Prompt Cache TTL",
+        "hint": "Controls the TTL of explicit Anthropic prompt cache breakpoints. Selecting 1h keeps tools, permanent Zone A persona, semi-static Zone B daily context, and history warm across 10–45 minute chat gaps (while preserving Zone A across daily Zone B refreshes). Relays that reject 1h TTL automatically downgrade to default 5m ephemeral caching with zero errors.",
+        "labels": [
+          "5 minutes (default, rapid back-to-back chats)",
+          "1 hour (1h, recommended for everyday spaced chats)"
+        ]
+      },
       "anth_thinking_config": {
         "description": "Thinking Config",
         "type": {

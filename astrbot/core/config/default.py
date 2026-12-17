@@ -1330,6 +1330,8 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "enable_prompt_cache_key": "auto",
+                        "prompt_cache_retention": "",
                     },
                     "OpenAI Responses": {
                         "id": "openai-responses",
@@ -1342,6 +1344,8 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "enable_prompt_cache_key": "auto",
+                        "prompt_cache_retention": "",
                     },
                     "Google Gemini": {
                         "id": "google_gemini",
@@ -1362,6 +1366,10 @@ CONFIG_METADATA_2 = {
                             "sexually_explicit": "BLOCK_MEDIUM_AND_ABOVE",
                             "dangerous_content": "BLOCK_MEDIUM_AND_ABOVE",
                         },
+                        "gm_explicit_cache_enabled": "off",
+                        "gm_explicit_cache_ttl": 1800,
+                        "gm_explicit_cache_history_enabled": False,
+                        "gm_explicit_cache_history_step_tokens": 32768,
                         "proxy": "",
                     },
                     "Anthropic": {
@@ -1375,6 +1383,7 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "anthropic_cache_ttl": "5m",
                         "anth_thinking_config": {"type": "", "budget": 0, "effort": ""},
                     },
                     "Kimi Coding Plan": {
@@ -1388,6 +1397,7 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "anthropic_cache_ttl": "5m",
                         "anth_thinking_config": {"type": "", "budget": 0, "effort": ""},
                     },
                     "OpenCode Go": {
@@ -1437,6 +1447,7 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "anthropic_cache_ttl": "5m",
                         "anth_thinking_config": {"type": "", "budget": 0, "effort": ""},
                     },
                     "Xiaomi": {
@@ -1462,6 +1473,7 @@ CONFIG_METADATA_2 = {
                         "timeout": 120,
                         "proxy": "",
                         "custom_headers": {},
+                        "anthropic_cache_ttl": "5m",
                         "anth_thinking_config": {"type": "", "budget": 0, "effort": ""},
                     },
                     "xAI": {
@@ -2797,6 +2809,111 @@ CONFIG_METADATA_2 = {
                     # Keep the removed legacy key invisible so saved Gemini configs
                     # do not render a raw fallback input in the dashboard.
                     "gm_thinking_config": {"invisible": True},
+                    "gm_explicit_cache_enabled": {
+                        "description": "启用 Gemini 显式上下文缓存",
+                        "type": "string",
+                        "default": "off",
+                        "options": ["off", "auto", "on"],
+                        "labels": [
+                            "关闭（仅隐式缓存）",
+                            "自动（推荐：不支持时自动负缓存降级零报错）",
+                            "开启",
+                        ],
+                        "hint": "对超过 4096 Token 的稳定系统提示词、工具定义（及可选历史检查点）创建 Gemini 显式上下文缓存（CachedContent），显著降低长对话与间隔聊天的重复计费。设为「自动（auto）」时，若中转站不支持 /cachedContents 接口会自动负缓存降级 30 分钟并改走内联发送，零报错不影响聊天。默认关闭。",
+                        "search_aliases": [
+                            "Gemini显式缓存",
+                            "显式缓存",
+                            "cachedContent",
+                            "cachedContents",
+                        ],
+                    },
+                    "gm_explicit_cache_ttl": {
+                        "description": "Gemini 显式缓存有效期（秒）",
+                        "type": "int",
+                        "default": 1800,
+                        "min": 60,
+                        "hint": "显式上下文缓存的存活时间（秒），默认 1800（30 分钟），最低 60 秒。",
+                        "search_aliases": [
+                            "Gemini缓存时长",
+                            "显式缓存有效期",
+                            "gm_explicit_cache_ttl",
+                        ],
+                    },
+                    "gm_explicit_cache_history_enabled": {
+                        "description": "将稳定历史检查点纳入 Gemini 显式缓存",
+                        "type": "bool",
+                        "default": False,
+                        "hint": "开启后，在启用 Gemini 显式缓存（auto / on）时，除系统提示词与工具外，还会把已经稳定的较早聊天历史按步进阈值一并打包进显式缓存检查点，每次仅发送检查点之后的新消息；若中转不支持会自动回退完整内联发送，零丢失零报错。",
+                        "search_aliases": [
+                            "Gemini历史显式缓存",
+                            "历史检查点缓存",
+                            "history checkpoint cache",
+                        ],
+                    },
+                    "gm_explicit_cache_history_step_tokens": {
+                        "description": "Gemini 历史缓存检查点步进阈值（Token）",
+                        "type": "int",
+                        "default": 32768,
+                        "min": 4096,
+                        "hint": "开启「将稳定历史检查点纳入 Gemini 显式缓存」后，每累积满多少估算 Token 的稳定历史才向前推进并刷新一次检查点。默认 32768（最低 4096）；步进越大刷新越少、缓存命中越稳定。",
+                        "search_aliases": [
+                            "历史缓存步进",
+                            "检查点阈值",
+                            "缓存步进Token",
+                            "gm_explicit_cache_history_step_tokens",
+                        ],
+                    },
+                    "enable_prompt_cache_key": {
+                        "description": "启用提示词缓存路由键",
+                        "type": "string",
+                        "default": "auto",
+                        "options": ["auto", "on", "off"],
+                        "labels": [
+                            "自动（仅官方 OpenAI 端点）",
+                            "开启（推荐多节点中转站）",
+                            "关闭",
+                        ],
+                        "hint": "为 OpenAI Chat / Responses 端点附带按会话哈希生成的稳定 prompt_cache_key，帮助多节点中转站把同一场聊天持续路由到同一台缓存服务器。设为 auto 时仅对官方 OpenAI 端点发送；设为 on 后若遇到不兼容该字段的旧中转，会自动移除并降级 30 分钟，零报错不影响聊天。",
+                        "search_aliases": [
+                            "粘性路由",
+                            "缓存路由键",
+                            "prompt_cache_key",
+                        ],
+                    },
+                    "prompt_cache_retention": {
+                        "description": "提示词缓存保留时长",
+                        "type": "string",
+                        "default": "",
+                        "options": ["", "in_memory", "24h"],
+                        "labels": [
+                            "默认（遵循服务端默认）",
+                            "内存缓存（in_memory，短间隔）",
+                            "延长 24 小时（24h，间隔聊天推荐）",
+                        ],
+                        "hint": "控制 OpenAI Chat / Responses 请求中附带的 prompt_cache_retention。选择 24h 可让支持延长缓存的端点把前缀缓存保活最长 24 小时；若遇到不兼容该字段的中转或模型，会自动安全降级 30 分钟且零报错。",
+                        "search_aliases": [
+                            "24h缓存",
+                            "延长缓存",
+                            "prompt_cache_retention",
+                        ],
+                    },
+                    "anthropic_cache_ttl": {
+                        "description": "Anthropic 提示词缓存有效期",
+                        "type": "string",
+                        "default": "5m",
+                        "options": ["5m", "1h"],
+                        "labels": [
+                            "5 分钟（默认，高频连续对话）",
+                            "1 小时（1h，日常间隔聊天推荐）",
+                        ],
+                        "hint": "控制 Claude / Anthropic 协议显式缓存断点的保活时间。改为 1h 可让工具、永久人设（Zone A）、当日半静态背景（Zone B）与历史断点持续保鲜（跨天刷新 Zone B 仍保住 Zone A 缓存）；若中转不支持 1h TTL，会自动安全降级为默认 5 分钟缓存，零报错。",
+                        "search_aliases": [
+                            "Claude 1h缓存",
+                            "Anthropic 1h",
+                            "anthropic_cache_ttl",
+                            "1h缓存",
+                        ],
+                    },
                     "anth_thinking_config": {
                         "description": "思考配置",
                         "type": "object",

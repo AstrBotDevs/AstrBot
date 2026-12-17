@@ -1,8 +1,10 @@
 import base64
 import builtins
 import json
-from collections.abc import AsyncGenerator
-from contextlib import aclosing
+import time
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing, asynccontextmanager
+from functools import partial
 from typing import Any, Literal
 
 import anthropic
@@ -34,6 +36,16 @@ from .chat_request import chat_request
 from .request_retry import retry_provider_request
 
 
+class _ClassOrInstanceMethod:
+    """Descriptor binding the instance when accessed on one, or the class otherwise."""
+
+    def __init__(self, func):
+        self._func = func
+
+    def __get__(self, instance, owner=None):
+        return partial(self._func, instance if instance is not None else owner)
+
+
 @register_provider_adapter(
     "anthropic_chat_completion",
     "Anthropic Claude API 提供商适配器",
@@ -44,6 +56,18 @@ class ProviderAnthropic(Provider):
         65536  # TODO: Latest Claude models all supports 128k max output
     )
     _PROMPT_CACHE_CONTROL = {"type": "ephemeral"}
+    _PROMPT_CACHE_TTL_EXTENDED = "1h"
+    _PROMPT_CACHE_TTL_NEGATIVE_SECONDS: float = 1800.0
+    _MAX_PROMPT_CACHE_BREAKPOINTS = 4
+    _NON_CACHEABLE_BLOCK_TYPES = frozenset({"thinking", "redacted_thinking"})
+    _SYSTEM_CACHE_BOUNDARY_MARKERS = (
+        "<!-- astrbot:cache_boundary -->",
+        "<!-- cache_boundary -->",
+    )
+    _ZONE_B_SECTION_MARKERS = (
+        "<astrbot_session_context>",
+        "<astrbot_session_context ",
+    )
 
     @staticmethod
     def _ensure_usable_response(
@@ -197,11 +221,20 @@ class ProviderAnthropic(Provider):
             new_messages: 处理后的消息列表，去除系统提示
 
         """
-        system_prompt = ""
+        system_blocks: list[dict[str, Any]] = []
         new_messages = []
         for message in messages:
             if message["role"] == "system":
-                system_prompt = message["content"] or "<empty system prompt>"
+                content = message.get("content")
+                if isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict):
+                            system_blocks.append(block)
+                        elif isinstance(block, str) and block:
+                            system_blocks.append({"type": "text", "text": block})
+                else:
+                    text = content or "<empty system prompt>"
+                    system_blocks.append({"type": "text", "text": str(text)})
             elif message["role"] == "assistant":
                 blocks = []
                 reasoning_content = ""
@@ -334,6 +367,17 @@ class ProviderAnthropic(Provider):
                     new_messages.append(message)
             else:
                 new_messages.append(message)
+
+        if not system_blocks:
+            system_prompt: str | list[dict[str, Any]] = ""
+        elif (
+            len(system_blocks) == 1
+            and system_blocks[0].get("type") == "text"
+            and "cache_control" not in system_blocks[0]
+        ):
+            system_prompt = str(system_blocks[0].get("text", ""))
+        else:
+            system_prompt = system_blocks
 
         return system_prompt, new_messages
 
@@ -563,14 +607,479 @@ class ProviderAnthropic(Provider):
         return {"type": "auto"}
 
     @classmethod
-    def _apply_explicit_prompt_cache_breakpoints(cls, payloads: dict) -> None:
-        system_blocks = payloads.get("system")
-        if not isinstance(system_blocks, list) or not system_blocks:
+    def _count_prompt_cache_breakpoints(cls, payloads: dict) -> int:
+        """Count explicit ``cache_control`` breakpoints across an Anthropic payload."""
+        count = 0
+        for key in ("tools", "system"):
+            items = payloads.get(key)
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and "cache_control" in item:
+                        count += 1
+        messages = payloads.get("messages")
+        if isinstance(messages, list):
+            for msg in messages:
+                if not isinstance(msg, dict):
+                    continue
+                content = msg.get("content")
+                if isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict) and "cache_control" in block:
+                            count += 1
+        return count
+
+    @classmethod
+    def _with_message_cache_control(
+        cls,
+        message: dict,
+        *,
+        prefer_tool_result: bool = False,
+        cache_control: dict[str, str] | None = None,
+    ) -> tuple[dict | None, bool]:
+        """Return a copy of ``message`` with a ``cache_control`` breakpoint attached."""
+        resolved_control = (
+            dict(cache_control)
+            if cache_control is not None
+            else dict(cls._PROMPT_CACHE_CONTROL)
+        )
+        content = message.get("content")
+        if isinstance(content, str):
+            if not content:
+                return None, False
+            return (
+                {
+                    **message,
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": content,
+                            "cache_control": resolved_control,
+                        }
+                    ],
+                },
+                False,
+            )
+
+        if not isinstance(content, list) or not content:
+            return None, False
+
+        target_idx: int | None = None
+        if prefer_tool_result:
+            for idx in range(len(content) - 1, -1, -1):
+                block = content[idx]
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    target_idx = idx
+                    break
+        if target_idx is None:
+            for idx in range(len(content) - 1, -1, -1):
+                block = content[idx]
+                if not isinstance(block, dict):
+                    continue
+                block_type = block.get("type")
+                if block_type in cls._NON_CACHEABLE_BLOCK_TYPES:
+                    continue
+                if block_type == "text" and not block.get("text"):
+                    continue
+                target_idx = idx
+                break
+
+        if target_idx is None:
+            return None, False
+        target_block = content[target_idx]
+        if "cache_control" in target_block:
+            return None, True
+
+        new_content = list(content)
+        new_content[target_idx] = {
+            **target_block,
+            "cache_control": resolved_control,
+        }
+        return {**message, "content": new_content}, False
+
+    @classmethod
+    def _split_system_text_zones(cls, text: str) -> tuple[str, str] | None:
+        """Split a system prompt into permanent static Zone A and semi-static Zone B.
+
+        Checks explicit ``<!-- astrbot:cache_boundary -->`` / ``<!-- cache_boundary -->``
+        delimiters first, then AstrBot's generic ``<astrbot_session_context>``
+        boundary so session/daily Zone B refreshes preserve the Zone A cache prefix.
+        """
+        if not text:
+            return None
+
+        best_explicit: tuple[int, int] | None = None
+        for marker in cls._SYSTEM_CACHE_BOUNDARY_MARKERS:
+            idx = text.find(marker)
+            if idx != -1 and (best_explicit is None or idx < best_explicit[0]):
+                best_explicit = (idx, len(marker))
+        if best_explicit is not None:
+            idx, marker_len = best_explicit
+            zone_a = text[:idx].rstrip()
+            zone_b = text[idx + marker_len :].lstrip()
+            if zone_a and zone_b:
+                return zone_a, zone_b
+            return None
+
+        best_section_idx: int | None = None
+        for marker in cls._ZONE_B_SECTION_MARKERS:
+            idx = text.find(marker)
+            if idx > 0 and (best_section_idx is None or idx < best_section_idx):
+                best_section_idx = idx
+        if best_section_idx is not None:
+            zone_a = text[:best_section_idx].rstrip()
+            zone_b = text[best_section_idx:].lstrip()
+            if zone_a and zone_b:
+                return zone_a, zone_b
+        return None
+
+    @staticmethod
+    def _strip_cache_control_ttl(
+        payloads: dict[str, Any],
+    ) -> tuple[dict[str, Any], bool]:
+        """Return a shallow copy of ``payloads`` with ``cache_control.ttl`` removed."""
+        changed = False
+        updated = dict(payloads)
+
+        def _strip_block(block: Any) -> Any:
+            nonlocal changed
+            if not isinstance(block, dict):
+                return block
+            cc = block.get("cache_control")
+            if isinstance(cc, dict) and "ttl" in cc:
+                changed = True
+                return {
+                    **block,
+                    "cache_control": {k: v for k, v in cc.items() if k != "ttl"},
+                }
+            return block
+
+        for key in ("tools", "system"):
+            items = updated.get(key)
+            if isinstance(items, list):
+                updated[key] = [_strip_block(item) for item in items]
+
+        messages = updated.get("messages")
+        if isinstance(messages, list):
+            new_messages = []
+            for msg in messages:
+                if isinstance(msg, dict) and isinstance(msg.get("content"), list):
+                    new_messages.append(
+                        {
+                            **msg,
+                            "content": [_strip_block(b) for b in msg["content"]],
+                        }
+                    )
+                else:
+                    new_messages.append(msg)
+            updated["messages"] = new_messages
+
+        return updated, changed
+
+    @staticmethod
+    def _is_unsupported_cache_ttl_error(exc: Exception) -> bool:
+        """Return True when an upstream Anthropic relay rejects ``cache_control.ttl``."""
+        status_code = getattr(exc, "status_code", None)
+        if status_code is None:
+            response = getattr(exc, "response", None)
+            status_code = getattr(response, "status_code", None)
+        if status_code not in (400, 422):
+            return False
+        parts = [str(exc)]
+        body = getattr(exc, "body", None)
+        if body is not None:
+            parts.append(str(body))
+        combined = " ".join(parts).lower()
+        if "ttl" in combined:
+            return True
+        return "cache_control" in combined and any(
+            token in combined
+            for token in (
+                "extra",
+                "unexpected",
+                "invalid",
+                "unsupported",
+                "unknown",
+                "not allowed",
+                "not permitted",
+            )
+        )
+
+    def _extended_ttl_neg_cache(self) -> dict[str, float]:
+        cache = getattr(self, "_unsupported_cache_ttl_until", None)
+        if cache is None:
+            cache = {}
+            self._unsupported_cache_ttl_until = cache
+        return cache
+
+    def _is_extended_ttl_unsupported(self, model_name: str) -> bool:
+        cache = self._extended_ttl_neg_cache()
+        return time.monotonic() < cache.get(model_name, 0.0)
+
+    def _mark_extended_ttl_unsupported(self, model_name: str) -> None:
+        cache = self._extended_ttl_neg_cache()
+        cache[model_name] = time.monotonic() + self._PROMPT_CACHE_TTL_NEGATIVE_SECONDS
+
+    @classmethod
+    def _has_cacheable_message_breakpoint_target(cls, messages: Any) -> bool:
+        """Return True when ``messages`` needs a new history/tool_result breakpoint."""
+        if not isinstance(messages, list) or not messages:
+            return False
+        last_msg = messages[-1]
+        last_content = last_msg.get("content") if isinstance(last_msg, dict) else None
+        if (
+            isinstance(last_msg, dict)
+            and last_msg.get("role") == "user"
+            and isinstance(last_content, list)
+            and any(
+                isinstance(block, dict) and block.get("type") == "tool_result"
+                for block in last_content
+            )
+        ):
+            updated, _already_cached = cls._with_message_cache_control(
+                last_msg, prefer_tool_result=True
+            )
+            return updated is not None
+        if len(messages) < 2:
+            return False
+        for idx in range(len(messages) - 2, -1, -1):
+            msg = messages[idx]
+            if not isinstance(msg, dict):
+                continue
+            updated, already_cached = cls._with_message_cache_control(msg)
+            if already_cached:
+                return False
+            if updated is not None:
+                return True
+        return False
+
+    @_ClassOrInstanceMethod
+    def _apply_explicit_prompt_cache_breakpoints(
+        self_or_cls,
+        payloads: dict,
+        *,
+        model_name: str | None = None,
+    ) -> None:
+        """Place up to four explicit cache breakpoints (tools + Zone A + Zone B + history)."""
+        existing = self_or_cls._count_prompt_cache_breakpoints(payloads)
+        if existing >= self_or_cls._MAX_PROMPT_CACHE_BREAKPOINTS:
             return
 
-        last_block = system_blocks[-1]
-        if isinstance(last_block, dict) and "cache_control" not in last_block:
-            last_block["cache_control"] = dict(cls._PROMPT_CACHE_CONTROL)
+        provider_config = getattr(self_or_cls, "provider_config", None) or {}
+        raw_ttl = provider_config.get("anthropic_cache_ttl")
+        extra_body = provider_config.get("custom_extra_body")
+        extra_model = extra_body.get("model") if isinstance(extra_body, dict) else None
+        resolved_model = str(
+            model_name
+            or extra_model
+            or payloads.get("model")
+            or provider_config.get("model")
+            or ""
+        ).strip()
+        use_extended_ttl = (
+            isinstance(raw_ttl, str)
+            and raw_ttl.strip().lower() == self_or_cls._PROMPT_CACHE_TTL_EXTENDED
+            and not (
+                not isinstance(self_or_cls, type)
+                and self_or_cls._is_extended_ttl_unsupported(resolved_model)
+            )
+        )
+        cache_control = (
+            {"type": "ephemeral", "ttl": self_or_cls._PROMPT_CACHE_TTL_EXTENDED}
+            if use_extended_ttl
+            else dict(self_or_cls._PROMPT_CACHE_CONTROL)
+        )
+
+        tools = payloads.get("tools")
+        if isinstance(tools, list) and tools:
+            for idx in range(len(tools) - 1, -1, -1):
+                tool = tools[idx]
+                if (
+                    isinstance(tool, dict)
+                    and isinstance(tool.get("name"), str)
+                    and tool["name"]
+                    and "input_schema" in tool
+                ):
+                    if "cache_control" not in tool:
+                        updated_tools = list(tools)
+                        updated_tools[idx] = {
+                            **tool,
+                            "cache_control": dict(cache_control),
+                        }
+                        payloads["tools"] = updated_tools
+                        existing += 1
+                    break
+
+        if existing >= self_or_cls._MAX_PROMPT_CACHE_BREAKPOINTS:
+            return
+
+        system_blocks = payloads.get("system")
+        if isinstance(system_blocks, str) and system_blocks:
+            system_blocks = [{"type": "text", "text": system_blocks}]
+        if isinstance(system_blocks, list) and system_blocks:
+            new_system = list(system_blocks)
+            if (
+                len(new_system) == 1
+                and isinstance(new_system[0], dict)
+                and new_system[0].get("type") == "text"
+                and isinstance(new_system[0].get("text"), str)
+                and "cache_control" not in new_system[0]
+            ):
+                zones = self_or_cls._split_system_text_zones(new_system[0]["text"])
+                if zones is not None:
+                    zone_a_text, zone_b_text = zones
+                    new_system = [
+                        {"type": "text", "text": zone_a_text},
+                        {"type": "text", "text": zone_b_text},
+                    ]
+
+            cacheable_indices = [
+                idx
+                for idx, block in enumerate(new_system)
+                if isinstance(block, dict)
+                and not (block.get("type") == "text" and not block.get("text"))
+            ]
+            system_mutated = new_system != system_blocks
+            if cacheable_indices:
+                last_idx = cacheable_indices[-1]
+                if "cache_control" not in new_system[last_idx]:
+                    new_system[last_idx] = {
+                        **new_system[last_idx],
+                        "cache_control": dict(cache_control),
+                    }
+                    existing += 1
+                    system_mutated = True
+
+                needs_msg_bp = self_or_cls._has_cacheable_message_breakpoint_target(
+                    payloads.get("messages")
+                )
+                reserved = 1 if needs_msg_bp else 0
+                if (
+                    len(cacheable_indices) >= 2
+                    and existing + reserved < self_or_cls._MAX_PROMPT_CACHE_BREAKPOINTS
+                ):
+                    zone_a_idx = cacheable_indices[-2]
+                    if "cache_control" not in new_system[zone_a_idx]:
+                        new_system[zone_a_idx] = {
+                            **new_system[zone_a_idx],
+                            "cache_control": dict(cache_control),
+                        }
+                        existing += 1
+                        system_mutated = True
+
+            if system_mutated:
+                payloads["system"] = new_system
+
+        if existing >= self_or_cls._MAX_PROMPT_CACHE_BREAKPOINTS:
+            return
+
+        messages = payloads.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return
+
+        last_msg = messages[-1]
+        last_content = last_msg.get("content") if isinstance(last_msg, dict) else None
+        if (
+            isinstance(last_msg, dict)
+            and last_msg.get("role") == "user"
+            and isinstance(last_content, list)
+            and any(
+                isinstance(block, dict) and block.get("type") == "tool_result"
+                for block in last_content
+            )
+        ):
+            updated, _already_cached = self_or_cls._with_message_cache_control(
+                last_msg, prefer_tool_result=True, cache_control=cache_control
+            )
+            if updated is not None:
+                new_messages = list(messages)
+                new_messages[-1] = updated
+                payloads["messages"] = new_messages
+            return
+
+        if len(messages) < 2:
+            return
+        for idx in range(len(messages) - 2, -1, -1):
+            msg = messages[idx]
+            if not isinstance(msg, dict):
+                continue
+            updated, already_cached = self_or_cls._with_message_cache_control(
+                msg, cache_control=cache_control
+            )
+            if already_cached:
+                return
+            if updated is not None:
+                new_messages = list(messages)
+                new_messages[idx] = updated
+                payloads["messages"] = new_messages
+                return
+
+    @asynccontextmanager
+    async def _open_messages_request(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        *,
+        stream: bool,
+        conversation_id: str | None,
+        request_max_retries: int | None,
+    ) -> AsyncIterator[tuple[Any, Any]]:
+        """Open an Anthropic Messages call with safe 1h TTL downgrade on relays."""
+        model_name = str(
+            extra_body.get("model") or payloads.get("model") or self.get_model()
+        ).strip()
+        active_payloads = payloads
+        retried_without_ttl = False
+
+        def _create_request():
+            if stream:
+                return self.client.messages.stream(
+                    **active_payloads,
+                    extra_body=extra_body,
+                    extra_headers=build_conversation_headers(conversation_id),
+                )
+            return self.client.messages.create(
+                **active_payloads,
+                stream=False,
+                extra_body=extra_body,
+                extra_headers=build_conversation_headers(conversation_id),
+            )
+
+        while True:
+            entered = False
+            try:
+                async with chat_request(
+                    self,
+                    "Anthropic",
+                    model_name,
+                    _create_request,
+                    conversation_id=conversation_id,
+                    max_attempts=request_max_retries,
+                    streaming=stream,
+                ) as result:
+                    entered = True
+                    yield result
+                return
+            except Exception as exc:
+                if (
+                    entered
+                    or retried_without_ttl
+                    or not self._is_unsupported_cache_ttl_error(exc)
+                ):
+                    raise
+                stripped_payloads, changed = self._strip_cache_control_ttl(
+                    active_payloads
+                )
+                if not changed:
+                    raise
+                self._mark_extended_ttl_unsupported(model_name)
+                logger.info(
+                    "Anthropic endpoint rejected extended cache TTL for model %s; "
+                    "falling back to default ephemeral cache_control for %ds.",
+                    model_name,
+                    int(self._PROMPT_CACHE_TTL_NEGATIVE_SECONDS),
+                )
+                active_payloads = stripped_payloads
+                retried_without_ttl = True
 
     async def _query(
         self,
@@ -608,23 +1117,20 @@ class ProviderAnthropic(Provider):
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
 
         payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
-        self._apply_explicit_prompt_cache_breakpoints(payloads)
         self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
+        model_name = str(
+            extra_body.get("model") or payloads.get("model") or self.get_model()
+        ).strip()
+        self._apply_explicit_prompt_cache_breakpoints(payloads, model_name=model_name)
 
         try:
-            async with chat_request(
-                self,
-                "Anthropic",
-                extra_body.get("model") or payloads.get("model") or self.get_model(),
-                lambda: self.client.messages.create(
-                    **payloads,
-                    stream=False,
-                    extra_body=extra_body,
-                    extra_headers=build_conversation_headers(conversation_id),
-                ),
+            async with self._open_messages_request(
+                payloads,
+                extra_body,
+                stream=False,
                 conversation_id=conversation_id,
-                max_attempts=request_max_retries,
+                request_max_retries=request_max_retries,
             ) as (completion, request):
                 if isinstance(completion, Message) and completion.usage is not None:
                     request.usage = self._extract_usage(completion.usage)
@@ -738,22 +1244,19 @@ class ProviderAnthropic(Provider):
         reasoning_signature = ""
 
         payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
-        self._apply_explicit_prompt_cache_breakpoints(payloads)
         self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
+        model_name = str(
+            extra_body.get("model") or payloads.get("model") or self.get_model()
+        ).strip()
+        self._apply_explicit_prompt_cache_breakpoints(payloads, model_name=model_name)
 
-        async with chat_request(
-            self,
-            "Anthropic",
-            extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.messages.stream(
-                **payloads,
-                extra_body=extra_body,
-                extra_headers=build_conversation_headers(conversation_id),
-            ),
+        async with self._open_messages_request(
+            payloads,
+            extra_body,
+            stream=True,
             conversation_id=conversation_id,
-            max_attempts=request_max_retries,
-            streaming=True,
+            request_max_retries=request_max_retries,
         ) as (stream, request):
             assert isinstance(stream, anthropic.AsyncMessageStream)
             async for event in stream:

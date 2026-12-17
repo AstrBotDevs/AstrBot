@@ -1,12 +1,17 @@
 import asyncio
 import base64
+import dataclasses
+import hashlib
 import json
 import logging
 import random
 import re
+import secrets
+import time
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
 from typing import Literal, cast
+from weakref import WeakValueDictionary
 
 import httpx
 from google import genai
@@ -88,6 +93,23 @@ class SuppressNonTextPartsWarning(logging.Filter):
 logging.getLogger("google_genai.types").addFilter(SuppressNonTextPartsWarning())
 
 
+@dataclasses.dataclass(slots=True)
+class _ExplicitCache:
+    """Keep handles, cooldowns and in-flight creation tied to one SDK client."""
+
+    client: object
+    secret: bytes = dataclasses.field(
+        default_factory=lambda: secrets.token_bytes(32), repr=False
+    )
+    entries: dict[tuple[str, str], tuple[str, float]] = dataclasses.field(
+        default_factory=dict
+    )
+    negative_until: dict[str, float] = dataclasses.field(default_factory=dict)
+    locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = dataclasses.field(
+        default_factory=WeakValueDictionary
+    )
+
+
 @register_provider_adapter(
     "googlegenai_chat_completion",
     "Google Gemini Chat Completion 提供商适配器",
@@ -106,6 +128,17 @@ class ProviderGoogleGenAI(Provider):
         "BLOCK_MEDIUM_AND_ABOVE": types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
         "BLOCK_LOW_AND_ABOVE": types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
     }
+
+    _EXPLICIT_CACHE_DEFAULT_TTL_SECONDS: int = 1800
+    _EXPLICIT_CACHE_MIN_TTL_SECONDS: int = 60
+    _EXPLICIT_CACHE_MIN_EST_TOKENS: int = 4096
+    _EXPLICIT_CACHE_REFRESH_MARGIN_SECONDS: float = 60.0
+    _EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS: float = 1800.0
+    _EXPLICIT_CACHE_CREATE_TIMEOUT_SECONDS: float = 15.0
+    _EXPLICIT_CACHE_MAX_ENTRIES: int = 64
+    _EXPLICIT_CACHE_HISTORY_DEFAULT_STEP_TOKENS: int = 32768
+    _EXPLICIT_CACHE_HISTORY_MIN_STEP_TOKENS: int = 4096
+    _EXPLICIT_CACHE_MEDIA_EST_TOKENS: int = 258
 
     def __init__(
         self,
@@ -215,6 +248,318 @@ class ProviderGoogleGenAI(Provider):
 
         raise e
 
+    def _explicit_cache_mode(self) -> Literal["off", "auto", "on"]:
+        """Return normalized explicit context-cache mode (default ``"off"``)."""
+        raw = self.provider_config.get("gm_explicit_cache_enabled", "off")
+        if isinstance(raw, bool):
+            return "on" if raw else "off"
+        if isinstance(raw, str):
+            norm = raw.strip().lower()
+            if norm in {"on", "true", "1", "yes"}:
+                return "on"
+            if norm == "auto":
+                return "auto"
+        return "off"
+
+    def _explicit_cache_ttl_seconds(self) -> int:
+        """Return validated explicit context-cache TTL in seconds."""
+        raw = self.provider_config.get(
+            "gm_explicit_cache_ttl", self._EXPLICIT_CACHE_DEFAULT_TTL_SECONDS
+        )
+        try:
+            ttl = int(raw)
+        except (TypeError, ValueError):
+            ttl = self._EXPLICIT_CACHE_DEFAULT_TTL_SECONDS
+        return max(self._EXPLICIT_CACHE_MIN_TTL_SECONDS, ttl)
+
+    def _explicit_cache_history_enabled(self) -> bool:
+        """Return whether stable history checkpoints may enter explicit cache."""
+        raw = self.provider_config.get("gm_explicit_cache_history_enabled", False)
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, str):
+            return raw.strip().lower() in {"on", "true", "1", "yes"}
+        return bool(raw)
+
+    def _explicit_cache_history_step_tokens(self) -> int:
+        """Return validated token step threshold for advancing history checkpoints."""
+        raw = self.provider_config.get(
+            "gm_explicit_cache_history_step_tokens",
+            self._EXPLICIT_CACHE_HISTORY_DEFAULT_STEP_TOKENS,
+        )
+        try:
+            step = int(raw)
+        except (TypeError, ValueError):
+            step = self._EXPLICIT_CACHE_HISTORY_DEFAULT_STEP_TOKENS
+        return max(self._EXPLICIT_CACHE_HISTORY_MIN_STEP_TOKENS, step)
+
+    @classmethod
+    def _summarize_content_part_for_cache(
+        cls,
+        part: types.Part,
+    ) -> tuple[dict[str, object], int]:
+        """Produce a lightweight canonical fingerprint entry and token estimate."""
+        inline_data = getattr(part, "inline_data", None)
+        if inline_data is not None:
+            raw_bytes = getattr(inline_data, "data", None) or b""
+            if isinstance(raw_bytes, str):
+                raw_bytes = raw_bytes.encode("utf-8")
+            return (
+                {
+                    "inline_data_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                    "mime_type": getattr(inline_data, "mime_type", None),
+                },
+                cls._EXPLICIT_CACHE_MEDIA_EST_TOKENS,
+            )
+        file_data = getattr(part, "file_data", None)
+        if file_data is not None:
+            return (
+                {
+                    "file_uri": getattr(file_data, "file_uri", None),
+                    "mime_type": getattr(file_data, "mime_type", None),
+                },
+                cls._EXPLICIT_CACHE_MEDIA_EST_TOKENS,
+            )
+        dumped = part.model_dump(exclude_none=True, mode="json")
+        encoded = json.dumps(
+            dumped, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        return dumped, len(encoded.encode("utf-8")) // 4
+
+    @classmethod
+    def _summarize_content_for_cache(
+        cls,
+        content: types.Content,
+    ) -> tuple[dict[str, object], int]:
+        """Fingerprint one ``types.Content`` item and return its estimated tokens."""
+        part_summaries: list[dict[str, object]] = []
+        est_tokens = 0
+        for part in content.parts or ():
+            summary, part_tokens = cls._summarize_content_part_for_cache(part)
+            part_summaries.append(summary)
+            est_tokens += part_tokens
+        return (
+            {
+                "role": getattr(content, "role", None),
+                "parts": part_summaries,
+            },
+            est_tokens,
+        )
+
+    @classmethod
+    def _is_plain_user_turn_boundary(cls, content: types.Content) -> bool:
+        """Return True when ``content`` starts a non-tool-response user turn."""
+        if getattr(content, "role", None) != "user":
+            return False
+        parts = content.parts or ()
+        return not any(
+            getattr(part, "function_response", None) is not None for part in parts
+        )
+
+    @classmethod
+    def _select_explicit_cache_history_prefix_count(
+        cls,
+        conversation: list[types.Content] | None,
+        step_tokens: int,
+    ) -> int:
+        """Select a step-locked prefix length ``K`` for explicit history caching."""
+        if not conversation or len(conversation) < 2 or step_tokens <= 0:
+            return 0
+        cumulative_tokens = 0
+        boundaries: list[tuple[int, int]] = []
+        for idx, item in enumerate(conversation):
+            if idx > 0 and cls._is_plain_user_turn_boundary(item):
+                boundaries.append((idx, cumulative_tokens))
+            _, item_tokens = cls._summarize_content_for_cache(item)
+            cumulative_tokens += item_tokens
+        if not boundaries:
+            return 0
+        max_tokens = boundaries[-1][1]
+        target_bucket = (max_tokens // step_tokens) * step_tokens
+        if target_bucket < step_tokens:
+            return 0
+        for idx, cum_tok in boundaries:
+            if cum_tok >= target_bucket:
+                return idx
+        return 0
+
+    @staticmethod
+    def _is_cached_content_error(exc: APIError) -> bool:
+        """Return True when an ``APIError`` indicates a rejected/expired cache."""
+        msg = (exc.message or "").lower()
+        return (
+            exc.code in (404, 405, 501)
+            or "cachedcontent" in msg
+            or "cached_content" in msg
+            or "cached content" in msg
+            or (exc.code in (400, 403, 422) and "cache" in msg)
+        )
+
+    async def _resolve_explicit_cache(
+        self,
+        client,
+        model: str,
+        system_instruction: str | None,
+        tool_list: list[types.Tool] | None,
+        tool_config: types.ToolConfig | None,
+        *,
+        contents_prefix: list[types.Content] | None = None,
+    ) -> tuple[str | None, tuple[str, str] | None]:
+        """Resolve or create a Gemini Explicit Context Cache handle for the prefix."""
+        mode = self._explicit_cache_mode()
+        if mode == "off" or client is None or not hasattr(client, "caches"):
+            return None, None
+        if not system_instruction and not tool_list and not contents_prefix:
+            return None, None
+        if client is not self.client:
+            return None, None
+
+        state = getattr(self, "_explicit_cache", None)
+        if state is None or state.client is not client:
+            state = self._explicit_cache = _ExplicitCache(client)
+        if time.monotonic() < state.negative_until.get(model, 0.0):
+            return None, None
+
+        base_prefix_payload = {
+            "system_instruction": system_instruction or "",
+            "tools": [
+                t.model_dump(exclude_none=True, mode="json") for t in (tool_list or [])
+            ],
+            "tool_config": (
+                tool_config.model_dump(exclude_none=True, mode="json")
+                if tool_config is not None
+                else None
+            ),
+        }
+        base_canonical = json.dumps(
+            base_prefix_payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        est_tokens = len(base_canonical.encode("utf-8")) // 4
+        if contents_prefix:
+            content_summaries: list[dict[str, object]] = []
+            for item in contents_prefix:
+                summary, item_tokens = self._summarize_content_for_cache(item)
+                content_summaries.append(summary)
+                est_tokens += item_tokens
+            prefix_payload = {
+                **base_prefix_payload,
+                "contents": content_summaries,
+            }
+            canonical_json = json.dumps(
+                prefix_payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        else:
+            canonical_json = base_canonical
+
+        raw_min = self.provider_config.get(
+            "gm_explicit_cache_min_tokens", self._EXPLICIT_CACHE_MIN_EST_TOKENS
+        )
+        try:
+            min_tokens = max(0, int(raw_min))
+        except (TypeError, ValueError):
+            min_tokens = self._EXPLICIT_CACHE_MIN_EST_TOKENS
+        if est_tokens < min_tokens:
+            return None, None
+
+        prefix_hash = hashlib.blake2b(
+            canonical_json.encode("utf-8"), key=state.secret, digest_size=20
+        ).hexdigest()
+        cache_key = (model, prefix_hash)
+        lock = state.locks.setdefault(cache_key, asyncio.Lock())
+        async with lock:
+            now = time.monotonic()
+            if now < state.negative_until.get(model, 0.0):
+                return None, None
+            ttl_seconds = self._explicit_cache_ttl_seconds()
+            margin = min(ttl_seconds * 0.1, self._EXPLICIT_CACHE_REFRESH_MARGIN_SECONDS)
+            entries = state.entries
+            existing = entries.get(cache_key)
+            if existing is not None and now < existing[1] - margin:
+                return existing[0], cache_key
+
+            create_kwargs: dict[str, object] = {
+                "system_instruction": system_instruction,
+                "tools": cast(types.ToolListUnion | None, tool_list),
+                "tool_config": tool_config,
+                "ttl": f"{ttl_seconds}s",
+            }
+            if contents_prefix:
+                create_kwargs["contents"] = cast(
+                    types.ContentListUnion, contents_prefix
+                )
+            create_timeout = (
+                min(
+                    float(getattr(self, "timeout", 180) or 180),
+                    self._EXPLICIT_CACHE_CREATE_TIMEOUT_SECONDS,
+                )
+                if mode == "auto"
+                else None
+            )
+            try:
+                create_coro = client.caches.create(
+                    model=model,
+                    config=types.CreateCachedContentConfig(**create_kwargs),
+                )
+                created = (
+                    await asyncio.wait_for(create_coro, timeout=create_timeout)
+                    if create_timeout is not None
+                    else await create_coro
+                )
+            except Exception as exc:
+                state.negative_until[model] = (
+                    time.monotonic() + self._EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS
+                )
+                log_fn = logger.info if mode == "auto" else logger.warning
+                log_fn(
+                    "Gemini explicit context cache unavailable (%s). Sending inline.",
+                    type(exc).__name__,
+                )
+                return None, None
+
+            cache_name = getattr(created, "name", None)
+            if not isinstance(cache_name, str) or not cache_name:
+                state.negative_until[model] = (
+                    time.monotonic() + self._EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS
+                )
+                log_fn = logger.info if mode == "auto" else logger.warning
+                log_fn(
+                    "Gemini explicit context cache returned no cache name. Sending inline."
+                )
+                return None, None
+
+            if (
+                len(entries) >= self._EXPLICIT_CACHE_MAX_ENTRIES
+                and cache_key not in entries
+            ):
+                oldest_key = min(entries, key=lambda k: entries[k][1])
+                entries.pop(oldest_key, None)
+            entries[cache_key] = (cache_name, now + ttl_seconds)
+            return cache_name, cache_key
+
+    def _invalidate_explicit_cache(
+        self,
+        cache_key: tuple[str, str] | None,
+        model: str,
+        *,
+        mark_negative: bool = False,
+    ) -> None:
+        """Remove a cached-content handle and optionally mark endpoint negative."""
+        state = getattr(self, "_explicit_cache", None)
+        if state is None:
+            return
+        if cache_key is not None:
+            state.entries.pop(cache_key, None)
+        if mark_negative:
+            state.negative_until[model] = (
+                time.monotonic() + self._EXPLICIT_CACHE_NEGATIVE_TTL_SECONDS
+            )
+
     async def _prepare_query_config(
         self,
         payloads: dict,
@@ -223,6 +568,11 @@ class ProviderGoogleGenAI(Provider):
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
         conversation_id: str | None = None,
+        *,
+        explicit_cache_client=None,
+        explicit_cache_key_out: list[tuple[str, str] | None] | None = None,
+        conversation: list[types.Content] | None = None,
+        explicit_cache_prefix_count_out: list[int] | None = None,
     ) -> types.GenerateContentConfig:
         """Build the shared generation config for regular and streaming requests.
 
@@ -365,17 +715,58 @@ class ProviderGoogleGenAI(Provider):
         # The adapter owns transport settings and expects a parsed SDK response.
         if "should_return_http_response" in sdk_fields:
             generation_config["should_return_http_response"] = None
+        if explicit_cache_prefix_count_out is not None:
+            explicit_cache_prefix_count_out.clear()
+        if explicit_cache_client is not None and not generation_config.get(
+            "cached_content"
+        ):
+            prefix_count = (
+                self._select_explicit_cache_history_prefix_count(
+                    conversation,
+                    self._explicit_cache_history_step_tokens(),
+                )
+                if self._explicit_cache_history_enabled() and conversation
+                else 0
+            )
+            contents_prefix = (
+                conversation[:prefix_count]
+                if conversation and prefix_count > 0
+                else None
+            )
+            cached_content_name, cache_key = await self._resolve_explicit_cache(
+                explicit_cache_client,
+                model,
+                system_instruction,
+                tool_list,
+                tool_config,
+                contents_prefix=contents_prefix,
+            )
+            if explicit_cache_key_out is not None:
+                explicit_cache_key_out.clear()
+                if cache_key is not None:
+                    explicit_cache_key_out.append(cache_key)
+            if cached_content_name is not None:
+                generation_config["cached_content"] = cached_content_name
+                if explicit_cache_prefix_count_out is not None and prefix_count > 0:
+                    explicit_cache_prefix_count_out.append(prefix_count)
+
         conversation_headers = build_conversation_headers(conversation_id)
+        # Gemini forbids sending system_instruction/tools alongside cached_content.
+        using_explicit_cache = bool(generation_config.get("cached_content"))
         generation_config.update(
             http_options=(
                 types.HttpOptions(headers=conversation_headers)
                 if conversation_headers
                 else None
             ),
-            system_instruction=system_instruction,
+            system_instruction=None if using_explicit_cache else system_instruction,
             response_modalities=modalities,
-            tools=cast(types.ToolListUnion | None, tool_list),
-            tool_config=tool_config,
+            tools=(
+                None
+                if using_explicit_cache
+                else cast(types.ToolListUnion | None, tool_list)
+            ),
+            tool_config=None if using_explicit_cache else tool_config,
             safety_settings=self.safety_settings if self.safety_settings else None,
             thinking_config=thinking_config,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(
@@ -849,9 +1240,13 @@ class ProviderGoogleGenAI(Provider):
 
         conversation = await self._prepare_conversation(payloads)
         recitation_retries = 0
+        use_explicit_cache = self._explicit_cache_mode() != "off"
 
         result: types.GenerateContentResponse | None = None
         while True:
+            cache_key_holder: list[tuple[str, str] | None] = []
+            prefix_count_holder: list[int] = []
+            config: types.GenerateContentConfig | None = None
             try:
                 config = await self._prepare_query_config(
                     payloads,
@@ -860,6 +1255,20 @@ class ProviderGoogleGenAI(Provider):
                     system_instruction,
                     modalities,
                     conversation_id,
+                    explicit_cache_client=client if use_explicit_cache else None,
+                    explicit_cache_key_out=cache_key_holder,
+                    conversation=conversation,
+                    explicit_cache_prefix_count_out=prefix_count_holder,
+                )
+                cached_prefix_count = (
+                    prefix_count_holder[0]
+                    if config.cached_content and prefix_count_holder
+                    else 0
+                )
+                active_conversation = (
+                    conversation[cached_prefix_count:]
+                    if cached_prefix_count > 0
+                    else conversation
                 )
                 async with chat_request(
                     self,
@@ -867,7 +1276,7 @@ class ProviderGoogleGenAI(Provider):
                     model,
                     lambda: client.models.generate_content(
                         model=model,
-                        contents=cast(types.ContentListUnion, conversation),
+                        contents=cast(types.ContentListUnion, active_conversation),
                         config=config,
                     ),
                     conversation_id=conversation_id,
@@ -900,6 +1309,22 @@ class ProviderGoogleGenAI(Provider):
             except APIError as e:
                 if e.message is None:
                     e.message = ""
+                if (
+                    config is not None
+                    and config.cached_content
+                    and self._is_cached_content_error(e)
+                ):
+                    logger.info(
+                        "Gemini cache rejected (status=%s). Retrying inline.",
+                        e.code,
+                    )
+                    self._invalidate_explicit_cache(
+                        cache_key_holder[0] if cache_key_holder else None,
+                        model,
+                        mark_negative=e.code != 404,
+                    )
+                    use_explicit_cache = False
+                    continue
                 if "Developer instruction is not enabled" in e.message:
                     logger.warning(
                         f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
@@ -968,9 +1393,13 @@ class ProviderGoogleGenAI(Provider):
         finished = False
         # Buffer server-side tool parts until a custom tool call is emitted.
         pending_server_side_parts: list[dict] = []
+        use_explicit_cache = self._explicit_cache_mode() != "off"
 
         async with AsyncExitStack() as request_stack:
             while True:
+                cache_key_holder: list[tuple[str, str] | None] = []
+                prefix_count_holder: list[int] = []
+                config: types.GenerateContentConfig | None = None
                 try:
                     config = await self._prepare_query_config(
                         payloads,
@@ -978,6 +1407,20 @@ class ProviderGoogleGenAI(Provider):
                         payloads.get("tool_choice", "auto"),
                         system_instruction,
                         conversation_id=conversation_id,
+                        explicit_cache_client=client if use_explicit_cache else None,
+                        explicit_cache_key_out=cache_key_holder,
+                        conversation=conversation,
+                        explicit_cache_prefix_count_out=prefix_count_holder,
+                    )
+                    cached_prefix_count = (
+                        prefix_count_holder[0]
+                        if config.cached_content and prefix_count_holder
+                        else 0
+                    )
+                    active_conversation = (
+                        conversation[cached_prefix_count:]
+                        if cached_prefix_count > 0
+                        else conversation
                     )
                     result, request = await request_stack.enter_async_context(
                         chat_request(
@@ -986,7 +1429,9 @@ class ProviderGoogleGenAI(Provider):
                             model,
                             lambda: client.models.generate_content_stream(
                                 model=model,
-                                contents=cast(types.ContentListUnion, conversation),
+                                contents=cast(
+                                    types.ContentListUnion, active_conversation
+                                ),
                                 config=config,
                             ),
                             conversation_id=conversation_id,
@@ -998,6 +1443,22 @@ class ProviderGoogleGenAI(Provider):
                 except APIError as e:
                     if e.message is None:
                         e.message = ""
+                    if (
+                        config is not None
+                        and config.cached_content
+                        and self._is_cached_content_error(e)
+                    ):
+                        logger.info(
+                            "Gemini cache rejected (status=%s). Retrying inline.",
+                            e.code,
+                        )
+                        self._invalidate_explicit_cache(
+                            cache_key_holder[0] if cache_key_holder else None,
+                            model,
+                            mark_negative=e.code != 404,
+                        )
+                        use_explicit_cache = False
+                        continue
                     if "Developer instruction is not enabled" in e.message:
                         logger.warning(
                             f"{model} does not support system prompts; removing it automatically. This may affect persona settings.",
