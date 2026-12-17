@@ -963,6 +963,48 @@ class ProviderGoogleGenAI(Provider):
         return curr.model_copy(update=merged)
 
     @staticmethod
+    def _is_plain_text_part(part: types.Part) -> bool:
+        """Return True when ``part`` is a pure non-thought text fragment with no extra metadata."""
+        if not isinstance(part, types.Part):
+            return False
+        if not isinstance(part.text, str) or not part.text or part.thought:
+            return False
+        if getattr(part, "model_extra", None):
+            return False
+        for field_name in type(part).model_fields:
+            if field_name == "text":
+                continue
+            value = getattr(part, field_name, None)
+            if value is not None and value is not False:
+                return False
+        return True
+
+    @classmethod
+    def _append_stream_parts(
+        cls,
+        accumulated_parts: list[types.Part],
+        parts: list[types.Part],
+    ) -> None:
+        """Append streamed parts while coalescing adjacent pure non-thought text fragments.
+
+        Creates a new ``types.Part`` when coalescing so caller-owned chunk parts
+        are never mutated in place, and leaves parts with ``thought``,
+        ``thought_signature``, tool calls, media, or server-side metadata intact.
+        """
+        for part in parts:
+            if (
+                accumulated_parts
+                and cls._is_plain_text_part(accumulated_parts[-1])
+                and cls._is_plain_text_part(part)
+            ):
+                prev_text = accumulated_parts[-1].text or ""
+                accumulated_parts[-1] = types.Part.from_text(
+                    text=prev_text + (part.text or "")
+                )
+            else:
+                accumulated_parts.append(part)
+
+    @staticmethod
     def _build_stream_raw_completion(
         final_chunk: types.GenerateContentResponse | None,
         *,
@@ -1102,7 +1144,10 @@ class ProviderGoogleGenAI(Provider):
             # leak the model's internal reasoning into the user-facing message,
             # which also causes duplicate/triple replies on some platforms.
             if part.text and not part.thought:
-                chain.append(Comp.Plain(part.text))
+                if chain and isinstance(chain[-1], Comp.Plain):
+                    chain[-1].text += part.text
+                else:
+                    chain.append(Comp.Plain(part.text))
 
             if (
                 part.function_call
@@ -1469,7 +1514,7 @@ class ProviderGoogleGenAI(Provider):
                     continue
 
                 if chunk_parts:
-                    accumulated_parts.extend(chunk_parts)
+                    self._append_stream_parts(accumulated_parts, chunk_parts)
                     final_chunk = chunk
 
                 pending_server_side_parts.extend(
