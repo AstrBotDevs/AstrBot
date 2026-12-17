@@ -18,7 +18,7 @@ def bounded_text(value: str, limit: int = MAX_BODY_BYTES) -> str:
     Returns:
         Original text or text ending in a truncation marker.
     """
-    if len(value) <= limit and value.isascii():
+    if len(value) <= limit and str.isascii(value):
         return value
     encoded = value[:limit].encode("utf-8")
     if len(value) <= limit and len(encoded) <= limit:

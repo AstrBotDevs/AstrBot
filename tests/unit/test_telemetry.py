@@ -74,3 +74,14 @@ def test_bounded_attributes_preserves_short_ascii_and_non_ascii_values():
         "ascii": "ok",
         "中文": "值",
     }
+
+
+def test_subclass_isascii_override_does_not_bypass_byte_budget():
+    class LyingAscii(str):
+        def isascii(self):
+            return True
+
+    value = LyingAscii("中" * 10)
+    result = bounded_text(value, 16)
+    assert result.endswith(" [truncated]")
+    assert len(result.encode()) <= 16
