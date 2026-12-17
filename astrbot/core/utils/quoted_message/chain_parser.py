@@ -288,6 +288,16 @@ def _parse_onebot_segments(
                 image_refs.append(candidate.strip())
         elif seg_type == "video":
             text_parts.append("[Video]")
+        elif seg_type == "mface":
+            summary = seg_data.get("summary")
+            text_parts.append(
+                summary.strip()
+                if isinstance(summary, str) and summary.strip()
+                else "[Sticker]"
+            )
+            candidate_url = seg_data.get("url")
+            if isinstance(candidate_url, str) and candidate_url.strip():
+                image_refs.append(candidate_url.strip())
         elif seg_type == "file":
             file_name = (
                 seg_data.get("name")

@@ -33,10 +33,56 @@ from astrbot.core.utils.media_utils import (
     is_file_uri,
     is_recoverable_image_error,
 )
+from astrbot.core.utils.quoted_message.image_resolver import ImageResolver
+from astrbot.core.utils.quoted_message.onebot_client import OneBotClient
 from astrbot.core.utils.quoted_message_parser import extract_quoted_message_images
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
 from .config import MainAgentBuildConfig
+
+
+def _track_materialized_image(
+    event: AstrMessageEvent,
+    source_ref: str,
+    image_path: str,
+) -> None:
+    """Track a materialized temporary image owned by ``event`` when source was not local."""
+    if not is_file_uri(source_ref):
+        try:
+            source_is_local = bool(source_ref) and Path(source_ref).is_file()
+        except OSError as exc:
+            if not is_recoverable_image_error(exc):
+                raise
+            source_is_local = False
+        if not source_is_local and Path(image_path).is_file():
+            event.track_temporary_local_file(image_path)
+
+
+async def _try_resolve_bare_image_ref(
+    event: AstrMessageEvent,
+    source_ref: str,
+) -> str | None:
+    """Try a single OneBot image lookup for an unresolved bare image reference."""
+    cleaned = source_ref.strip()
+    if (
+        not cleaned
+        or is_file_uri(cleaned)
+        or cleaned.lower().startswith(("http://", "https://", "data:", "base64://"))
+    ):
+        return None
+    if OneBotClient._resolve_call_action(event) is None:
+        return None
+    resolved_refs = await ImageResolver(event).resolve_for_llm([cleaned])
+    for resolved_ref in resolved_refs:
+        try:
+            image_path = await Image(file=resolved_ref).convert_to_file_path()
+        except Exception as exc:
+            if not is_recoverable_image_error(exc):
+                raise
+            continue
+        _track_materialized_image(event, resolved_ref, image_path)
+        return image_path
+    return None
 
 
 async def collect_initial_request(
@@ -68,6 +114,7 @@ async def collect_initial_request(
     if quoted_image_refs is None:
         quoted_image_refs = set()
     attachment_paths: list[str] = []
+    first_resolved_quote_image: str | None = None
     if req is None:
         if event.get_extra("provider_request"):
             req = event.get_extra("provider_request")
@@ -107,34 +154,44 @@ async def collect_initial_request(
             # media files attachments
             for comp in event.message_obj.message:
                 if isinstance(comp, Image):
+                    resolved_via_fallback = False
                     try:
                         image_path = await comp.convert_to_file_path()
                     except Exception as exc:
                         if not is_recoverable_image_error(exc):
                             raise
-                        logger.warning(
-                            "Image attachment is unavailable (%s): %s",
-                            type(exc).__name__,
-                            describe_media_ref(comp.url or comp.file),
+                        source_ref = (
+                            getattr(comp, "url", None)
+                            or getattr(comp, "file", None)
+                            or ""
                         )
-                        req.extra_user_content_parts.append(
-                            TextPart(text="[Image unavailable]")
-                        )
-                        continue
+                        image_path = None
+                        if isinstance(exc, FileNotFoundError) and source_ref:
+                            image_path = await _try_resolve_bare_image_ref(
+                                event, source_ref
+                            )
+                            resolved_via_fallback = image_path is not None
+                        if image_path is None:
+                            logger.warning(
+                                "Image attachment is unavailable (%s): %s",
+                                type(exc).__name__,
+                                describe_media_ref(source_ref),
+                            )
+                            req.extra_user_content_parts.append(
+                                TextPart(text="[Image unavailable]")
+                            )
+                            continue
                     req.image_urls.append(image_path)
                     attachment_paths.append(image_path)
-                    # Adopt sources created after PreProcess, before another
-                    # attachment or conversation lookup can fail or be cancelled.
-                    source_ref = comp.url or comp.file or ""
-                    if not is_file_uri(source_ref):
-                        try:
-                            source_is_local = Path(source_ref).is_file()
-                        except OSError as exc:
-                            if not is_recoverable_image_error(exc):
-                                raise
-                            source_is_local = False
-                        if not source_is_local and Path(image_path).is_file():
-                            event.track_temporary_local_file(image_path)
+                    if not resolved_via_fallback:
+                        # Adopt sources created after PreProcess, before another
+                        # attachment or conversation lookup can fail or be cancelled.
+                        source_ref = (
+                            getattr(comp, "url", None)
+                            or getattr(comp, "file", None)
+                            or ""
+                        )
+                        _track_materialized_image(event, source_ref, image_path)
                 elif isinstance(comp, Record):
                     try:
                         audio_path = await comp.convert_to_file_path()
@@ -168,40 +225,51 @@ async def collect_initial_request(
             )
             fallback_quoted_image_count = 0
             for comp in reply_comps:
-                has_embedded_image = False
+                embedded_image_total = 0
+                embedded_image_failed = 0
+                resolved_embedded_refs: set[str] = set()
+                failed_embedded_refs: set[str] = set()
                 if comp.chain:
                     for reply_comp in comp.chain:
                         if isinstance(reply_comp, Image):
-                            has_embedded_image = True
+                            embedded_image_total += 1
                             try:
                                 image_path = await reply_comp.convert_to_file_path()
                             except Exception as exc:
                                 if not is_recoverable_image_error(exc):
                                     raise
+                                embedded_image_failed += 1
+                                raw_url = getattr(reply_comp, "url", None)
+                                raw_file = getattr(reply_comp, "file", None)
+                                for candidate_ref in (raw_url, raw_file):
+                                    if (
+                                        isinstance(candidate_ref, str)
+                                        and candidate_ref.strip()
+                                    ):
+                                        failed_embedded_refs.add(candidate_ref.strip())
                                 logger.warning(
                                     "Quoted image is unavailable (%s): %s",
                                     type(exc).__name__,
-                                    describe_media_ref(
-                                        reply_comp.url or reply_comp.file
-                                    ),
-                                )
-                                req.extra_user_content_parts.append(
-                                    TextPart(text="[Image unavailable]")
+                                    describe_media_ref(raw_url or raw_file),
                                 )
                                 continue
+                            raw_url = getattr(reply_comp, "url", None)
+                            raw_file = getattr(reply_comp, "file", None)
                             req.image_urls.append(image_path)
                             attachment_paths.append(image_path)
-                            source_ref = reply_comp.url or reply_comp.file or ""
-                            if not is_file_uri(source_ref):
-                                try:
-                                    source_is_local = Path(source_ref).is_file()
-                                except OSError as exc:
-                                    if not is_recoverable_image_error(exc):
-                                        raise
-                                    source_is_local = False
-                                if not source_is_local and Path(image_path).is_file():
-                                    event.track_temporary_local_file(image_path)
+                            _track_materialized_image(
+                                event, raw_url or raw_file or "", image_path
+                            )
                             quoted_image_refs.add(image_path)
+                            resolved_embedded_refs.add(image_path)
+                            for candidate_ref in (raw_url, raw_file):
+                                if (
+                                    isinstance(candidate_ref, str)
+                                    and candidate_ref.strip()
+                                ):
+                                    resolved_embedded_refs.add(candidate_ref.strip())
+                            if first_resolved_quote_image is None:
+                                first_resolved_quote_image = image_path
                         elif isinstance(reply_comp, Record):
                             try:
                                 audio_path = await reply_comp.convert_to_file_path()
@@ -232,9 +300,11 @@ async def collect_initial_request(
                                 req, reply_comp, quoted=True
                             )
 
-                # Fallback quoted image extraction for reply-id-only payloads, or when
-                # embedded reply chain only contains placeholders (e.g. [Forward Message], [Image]).
-                if not has_embedded_image:
+                # Fallback quoted image extraction when no embedded images were found
+                # or any embedded quoted image failed to resolve (e.g. bare OneBot file
+                # IDs, expired URLs, or reply-id-only / placeholder-only payloads).
+                fallback_added = 0
+                if embedded_image_total == 0 or embedded_image_failed > 0:
                     try:
                         fallback_images = normalize_and_dedupe_strings(
                             await extract_quoted_message_images(
@@ -254,22 +324,52 @@ async def collect_initial_request(
                                 config.max_quoted_fallback_images,
                                 event.unified_msg_origin,
                             )
-                            continue
-                        if len(fallback_images) > remaining_limit:
-                            logger.warning(
-                                "Truncate quoted fallback images for umo=%s, reply_id=%s from %d to %d",
-                                event.unified_msg_origin,
-                                getattr(comp, "id", None),
-                                len(fallback_images),
-                                remaining_limit,
-                            )
-                            fallback_images = fallback_images[:remaining_limit]
-                        for image_ref in fallback_images:
-                            if image_ref in req.image_urls:
-                                continue
-                            req.image_urls.append(image_ref)
-                            fallback_quoted_image_count += 1
-                            quoted_image_refs.add(image_ref)
+                        else:
+                            if len(fallback_images) > remaining_limit:
+                                logger.warning(
+                                    "Truncate quoted fallback images for umo=%s, reply_id=%s from %d to %d",
+                                    event.unified_msg_origin,
+                                    getattr(comp, "id", None),
+                                    len(fallback_images),
+                                    remaining_limit,
+                                )
+                                fallback_images = fallback_images[:remaining_limit]
+                            for image_ref in fallback_images:
+                                if (
+                                    image_ref in req.image_urls
+                                    or image_ref in quoted_image_refs
+                                    or image_ref in resolved_embedded_refs
+                                    or image_ref in failed_embedded_refs
+                                ):
+                                    continue
+                                try:
+                                    materialized = await Image(
+                                        file=image_ref
+                                    ).convert_to_file_path()
+                                except Exception as exc:
+                                    if not is_recoverable_image_error(exc):
+                                        raise
+                                    logger.warning(
+                                        "Fallback quoted image is unavailable (%s): %s",
+                                        type(exc).__name__,
+                                        describe_media_ref(image_ref),
+                                    )
+                                    continue
+                                if (
+                                    materialized in req.image_urls
+                                    or materialized in quoted_image_refs
+                                ):
+                                    continue
+                                req.image_urls.append(materialized)
+                                attachment_paths.append(materialized)
+                                _track_materialized_image(
+                                    event, image_ref, materialized
+                                )
+                                fallback_quoted_image_count += 1
+                                fallback_added += 1
+                                quoted_image_refs.add(materialized)
+                                if first_resolved_quote_image is None:
+                                    first_resolved_quote_image = materialized
                     except Exception as exc:  # noqa: BLE001
                         logger.warning(
                             "Failed to resolve fallback quoted images for umo=%s, reply_id=%s: %s",
@@ -279,18 +379,28 @@ async def collect_initial_request(
                             exc_info=True,
                         )
 
+                unresolved_count = max(embedded_image_failed - fallback_added, 0)
+                for _ in range(unresolved_count):
+                    req.extra_user_content_parts.append(
+                        TextPart(text="[Image unavailable]")
+                    )
+
             if consumed_provider_prefix:
                 event.set_extra("_consumed_provider_prefix", consumed_provider_prefix)
             event.set_extra("_default_event_prompt", True)
     req.image_urls = normalize_and_dedupe_strings(req.image_urls)
-    quote_image_ref = None
-    quote = next(
-        (part for part in event.message_obj.message if isinstance(part, Reply)), None
-    )
-    if quote and quote.chain:
-        image = next((part for part in quote.chain if isinstance(part, Image)), None)
-        if image:
-            quote_image_ref = image.url or image.file
+    quote_image_ref = first_resolved_quote_image
+    if quote_image_ref is None:
+        quote = next(
+            (part for part in event.message_obj.message if isinstance(part, Reply)),
+            None,
+        )
+        if quote and quote.chain:
+            image = next(
+                (part for part in quote.chain if isinstance(part, Image)), None
+            )
+            if image:
+                quote_image_ref = image.url or image.file
     # Keep adopted source paths usable after cleanup, but retain provisional
     # ownership until collection succeeds so errors and cancellation can clean up.
     if materialized_paths is not None:

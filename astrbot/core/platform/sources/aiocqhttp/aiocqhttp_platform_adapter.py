@@ -2,6 +2,7 @@ import asyncio
 import inspect
 import itertools
 import logging
+import os
 import time
 import uuid
 from collections.abc import Awaitable
@@ -317,6 +318,92 @@ class AiocqhttpAdapter(Platform):
                         except BaseException as e:
                             logger.error(f"获取文件失败: {e}，此消息段将被忽略。")
 
+            elif t == "image":
+                for m in m_group:
+                    data = dict(m.get("data") or {})
+                    raw_url = data.get("url")
+                    raw_file = data.get("file")
+                    has_usable_url = isinstance(
+                        raw_url, str
+                    ) and raw_url.strip().lower().startswith(
+                        ("http://", "https://", "base64://", "data:image/", "file://")
+                    )
+                    has_local_file = False
+                    if isinstance(raw_file, str) and raw_file.strip():
+                        stripped_file = raw_file.strip()
+                        if stripped_file.lower().startswith(
+                            (
+                                "http://",
+                                "https://",
+                                "base64://",
+                                "data:image/",
+                                "file://",
+                            )
+                        ):
+                            has_local_file = True
+                        else:
+                            try:
+                                has_local_file = os.path.isfile(stripped_file)
+                            except OSError:
+                                has_local_file = False
+
+                    if (
+                        not has_usable_url
+                        and not has_local_file
+                        and isinstance(raw_file, str)
+                        and raw_file.strip()
+                    ):
+                        try:
+                            img_ret = await self.bot.call_action(
+                                action="get_image",
+                                file=raw_file.strip(),
+                                **routing_params,
+                            )
+                            if isinstance(img_ret, dict):
+                                payload = (
+                                    img_ret.get("data")
+                                    if isinstance(img_ret.get("data"), dict)
+                                    else img_ret
+                                )
+                                resolved_url = payload.get("url")
+                                resolved_b64 = payload.get("base64")
+                                resolved_file = payload.get("file")
+                                if (
+                                    isinstance(resolved_url, str)
+                                    and resolved_url.strip()
+                                ):
+                                    data["url"] = resolved_url.strip()
+                                elif (
+                                    isinstance(resolved_b64, str)
+                                    and resolved_b64.strip()
+                                ):
+                                    b64_val = resolved_b64.strip()
+                                    if not b64_val.lower().startswith(
+                                        ("base64://", "data:image/")
+                                    ):
+                                        b64_val = f"base64://{b64_val}"
+                                    data["url"] = b64_val
+                                    data["file"] = b64_val
+                                elif (
+                                    isinstance(resolved_file, str)
+                                    and resolved_file.strip()
+                                ):
+                                    data["file"] = resolved_file.strip()
+                        except Exception as exc:
+                            logger.debug(
+                                "OneBot get_image lookup failed (%s)",
+                                type(exc).__name__,
+                            )
+                    try:
+                        abm.message.append(ComponentTypes[t](**data))
+                    except Exception as exc:
+                        logger.warning(
+                            "Unsupported OneBot segment (%s)", type(exc).__name__
+                        )
+                        abm.message.append(
+                            Unknown(text="[Unsupported message segment]")
+                        )
+
             elif t == "reply":
                 for m in m_group:
                     if not get_reply:
@@ -424,7 +511,18 @@ class AiocqhttpAdapter(Platform):
 
                 message_str += "".join(at_parts)
             elif t == "mface":
-                continue
+                for m in m_group:
+                    data = m.get("data") if isinstance(m.get("data"), dict) else {}
+                    raw_url = data.get("url")
+                    if isinstance(raw_url, str) and raw_url.strip():
+                        url = raw_url.strip()
+                        abm.message.append(Image(file=url, url=url))
+                    else:
+                        summary = data.get("summary")
+                        if isinstance(summary, str) and summary.strip():
+                            text = summary.strip()
+                            abm.message.append(Plain(text=text))
+                            message_str += text
             elif t == "inline_keyboard":
                 logger.debug(
                     f"Ignoring unsupported aiocqhttp message segment type: {t}, "

@@ -7,7 +7,7 @@ from astrbot.core.utils.image_ref_utils import (
     ALLOWED_IMAGE_EXTENSIONS,
     resolve_file_url_path,
 )
-from astrbot.core.utils.media_utils import is_file_uri
+from astrbot.core.utils.media_utils import detect_image_mime_type, is_file_uri
 
 IMAGE_EXTENSIONS = ALLOWED_IMAGE_EXTENSIONS
 
@@ -79,6 +79,12 @@ def normalize_image_ref(image_ref: str) -> str | None:
         return data_image_ref
 
     local_path = get_existing_local_path(value)
-    if local_path and looks_like_image_file_name(local_path):
+    if local_path and (
+        looks_like_image_file_name(local_path)
+        or (
+            os.path.isfile(local_path)
+            and detect_image_mime_type(local_path, default_mime_type=None) is not None
+        )
+    ):
         return local_path
     return None

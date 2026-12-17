@@ -94,6 +94,45 @@ class PreProcessStage(Stage):
         component.url = image_path
         event.untrack_temporary_local_file(image_path)
 
+    @staticmethod
+    def _apply_path_mapping(
+        component: Record | Image,
+        mappings: list[str],
+    ) -> None:
+        """Rewrite local paths on ``Record``/``Image`` components using ``path_mapping``."""
+        use_url = bool(component.url)
+        if not use_url and not component.file:
+            return
+        for mapping in mappings:
+            # ":" is ambiguous for Windows absolute paths. Parse
+            # the separator after a drive-lettered source first,
+            # then handle a drive-lettered target.
+            drive_source_mapping = re.fullmatch(r"([A-Za-z]:[^:]+):(.+)", mapping)
+            drive_target_mapping = re.fullmatch(r"(.+):([A-Za-z]:.+)", mapping)
+            if drive_source_mapping:
+                from_, to_ = drive_source_mapping.groups()
+            elif drive_target_mapping:
+                from_, to_ = drive_target_mapping.groups()
+            else:
+                from_, separator, to_ = mapping.partition(":")
+                if not separator:
+                    logger.warning(f"Invalid path mapping: {mapping}")
+                    continue
+            from_ = from_.removesuffix("/").removesuffix("\\")
+            to_ = to_.removesuffix("/").removesuffix("\\")
+
+            current = component.url if use_url else component.file
+            if not current:
+                continue
+            resolved = file_uri_to_path(current) if is_file_uri(current) else current
+            if resolved.startswith(from_):
+                mapped = resolved.replace(from_, to_, 1)
+                if use_url:
+                    component.url = mapped
+                else:
+                    component.file = mapped
+                logger.debug(f"Path mapping: {resolved} -> {mapped}")
+
     async def process(
         self,
         event: AstrMessageEvent,
@@ -121,44 +160,20 @@ class PreProcessStage(Stage):
                     f"Failed to send a pre-response reaction on {platform}: {e}"
                 )
 
-        # 路径映射
+        # 路径映射（覆盖顶层消息段及 Reply.chain 内引用媒体）
         if mappings := self.platform_settings.get("path_mapping", []):
             # 支持 Record，Image 消息段的路径映射。
             message_chain = event.get_messages()
 
             for idx, component in enumerate(message_chain):
-                if isinstance(component, Record | Image) and component.url:
-                    for mapping in mappings:
-                        # ":" is ambiguous for Windows absolute paths. Parse
-                        # the separator after a drive-lettered source first,
-                        # then handle a drive-lettered target.
-                        drive_source_mapping = re.fullmatch(
-                            r"([A-Za-z]:[^:]+):(.+)", mapping
-                        )
-                        drive_target_mapping = re.fullmatch(
-                            r"(.+):([A-Za-z]:.+)", mapping
-                        )
-                        if drive_source_mapping:
-                            from_, to_ = drive_source_mapping.groups()
-                        elif drive_target_mapping:
-                            from_, to_ = drive_target_mapping.groups()
-                        else:
-                            from_, separator, to_ = mapping.partition(":")
-                            if not separator:
-                                logger.warning(f"Invalid path mapping: {mapping}")
-                                continue
-                        from_ = from_.removesuffix("/").removesuffix("\\")
-                        to_ = to_.removesuffix("/").removesuffix("\\")
-
-                        url = (
-                            file_uri_to_path(component.url)
-                            if is_file_uri(component.url)
-                            else component.url
-                        )
-                        if url.startswith(from_):
-                            component.url = url.replace(from_, to_, 1)
-                            logger.debug(f"Path mapping: {url} -> {component.url}")
+                if isinstance(component, Record | Image):
+                    self._apply_path_mapping(component, mappings)
                     message_chain[idx] = component
+                elif isinstance(component, Reply) and component.chain:
+                    for r_idx, reply_comp in enumerate(component.chain):
+                        if isinstance(reply_comp, Record | Image):
+                            self._apply_path_mapping(reply_comp, mappings)
+                            component.chain[r_idx] = reply_comp
 
         # Localize source images and normalize audio for downstream processing.
         message_chain = event.get_messages()

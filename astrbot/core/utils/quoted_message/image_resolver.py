@@ -116,6 +116,18 @@ class ImageResolver:
                 if normalized:
                     return normalized
 
+            b64 = data.get("base64")
+            if isinstance(b64, str) and b64.strip():
+                b64_val = b64.strip()
+                if b64_val.lower().startswith("data:image/"):
+                    normalized = normalize_image_ref(b64_val)
+                elif b64_val.lower().startswith("base64://"):
+                    normalized = b64_val
+                else:
+                    normalized = f"base64://{b64_val}"
+                if normalized:
+                    return normalized
+
             file_value = data.get("file")
             if isinstance(file_value, str):
                 normalized = normalize_image_ref(file_value)

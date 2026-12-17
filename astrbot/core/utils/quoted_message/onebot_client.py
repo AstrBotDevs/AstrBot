@@ -29,7 +29,19 @@ class OneBotClient:
         settings: QuotedMessageParserSettings = SETTINGS,
     ):
         self._call_action = self._resolve_call_action(event)
+        self._routing_params = self._resolve_routing_params(event)
         self._settings = settings
+
+    @staticmethod
+    def _resolve_routing_params(event: AstrMessageEvent) -> dict[str, Any]:
+        msg_obj = getattr(event, "message_obj", None)
+        self_id = getattr(msg_obj, "self_id", None)
+        if self_id is None:
+            return {}
+        if isinstance(self_id, str):
+            stripped = self_id.strip()
+            return {"self_id": stripped} if stripped else {}
+        return {"self_id": self_id}
 
     @staticmethod
     def _resolve_call_action(event: AstrMessageEvent) -> CallAction | None:
@@ -55,8 +67,13 @@ class OneBotClient:
         last_error: Exception | None = None
         last_params: dict[str, Any] | None = None
         for params in params_list:
+            call_params = (
+                {**self._routing_params, **params}
+                if self._routing_params and "self_id" not in params
+                else params
+            )
             try:
-                result = await self._call_action(action, **params)
+                result = await self._call_action(action, **call_params)
                 if isinstance(result, dict):
                     return result
             except Exception as exc:
@@ -112,7 +129,7 @@ class OneBotClient:
             {"message_id": message_id_str},
             {"id": message_id_str},
         ]
-        if message_id_str.isdigit():
+        if message_id_str.removeprefix("-").isdigit():
             int_id = int(message_id_str)
             params_list.extend([{"message_id": int_id}, {"id": int_id}])
         return await self._call_action_try_params(action, params_list)
