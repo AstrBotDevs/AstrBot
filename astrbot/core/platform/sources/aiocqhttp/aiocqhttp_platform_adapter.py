@@ -23,6 +23,10 @@ from astrbot.api.platform import (
     PlatformMetadata,
 )
 from astrbot.core.platform.astr_message_event import MessageSesion
+from astrbot.core.utils.quoted_message.chain_parser import (
+    extract_xml_card_preview,
+    parse_multimsg_xml_card,
+)
 
 from ...register import register_platform_adapter
 from .aiocqhttp_message_event import *
@@ -529,6 +533,59 @@ class AiocqhttpAdapter(Platform):
                     f"count={sum(1 for _ in m_group)}"
                 )
                 continue
+            elif t == "forward":
+                for m in m_group:
+                    data = m.get("data") if isinstance(m.get("data"), dict) else {}
+                    try:
+                        abm.message.append(Forward(**data))
+                    except Exception as exc:
+                        logger.warning(
+                            "Unsupported OneBot forward segment (%s)",
+                            type(exc).__name__,
+                        )
+                        abm.message.append(
+                            Unknown(text="[Unsupported message segment]")
+                        )
+            elif t == "xml":
+                for m in m_group:
+                    data = m.get("data") if isinstance(m.get("data"), dict) else {}
+                    raw_xml = data.get("data") or data.get("xml")
+                    card = (
+                        parse_multimsg_xml_card(raw_xml)
+                        if isinstance(raw_xml, str)
+                        else None
+                    )
+                    if card is not None:
+                        forward_ids = card["forward_ids"]
+                        preview_text = card.get("preview_text")
+                        if forward_ids:
+                            abm.message.append(
+                                Forward(
+                                    id=forward_ids[0],
+                                    fallback_ids=forward_ids[1:] or None,
+                                    preview_text=preview_text,
+                                )
+                            )
+                        elif isinstance(preview_text, str) and preview_text.strip():
+                            abm.message.append(Plain(text=preview_text))
+                            message_str += preview_text
+                        else:
+                            abm.message.append(
+                                Unknown(text="[Unsupported message segment]")
+                            )
+                    else:
+                        xml_preview = (
+                            extract_xml_card_preview(raw_xml)
+                            if isinstance(raw_xml, str)
+                            else None
+                        )
+                        if xml_preview:
+                            abm.message.append(Plain(text=xml_preview))
+                            message_str += xml_preview
+                        else:
+                            abm.message.append(
+                                Unknown(text="[Unsupported message segment]")
+                            )
             elif t == "markdown":
                 for m in m_group:
                     text = m["data"].get("markdown") or m["data"].get("content", "")

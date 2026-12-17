@@ -9,7 +9,22 @@ from astrbot.core.agent.runtime import (
     AgentTurn,
     InputReceipt,
 )
+from astrbot.core.message.components import (
+    File,
+    Forward,
+    Image,
+    Node,
+    Nodes,
+    Record,
+    Reply,
+    Video,
+)
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.utils.quoted_message.forward_extractor import (
+    is_multimsg_json_component,
+)
+
+_NON_TEXT_STEER_COMPONENTS = (Image, Video, Record, File, Forward, Node, Nodes)
 
 _FOLLOW_UP_ORDER_STATE: dict[str, dict[str, object]] = {}
 """UMO-level follow-up order state.
@@ -149,6 +164,31 @@ async def _monitor_follow_up_ticket(
         await _mark_follow_up_consumed(umo, order_seq)
 
 
+def has_non_text_steer_component(event: AstrMessageEvent) -> bool:
+    """Return True if ``event`` carries multimodal components unsafe for text steering.
+
+    Args:
+        event: Incoming platform event to inspect.
+
+    Returns:
+        True when top-level or quoted components include media/file/forward payloads.
+    """
+    message_obj = getattr(event, "message_obj", None)
+    components = getattr(message_obj, "message", None) or ()
+    for component in components:
+        if isinstance(component, _NON_TEXT_STEER_COMPONENTS) or (
+            is_multimsg_json_component(component)
+        ):
+            return True
+        if isinstance(component, Reply) and any(
+            isinstance(child, _NON_TEXT_STEER_COMPONENTS)
+            or is_multimsg_json_component(child)
+            for child in (component.chain or ())
+        ):
+            return True
+    return False
+
+
 def try_capture_follow_up(
     event: AstrMessageEvent, turn: AgentTurn | None = None
 ) -> FollowUpCapture | None:
@@ -161,7 +201,11 @@ def try_capture_follow_up(
     Returns:
         A capture to await, or None when this input must open a separate turn.
     """
-    if turn is None or event.get_extra("agent_stop_requested"):
+    if (
+        turn is None
+        or event.get_extra("agent_stop_requested")
+        or has_non_text_steer_component(event)
+    ):
         return None
     receipt = turn.steer(
         AgentInput(

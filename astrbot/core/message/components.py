@@ -841,10 +841,36 @@ class Poke(BaseMessageComponent):
 
 class Forward(BaseMessageComponent):
     type: ComponentType = ComponentType.Forward
-    id: str
+    id: str = ""
+    content: list[Any] | None = None
+    preview_text: str | None = None
+    fallback_ids: list[str] | None = None
 
-    def __init__(self, **_) -> None:
-        super().__init__(**_)
+    def __init__(self, **kwargs) -> None:
+        ordered_ids: list[str] = []
+        for alias in ("id", "res_id", "resid", "forward_id", "message_id"):
+            val = kwargs.get(alias)
+            if isinstance(val, (str, int)) and not isinstance(val, bool):
+                text = str(val).strip()
+                if text and text not in ordered_ids:
+                    ordered_ids.append(text)
+        extra_fallbacks = kwargs.get("fallback_ids")
+        if isinstance(extra_fallbacks, list):
+            for val in extra_fallbacks:
+                if isinstance(val, (str, int)) and not isinstance(val, bool):
+                    text = str(val).strip()
+                    if text and text not in ordered_ids:
+                        ordered_ids.append(text)
+        if ordered_ids:
+            kwargs["id"] = ordered_ids[0]
+            if len(ordered_ids) > 1:
+                kwargs["fallback_ids"] = ordered_ids[1:]
+        else:
+            kwargs["id"] = ""
+        super().__init__(**kwargs)
+
+    def toDict(self):
+        return {"type": "forward", "data": {"id": self.id}}
 
 
 class Node(BaseMessageComponent):
@@ -934,7 +960,13 @@ class Json(BaseMessageComponent):
 
     def __init__(self, data: str | dict, **_) -> None:
         if isinstance(data, str):
-            data = json.loads(data)
+            try:
+                data = json.loads(data)
+            except json.JSONDecodeError:
+                if "&#44;" in data:
+                    data = json.loads(data.replace("&#44;", ","))
+                else:
+                    raise
         super().__init__(data=data, **_)
 
 

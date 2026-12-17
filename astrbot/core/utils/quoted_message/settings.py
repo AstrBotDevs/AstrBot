@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from typing import Any
 
 _DEFAULT_MAX_COMPONENT_CHAIN_DEPTH = 4
-_DEFAULT_MAX_FORWARD_NODE_DEPTH = 6
+_DEFAULT_MAX_FORWARD_NODE_DEPTH = 4
+_DEFAULT_MAX_FORWARD_NODES = 120
 _DEFAULT_MAX_FORWARD_FETCH = 32
 _DEFAULT_MAX_FORWARD_CHARS = 8000
 
@@ -52,6 +53,7 @@ def _read_bool_mapping(
 class QuotedMessageParserSettings:
     max_component_chain_depth: int = _DEFAULT_MAX_COMPONENT_CHAIN_DEPTH
     max_forward_node_depth: int = _DEFAULT_MAX_FORWARD_NODE_DEPTH
+    max_forward_nodes: int = _DEFAULT_MAX_FORWARD_NODES
     max_forward_fetch: int = _DEFAULT_MAX_FORWARD_FETCH
     warn_on_action_failure: bool = False
     max_forward_chars: int = _DEFAULT_MAX_FORWARD_CHARS
@@ -72,6 +74,11 @@ class QuotedMessageParserSettings:
                 overrides,
                 "max_forward_node_depth",
                 self.max_forward_node_depth,
+            ),
+            max_forward_nodes=_read_int_mapping(
+                overrides,
+                "max_forward_nodes",
+                self.max_forward_nodes,
             ),
             max_forward_fetch=_read_int_mapping(
                 overrides,

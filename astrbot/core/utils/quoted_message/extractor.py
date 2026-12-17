@@ -3,11 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from astrbot import logger
-from astrbot.core.message.components import Reply
+from astrbot.core.message.components import Forward, Json, Reply
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
-from .chain_parser import OneBotPayloadParser, ReplyChainParser
+from .chain_parser import (
+    OneBotPayloadParser,
+    ReplyChainParser,
+    parse_multimsg_json_card,
+)
 from .image_resolver import ImageResolver
 from .onebot_client import OneBotClient
 from .settings import SETTINGS, QuotedMessageParserSettings
@@ -19,11 +23,14 @@ async def _collect_text_and_images_from_forward_ids(
     forward_ids: list[str],
     *,
     max_fetch: int,
+    fallback_previews: list[tuple[list[str], str]] | None = None,
 ) -> tuple[list[str], list[str]]:
     texts: list[str] = []
     image_refs: list[str] = []
     pending: list[str] = []
     seen: set[str] = set()
+    succeeded: set[str] = set()
+    all_previews: list[tuple[list[str], str]] = list(fallback_previews or [])
 
     for fid in forward_ids:
         if not isinstance(fid, str):
@@ -45,10 +52,14 @@ async def _collect_text_and_images_from_forward_ids(
             continue
 
         parsed = payload_parser.parse_get_forward_payload(forward_payload)
+        if parsed["text"] or parsed["image_refs"] or parsed["forward_ids"]:
+            succeeded.add(current_id)
         if parsed["text"]:
             texts.append(parsed["text"])
         if parsed["image_refs"]:
             image_refs.extend(parsed["image_refs"])
+        if parsed.get("forward_previews"):
+            all_previews.extend(parsed["forward_previews"])
         for nested_id in parsed["forward_ids"]:
             if nested_id not in seen:
                 pending.append(nested_id)
@@ -59,7 +70,34 @@ async def _collect_text_and_images_from_forward_ids(
             max_fetch,
         )
 
+    for candidate_ids, preview_text in all_previews:
+        if not any(cid in succeeded for cid in candidate_ids):
+            if preview_text and preview_text not in texts:
+                texts.append(preview_text)
+
     return texts, normalize_and_dedupe_strings(image_refs)
+
+
+def _extract_reply_forward_preview(reply: Reply | None) -> str | None:
+    if reply is None:
+        return None
+    for attr in ("chain", "message", "origin", "content"):
+        chain = getattr(reply, attr, None)
+        if not isinstance(chain, list):
+            continue
+        previews: list[str] = []
+        for comp in chain:
+            if isinstance(comp, Forward):
+                preview = getattr(comp, "preview_text", None)
+                if isinstance(preview, str) and preview.strip():
+                    previews.append(preview.strip())
+            elif isinstance(comp, Json):
+                card = parse_multimsg_json_card(getattr(comp, "data", None))
+                if card and card.get("preview_text"):
+                    previews.append(str(card["preview_text"]).strip())
+        if previews:
+            return "\n".join(previews)
+    return None
 
 
 @dataclass(slots=True)
@@ -142,6 +180,7 @@ class QuotedMessageExtractor:
             self._payload_parser,
             parsed["forward_ids"],
             max_fetch=self._settings.max_forward_fetch,
+            fallback_previews=parsed.get("forward_previews"),
         )
         return QuotedMessageContent(
             embedded_text=embedded_text,
@@ -169,22 +208,31 @@ class QuotedMessageExtractor:
         ):
             return embedded_content.embedded_text
 
+        reply = reply_component or self._reply_parser.find_first_reply_component(
+            self._event
+        )
+        reply_preview = _extract_reply_forward_preview(reply)
+
         if not embedded_content.reply_id:
-            return embedded_content.embedded_text
+            return reply_preview or embedded_content.embedded_text
 
         fetched_content = await self._fetch_quoted_content(
             reply_component,
             fetch_remote=True,
         )
         if not fetched_content:
-            return embedded_content.embedded_text
+            return reply_preview or embedded_content.embedded_text
 
         text_parts: list[str] = []
         if fetched_content.direct_text:
             text_parts.append(fetched_content.direct_text)
         text_parts.extend(fetched_content.forward_texts)
 
-        return "\n".join(text_parts).strip() or embedded_content.embedded_text
+        return (
+            "\n".join(text_parts).strip()
+            or reply_preview
+            or embedded_content.embedded_text
+        )
 
     async def images(self, reply_component: Reply | None = None) -> list[str]:
         content = await self._fetch_quoted_content(reply_component, fetch_remote=True)

@@ -6,15 +6,18 @@ from typing import Any
 
 from astrbot import logger
 from astrbot.core.agent.message import TextPart
-from astrbot.core.message.components import Forward, Node, Nodes
+from astrbot.core.message.components import Forward, Json, Node, Nodes
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
 from .chain_parser import (
     _extract_image_refs_from_component_chain,
     _extract_text_from_component_chain,
+    extract_forward_id_candidates,
     extract_onebot_forward_nodes,
     extract_onebot_node_fields,
+    parse_multimsg_json_card,
+    parse_multimsg_xml_card,
     parse_onebot_segments,
 )
 from .image_resolver import ImageResolver
@@ -28,7 +31,7 @@ FORWARD_CONTENT_HEADER = "[转发聊天记录]"
 FORWARD_CONTENT_UNAVAILABLE = "[转发聊天记录（无法拉取详情）]"
 _FORWARD_NESTED_LIMIT_PLACEHOLDER = "[转发聊天记录（已达嵌套上限）]"
 _TRUNCATION_SUFFIX = "\n...（内容过长，已截断）"
-_FORWARD_SEGMENT_TYPES = frozenset({"forward", "forward_msg", "nodes"})
+_FORWARD_SEGMENT_TYPES = frozenset({"forward", "forward_msg", "node", "nodes"})
 
 
 @dataclass(slots=True)
@@ -39,13 +42,28 @@ class _FragmentResult:
     truncated: bool = False
 
 
+def is_multimsg_json_component(comp: Any) -> bool:
+    """Return whether ``comp`` is a QQ ``com.tencent.multimsg`` JSON card."""
+    if not isinstance(comp, Json):
+        return False
+    return parse_multimsg_json_card(getattr(comp, "data", None)) is not None
+
+
+def _is_forward_like_component(comp: Any) -> bool:
+    return isinstance(comp, FORWARD_COMPONENT_TYPES) or is_multimsg_json_component(comp)
+
+
 def has_forward_components(event: AstrMessageEvent) -> bool:
-    """Return whether ``event`` carries any top-level Forward/Node/Nodes component."""
+    """Return whether ``event`` carries any top-level forward component or multimsg JSON card."""
     message_obj = getattr(event, "message_obj", None)
     components = getattr(message_obj, "message", None)
     if not isinstance(components, Sequence):
         return False
-    return any(isinstance(comp, FORWARD_COMPONENT_TYPES) for comp in components)
+    return any(_is_forward_like_component(comp) for comp in components)
+
+
+def _indent_multiline(text: str, indent: str) -> list[str]:
+    return [f"{indent}{line}" for line in text.splitlines() if line.strip()]
 
 
 def _get_event_extra(event: AstrMessageEvent, key: str) -> Any:
@@ -176,6 +194,7 @@ class ForwardMessageExtractor:
         self._image_resolver = ImageResolver(event, self._client)
         self._fetch_count = 0
         self._fetch_limit_warned = False
+        self._visited_node_count = 0
         self._payload_cache: dict[str, dict[str, Any] | None] = {}
         self._resolved_image_cache: dict[str, str | None] = {}
 
@@ -186,7 +205,7 @@ class ForwardMessageExtractor:
             return None
 
         top_level_forwards = [
-            comp for comp in components if isinstance(comp, FORWARD_COMPONENT_TYPES)
+            comp for comp in components if _is_forward_like_component(comp)
         ]
         if not top_level_forwards:
             return None
@@ -209,6 +228,15 @@ class ForwardMessageExtractor:
                 raw_fid = getattr(comp, "id", None)
                 forward_id = str(raw_fid).strip() if raw_fid is not None else ""
                 fragment = await self._expand_forward_component(
+                    comp,
+                    depth=0,
+                    ancestors=frozenset(),
+                )
+            elif isinstance(comp, Json):
+                card = parse_multimsg_json_card(getattr(comp, "data", None))
+                if card and card["forward_ids"]:
+                    forward_id = card["forward_ids"][0]
+                fragment = await self._expand_multimsg_json_component(
                     comp,
                     depth=0,
                     ancestors=frozenset(),
@@ -272,6 +300,7 @@ class ForwardMessageExtractor:
         payload: dict[str, Any] = {
             "version": 1,
             "source": "astrbot_core",
+            "extractor_capabilities": "nested_xml_json_v2",
             "cards": cards,
             "combined_text": combined_text,
             "total_nodes": total_nodes,
@@ -317,14 +346,38 @@ class ForwardMessageExtractor:
                 ancestors=ancestors,
             )
 
+        candidate_ids: list[str] = []
         raw_fid = getattr(comp, "id", None)
-        forward_id = str(raw_fid).strip() if raw_fid is not None else ""
-        if not forward_id:
-            return _FragmentResult()
-        return await self._fetch_and_parse_forward_id(
-            forward_id,
+        if raw_fid is not None and str(raw_fid).strip():
+            candidate_ids.append(str(raw_fid).strip())
+        fallback_ids = getattr(comp, "fallback_ids", None)
+        if isinstance(fallback_ids, list):
+            for fid in fallback_ids:
+                if fid is not None and str(fid).strip():
+                    candidate_ids.append(str(fid).strip())
+
+        return await self._fetch_and_parse_forward_ids(
+            candidate_ids,
             depth=depth,
             ancestors=ancestors,
+            preview_text=getattr(comp, "preview_text", None),
+        )
+
+    async def _expand_multimsg_json_component(
+        self,
+        comp: Json,
+        *,
+        depth: int,
+        ancestors: frozenset[str],
+    ) -> _FragmentResult:
+        card = parse_multimsg_json_card(getattr(comp, "data", None))
+        if card is None:
+            return _FragmentResult()
+        return await self._fetch_and_parse_forward_ids(
+            card["forward_ids"],
+            depth=depth,
+            ancestors=ancestors,
+            preview_text=card.get("preview_text"),
         )
 
     async def _fetch_and_parse_forward_id(
@@ -333,67 +386,109 @@ class ForwardMessageExtractor:
         *,
         depth: int,
         ancestors: frozenset[str],
+        preview_text: str | None = None,
     ) -> _FragmentResult:
+        return await self._fetch_and_parse_forward_ids(
+            [forward_id] if forward_id else [],
+            depth=depth,
+            ancestors=ancestors,
+            preview_text=preview_text,
+        )
+
+    async def _fetch_and_parse_forward_ids(
+        self,
+        forward_ids: Sequence[str],
+        *,
+        depth: int,
+        ancestors: frozenset[str],
+        preview_text: str | None = None,
+    ) -> _FragmentResult:
+        indent = "  " * depth
+        clean_preview = preview_text.strip() if isinstance(preview_text, str) else ""
+        candidates = normalize_and_dedupe_strings(
+            [str(fid).strip() for fid in forward_ids if str(fid).strip()]
+        )
+
         if depth > self._settings.max_forward_node_depth:
-            indent = "  " * depth
+            if clean_preview:
+                return _FragmentResult(
+                    lines=_indent_multiline(clean_preview, indent),
+                    truncated=True,
+                )
             return _FragmentResult(
                 lines=[f"{indent}{_FORWARD_NESTED_LIMIT_PLACEHOLDER}"],
                 truncated=True,
             )
-        if forward_id in ancestors:
+
+        if not candidates:
+            if clean_preview:
+                return _FragmentResult(lines=_indent_multiline(clean_preview, indent))
+            if depth > 0:
+                return _FragmentResult(
+                    lines=[f"{indent}{FORWARD_CONTENT_UNAVAILABLE}"],
+                )
             return _FragmentResult()
 
-        if forward_id in self._payload_cache:
-            payload = self._payload_cache[forward_id]
-        else:
-            if self._fetch_count >= self._settings.max_forward_fetch:
-                if (
-                    not self._fetch_limit_warned
-                    and self._settings.max_forward_fetch > 0
-                ):
-                    self._fetch_limit_warned = True
+        remaining_candidates = [fid for fid in candidates if fid not in ancestors]
+        if not remaining_candidates:
+            return _FragmentResult()
+
+        hit_fetch_limit = False
+        for forward_id in remaining_candidates:
+            if forward_id in self._payload_cache:
+                payload = self._payload_cache[forward_id]
+            else:
+                if self._fetch_count >= self._settings.max_forward_fetch:
+                    hit_fetch_limit = True
+                    if (
+                        not self._fetch_limit_warned
+                        and self._settings.max_forward_fetch > 0
+                    ):
+                        self._fetch_limit_warned = True
+                        logger.warning(
+                            "quoted_message_parser: stop fetching nested forward messages after %d hops",
+                            self._settings.max_forward_fetch,
+                        )
+                    break
+
+                self._fetch_count += 1
+                payload = await self._client.get_forward_msg(forward_id)
+                self._payload_cache[forward_id] = payload
+
+            if not payload:
+                continue
+
+            nodes = extract_onebot_forward_nodes(payload)
+            if not nodes:
+                if self._settings.warn_on_action_failure:
                     logger.warning(
-                        "quoted_message_parser: stop fetching nested forward messages after %d hops",
-                        self._settings.max_forward_fetch,
+                        "quoted_message_parser: empty or unparseable forward payload"
                     )
-                if depth > 0:
-                    indent = "  " * depth
-                    return _FragmentResult(
-                        lines=[f"{indent}{_FORWARD_NESTED_LIMIT_PLACEHOLDER}"],
-                        truncated=True,
-                    )
-                return _FragmentResult(truncated=True)
+                continue
 
-            self._fetch_count += 1
-            payload = await self._client.get_forward_msg(forward_id)
-            self._payload_cache[forward_id] = payload
+            return await self._parse_onebot_node_list(
+                nodes,
+                depth=depth,
+                ancestors=ancestors | {forward_id},
+            )
 
-        if not payload:
+        if clean_preview:
+            return _FragmentResult(
+                lines=_indent_multiline(clean_preview, indent),
+                truncated=hit_fetch_limit,
+            )
+        if hit_fetch_limit:
             if depth > 0:
-                indent = "  " * depth
                 return _FragmentResult(
-                    lines=[f"{indent}{FORWARD_CONTENT_UNAVAILABLE}"],
+                    lines=[f"{indent}{_FORWARD_NESTED_LIMIT_PLACEHOLDER}"],
+                    truncated=True,
                 )
-            return _FragmentResult()
-
-        nodes = extract_onebot_forward_nodes(payload)
-        if not nodes:
-            if self._settings.warn_on_action_failure:
-                logger.warning(
-                    "quoted_message_parser: empty or unparseable forward payload"
-                )
-            if depth > 0:
-                indent = "  " * depth
-                return _FragmentResult(
-                    lines=[f"{indent}{FORWARD_CONTENT_UNAVAILABLE}"],
-                )
-            return _FragmentResult()
-
-        return await self._parse_onebot_node_list(
-            nodes,
-            depth=depth,
-            ancestors=ancestors | {forward_id},
-        )
+            return _FragmentResult(truncated=True)
+        if depth > 0:
+            return _FragmentResult(
+                lines=[f"{indent}{FORWARD_CONTENT_UNAVAILABLE}"],
+            )
+        return _FragmentResult()
 
     async def _parse_onebot_node_list(
         self,
@@ -415,13 +510,44 @@ class ForwardMessageExtractor:
         for node in nodes:
             if not isinstance(node, dict):
                 continue
+            if (
+                self._settings.max_forward_nodes > 0
+                and self._visited_node_count >= self._settings.max_forward_nodes
+            ):
+                result.truncated = True
+                break
+            self._visited_node_count += 1
 
             sender_name, chain = extract_onebot_node_fields(node)
             normal_segments: list[Any] = []
-            nested_forward_segments: list[dict[str, Any]] = []
+            nested_entries: list[tuple[str, Any]] = []
             for seg in chain:
-                if isinstance(seg, dict) and seg.get("type") in _FORWARD_SEGMENT_TYPES:
-                    nested_forward_segments.append(seg)
+                if not isinstance(seg, dict):
+                    normal_segments.append(seg)
+                    continue
+                seg_type = seg.get("type")
+                seg_data = (
+                    seg.get("data", {}) if isinstance(seg.get("data"), dict) else {}
+                )
+                if seg_type in _FORWARD_SEGMENT_TYPES:
+                    nested_entries.append(("segment", seg))
+                elif seg_type == "json":
+                    card = parse_multimsg_json_card(seg_data.get("data"))
+                    if card is not None:
+                        nested_entries.append(("card", card))
+                    else:
+                        normal_segments.append(seg)
+                elif seg_type == "xml":
+                    raw_xml = seg_data.get("data") or seg_data.get("xml")
+                    card = (
+                        parse_multimsg_xml_card(raw_xml)
+                        if isinstance(raw_xml, str)
+                        else None
+                    )
+                    if card is not None:
+                        nested_entries.append(("card", card))
+                    else:
+                        normal_segments.append(seg)
                 else:
                     normal_segments.append(seg)
 
@@ -433,40 +559,61 @@ class ForwardMessageExtractor:
             node_text = parsed["text"]
             result.image_refs.extend(parsed["image_refs"])
 
-            has_node_content = bool(
-                node_text or parsed["image_refs"] or nested_forward_segments
-            )
+            has_node_content = bool(node_text or parsed["image_refs"] or nested_entries)
             if has_node_content:
                 result.node_count += 1
 
             if node_text:
                 result.lines.append(f"{indent}{sender_name}: {node_text}")
-            elif nested_forward_segments:
+            elif nested_entries:
                 result.lines.append(f"{indent}{sender_name}: {FORWARD_CONTENT_HEADER}")
 
-            for nested_seg in nested_forward_segments:
-                seg_data = (
-                    nested_seg.get("data", {})
-                    if isinstance(nested_seg.get("data"), dict)
-                    else {}
-                )
-                nested_nodes = seg_data.get("content")
-                if isinstance(nested_nodes, list) and nested_nodes:
-                    nested_fragment = await self._parse_onebot_node_list(
-                        nested_nodes,
+            for entry_kind, entry_payload in nested_entries:
+                if entry_kind == "card":
+                    nested_fragment = await self._fetch_and_parse_forward_ids(
+                        entry_payload["forward_ids"],
                         depth=depth + 1,
                         ancestors=ancestors,
+                        preview_text=entry_payload.get("preview_text"),
                     )
                 else:
-                    raw_fid = seg_data.get("id") or seg_data.get("message_id")
-                    nested_fid = str(raw_fid).strip() if raw_fid is not None else ""
-                    if not nested_fid:
-                        continue
-                    nested_fragment = await self._fetch_and_parse_forward_id(
-                        nested_fid,
-                        depth=depth + 1,
-                        ancestors=ancestors,
+                    nested_seg = entry_payload
+                    seg_type = nested_seg.get("type")
+                    seg_data = (
+                        nested_seg.get("data", {})
+                        if isinstance(nested_seg.get("data"), dict)
+                        else {}
                     )
+                    if seg_type == "node" and (
+                        seg_data.get("content") is not None
+                        or seg_data.get("message") is not None
+                    ):
+                        nested_fragment = await self._parse_onebot_node_list(
+                            [nested_seg],
+                            depth=depth + 1,
+                            ancestors=ancestors,
+                        )
+                    else:
+                        nested_nodes = (
+                            seg_data.get("content")
+                            or seg_data.get("messages")
+                            or seg_data.get("nodes")
+                        )
+                        if isinstance(nested_nodes, list) and nested_nodes:
+                            nested_fragment = await self._parse_onebot_node_list(
+                                nested_nodes,
+                                depth=depth + 1,
+                                ancestors=ancestors,
+                            )
+                        else:
+                            candidate_ids = extract_forward_id_candidates(seg_data)
+                            if not candidate_ids:
+                                continue
+                            nested_fragment = await self._fetch_and_parse_forward_ids(
+                                candidate_ids,
+                                depth=depth + 1,
+                                ancestors=ancestors,
+                            )
 
                 result.lines.extend(nested_fragment.lines)
                 result.image_refs.extend(nested_fragment.image_refs)
@@ -495,13 +642,20 @@ class ForwardMessageExtractor:
         for node in nodes:
             if not isinstance(node, Node):
                 continue
+            if (
+                self._settings.max_forward_nodes > 0
+                and self._visited_node_count >= self._settings.max_forward_nodes
+            ):
+                result.truncated = True
+                break
+            self._visited_node_count += 1
 
             sender_name = str(node.name or node.uin or "Unknown User")
             content = node.content if isinstance(node.content, list) else []
             normal_parts: list[Any] = []
-            nested_parts: list[Forward | Node | Nodes] = []
+            nested_parts: list[Forward | Json | Node | Nodes] = []
             for seg in content:
-                if isinstance(seg, FORWARD_COMPONENT_TYPES):
+                if _is_forward_like_component(seg):
                     nested_parts.append(seg)
                 else:
                     normal_parts.append(seg)
@@ -530,6 +684,12 @@ class ForwardMessageExtractor:
             for nested in nested_parts:
                 if isinstance(nested, Forward):
                     nested_fragment = await self._expand_forward_component(
+                        nested,
+                        depth=depth + 1,
+                        ancestors=ancestors,
+                    )
+                elif isinstance(nested, Json):
+                    nested_fragment = await self._expand_multimsg_json_component(
                         nested,
                         depth=depth + 1,
                         ancestors=ancestors,

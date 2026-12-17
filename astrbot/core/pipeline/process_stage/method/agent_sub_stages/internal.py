@@ -20,11 +20,8 @@ from astrbot.core.llm_error_messages import (
 )
 from astrbot.core.message.components import (
     File,
-    Forward,
     Image,
     Json,
-    Node,
-    Nodes,
     Record,
     Reply,
     Video,
@@ -43,6 +40,7 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.speech_output import stream_speech
 from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.plugin_scope import plugin_scope
+from astrbot.core.utils.quoted_message.forward_extractor import has_forward_components
 
 from ....context import PipelineContext
 from ...follow_up import (
@@ -103,12 +101,16 @@ class InternalAgentSubStage(Stage):
                 and active_event_registry.get_background_stop_signal(event).is_set()
             ):
                 raise asyncio.CancelledError()
-            has_input = bool(event.message_str and event.message_str.strip()) or any(
-                isinstance(
-                    component,
-                    (Image, File, Record, Video, Reply, Forward, Node, Nodes),
+            has_input = (
+                bool(event.message_str and event.message_str.strip())
+                or has_forward_components(event)
+                or any(
+                    isinstance(
+                        component,
+                        (Image, File, Record, Video, Reply),
+                    )
+                    for component in event.message_obj.message
                 )
-                for component in event.message_obj.message
             )
             if not has_input and event.get_extra("provider_request") is None:
                 return
