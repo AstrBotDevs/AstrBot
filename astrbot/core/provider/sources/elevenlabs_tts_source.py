@@ -64,11 +64,12 @@ def _validate_output_format(output_format: str) -> None:
             "ElevenLabs raw audio output formats are not supported by this provider. "
             "Use an mp3, wav, or opus output format instead."
         )
-    if not fmt.startswith(SUPPORTED_CONTAINER_OUTPUT_PREFIXES):
-        raise ValueError(
-            "Unsupported ElevenLabs output format. "
-            "Use an mp3, wav, or opus output format."
-        )
+    parts = fmt.split("_")
+    if parts[0] in SUPPORTED_CONTAINER_OUTPUT_PREFIXES and all(parts):
+        return
+    raise ValueError(
+        "Unsupported ElevenLabs output format. Use an mp3, wav, or opus output format."
+    )
 
 
 @register_provider_adapter(
