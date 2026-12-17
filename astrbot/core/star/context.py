@@ -116,7 +116,14 @@ def _legacy_plugin_module_path(parts: list[str]) -> str:
 
 
 def _resolve_tool_handler_module_path(tool: FunctionTool) -> str:
-    module_path = getattr(tool, "__module__", None)
+    module_path = None
+    if tool.handler is not None:
+        handler = getattr(tool.handler, "func", tool.handler)
+        module_path = getattr(handler, "__module__", None)
+        if not module_path:
+            module_path = getattr(tool, "__module__", None)
+    else:
+        module_path = getattr(tool, "__module__", None)
     module_parts = _split_module_path(module_path)
     if not module_parts:
         return module_path if isinstance(module_path, str) else ""
