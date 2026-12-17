@@ -187,7 +187,10 @@ function renderCodeToHtml(code, language, theme) {
   try {
     ensureLanguage(lang);
     if (lang === "markdown") {
-      const fenceRe = /^[ \\t]*(?:\`{3,}|~{3,})[ \\t]*([^\\s\`~]+)/gm;
+      // Match code fences nested inside blockquotes (\`> \`\`\`python\`, \`>> ~~~\`\`\`js\`).
+      // Leading \`>\`, spaces and tabs are blockquote prefix; \`[ \\t>]*\` is
+      // equivalent to repeating \`[ \\t]*>[ \\t]?\` without backtracking blowups.
+      const fenceRe = /^[ \\t>]*(?:\`{3,}|~{3,})[ \\t]*([^\\s\`~]+)/gm;
       let match;
       while ((match = fenceRe.exec(text)) !== null) {
         ensureLanguage(normalizeLanguage(match[1]));
