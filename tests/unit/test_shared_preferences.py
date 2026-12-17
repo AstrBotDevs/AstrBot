@@ -1,6 +1,7 @@
 import asyncio
 import json
 import locale
+import math
 import time
 
 import pytest
@@ -60,6 +61,66 @@ async def test_plugin_storage_shares_legacy_data_and_keeps_its_owner(
         await storage.clear()
         assert await storage.count() == 0 and not await storage.has("z")
         assert await other.items() == [("z", "other")]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(math.nan, id="nan"),
+        pytest.param(math.inf, id="inf"),
+        pytest.param(-math.inf, id="-inf"),
+        pytest.param([1.0, math.nan], id="nested-list-nan"),
+        pytest.param({"limit": math.inf}, id="nested-dict-inf"),
+        pytest.param(
+            {"rows": [{"ratio": -math.inf}]},
+            id="deeply-nested-neg-inf",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_plugin_storage_rejects_non_finite_numbers(
+    preferences, monkeypatch, value
+):
+    store, _ = preferences
+    monkeypatch.setattr(plugin_kv_store, "sp", store)
+    storage = plugin_kv_store.PluginStorage("alice/weather")
+    await storage.set("ratio", 1.5)
+
+    with pytest.raises(ValueError, match="only finite numbers"):
+        await storage.set("ratio", value)
+
+    assert await storage.get("ratio") == 1.5
+    store.invalidate_cache()
+    assert await storage.get("ratio") == 1.5
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(0, id="zero"),
+        pytest.param(42, id="int"),
+        pytest.param(1.25, id="float"),
+        pytest.param(-2.5, id="negative-float"),
+        pytest.param(None, id="none"),
+        pytest.param(True, id="bool"),
+        pytest.param("text", id="str"),
+        pytest.param([0, 1.5, None, {"enabled": False}], id="list"),
+        pytest.param({"limit": 1.5, "retries": 2, "tags": []}, id="dict"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_plugin_storage_preserves_finite_json_values(
+    preferences, monkeypatch, value
+):
+    store, _ = preferences
+    monkeypatch.setattr(plugin_kv_store, "sp", store)
+    storage = plugin_kv_store.PluginStorage("alice/weather")
+
+    await storage.set("value", value)
+
+    assert await storage.get("value", object()) == value
+    store.invalidate_cache()
+    assert await storage.get("value", object()) == value
 
 
 @pytest.mark.asyncio

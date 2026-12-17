@@ -1,3 +1,4 @@
+import json
 from typing import Any, TypeVar
 
 from pydantic import JsonValue, TypeAdapter
@@ -52,17 +53,25 @@ class PluginStorage:
 
         Args:
             key: Storage key.
-            value: JSON-compatible value to persist.
+            value: JSON-compatible value with finite numbers to persist.
 
         Raises:
-            ValueError: The value contains unsupported data.
+            ValueError: The value is not valid JSON or contains non-finite numbers.
         """
+        validated = _JSON_VALUE.validate_python(value, strict=True)
+        try:
+            json.dumps(validated, allow_nan=False)
+        except ValueError as exc:
+            raise ValueError(
+                "Storage values must contain only finite numbers",
+            ) from exc
+
         # SharedPreferences updates its cache before the database serializes the value.
         await sp.put_async(
             "plugin",
             self._plugin_id,
             self._validate_key(key),
-            _JSON_VALUE.validate_python(value, strict=True),
+            validated,
         )
 
     async def delete(self, key: str) -> None:
