@@ -246,16 +246,24 @@ async def test_text_chat_passes_request_max_retries_to_query():
 
 
 @pytest.mark.asyncio
-async def test_summary_context_overflow_never_retries_with_trimmed_history():
+@pytest.mark.parametrize("summary", [False, True], ids=["chat", "summary"])
+async def test_context_overflow_never_retries_with_trimmed_history(summary):
     provider = _make_provider()
     try:
-        provider._query = AsyncMock(side_effect=RuntimeError("maximum context length"))
+        error = RuntimeError(
+            "This model supports a maximum context length of 8192 tokens, "
+            "including tool definitions."
+        )
+        provider._query = AsyncMock(side_effect=error)
         messages = [
             Message(role="user", content="Keep this decision"),
             Message(role="assistant", content="Agreed"),
         ]
         with pytest.raises(RuntimeError, match="maximum context length"):
-            await LLMSummaryCompressor(provider, keep_recent_ratio=0)(messages)
+            if summary:
+                await LLMSummaryCompressor(provider, keep_recent_ratio=0)(messages)
+            else:
+                await provider.text_chat(prompt="Continue", contexts=messages)
         provider._query.assert_awaited_once()
     finally:
         await provider.terminate()
