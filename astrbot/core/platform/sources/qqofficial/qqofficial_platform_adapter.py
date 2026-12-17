@@ -11,11 +11,13 @@ from typing import Any, cast
 
 import aiohttp
 import botpy
+import botpy.errors
 import botpy.message
 from botpy import Client
-from botpy.connection import ConnectionState
+from botpy.connection import ConnectionSession, ConnectionState
 from botpy.gateway import BotWebSocket
 from botpy.interaction import Interaction
+from botpy.robot import Robot, Token
 from botpy.types.message import MarkdownPayload
 
 from astrbot import logger
@@ -238,6 +240,27 @@ class botClient(Client):
     @property
     def is_shutting_down(self) -> bool:
         return self.shutdown_event.is_set() or self.is_closed()
+
+    async def _bot_login(self, token: Token) -> None:
+        """Validate login responses before botpy constructs its session pool."""
+        # botpy 1.2.1 can return None after a timeout or connection reset.
+        user = await self.http.login(token)
+        if user is None:
+            raise botpy.errors.ServerError("No response from /users/@me")
+
+        gateway = await self.api.get_ws_url()
+        if gateway is None:
+            raise botpy.errors.ServerError("No response from /gateway/bot")
+
+        self._ws_ap = gateway
+        self._connection = ConnectionSession(
+            max_async=gateway["session_start_limit"]["max_concurrency"],
+            connect=self.bot_connect,
+            dispatch=self.ws_dispatch,
+            loop=self.loop,
+            api=self.api,
+        )
+        self._connection.state.robot = Robot(user)
 
     async def on_ready(self) -> None:
         """Clear the login error once the gateway accepts the session."""
@@ -1177,7 +1200,7 @@ class QQOfficialPlatformAdapter(Platform):
                 return
             except aiohttp.ClientSSLError:
                 raise
-            except (aiohttp.ClientConnectionError, TimeoutError) as exc:
+            except (aiohttp.ClientError, TimeoutError, botpy.errors.ServerError) as exc:
                 if self.client.is_shutting_down:
                     return
                 error = str(exc) or type(exc).__name__
