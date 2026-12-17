@@ -45,6 +45,7 @@ class AgentWakeupEvent(AstrMessageEvent):
         agent_session: AgentSessionRef | None = None,
         tool_result: tuple[str, CallToolResult] | None = None,
         source_event: AstrMessageEvent | None = None,
+        targetless: bool = False,
     ) -> None:
         """Create a wakeup without changing the target session's identity.
 
@@ -59,6 +60,7 @@ class AgentWakeupEvent(AstrMessageEvent):
             agent_session: Explicit runtime conversation, independent of UMO selection.
             tool_result: Tool name and typed output to prepare in the receiving runner.
             source_event: Original caller identity and restrictions for background work.
+            targetless: Whether this wakeup runs in an internal session with no delivery adapter.
 
         Raises:
             ValueError: If the source or target platform identity is invalid.
@@ -71,6 +73,7 @@ class AgentWakeupEvent(AstrMessageEvent):
         self.source_id = source_id
         self.agent_session = agent_session
         self.tool_result = tool_result
+        self.targetless = targetless
 
         message = AstrBotMessage()
         message.type = session.message_type
@@ -129,7 +132,7 @@ class AgentWakeupEvent(AstrMessageEvent):
         Args:
             message: Message chain to deliver.
         """
-        if message is None:
+        if message is None or self.targetless:
             return
         # The outer event.send records delivery; suppress its nested public send.
         token = streaming_response_event.set(self)

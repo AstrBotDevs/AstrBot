@@ -1,7 +1,6 @@
 """Tests for CronJobManager."""
 
 import asyncio
-import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -731,8 +730,8 @@ class TestRunActiveAgentJob:
         assert kwargs["source"] == "cron"
         assert kwargs["source_id"] == sample_cron_job.job_id
         assert kwargs["role"] == "admin"
-        cron_metadata = json.loads(kwargs["user_prompt"].splitlines()[3])
-        assert cron_metadata["session"] == ""
+        assert kwargs["targetless"] is True
+        assert '"session": ""' in kwargs["user_prompt"]
         mock_context.get_config.assert_called_once_with(
             umo="cron:OtherMessage:test-job-id"
         )

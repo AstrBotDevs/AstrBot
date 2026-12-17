@@ -105,9 +105,7 @@ async def runtime(monkeypatch):
         get_event_queue=lambda: queue,
         get_platform_inst=lambda _: SimpleNamespace(meta=lambda: metadata),
         get_config=lambda **_: config,
-        get_locale=AsyncMock(
-            return_value=config["platform_settings"].get("locale", "zh-CN")
-        ),
+        get_locale=AsyncMock(return_value=config["platform_settings"].get("locale", "zh-CN")),
         astrbot_config_mgr=SimpleNamespace(
             _create_message_config=lambda _: (copy.deepcopy(config), frozenset())
         ),
@@ -195,9 +193,7 @@ async def runtime(monkeypatch):
             provider=provider,
             request=prepared.request,
             run_context=ContextWrapper(
-                context=SimpleNamespace(
-                    event=event, send_to_user=True, _output_turn=None
-                )
+                context=SimpleNamespace(event=event, send_to_user=True, _output_turn=None)
             ),
             tool_executor=MagicMock(),
             agent_hooks=BaseAgentRunHooks(),
@@ -253,9 +249,7 @@ async def runtime(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["cron", "background_task", "plugin"])
-async def test_wakeup_output_policy_preserves_explicit_sends_and_history(
-    runtime, source
-):
+async def test_wakeup_output_policy_preserves_explicit_sends_and_history(runtime, source):
     """Keep explicit sends and history when automatic replies are disabled.
 
     Args:
@@ -314,20 +308,49 @@ async def test_wakeup_runs_normal_whitelist_check(runtime):
 
 
 @pytest.mark.asyncio
-async def test_targetless_cron_wakeup_executes_with_whitelist(runtime):
-    """Run an internal cron session without an adapter or an allowlist entry.
+async def test_targetless_cron_isolation_and_explicit_cron_checks(runtime):
+    """Isolate targetless cron sessions from real adapters while guarding explicit targets."""
+    from astrbot.core.astr_agent_runtime.tools.message_tools import (
+        SendMessageToUserTool,
+    )
 
-    Args:
-        runtime: Real pipeline and offline model host.
-    """
-    runtime.context.get_platform_inst = lambda _: None
     stage = next(
         s for s in runtime.scheduler.stages if type(s).__name__ == "WhitelistCheckStage"
     )
     stage.enable_whitelist_check = True
     stage.whitelist = {"another:FriendMessage:user"}
-    umo = "cron:OtherMessage:job-1"
 
+    # Missing adapter still fails for explicit cron targets.
+    runtime.context.get_platform_inst = lambda _: None
+    with pytest.raises(ValueError, match="Platform adapter 'cron' not found"):
+        await wake_main_agent(
+            runtime.context,
+            umo="cron:GroupMessage:unlisted",
+            user_prompt="Explicit missing",
+            source="cron",
+            source_id="job-explicit",
+            role="member",
+        )
+
+    # A colliding real adapter named "cron" must still enforce whitelist for explicit jobs,
+    # and stopping it must not block targetless cron jobs or receive their deliveries.
+    colliding_meta = PlatformMetadata(name="aiocqhttp", description="real", id="cron")
+    runtime.context.get_platform_inst = lambda pid: (
+        SimpleNamespace(meta=lambda: colliding_meta) if pid == "cron" else None
+    )
+    await wake_main_agent(
+        runtime.context,
+        umo="cron:GroupMessage:unlisted",
+        user_prompt="Explicit unlisted",
+        source="cron",
+        source_id="job-explicit",
+        role="member",
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+    assert not runtime.events
+
+    runtime.bus.stopped_platforms.add("cron")
+    umo = "cron:OtherMessage:job-1"
     await wake_main_agent(
         runtime.context,
         umo=umo,
@@ -335,19 +358,27 @@ async def test_targetless_cron_wakeup_executes_with_whitelist(runtime):
         source="cron",
         source_id="job-1",
         role="admin",
+        targetless=True,
     )
     await asyncio.wait_for(runtime.drain(), 1)
 
     assert len(runtime.events) == 1
     event = runtime.events[0]
     assert event.unified_msg_origin == umo
-    assert event.get_platform_id() == "cron"
-    assert event.role == "admin"
-    assert event.get_extra("provider_request").prompt == "Run independently"
+    assert event.targetless is True
+    assert event.platform_meta.name == "cron"
     assert json.loads(runtime.conversation.history) == [
         {"role": "user", "content": [{"type": "text", "text": "Run independently"}]},
         {"role": "assistant", "content": [{"type": "text", "text": "Reply 1"}]},
     ]
+    await event.send(MessageChain().message("Should not deliver"))
+    tool_ctx = ContextWrapper(
+        context=SimpleNamespace(context=runtime.context, event=event)
+    )
+    tool_res = await SendMessageToUserTool().call(
+        tool_ctx, messages=[{"type": "text", "text": "hi"}]
+    )
+    assert "no default delivery target" in tool_res
     runtime.context.send_message.assert_not_awaited()
 
 
@@ -607,12 +638,8 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
 
     original = native_builder.build_main_agent
     store = database.conversation_store
-    conversation = await store.create(
-        umo="target:FriendMessage:alice", platform_id="target"
-    )
-    writer = ConversationEventWriter(
-        store, await store.read(conversation.conversation_id)
-    )
+    conversation = await store.create(umo="target:FriendMessage:alice", platform_id="target")
+    writer = ConversationEventWriter(store, await store.read(conversation.conversation_id))
 
     async def build(**kwargs):
         result = await original(**kwargs)
@@ -696,11 +723,7 @@ async def test_background_output_uses_normal_overflow_and_image_handling(
     assert output not in json.dumps(history)
     events = await store.events(conversation.conversation_id)
     assert not any(event.type == "context.rebased" for event in events)
-    assert (
-        sum(
-            event.type == "message.appended"
-            and event.payload["message"]["role"] == "user"
-            for event in events
-        )
-        == 1
-    )
+    assert sum(
+        event.type == "message.appended" and event.payload["message"]["role"] == "user"
+        for event in events
+    ) == 1

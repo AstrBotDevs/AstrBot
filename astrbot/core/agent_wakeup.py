@@ -27,6 +27,7 @@ async def wake_main_agent(
     agent_session: "AgentSessionRef | None" = None,
     tool_result: "tuple[str, CallToolResult] | None" = None,
     source_event: "AstrMessageEvent | None" = None,
+    targetless: bool = False,
 ) -> None:
     """Queue a triggered user turn without waiting for agent execution.
 
@@ -41,25 +42,28 @@ async def wake_main_agent(
         agent_session: Original runtime conversation when selection must not drift.
         tool_result: Tool name and typed output, kept separate from trigger instructions.
         source_event: Original caller identity and restrictions for background work.
+        targetless: Whether this cron wakeup runs in an internal session without a delivery target.
 
     Raises:
         ValueError: If the source or target session is invalid,
-            or a non-cron target platform adapter is unavailable.
+            or the target platform adapter is unavailable.
     """
     if stop_signal is not None and stop_signal.is_set():
         return
     session = MessageSession.from_str(umo)
-    platform = ctx.get_platform_inst(session.platform_id)
-    if platform is None:
-        if source != "cron" or session.platform_id != "cron":
-            raise ValueError(
-                f"Platform adapter {session.platform_id!r} not found for wakeup UMO {umo!r}."
-            )
-        # A targetless cron job uses an internal session, not a delivery adapter.
+    if targetless:
+        if source != "cron":
+            raise ValueError("Only cron wakeups support targetless execution.")
+        # Internal targetless cron session: never bind to or collide with a real adapter.
         platform_meta = PlatformMetadata(
             name="cron", description="CronJob", id=session.platform_id
         )
     else:
+        platform = ctx.get_platform_inst(session.platform_id)
+        if platform is None:
+            raise ValueError(
+                f"Platform adapter {session.platform_id!r} not found for wakeup UMO {umo!r}."
+            )
         platform_meta = platform.meta()
     event = AgentWakeupEvent(
         context=ctx,
@@ -72,6 +76,7 @@ async def wake_main_agent(
         agent_session=agent_session,
         tool_result=tool_result,
         source_event=source_event,
+        targetless=targetless,
     )
     if stop_signal is not None:
         event.set_extra("_background_stop_signal", stop_signal)

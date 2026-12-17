@@ -496,6 +496,7 @@ class CronJobManager:
                 cron_job=json.dumps(extras["cron_job"], ensure_ascii=False)
             ),
             role=role,
+            targetless=not delivery_umo,
         )
 
 

@@ -44,12 +44,8 @@ class WhitelistCheckStage(Stage):
             # WebChat 豁免
             return
 
-        if (
-            isinstance(event, AgentWakeupEvent)
-            and event.source == "cron"
-            and event.get_platform_id() == "cron"
-        ):
-            # Internal cron sessions have no delivery target and need no allowlist entry.
+        if isinstance(event, AgentWakeupEvent) and event.targetless:
+            # Targetless internal cron sessions have no delivery target and need no allowlist entry.
             return
 
         # 检查是否在白名单
