@@ -48,25 +48,33 @@ class CommandDescriptor:
     sub_commands: list[CommandDescriptor] = field(default_factory=list)
 
 
-async def sync_command_configs() -> None:
-    """同步指令配置，清理过期配置。"""
-    descriptors = _collect_descriptors(include_sub_commands=False)
+async def sync_command_configs(module_path: str | None = None) -> None:
+    """Apply saved command settings and prune stale records after loading.
+
+    Args:
+        module_path: Only restore this plugin's commands during activation.
+            Defer cleanup until all plugins have finished loading.
+    """
     config_records = await db_helper.get_command_configs()
+    if module_path is not None:
+        for cfg in config_records:
+            if cfg.module_path == module_path:
+                descriptor = _build_descriptor_by_full_name(cfg.handler_full_name)
+                if descriptor is not None:
+                    _bind_descriptor_with_config(descriptor, cfg)
+        return
+
+    descriptors = _collect_descriptors(include_sub_commands=False)
     config_map = _bind_configs_to_descriptors(descriptors, config_records)
     live_handlers = {desc.handler_full_name for desc in descriptors}
 
-    stale_configs = []
-    for key, cfg in config_map.items():
-        if key in live_handlers:
-            continue
-        plugin_md = star_map.get(cfg.module_path) if cfg.module_path else None
-        if (
-            plugin_md is not None
-            and not plugin_md.activated
-            and plugin_md.module is None
-        ):
-            continue
-        stale_configs.append(key)
+    # Deferred plugins have no handlers until their first activation.
+    deferred = {path for path, plugin in star_map.items() if plugin.import_deferred}
+    stale_configs = [
+        key
+        for key, cfg in config_map.items()
+        if key not in live_handlers and cfg.module_path not in deferred
+    ]
     if stale_configs:
         await db_helper.delete_command_configs(stale_configs)
 

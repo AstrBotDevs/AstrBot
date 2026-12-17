@@ -341,6 +341,7 @@ class RespondStage(Stage):
             # 发送消息链
             # Record 需要强制单独发送
             need_separately = {ComponentType.Record}
+            sent_any = False
             if self.is_seg_reply_required(event):
                 header_comps = self._extract_comp(
                     result.chain,
@@ -366,6 +367,7 @@ class RespondStage(Stage):
                         else:
                             await event.send(result.derive([*header_comps, comp]))
                             header_comps.clear()
+                        sent_any = True
                     except Exception as e:
                         logger.error(
                             "Failed to send the message chain: "
@@ -392,6 +394,7 @@ class RespondStage(Stage):
                     chain = result.derive([comp])
                     try:
                         await event.send(chain)
+                        sent_any = True
                     except Exception as e:
                         logger.error(
                             f"Failed to send the message chain: chain = {chain}, "
@@ -402,6 +405,7 @@ class RespondStage(Stage):
                 if result.chain and len(result.chain) > 0:
                     try:
                         await event.send(chain)
+                        sent_any = True
                     except Exception as e:
                         logger.error(
                             f"Failed to send the message chain: chain = {chain}, "
@@ -409,7 +413,9 @@ class RespondStage(Stage):
                             exc_info=True,
                         )
 
-        if await call_event_hook(event, EventType.OnAfterMessageSentEvent):
-            return
+            if sent_any and await call_event_hook(
+                event, EventType.OnAfterMessageSentEvent
+            ):
+                return
 
         event.clear_result()

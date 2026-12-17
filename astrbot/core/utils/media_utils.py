@@ -72,6 +72,7 @@ MEDIA_MIME_EXTENSIONS = {
 
 # Magic-byte prefixes for O(1) image MIME sniffing; unknown headers fall
 # back to the caller-provided default instead of decoding the file.
+_IMAGE_HEADER_SIZE = 32
 _IMAGE_MAGIC_MIME_TYPES = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
@@ -124,7 +125,15 @@ Examples:
 
 
 @dataclass(slots=True)
-class ResolvedMediaData:
+class _MediaDataFields:
+    """Keep the public constructor, equality and serialization based on raw data."""
+
+    base64_data: str
+    mime_type: str
+    format: str | None = None
+
+
+class ResolvedMediaData(_MediaDataFields):
     """Base64 media bytes plus the metadata needed by provider payloads.
 
     Attributes:
@@ -133,9 +142,19 @@ class ResolvedMediaData:
         format: Optional normalized media format, such as ``wav`` for audio.
     """
 
-    base64_data: str
-    mime_type: str
-    format: str | None = None
+    __slots__ = ("_data",)
+
+    @property
+    def base64_data(self) -> str:
+        """Split a verified inline URL only when a caller needs the bare payload."""
+        if self._data.startswith("data:"):
+            # Keep just one representation, even after repeated raw reads.
+            self._data = self._data[self._data.index(",") + 1 :]
+        return self._data
+
+    @base64_data.setter
+    def base64_data(self, value: str) -> None:
+        self._data = value
 
     def to_bytes(self) -> bytes:
         """Decode the base64 payload, accepting missing padding."""
@@ -146,7 +165,10 @@ class ResolvedMediaData:
 
     def to_data_url(self) -> str:
         """Return a ``data:<mime>;base64,...`` URL for multimodal providers."""
-        return f"data:{self.mime_type};base64,{self.base64_data}"
+        prefix = f"data:{self.mime_type};base64,"
+        if self._data.startswith(prefix):
+            return self._data
+        return prefix + self.base64_data
 
 
 @dataclass(slots=True)
@@ -427,10 +449,10 @@ def detect_image_mime_type(
 
     try:
         if isinstance(image_source, bytes):
-            header = image_source[:32]
+            header = image_source[:_IMAGE_HEADER_SIZE]
         else:
             with open(image_source, "rb") as image_file:
-                header = image_file.read(32)
+                header = image_file.read(_IMAGE_HEADER_SIZE)
     except OSError:
         return default_mime_type
 
@@ -443,6 +465,39 @@ def detect_image_mime_type(
         if header.startswith(magic):
             return mime_type
     return default_mime_type
+
+
+def _canonical_image_data_url_mime(ref: str) -> str | None:
+    """Identify inline images that would survive resolution byte for byte.
+
+    Args:
+        ref: Potential image data URL from a request or persisted history.
+
+    Returns:
+        The verified MIME type, or None if normal resolution is needed.
+    """
+    if not ref.startswith("data:image/"):
+        return None
+    # Scan the alphabet without slicing the full payload or caching the URL.
+    match = re.fullmatch(
+        r"data:image/[a-z0-9.+-]++;base64,([A-Za-z0-9+/]++={0,2})", ref
+    )
+    if not match:
+        return None
+    start = match.start(1)
+    if (len(ref) - start) % 4:
+        return None
+    # Only the final quartet can contain non-canonical padding bits.
+    if (
+        ref.endswith("=")
+        and base64.b64encode(base64.b64decode(ref[-4:])).decode() != ref[-4:]
+    ):
+        return None
+    # Decode only enough complete base64 quartets for the MIME sniffer.
+    header_chars = 4 * ((_IMAGE_HEADER_SIZE + 2) // 3)
+    header = base64.b64decode(ref[start : start + header_chars])
+    mime = detect_image_mime_type(header, default_mime_type=None)
+    return mime if mime and ref.startswith(f"data:{mime};base64,") else None
 
 
 async def detect_image_mime_type_async(
@@ -955,6 +1010,10 @@ class MediaResolver:
                 whose bytes cannot be identified.
         """
         if self.media_type == "image":
+            if mime_type := _canonical_image_data_url_mime(self.media_ref):
+                return ResolvedMediaData(
+                    base64_data=self.media_ref, mime_type=mime_type
+                )
             # Resolve outside as_path(): an image reference that cannot be
             # materialized must degrade to None in non-strict mode, which payload
             # assembly relies on to skip bad image refs.
