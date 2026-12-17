@@ -88,7 +88,7 @@ async def apply_persona(
     *,
     plugin_tools: ToolSet | None = None,
     plugin_skills: list[SkillInfo] | None = None,
-) -> None:
+) -> PersonaSelection:
     """Apply the selected persona, initial dialogue, skills, and registered tools.
 
     Args:
@@ -159,6 +159,7 @@ async def apply_persona(
         req.func_tool = persona_toolset
     else:
         req.func_tool.merge(persona_toolset)
+    return persona.get("tools") if persona else None
 
 
 def apply_safety_instructions(

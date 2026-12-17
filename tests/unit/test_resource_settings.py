@@ -120,3 +120,89 @@ def test_source_wide_tool_selection_follows_available_members():
     assert resolve_tools([group], [first, disabled, other]) == [first]
     assert resolve_tools([group], [first, added, disabled, other]) == [first, added]
     assert resolve_tools([{**group, "items": []}], [first, added]) == []
+
+
+def test_filter_builtin_tools_for_persona_keeps_builtins_by_default():
+    from astrbot.core.resource_settings import filter_builtin_tools_for_persona
+
+    builtin_send = SimpleNamespace(
+        name="send_message_to_user",
+        active=True,
+        resource_ref=ResourceRef("tool", "astrbot", None, "send_message_to_user"),
+    )
+    plugin_tool = SimpleNamespace(
+        name="weather",
+        active=True,
+        resource_ref=ResourceRef("tool", "plugin", "weather-plugin", "weather"),
+    )
+
+    assert filter_builtin_tools_for_persona(None, [builtin_send, plugin_tool]) == [
+        builtin_send,
+        plugin_tool,
+    ]
+    assert filter_builtin_tools_for_persona([], [builtin_send, plugin_tool]) == [
+        builtin_send,
+        plugin_tool,
+    ]
+    assert filter_builtin_tools_for_persona(
+        [
+            {
+                "kind": "tool",
+                "source": "plugin",
+                "source_id": "weather-plugin",
+                "items": ["weather"],
+            }
+        ],
+        [builtin_send, plugin_tool],
+    ) == [builtin_send, plugin_tool]
+
+
+def test_filter_builtin_tools_for_persona_honors_explicit_astrbot_selection():
+    from astrbot.core.resource_settings import filter_builtin_tools_for_persona
+
+    builtin_send = SimpleNamespace(
+        name="send_message_to_user",
+        active=True,
+        resource_ref=ResourceRef("tool", "astrbot", None, "send_message_to_user"),
+    )
+    builtin_history = SimpleNamespace(
+        name="get_group_message_history",
+        active=True,
+        resource_ref=ResourceRef("tool", "astrbot", None, "get_group_message_history"),
+    )
+    plugin_tool = SimpleNamespace(
+        name="weather",
+        active=True,
+        resource_ref=ResourceRef("tool", "plugin", "weather-plugin", "weather"),
+    )
+
+    selection = [
+        {
+            "kind": "tool",
+            "source": "astrbot",
+            "items": ["get_group_message_history"],
+        }
+    ]
+    assert filter_builtin_tools_for_persona(
+        selection, [builtin_send, builtin_history, plugin_tool]
+    ) == [builtin_history, plugin_tool]
+
+
+def test_filter_builtin_tools_for_persona_allows_disabling_all_builtins():
+    from astrbot.core.resource_settings import filter_builtin_tools_for_persona
+
+    builtin_send = SimpleNamespace(
+        name="send_message_to_user",
+        active=True,
+        resource_ref=ResourceRef("tool", "astrbot", None, "send_message_to_user"),
+    )
+    plugin_tool = SimpleNamespace(
+        name="weather",
+        active=True,
+        resource_ref=ResourceRef("tool", "plugin", "weather-plugin", "weather"),
+    )
+
+    selection = [{"kind": "tool", "source": "astrbot", "items": []}]
+    assert filter_builtin_tools_for_persona(selection, [builtin_send, plugin_tool]) == [
+        plugin_tool
+    ]
