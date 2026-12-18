@@ -19,6 +19,7 @@ import certifi
 
 from astrbot.api import sp
 from astrbot.core import DEMO_MODE, file_token_service, logger
+from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.astr_agent_runtime.computer.computer_client import (
     sync_skills_to_active_sandboxes,
 )
@@ -942,10 +943,16 @@ class PluginService:
             if raw_handler is not None:
                 handler_backed_ids.add(id(raw_handler))
 
-        components = []
-        seen_names: set[str] = set()
+        chosen_tools: dict[tuple[int | None, str], Any] = {}
         for func_tool in tool_manager.func_list:
-            for tool in PluginManager._iter_concrete_llm_tools(func_tool):
+            if isinstance(func_tool, HandoffTool):
+                # Each handoff agent resolves its own tool list independently.
+                scope: int | None = id(func_tool)
+                candidates = PluginManager._iter_concrete_llm_tools(func_tool)
+            else:
+                scope = None
+                candidates = (func_tool,)
+            for tool in candidates:
                 if not PluginManager._is_plugin_llm_tool(tool, module_path):
                     continue
                 tool_handler = getattr(tool, "handler", None)
@@ -956,16 +963,24 @@ class PluginService:
                 )
                 if raw_handler is not None and id(raw_handler) in handler_backed_ids:
                     continue
-                if tool.name in seen_names:
-                    continue
-                seen_names.add(tool.name)
-                components.append(
-                    {
-                        "type": "llm_tool",
-                        "name": tool.name,
-                        "description": tool.description or "无描述",
-                    }
-                )
+                key = (scope, tool.name)
+                existing = chosen_tools.get(key)
+                if (
+                    existing is None
+                    or bool(getattr(tool, "active", True))
+                    or not bool(getattr(existing, "active", True))
+                ):
+                    chosen_tools[key] = tool
+
+        components = []
+        for tool in chosen_tools.values():
+            components.append(
+                {
+                    "type": "llm_tool",
+                    "name": tool.name,
+                    "description": tool.description or "无描述",
+                }
+            )
         return components
 
     def get_plugin_skill_components(self, plugin: StarMetadata) -> list[dict]:

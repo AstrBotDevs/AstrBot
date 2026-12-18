@@ -4,9 +4,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.core.agent.agent import Agent
+from astrbot.core.agent.handoff import HandoffTool
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.pipeline import context_utils
 from astrbot.core.pipeline.process_stage.method import star_request
+from astrbot.core.provider.func_tool_manager import FunctionToolManager
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.regex import RegexFilter
@@ -216,3 +219,68 @@ async def test_plugin_components_include_tools_registered_via_add_llm_tools(
         ("decorated_handler", "Decorator-registered tool"),
         ("manual_tool", "Registered with add_llm_tools"),
     ]
+
+
+def test_plugin_llm_tool_components_keep_same_named_handoff_tools():
+    module_path = "data.plugins.demo_plugin.main"
+
+    def tool(description: str) -> FunctionTool:
+        return FunctionTool(
+            name="shared_tool",
+            description=description,
+            parameters={"type": "object", "properties": {}},
+            handler_module_path=module_path,
+        )
+
+    first_handoff = HandoffTool(
+        agent=Agent(name="first", instructions="", tools=[tool("agent-a")])
+    )
+    second_handoff = HandoffTool(
+        agent=Agent(name="second", instructions="", tools=[tool("agent-b")])
+    )
+    service = PluginService(
+        SimpleNamespace(
+            provider_manager=SimpleNamespace(
+                llm_tools=SimpleNamespace(func_list=[first_handoff, second_handoff])
+            )
+        ),
+        MagicMock(),
+    )
+    plugin = SimpleNamespace(module_path=module_path, star_handler_full_names=[])
+
+    components = service.get_plugin_llm_tool_components(plugin)
+
+    assert [(c["name"], c["description"]) for c in components] == [
+        ("shared_tool", "agent-a"),
+        ("shared_tool", "agent-b"),
+    ]
+
+
+def test_plugin_llm_tool_components_match_runtime_duplicate_resolution():
+    module_path = "data.plugins.demo_plugin.main"
+
+    def tool(description: str, *, active: bool = True) -> FunctionTool:
+        return FunctionTool(
+            name="duplicate_tool",
+            description=description,
+            parameters={"type": "object", "properties": {}},
+            handler_module_path=module_path,
+            active=active,
+        )
+
+    manager = FunctionToolManager()
+    service = PluginService(
+        SimpleNamespace(provider_manager=SimpleNamespace(llm_tools=manager)),
+        MagicMock(),
+    )
+    plugin = SimpleNamespace(module_path=module_path, star_handler_full_names=[])
+
+    manager.func_list = [tool("first"), tool("second")]
+    components = service.get_plugin_llm_tool_components(plugin)
+    assert [c["description"] for c in components] == ["second"]
+    assert manager.get_func("duplicate_tool").description == "second"
+
+    manager.func_list = [tool("active"), tool("inactive", active=False)]
+    components = service.get_plugin_llm_tool_components(plugin)
+    assert [c["description"] for c in components] == ["active"]
+    assert manager.get_func("duplicate_tool").description == "active"
