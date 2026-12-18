@@ -108,10 +108,12 @@
     "contents": "插件行为",
     "noContents": "暂无行为",
     "notFound": "未找到该插件",
-    "docsTitle": "文档",
-    "docsEmpty": "暂无文档",
+    "backToInstalled": "返回已安装",
+    "backToMarket": "返回插件市场",
+    "overview": "简介",
+    "documentUnavailable": "文档加载失败。",
+    "retry": "重试",
     "changelogTitle": "更新日志",
-    "changelogEmpty": "暂无更新日志",
     "subCommandsCount": "{count} 个子指令",
     "handlerGroups": {
       "page": "页面",
@@ -139,6 +141,7 @@
       "pluginHomepage": "插件主页",
       "funding": "赞助",
       "fundingAfdian": "爱发电",
+      "links": "相关链接",
       "repository": "仓库",
       "contributors": "贡献者",
       "issues": "问题反馈",
@@ -204,8 +207,7 @@
       "checkConsole": "详情请检查平台日志"
     },
     "config": {
-      "title": "插件配置",
-      "noConfig": "这个插件没有其他配置项",
+      "title": "{name} 配置",
       "coreSettings": {
         "logLevel": "日志级别",
         "logLevelHint": "仅影响该插件的日志输出，立即生效，无需重启",

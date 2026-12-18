@@ -83,6 +83,16 @@ def test_wakeup_keeps_target_identity_separate_from_its_source(source, message_t
     assert event.get_extra("enable_streaming") is False
 
 
+@pytest.mark.asyncio
+async def test_wakeup_react_does_not_send_or_mark_a_send(wakeup_event):
+    event, send, _ = wakeup_event
+
+    await event.react("⏳")
+
+    send.assert_not_awaited()
+    assert event._has_send_oper is False
+
+
 def test_wakeup_preserves_the_resolved_permission_role(wakeup_event):
     """Use the framework's explicit role independently of system sender identity.
 

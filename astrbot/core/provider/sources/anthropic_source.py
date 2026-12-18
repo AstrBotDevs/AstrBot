@@ -641,7 +641,9 @@ class ProviderAnthropic(Provider):
         assert isinstance(completion, Message)
         logger.debug(f"completion: {completion}")
 
-        if len(completion.content) == 0:
+        # Anthropic-compatible endpoints may answer HTTP 200 with a null
+        # content field instead of an empty list; `not` covers both.
+        if not completion.content:
             raise EmptyModelOutputError(
                 f"Anthropic completion is empty. completion_id={completion.id}"
             )

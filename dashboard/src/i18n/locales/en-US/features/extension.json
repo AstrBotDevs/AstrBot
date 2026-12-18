@@ -108,10 +108,12 @@
     "contents": "Plugin Handlers",
     "noContents": "No handlers",
     "notFound": "Plugin not found",
-    "docsTitle": "Documentation",
-    "docsEmpty": "No documentation",
+    "backToInstalled": "Back to Installed",
+    "backToMarket": "Back to Plugin Market",
+    "overview": "Overview",
+    "documentUnavailable": "Could not load this document.",
+    "retry": "Retry",
     "changelogTitle": "Changelog",
-    "changelogEmpty": "No changelog",
     "subCommandsCount": "{count} sub-commands",
     "handlerGroups": {
       "page": "Pages",
@@ -139,6 +141,7 @@
       "pluginHomepage": "Plugin Homepage",
       "funding": "Funding",
       "fundingAfdian": "Afdian",
+      "links": "Related links",
       "repository": "Repository",
       "contributors": "Contributors",
       "issues": "Report issues",
@@ -204,8 +207,7 @@
       "checkConsole": "Please check console for details"
     },
     "config": {
-      "title": "Extension Configuration",
-      "noConfig": "This extension has no additional configuration",
+      "title": "{name} Configuration",
       "coreSettings": {
         "logLevel": "Log Level",
         "logLevelHint": "Only affects this plugin's log output. Takes effect immediately, no restart required.",

@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import os
 import sys
 from pathlib import Path
@@ -527,6 +529,84 @@ def runner():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["prompt", "tool"])
+@pytest.mark.parametrize("added_tokens", [395, 396])
+async def test_compression_counts_only_messages_after_reported_usage(
+    runner, provider_request, mock_hooks, source, added_tokens
+):
+    """A new prompt or tool result can push 15 reported tokens past 82% of 500."""
+    text = "x" * ((added_tokens * 10 + 2) // 3)
+    provider_request.contexts = [
+        {"role": "user", "content": "Earlier task"},
+        {"role": "assistant", "content": "Done"},
+    ]
+    provider_request.conversation = SimpleNamespace(cid="test", token_usage=15)
+    if source == "prompt":
+        provider_request.prompt = text
+        provider_request.func_tool = None
+    chat = SingleToolThenFinalProvider("test_tool")
+    summary = MockErrProvider()
+    await runner.reset(
+        provider=chat,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=LargeTextToolExecutor(text),
+        agent_hooks=mock_hooks,
+        max_context_tokens=500,
+        llm_compress_provider=summary,
+    )
+
+    if added_tokens == 395:
+        await collect_events(runner.step_until_done(3))
+        assert summary.call_count == 0
+        assert chat.call_count == (1 if source == "prompt" else 2)
+    else:
+        with pytest.raises(RuntimeError, match="primary provider returned error"):
+            await collect_events(runner.step_until_done(3))
+        assert summary.call_count == 1
+        assert chat.call_count == (0 if source == "prompt" else 1)
+
+
+@pytest.mark.asyncio
+async def test_summary_error_stops_before_chat_and_preserves_context(
+    runner, mock_provider, mock_tool_executor, mock_hooks
+):
+    """A provider error during compression must not fall through to chat."""
+    summary = MockErrProvider()
+    fallback = MockProvider()
+    sink = AsyncMock(return_value=True)
+    await runner.reset(
+        provider=mock_provider,
+        request=ProviderRequest(
+            prompt="continue",
+            conversation=SimpleNamespace(cid="test", token_usage=None),
+            contexts=[
+                {"role": "user", "content": "old request" * 100},
+                {"role": "assistant", "content": "old reply"},
+            ],
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        max_context_tokens=100,
+        llm_compress_provider=summary,
+        fallback_providers=[fallback],
+        conversation_event_sink=sink,
+    )
+    before = list(runner.run_context.messages)
+    with pytest.raises(RuntimeError, match="primary provider returned error"):
+        await collect_events(runner.step_until_done(3))
+
+    assert summary.call_count == 1
+    assert mock_provider.call_count == fallback.call_count == 0
+    assert runner.run_context.messages == before
+    assert runner.run_context.run_end_reason == "error"
+    recorded = [call.args[0].data for call in sink.await_args_list]
+    assert recorded[-1]["purpose"] == "compaction"
+    assert recorded[-1]["status"] == "failed"
+
+
+@pytest.mark.asyncio
 async def test_runner_skips_empty_unsigned_thinking_parts(
     runner, mock_provider, provider_request, mock_tool_executor, mock_hooks
 ):
@@ -534,25 +614,41 @@ async def test_runner_skips_empty_unsigned_thinking_parts(
     mock_provider.text_chat = AsyncMock(
         side_effect=[
             LLMResponse(
-                role="assistant", reasoning_content="",
-                tools_call_name=["test_tool"], tools_call_args=[{"query": "a"}], tools_call_ids=["c1"],
+                role="assistant",
+                reasoning_content="",
+                tools_call_name=["test_tool"],
+                tools_call_args=[{"query": "a"}],
+                tools_call_ids=["c1"],
             ),
             LLMResponse(
-                role="assistant", reasoning_content="", reasoning_signature="sig",
-                tools_call_name=["test_tool"], tools_call_args=[{"query": "b"}], tools_call_ids=["c2"],
+                role="assistant",
+                reasoning_content="",
+                reasoning_signature="sig",
+                tools_call_name=["test_tool"],
+                tools_call_args=[{"query": "b"}],
+                tools_call_ids=["c2"],
             ),
-            LLMResponse(role="assistant", completion_text="Answer", reasoning_content=""),
+            LLMResponse(
+                role="assistant", completion_text="Answer", reasoning_content=""
+            ),
         ]
     )
     await runner.reset(
-        provider=mock_provider, request=provider_request,
-        run_context=ContextWrapper(context=None), tool_executor=mock_tool_executor,
-        agent_hooks=mock_hooks, streaming=False,
+        provider=mock_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
     )
     await collect_events(runner.step_until_done(5))
 
-    assert [m.content for m in runner.run_context.messages if m.role == "assistant"] == [
-        None, [ThinkPart(think="", encrypted="sig")], [TextPart(text="Answer")],
+    assert [
+        m.content for m in runner.run_context.messages if m.role == "assistant"
+    ] == [
+        None,
+        [ThinkPart(think="", encrypted="sig")],
+        [TextPart(text="Answer")],
     ]
 
 
@@ -998,7 +1094,7 @@ async def test_gemini_parallel_tool_responses_own_their_images(
 
     history = gemini._ensure_message_to_dicts(runner.run_context.messages)
     contents = await gemini._prepare_conversation(
-        {"model": "gemini-3-flash-preview", "messages": history}
+        {"model": "gemini-3", "messages": history}
     )
     parts = contents[-1].parts
     responses = [p.function_response for p in parts if p.function_response]
@@ -1379,6 +1475,74 @@ async def test_fallback_provider_used_when_primary_raises(
 
 
 @pytest.mark.asyncio
+async def test_fallback_skips_oversized_and_preserves_primary_error(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    primary = MockFailingProvider()
+    primary.provider_config.update(
+        {"id": "primary-1m", "max_context_tokens": 1_000_000}
+    )
+    primary.model_name = "gpt-6.3-astra"
+    fb_small = MockProvider()
+    fb_small.provider_config.update({"id": "fb-small"})
+    fb_err = MockErrProvider()
+    fb_err.provider_config.update({"id": "fb-err", "max_context_tokens": 1_000_000})
+    provider_request.conversation = SimpleNamespace(cid="conv-1", token_usage=722_874)
+
+    await runner.reset(
+        provider=primary,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        fallback_providers=[fb_small, fb_err],
+        fallback_context_limits={"fb-small": 163_840},
+    )
+    async for _ in runner.step_until_done(5):
+        pass
+
+    final_resp = runner.get_final_llm_resp()
+    assert final_resp is not None and final_resp.role == "err"
+    assert "primary-1m (gpt-6.3-astra)" in final_resp.completion_text
+    assert "RuntimeError: primary provider failed" in final_resp.completion_text
+    assert "1 fallback(s) skipped due to context limit" in final_resp.completion_text
+    assert fb_small.call_count == 0 and fb_err.call_count == 1
+    assert runner.provider is primary
+
+
+@pytest.mark.asyncio
+async def test_fallback_skips_oversized_and_uses_fitting_provider(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    primary = MockFailingProvider()
+    primary.provider_config.update(
+        {"id": "primary-1m", "max_context_tokens": 1_000_000}
+    )
+    fb_small = MockProvider()
+    fb_small.provider_config.update({"id": "fb-small", "max_context_tokens": 163_840})
+    fb_large = MockProvider()
+    fb_large.provider_config.update({"id": "fb-1m", "max_context_tokens": 1_000_000})
+    fb_small.should_call_tools = fb_large.should_call_tools = False
+    provider_request.conversation = SimpleNamespace(cid="conv-2", token_usage=722_874)
+
+    await runner.reset(
+        provider=primary,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        fallback_providers=[fb_small, fb_large],
+    )
+    async for _ in runner.step_until_done(5):
+        pass
+
+    assert runner.get_final_llm_resp().role == "assistant"
+    assert fb_small.call_count == 0 and fb_large.call_count == 1
+
+
+@pytest.mark.asyncio
 async def test_fallback_provider_used_when_primary_returns_err(
     runner, provider_request, mock_tool_executor, mock_hooks
 ):
@@ -1468,7 +1632,6 @@ async def test_empty_output_retries_exhausted_then_uses_fallback_provider(
     assert fallback_provider.call_count == 1
 
 
-
 @pytest.mark.asyncio
 async def test_stop_signal_returns_aborted_and_discards_partial_message(
     runner, provider_request, mock_tool_executor, mock_hooks
@@ -1521,7 +1684,11 @@ async def test_stop_signal_returns_aborted_and_discards_partial_message(
         for message in runner.run_context.messages
     )
 
-    cancelled = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+    cancelled = [
+        call.args[0]
+        for call in sink.await_args_list
+        if call.args[0].type == "message.appended"
+    ]
     assert len(cancelled) == 1
     assert cancelled[0].data["status"] == "cancelled"
     assert cancelled[0].data["usage"]["output_tokens"] == 1
@@ -1582,7 +1749,11 @@ async def test_stop_cancels_provider_before_first_response(
     with pytest.raises(StopAsyncIteration):
         await step_iter.__anext__()
 
-    cancelled = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+    cancelled = [
+        call.args[0]
+        for call in sink.await_args_list
+        if call.args[0].type == "message.appended"
+    ]
     assert len(cancelled) == 1
     assert cancelled[0].data["status"] == "cancelled"
     assert cancelled[0].data["message"]["_no_save"] is True
@@ -1728,12 +1899,14 @@ async def test_steering_appends_user_messages_after_all_tool_results(
         streaming=False,
     )
 
-    mock_provider.text_chat = AsyncMock(return_value=LLMResponse(
-        role="assistant",
-        tools_call_name=["test_tool"] * tool_count,
-        tools_call_args=[{"query": "test"}] * tool_count,
-        tools_call_ids=[f"call_{index}" for index in range(tool_count)],
-    ))
+    mock_provider.text_chat = AsyncMock(
+        return_value=LLMResponse(
+            role="assistant",
+            tools_call_name=["test_tool"] * tool_count,
+            tools_call_args=[{"query": "test"}] * tool_count,
+            tools_call_ids=[f"call_{index}" for index in range(tool_count)],
+        )
+    )
     tickets = []
     async for event in runner.step():
         if event.type == "tool.started" and not tickets:
@@ -1750,12 +1923,17 @@ async def test_steering_appends_user_messages_after_all_tool_results(
     assert provider_request.tool_calls_result
     results = provider_request.tool_calls_result[0].tool_calls_result
     assert [result.content for result in results] == ["工具执行结果"] * tool_count
-    tail = runner.run_context.messages[-(tool_count + 2):]
+    tail = runner.run_context.messages[-(tool_count + 2) :]
     assert [message.role for message in tail] == [
-        "assistant", *(["tool"] * tool_count), "user",
+        "assistant",
+        *(["tool"] * tool_count),
+        "user",
     ]
     first, second, reminder = tail[-1].content
-    assert [first, second] == [TextPart(text="follow up 1"), TextPart(text="\nfollow up 2")]
+    assert [first, second] == [
+        TextPart(text="follow up 1"),
+        TextPart(text="\nfollow up 2"),
+    ]
     assert reminder._no_save
     assert "<system_reminder>" in reminder.text
     assert "user-visible text" in reminder.text
@@ -1877,6 +2055,216 @@ async def test_skills_like_requery_passes_extra_user_content_parts(streaming):
     parts = captured_kwargs["extra_user_content_parts"]
     assert len(parts) == 1
     assert parts[0].text == "<image_caption>一张猫的照片</image_caption>"
+
+
+_SELECT_SIGNATURE = base64.b64encode(b"select-call").decode()
+_ACTUAL_SIGNATURE = base64.b64encode(b"actual-call").decode()
+
+
+class RequeryMetadataProvider(MockProvider):
+    """Reply with a tool selection, then the re-query result, then plain text."""
+
+    def __init__(self, first: LLMResponse, second: LLMResponse):
+        super().__init__()
+        self.responses = [first, second]
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.call_count += 1
+        if self.responses:
+            return self.responses.pop(0)
+        return LLMResponse(
+            role="assistant",
+            completion_text="最终回复",
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+
+async def _run_skills_like_requery_step(
+    provider: MockProvider, tool_names: list[str]
+) -> ToolLoopAgentRunner:
+    """Run one skills_like step so the re-query result is recorded as history.
+
+    Args:
+        provider: Provider that answers the selection and re-query calls.
+        tool_names: Names of the tools to expose through the light schema.
+
+    Returns:
+        The runner after one step, with the tool-call turn in its messages.
+    """
+    tool_set = ToolSet(
+        tools=[
+            FunctionTool(
+                name=name,
+                description="测试",
+                parameters={
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                },
+                handler=AsyncMock(),
+            )
+            for name in tool_names
+        ]
+    )
+    req = ProviderRequest(prompt="请帮我查询信息", func_tool=tool_set, contexts=[])
+    event = MockEvent(umo="test_umo", sender_id="test_sender")
+    run_context = ContextWrapper(context=MockAgentContext(event))
+    runner = ToolLoopAgentRunner()
+    await runner.reset(
+        provider=provider,
+        request=req,
+        run_context=run_context,
+        tool_executor=cast(Any, MockToolExecutor()),
+        agent_hooks=MockHooks(),
+        tool_schema_mode="skills_like",
+    )
+    async for _ in runner.step():
+        pass
+    return runner
+
+
+def _recorded_tool_turn(runner: ToolLoopAgentRunner):
+    """Return the assistant message that records the executed tool calls."""
+    return next(
+        msg
+        for msg in runner.run_context.messages
+        if msg.role == "assistant" and getattr(msg, "tool_calls", None)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_ids", [False, True])
+async def test_skills_like_requery_keeps_tool_call_extra_content(same_ids):
+    """The recorded tool call must carry the re-query's provider metadata.
+
+    Gemini falls back to the tool name as the call ID, so both replies often
+    share one ID; the stale selection signature must still be replaced. The
+    reasoning/signature pair travels with the call, the narration does not.
+    """
+    first_id = "test_tool"
+    second_id = "test_tool" if same_ids else "call_actual"
+    select_signature = {"google": {"thought_signature": _SELECT_SIGNATURE}}
+    actual_signature = {"google": {"thought_signature": _ACTUAL_SIGNATURE}}
+    provider = RequeryMetadataProvider(
+        LLMResponse(
+            role="assistant",
+            completion_text="选择工具",
+            reasoning_content="pick a tool",
+            reasoning_signature=_SELECT_SIGNATURE,
+            usage=TokenUsage(input_other=10),
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "select"}],
+            tools_call_ids=[first_id],
+            tools_call_extra_content={first_id: select_signature},
+        ),
+        LLMResponse(
+            role="assistant",
+            completion_text="调用工具",
+            reasoning_content="fill the arguments",
+            reasoning_signature=_ACTUAL_SIGNATURE,
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "actual"}],
+            tools_call_ids=[second_id],
+            tools_call_extra_content={second_id: actual_signature},
+        ),
+    )
+
+    runner = await _run_skills_like_requery_step(provider, ["test_tool"])
+
+    assert provider.call_count == 2
+    assert runner._usage_prefix_length is None
+    turn = _recorded_tool_turn(runner)
+    assert [call.id for call in turn.tool_calls] == [second_id]
+    assert turn.tool_calls[0].function.arguments == json.dumps({"query": "actual"})
+    assert turn.tool_calls[0].extra_content == actual_signature
+    parts = {part.type: part for part in turn.content}
+    assert parts["think"].think == "fill the arguments"
+    assert parts["think"].encrypted == _ACTUAL_SIGNATURE
+    assert parts["text"].text == "选择工具"
+
+
+@pytest.mark.asyncio
+async def test_skills_like_requery_keeps_extra_content_per_tool_call():
+    """Each re-queried call keeps its own metadata; nothing is broadcast."""
+    signatures = {
+        "call_a": {"google": {"thought_signature": _ACTUAL_SIGNATURE}},
+        "call_b": {"google": {"thought_signature": _SELECT_SIGNATURE}},
+    }
+    provider = RequeryMetadataProvider(
+        LLMResponse(
+            role="assistant",
+            completion_text="选择工具",
+            tools_call_name=["test_tool", "other_tool"],
+            tools_call_args=[{}, {}],
+            tools_call_ids=["test_tool", "other_tool"],
+            tools_call_extra_content={
+                "test_tool": {"google": {"thought_signature": "c3RhbGU="}},
+            },
+        ),
+        LLMResponse(
+            role="assistant",
+            completion_text="调用工具",
+            tools_call_name=["test_tool", "other_tool"],
+            tools_call_args=[{"query": "a"}, {"query": "b"}],
+            tools_call_ids=["call_a", "call_b"],
+            tools_call_extra_content=signatures,
+        ),
+    )
+
+    runner = await _run_skills_like_requery_step(provider, ["test_tool", "other_tool"])
+
+    tool_calls = _recorded_tool_turn(runner).tool_calls
+    assert {call.id: call.extra_content for call in tool_calls} == signatures
+
+
+@pytest.mark.asyncio
+async def test_skills_like_requery_signature_round_trips_to_gemini():
+    """Replay the re-query's signature on its Gemini function call."""
+    from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
+
+    provider = RequeryMetadataProvider(
+        LLMResponse(
+            role="assistant",
+            completion_text="选择工具",
+            reasoning_signature=_SELECT_SIGNATURE,
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "select"}],
+            tools_call_ids=["call_selection"],
+            tools_call_extra_content={
+                "call_selection": {"google": {"thought_signature": _SELECT_SIGNATURE}},
+            },
+        ),
+        LLMResponse(
+            role="assistant",
+            completion_text="调用工具",
+            reasoning_signature=_ACTUAL_SIGNATURE,
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "actual"}],
+            tools_call_ids=["call_actual"],
+            tools_call_extra_content={
+                "call_actual": {"google": {"thought_signature": _ACTUAL_SIGNATURE}},
+            },
+        ),
+    )
+    runner = await _run_skills_like_requery_step(provider, ["test_tool"])
+
+    gemini = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    contents = await gemini._prepare_conversation(
+        {"messages": [msg.model_dump() for msg in runner.run_context.messages]}
+    )
+
+    model_turn = next(
+        content
+        for content in contents
+        if any(part.function_call is not None for part in (content.parts or []))
+    )
+    assert model_turn.parts is not None
+    assert [part.text for part in model_turn.parts] == ["选择工具", None]
+    narration, call = model_turn.parts
+    assert narration.thought_signature is None
+    assert call.function_call is not None
+    assert call.function_call.id == "call_actual"
+    assert call.function_call.args == {"query": "actual"}
+    assert call.thought_signature == b"actual-call"
 
 
 @pytest.mark.asyncio
@@ -2333,7 +2721,8 @@ async def test_follow_up_after_stop_not_added_to_context(
     )
     assert ticket_before.resolved.is_set()
     assert ticket_before.consumed == any(
-        message.role == "user" and message.content == [TextPart(text="valid before stop")]
+        message.role == "user"
+        and message.content == [TextPart(text="valid before stop")]
         for message in runner.run_context.messages
     )
 
@@ -2345,7 +2734,7 @@ if __name__ == "__main__":
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
-async def test_turn_limit_preserves_long_tool_history_on_next_saved_reply(
+async def test_long_tool_history_survives_next_saved_reply(
     tmp_path, runner, mock_provider, mock_tool_executor, mock_hooks, streaming
 ):
     """Keep a completed tool-heavy turn when the next reply is persisted."""
@@ -2392,7 +2781,6 @@ async def test_turn_limit_preserves_long_tool_history_on_next_saved_reply(
             tool_executor=mock_tool_executor,
             agent_hooks=mock_hooks,
             streaming=streaming,
-            enforce_max_turns=20,
             conversation_event_sink=writer.consume,
         )
         await writer.start_turn({"kind": "agent"})
@@ -2458,7 +2846,6 @@ async def test_internal_user_messages_preserve_current_turn_and_reloaded_history
             else MockToolExecutor,
             agent_hooks=mock_hooks,
             streaming=streaming,
-            enforce_max_turns=1,
             conversation_event_sink=writer.consume,
         )
         original_request = runner.run_context.messages[0]
@@ -2490,7 +2877,6 @@ async def test_internal_user_messages_preserve_current_turn_and_reloaded_history
             tool_executor=MockToolExecutor,
             agent_hooks=mock_hooks,
             streaming=streaming,
-            enforce_max_turns=2,
             conversation_event_sink=writer.consume,
         )
         await writer.start_turn({"kind": "agent"})
@@ -2518,13 +2904,18 @@ async def test_event_journal_records_requests_tools_and_final_context(
     await db.initialize()
     try:
         conv = await db.create_conversation("umo", "p")
-        writer = ConversationEventWriter(db.conversation_store, await db.conversation_store.read(conv.conversation_id))
+        writer = ConversationEventWriter(
+            db.conversation_store,
+            await db.conversation_store.read(conv.conversation_id),
+        )
         provider = VaryingUsageProvider()
         sink = AsyncMock(wraps=writer.consume)
         await runner.reset(
-            provider=provider, request=provider_request,
+            provider=provider,
+            request=provider_request,
             run_context=ContextWrapper(context=None),
-            tool_executor=mock_tool_executor, agent_hooks=mock_hooks,
+            tool_executor=mock_tool_executor,
+            agent_hooks=mock_hooks,
             streaming=streaming,
             conversation_event_sink=sink,
         )
@@ -2545,9 +2936,15 @@ async def test_event_journal_records_requests_tools_and_final_context(
         assert "request.started" not in types and "request.finished" not in types
         assert "tool.started" not in types and "tool.finished" not in types
         runtime_types = [event.type for event in runtime_events]
-        assert runtime_types.count("tool.started") == runtime_types.count("tool.finished") == 1
+        assert (
+            runtime_types.count("tool.started")
+            == runtime_types.count("tool.finished")
+            == 1
+        )
         assert types[-1] == "turn.finished"
-        assistant_events = [e for e in events if e.type == "message.appended" and "status" in e.payload]
+        assistant_events = [
+            e for e in events if e.type == "message.appended" and "status" in e.payload
+        ]
         assert [e.event_id for e in assistant_events] == [
             e.request_id for e in runtime_events if e.type == "request.started"
         ]
@@ -2557,11 +2954,21 @@ async def test_event_journal_records_requests_tools_and_final_context(
         assert sum(item["cached_input_tokens"] for item in usage) == 30
         finished_tool = next(e for e in runtime_events if e.type == "tool.finished")
         assert finished_tool.status == "completed"
-        tool_message = next(e.payload["message"] for e in events if e.type == "message.appended" and e.payload["message"]["role"] == "tool")
+        tool_message = next(
+            e.payload["message"]
+            for e in events
+            if e.type == "message.appended" and e.payload["message"]["role"] == "tool"
+        )
         assert tool_message["tool_call_id"] == "call_varying_usage"
         assert "工具执行结果" in str(tool_message["content"])
         history = (await db.conversation_store.read(conv.conversation_id)).messages
-        assert [m["role"] for m in history] == ["user", "assistant", "tool", "user", "assistant"]
+        assert [m["role"] for m in history] == [
+            "user",
+            "assistant",
+            "tool",
+            "user",
+            "assistant",
+        ]
         assert ticket is not None and ticket.consumed
         assert history[-2]["content"] == [{"type": "text", "text": "steering input"}]
         assert history[-1]["content"] == [{"type": "text", "text": "final"}]
@@ -2582,9 +2989,14 @@ async def test_journal_failure_does_not_retry_a_model_or_fallback(
 
     primary, fallback = MockProvider(), MockProvider()
     await runner.reset(
-        provider=primary, fallback_providers=[fallback], request=provider_request,
-        run_context=ContextWrapper(context=None), tool_executor=mock_tool_executor,
-        agent_hooks=mock_hooks, streaming=False, conversation_event_sink=persist,
+        provider=primary,
+        fallback_providers=[fallback],
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        conversation_event_sink=persist,
     )
     with pytest.raises(ConversationPersistenceError):
         await collect_events(runner.step())
@@ -2614,9 +3026,13 @@ async def test_tool_call_message_is_acknowledged_before_creating_executor(
         return True
 
     await runner.reset(
-        provider=provider, request=provider_request,
-        run_context=ContextWrapper(context=None), tool_executor=executor,
-        agent_hooks=mock_hooks, streaming=False, conversation_event_sink=persist,
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        conversation_event_sink=persist,
     )
     with pytest.raises(ConversationPersistenceError):
         await collect_events(runner.step_until_done(3))
@@ -2874,7 +3290,11 @@ async def test_lifecycle_cancellation_during_async_work(
     assert runner.run_context.run_end_reason == "cancelled"
     assert runner.done()
 
-    recorded = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+    recorded = [
+        call.args[0]
+        for call in sink.await_args_list
+        if call.args[0].type == "message.appended"
+    ]
     assert len(recorded) == 1 and recorded[0].data["status"] == "cancelled"
 
 
@@ -2898,7 +3318,9 @@ async def test_lifecycle_budget_exit_and_final_request_failure(
     event.get_platform_name.return_value = "test"
     if provider_error:
         mock_provider.text_chat = AsyncMock(
-            return_value=LLMResponse(role="err", completion_text="summary failed", usage=TokenUsage(output=3))
+            return_value=LLMResponse(
+                role="err", completion_text="summary failed", usage=TokenUsage(output=3)
+            )
         )
     await runner.reset(
         provider=mock_provider,
@@ -2922,7 +3344,11 @@ async def test_lifecycle_budget_exit_and_final_request_failure(
     )
 
     if provider_error:
-        failed = [call.args[0] for call in sink.await_args_list if call.args[0].type == "message.appended"]
+        failed = [
+            call.args[0]
+            for call in sink.await_args_list
+            if call.args[0].type == "message.appended"
+        ]
         assert len(failed) == 1
         assert failed[0].data["status"] == "failed"
         assert failed[0].data["usage"]["output_tokens"] == 3
@@ -3042,6 +3468,7 @@ async def test_steering_restarts_model_generation_in_the_same_step(
         if len(requests) == 1 and requery:
             return LLMResponse(
                 role="assistant",
+                usage=TokenUsage(input_other=10),
                 tools_call_name=["test_tool"],
                 tools_call_args=[{}],
                 tools_call_ids=["obsolete"],
@@ -3071,7 +3498,6 @@ async def test_steering_restarts_model_generation_in_the_same_step(
         agent_hooks=hooks,
         streaming=phase == "streaming",
         tool_schema_mode="skills_like" if requery else "full",
-        enforce_max_turns=1,
         fallback_providers=[fallback],
         conversation_event_sink=sink,
     )
@@ -3079,6 +3505,8 @@ async def test_steering_restarts_model_generation_in_the_same_step(
     turn = asyncio.create_task(collect_events(runner.step_until_done(1)))
     try:
         await asyncio.wait_for(started.wait(), 2)
+        if requery:
+            assert runner._usage_prefix_length is None
         ticket = runner.follow_up(message_text="change direction")
         events = await asyncio.wait_for(turn, 2)
     finally:
@@ -3094,12 +3522,19 @@ async def test_steering_restarts_model_generation_in_the_same_step(
     assert original == TextPart(text="change direction")
     assert "user-visible text" in reminder.text
     assert [message.role for message in runner.run_context.messages] == [
-        "user", "user", "assistant",
+        "user",
+        "user",
+        "assistant",
     ]
     finished = [event for event in events if event.type == "request.finished"]
-    expected = ["completed", "cancelled", "completed"] if requery else [
-        "cancelled", "completed",
-    ]
+    expected = (
+        ["completed", "cancelled", "completed"]
+        if requery
+        else [
+            "cancelled",
+            "completed",
+        ]
+    )
     assert [event.status for event in finished] == expected
     assert all(event.error is None for event in finished)
     abandoned = [
@@ -3151,7 +3586,9 @@ async def test_running_tool_returns_its_real_result_before_steering(
             calls.append(tool.name)
             started.set()
             await release.wait()
-            yield CallToolResult(content=[TextContent(type="text", text="finished once")])
+            yield CallToolResult(
+                content=[TextContent(type="text", text="finished once")]
+            )
 
     provider = VaryingUsageProvider()
     original_chat = provider.text_chat
@@ -3162,9 +3599,12 @@ async def test_running_tool_returns_its_real_result_before_steering(
 
     provider.text_chat = capture_request
     await runner.reset(
-        provider=provider, request=provider_request,
-        run_context=ContextWrapper(context=context), tool_executor=SlowExecutor,
-        agent_hooks=mock_hooks, streaming=False, enforce_max_turns=1,
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=context),
+        tool_executor=SlowExecutor,
+        agent_hooks=mock_hooks,
+        streaming=False,
     )
     turn = asyncio.create_task(collect_events(runner.step_until_done(3)))
     try:
@@ -3185,7 +3625,10 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert ticket.consumed and ticket.resolved.is_set()
     assert len(requests) == 2
     assert [message.role for message in requests[1]] == [
-        "user", "assistant", "tool", "user",
+        "user",
+        "assistant",
+        "tool",
+        "user",
     ]
     assert requests[1][-2].content == "finished once"
     original, reminder = requests[1][-1].content
@@ -3195,6 +3638,76 @@ async def test_running_tool_returns_its_real_result_before_steering(
     assert len(finished) == 1 and finished[0].status == "completed"
     assert finished[0].structured_result is None
     wakeup.assert_not_awaited()
+
+
+async def _strict_demo_handler(event, target: str):
+    return target
+
+
+async def _dynamic_demo_handler(event, target: str, **kwargs):
+    return target
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler", "schema_extra", "expected_args"),
+    [
+        (_strict_demo_handler, {"additionalProperties": True}, {"target": "x"}),
+        (
+            _dynamic_demo_handler,
+            {"additionalProperties": {}},
+            {"target": "x", "_": True},
+        ),
+        (_dynamic_demo_handler, {"additionalProperties": False}, {"target": "x"}),
+        (
+            _dynamic_demo_handler,
+            {
+                "patternProperties": {"^_$": {"type": "boolean"}},
+                "additionalProperties": False,
+            },
+            {"target": "x", "_": True},
+        ),
+        (None, {}, {"target": "x", "_": True}),
+    ],
+    ids=[
+        "strict_filtered",
+        "kwargs_open",
+        "kwargs_closed",
+        "kwargs_pattern",
+        "mcp_passthrough",
+    ],
+)
+async def test_permission_guarded_tool_args_filtered_by_wrapped_handler(
+    runner, mock_tool_executor, mock_hooks, handler, schema_extra, expected_args
+):
+    from astrbot.core.provider.func_tool_manager import _PermissionGuardedTool
+
+    guarded = _PermissionGuardedTool(
+        FunctionTool(
+            name="demo_tool",
+            description="demo",
+            parameters={
+                "type": "object",
+                "properties": {"target": {"type": "string"}},
+                **schema_extra,
+            },
+            handler=handler,
+        ),
+        MagicMock(),
+    )
+    await runner.reset(
+        provider=MockToolCallProvider("demo_tool", {"target": "x", "_": True}),
+        request=ProviderRequest(
+            prompt="hi", func_tool=ToolSet(tools=[guarded]), contexts=[]
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    events = await collect_events(runner.step())
+    started = [e for e in events if e.type == "tool.started"]
+    assert len(started) == 1 and started[0].arguments == expected_args
 
 
 @pytest.mark.asyncio
@@ -3233,10 +3746,41 @@ async def test_running_tool_returns_its_real_result_before_steering(
             {},
         ),
         ({"type": "object", "additionalProperties": {}}, {"paper": 12}, {"paper": 12}),
-        ({"type": "object", "additionalProperties": True}, {"paper": 12}, {"paper": 12}),
-        ({"type": "object", "patternProperties": {"^sku_": {"type": "integer"}}, "additionalProperties": False}, {"sku_paper": 12}, {"sku_paper": 12}),
-        ({"type": "object", "allOf": [{"properties": {"paper": {"type": "integer"}}}]}, {"paper": 12}, {"paper": 12}),
-        ({"$defs": {"order": {"type": "object", "additionalProperties": {"type": "integer"}}}, "$ref": "#/$defs/order"}, {"paper": 12}, {"paper": 12}),
+        (
+            {"type": "object", "additionalProperties": True},
+            {"paper": 12},
+            {"paper": 12},
+        ),
+        (
+            {
+                "type": "object",
+                "patternProperties": {"^sku_": {"type": "integer"}},
+                "additionalProperties": False,
+            },
+            {"sku_paper": 12},
+            {"sku_paper": 12},
+        ),
+        (
+            {
+                "type": "object",
+                "allOf": [{"properties": {"paper": {"type": "integer"}}}],
+            },
+            {"paper": 12},
+            {"paper": 12},
+        ),
+        (
+            {
+                "$defs": {
+                    "order": {
+                        "type": "object",
+                        "additionalProperties": {"type": "integer"},
+                    }
+                },
+                "$ref": "#/$defs/order",
+            },
+            {"paper": 12},
+            {"paper": 12},
+        ),
     ],
 )
 async def test_inline_tool_receives_schema_valid_dynamic_arguments(
@@ -3276,7 +3820,9 @@ async def test_inline_tool_receives_schema_valid_dynamic_arguments(
 
 
 @pytest.mark.asyncio
-async def test_dynamic_schema_regex_does_not_block_event_loop(runner, mock_hooks, monkeypatch):
+async def test_dynamic_schema_regex_does_not_block_event_loop(
+    runner, mock_hooks, monkeypatch
+):
     processes = []
     create_process = asyncio.create_subprocess_exec
 
@@ -3297,7 +3843,9 @@ async def test_dynamic_schema_regex_does_not_block_event_loop(runner, mock_hooks
         handler=AsyncMock(),
     )
     provider = SingleToolThenFinalProvider(tool.name, {"a" * 100 + "!": 12})
-    request = ProviderRequest(prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[])
+    request = ProviderRequest(
+        prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[]
+    )
     await runner.reset(
         provider=provider,
         request=request,
@@ -3317,11 +3865,15 @@ async def test_dynamic_schema_regex_does_not_block_event_loop(runner, mock_hooks
     assert processes[0].returncode is not None
     assert not mock_hooks.tool_start_called
     tool_messages = [m for m in runner.run_context.messages if m.role == "tool"]
-    assert "Tool argument validation could not be completed" in str(tool_messages[0].content)
+    assert "Tool argument validation could not be completed" in str(
+        tool_messages[0].content
+    )
 
 
 @pytest.mark.asyncio
-async def test_cancelling_dynamic_schema_validation_stops_child(runner, mock_hooks, monkeypatch):
+async def test_cancelling_dynamic_schema_validation_stops_child(
+    runner, mock_hooks, monkeypatch
+):
     processes = []
     create_process = asyncio.create_subprocess_exec
 
@@ -3342,7 +3894,9 @@ async def test_cancelling_dynamic_schema_validation_stops_child(runner, mock_hoo
         handler=AsyncMock(),
     )
     provider = SingleToolThenFinalProvider(tool.name, {"a" * 100 + "!": 12})
-    request = ProviderRequest(prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[])
+    request = ProviderRequest(
+        prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[]
+    )
     await runner.reset(
         provider=provider,
         request=request,
@@ -3369,7 +3923,9 @@ async def test_cancelling_dynamic_schema_validation_stops_child(runner, mock_hoo
 
 
 @pytest.mark.asyncio
-async def test_frozen_runtime_rejects_unvalidated_dynamic_arguments(runner, mock_hooks, monkeypatch):
+async def test_frozen_runtime_rejects_unvalidated_dynamic_arguments(
+    runner, mock_hooks, monkeypatch
+):
     tool = FunctionTool(
         name="quote",
         description="Quote items.",
@@ -3377,7 +3933,9 @@ async def test_frozen_runtime_rejects_unvalidated_dynamic_arguments(runner, mock
         handler=AsyncMock(),
     )
     provider = SingleToolThenFinalProvider(tool.name, {"paper": 12})
-    request = ProviderRequest(prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[])
+    request = ProviderRequest(
+        prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[]
+    )
     await runner.reset(
         provider=provider,
         request=request,
@@ -3391,11 +3949,15 @@ async def test_frozen_runtime_rejects_unvalidated_dynamic_arguments(runner, mock
         pass
     assert not mock_hooks.tool_start_called
     tool_messages = [m for m in runner.run_context.messages if m.role == "tool"]
-    assert "Tool argument validation could not be completed" in str(tool_messages[0].content)
+    assert "Tool argument validation could not be completed" in str(
+        tool_messages[0].content
+    )
 
 
 @pytest.mark.asyncio
-async def test_dynamic_schema_keeps_filter_for_handler_without_kwargs(runner, mock_hooks):
+async def test_dynamic_schema_keeps_filter_for_handler_without_kwargs(
+    runner, mock_hooks
+):
     received = []
 
     class CapturingExecutor:
@@ -3419,7 +3981,9 @@ async def test_dynamic_schema_keeps_filter_for_handler_without_kwargs(runner, mo
         handler=handler,
     )
     provider = SingleToolThenFinalProvider(tool.name, {"fixed": "ok", "extra": 12})
-    request = ProviderRequest(prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[])
+    request = ProviderRequest(
+        prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[]
+    )
     await runner.reset(
         provider=provider,
         request=request,
@@ -3434,7 +3998,9 @@ async def test_dynamic_schema_keeps_filter_for_handler_without_kwargs(runner, mo
 
 
 @pytest.mark.asyncio
-async def test_inline_dynamic_arguments_do_not_collide_with_executor_controls(runner, mock_hooks):
+async def test_inline_dynamic_arguments_do_not_collide_with_executor_controls(
+    runner, mock_hooks
+):
     received = {}
 
     async def handler(_event, **kwargs):
@@ -3457,11 +4023,15 @@ async def test_inline_dynamic_arguments_do_not_collide_with_executor_controls(ru
         handler=handler,
     )
     provider = SingleToolThenFinalProvider(tool.name, arguments)
-    request = ProviderRequest(prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[])
+    request = ProviderRequest(
+        prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[]
+    )
     await runner.reset(
         provider=provider,
         request=request,
-        run_context=ContextWrapper(context=SimpleNamespace(event=SimpleNamespace(), send_to_user=False)),
+        run_context=ContextWrapper(
+            context=SimpleNamespace(event=SimpleNamespace(), send_to_user=False)
+        ),
         tool_executor=FunctionToolExecutor,
         agent_hooks=mock_hooks,
         streaming=False,

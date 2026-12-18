@@ -7,7 +7,7 @@ from typing import Any, TypeVar, overload
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from deprecated import deprecated
-from sqlmodel import delete
+from sqlmodel import col, delete, func, select
 
 from astrbot import logger
 from astrbot.core.db import BaseDatabase
@@ -340,6 +340,51 @@ class SharedPreferences:
         await self.flush()
         ret = await self.db_helper.get_preferences(scope, scope_id, key)
         return ret
+
+    async def keys_async(self, scope: str, scope_id: str) -> list[str]:
+        """List keys without fetching potentially large JSON values.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+
+        Returns:
+            Keys in ascending order after pending writes have completed.
+        """
+        await self.initialize()
+        await self.flush()
+        query = (
+            select(Preference.key)
+            .where(Preference.scope == scope, Preference.scope_id == scope_id)
+            .order_by(col(Preference.key))
+        )
+        async with self.db_helper.get_db() as session:
+            return list(await session.scalars(query))
+
+    async def count_async(
+        self, scope: str, scope_id: str, *, key: str | None = None
+    ) -> int:
+        """Count matching entries without loading their values.
+
+        Args:
+            scope: Preference category.
+            scope_id: Owner within the category.
+            key: Optional exact key to count.
+
+        Returns:
+            The number of matching entries after pending writes have completed.
+        """
+        await self.initialize()
+        await self.flush()
+        query = (
+            select(func.count())
+            .select_from(Preference)
+            .where(Preference.scope == scope, Preference.scope_id == scope_id)
+        )
+        if key is not None:
+            query = query.where(Preference.key == key)
+        async with self.db_helper.get_db() as session:
+            return (await session.execute(query)).scalar_one()
 
     @overload
     async def session_get(

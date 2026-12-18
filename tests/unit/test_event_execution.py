@@ -178,6 +178,31 @@ def test_event_completion_reaches_sqlite(event, frames, tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_event_context_defers_temp_file_cleanup(event, tmp_path):
+    """Defer event temp cleanup until owned background tasks finish."""
+    f1, f2 = tmp_path / "a.wav", tmp_path / "b.wav"
+    f1.write_text("a")
+    f2.write_text("b")
+    event.track_temporary_local_file(str(f1))
+    release = asyncio.Event()
+    with event_context(event):
+        t1 = asyncio.create_task(release.wait())
+        active_event_registry.register_background_task(event, t1)
+    assert f1.exists()
+    release.set()
+    await t1
+    assert not f1.exists()
+
+    sdk_event = AstrMessageEvent("sdk", event.message_obj, event.platform_meta, "sdk")
+    sdk_event.track_temporary_local_file(str(f2))
+    t2 = asyncio.create_task(asyncio.sleep(0))
+    active_event_registry.register_background_task(sdk_event, t2)
+    await t2
+    assert f2.exists()
+    sdk_event.cleanup_temporary_local_files()
+
+
+@pytest.mark.asyncio
 async def test_task_cancellation_finishes_event(event, frames):
     """Close the root when an awaited event task is actually cancelled.
 
@@ -216,7 +241,10 @@ async def test_scheduler_uses_event_scope(event, frames, monkeypatch, failure_at
     """
     scheduler = object.__new__(scheduler_module.PipelineScheduler)
     scheduler.ctx = MagicMock()
-    scheduler.ctx.plugin_manager.context.astrbot_config_mgr._create_message_config.return_value = ({}, frozenset())
+    scheduler.ctx.plugin_manager.context.astrbot_config_mgr._create_message_config.return_value = (
+        {},
+        frozenset(),
+    )
 
     async def process(current):
         assert current is event
