@@ -572,6 +572,20 @@ class ProviderAnthropic(Provider):
         if isinstance(last_block, dict) and "cache_control" not in last_block:
             last_block["cache_control"] = dict(cls._PROMPT_CACHE_CONTROL)
 
+    @staticmethod
+    def _drop_custom_stream(extra_body: dict, *, streaming: bool) -> dict:
+        if "stream" not in extra_body:
+            return extra_body
+        requested = extra_body.get("stream")
+        if bool(requested) != streaming:
+            logger.warning(
+                "Anthropic custom_extra_body.stream=%r conflicts with %s call; "
+                "ignoring it because the adapter controls streaming.",
+                requested,
+                "streaming" if streaming else "non-streaming",
+            )
+        return {k: v for k, v in extra_body.items() if k != "stream"}
+
     async def _query(
         self,
         payloads: dict,
@@ -606,6 +620,8 @@ class ProviderAnthropic(Provider):
                 merged[key if key else ("_", id(tool))] = tool
             payloads["tools"] = list(merged.values())
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
+
+        extra_body = self._drop_custom_stream(extra_body, streaming=False)
 
         payloads.setdefault("max_tokens", self._DEFAULT_MAX_TOKENS)
         self._apply_explicit_prompt_cache_breakpoints(payloads)
@@ -734,6 +750,7 @@ class ProviderAnthropic(Provider):
                 merged[key if key else ("_", builtins.id(tool))] = tool
             payloads["tools"] = list(merged.values())
             extra_body = {k: v for k, v in extra_body.items() if k != "tools"}
+        extra_body = self._drop_custom_stream(extra_body, streaming=True)
         reasoning_content = ""
         reasoning_signature = ""
 
