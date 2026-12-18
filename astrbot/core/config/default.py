@@ -948,7 +948,7 @@ CONFIG_METADATA_2 = {
                     "enable_group_member_event": {
                         "description": "启用群成员事件",
                         "type": "bool",
-                        "hint": "启用后，WebSocket 适配器会订阅 QQ 群成员加入和退出事件（GROUP_MEMBER_EVENT），需要机器人具有群管理权限。",
+                        "hint": "启用后，WebSocket 适配器会订阅 QQ 群成员加入和退出事件（GROUP_MEMBER_EVENT）；接收事件不需要群管理员权限，执行禁言、移出等管理操作时仍需要机器人具有群管理权限。",
                     },
                     "enable_guild_direct_message": {
                         "description": "启用频道私聊",

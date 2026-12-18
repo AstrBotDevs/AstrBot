@@ -712,7 +712,7 @@
       },
       "enable_group_member_event": {
         "description": "Enable Group Member Events",
-        "hint": "When enabled, the WebSocket adapter subscribes to QQ group member join and leave events (GROUP_MEMBER_EVENT). The bot must have group management permissions."
+        "hint": "When enabled, the WebSocket adapter subscribes to QQ group member join and leave events (GROUP_MEMBER_EVENT). Receiving these events does not require group admin permissions; moderation actions such as muting or removing members still require the bot to have group management permissions."
       },
       "enable_guild_direct_message": {
         "description": "Enable Guild Direct Messages",
