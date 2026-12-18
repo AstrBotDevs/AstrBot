@@ -551,7 +551,7 @@ def test_config_preserves_isolation(tmp_path):
     assert loaded["platform_settings"]["unique_session"] is True
 
 
-@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "ru-RU", "ja-JP"])
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "ru-RU", "ja-JP", "sv-SE"])
 def test_restart_config_metadata_and_translations(locale):
     key = "allow_member_new_conversation"
     assert key not in DEFAULT_CONFIG["platform_settings"]

@@ -40,6 +40,14 @@ LLM_ERROR_MESSAGES = {
         "requestFailed": "LLM リクエストに失敗しました：{detail}",
         "blockedProvider": "LLM リクエストに失敗しました：プロバイダーの API ベース URL `{api_base}` はセキュリティ上の理由でブロックされました。別の AI プロバイダーを使用してください。",
     },
+    "sv-SE": {
+        "invalidSessionProviderType": "Chattmodellen (leverantören) för den här sessionen har en ogiltig typ: {provider_type}",
+        "noProvider": "LLM-förfrågan misslyckades: Ingen tillgänglig chattmodell (leverantör) hittades. Konfigurera och aktivera en modell i webbgränssnittet först.",
+        "providerNotFound": "LLM-förfrågan misslyckades: Leverantören `{provider}` hittades inte. Kontrollera leverantörskonfigurationen eller välj en tillgänglig modell.",
+        "invalidProviderType": "LLM-förfrågan misslyckades: Den valda leverantörstypen ({provider_type}) är ogiltig. Förfrågan hoppades över.",
+        "requestFailed": "LLM-förfrågan misslyckades: {detail}",
+        "blockedProvider": "LLM-förfrågan misslyckades: API-basadressen `{api_base}` blockerades av säkerhetsskäl. Använd en annan AI-leverantör.",
+    },
 }
 
 
