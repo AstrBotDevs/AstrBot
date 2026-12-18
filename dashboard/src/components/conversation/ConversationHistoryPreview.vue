@@ -3,12 +3,32 @@ import { computed, ref, watch } from "vue";
 import { ChevronRight, Minus, Plus } from "@lucide/vue";
 import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useModuleI18n } from "@/i18n/composables";
+import {
+  PREVIEW_INITIAL_MESSAGES,
+  PREVIEW_MESSAGE_PAGE_SIZE,
+  previewWindow,
+} from "@/utils/conversationPreviewWindow";
 
 const props = defineProps<{ messages: unknown[] }>();
 const { tm } = useModuleI18n("features/conversation");
 const markdownEnabled = ref(true);
 const fontSize = ref(13);
+const visibleLimit = ref(PREVIEW_INITIAL_MESSAGES);
 const settingsKey = "conversation.preview.reading";
+
+const windowState = computed(() =>
+  previewWindow(props.messages.length, visibleLimit.value),
+);
+const visibleMessages = computed(() =>
+  props.messages.slice(windowState.value.start),
+);
+const earlierCount = computed(() =>
+  Math.min(windowState.value.start, PREVIEW_MESSAGE_PAGE_SIZE),
+);
+
+watch([() => props.messages, () => props.messages.length], () => {
+  visibleLimit.value = PREVIEW_INITIAL_MESSAGES;
+});
 
 try {
   const saved = JSON.parse(localStorage.getItem(settingsKey) || "null");
@@ -54,7 +74,7 @@ type PreviewPart = {
 };
 
 const records = computed(() =>
-  props.messages
+  visibleMessages.value
     .map((entry) => {
       const message =
         entry && typeof entry === "object" && !Array.isArray(entry)
@@ -146,6 +166,10 @@ const records = computed(() =>
       };
     }),
 );
+
+function showEarlier() {
+  visibleLimit.value += PREVIEW_MESSAGE_PAGE_SIZE;
+}
 </script>
 
 <template>
@@ -155,7 +179,7 @@ const records = computed(() =>
   >
     <div class="reading-toolbar">
       <span class="record-count">{{
-        tm("workspace.preview.messageCount", { count: records.length })
+        tm("workspace.preview.messageCount", { count: props.messages.length })
       }}</span>
       <div class="reading-controls">
         <button
@@ -211,15 +235,23 @@ const records = computed(() =>
       <div v-if="!records.length" class="history-empty">
         {{ tm("workspace.preview.empty") }}
       </div>
+      <button
+        v-if="windowState.hasEarlier"
+        type="button"
+        class="show-earlier"
+        @click="showEarlier"
+      >
+        {{ tm("workspace.preview.showEarlier", { count: earlierCount }) }}
+      </button>
       <article
         v-for="(record, index) in records"
-        :key="index"
+        :key="windowState.start + index"
         class="history-record"
         :class="{ 'history-record--user': record.role === 'user' }"
       >
         <header class="record-header">
           <span class="record-index">{{
-            String(index + 1).padStart(2, "0")
+            String(windowState.start + index + 1).padStart(2, "0")
           }}</span>
           <span
             class="record-role"
@@ -382,6 +414,23 @@ const records = computed(() =>
   padding: 48px 16px;
   text-align: center;
   font-size: 13px;
+}
+.show-earlier {
+  display: block;
+  width: 100%;
+  padding: 12px 18px;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.07);
+  color: rgb(var(--v-theme-primary));
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+.show-earlier:hover {
+  background: rgba(var(--v-theme-on-surface), 0.05);
+}
+.show-earlier:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: -2px;
 }
 .history-record {
   padding: 16px 18px;
