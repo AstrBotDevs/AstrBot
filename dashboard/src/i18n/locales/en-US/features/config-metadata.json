@@ -712,7 +712,7 @@
       },
       "enable_group_member_event": {
         "description": "Enable Group Member Events",
-        "hint": "When enabled, the WebSocket adapter subscribes to QQ group member join and leave events (GROUP_MEMBER_EVENT). This event permission must be enabled on the QQ Open Platform."
+        "hint": "When enabled, the WebSocket adapter subscribes to QQ group member join and leave events (GROUP_MEMBER_EVENT). The bot must have group management permissions."
       },
       "enable_guild_direct_message": {
         "description": "Enable Guild Direct Messages",

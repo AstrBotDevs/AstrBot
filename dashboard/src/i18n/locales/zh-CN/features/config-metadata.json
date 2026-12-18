@@ -733,7 +733,7 @@
       },
       "enable_group_member_event": {
         "description": "启用群成员事件",
-        "hint": "启用后，WebSocket 适配器会订阅 QQ 群成员加入和退出事件（GROUP_MEMBER_EVENT），需要在 QQ 开放平台开通对应权限。"
+        "hint": "启用后，WebSocket 适配器会订阅 QQ 群成员加入和退出事件（GROUP_MEMBER_EVENT），需要机器人具有群管理权限。"
       },
       "enable_guild_direct_message": {
         "description": "启用频道私聊",

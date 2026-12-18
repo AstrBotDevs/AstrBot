@@ -817,7 +817,7 @@
       },
       "enable_group_member_event": {
         "description": "グループメンバーイベントを有効化",
-        "hint": "有効にすると、WebSocket アダプターが QQ グループメンバーの参加・退出イベント（GROUP_MEMBER_EVENT）を購読します。QQ オープンプラットフォームで対応する権限を有効にする必要があります。"
+        "hint": "有効にすると、WebSocket アダプターが QQ グループメンバーの参加・退出イベント（GROUP_MEMBER_EVENT）を購読します。ボットにグループ管理権限が必要です。"
       },
       "enable_guild_direct_message": {
         "description": "チャンネルのダイレクトメッセージを有効化",
