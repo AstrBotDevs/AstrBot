@@ -53,6 +53,9 @@ from .qqofficial_message_event import (
 
 # QQ Official gateway intent for GROUP_MEMBER_ADD and GROUP_MEMBER_REMOVE.
 _GROUP_MEMBER_EVENT_INTENT = 1 << 24
+# Drop replayed gateway event IDs for this many seconds, capped to avoid unbounded growth.
+_GROUP_MEMBER_EVENT_DEDUP_TTL = 60.0
+_GROUP_MEMBER_EVENT_DEDUP_MAX = 1024
 
 # remove logger handler
 for handler in logging.root.handlers[:]:
@@ -287,6 +290,7 @@ class botClient(Client):
         super().__init__(*args, **kwargs)
         self._shutting_down = False
         self._active_websockets: set[ManagedBotWebSocket] = set()
+        self._seen_group_member_event_ids: dict[str, float] = {}
 
     def set_platform(self, platform: QQOfficialPlatformAdapter) -> None:
         self.platform = platform
@@ -381,6 +385,27 @@ class botClient(Client):
         abm = QQOfficialPlatformAdapter._parse_group_member_event_from_qqofficial(event)
         if abm is None:
             return
+        if event.event_id:
+            now = time.monotonic()
+            expired_ids = [
+                event_id
+                for event_id, seen_at in self._seen_group_member_event_ids.items()
+                if now - seen_at > _GROUP_MEMBER_EVENT_DEDUP_TTL
+            ]
+            for event_id in expired_ids:
+                self._seen_group_member_event_ids.pop(event_id, None)
+            if event.event_id in self._seen_group_member_event_ids:
+                logger.debug(
+                    "[QQOfficial] Ignore replayed group member event: %s",
+                    event.event_id,
+                )
+                return
+            self._seen_group_member_event_ids[event.event_id] = now
+            while (
+                len(self._seen_group_member_event_ids) > _GROUP_MEMBER_EVENT_DEDUP_MAX
+            ):
+                oldest_event_id = next(iter(self._seen_group_member_event_ids))
+                self._seen_group_member_event_ids.pop(oldest_event_id, None)
         logger.info(
             "[QQOfficial] Received group member event: type=%s group=%s member=%s",
             event.event_type,

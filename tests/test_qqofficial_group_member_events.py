@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Mapping
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -7,7 +8,7 @@ import pytest
 from botpy import ConnectionSession
 
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import Plain
+from astrbot.api.message_components import At, Plain
 from astrbot.api.platform import (
     AstrBotMessage,
     MessageType,
@@ -138,6 +139,16 @@ def test_parse_group_member_event_builds_onebot_compatible_notice(event_type):
     assert abm.raw_message.user_openid == (
         "user-1" if event_type == "group_member_remove" else ""
     )
+    assert isinstance(abm.raw_message, Mapping)
+    assert abm.raw_message["post_type"] == "notice"
+    assert abm.raw_message["notice_type"] == abm.raw_message.notice_type
+    assert abm.raw_message["group_id"] == "group-1"
+    assert abm.raw_message["user_id"] == "member-1"
+    assert abm.raw_message["self_id"] == "qq_official"
+    assert abm.raw_message["time"] == 1784276757
+    assert abm.raw_message.get("sub_type") == ""
+    assert abm.raw_message.get("missing", "fallback") == "fallback"
+    assert dict(abm.raw_message)["event_type"] == event_type
 
 
 @pytest.mark.parametrize(
@@ -198,6 +209,43 @@ async def test_ws_bot_client_commits_group_member_event(event_type):
 
 
 @pytest.mark.asyncio
+async def test_ws_bot_client_discards_replayed_group_member_event():
+    client = QQOfficialBotClient(intents=botpy.Intents.none(), bot_log=False)
+    try:
+        platform = SimpleNamespace(
+            remember_session_scene=Mock(),
+            create_event=Mock(side_effect=lambda message: message),
+            commit_event=Mock(),
+        )
+        client.set_platform(platform)
+        event = QQOfficialGroupMemberEvent(
+            event_id="event-1",
+            event_type="group_member_add",
+            group_openid="group-1",
+            member_openid="member-1",
+            timestamp=1784276757,
+        )
+
+        await client.on_group_member_add(event)
+        await client.on_group_member_add(event)
+
+        assert platform.create_event.call_count == 1
+        assert platform.commit_event.call_count == 1
+
+        second_event = QQOfficialGroupMemberEvent(
+            event_id="event-2",
+            event_type="group_member_remove",
+            group_openid="group-1",
+            member_openid="member-1",
+            timestamp=1784276758,
+        )
+        await client.on_group_member_remove(second_event)
+        assert platform.commit_event.call_count == 2
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
 async def test_group_member_event_sends_proactive_group_message():
     raw_event = QQOfficialGroupMemberEvent(
         event_id="event-1",
@@ -229,6 +277,37 @@ async def test_group_member_event_sends_proactive_group_message():
     assert kwargs["msg_type"] == 0
     assert "msg_id" not in kwargs
     assert "msg_seq" in kwargs
+
+
+@pytest.mark.asyncio
+async def test_group_member_event_send_preserves_at_everyone():
+    raw_event = QQOfficialGroupMemberEvent(
+        event_id="event-1",
+        event_type="group_member_add",
+        group_openid="group-1",
+        member_openid="member-1",
+        timestamp=1784276757,
+    )
+    abm = QQOfficialPlatformAdapter._parse_group_member_event_from_qqofficial(raw_event)
+    api = SimpleNamespace(post_group_message=AsyncMock(return_value={"id": "sent-1"}))
+    event = QQOfficialMessageEvent(
+        message_str="",
+        message_obj=abm,
+        platform_meta=PlatformMetadata(
+            name="qq_official",
+            description="test",
+            id="qq-official-test",
+        ),
+        session_id="group-1",
+        bot=SimpleNamespace(api=api),
+    )
+
+    await event.send(
+        MessageChain([At(qq="all"), Plain(" Welcome")]).use_markdown(False)
+    )
+
+    kwargs = api.post_group_message.await_args.kwargs
+    assert kwargs["content"] == "<qqbot-at-everyone /> Welcome"
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -115,7 +116,7 @@ class _UserInfoRoute(Route):
 
 
 @dataclass
-class QQOfficialGroupMemberEvent:
+class QQOfficialGroupMemberEvent(Mapping[str, Any]):
     """Parsed QQ Official group member add/remove event."""
 
     event_id: str
@@ -123,9 +124,25 @@ class QQOfficialGroupMemberEvent:
     group_openid: str
     member_openid: str
     timestamp: int
+    self_id: str = "qq_official"
     user_openid: str = ""
     union_group_openid: str = ""
     raw_data: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def post_type(self) -> str:
+        """Return the OneBot-compatible event type."""
+        return "notice"
+
+    @property
+    def time(self) -> int:
+        """Return the OneBot-compatible Unix timestamp."""
+        return self.timestamp
+
+    @property
+    def sub_type(self) -> str:
+        """Return an empty OneBot subtype because QQ Official does not provide one."""
+        return ""
 
     @property
     def notice_type(self) -> str:
@@ -145,6 +162,44 @@ class QQOfficialGroupMemberEvent:
     def user_id(self) -> str:
         """Return the OneBot-compatible member identifier."""
         return self.member_openid
+
+    @property
+    def operator_id(self) -> str:
+        """Return an empty OneBot operator identifier when unavailable."""
+        return ""
+
+    def _as_mapping(self) -> dict[str, Any]:
+        """Build a OneBot-compatible mapping view of this notice."""
+        return {
+            "post_type": self.post_type,
+            "notice_type": self.notice_type,
+            "sub_type": self.sub_type,
+            "group_id": self.group_id,
+            "user_id": self.user_id,
+            "operator_id": self.operator_id,
+            "self_id": self.self_id,
+            "time": self.time,
+            "event_id": self.event_id,
+            "event_type": self.event_type,
+            "group_openid": self.group_openid,
+            "member_openid": self.member_openid,
+            "user_openid": self.user_openid,
+            "union_group_openid": self.union_group_openid,
+            "timestamp": self.timestamp,
+            "raw_data": self.raw_data,
+        }
+
+    def __getitem__(self, key: str) -> Any:
+        """Allow OneBot-style dictionary access to notice fields."""
+        return self._as_mapping()[key]
+
+    def __iter__(self) -> Iterator[str]:
+        """Iterate over the OneBot-compatible notice keys."""
+        return iter(self._as_mapping())
+
+    def __len__(self) -> int:
+        """Return the number of exposed notice fields."""
+        return len(self._as_mapping())
 
 
 class QQOfficialMessageEvent(AstrMessageEvent):
@@ -573,7 +628,8 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             allow_at_everyone=isinstance(
                 source, botpy.message.GroupMessage | botpy.message.Message
             )
-            or (isinstance(source, Interaction) and source.scene in ("group", "guild")),
+            or (isinstance(source, Interaction) and source.scene in ("group", "guild"))
+            or isinstance(source, QQOfficialGroupMemberEvent),
         )
         keyboard = None
         if any(isinstance(part, ActionRow) for part in message_to_send.chain):
