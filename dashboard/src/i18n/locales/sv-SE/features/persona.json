@@ -1,0 +1,160 @@
+{
+  "page": {
+    "description": "Hantera och konfigurera chattbotens personlighetsinställningar"
+  },
+  "buttons": {
+    "create": "Skapa persona",
+    "createFirst": "Skapa första personan",
+    "edit": "Redigera",
+    "delete": "Ta bort",
+    "cancel": "Avbryt",
+    "save": "Spara",
+    "move": "Flytta",
+    "addDialogPair": "Lägg till dialogpar",
+    "export": "Exportera",
+    "import": "Importera persona",
+    "more": "Fler åtgärder"
+  },
+  "labels": {
+    "presetDialogs": "Förinställda dialoger ({count} par)",
+    "createdAt": "Skapad",
+    "updatedAt": "Uppdaterad"
+  },
+  "form": {
+    "personaId": "Persona-ID",
+    "systemPrompt": "Systemprompt",
+    "customErrorMessage": "Anpassat felsvar (valfritt)",
+    "customErrorMessageHelp": "När en LLM-begäran för den här personan misslyckas (till exempel vid anslutningsfel) skickas det här felsvaret först. Lämna tomt för att använda standardfelmeddelandet.",
+    "presetDialogs": "Förinställda dialoger",
+    "presetDialogsHelp": "Lägg till några förinställda dialoger som hjälper boten att förstå rollinställningarna bättre. Antalet dialoger måste vara jämnt (användare och assistent turas om).",
+    "userMessage": "Användarmeddelande",
+    "assistantMessage": "Assistentmeddelande",
+    "capabilities": "Personafunktioner",
+    "capabilitiesHelp": "Välj \"Välj specifika verktyg\" eller \"Välj specifika färdigheter\" för att konfigurera dem per källa. Använd kugghjulsknappen för att välja enskilda objekt från den källan.",
+    "tools": "Val av verktyg",
+    "toolsHelp": "Välj tillgängliga verktyg för den här personan. Verktyg låter boten utföra specifika funktioner som att söka, beräkna, hämta information m.m.",
+    "toolsSelection": "Åtgärder för verktygsval",
+    "selectAllTools": "Välj alla verktyg",
+    "clearAllTools": "Rensa urval",
+    "allSelected": "Alla valda",
+    "mcpServersQuickSelect": "Snabbval för MCP-servrar",
+    "searchTools": "Sök verktyg",
+    "selectedTools": "Valda verktyg",
+    "builtinToolDisabledHint": "Inbyggda verktyg kan ännu inte aktiveras eller inaktiveras här. Aktivera eller inaktivera motsvarande konfigurationsobjekt i konfigurationsfilen.",
+    "noToolsAvailable": "Inga verktyg tillgängliga",
+    "noToolsFound": "Inga matchande verktyg hittades",
+    "loadingTools": "Läser in verktyg...",
+    "allToolsAvailable": "Använd alla tillgängliga verktyg",
+    "noToolsSelected": "Inga verktyg valda",
+    "skills": "Val av färdigheter",
+    "skillsHelp": "Välj tillgängliga färdigheter för den här personan. Färdigheter tillhandahåller återanvändbara arbetsflöden och riktlinjer.",
+    "skillsAllAvailable": "Använd alla tillgängliga färdigheter",
+    "skillsSelectSpecific": "Välj specifika färdigheter",
+    "searchSkills": "Sök färdigheter",
+    "selectedSkills": "Valda färdigheter",
+    "noSkillsAvailable": "Inga färdigheter tillgängliga",
+    "noSkillsFound": "Inga matchande färdigheter hittades",
+    "loadingSkills": "Läser in färdigheter...",
+    "allSkillsAvailable": "Använd alla tillgängliga färdigheter",
+    "noSkillsSelected": "Inga färdigheter valda",
+    "skillsRuntimeNoneWarning": "Körningsmiljö för datoranvändning är inställd på Ingen; färdigheter kanske inte körs korrekt eftersom ingen körningsmiljö är aktiverad.",
+    "createInFolder": "Skapas i \"{folder}\"",
+    "rootFolder": "Alla personor"
+  },
+  "dialog": {
+    "create": {
+      "title": "Skapa ny persona"
+    },
+    "edit": {
+      "title": "Redigera persona"
+    }
+  },
+  "empty": {
+    "title": "Ingen persona konfigurerad",
+    "description": "Skapa din första persona för att börja använda personanpassade chattbotar",
+    "folderEmpty": "Den här mappen är tom",
+    "folderEmptyDescription": "Skapa en ny persona eller mapp för att komma igång"
+  },
+  "validation": {
+    "required": "Det här fältet är obligatoriskt",
+    "minLength": "Minst {min} tecken krävs",
+    "alphanumeric": "Endast bokstäver, siffror, understreck och bindestreck tillåts",
+    "dialogRequired": "{type} får inte vara tomt",
+    "personaIdExists": "Det här personanamnet finns redan"
+  },
+  "messages": {
+    "loadError": "Det gick inte att läsa in listan med personor",
+    "saveSuccess": "Sparat",
+    "saveError": "Det gick inte att spara",
+    "deleteConfirm": "Vill du ta bort personan \"{id}\"? Den här åtgärden kan inte ångras.",
+    "deleteSuccess": "Borttagen",
+    "deleteError": "Det gick inte att ta bort",
+    "exportConfirm": "Exporten inkluderar bara systemprompt och förinställda dialoger, inte konfiguration av verktyg och färdigheter. Vill du fortsätta?",
+    "exportSuccess": "Exporterad",
+    "exportError": "Exporten misslyckades: {error}",
+    "importSuccess": "Personan importerades. Konfigurera verktyg och färdigheter manuellt",
+    "importError": "Importen misslyckades: {error}",
+    "importFormatError": "Ogiltigt filformat, välj en giltig exportfil för persona",
+    "importMissingPrompt": "Ofullständigt filinnehåll, systemprompt saknas",
+    "importIdExists": "Personanamnet finns redan, döptes om till \"{id}\""
+  },
+  "persona": {
+    "personasTitle": "Personor",
+    "toolsCount": "verktyg",
+    "skillsCount": "färdighet(er)",
+    "contextMenu": {
+      "moveTo": "Flytta till..."
+    },
+    "messages": {
+      "moveSuccess": "Personan flyttades",
+      "moveError": "Det gick inte att flytta personan"
+    }
+  },
+  "folder": {
+    "sidebarTitle": "Mappar",
+    "rootFolder": "Rot",
+    "foldersTitle": "Mappar",
+    "noFolders": "Inga mappar än",
+    "createButton": "Ny mapp",
+    "searchPlaceholder": "Sök mappar...",
+    "form": {
+      "name": "Mappnamn",
+      "description": "Beskrivning (valfritt)"
+    },
+    "validation": {
+      "nameRequired": "Mappnamn är obligatoriskt"
+    },
+    "contextMenu": {
+      "open": "Öppna",
+      "rename": "Byt namn",
+      "moveTo": "Flytta till...",
+      "delete": "Ta bort"
+    },
+    "createDialog": {
+      "title": "Skapa ny mapp",
+      "createButton": "Skapa"
+    },
+    "renameDialog": {
+      "title": "Byt namn på mapp"
+    },
+    "deleteDialog": {
+      "title": "Ta bort mapp",
+      "message": "Vill du ta bort mappen \"{name}\"?",
+      "warning": "Alla personor i mappen flyttas till rotmappen."
+    },
+    "messages": {
+      "createSuccess": "Mappen skapades",
+      "createError": "Det gick inte att skapa mappen",
+      "renameSuccess": "Mappen bytte namn",
+      "renameError": "Det gick inte att byta namn på mappen",
+      "deleteSuccess": "Mappen togs bort",
+      "deleteError": "Det gick inte att ta bort mappen"
+    }
+  },
+  "moveDialog": {
+    "title": "Flytta till mapp",
+    "description": "Välj målmapp för \"{name}\"",
+    "success": "Flyttades",
+    "error": "Det gick inte att flytta"
+  }
+}

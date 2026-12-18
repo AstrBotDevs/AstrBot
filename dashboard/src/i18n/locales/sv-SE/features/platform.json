@@ -1,0 +1,300 @@
+{
+  "title": "Hantering av plattformsadaptrar",
+  "subtitle": "Hantera botens plattformsadaptrar för att ansluta till olika chattplattformar",
+  "adapters": "Plattformsadaptrar",
+  "addAdapter": "Lägg till adapter",
+  "emptyText": "Inga plattformsadaptrar än, klicka på Lägg till adapter för att skapa en",
+  "workspace": {
+    "listTitle": "Botar",
+    "selectHint": "Välj en bot att konfigurera",
+    "empty": "Inga botar än. Skapa en för att börja konfigurera den.",
+    "enabled": "Aktivera bot",
+    "disabled": "Inaktiverad",
+    "delete": "Ta bort bot",
+    "save": "Spara ändringar",
+    "configTitle": "Anslutningsinställningar",
+    "configDescription": "Konfigurera hur den här boten ansluter till sin meddelandeplattform.",
+    "routes": {
+      "title": "Konversationskonfiguration",
+      "description": "Tilldela sessionsprofiler och visa befintliga åsidosättningar.",
+      "loadFailed": "Det gick inte att läsa in konversationskonfigurationen. Anslutningsinställningarna kan fortfarande redigeras, men konversationstilldelningarna ändras inte den här gången.",
+      "defaultTitle": "Standardkonfiguration för den här boten",
+      "defaultDescription": "Varje konversation utan egen bindning använder den här konfigurationen.",
+      "systemDefault": "Systemets standardkonfiguration (standard)",
+      "bindTitle": "Välj en konfiguration för en konversation",
+      "bindDescription": "Välj en känd konversation och välj sedan vilken konfigurationsprofil den ska använda.",
+      "configureOverrides": "Behöver du anpassade inställningar för en session?",
+      "sessionLabel": "Välj konversation",
+      "configLabel": "Konfigurationsprofil",
+      "bind": "Lägg till bindning",
+      "noSessions": "Inga konversationer än. Skicka först ett meddelande till den här boten på dess meddelandeplattform.",
+      "boundTitle": "Konfigurerade sessioner",
+      "boundCount": "{count}",
+      "remove": "Ta bort bindning",
+      "noBindings": "Ingen sessionsspecifik konfiguration än.",
+      "advanced": "Avancerade dirigeringsregler",
+      "advancedDescription": "Använd UMO-mönster för att matcha flera konversationer. Regler matchas uppifrån och ned och är avsedda för användare som känner till meddelandeursprung i AstrBot.",
+      "patternLabel": "UMO-mönster",
+      "patternPlaceholder": "Till exempel bot-id:GroupMessage:*",
+      "addPattern": "Lägg till regel",
+      "patternRequired": "Ange ett UMO-mönster",
+      "patternInvalid": "Använd formatet plattform:meddelandetyp:konversations-ID",
+      "useSessionBinding": "Använd väljaren för sessionskonfiguration ovan för en exakt session.",
+      "patternPlatformMismatch": "Plattformsdelen måste matcha det aktuella bot-ID:t",
+      "duplicatePattern": "Duplicerade konfigurationsrutter hittades. Granska dem och försök igen.",
+      "sessionTypes": {
+        "group": "Grupp",
+        "friend": "Direktmeddelande",
+        "other": "Konversation"
+      },
+      "followRouting": "Följ konfigurationsdirigering",
+      "overrideCount": "Åsidosättningar: {count}",
+      "deleteMapping": "Ta bort mappning (inklusive åsidosättningar)"
+    }
+  },
+  "viewWebhook": "Visa webhook-URL",
+  "webhookCopied": "Webhook-URL kopierad till urklipp",
+  "webhookCopyFailed": "Det gick inte att kopiera, kopiera manuellt",
+  "webhookDialog": {
+    "title": "Återanrops-URL för webhook",
+    "description": "Återanropsadressen visas nedan – se till att nätverksmiljön är publikt åtkomlig. Du kan även se adressinformationen i loggarna. Vi rekommenderar att du fyller i \"Externt åtkomlig API-adress för återanrop\" under Inställningar -> Allmänt.",
+    "close": "Stäng"
+  },
+  "details": {
+    "adapterType": "Adaptertyp",
+    "token": "Token",
+    "description": "Beskrivning"
+  },
+  "dialog": {
+    "add": "Lägg till",
+    "edit": "Redigera",
+    "adapter": "Plattformsadapter",
+    "refresh": "Uppdatera",
+    "cancel": "Avbryt",
+    "save": "Spara",
+    "addPlatform": "Lägg till plattformsadapter",
+    "connectTitle": "Anslut {name}",
+    "viewTutorial": "Visa guide",
+    "noTemplates": "Inga plattformsmallar tillgängliga",
+    "idConflict": {
+      "title": "Varning om ID-konflikt",
+      "message": "Duplicerat ID \"{id}\" upptäcktes. Använd ett nytt ID.",
+      "confirm": "OK"
+    },
+    "securityWarning": {
+      "title": "Säkerhetsvarning",
+      "aiocqhttpTokenMissing": "För att öka anslutningssäkerheten rekommenderar vi starkt att du anger ws_reverse_token. Att lämna token tomt kan innebära säkerhetsrisker.",
+      "learnMore": "Läs mer"
+    },
+    "invalidPlatformId": "Plattforms-ID får inte innehålla ':' eller '!'."
+  },
+  "createDialog": {
+    "step1Title": "Välj plattformskategori",
+    "step1Hint": "Var vill du ansluta boten? T.ex. QQ, WeCom, Feishu, Discord, Telegram.",
+    "platformTypeLabel": "Plattformskategori",
+    "platformTooltips": {
+      "qq_official": "Officiell botplattform för QQ. Stöder privata chattar, att gå med i QQ-gruppchattar (du behöver bara vara gruppägare), Markdown-rendering i QQ och QR-konfiguration med ett klick.",
+      "qq_official_webhook": "Officiell botplattform för QQ. Stöder privata chattar, att gå med i QQ-gruppchattar (du behöver bara vara gruppägare), Markdown-rendering i QQ och QR-konfiguration med ett klick. Den här Webhook-metoden kräver en publik IP-adress, så WebSocket-metoden ovan rekommenderas.",
+      "aiocqhttp": "Ett välkänt snabbmeddelandeprotokoll.",
+      "weixin_oc": "Officiell botintegration för WeChat. Stöder endast privata chattar och QR-konfiguration med ett klick."
+    },
+    "configFileTitle": "Konfigurationsfil",
+    "optional": "Valfritt",
+    "configHint": "Hur vill du konfigurera boten? Konfigurationsfilen innehåller modell, persona, kunskapsbas, plugins med mera.",
+    "configDefaultHint": "Använder standardkonfigurationsfilen \"default\" som standard. Du kan konfigurera den senare.",
+    "useExistingConfig": "Använd befintlig konfigurationsfil",
+    "selectConfigLabel": "Välj konfigurationsfil",
+    "createNewConfig": "Skapa ny konfigurationsfil",
+    "newConfigNameLabel": "Namn på ny konfiguration",
+    "newConfigTitle": "Använd ny konfigurationsfil",
+    "newConfigLoadFailed": "Det gick inte att läsa in standardmallen för konfiguration",
+    "addRouteRule": "Lägg till dirigeringsregel",
+    "viewMode": "Visa",
+    "editMode": "Redigera",
+    "noRouteRules": "Inga dirigeringsregler för den här plattformen. Standardkonfigurationsfilen används.",
+    "sessionIdPlaceholder": "Sessions-ID eller *",
+    "routeSource": {
+      "selectPlaceholder": "Välj sessionskälla",
+      "noData": "Inget enhetligt meddelandeursprung finns tillgängligt för den här boten än. Det visas här efter att boten har tagit emot minst ett meddelande från motsvarande meddelandeplattform.",
+      "switchToKnown": "Byt till val av befintlig källa",
+      "switchToManual": "Byt till manuell inmatning"
+    },
+    "allSessions": "Alla sessioner",
+    "configMissing": "Konfigurationsfilen hittades inte",
+    "routeHint": "Vid meddelandeleverans används den första matchande konfigurationsfilen uppifrån och ned utifrån sessionskällan. Använd * för att matcha alla. Använd /sid för att hämta sessions-ID. Om ingen regel matchar används standardkonfigurationsfilen.",
+    "warningContinue": "Ignorera varning och fortsätt",
+    "warningEditAgain": "Redigera igen",
+    "configDrawerTitle": "Hantering av konfigurationsfiler",
+    "configDrawerIdLabel": "ID",
+    "configTableHeaders": {
+      "configId": "Konfigurations-ID kopplat till den här instansen",
+      "scope": "Omfång i den här instansen"
+    },
+    "routeTableHeaders": {
+      "source": "Meddelandekälla (Typ: Sessions-ID)",
+      "config": "Konfigurationsfil",
+      "actions": "Åtgärder"
+    },
+    "messageTypeOptions": {
+      "all": "Alla meddelanden",
+      "group": "Gruppmeddelanden (GroupMessage)",
+      "friend": "Direktmeddelanden (FriendMessage)"
+    },
+    "messageTypeLabels": {
+      "all": "Alla meddelanden",
+      "group": "Gruppmeddelanden",
+      "friend": "Direktmeddelanden"
+    }
+  },
+  "messages": {
+    "updateSuccess": "Uppdaterades!",
+    "addSuccess": "Lades till!",
+    "deleteSuccess": "Togs bort!",
+    "statusUpdateSuccess": "Statusen uppdaterades!",
+    "deleteConfirm": "Vill du ta bort plattformsadaptern",
+    "configNotFoundOpenConfig": "Målkonfigurationsfilen hittades inte. Öppnade konfigurationssidan för granskning.",
+    "updateMissingPlatformId": "Uppdateringen misslyckades: plattforms-ID saknas.",
+    "platformUpdateFailed": "Det gick inte att uppdatera plattformen.",
+    "addSuccessWithConfig": "Plattform tillagd. Konfigurationsfilen uppdaterades.",
+    "configIdMissing": "Det gick inte att hämta konfigurationsfilens ID.",
+    "routingUpdateFailed": "Det gick inte att uppdatera dirigeringstabellen: {message}",
+    "createConfigFailed": "Det gick inte att skapa konfigurationsfilen: {message}",
+    "platformIdMissing": "Det gick inte att hämta plattforms-ID.",
+    "routingSaveFailed": "Det gick inte att spara dirigeringstabellen: {message}"
+  },
+  "status": {
+    "enabled": "Aktiverad",
+    "disabled": "Inaktiverad",
+    "connecting": "Ansluter",
+    "connected": "Ansluten",
+    "disconnected": "Frånkopplad",
+    "error": "Fel"
+  },
+  "runtimeStatus": {
+    "running": "Körs",
+    "error": "Fel",
+    "pending": "Väntar",
+    "stopped": "Stoppad",
+    "unknown": "Okänd",
+    "errors": "fel"
+  },
+  "platformQr": {
+    "title": "QR-inloggning",
+    "show": "Visa QR",
+    "status": "QR-status",
+    "waiting": "Väntar på QR-kod",
+    "close": "Stäng"
+  },
+  "registrationAction": {
+    "lark": {
+      "title": "QR-konfiguration med ett klick",
+      "show": "QR-konfiguration med ett klick",
+      "scanTitle": "Skanna med Feishu på telefonen",
+      "feishu": "Feishu (Kina)",
+      "lark": "Lark (Globalt)"
+    },
+    "weixinOc": {
+      "title": "QR-inloggning för personligt WeChat",
+      "scanTitle": "Skanna med WeChat på telefonen",
+      "created": "Inloggning slutförd",
+      "codeLabel": "Kod som visas i WeChat",
+      "codeRejected": "Koden stämde inte. Ange siffrorna som visas på telefonen.",
+      "submitCode": "Skicka kod",
+      "newQr": "Hämta en ny QR-kod",
+      "status": {
+        "verification_required": "Ange verifieringskoden",
+        "verifying": "Verifierar kod",
+        "verification_blocked": "För många försök. Begär en ny QR-kod.",
+        "already_bound": "Redan kopplad. Använd den befintliga boten.",
+        "idle": "Inte startad",
+        "starting": "Hämtar QR-kod",
+        "pending": "Väntar på skanning",
+        "created": "Inloggning slutförd – kom ihåg att klicka på spara-knappen!",
+        "denied": "Avbruten",
+        "expired": "Utgången",
+        "error": "Inloggningen misslyckades"
+      }
+    },
+    "dingtalk": {
+      "title": "QR-konfiguration för DingTalk",
+      "scanTitle": "Skanna med DingTalk på telefonen",
+      "created": "Konfiguration slutförd"
+    },
+    "qqOfficial": {
+      "title": "QR-koppling för officiell QQ-bot",
+      "scanTitle": "Skanna med QQ på telefonen",
+      "created": "Koppling slutförd",
+      "status": {
+        "idle": "Inte startad",
+        "starting": "Hämtar QR-kod",
+        "pending": "Väntar på skanning",
+        "created": "Koppling slutförd – kom ihåg att klicka på spara-knappen!",
+        "denied": "Avbruten",
+        "expired": "Utgången",
+        "error": "Kopplingen misslyckades"
+      }
+    },
+    "start": "Starta konfiguration",
+    "created": "Konfiguration slutförd",
+    "startFailed": "Det gick inte att starta QR-konfigurationen",
+    "pollFailed": "Det gick inte att hämta status för QR-konfigurationen",
+    "platformIdLabel": "Bot-ID",
+    "platformIdRequired": "Bot-ID är obligatoriskt",
+    "platformIdInvalid": "Bot-ID får inte innehålla mellanslag, ':' eller '!'",
+    "mode": {
+      "title": "Välj konfigurationsmetod",
+      "scan": "QR-konfiguration med ett klick",
+      "manual": "Manuell konfiguration",
+      "larkManual": "Manuell konfiguration (stöder egenhostad Feishu)"
+    },
+    "scanTitle": "Skanna med Feishu på telefonen",
+    "status": {
+      "idle": "Inte startad",
+      "starting": "Startar",
+      "pending": "Väntar på skanning",
+      "slow_down": "Avläsningen saktades ned",
+      "created": "Konfiguration slutförd – kom ihåg att klicka på spara-knappen!",
+      "denied": "Avbruten",
+      "expired": "Utgången",
+      "error": "Konfigurationen misslyckades"
+    }
+  },
+  "errorDialog": {
+    "title": "Feldetaljer",
+    "platformId": "Plattforms-ID",
+    "errorCount": "Antal fel",
+    "lastError": "Senaste felet",
+    "occurredAt": "Inträffade",
+    "traceback": "Stackspårning",
+    "close": "Stäng"
+  },
+  "deleteDialog": {
+    "title": "Ta bort bot",
+    "message": "Ta bort plattformsadaptern {id}?",
+    "cleanup": "Ta även bort tillhörande data för ID {id}",
+    "confirm": "Ta bort",
+    "hint": "Valda data för den här boten tas bort permanent.",
+    "failed": "Borttagningen slutfördes inte. Vissa valda data kan redan ha tagits bort. Försök igen eller kontrollera loggarna.",
+    "options": {
+      "config_mappings": "Sessionsmappningar",
+      "preferences": "Inställningar",
+      "cron_jobs": "Schemalagda uppgifter",
+      "conversations": "AI-konversationer",
+      "message_history": "Meddelandehistorik",
+      "traces": "Spårningsloggar",
+      "stats": "Användningsstatistik"
+    },
+    "descriptions": {
+      "config_mappings": "Profiltilldelningar, åsidosättningar och dirigeringsregler för den här boten (tidigare Anpassade regler och Konfigurationsdirigering).",
+      "preferences": "Valda modellleverantörer och andra inställningar sparade för varje konversation hos den här boten.",
+      "cron_jobs": "Schemalagda uppgifter riktade mot den här botens sessioner, inklusive aktiva körningar.",
+      "conversations": "AI-konversationskontext, titlar, personabindningar och tokenposter per konversation.",
+      "message_history": "Plattformsmeddelanden, sessionsnamn, alias och avsändarnamn.",
+      "traces": "Lokalt lagrade spårningar av meddelandebehandling, exekveringsdetaljer för modeller och plugins samt fel.",
+      "stats": "Modellanrop, tokenanvändning och svarstider för den här boten. Totala meddelandetal som delas per adaptertyp behålls."
+    },
+    "history": "Historik · behålls som standard",
+    "selectAll": "Markera alla",
+    "deselectAll": "Avmarkera alla"
+  }
+}

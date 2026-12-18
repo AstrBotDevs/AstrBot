@@ -1,0 +1,140 @@
+{
+  "logoTitle": "AstrBot-kontrollpanel",
+  "version": {
+    "hasNewVersion": "Det finns en ny version av AstrBot!",
+    "dashboardHasNewVersion": "Det finns en ny version av WebUI!"
+  },
+  "buttons": {
+    "update": "Uppdatera",
+    "account": "Konto",
+    "logout": "Logga ut",
+    "theme": {
+      "title": "Tema",
+      "light": "Ljust läge",
+      "dark": "Mörkt läge",
+      "system": "Följ systemet"
+    }
+  },
+  "updateDialog": {
+    "title": "Uppdatera AstrBot",
+    "currentVersion": "Nuvarande version",
+    "status": {
+      "checking": "Söker efter uppdateringar...",
+      "switching": "Byter version...",
+      "updating": "Uppdaterar..."
+    },
+    "tabs": {
+      "release": "😊 Version"
+    },
+    "advancedSettings": "Avancerade inställningar",
+    "releases": "Versioner",
+    "updateToLatest": "Uppdatera till senaste versionen",
+    "showPreReleases": "Visa förhandsversioner",
+    "preRelease": "Förhandsversion",
+    "preReleaseWarning": {
+      "title": "Information om förhandsversioner",
+      "description": "Versioner markerade som förhandsversioner kan innehålla okända problem eller buggar och rekommenderas inte för produktion. Om du stöter på problem, besök ",
+      "issueLink": "GitHub Issues"
+    },
+    "tip": "💡 TIPS:",
+    "tipContinue": "Som standard laddas motsvarande version av WebUI-filerna ner när du byter version. Koden för WebUI ligger i katalogen dashboard i projektet, och du kan bygga den själv med npm.",
+    "dockerTip": "När du byter version försöker systemet uppdatera både huvudprogrammet för boten och kontrollpanelen. Om du kör via Docker kan du också hämta om avbilden eller använda",
+    "dockerTipLink": "watchtower",
+    "dockerTipContinue": "för att övervaka och hämta uppdateringar automatiskt.",
+    "table": {
+      "tag": "Tagg",
+      "publishDate": "Publiceringsdatum",
+      "content": "Innehåll",
+      "sourceUrl": "Käll-URL",
+      "actions": "Åtgärder",
+      "view": "Visa",
+      "switch": "Byt"
+    },
+    "releaseNotes": {
+      "title": "Versionsanteckningar",
+      "latestLabel": "Senaste version"
+    },
+    "progress": {
+      "target": "Målversion: ",
+      "preparing": "Förbereder uppdatering...",
+      "dashboard": "Ladda ner WebUI",
+      "core": "Ladda ner projektkod",
+      "dependencies": "Uppdaterar beroenden...",
+      "restart": "Förbereder omstart...",
+      "restarting": "Startar om AstrBot",
+      "completed": "Uppdateringen är klar",
+      "successReady": "Uppdateringen lyckades",
+      "autoReloadIn": "Laddar om automatiskt om {seconds} s",
+      "reloadNow": "Ladda om nu",
+      "failed": "Uppdateringen misslyckades",
+      "cliUpdateRequired": "AstrBot startades via CLI och kan inte uppdateras från WebUI. Vid en uv tool-installation kör du uv tool upgrade astrbot. Vid en pip-installation kör du python -m pip install --upgrade astrbot i den ursprungliga Python-miljön. Starta sedan om AstrBot.",
+      "cliUpdateGuide": "Läs uppgraderingsguiden för AstrBot"
+    },
+    "redirectConfirm": {
+      "title": "Lämnar AstrBot",
+      "message": "Du håller på att öppna sidan med versioner på GitHub. Vill du fortsätta?",
+      "latestLabel": "Senaste",
+      "targetVersion": "Målversion: ",
+      "currentVersion": "Nuvarande version: ",
+      "guideTitle": "Rekommenderat efter öppning:",
+      "guideStep1": "Ladda ner installationsprogrammet som matchar ditt operativsystem och din arkitektur.",
+      "guideStep2": "Installera det och starta om AstrBot.",
+      "guideStep3": "Om du använder Docker bör du i stället uppdatera containeravbilden."
+    },
+    "desktopApp": {
+      "title": "Uppdatera skrivbordsappen",
+      "message": "Sök efter uppdateringar och uppgradera skrivbordsappen för AstrBot.",
+      "currentVersion": "Nuvarande version: ",
+      "latestVersion": "Senaste version: ",
+      "checking": "Söker efter uppdateringar för skrivbordsappen...",
+      "hasNewVersion": "En ny version finns tillgänglig. Klicka på bekräfta för att uppgradera.",
+      "isLatest": "Redan på senaste versionen",
+      "installing": "Laddar ner och installerar uppdatering. Appen startar om automatiskt...",
+      "downloading": "Laddar ner uppdatering…",
+      "verifying": "Nedladdningen är klar. Verifierar uppdatering…",
+      "applying": "Installerar uppdatering. Appen startar om automatiskt…",
+      "checkFailed": "Det gick inte att söka efter uppdateringar. Försök igen senare.",
+      "installFailed": "Uppgraderingen misslyckades. Försök igen senare."
+    },
+    "dashboardUpdate": {
+      "title": "Uppdatera endast kontrollpanelen till senaste versionen",
+      "currentVersion": "Nuvarande version",
+      "hasNewVersion": "Ny version tillgänglig!",
+      "isLatest": "Redan senaste versionen.",
+      "fallback": "Använd detta för att ladda ner WebUI på nytt om den fullständiga uppdateringen misslyckas.",
+      "downloadAndUpdate": "Ladda ner och uppdatera"
+    }
+  },
+  "accountDialog": {
+    "title": "Ändra konto",
+    "securityWarning": "Säkerhetspåminnelse: byt ditt lösenord för att skydda kontot",
+    "securityWarningMd5": "Den nya versionen av AstrBot har förbättrad säkerhet. Byt ditt lösenord.",
+    "securityWarningUpgrade": "MD5-lagring av lösenord upptäcktes. Byt ditt lösenord för att slutföra säkerhetsuppgraderingen.",
+    "form": {
+      "currentPassword": "Nuvarande lösenord",
+      "newPassword": "Nytt lösenord",
+      "confirmPassword": "Bekräfta nytt lösenord",
+      "newUsername": "Nytt användarnamn (valfritt)",
+      "passwordHint": "Minst 8 tecken, inklusive versaler, gemener och siffror",
+      "confirmPasswordHint": "Ange det nya lösenordet igen för att bekräfta",
+      "usernameHint": "Lämna tomt för att behålla nuvarande användarnamn",
+      "defaultCredentials": "Standardanvändarnamnet är astrbot. Ett initialt lösenord genereras vid första starten och visas i konsolen."
+    },
+    "validation": {
+      "passwordRequired": "Ange ett lösenord",
+      "passwordMinLength": "Lösenordet måste innehålla minst 8 tecken",
+      "passwordUppercase": "Lösenordet måste innehålla minst en versal",
+      "passwordLowercase": "Lösenordet måste innehålla minst en gemen",
+      "passwordDigit": "Lösenordet måste innehålla minst en siffra",
+      "passwordMatch": "Lösenorden stämmer inte överens",
+      "usernameMinLength": "Användarnamnet måste innehålla minst 3 tecken"
+    },
+    "actions": {
+      "save": "Spara ändringar",
+      "cancel": "Avbryt"
+    },
+    "messages": {
+      "updateFailed": "Uppdateringen misslyckades, försök igen"
+    }
+  }
+}

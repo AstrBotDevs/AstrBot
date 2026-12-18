@@ -1,0 +1,65 @@
+{
+  "title": "Kontrollpanel",
+  "subtitle": "Övervakning och statistik i realtid",
+  "lastUpdate": "Senast uppdaterad",
+  "status": {
+    "loading": "Laddar...",
+    "dataError": "Det gick inte att hämta data",
+    "noticeError": "Det gick inte att hämta meddelande",
+    "online": "Online",
+    "uptime": "Drifttid",
+    "memoryUsage": "Minnesanvändning"
+  },
+  "stats": {
+    "totalMessage": {
+      "title": "Totalt antal meddelanden",
+      "subtitle": "Totalt antal skickade meddelanden från alla plattformar"
+    },
+    "onlinePlatform": {
+      "title": "Plattformar",
+      "subtitle": "Antal anslutna plattformar"
+    },
+    "runningTime": {
+      "title": "Drifttid",
+      "subtitle": "Systemets drifttid",
+      "format": "{hours}h {minutes}m {seconds}s"
+    },
+    "memoryUsage": {
+      "title": "Minnesanvändning",
+      "subtitle": "Status för systemets minnesanvändning",
+      "cpuLoad": "CPU-belastning",
+      "status": {
+        "good": "Bra",
+        "normal": "Normal",
+        "high": "Hög"
+      }
+    }
+  },
+  "charts": {
+    "messageTrend": {
+      "title": "Analys av meddelandetrend",
+      "subtitle": "Följ hur antalet meddelanden förändras över tid",
+      "totalMessages": "Totalt antal meddelanden",
+      "dailyAverage": "Dagligt genomsnitt",
+      "growthRate": "Tillväxttakt",
+      "timeLabel": "Tid",
+      "messageCount": "Antal meddelanden",
+      "timeRanges": {
+        "1day": "Senaste dygnet",
+        "3days": "Senaste 3 dagarna",
+        "1week": "Senaste veckan",
+        "1month": "Senaste månaden"
+      }
+    },
+    "platformStat": {
+      "title": "Meddelandestatistik per plattform",
+      "subtitle": "Fördelning av meddelanden per plattform",
+      "total": "Totalt",
+      "noData": "Ingen plattformsdata tillgänglig",
+      "messageUnit": "medd.",
+      "platformCount": "Plattformar",
+      "mostActive": "Mest aktiv",
+      "totalPercentage": "Andel av totalt"
+    }
+  }
+}

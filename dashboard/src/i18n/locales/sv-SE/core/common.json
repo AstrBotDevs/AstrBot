@@ -1,0 +1,192 @@
+{
+  "save": "Spara",
+  "cancel": "Avbryt",
+  "close": "Stäng",
+  "copy": "Kopiera",
+  "copied": "Kopierat",
+  "copyFailed": "Kopiering misslyckades",
+  "collapse": "Fäll ihop",
+  "expand": "Expandera",
+  "delete": "Ta bort",
+  "edit": "Redigera",
+  "add": "Lägg till",
+  "confirm": "Bekräfta",
+  "loading": "Laddar...",
+  "success": "Klart",
+  "error": "Fel",
+  "warning": "Varning",
+  "info": "Information",
+  "name": "Namn",
+  "description": "Beskrivning",
+  "author": "Upphovsperson",
+  "status": "Status",
+  "actions": "Åtgärder",
+  "enable": "Aktivera",
+  "disable": "Inaktivera",
+  "enabled": "Aktiverad",
+  "disabled": "Inaktiverad",
+  "reload": "Ladda om",
+  "configure": "Konfigurera",
+  "install": "Installera",
+  "uninstall": "Avinstallera",
+  "update": "Uppdatera",
+  "language": "Språk",
+  "settings": "Inställningar",
+  "locale": "sv-SE",
+  "type": "Typ",
+  "press": "Tryck",
+  "longPress": "Långtryck",
+  "yes": "Ja",
+  "no": "Nej",
+  "imagePreview": "Förhandsgranskning av bild",
+  "autoDetect": "Identifiera automatiskt",
+  "restoreDefault": "Återställ standard",
+  "dialog": {
+    "confirmTitle": "Bekräfta åtgärd",
+    "confirmMessage": "Vill du utföra den här åtgärden?",
+    "confirmButton": "Bekräfta",
+    "cancelButton": "Avbryt"
+  },
+  "restart": {
+    "waiting": "Väntar på att AstrBot ska starta om...",
+    "maxRetriesReached": "Max antal försök har uppnåtts. Kontrollera manuellt."
+  },
+  "upgradeRecovery": {
+    "title": "Uppgraderingen kräver omstart",
+    "description": "WebUI har uppdaterats till {dashboardVersion}, men kärnan i AstrBot är fortfarande {coreVersion}. Det betyder vanligtvis att omstarten avbröts genom att sidan laddades om under uppgraderingen. Om en omstart fortfarande inte löser problemet kan du prova att ta bort mappen data/dist i körningskatalogen för AstrBot och sedan starta om AstrBot.",
+    "hint": "Starta om bakgrundstjänsten för att slutföra uppgraderingen. Sidan laddas om automatiskt när AstrBot är igång igen.",
+    "restartButton": "Starta om bakgrundstjänst",
+    "laterButton": "Senare",
+    "restarting": "Begär omstart av bakgrundstjänst...",
+    "waiting": "Omstart begärd. Väntar på att bakgrundstjänsten ska återhämta sig...",
+    "failed": "Omstartsbegäran misslyckades. Starta om AstrBot manuellt."
+  },
+  "readme": {
+    "title": "Dokumentation för tillägg",
+    "buttons": {
+      "viewOnGithub": "Visa arkiv på GitHub",
+      "refresh": "Uppdatera dokumentation"
+    },
+    "loading": "Läser in README-dokumentation...",
+    "errors": {
+      "fetchFailed": "Det gick inte att hämta README",
+      "fetchError": "Ett fel uppstod vid hämtning av README"
+    },
+    "empty": {
+      "title": "Det här tillägget anger ingen dokumentationslänk eller adress till GitHub-arkiv.",
+      "subtitle": "Kontrollera tilläggsmarknaden eller kontakta tilläggets upphovsperson för mer information."
+    }
+  },
+  "changelog": {
+    "title": "Ändringslogg",
+    "loading": "Läser in ändringslogg...",
+    "empty": {
+      "title": "Ingen ändringslogg tillgänglig för den här pluginen",
+      "subtitle": "Utvecklare kan lägga till filen CHANGELOG.md i pluginens katalog för att visa en ändringslogg"
+    }
+  },
+  "editor": {
+    "fullscreen": "Helskärmsredigering",
+    "editingTitle": "Redigerar innehåll"
+  },
+  "templateList": {
+    "addEntry": "Lägg till post",
+    "empty": "Inga poster ännu. Välj en mall för att lägga till",
+    "missingTemplate": "Mallen hittades inte. Ta bort posten och lägg till den igen.",
+    "unknownTemplate": "Ingen mall angiven"
+  },
+  "umoSelector": {
+    "group": "Gruppchatt",
+    "private": "Privatchatt",
+    "title": "Välj sessionskällor",
+    "hint": "En sessionskälla (UMO) identifierar unikt vilken bot och grupp- eller privatchatt ett meddelande kommer från. Sök och välj efter gruppnamn, smeknamn, alias eller UMO. Använd kommandot /sid med boten för att hämta UMO för den aktuella sessionen.",
+    "selected": "Valda ({count})",
+    "clear": "Rensa urval",
+    "remove": "Ta bort {umo}",
+    "known": "Registrerade sessionskällor",
+    "refresh": "Uppdatera",
+    "manual": "Ange UMO",
+    "search": "Sök namn, alias eller UMO",
+    "loadError": "Kunde inte läsa in sessioner. Försök igen.",
+    "loadMore": "Visa fler",
+    "empty": "Inga matchande sessioner.",
+    "manualLabel": "UMO:er, en per rad",
+    "manualHint": "Format: plattformsinstans-ID:meddelandetyp:sessions-ID. Du kan ange okända sessioner; ange en per rad för flera val.",
+    "invalidManual": "Kontrollera plattformen, undantagna sessioner och att enkelval endast innehåller en post."
+  },
+  "list": {
+    "senderSearch": "Sök efter smeknamn eller avsändar-ID",
+    "senderRefresh": "Uppdatera",
+    "senderPreviousPage": "Föregående sida",
+    "senderNextPage": "Nästa sida",
+    "senderPage": "Sida {page}",
+    "senderHint": "Sök efter smeknamn, ID eller källsession för att välja användare. Använd kommandot /sid med boten för att hämta ditt användar-ID på en meddelandeplattform.",
+    "senderManage": "Välj användare",
+    "senderTitle": "Välj användare",
+    "senderSelected": "Valda ({count})",
+    "senderUnknown": "Inget registrerat smeknamn",
+    "senderRemove": "Ta bort {id}",
+    "senderAddId": "Lägg till ID \"{id}\"",
+    "senderEmpty": "Inga matchande användare. Skicka ett meddelande som väcker boten på din chattplattform för att registrera användaren. Du kan också lägga till detta ID direkt.",
+    "senderLoadError": "Kunde inte läsa in användare. Du kan lägga till det angivna ID:t direkt.",
+    "addItemPlaceholder": "Lägg till nytt objekt, tryck Enter för att bekräfta",
+    "addButton": "Lägg till",
+    "addMore": "Lägg till fler",
+    "batchImport": "Massimport",
+    "batchImportTitle": "Massimport",
+    "batchImportLabel": "Ett objekt per rad",
+    "batchImportPlaceholder": "Exempel:\nObjekt 1\nObjekt 2\nObjekt 3\nObjekt 4",
+    "batchImportHint": "Varje rad behandlas som ett separat objekt, tomma rader ignoreras",
+    "batchImportButton": "Importera {count} objekt",
+    "noItems": "Inga objekt",
+    "noItemsHint": "Inga objekt ännu. Skriv i fältet ovan och tryck Enter för att lägga till",
+    "inputPlaceholder": "Skriv och tryck Enter för att lägga till",
+    "editTitle": "Redigera listobjekt",
+    "modifyButton": "Ändra"
+  },
+  "itemCard": {
+    "enabled": "Aktiverad",
+    "disabled": "Inaktiverad",
+    "delete": "Ta bort",
+    "edit": "Redigera",
+    "copy": "Kopiera",
+    "noData": "Ingen data tillgänglig"
+  },
+  "objectEditor": {
+    "dialogTitle": "Redigera nyckel-värde-par",
+    "noItems": "Inga objekt",
+    "noParams": "Inga parametrar",
+    "presets": "Förinställningar",
+    "newKeyLabel": "Ny nyckel",
+    "customBodyKeyPlaceholder": "Anpassad nyckel i begärans kropp",
+    "omitWhenEmpty": "Använd standard",
+    "omitWhenEmptyWithValue": "Använd standard ({value})",
+    "custom": "Anpassad",
+    "valueTypes": {
+      "string": "Sträng",
+      "number": "Tal",
+      "boolean": "Boolesk",
+      "json": "JSON"
+    },
+    "valueTypeLabel": "Värdetyp",
+    "keyExists": "Nyckeln finns redan",
+    "requiredField": "Det här fältet är obligatoriskt",
+    "invalidNumber": "Ogiltigt tal",
+    "invalidJson": "Ogiltigt JSON-format",
+    "placeholders": {
+      "keyName": "Nyckel",
+      "stringValue": "Strängvärde",
+      "numberValue": "Numeriskt värde",
+      "jsonValue": "JSON"
+    }
+  },
+  "unauthorized": "Obehörig åtkomst, logga in igen",
+  "firstNotice": {
+    "title": "Inledande meddelande",
+    "loading": "Läser in inledande meddelande...",
+    "empty": {
+      "title": "Inget inledande meddelande tillgängligt",
+      "subtitle": "FIRST_NOTICE.md hittades inte eller är tom."
+    }
+  }
+}

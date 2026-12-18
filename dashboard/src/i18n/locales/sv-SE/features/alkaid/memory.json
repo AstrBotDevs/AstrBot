@@ -1,0 +1,97 @@
+{
+  "title": "Långtidsminne",
+  "subtitle": "Hantering av AI-assistentens långtidsminne",
+  "memories": {
+    "title": "Minneslista",
+    "content": "Minnesinnehåll",
+    "importance": "Viktighetsgrad",
+    "createTime": "Skapad",
+    "lastAccess": "Senast åtkommen",
+    "category": "Kategori"
+  },
+  "categories": {
+    "personal": "Personlig information",
+    "preferences": "Inställningar och preferenser",
+    "conversations": "Konversationshistorik",
+    "facts": "Faktainformation",
+    "skills": "Färdighetskunskap"
+  },
+  "importance": {
+    "high": "Hög",
+    "medium": "Medel",
+    "low": "Låg"
+  },
+  "actions": {
+    "view": "Visa detaljer",
+    "edit": "Redigera",
+    "delete": "Ta bort",
+    "pin": "Fäst",
+    "unpin": "Lossa"
+  },
+  "filters": {
+    "all": "Alla",
+    "category": "Efter kategori",
+    "importance": "Efter viktighetsgrad",
+    "dateRange": "Efter datumintervall",
+    "title": "Filter",
+    "userIdLabel": "Filtrera efter användar-ID",
+    "filterButton": "Filtrera",
+    "resetButton": "Återställ filter",
+    "refreshButton": "Uppdatera graf"
+  },
+  "search": {
+    "title": "Sök i minnet",
+    "userIdLabel": "Användar-ID",
+    "queryLabel": "Ange sökord",
+    "searchButton": "Sök",
+    "resultsTitle": "Sökresultat",
+    "noResults": "Inget relevant minnesinnehåll hittades",
+    "similarity": "Relevans",
+    "noTextContent": "Inget textinnehåll"
+  },
+  "addMemory": {
+    "title": "Lägg till minnesdata",
+    "textLabel": "Ange textinnehåll",
+    "userIdLabel": "Användar-ID",
+    "summarizeLabel": "Sammanfatta",
+    "addButton": "Lägg till data"
+  },
+  "nodeDetails": {
+    "title": "Noddetaljer",
+    "id": "ID",
+    "type": "Typ",
+    "name": "Namn",
+    "userId": "Användar-ID",
+    "timestamp": "Tidsstämpel"
+  },
+  "graphStats": {
+    "title": "Grafstatistik",
+    "nodeCount": "Antal noder",
+    "edgeCount": "Antal kanter"
+  },
+  "factDialog": {
+    "title": "Minnesfakta",
+    "id": "ID",
+    "docId": "Dokument-ID",
+    "createdAt": "Skapad",
+    "updatedAt": "Uppdaterad",
+    "metadata": "Metadata",
+    "metadataKey": "Nyckel",
+    "metadataValue": "Värde",
+    "loading": "Laddar...",
+    "close": "Stäng",
+    "noValue": "Inget",
+    "unknown": "Okänd"
+  },
+  "messages": {
+    "searchQueryRequired": "Ange sökord",
+    "searchSuccess": "Hittade relevanta minnen: {count}",
+    "searchNoResults": "Inget relevant minnesinnehåll hittades",
+    "searchError": "Sökningen misslyckades",
+    "addSuccess": "Minnesdata har lagts till!",
+    "addError": "Det gick inte att lägga till minnesdata",
+    "factDetailsError": "Det gick inte att hämta minnesdetaljer",
+    "metadataParseError": "Kunde inte tolka metadata",
+    "relationNoMemoryData": "Den här relationen har ingen kopplad minnesdata"
+  }
+}

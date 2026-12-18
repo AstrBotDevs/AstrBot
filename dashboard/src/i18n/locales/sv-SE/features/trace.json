@@ -1,0 +1,149 @@
+{
+  "title": "Spårning",
+  "configProfile": "Konfigurationsprofil",
+  "autoScroll": {
+    "enabled": "Autorullning: på",
+    "disabled": "Autorullning: av"
+  },
+  "hint": "Granska exekveringskedjan i minnet för varje meddelande: pluginhanterare, agentsteg, verktyg och svar.",
+  "toggleLabel": "Spela in spårningar",
+  "recording": "Spelar in",
+  "paused": "Pausad",
+  "table": {
+    "time": "Tid",
+    "eventId": "Händelse-ID",
+    "sender": "Avsändare",
+    "outline": "Innehåll"
+  },
+  "expand": "Expandera",
+  "collapse": "Fäll ihop",
+  "showMore": "Visa mer",
+  "empty": "Inga spårningsdata än",
+  "search": "Sök meddelanden, sessioner eller plugins (totalt {count})",
+  "clearSearch": "Rensa sökning",
+  "live": "Realtid",
+  "connecting": "Ansluter",
+  "refresh": "Uppdatera",
+  "records": "poster",
+  "traceList": "Spårningslista",
+  "loading": "Läser in spårningar…",
+  "untitled": "Namnlöst meddelande",
+  "steps": "steg",
+  "duration": "Varaktighet",
+  "handlers": "Pluginhanterare",
+  "responses": "Svar",
+  "details": "Visa detaljer",
+  "selectTrace": "Välj en spårning för att granska hela exekveringskedjan",
+  "closeDetails": "Stäng detaljer",
+  "pagination": {
+    "perPage": "Rader per sida",
+    "range": "{0}–{1} av {2}"
+  },
+  "messagePreview": {
+    "expand": "Visa hela texten",
+    "collapse": "Fäll ihop"
+  },
+  "compact": {
+    "pluginHandler": "Anropa plugin",
+    "agentExecution": "Agentexekvering",
+    "rawData": "Rådata",
+    "toggleAgent": "{action} agentens exekveringskedja"
+  },
+  "history": {
+    "loadFailed": "Det gick inte att läsa in spårningshistoriken. Försök igen.",
+    "detailFailed": "Det gick inte att läsa in spårningsdetaljer; spårningen kan ha rensats bort. Försök igen.",
+    "storageWarning": "Vissa spårningar kunde inte sparas permanent. Kontrollera databasfel eller kapacitetsgränser.",
+    "loadMore": "Visa fler",
+    "limitHint": "Visar upp till {count} spårningar. Förfina din sökning.",
+    "truncated": "Spårningen överskred gränsen för innehåll eller noder; vissa data har kapats."
+  },
+  "controls": {
+    "start": "Starta",
+    "pauseButton": "Pausa",
+    "pause": "Pausa spårningsinspelning",
+    "resume": "Starta spårningsinspelning",
+    "loadFailed": "Det gick inte att läsa in spårningsinställningarna. Uppdatera för att försöka igen.",
+    "updateFailed": "Det gick inte att ändra spårningsinspelningen. Försök igen."
+  },
+  "tokens": {
+    "title": "Tokens",
+    "breakdown": "Indata: {input} (cacheläsning: {cached})\nUtdata: {output}",
+    "unavailable": "Ingen rapporterad tokenanvändning tillgänglig"
+  },
+  "classification": {
+    "agent": "Agent",
+    "command": "Kommando",
+    "group": "Gruppchatt",
+    "private": "Privat chatt"
+  },
+  "columns": {
+    "category": "Typ",
+    "duration": "Varaktighet",
+    "status": "Status",
+    "platform": "Plattform",
+    "timestamp": "Tidsstämpel",
+    "message": "Meddelande",
+    "sender": "Avsändare",
+    "spansHint": "Faktiska spans inklusive meddelanderoten, exklusive händelser. Att fälla ihop ändrar inte antalet."
+  },
+  "chips": {
+    "provider": "Leverantör: {id}",
+    "persona": "Persona: {id}",
+    "toolCalls": "{count} verktygsanrop"
+  },
+  "groups": {
+    "handlerStart": "Flera pluginhanterare utlöstes",
+    "agentStart": "Flera agenter startades",
+    "agentToolCall": "Flera verktyg anropades",
+    "agentToolResult": "Flera verktygsresultat",
+    "responseReady": "Flera svar klara",
+    "responseSent": "Flera svar skickade",
+    "repeated": "Upprepad: {label}",
+    "count": "{count} poster",
+    "errors": "{count} fel"
+  },
+  "filters": {
+    "button": "Filter",
+    "title": "Filter",
+    "reset": "Återställ",
+    "close": "Stäng filter",
+    "errors": "Har fel",
+    "models": "Har modellanrop",
+    "plugins": "Har pluginanrop",
+    "hint": "Välj flera villkor om alla ska krävas. Utan val visas alla spårningar."
+  },
+  "status": {
+    "error": "Fel",
+    "complete": "Slutförd",
+    "live": "Pågår"
+  },
+  "handlerDescription": {
+    "loading": "Läser in hanterarbeskrivning…",
+    "loadFailed": "Det gick inte att läsa in. Hovra igen för att försöka igen.",
+    "empty": "Ingen hanterarbeskrivning tillgänglig"
+  },
+  "handlerCategories": {
+    "command": "Kommando/Kommandogrupp",
+    "listener": "Händelselyssnare",
+    "hook": "Händelsehook",
+    "llm_tool": "LLM-verktyg"
+  },
+  "actions": {
+    "selectPersona": "Välj persona",
+    "eventReceived": "Meddelande mottaget",
+    "pipelineStart": "Pipeline startad",
+    "pipelineEnd": "Bearbetning slutförd",
+    "stageStart": "Steg startat",
+    "stageEnd": "Steg slutfört",
+    "handlerStart": "Pluginhanterare utlöst",
+    "handlerEnd": "Hanterare slutförd",
+    "agentStart": "Agent startad",
+    "agentEnd": "Agent slutförd",
+    "agentPrepare": "Agentbegäran förberedd",
+    "agentComplete": "Modellbegäran slutförd",
+    "agentToolCall": "Verktyg anropat",
+    "agentToolResult": "Verktyg returnerade svar",
+    "responseReady": "Svar klart",
+    "responseSent": "Svar skickat"
+  }
+}

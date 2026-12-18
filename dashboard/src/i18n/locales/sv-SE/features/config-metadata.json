@@ -1,0 +1,2217 @@
+{
+  "ai_group": {
+    "name": "AI",
+    "subagents": {
+      "description": "Underagenter",
+      "agent": {
+        "config": {
+          "subagents": {
+            "enabled": {
+              "description": "Aktivera underagenter",
+              "hint": "Tillåt att AstrBot skapar generella eller specialiserade underagenter vid behov för att slutföra uppgifter."
+            },
+            "config_ids": {
+              "hint": "Konfigurera specialiserade underagenter med egna personor, verktygsuppsättningar och andra inställningar. Även utan förkonfigurerade underagenter skapar AstrBot dynamiskt generella underagenter vid behov för att slutföra uppgifter.",
+              "description": "Specialiserade agentkonfigurationer"
+            },
+            "max_concurrent_agents": {
+              "description": "Samtidiga agenter per konversation",
+              "hint": "Övriga uppgifter läggs i kö. Standard: 3."
+            },
+            "task_timeout": {
+              "description": "Tidsgräns för uppgift (sekunder)",
+              "hint": "Inkluderar kötid. Standard: 600 sekunder."
+            }
+          }
+        }
+      }
+    },
+    "agent": {
+      "description": "Agentkonfiguration",
+      "hint": "Välj en agentkörningsmiljö. Vid byte av körningsmiljö återställs dess konfiguration till de nya standardvärdena.",
+      "provider_settings": {
+        "enable": {
+          "description": "Aktivera",
+          "hint": "Huvudreglage för AI-konversationer"
+        }
+      },
+      "agent": {
+        "runtime": {
+          "description": "Agentkörningsmiljö",
+          "labels": [
+            "Inbyggd agent",
+            "Dify",
+            "Coze",
+            "Alibaba Cloud Bailian-applikation",
+            "DeerFlow"
+          ]
+        }
+      }
+    },
+    "dify_runner": {
+      "description": "Dify-konfiguration",
+      "agent": {
+        "config": {
+          "dify_api_type": {
+            "description": "Applikationstyp"
+          },
+          "dify_api_key": {
+            "description": "API-nyckel"
+          },
+          "dify_api_base": {
+            "description": "Bas-URL för API"
+          },
+          "dify_workflow_output_key": {
+            "description": "Utdatavariabel för arbetsflöde"
+          },
+          "dify_query_input_key": {
+            "description": "Indatavariabel för prompt"
+          },
+          "variables": {
+            "description": "Variabler"
+          },
+          "timeout": {
+            "description": "Tidsgräns (sekunder)"
+          },
+          "proxy": {
+            "description": "Proxy-URL"
+          }
+        }
+      }
+    },
+    "coze_runner": {
+      "description": "Coze-konfiguration",
+      "agent": {
+        "config": {
+          "coze_api_key": {
+            "description": "API-nyckel"
+          },
+          "bot_id": {
+            "description": "Bot-ID"
+          },
+          "coze_api_base": {
+            "description": "Bas-URL för API"
+          },
+          "auto_save_history": {
+            "description": "Låt Coze hantera konversationshistorik"
+          },
+          "timeout": {
+            "description": "Tidsgräns (sekunder)"
+          },
+          "proxy": {
+            "description": "Proxy-URL"
+          }
+        }
+      }
+    },
+    "dashscope_runner": {
+      "description": "Konfiguration för Alibaba Cloud Bailian-applikation",
+      "agent": {
+        "config": {
+          "dashscope_app_type": {
+            "description": "Applikationstyp"
+          },
+          "dashscope_api_key": {
+            "description": "API-nyckel"
+          },
+          "dashscope_app_id": {
+            "description": "Applikations-ID"
+          },
+          "rag_options": {
+            "pipeline_ids": {
+              "description": "Pipeline-ID:n för kunskapsbas"
+            },
+            "file_ids": {
+              "description": "Fil-ID:n"
+            },
+            "output_reference": {
+              "description": "Inkludera referenser"
+            }
+          },
+          "variables": {
+            "description": "Variabler"
+          },
+          "timeout": {
+            "description": "Tidsgräns (sekunder)"
+          },
+          "proxy": {
+            "description": "Proxy-URL"
+          }
+        }
+      }
+    },
+    "deerflow_runner": {
+      "description": "DeerFlow-konfiguration",
+      "agent": {
+        "config": {
+          "deerflow_api_base": {
+            "description": "Bas-URL för API"
+          },
+          "deerflow_api_key": {
+            "description": "API-nyckel"
+          },
+          "deerflow_auth_header": {
+            "description": "Authorization-huvud"
+          },
+          "deerflow_assistant_id": {
+            "description": "Assistent-ID"
+          },
+          "deerflow_model_name": {
+            "description": "Åsidosättning av modellnamn"
+          },
+          "deerflow_thinking_enabled": {
+            "description": "Aktivera resonemangsläge"
+          },
+          "deerflow_plan_mode": {
+            "description": "Aktivera planeringsläge"
+          },
+          "deerflow_subagent_enabled": {
+            "description": "Aktivera underagenter"
+          },
+          "deerflow_max_concurrent_subagents": {
+            "description": "Max antal samtidiga underagenter"
+          },
+          "deerflow_recursion_limit": {
+            "description": "Rekursionsgräns"
+          },
+          "timeout": {
+            "description": "Tidsgräns (sekunder)"
+          },
+          "proxy": {
+            "description": "Proxy-URL"
+          }
+        }
+      }
+    },
+    "ai": {
+      "description": "Modell",
+      "hint": "Konfigurera chattmodeller för den inbyggda agenten samt delade modeller för bildbeskrivning och tal.",
+      "agent": {
+        "config": {
+          "model": {
+            "provider_id": {
+              "description": "Chattmodell",
+              "hint": "Använder den första modellen om fältet lämnas tomt"
+            },
+            "fallback_provider_ids": {
+              "description": "Reservmodeller för chatt",
+              "hint": "Prova dessa chattmodeller i tur och ordning när begäran till primärmodellen misslyckas."
+            },
+            "request_max_retries": {
+              "description": "Återförsök vid fel",
+              "hint": "Max antal försök för en enskild modellbegäran vid tillfälliga fel."
+            }
+          }
+        }
+      },
+      "provider_settings": {
+        "default_image_caption_provider_id": {
+          "description": "Bildbeskrivningsmodell",
+          "hint": "När chattmodellen inte stöder bildinmatning används bildbeskrivningsmodellen för att beskriva bilder. Lämna tomt för att inaktivera."
+        },
+        "image_caption_prompt": {
+          "description": "Prompt för bildbeskrivning",
+          "hint": "Prompten som används av bildbeskrivningsmodellen."
+        }
+      },
+      "provider_stt_settings": {
+        "enable": {
+          "description": "Taligenkänning",
+          "hint": "Använd en tal-till-text-modell för att transkribera användarnas röstmeddelanden till text som modellen förstår."
+        },
+        "provider_id": {
+          "description": "Standardmodell för tal-till-text",
+          "hint": "Du kan också använda /provider för att välja modell för en enskild konversation."
+        }
+      },
+      "provider_tts_settings": {
+        "enable": {
+          "description": "Röstsvar",
+          "hint": "Använd en text-till-tal-modell för att omvandla text till röstsvar."
+        },
+        "provider_id": {
+          "description": "Standardmodell för text-till-tal",
+          "hint": "Du kan också använda /provider för att välja modell för en enskild konversation."
+        },
+        "trigger_probability": {
+          "description": "Sannolikhet för TTS-utlösning",
+          "hint": "Utlös röstsvar baserat på en slumpmässig sannolikhet."
+        }
+      }
+    },
+    "persona": {
+      "description": "Persona",
+      "hint": "Ange standardpersonan för AI-konversationer. Personor kan hanteras på fliken Persona.",
+      "agent": {
+        "config": {
+          "persona": {
+            "persona_id": {
+              "description": "Standardpersona"
+            },
+            "safety_mode": {
+              "description": "Säkerhetsläge",
+              "hint": "Styr modellen mot säkert innehåll och bort från skadliga eller känsliga ämnen."
+            },
+            "safety_mode_strategy": {
+              "description": "Strategi för säkerhetsläge",
+              "hint": "Välj hur säkerhetsläget ska tillämpas."
+            }
+          }
+        }
+      }
+    },
+    "knowledgebase": {
+      "description": "Kunskapsbas",
+      "hint": "En \"extern hjärna\" för AstrBot.",
+      "kb_names": {
+        "description": "Kunskapsbaslista",
+        "hint": "Stöder flera val"
+      },
+      "kb_fusion_top_k": {
+        "description": "Antal sammanslagna sökresultat",
+        "hint": "Antal resultat som returneras efter sammanslagning av sökresultat från flera kunskapsbaser"
+      },
+      "kb_dense_weight": {
+        "description": "Vikt för tät sökning",
+        "hint": "Sammanslagningsvikt mellan tät och gles (BM25) sökning, från 0 till 1 (standard 0,9). Att sänka till 0,4–0,5 förbättrar exakt nyckelordsträffsäkerhet i texter med många egennamn."
+      },
+      "kb_final_top_k": {
+        "description": "Slutligt antal resultat",
+        "hint": "Antal resultat som hämtas från kunskapsbasen. Högre värden kan ge mer relevant information men också introducera brus. Anpassa efter behov"
+      },
+      "kb_agentic_mode": {
+        "description": "Agentstyrd hämtning ur kunskapsbas",
+        "hint": "När detta är aktiverat blir sökning i kunskapsbasen ett LLM-verktyg, så att modellen själv kan avgöra när den ska söka i kunskapsbasen. Kräver att modellen stöder funktionsanrop."
+      }
+    },
+    "websearch": {
+      "description": "Webbsökning",
+      "hint": "Ger AstrBot åtkomst till internet för uppdaterad information.",
+      "provider_settings": {
+        "web_search": {
+          "description": "Aktivera webbsökning"
+        },
+        "websearch_provider": {
+          "description": "Leverantör för webbsökning",
+          "labels": [
+            "SerpApi",
+            "DeepSeek Search API",
+            "Tavily",
+            "Baidu AI Search",
+            "Bocha",
+            "Brave",
+            "Firecrawl",
+            "Exa",
+            "AnySearch"
+          ],
+          "subtitles": [
+            "Webbsökning, nyheter, bilder, akademisk sökning och finans via Google",
+            "Officiellt sök-API från DeepSeek",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            ""
+          ]
+        },
+        "websearch_tavily_key": {
+          "description": "Tavily API-nyckel",
+          "hint": "Flera nycklar kan läggas till för rotation."
+        },
+        "websearch_bocha_key": {
+          "description": "BoCha API-nyckel",
+          "hint": "Flera nycklar kan läggas till för rotation."
+        },
+        "websearch_brave_key": {
+          "description": "Brave Search API-nyckel",
+          "hint": "Flera nycklar kan läggas till för rotation."
+        },
+        "websearch_firecrawl_key": {
+          "description": "Firecrawl API-nyckel",
+          "hint": "Flera nycklar kan läggas till för rotation."
+        },
+        "websearch_baidu_app_builder_key": {
+          "description": "API-nyckel för Baidu Qianfan Smart Cloud APP Builder",
+          "hint": "Referens: [https://console.bce.baidu.com/iam/#/iam/apikey/list](https://console.bce.baidu.com/iam/#/iam/apikey/list)"
+        },
+        "web_search_link": {
+          "description": "Visa källhänvisningar"
+        },
+        "websearch_exa_key": {
+          "description": "Exa API-nyckel",
+          "hint": "Flera nycklar kan läggas till för rotation. Hämta en nyckel på https://dashboard.exa.ai"
+        },
+        "websearch_anysearch_key": {
+          "description": "AnySearch API-nyckel",
+          "hint": "Flera nycklar kan läggas till för rotation. Lämna tomt för att använda anonymt läge med en daglig kostnadsfri kvot."
+        },
+        "websearch_serpapi_key": {
+          "description": "SerpApi API-nyckel",
+          "hint": "Stöder webbsökning, nyheter, bilder, akademisk sökning och finans via Google. Flera nycklar kan läggas till för rotation. Hämta en nyckel: [https://serpapi.com/manage-api-key](https://serpapi.com/manage-api-key)"
+        },
+        "websearch_deepseek_key": {
+          "description": "DeepSeek API-nyckel",
+          "hint": "Ange din API-nyckel för DeepSeek. Kan använda samma nyckel som chattmodellen (måste anges separat). Stöder flera nycklar för rotation. Hämta en nyckel: [https://platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys)"
+        }
+      }
+    },
+    "file_extract": {
+      "description": "Filutvinning",
+      "provider_settings": {
+        "file_extract": {
+          "enable": {
+            "description": "Aktivera filutvinning"
+          },
+          "provider": {
+            "description": "Leverantör för filutvinning"
+          },
+          "moonshotai_api_key": {
+            "description": "Moonshot AI API-nyckel"
+          }
+        }
+      }
+    },
+    "agent_computer_use": {
+      "description": "Datoranvändning för agent",
+      "hint": "Låter AstrBot få åtkomst till och använda din dator eller en sandlådemiljö för att utföra mer komplexa uppgifter. Se: [Sandlådemiljö för agenter](https://docs.astrbot.app/en/use/astrbot-agent-sandbox.html).",
+      "provider_settings": {
+        "computer_use_runtime": {
+          "description": "Körningsmiljö för datoranvändning",
+          "hint": "Miljö som agenten har tillåtelse att komma åt.",
+          "labels": [
+            "Ingen miljö",
+            "Lokal dator",
+            "Tredjepartssandlåda"
+          ]
+        },
+        "computer_use_local_permissions": {
+          "description": "Lokala behörighetsprinciper"
+        },
+        "computer_use_require_admin": {
+          "description": "Kräv administratörsbehörighet för sandlåda",
+          "hint": "När detta är aktiverat krävs administratörsbehörighet i AstrBot för att använda fjärrsandlådor. Lägg till administratörer under Konfiguration -> Åtkomstkontroll -> Administratörer -> Administratörs-ID:n. Skicka /sid till boten för att hämta ditt ID."
+        },
+        "sandbox": {
+          "booter": {
+            "description": "Drivrutin för sandlådemiljö"
+          },
+          "shipyard_neo_endpoint": {
+            "description": "API-slutpunkt för Shipyard Neo",
+            "hint": "Bay API-adress, standard http://127.0.0.1:8114."
+          },
+          "shipyard_neo_access_token": {
+            "description": "Åtkomsttoken för Shipyard Neo",
+            "hint": "Bay API-nyckel (sk-bay-...). Lämna tomt för automatisk identifiering från credentials.json."
+          },
+          "shipyard_neo_profile": {
+            "description": "Shipyard Neo-profil",
+            "hint": "Sandlådeprofil för Shipyard Neo, t.ex. python-default. Lämna tomt för att automatiskt välja den mest kapabla profilen."
+          },
+          "shipyard_neo_ttl": {
+            "description": "Livstid (TTL) för Shipyard Neo-sandlåda",
+            "hint": "Sandlådans livstid i sekunder."
+          },
+          "cua_image": {
+            "description": "CUA-avbild",
+            "hint": "CUA-sandlådeavbild eller OS-typ. Standard är linux. Vilka värden som stöds beror på installerad CUA SDK."
+          },
+          "cua_os_type": {
+            "description": "CUA OS-typ",
+            "hint": "Typ av operativsystem för CUA-sandlåda. Standard är linux."
+          },
+          "cua_idle_timeout": {
+            "description": "Inaktivitetsgräns för CUA",
+            "hint": "Inaktivitetsgräns för CUA-sandlådesessioner i sekunder. När värdet är större än 0 stänger AstrBot aktivt av en inaktiv CUA-sandlåda efter den tiden; 0 inaktiverar funktionen."
+          },
+          "cua_telemetry_enabled": {
+            "description": "CUA-telemetri",
+            "hint": "Tillåt att CUA SDK skickar telemetridata. Inaktiverat som standard."
+          },
+          "cua_local": {
+            "description": "Lokal CUA-sandlåda",
+            "hint": "Föredra en lokal CUA-sandlåda. Aktiverat som standard för att undvika krav på CUA_API_KEY för molnsandlådor. Inaktivera för att använda CUA-molnsandlådor."
+          },
+          "cua_api_key": {
+            "description": "CUA API-nyckel",
+            "hint": "API-nyckel för CUA-molnsandlåda. Krävs endast när lokal sandlåda är inaktiverad. Du kan också ange den via miljövariabeln CUA_API_KEY."
+          },
+          "shipyard_endpoint": {
+            "description": "API-slutpunkt för Shipyard",
+            "hint": "API-åtkomstadress för Shipyard-tjänsten."
+          },
+          "shipyard_access_token": {
+            "description": "Åtkomsttoken för Shipyard",
+            "hint": "Åtkomsttoken för åtkomst till Shipyard-tjänsten."
+          },
+          "shipyard_ttl": {
+            "description": "Sessionslivstid (TTL) för Shipyard",
+            "hint": "Sessionens livstid i sekunder."
+          },
+          "shipyard_max_sessions": {
+            "description": "Max antal Shipyard-sessioner",
+            "hint": "Maximalt antal Shipyard-sessioner som en instans kan hantera."
+          }
+        }
+      },
+      "local_permissions": {
+        "role": "Roll",
+        "execution": "Tillåt kodkörning",
+        "network": "Tillåt nätverksåtkomst vid körning",
+        "filesystem": "Omfattning för filåtkomst",
+        "scopes": {
+          "workspace": "Arbetsyta",
+          "host": "Hela miljön"
+        },
+        "scopeHints": {
+          "none": "Ingen filåtkomst tillåten",
+          "workspace": "Begränsad arbetsyta, temporära kataloger och färdighetsfiler.",
+          "workspaceUnsupported": "Begränsad filåtkomst till arbetsytan är inte tillgänglig på den här plattformen.",
+          "host": "Alla filer i den miljö där AstrBot körs."
+        },
+        "scopeDetails": {
+          "account": "1. Åtkomsten är begränsad till de filer som kontot som kör AstrBot har behörighet till.",
+          "docker": "2. Vid driftsättning via Docker är endast filer i containern och monterade filer åtkomliga, inte alla filer på Docker-värden."
+        },
+        "roles": {
+          "member": "Medlem",
+          "admin": "Administratör"
+        },
+        "modes": {
+          "none": "Inaktiverad"
+        },
+        "networkAlwaysOn": "Alltid på",
+        "requiresIsolation": "Kräver isolering",
+        "windowsHostNetworkHint": "Windows kan inte inaktivera nätverk vid kodkörning med åtkomst till hela miljön. Byt till arbetsyteåtkomst för att inaktivera nätverk.",
+        "isolationUnavailableNetworkHint": "Nätverksåtkomst kan inte inaktiveras vid kodkörning när lokal isolering inte är tillgänglig. Aktivera lokal isolering för att styra nätverk inom Arbetsyta.",
+        "runtimeUnknown": "Körningsinformation är inte tillgänglig.",
+        "memberWarning": "Medlemmar har nätverksåtkomst eller filåtkomst i hela miljön.",
+        "executionInactive": "Inaktiv",
+        "executionInactiveHelp": "Varför körning är inaktiv",
+        "executionBlocked": "Kodkörning är aktiverad för {role}, men de konfigurerade isoleringskraven kan för närvarande inte uppfyllas. {reason}",
+        "runtime": {
+          "os": "OS",
+          "arch": "Arkitektur",
+          "sandbox": "Lokal isolering",
+          "windowsUnavailable": "{backend} · Inte klar",
+          "windowsSetupHint": "Spara konfigurationen och starta om AstrBot. Om du ombeds ge administratörsgodkännande, tillåt det för att initiera sandlådan.",
+          "isolationUnavailableNotice": "{reason} Filåtkomstbegränsningar för arbetsytan förblir aktiva, medan kodkörning och nätverksbegränsningar i arbetsytan inte är tillgängliga. För isolerad körning konfigurerar du lokal isolering och startar om AstrBot, eller använder en tredjepartssandlåda.",
+          "errorDetails": "Visa diagnostikdetaljer",
+          "unavailableHint": "Sandlådan kunde inte startas, vilket påverkar begränsad Shell/Python-körning och filsökning i arbetsytan. Använd felet nedan för att kontrollera systemets säkerhetsprinciper (t.ex. Linux AppArmor och begränsningar för användarnamnrymder) eller containerbegränsningar, och starta sedan om AstrBot för att kontrollera igen.",
+          "dialog": {
+            "intro": "Med hjälp av Seatbelt på macOS eller bubblewrap (bwrap) på Linux ger AstrBot säkerhetsisolering för agentkörning genom att begränsa filåtkomst och nätverksbehörigheter för olika användare av AstrBot Agent.",
+            "startupError": "Visa startfel",
+            "documentation": "Visa detaljerad installationsdokumentation"
+          },
+          "close": "Stäng",
+          "setupHint": {
+            "missing": "Installera {dependency} för att aktivera alla funktioner för lokal isolering.",
+            "unavailable": "Konfigurera {backend} för att aktivera alla funktioner för lokal isolering.",
+            "unsupported": "Läs mer om stöd för lokal isolering."
+          },
+          "isolationFailure": {
+            "missing": "{dependency} saknas.",
+            "unavailable": "{backend} misslyckades med startkontrollen.",
+            "unsupported": "Lokal processisolering stöds inte på den här plattformen."
+          },
+          "executionUnavailable": {
+            "missing": "{dependency} saknas; kodkörning kan inte aktiveras när omfattningen för filåtkomst är inställd på Arbetsyta.",
+            "unavailable": "{backend} kan inte starta; kodkörning kan inte aktiveras när omfattningen för filåtkomst är inställd på Arbetsyta.",
+            "unsupported": "Lokal isolering stöds inte på den här plattformen; kodkörning kan inte aktiveras när omfattningen för filåtkomst är inställd på Arbetsyta."
+          },
+          "status": {
+            "detected": "{backend}",
+            "missing": "{dependency} saknas",
+            "unavailable": "{backend} · Installerad men kan inte starta",
+            "unsupported": "Stöds inte"
+          }
+        }
+      }
+    },
+    "proactive_capability": {
+      "description": "Proaktiv agent",
+      "hint": "AstrBot vaknar, kör dina uppgifter och levererar resultaten till dig. Se [Proaktiv agent](https://docs.astrbot.app/en/use/proactive-agent.html)",
+      "provider_settings": {
+        "proactive_capability": {
+          "add_cron_tools": {
+            "description": "Aktivera",
+            "hint": "När detta är aktiverat görs relaterade verktyg tillgängliga för agenten för proaktiva agentfunktioner. Du kan tala om för AstrBot vad som ska göras vid en framtida tidpunkt, så utlöses uppgiften enligt schema och resultatet rapporteras tillbaka till dig."
+          }
+        }
+      }
+    },
+    "truncate_and_compress": {
+      "hint": "[Kontexthantering](https://docs.astrbot.app/en/use/context-compress.html)",
+      "description": "Strategi för kontexthantering",
+      "agent": {
+        "config": {
+          "compression": {
+            "instruction": {
+              "description": "Instruktion för kontextkomprimering",
+              "hint": "Om fältet är tomt används standardprompten."
+            },
+            "keep_recent_ratio": {
+              "description": "Andel senaste kontext-tokens att behålla",
+              "hint": "Behåll den senaste exakta kontexten som andel av nuvarande kontext-tokens, mellan 0 och 0,3. 0,15 innebär att 15 % behålls; värden över 0 behåller minst den senaste rundan."
+            },
+            "provider_id": {
+              "description": "Komprimeringsmodell",
+              "hint": "Modellen som används för kontextkomprimering. Använder aktuell chattmodell som standard."
+            },
+            "fallback_max_tokens": {
+              "description": "Reservstorlek för kontextfönster",
+              "hint": "När max_context_tokens är 0 och modellen saknas i inbyggda metadata används detta värde som storlek på kontextfönstret. Standard: 128000."
+            }
+          }
+        }
+      }
+    },
+    "others": {
+      "description": "Övriga inställningar",
+      "agent": {
+        "config": {
+          "misc": {
+            "max_steps": {
+              "description": "Max antal verktygsanropsrundor"
+            },
+            "tool_schema_mode": {
+              "description": "Läge för verktygsschema",
+              "hint": "Färdighetsliknande skickar namn/beskrivning först och frågar efter parametrar därefter; Fullständigt schema skickar hela schemat i ett steg.",
+              "labels": [
+                "Färdighetsliknande (tvåsteg)",
+                "Fullständigt schema"
+              ]
+            },
+            "follow_up_mode": {
+              "description": "Meddelandehantering under generering",
+              "hint": "Styr avbryter pågående begäran och väver in det nya meddelandet i den aktiva rundan; Kö väntar tills aktuell runda är klar och behandlar meddelandet som en ny runda.",
+              "labels": [
+                "Styr",
+                "Kö"
+              ]
+            },
+            "tool_call_timeout": {
+              "description": "Tidsgräns för verktygsanrop (sekunder)"
+            },
+            "sanitize_context_by_modalities": {
+              "description": "Sanera historik efter modaliteter",
+              "hint": "När detta är aktiverat rensas kontexten före varje LLM-begäran genom att ta bort bildblock och verktygsanropsstrukturer som den aktuella leverantörens modaliteter inte stöder (detta ändrar vad modellen ser)."
+            }
+          }
+        }
+      },
+      "provider_settings": {
+        "display_reasoning_text": {
+          "description": "Visa resonemangsinnehåll",
+          "hint": "Inkludera modellens tankegång i det slutliga svaret."
+        },
+        "identifier": {
+          "description": "Användaridentifiering",
+          "hint": "Lägg till användar-ID före användarprompten."
+        },
+        "group_name_display": {
+          "description": "Visa gruppnamn",
+          "hint": "Lägg till gruppnamnet före användarprompter i gruppchattar på meddelandeplattformar som stöder detta."
+        },
+        "datetime_system_prompt": {
+          "description": "Tidsmedvetenhet i realtid",
+          "hint": "Inkludera aktuell tid i användarprompten."
+        },
+        "show_tool_use_status": {
+          "description": "Visa information om verktygsanrop",
+          "hint": "När ett verktyg anropas skickas även ett meddelande med verktygets namn."
+        },
+        "show_tool_call_result": {
+          "description": "Visa resultat av verktygsanrop",
+          "hint": "Gäller endast när \"Visa information om verktygsanrop\" är aktiverat och visar högst 70 tecken."
+        },
+        "buffer_intermediate_messages": {
+          "description": "Slå ihop agentens mellanmeddelanden",
+          "hint": "När detta är aktiverat buffras mellantext som genereras under verktygsanrop i flera steg i icke-strömmande läge och skickas som ett enda sammanslaget svar när agenten är klar."
+        },
+        "max_quoted_fallback_images": {
+          "description": "Gräns för vidarebefordrade bilder",
+          "hint": "Max antal bilder som infogas vid tolkning av vidarebefordrade meddelanden; överskjutande bilder utelämnas."
+        },
+        "quoted_message_parser": {
+          "max_component_chain_depth": {
+            "description": "Tolkningsdjup för vidarebefordrad rik text",
+            "hint": "Maximalt rekursivt djup vid tolkning av komponentkedjor med rik text i vidarebefordrade meddelanden."
+          },
+          "max_forward_node_depth": {
+            "description": "Tolkningsdjup för nästlade vidarebefordringar",
+            "hint": "Maximalt rekursivt djup vid tolkning av nästlade vidarebefordrade noder."
+          },
+          "max_forward_fetch": {
+            "description": "Gräns för rekursiv hämtning av vidarebefordringar",
+            "hint": "Maximalt antal rekursiva get_forward_msg-hämtningar."
+          },
+          "warn_on_action_failure": {
+            "description": "Varna vid fel i vidarebefordringstolkning",
+            "hint": "När detta är aktiverat loggas varningar om alla get_msg/get_forward_msg-försök misslyckas."
+          }
+        },
+        "streaming_response": {
+          "description": "Strömmande utdata",
+          "hint": "Visa svar med skrivmaskinseffekt på chattplattformar som stöder detta."
+        },
+        "unsupported_streaming_strategy": {
+          "description": "Plattformar utan stöd för strömning",
+          "hint": "Välj hanteringsmetod för plattformar som inte stöder strömmande svar. Segmenterat realtidssvar skickar innehåll direkt när systemet upptäcker brytpunkter som skiljetecken under strömningen",
+          "labels": [
+            "Segmenterat realtidssvar",
+            "Inaktivera strömmande svar"
+          ]
+        },
+        "wake_prefix": {
+          "description": "Extra aktiveringsprefix",
+          "hint": "Om aktiveringsprefixet är / och det extra chattaktiveringsprefixet är chat krävs /chat för att utlösa LLM-begäranden"
+        },
+        "prompt_prefix": {
+          "description": "Användarprompt",
+          "hint": "Du kan använda {{prompt}} som platshållare för användarinmatningen. Om ingen platshållare anges läggs texten till före användarinmatningen."
+        },
+        "image_compress_options": {
+          "description": "Inställningar för indatabilder till modell",
+          "hint": "Bilder förbereds alltid som JPEG/PNG under 512 KiB. Originalbilagor bevaras.",
+          "max_size": {
+            "description": "Maximal sidlängd för indatabild",
+            "hint": "Längsta sida som skickas till modellen, i pixlar. Bilder kan skalas ner ytterligare för att hålla sig under 512 KiB; ursprungliga bilagesökvägar ändras inte."
+          }
+        },
+        "reachability_check": {
+          "description": "Tillgänglighetskontroll för leverantörer",
+          "hint": "Testa anslutningen till leverantörer parallellt när kommandot /provider körs. Detta skickar aktiva testanrop till modeller och kan förbruka extra tokens."
+        }
+      },
+      "provider_tts_settings": {
+        "dual_output": {
+          "description": "Skicka både röst och text när TTS är aktiverat"
+        }
+      }
+    }
+  },
+  "platform_group": {
+    "name": "Plattformar och meddelanden",
+    "platform": {
+      "description": "Adaptrar för meddelandeplattformar",
+      "app_id": {
+        "description": "Applikations-ID",
+        "hint": "Applikations-ID från meddelandeplattformens utvecklarkonsol."
+      },
+      "app_secret": {
+        "description": "Applikationshemlighet",
+        "hint": "Applikationshemligheten från meddelandeplattformens utvecklarkonsol. Förvara den säkert."
+      },
+      "domain": {
+        "description": "API-URL för öppen plattform",
+        "hint": "Bas-URL för den öppna plattformens API. Standardvärdet behöver normalt inte ändras."
+      },
+      "corpid": {
+        "description": "Företags-ID",
+        "hint": "Företags-ID (CorpID) från administrationskonsolen i WeCom."
+      },
+      "token": {
+        "description": "Återanropstoken",
+        "hint": "Den token som används för att verifiera begäranden i meddelandeplattformens återanropsinställningar."
+      },
+      "encoding_aes_key": {
+        "description": "Meddelandekrypteringsnyckel",
+        "hint": "EncodingAESKey från återanropsinställningarna, används för att kryptera och dekryptera meddelanden."
+      },
+      "api_base_url": {
+        "description": "Bas-URL för API",
+        "hint": "Bas-URL för meddelandeplattformens API. Standardvärdet behöver normalt inte ändras."
+      },
+      "client_id": {
+        "description": "Klient-ID",
+        "hint": "Klient-ID från meddelandeplattformens utvecklarkonsol."
+      },
+      "client_secret": {
+        "description": "Klienthemlighet",
+        "hint": "Klienthemligheten från meddelandeplattformens utvecklarkonsol. Förvara den säkert."
+      },
+      "start_message": {
+        "description": "Svar på startkommando",
+        "hint": "Meddelandet som skickas när en användare skickar kommandot /start till boten i Telegram."
+      },
+      "telegram_api_base_url": {
+        "description": "API-URL",
+        "hint": "Bas-URL för Telegram Bot API. Den officiella standardadressen behöver normalt inte ändras."
+      },
+      "telegram_file_base_url": {
+        "description": "Fil-API-URL",
+        "hint": "Bas-URL för att ladda ner filer från Telegram Bot API. Den officiella standardadressen behöver normalt inte ändras."
+      },
+      "bot_token": {
+        "description": "Bot-token för Slack",
+        "hint": "Bot User OAuth Token för din Slack-applikation, börjar vanligtvis med xoxb-."
+      },
+      "app_token": {
+        "description": "App-token för Slack",
+        "hint": "App-Level Token som används av Socket Mode i Slack, börjar vanligtvis med xapp-."
+      },
+      "signing_secret": {
+        "description": "Signeringshemlighet för Slack",
+        "hint": "Signing Secret för din Slack-applikation, används för att verifiera webhook-begäranden."
+      },
+      "channel_access_token": {
+        "description": "Kanalåtkomsttoken för LINE",
+        "hint": "Channel Access Token för LINE Messaging API-kanalen."
+      },
+      "channel_secret": {
+        "description": "Kanalhemlighet för LINE",
+        "hint": "Channel Secret för LINE Messaging API-kanalen."
+      },
+      "active_send_mode": {
+        "description": "Använd API för proaktiv sändning"
+      },
+      "appid": {
+        "description": "App-ID",
+        "hint": "Obligatoriskt. App-ID för aktuell meddelandeplattform. Se plattformens integrationsdokumentation för hur du hämtar det."
+      },
+      "callback_server_host": {
+        "description": "Värd för återanropsserver",
+        "hint": "Värdadress för återanropsservern. Lämna tomt för att inaktivera återanropsservern."
+      },
+      "card_template_id": {
+        "description": "Kortmall-ID",
+        "hint": "Valfritt. Mall-ID för interaktiva kort i DingTalk. När detta är aktiverat används interaktiva kort för strömmande svar."
+      },
+      "discord_activity_name": {
+        "description": "Aktivitetsnamn i Discord",
+        "hint": "Valfritt aktivitetsnamn i Discord. Lämna tomt för att inaktivera."
+      },
+      "discord_allow_bot_messages": {
+        "description": "Tillåt botmeddelanden",
+        "hint": "När detta är aktiverat tar AstrBot emot meddelanden från andra botar på Discord. Användbart för bot-till-bot-kommunikation (t.ex. vidarebefordran). Inaktiverat som standard."
+      },
+      "discord_command_register": {
+        "description": "Registrera snedstreckskommandon i Discord",
+        "hint": "När detta är aktiverat registrerar AstrBot automatiskt pluginkommandon som snedstreckskommandon i Discord"
+      },
+      "discord_proxy": {
+        "description": "Proxy-URL för Discord",
+        "hint": "Valfri proxy-URL: http://ip:port"
+      },
+      "discord_token": {
+        "description": "Bot-token för Discord",
+        "hint": "Ange din Bot Token för Discord här."
+      },
+      "enable": {
+        "description": "Aktivera",
+        "hint": "Om den här adaptern ska vara aktiverad. Inaktiverade adaptrar tar inte emot meddelanden."
+      },
+      "enable_group_c2c": {
+        "description": "Aktivera privatchatt i meddelandelistan",
+        "hint": "När detta är aktiverat kan boten ta emot privatchattar från meddelandelistan i QQ. Du kan behöva lägga till boten som vän genom att skanna en QR-kod på QQ-botplattformen. Se dokumentationen."
+      },
+      "enable_guild_direct_message": {
+        "description": "Aktivera direktmeddelanden i servrar",
+        "hint": "När detta är aktiverat kan boten ta emot direktmeddelanden i servrar."
+      },
+      "id": {
+        "description": "Botnamn",
+        "hint": "Botnamn"
+      },
+      "is_sandbox": {
+        "description": "Sandlådeläge"
+      },
+      "kf_name": {
+        "description": "Kontonamn för WeChat kundtjänst",
+        "hint": "Valfritt. Kontonamn för kundtjänst (inte ID). Hämta det på https://kf.weixin.qq.com/kf/frame#/accounts"
+      },
+      "lark_connection_mode": {
+        "description": "Prenumerationsläge",
+        "labels": [
+          "Lång anslutning",
+          "Webhook-serverläge"
+        ]
+      },
+      "lark_encrypt_key": {
+        "description": "Krypteringsnyckel",
+        "hint": "Krypteringsnyckel för att dekryptera återanropsdata från Lark."
+      },
+      "lark_verification_token": {
+        "description": "Verifieringstoken",
+        "hint": "Token för att verifiera återanropsbegäranden från Lark."
+      },
+      "misskey_allow_insecure_downloads": {
+        "description": "Tillåt osäkra nedladdningar (inaktivera SSL-verifiering)",
+        "hint": "Om fjärrservrar har certifikatproblem inaktiveras SSL-verifiering som reservlösning. Använd endast vid behov på grund av säkerhetsrisker."
+      },
+      "misskey_default_visibility": {
+        "description": "Standardsynlighet för inlägg",
+        "hint": "Standardsynlighet för botinlägg. public: offentlig, home: hemtidslinje, followers: endast följare."
+      },
+      "misskey_download_chunk_size": {
+        "description": "Blockstorlek för strömmande nedladdning (byte)",
+        "hint": "Antal byte som läses per block under strömmande nedladdning och MD5-beräkning. För litet värde ökar overhead; för stort värde drar mer minne."
+      },
+      "misskey_download_timeout": {
+        "description": "Tidsgräns för fjärrnedladdning (sekunder)",
+        "hint": "Tidsgräns för nedladdning av fjärrfiler (sekunder), används vid återgång till lokal uppladdning."
+      },
+      "misskey_enable_chat": {
+        "description": "Aktivera svar på chattmeddelanden",
+        "hint": "När detta är aktiverat lyssnar och svarar boten på privata chattmeddelanden."
+      },
+      "misskey_enable_file_upload": {
+        "description": "Aktivera filuppladdning till Misskey",
+        "hint": "När detta är aktiverat laddar adaptern upp filer i meddelandekedjor till Misskey. URL-filer försöker med uppladdning på serversidan först; om asynkron uppladdning misslyckas faller den tillbaka på lokal nedladdning och uppladdning."
+      },
+      "misskey_instance_url": {
+        "description": "URL till Misskey-instans",
+        "hint": "T.ex. https://misskey.example. Den Misskey-instans där botkontot finns."
+      },
+      "misskey_local_only": {
+        "description": "Endast lokalt (ingen federering)",
+        "hint": "När detta är aktiverat visas botinlägg endast på den här instansen och federeras inte."
+      },
+      "misskey_max_download_bytes": {
+        "description": "Maximal nedladdningsstorlek (byte)",
+        "hint": "Ange max antal byte för att begränsa nedladdningsstorleken och undvika minnesbrist; tomt eller null innebär ingen gräns."
+      },
+      "misskey_token": {
+        "description": "Åtkomsttoken för Misskey",
+        "hint": "API-åtkomsttoken genererad i anslutningstjänstens inställningar."
+      },
+      "misskey_upload_concurrency": {
+        "description": "Gräns för samtidiga uppladdningar",
+        "hint": "Max antal samtidiga uppladdningsuppgifter (heltal, standard 3)."
+      },
+      "misskey_upload_folder": {
+        "description": "Målmapps-ID i Drive",
+        "hint": "Valfritt: ID för målmappen i Misskey Drive. Lämna tomt för att använda rotmappen."
+      },
+      "port": {
+        "description": "Port för återanropsserver",
+        "hint": "Port för återanropsservern. Lämna tomt för att inaktivera återanropsservern."
+      },
+      "satori_api_base_url": {
+        "description": "API-slutpunkt för Satori",
+        "hint": "Bas-URL för Satori API."
+      },
+      "satori_auto_reconnect": {
+        "description": "Aktivera automatisk återanslutning",
+        "hint": "Återanslut WebSocket automatiskt vid frånkoppling."
+      },
+      "satori_endpoint": {
+        "description": "WebSocket-slutpunkt för Satori",
+        "hint": "WebSocket-slutpunkt för Satori-händelser."
+      },
+      "satori_heartbeat_interval": {
+        "description": "Hjärtslagsintervall för Satori",
+        "hint": "Intervall i sekunder mellan hjärtslagsmeddelanden."
+      },
+      "satori_reconnect_delay": {
+        "description": "Återanslutningsfördröjning för Satori",
+        "hint": "Fördröjning före återanslutningsförsök (sekunder)."
+      },
+      "satori_token": {
+        "description": "Satori-token",
+        "hint": "Token för autentisering mot Satori API."
+      },
+      "secret": {
+        "description": "Hemlighet",
+        "hint": "Obligatoriskt."
+      },
+      "slack_connection_mode": {
+        "description": "Anslutningsläge för Slack",
+        "hint": "Anslutningsläge för Slack. `webhook` använder en webhook-server, `socket` använder Socket Mode i Slack."
+      },
+      "slack_webhook_host": {
+        "description": "Webhook-värd för Slack",
+        "hint": "Gäller endast när anslutningsläget för Slack är `webhook`."
+      },
+      "slack_webhook_path": {
+        "description": "Webhook-sökväg för Slack",
+        "hint": "Gäller endast när anslutningsläget för Slack är `webhook`."
+      },
+      "slack_webhook_port": {
+        "description": "Webhook-port för Slack",
+        "hint": "Gäller endast när anslutningsläget för Slack är `webhook`."
+      },
+      "telegram_command_auto_refresh": {
+        "description": "Automatisk kommandouppdatering",
+        "hint": "När detta är aktiverat uppdaterar AstrBot automatiskt kommandon i Telegram under körning. (Att aktivera endast detta har ingen effekt)"
+      },
+      "telegram_command_register": {
+        "description": "Kommandoregistrering",
+        "hint": "När detta är aktiverat registrerar AstrBot automatiskt kommandon i Telegram."
+      },
+      "telegram_command_register_interval": {
+        "description": "Intervall för automatisk kommandouppdatering",
+        "hint": "Intervall i sekunder för automatisk uppdatering av kommandon i Telegram."
+      },
+      "telegram_polling_restart_delay": {
+        "description": "Omstartsfördröjning för polling",
+        "hint": "Väntetid i sekunder när pollingloopen behöver startas om efter oväntat avslut. Standard är 5 s."
+      },
+      "telegram_token": {
+        "description": "Bot-token",
+        "hint": "Om du befinner dig i Fastlandskina, ange en proxy eller ändra api_base under Övriga inställningar."
+      },
+      "mattermost_url": {
+        "description": "Mattermost-URL",
+        "hint": "URL till Mattermost-tjänsten, till exempel https://chat.example.com."
+      },
+      "mattermost_bot_token": {
+        "description": "Bot-token för Mattermost",
+        "hint": "Åtkomsttoken som genereras när du skapat ett botkonto i Mattermost."
+      },
+      "mattermost_reconnect_delay": {
+        "description": "Återanslutningsfördröjning för Mattermost",
+        "hint": "Fördröjning i sekunder före återanslutning efter att WebSocket kopplats från. Standard är 5 sekunder."
+      },
+      "type": {
+        "description": "Adaptertyp"
+      },
+      "unified_webhook_mode": {
+        "description": "Enhetligt webhook-läge",
+        "hint": "När detta är aktiverat används den gemensamma webhook-ingången i AstrBot utan att öppna en separat port. Återanrops-URL är /api/v1/webhooks/platforms/{webhook_uuid}."
+      },
+      "webhook_uuid": {
+        "description": "Webhook-UUID",
+        "hint": "Unik identifierare för enhetligt webhook-läge; genereras när plattformen skapas."
+      },
+      "wecom_ai_bot_name": {
+        "description": "Namn på WeCom AI-bot",
+        "hint": "Måste stämma exakt, annars fungerar vissa kommandon inte."
+      },
+      "wecom_ai_bot_connection_mode": {
+        "description": "Anslutningsläge för WeCom AI-bot",
+        "hint": "Webhook-läge kräver Token/EncodingAESKey; long_connection-läge kräver BotID/Secret."
+      },
+      "wecomaibot_friend_message_welcome_text": {
+        "description": "Välkomstmeddelande för DM i WeCom AI-bot",
+        "hint": "När en användare öppnar en DM-session den dagen skickas ett välkomstmeddelande. Lämna tomt för att inaktivera."
+      },
+      "wecomaibot_init_respond_text": {
+        "description": "Första svarstext för WeCom AI-bot",
+        "hint": "Första svaret när boten tar emot ett meddelande. Lämna tomt för att inaktivera."
+      },
+      "wecomaibot_token": {
+        "description": "Token för WeCom AI-bot",
+        "hint": "Används för autentisering i webhook-återanropsläge."
+      },
+      "wecomaibot_encoding_aes_key": {
+        "description": "EncodingAESKey för WeCom AI-bot",
+        "hint": "Används för kryptering/dekryptering av meddelanden i webhook-återanropsläge."
+      },
+      "wecomaibot_ws_bot_id": {
+        "description": "BotID för lång anslutning",
+        "hint": "BotID-uppgift för lång anslutning i WeCom AI-bot."
+      },
+      "wecomaibot_ws_secret": {
+        "description": "Hemlighet för lång anslutning",
+        "hint": "Hemlighetsuppgift för lång anslutning i WeCom AI-bot."
+      },
+      "wecomaibot_ws_url": {
+        "description": "WebSocket-URL för lång anslutning",
+        "hint": "Standard är wss://openws.work.weixin.qq.com och behöver vanligtvis inte ändras."
+      },
+      "wecomaibot_heartbeat_interval": {
+        "description": "Hjärtslagsintervall för lång anslutning",
+        "hint": "Hjärtslagsintervall (sekunder) i läget för lång anslutning. 30 sekunder rekommenderas."
+      },
+      "wpp_active_message_poll": {
+        "description": "Aktivera proaktiv meddelandepolling",
+        "hint": "Aktivera endast om meddelanden från WeChat inte synkroniseras till AstrBot i tid. Inaktiverat som standard."
+      },
+      "wpp_active_message_poll_interval": {
+        "description": "Intervall för proaktiv meddelandepolling",
+        "hint": "Intervall i sekunder, standard 3, bör inte överstiga 60 då de annars kan betraktas som gamla meddelanden."
+      },
+      "ws_reverse_host": {
+        "description": "Värd för omvänd WebSocket",
+        "hint": "AstrBot fungerar som server."
+      },
+      "ws_reverse_port": {
+        "description": "Port för omvänd WebSocket"
+      },
+      "ws_reverse_token": {
+        "description": "Token för omvänd WebSocket",
+        "hint": "Token för omvänd WebSocket. Om inget värde anges inaktiveras tokenverifiering."
+      },
+      "msg_push_webhook_url": {
+        "description": "Webhook-URL för meddelandepush i WeCom",
+        "hint": "Används för proaktiv meddelandepush. Det rekommenderas starkt att ange detta för en bättre meddelandeupplevelse."
+      },
+      "only_use_webhook_url_to_send": {
+        "description": "Skicka svar endast via webhook",
+        "hint": "När detta är aktiverat skickas alla svar från WeCom AI-boten via msg_push_webhook_url. Webhooken för meddelandepush stöder fler meddelandetyper (som bilder, filer m.m.). Om du inte behöver skrivmaskinseffekten rekommenderas detta alternativ starkt."
+      },
+      "weixin_oc_base_url": {
+        "description": "Bas-URL för API",
+        "hint": "Standard: https://ilinkai.weixin.qq.com"
+      },
+      "weixin_oc_bot_type": {
+        "description": "bot_type (parameter för QR-inloggning)",
+        "hint": "Standard: 3"
+      },
+      "weixin_oc_qr_poll_interval": {
+        "description": "Pollningsintervall för QR-status (sekunder)",
+        "hint": "Pollningsintervall i sekunder för QR-kodens status."
+      },
+      "weixin_oc_long_poll_timeout_ms": {
+        "description": "Tidsgräns för getUpdates långpolling (ms)",
+        "hint": "Tidsgränsparameter för meddelandepolling."
+      },
+      "weixin_oc_api_timeout_ms": {
+        "description": "HTTP-tidsgräns (ms)",
+        "hint": "Allmän tidsgräns för API-begäranden."
+      },
+      "weixin_oc_token": {
+        "description": "Token efter inloggning (valfritt)",
+        "hint": "Skrivs automatiskt efter QR-inloggning; kan fyllas i manuellt vid avancerad användning."
+      },
+      "kook_bot_token": {
+        "description": "Bot-token",
+        "type": "string",
+        "hint": "Obligatoriskt. Den bot-token som hämtats från utvecklarplattformen för KOOK."
+      },
+      "kook_reconnect_delay": {
+        "description": "Återanslutningsfördröjning",
+        "type": "int",
+        "hint": "Fördröjningstid för återanslutning (sekunder) med exponentiell backoff."
+      },
+      "kook_max_reconnect_delay": {
+        "description": "Max återanslutningsfördröjning",
+        "type": "int",
+        "hint": "Maximalt värde för återanslutningsfördröjning (sekunder)."
+      },
+      "kook_max_retry_delay": {
+        "description": "Max återförsöksfördröjning",
+        "type": "int",
+        "hint": "Maximal fördröjningstid för återförsök (sekunder)."
+      },
+      "kook_heartbeat_interval": {
+        "description": "Hjärtslagsintervall",
+        "type": "int",
+        "hint": "Intervalltid för hjärtslagskontroll (sekunder)."
+      },
+      "kook_heartbeat_timeout": {
+        "description": "Tidsgräns för hjärtslag",
+        "type": "int",
+        "hint": "Tidsgräns för hjärtslagskontroll (sekunder)."
+      },
+      "kook_max_heartbeat_failures": {
+        "description": "Max antal hjärtslagsfel",
+        "type": "int",
+        "hint": "Maximalt antal tillåtna hjärtslagsfel; anslutningen kopplas ner om gränsen överskrids."
+      },
+      "kook_max_consecutive_failures": {
+        "description": "Max antal fel i följd",
+        "type": "int",
+        "hint": "Maximalt antal tillåtna fel i följd; återförsök avbryts om gränsen överskrids."
+      }
+    },
+    "general": {
+      "description": "Allmänt",
+      "platform_settings": {
+        "locale": {
+          "description": "Systemspråk",
+          "hint": "Ange systemspråk för plugins, felsvar och andra systemmeddelanden. Ändrar inte modellsvar eller språket i WebUI.",
+          "labels": [
+            "🇨🇳 简体中文",
+            "🇺🇸 English"
+          ]
+        },
+        "unique_session": {
+          "description": "Isolera konversation",
+          "hint": "På plattformar som stöder detta får varje gruppmedlem en egen konversationskontext när detta är aktiverat. Hantera kommandobehörigheter under Hanterare → Kommando."
+        },
+        "friend_message_needs_wake_prefix": {
+          "description": "Privata meddelanden kräver aktiveringsord",
+          "hint": "Privata meddelanden måste också innehålla ett aktiveringsprefix för att väcka boten."
+        },
+        "reply_prefix": {
+          "description": "Prefix för svarstext",
+          "hint": "Textprefixet som läggs till i svar."
+        },
+        "reply_with_mention": {
+          "description": "Nämn avsändaren i svar",
+          "hint": "Nämn avsändaren när boten svarar."
+        },
+        "reply_with_quote": {
+          "description": "Citera avsändarens meddelande i svar",
+          "hint": "Citera avsändarens motsvarande meddelande när boten svarar."
+        },
+        "forward_threshold": {
+          "description": "Ordgräns för vidarebefordrade meddelanden",
+          "hint": "Skicka alltför långa svar som sammanslagna vidarebefordrade meddelanden på plattformar som stöder detta."
+        },
+        "empty_mention_waiting": {
+          "description": "Vänta på följdmeddelande vid enbart omnämnande",
+          "hint": "Efter ett meddelande som bara nämner boten hålls den vaken i en minut för att invänta användarens nästa meddelande."
+        }
+      },
+      "wake_prefix": {
+        "description": "Aktiveringsord",
+        "hint": "En lista med meddelandeprefix som väcker boten. Du kan också väcka den genom att nämna den.\n\nInbyggda kommandon som `/help` och `/sid` är också beroende av aktiveringsordet: i gruppchattar utlöses de inte om inte meddelandet börjar med ett aktiveringsord; i privatchattar utlöses de utan prefix om inte \"Privata meddelanden kräver aktiveringsord\" är aktiverat."
+      },
+      "disable_builtin_commands": {
+        "description": "Inaktivera inbyggda kommandon",
+        "hint": "Inaktivera alla inbyggda kommandon i AstrBot som help, sid, new m.fl."
+      }
+    },
+    "rate_limit": {
+      "description": "Anropsbegränsning",
+      "platform_settings": {
+        "rate_limit": {
+          "time": {
+            "description": "Tidsfönster för meddelandegräns (sekunder)"
+          },
+          "count": {
+            "description": "Antalsgräns för meddelanden"
+          },
+          "strategy": {
+            "description": "Strategi för anropsbegränsning"
+          }
+        }
+      }
+    },
+    "content_safety": {
+      "description": "Innehållssäkerhet",
+      "content_safety": {
+        "also_use_in_response": {
+          "description": "Kontrollera även modellens svarsinnehåll"
+        },
+        "baidu_aip": {
+          "enable": {
+            "description": "Använd Baidu-moderering för innehållssäkerhet",
+            "hint": "Du måste installera biblioteket baidu-aip manuellt."
+          },
+          "app_id": {
+            "description": "App-ID"
+          },
+          "api_key": {
+            "description": "API-nyckel"
+          },
+          "secret_key": {
+            "description": "Hemlig nyckel"
+          }
+        },
+        "internal_keywords": {
+          "enable": {
+            "description": "Nyckelordskontroll"
+          },
+          "extra_keywords": {
+            "description": "Ytterligare nyckelord",
+            "hint": "Ytterligare spärrlista med nyckelord, stöder reguljära uttryck."
+          }
+        }
+      }
+    },
+    "others": {
+      "description": "Övriga inställningar",
+      "platform_settings": {
+        "ignore_bot_self_message": {
+          "description": "Ignorera botens egna meddelanden"
+        },
+        "ignore_at_all": {
+          "description": "Ignorera @alla-händelser"
+        },
+        "no_permission_reply": {
+          "description": "Svara när användaren saknar behörighet"
+        }
+      },
+      "platform_specific": {
+        "lark": {
+          "pre_ack_emoji": {
+            "enable": {
+              "description": "[Lark] Aktivera förbekräftelse-emoji"
+            },
+            "emojis": {
+              "description": "Emojilista (enum-namn för Lark-emoji)",
+              "hint": "Referens för enum-namn: [https://open.feishu.cn/document/server-docs/im-v1/message-reaction/emojis-introduce](https://open.feishu.cn/document/server-docs/im-v1/message-reaction/emojis-introduce)"
+            }
+          }
+        },
+        "telegram": {
+          "pre_ack_emoji": {
+            "enable": {
+              "description": "[Telegram] Aktivera förbekräftelse-emoji"
+            },
+            "emojis": {
+              "description": "Emojilista (Unicode)",
+              "hint": "Telegram stöder endast en fast uppsättning reaktioner, referens: [https://gist.github.com/Soulter/3f22c8e5f9c7e152e967e8bc28c97fc9](https://gist.github.com/Soulter/3f22c8e5f9c7e152e967e8bc28c97fc9)"
+            }
+          }
+        },
+        "discord": {
+          "pre_ack_emoji": {
+            "enable": {
+              "description": "[Discord] Aktivera förbekräftelse-emoji"
+            },
+            "emojis": {
+              "description": "Emojilista (Unicode eller namn på anpassad emoji)",
+              "hint": "Ange Unicode-emojisymboler, t.ex. 👍, 🤔, ⏳"
+            }
+          }
+        }
+      }
+    }
+  },
+  "access_group": {
+    "blacklist": {
+      "description": "Spärrlista",
+      "platform_settings": {
+        "id_blacklist": {
+          "description": "Spärrade sessions-ID:n",
+          "hint": "Sluta bearbeta dessa sessioner. Spärrlistan har högre prioritet än tillåtelselistan, inklusive administratörer."
+        }
+      }
+    },
+    "name": "Åtkomstkontroll",
+    "admins": {
+      "description": "Administratörer",
+      "admins_id": {
+        "description": "Administratörs-ID:n",
+        "hint": "Skicka kommandot /sid till boten för att hämta ID."
+      }
+    },
+    "whitelist": {
+      "description": "Tillåtelselista",
+      "platform_settings": {
+        "enable_id_white_list": {
+          "description": "Aktivera tillåtelselista",
+          "hint": "När detta är aktiverat besvaras endast sessioner som finns i tillåtelselistan."
+        },
+        "id_whitelist": {
+          "description": "ID-lista för tillåtelselista",
+          "hint": "Skicka kommandot /sid till boten för att hämta ID. En tom lista inaktiverar tillåtelselistan."
+        },
+        "id_whitelist_log": {
+          "description": "Logga blockerade meddelanden",
+          "hint": "Logga meddelanden som inte klarar kontrollen mot tillåtelselistan."
+        },
+        "wl_ignore_admin_on_group": {
+          "description": "Administratörers gruppmeddelanden kringgår ID-tillåtelselista"
+        },
+        "wl_ignore_admin_on_friend": {
+          "description": "Administratörers privatmeddelanden kringgår ID-tillåtelselista"
+        }
+      }
+    }
+  },
+  "plugin_group": {
+    "name": "Plugin",
+    "plugin": {
+      "description": "Plugins",
+      "plugin_set": {
+        "description": "Tillgängliga plugins",
+        "hint": "Alla plugins som inte är inaktiverade är aktiverade som standard. Om en plugin är inaktiverad på pluginsidan får val här ingen effekt."
+      }
+    }
+  },
+  "ext_group": {
+    "name": "Tillägg",
+    "segmented_reply": {
+      "description": "Segmenterat svar",
+      "platform_settings": {
+        "segmented_reply": {
+          "enable": {
+            "description": "Aktivera segmenterat svar",
+            "hint": "Skicka svar uppdelade i flera segment."
+          },
+          "only_llm_result": {
+            "description": "Segmentera endast LLM-resultat"
+          },
+          "interval_method": {
+            "description": "Intervallmetod",
+            "hint": "random använder en slumpmässig fördröjning. log beräknar fördröjning utifrån meddelandelängd: $y=log_{log\\_base}(x)$, där x är antal ord och y anges i sekunder."
+          },
+          "interval": {
+            "description": "Slumpmässig intervalltid",
+            "hint": "Format: minimum,maximum (t.ex. 1.5,3.5)"
+          },
+          "log_base": {
+            "description": "Logaritmbas",
+            "hint": "Bas för logaritmiska intervall, standard 2,6. Intervall: 1,0–10,0."
+          },
+          "words_count_threshold": {
+            "description": "Ordgräns för segmenterat svar",
+            "hint": "Ordgräns för segmenterat svar. Endast meddelanden med färre ord än detta antal segmenteras, medan längre meddelanden skickas direkt utan segmentering."
+          },
+          "split_mode": {
+            "description": "Uppdelningsläge",
+            "labels": [
+              "Regex",
+              "Ordlista"
+            ]
+          },
+          "regex": {
+            "description": "Reguljärt uttryck för segmentering",
+            "hint": "Matchar segment i ett meddelande. Till exempel delar `[^。]+。?` vid kinesisk punkt."
+          },
+          "split_words": {
+            "description": "Lista med delningsord",
+            "hint": "Dela upp meddelandet när något av orden i listan påträffas"
+          },
+          "content_cleanup_rule": {
+            "description": "Reguljärt uttryck för innehållsfiltrering",
+            "hint": "Tar bort matchande text från varje segment. Till exempel tar `。$` bort en avslutande kinesisk punkt."
+          }
+        }
+      }
+    },
+    "ltm": {
+      "description": "Kontextmedvetenhet i gruppchatt",
+      "provider_ltm_settings": {
+        "group_icl_enable": {
+          "description": "Infoga gruppchattloggar i kontexten",
+          "hint": "Registrera gruppmeddelanden som inte väcker boten och skicka med dem till modellen när boten aktiveras."
+        },
+        "group_message_max_cnt": {
+          "description": "Max antal meddelanden som infogas i kontexten",
+          "hint": "Maximalt antal meddelanden som skickas med till modellen."
+        },
+        "image_caption": {
+          "description": "Förstå bilder automatiskt",
+          "hint": "Omvandla bildmeddelanden som inte väcker boten till textbeskrivningar. Använd med försiktighet i bildtäta gruppchattar eftersom detta kan medföra höga kostnader."
+        },
+        "image_caption_provider_id": {
+          "description": "Bildbeskrivningsmodell för gruppchatt",
+          "hint": "Används för att förstå bilder som infogas från gruppchattloggar, konfigureras separat från standardmodellen för bildbeskrivning."
+        },
+        "image_caption_prompt": {
+          "description": "Bildbeskrivningsprompt för gruppchatt",
+          "hint": "Påverkar endast bildbeskrivningar i gruppchatthistorik. Det här fältet följer standardprompten för bildbeskrivning tills det redigeras. Rensa fältet för att använda standardprompten igen."
+        },
+        "group_message_history_enable": {
+          "description": "Spara gruppchattmeddelanden permanent",
+          "hint": "Spara alla gruppmeddelanden permanent och låt modellen söka i dem med hjälp av verktyg."
+        },
+        "group_message_history_max_cnt": {
+          "description": "Max antal sparade meddelanden",
+          "hint": "Maximalt antal sparade meddelanden. Äldre meddelanden tas bort när gränsen överskrids."
+        },
+        "active_reply": {
+          "enable": {
+            "description": "Aktivt svar",
+            "hint": "Skicka meddelanden proaktivt vid lämpliga tillfällen."
+          },
+          "method": {
+            "description": "Metod för aktivt svar"
+          },
+          "possibility_reply": {
+            "description": "Svarssannolikhet",
+            "hint": "Värde mellan 0,0 och 1,0"
+          },
+          "whitelist": {
+            "description": "Tillåtelselista för aktivt svar",
+            "hint": "Filtrering med tillåtelselista är inaktiverad när listan är tom. Använd /sid för att hämta ID:n."
+          }
+        }
+      }
+    },
+    "t2i": {
+      "description": "Text-till-bild",
+      "t2i": {
+        "description": "Text-till-bild-utdata",
+        "hint": "Omvandla modellsvar till bilder före sändning för att undvika att fylla chatten."
+      },
+      "t2i_word_threshold": {
+        "description": "Ordgräns för text-till-bild"
+      },
+      "t2i_strategy": {
+        "description": "Strategi för text-till-bild",
+        "hint": "Strategi för text-till-bild. `remote` använder en fjärrtjänst för HTML-rendering, `local` använder PIL för lokal rendering. Vid lokal rendering placerar du en TTF-teckensnittsfil med namnet 'font.ttf' i katalogen data/ för att anpassa teckensnittet."
+      },
+      "t2i_endpoint": {
+        "description": "API-slutpunkt för text-till-bild-tjänst",
+        "hint": "Använder API-tjänsten för AstrBot om fältet lämnas tomt"
+      },
+      "t2i_template": {
+        "description": "Anpassad mall för text-till-bild",
+        "hint": "När detta är aktiverat kan du anpassa HTML-mallar för text-till-bild-rendering."
+      },
+      "t2i_active_template": {
+        "description": "Aktiv renderingsmall för text-till-bild",
+        "hint": "Det här värdet hanteras på sidan för text-till-bild-mallar."
+      }
+    }
+  },
+  "system_group": {
+    "name": "System",
+    "system": {
+      "description": "Systeminställningar",
+      "log_level": {
+        "description": "Loggnivå i konsolen",
+        "hint": "Loggnivå för utdata i konsolen."
+      },
+      "log_file_enable": {
+        "description": "Aktivera filloggning",
+        "hint": "Skriv loggar till en fil utöver konsolen."
+      },
+      "log_file_path": {
+        "description": "Sökväg till loggfil",
+        "hint": "Relativa sökvägar tolkas från datakatalogen, t.ex. logs/astrbot.log; absoluta sökvägar stöds också."
+      },
+      "log_file_max_mb": {
+        "description": "Maximal loggfilstorlek (MB)",
+        "hint": "Rotera loggfilen när storleken överskrids; standard 20 MB."
+      },
+      "temp_dir_max_size": {
+        "description": "Storleksgräns för temporär katalog (MB)",
+        "hint": "Begränsar den totala storleken på data/temp i MB. Systemet kontrollerar var 10:e minut och tar bort de äldsta filerna först för att frigöra cirka 30 % av aktuell storlek när gränsen överskrids."
+      },
+      "trace_enable": {
+        "description": "Aktivera spårningsinspelning",
+        "hint": "Spåra varje användarkommando och AI-anrop."
+      },
+      "trace_db_path": {
+        "description": "Sökväg till spårningsdatabas",
+        "hint": "Relativa sökvägar utgår från datakatalogen, till exempel logs/traces.db. Absoluta sökvägar stöds också."
+      },
+      "trace_db_max_mb": {
+        "description": "Kapacitetsgräns för spårningsdatabas (MB)",
+        "hint": "Standard: 80 MB. Värden under 32 MB använder 32 MB. Äldre data rensas automatiskt när storleken överskrids."
+      },
+      "trace_retention_days": {
+        "description": "Lagringstid för spårning (dagar)",
+        "hint": "Standard: 7 dagar. Äldre data rensas när antingen lagringstiden eller kapacitetsgränsen nås."
+      },
+      "pip_install_arg": {
+        "description": "Ytterligare pip-installationsargument",
+        "hint": "Vid installation av pluginberoenden används pip-verktyget i Python. Extra argument kan anges här, till exempel `--break-system-package`. TLS-certifikat för PyPI-indexet verifieras som standard; för speglar med självsignerade certifikat eller privat CA skickar du med `--cert <CA bundle path>` (rekommenderas) eller lägger uttryckligen till `--trusted-host <host>`."
+      },
+      "pypi_index_url": {
+        "description": "URL till PyPI-arkiv",
+        "hint": "URL till PyPI-arkiv för installation av Python-beroenden. Standard är [https://mirrors.aliyun.com/pypi/simple/](https://mirrors.aliyun.com/pypi/simple/)"
+      },
+      "callback_api_base": {
+        "description": "Externt åtkomlig API-adress för återanrop",
+        "hint": "Externa tjänster kan behöva komma åt bakgrundstjänsten i AstrBot via återanropslänkar som AstrBot genererar (t.ex. länkar för filnedladdning). Eftersom AstrBot inte automatiskt kan avgöra den externt åtkomliga värdadressen i driftsättningsmiljön används denna inställning för att ange hur externa tjänster ska nå adressen till AstrBot. Exempel: [http://localhost:6185](http://localhost:6185), [https://example.com](https://example.com) m.fl."
+      },
+      "disable_metrics": {
+        "description": "Inaktivera programmet för förbättrad användarupplevelse",
+        "hint": "När detta är aktiverat skickar AstrBot inte längre den anonyma användningsdata som används för programmet för förbättrad användarupplevelse."
+      },
+      "dashboard": {
+        "trust_proxy_headers": {
+          "description": "Lita på proxyhuvuden för klient-IP",
+          "hint": "När detta är inaktiverat ignoreras X-Forwarded-For/X-Real-IP och endast anslutningsadressen används."
+        },
+        "auth_rate_limit": {
+          "enable": {
+            "description": "Aktivera anropsgräns för inloggning",
+            "hint": "När detta är inaktiverat begränsas inte antalet anrop till autentiseringsslutpunkter (inloggning, TOTP m.m.)."
+          },
+          "average_interval": {
+            "description": "Genomsnittligt intervall för anropsgräns (sekunder)",
+            "hint": "Minsta genomsnittliga intervall mellan autentiseringsbegäranden. Till exempel innebär 1.0 högst 1 begäran per sekund."
+          },
+          "max_burst": {
+            "description": "Maximal toppbelastning för anropsgräns",
+            "hint": "Maximalt antal tillåtna snabba begäranden i följd. Till exempel tillåter 3 upp till 3 begäranden i en kort topp."
+          }
+        },
+        "ssl": {
+          "enable": {
+            "description": "Aktivera HTTPS för WebUI",
+            "hint": "När detta är aktiverat serveras WebUI direkt över HTTPS."
+          },
+          "cert_file": {
+            "description": "Sökväg till SSL-certifikatfil",
+            "hint": "Sökväg till certifikatfil (PEM). Stöder absoluta och relativa sökvägar (relativt aktuell arbetskatalog)."
+          },
+          "key_file": {
+            "description": "Sökväg till privat SSL-nyckelfil",
+            "hint": "Sökväg till privat nyckelfil (PEM). Stöder absoluta och relativa sökvägar (relativt aktuell arbetskatalog)."
+          },
+          "ca_certs": {
+            "description": "Sökväg till SSL CA-certifikatfil",
+            "hint": "Valfritt. Sökväg till CA-certifikatfil."
+          }
+        },
+        "totp": {
+          "enable": {
+            "description": "Aktivera WebUI-TOTP",
+            "hint": "När detta är aktiverat krävs en TOTP-kod vid inloggning i kontrollpanelen."
+          },
+          "manage": "Hantera",
+          "configuration": "TOTP",
+          "statusPending": "Konfiguration krävs",
+          "statusEnabled": "Aktiverad",
+          "setupRequiredHint": "TOTP är aktiverat men inte konfigurerat ännu. Klicka på Hantera för att slutföra konfigurationen.",
+          "setupTitle": "Konfigurera TOTP",
+          "setupSubtitle": "Skanna den här QR-koden i din autentiseringsapp och ange sedan en verifieringskod.",
+          "setupConfirm": "Verifiera och fortsätt",
+          "activeSubtitle": "Använd den här QR-koden eller hemligheten för att lägga till ytterligare en autentiseringsenhet.",
+          "rotateTitle": "Rotera TOTP-hemlighet",
+          "rotateSubtitle": "Generera en ny hemlighet och ange sedan en kod från din autentiseringsapp för att bekräfta bytet.",
+          "rotate": "Rotera",
+          "rotateRecovery": "Rotera återställningskod",
+          "rotateConfirm": "Bekräfta rotation",
+          "rotateCancel": "Avbryt",
+          "rotateCode": "Verifieringskod",
+          "rotateCodeHint": "Ange koden från din autentiseringsapp för att bekräfta den nya nyckeln.",
+          "rotateError": "Ogiltig kod, försök igen.",
+          "recoveryTitle": "Återställningskoder",
+          "recoverySubtitle": "Den här återställningskoden visas bara en gång. Spara den innan du fortsätter.",
+          "recoveryWarning": "Om koden förloras kan kontoåtkomsten inte återställas på vanligt sätt.",
+          "recoveryAcknowledge": "Jag har sparat mina återställningskoder",
+          "recoveryClose": "Klar",
+          "disableTitle": "Inaktivera TOTP",
+          "disableSubtitle": "Ange en verifieringskod för att inaktivera tvåfaktorsautentisering.",
+          "disableRecoverySubtitle": "Ange en återställningskod för att inaktivera tvåfaktorsautentisering.",
+          "disableCode": "Verifieringskod",
+          "disableRecoveryCode": "Återställningskod",
+          "disableConfirm": "Inaktivera",
+          "disableCancel": "Avbryt",
+          "disableError": "Verifieringen misslyckades. Försök igen.",
+          "disableUseRecovery": "Kan du inte använda TOTP?",
+          "disableUseCode": "Använd verifieringskod",
+          "configSaveTitle": "Tvåfaktorsverifiering",
+          "configSaveSubtitle": "Ange en verifieringskod för att ändra skyddad konfiguration.",
+          "configSaveRotationHint": "Vid rotation av TOTP-nycklar accepteras både den gamla och den nya verifieringskoden (tillåtet en gång per rotation).",
+          "configSaveCode": "Verifieringskod",
+          "configSaveConfirm": "Fortsätt",
+          "configSaveCancel": "Avbryt",
+          "configSaveError": "Verifieringen misslyckades. Försök igen."
+        }
+      },
+      "timezone": {
+        "description": "Tidszon",
+        "hint": "Tidszonsinställning. Ange ett IANA-tidszonsnamn, till exempel Europe/Stockholm eller Asia/Shanghai. Använder systemets standardtidszon om fältet är tomt. Alla tidszoner finns här: [https://data.iana.org/time-zones/tzdb-2021a/zone1970.tab](https://data.iana.org/time-zones/tzdb-2021a/zone1970.tab)"
+      },
+      "http_proxy": {
+        "description": "HTTP-proxy",
+        "hint": "När detta är aktiverat anges proxyn via miljövariabler. Format: `http://ip:port`"
+      },
+      "no_proxy": {
+        "description": "Adresslista för direktanslutning"
+      }
+    }
+  },
+  "provider_group": {
+    "provider": {
+      "api_key": {
+        "description": "API-nyckel"
+      },
+      "dashscope_api_key": {
+        "description": "DashScope API-nyckel"
+      },
+      "gemini_tts_api_key": {
+        "description": "Gemini API-nyckel"
+      },
+      "genie_onnx_model_dir": {
+        "description": "Katalog för ONNX-modell",
+        "hint": "Sökväg till katalogen som innehåller ONNX-modellfilerna"
+      },
+      "genie_language": {
+        "description": "Språk"
+      },
+      "xai_native_search": {
+        "description": "Aktivera inbyggd sökning",
+        "hint": "När detta är aktiverat används inbyggd Live Search i xAI Chat Completions för webbsökningar (debiteras efter användning). Gäller endast xAI-leverantörer."
+      },
+      "rerank_api_base": {
+        "description": "Bas-URL för omrankningsmodellens API",
+        "hint": "Den fullständiga begärans-URL:en bildas genom att kombinera bas-URL:en med ett sökvägssuffix (standard /v1/rerank)."
+      },
+      "rerank_api_suffix": {
+        "description": "Sökvägssuffix för API-URL",
+        "hint": "Sökväg som läggs till efter base_url, t.ex. /v1/rerank. Lämna tomt för att inaktivera automatiskt tillägg."
+      },
+      "rerank_api_key": {
+        "description": "API-nyckel",
+        "hint": "Lämna tomt om ingen API-nyckel krävs."
+      },
+      "rerank_model": {
+        "description": "Namn på omrankningsmodell"
+      },
+      "return_documents": {
+        "description": "Returnera källdokument i omrankningsresultat",
+        "hint": "Standard är false för att minska nätverkstrafiken."
+      },
+      "instruct": {
+        "description": "Anpassad uppgiftsbeskrivning för omrankning",
+        "hint": "Gäller endast för qwen3-rerank-modeller. Rekommenderas att skrivas på engelska."
+      },
+      "nvidia_rerank_api_base": {
+        "description": "Bas-URL för API"
+      },
+      "nvidia_rerank_api_key": {
+        "description": "API-nyckel"
+      },
+      "nvidia_rerank_model": {
+        "description": "Namn på omrankningsmodell",
+        "hint": "Se dokumentationen från NVIDIA för modellnamnet."
+      },
+      "nvidia_rerank_model_endpoint": {
+        "description": "Anpassad modellslutpunkt",
+        "hint": "Anpassat URL-suffix för slutpunkten, standard är /reranking."
+      },
+      "nvidia_rerank_truncate": {
+        "description": "Strategi för texttrunkering",
+        "hint": "Om indata ska trunkeras för att rymmas inom modellens maximala kontextlängd när indatatexten är för lång."
+      },
+      "tei_rerank_truncate": {
+        "description": "Trunkera lång text",
+        "hint": "Om indata automatiskt ska trunkeras när den överstiger modellens maximala kontextlängd. Kräver Trunkeringsriktning när detta är aktiverat."
+      },
+      "tei_rerank_truncation_direction": {
+        "description": "Trunkeringsriktning",
+        "hint": "Välj att trunkera från vänster eller höger sida av texten. Gäller endast när Trunkera lång text är True."
+      },
+      "tei_rerank_raw_scores": {
+        "description": "Returnera råa poäng",
+        "hint": "Om True returneras modellens råa logitpoäng (som kan vara negativa) utan sigmoidnormalisering. Standard är False."
+      },
+      "tei_rerank_return_text": {
+        "description": "Returnera dokumenttext i resultat",
+        "hint": "Om True innehåller varje resultat den ursprungliga dokumenttexten. Standard är False för att minska nätverkstrafiken."
+      },
+      "launch_model_if_not_running": {
+        "description": "Starta modellen automatiskt om den inte körs",
+        "hint": "Försök starta modellen automatiskt om den inte körs i Xinference. Rekommenderas att inaktiveras i produktion."
+      },
+      "modalities": {
+        "description": "Modellfunktioner",
+        "hint": "Modaliteter som stöds av modellen. Avmarkera Bild om modellen inte stöder bilder.",
+        "labels": [
+          "Text",
+          "Bild",
+          "Ljud",
+          "Verktygsanvändning"
+        ]
+      },
+      "custom_headers": {
+        "description": "Anpassade begäranshuvuden",
+        "hint": "Nyckel-värde-par som läggs till här skickas av AstrBot som anpassade HTTP-huvuden till leverantören. Värden måste vara strängar."
+      },
+      "ollama_disable_thinking": {
+        "description": "Inaktivera resonemangsläge",
+        "hint": "Stäng av resonemangsläget i Ollama."
+      },
+      "custom_extra_body": {
+        "description": "Anpassade parametrar i begärans kropp",
+        "hint": "Lägg till extra parametrar som stöds av leverantören (skickas direkt som toppnivånycklar i SDK extra_body; bädda inte in dem i ett extra extra_body-objekt). Obs: OpenAI-kompatibla slutpunkter (inklusive Gemini_OpenAI_API) stöder inte inbyggda safety_settings för Gemini; använd den inbyggda leverantören Google Gemini för fullständig kontroll över resonemang och säkerhet.",
+        "template_schema": {
+          "reasoning_effort": {
+            "description": "Resonemangsnivå",
+            "hint": "Vilka nivåer som stöds varierar mellan modeller, och vissa alternativ kan sakna effekt.",
+            "name": "Resonemangsnivå"
+          }
+        }
+      },
+      "gpt_weights_path": {
+        "description": "Sökväg till GPT-modellfil",
+        "hint": "Filen .ckpt. Ange en absolut sökväg utan citattecken. Lämna tomt för att använda den inbyggda SoVITS-modellen i GPT_SoVITS (det rekommenderas att ändra standardvärden i GPT_SoVITS)."
+      },
+      "sovits_weights_path": {
+        "description": "Sökväg till SoVITS-modellfil",
+        "hint": "Filen .pth. Ange en absolut sökväg utan citattecken. Lämna tomt för att använda den inbyggda SoVITS-modellen i GPT_SoVITS (det rekommenderas att ändra standardvärden i GPT_SoVITS)."
+      },
+      "gsv_default_parms": {
+        "description": "Standardparametrar för GPT_SoVITS",
+        "hint": "Sökväg till referensljudfil och text är obligatoriska; övriga parametrar är valfria.",
+        "gsv_ref_audio_path": {
+          "description": "Sökväg till referensljudfil",
+          "hint": "Obligatoriskt! Ange en absolut sökväg utan citattecken."
+        },
+        "gsv_prompt_text": {
+          "description": "Text för referensljud",
+          "hint": "Obligatoriskt! Ange transkriberingen av referensljudet."
+        },
+        "gsv_prompt_lang": {
+          "description": "Språk för referensljudets text",
+          "hint": "Språket för referensljudets text; standard är kinesiska."
+        },
+        "gsv_aux_ref_audio_paths": {
+          "description": "Sökvägar till extra referensljudfiler",
+          "hint": "Extra referensljudfiler; valfritt."
+        },
+        "gsv_text_lang": {
+          "description": "Textspråk",
+          "hint": "Standard är kinesiska."
+        },
+        "gsv_top_k": {
+          "description": "Talvariation",
+          "hint": ""
+        },
+        "gsv_top_p": {
+          "description": "Tröskelvärde för kärnsampling",
+          "hint": ""
+        },
+        "gsv_temperature": {
+          "description": "Talslumpmässighet",
+          "hint": ""
+        },
+        "gsv_text_split_method": {
+          "description": "Metod för textuppdelning",
+          "hint": "Alternativ: `cut0` ingen uppdelning, `cut1` dela var 4:e mening, `cut2` dela var 50:e tecken, `cut3` dela vid kinesisk punkt, `cut4` dela vid engelsk punkt, `cut5` dela vid skiljetecken."
+        },
+        "gsv_batch_size": {
+          "description": "Batchstorlek",
+          "hint": ""
+        },
+        "gsv_batch_threshold": {
+          "description": "Batchtröskel",
+          "hint": ""
+        },
+        "gsv_split_bucket": {
+          "description": "Dela upp text i grupper för parallell bearbetning",
+          "hint": ""
+        },
+        "gsv_speed_factor": {
+          "description": "Uppspelningshastighet för tal",
+          "hint": "1 är originalhastigheten."
+        },
+        "gsv_fragment_interval": {
+          "description": "Intervall mellan talsegment",
+          "hint": ""
+        },
+        "gsv_streaming_mode": {
+          "description": "Aktivera strömmande läge",
+          "hint": ""
+        },
+        "gsv_seed": {
+          "description": "Slumpfrö",
+          "hint": "För reproducerbara resultat."
+        },
+        "gsv_parallel_infer": {
+          "description": "Kör inferens parallellt",
+          "hint": ""
+        },
+        "gsv_repetition_penalty": {
+          "description": "Upprepningsstraff",
+          "hint": ""
+        },
+        "gsv_media_type": {
+          "description": "Utdataformat för media",
+          "hint": "Rekommenderat: wav"
+        }
+      },
+      "embedding_dimensions": {
+        "description": "Inbäddningsdimensioner",
+        "hint": "Vektordimensioner för inbäddning. Kan behöva anpassas per modell; se modelldokumentationen. Måste vara korrekt, annars fungerar inte vektordatabasen."
+      },
+      "embedding_dimensions_mode": {
+        "description": "Läge för inbäddningsdimensioner",
+        "hint": "Styr om parametern dimensions ska skickas i OpenAI-kompatibla inbäddningsbegäranden. auto skickar den endast för officiella OpenAI embedding-3-modeller; använd always när ett kompatibelt API stöder den, eller never när parametern avvisas."
+      },
+      "embedding_model": {
+        "description": "Inbäddningsmodell",
+        "hint": "Namn på inbäddningsmodell."
+      },
+      "embedding_api_key": {
+        "description": "API-nyckel"
+      },
+      "embedding_api_base": {
+        "description": "Bas-URL för API"
+      },
+      "openai_embedding": {
+        "hint": "Om testet misslyckas kan du prova att lägga till /v1 i slutet för vissa OpenAI API-versioner."
+      },
+      "gemini_embedding": {
+        "hint": "Gemini Embedding kräver inte att du lägger till /v1beta manuellt."
+      },
+      "dashscope_embedding": {
+        "hint": "Aliyun DashScope Embedding. Standard bas-URL: https://dashscope.aliyuncs.com/api/v1."
+      },
+      "volcengine_embedding": {
+        "hint": "Volcengine Embedding, standardadressen är https://ark.cn-beijing.volces.com/api/v3. Agent Plan är https://ark.cn-beijing.volces.com/api/plan/v3."
+      },
+      "volcengine_cluster": {
+        "description": "Volcengine-kluster",
+        "hint": "För röstkloningsmodeller, välj volcano_icl eller volcano_icl_concurr; standard är volcano_tts."
+      },
+      "volcengine_voice_type": {
+        "description": "Volcengine-röst",
+        "hint": "Ange röst-ID (Voice_type)."
+      },
+      "volcengine_speed_ratio": {
+        "description": "Talhastighet",
+        "hint": "Talhastighet, intervall 0,2 till 3,0, standard 1,0."
+      },
+      "volcengine_volume_ratio": {
+        "description": "Volym",
+        "hint": "Volym, intervall 0,0 till 2,0, standard 1,0."
+      },
+      "azure_tts_voice": {
+        "description": "Röststil",
+        "hint": "API-röstnamn"
+      },
+      "azure_tts_style": {
+        "description": "Stil",
+        "hint": "En röstspecifik talstil. Kan uttrycka känslor som glad, empatisk och lugn."
+      },
+      "azure_tts_role": {
+        "description": "Roll (valfritt)",
+        "hint": "Rollspel för tal. Rösten kan efterlikna olika åldrar och kön utan att byta röstnamn. Till exempel kan en mansröst höja tonläget för att likna en kvinnoröst, men röstnamnet förblir oförändrat. Om rollen saknas eller inte stöds ignoreras attributet."
+      },
+      "azure_tts_rate": {
+        "description": "Talhastighet",
+        "hint": "Styr talhastigheten. Du kan tillämpa hastigheten på ord- eller meningsnivå. Hastigheten bör vara 0,5x till 2x av originalljudet."
+      },
+      "azure_tts_volume": {
+        "description": "Talvolym",
+        "hint": "Styr volymnivån. Du kan tillämpa ändringar på meningsnivå. Ange 0,0 till 100,0 (tyst till högt, t.ex. 75). Standard är 100,0."
+      },
+      "azure_tts_region": {
+        "description": "API-region",
+        "hint": "Region där Azure TTS bearbetar data. Se https://learn.microsoft.com/zh-cn/azure/ai-services/speech-service/regions"
+      },
+      "azure_tts_subscription_key": {
+        "description": "Prenumerationsnyckel för tjänsten",
+        "hint": "Prenumerationsnyckel för Azure TTS (inte en token)."
+      },
+      "dashscope_tts_voice": {
+        "description": "Röst"
+      },
+      "dashscope_tts_websocket_url": {
+        "description": "WebSocket-slutpunkt",
+        "hint": "Valfritt. Fyll i när du använder en Qwen-Audio-TTS-modell. Lämna tomt för att använda standardadressen i DashScope SDK. Ange en fullständig WebSocket-URL, till exempel wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference, och ersätt {WorkspaceId} med ditt faktiska arbetsyte-ID."
+      },
+      "gm_resp_image_modal": {
+        "description": "Aktivera bildmodalitet",
+        "hint": "När detta är aktiverat kan svar innehålla bilder. Kräver modellstöd, annars uppstår fel. Se webbplatsen för Google Gemini för modeller som stöds. Tips: om du behöver bildgenerering, inaktivera inställningen `Aktivera medlemsigenkänning` för bättre resultat."
+      },
+      "gm_native_search": {
+        "description": "Aktivera inbyggd sökning",
+        "hint": "Endast Gemini 3 och senare modeller stöder att använda detta tillsammans med funktionsverktyg. För Gemini 3 och senare är inbyggd sökning endast tillgänglig på betalplanen; se officiell dokumentation för priser."
+      },
+      "gm_native_coderunner": {
+        "description": "Aktivera inbyggd kodkörare",
+        "hint": "Endast Gemini 3 och senare modeller stöder att använda detta tillsammans med funktionsverktyg."
+      },
+      "gm_url_context": {
+        "description": "Aktivera URL-kontext",
+        "hint": "Endast Gemini 3 och senare modeller stöder att använda detta tillsammans med funktionsverktyg."
+      },
+      "gm_safety_settings": {
+        "description": "Säkerhetsfilter",
+        "hint": "Ange nivå för säkerhetsfiltrering av modellindata. Nivåer: NONE (ingen blockering), HIGH (blockera hög risk), MEDIUM_AND_ABOVE (blockera medelhög risk och uppåt), LOW_AND_ABOVE (blockera låg risk och uppåt). Se dokumentationen för Gemini API.",
+        "harassment": {
+          "description": "Trakasserier",
+          "hint": "Negativa eller skadliga kommentarer"
+        },
+        "hate_speech": {
+          "description": "Hatpropaganda",
+          "hint": "Otrevligt, respektlöst eller stötande innehåll"
+        },
+        "sexually_explicit": {
+          "description": "Sexuellt explicit innehåll",
+          "hint": "Hänvisningar till sexuella handlingar eller annat obscent innehåll"
+        },
+        "dangerous_content": {
+          "description": "Farligt innehåll",
+          "hint": "Innehåll som främjar, uppmuntrar eller hjälper till med skadligt beteende"
+        }
+      },
+      "anth_thinking_config": {
+        "description": "Resonemangskonfiguration",
+        "type": {
+          "description": "Resonemangstyp",
+          "hint": "Ange 'adaptive' för Opus 4.6+ / Sonnet 4.6+ (rekommenderas). Lämna tomt för att använda manuellt budgetläge. Se: https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking"
+        },
+        "budget": {
+          "description": "Resonemangsbudget",
+          "hint": "Parametern thinking.budget_tokens för Anthropic. Måste vara >= 1024. Används endast när typen är tom. Utfasad i Opus 4.6 / Sonnet 4.6. Se: https://platform.claude.com/docs/en/build-with-claude/extended-thinking"
+        },
+        "effort": {
+          "description": "Ansträngningsnivå",
+          "hint": "Styr resonemangsdjupet när typen är 'adaptive'. 'high' är standard. 'max' gäller endast Opus 4.6. Se: https://platform.claude.com/docs/en/build-with-claude/effort"
+        }
+      },
+      "minimax-group-id": {
+        "description": "Användargrupp",
+        "hint": "Synlig under Kontohantering -> Grundläggande information."
+      },
+      "minimax-langboost": {
+        "description": "Målspråk/dialekt",
+        "hint": "Förbättrar igenkänningen för angivna språk/dialekter och höjer talkvaliteten i de fallen."
+      },
+      "minimax-voice-speed": {
+        "description": "Talhastighet",
+        "hint": "Talhastighet för syntes, intervall [0.5, 2], standard 1.0. Högre värde ger snabbare tal."
+      },
+      "minimax-voice-vol": {
+        "description": "Volym",
+        "hint": "Volym för syntes, intervall (0, 10], standard 1.0. Högre värde ger starkare ljud."
+      },
+      "minimax-voice-pitch": {
+        "description": "Tonhöjd",
+        "hint": "Tonhöjd för syntes, intervall [-12, 12], standard 0."
+      },
+      "minimax-is-timber-weight": {
+        "description": "Aktivera blandade röster",
+        "hint": "Aktivera blandning av upp till fyra röster med anpassade vikter. När detta är aktiverat ignoreras inställningar för enskild röst."
+      },
+      "minimax-timber-weight": {
+        "description": "Blandade röster",
+        "hint": "Blandade röster och deras vikter. Upp till fyra röster, heltalsvikter i [1, 100]. Hämta förinställningar och mallar från den officiella API TTS-felsökningskonsolen. Måste vara en JSON-sträng; kontrollera konsolen för att bekräfta tolkningen. Se standardvärden och den officiella kodförhandsvisningen för struktur."
+      },
+      "minimax-voice-id": {
+        "description": "Enskild röst",
+        "hint": "ID för enskild röst; se officiell dokumentation."
+      },
+      "minimax-voice-emotion": {
+        "description": "Känsla",
+        "hint": "Styr känslouttrycket i det syntetiserade talet. Vid auto väljs känsla utifrån texten."
+      },
+      "minimax-voice-latex": {
+        "description": "Läs upp LaTeX-formler",
+        "hint": "Läs upp LaTeX-formler, men se till att indatatexten är formaterad enligt officiella krav."
+      },
+      "minimax-voice-english-normalization": {
+        "description": "Engelsk textnormalisering",
+        "hint": "Förbättrar uppläsning av tal men ökar latensen något."
+      },
+      "rag_options": {
+        "description": "RAG-alternativ",
+        "hint": "Inställningar för hämtning ur kunskapsbas, valfritt. Stöds endast för agentapptyper (agentappar, inklusive RAG-appar). För Bailian-appar inaktiverar detta flerstegskonversationer.",
+        "pipeline_ids": {
+          "description": "ID-lista för kunskapsbaser",
+          "hint": "Hämta alla dokument i angivna kunskapsbaser. Gå till https://bailian.console.aliyun.com/ Data Apps -> Knowledge Index för att skapa och hämta ID:n."
+        },
+        "file_ids": {
+          "description": "ID:n för ostrukturerade dokument",
+          "hint": "Hämta angivna ostrukturerade dokument. Gå till https://bailian.console.aliyun.com/ Data Management för att skapa och hämta ID:n."
+        },
+        "output_reference": {
+          "description": "Visa referenser till kunskapsbas/dokument",
+          "hint": "Lägg till referenskällor i slutet av varje svar. Standard är False."
+        }
+      },
+      "sensevoice_hint": {
+        "description": "Driftsätt SenseVoice",
+        "hint": "Installera funasr, funasr_onnx, torchaudio, torch, modelscope och jieba före aktivering (CPU som standard, cirka 1 GB nedladdning), samt installera ffmpeg. Annars fungerar inte STT."
+      },
+      "is_emotion": {
+        "description": "Känsloigenkänning",
+        "hint": "Aktivera känsloigenkänning. happy | sad | angry | neutral | fearful | disgusted | surprised | unknown"
+      },
+      "stt_model": {
+        "description": "Modellnamn",
+        "hint": "Modellnamn på modelscope. Standard: iic/SenseVoiceSmall."
+      },
+      "variables": {
+        "description": "Fasta indatavariabler för arbetsflöde",
+        "hint": "Valfritt. Fasta indatavariabler används som indata till arbetsflödet. Du kan också ange variabler dynamiskt med /set i chatten. Vid namnkonflikt har dynamiska inställningar företräde."
+      },
+      "dashscope_app_type": {
+        "description": "Apptyp",
+        "hint": "Bailian-apptyp."
+      },
+      "timeout": {
+        "description": "Tidsgräns",
+        "hint": "Tidsgräns i sekunder."
+      },
+      "openai-tts-voice": {
+        "description": "Röst",
+        "hint": "OpenAI TTS-röst. Standardvärden för OpenAI: 'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'."
+      },
+      "stepfun-tts-voice": {
+        "description": "Röst-ID"
+      },
+      "deepseek-tts-voice": {
+        "description": "Röst",
+        "hint": "DeepSeek TTS-röst. Motsvarande voice_id skickas till API:et.",
+        "labels": [
+          "Stella (kvinna, standard)",
+          "Tide (man)"
+        ]
+      },
+      "deepseek-tts-filter-markdown": {
+        "description": "Filtrera Markdown",
+        "hint": "Ta bort Markdown-formatering före talsyntes. Aktiverat som standard."
+      },
+      "elevenlabs-tts-voice-id": {
+        "description": "Röst-ID",
+        "hint": "ElevenLabs röst-ID. Bläddra och kopiera röst-ID:n på https://elevenlabs.io/app/voice-library. Standard 'JBFqnCBsd6RMkjVDRZzb' (George)."
+      },
+      "elevenlabs-tts-output-format": {
+        "description": "Utdataformat",
+        "hint": "Utdataformat för ljud, t.ex. 'mp3_44100_128', 'mp3_22050_32', 'wav_44100' eller 'opus_48000_128'. Råa PCM/u-law/a-law-format stöds inte. Standard 'mp3_44100_128'."
+      },
+      "elevenlabs-tts-stability": {
+        "description": "Stabilitet",
+        "hint": "Röststabilitet, intervall [0, 1]. Högre värde ger jämnare tal, lägre värde ger mer uttrycksfullhet. Lämna tomt för serverns standardvärde."
+      },
+      "elevenlabs-tts-similarity-boost": {
+        "description": "Likhetsförstärkning",
+        "hint": "Hur nära resultatet matchar originalrösten, intervall [0, 1]. Lämna tomt för serverns standardvärde."
+      },
+      "elevenlabs-tts-style": {
+        "description": "Stilförstärkning",
+        "hint": "Stilförstärkning för rösten, intervall [0, 1]. Högre värden ökar latensen. Lämna tomt för serverns standardvärde."
+      },
+      "elevenlabs-tts-use-speaker-boost": {
+        "description": "Talarförstärkning",
+        "hint": "Förstärker likheten med originaltalaren. Kan öka latensen något."
+      },
+      "mimo-tts-voice": {
+        "description": "Röst",
+        "hint": "Röstnamn för MiMo TTS. Värden som stöds inkluderar 'mimo_default', 'default_en' och 'default_zh'."
+      },
+      "mimo-tts-format": {
+        "description": "Utdataformat",
+        "hint": "Ljudformat som genereras av MiMo TTS. Värden som stöds: 'wav', 'mp3' och 'pcm'."
+      },
+      "mimo-tts-style-prompt": {
+        "description": "Stilprompt",
+        "hint": "Läggs före måltexten för syntes som en <style>...</style>-tagg för att styra hastighet, känsla, karaktär eller stil, till exempel glad, snabbare, Sun Wukong eller viskande. Valfritt."
+      },
+      "mimo-tts-dialect": {
+        "description": "Dialekt",
+        "hint": "Kombineras med stilprompten inuti den inledande <style>...</style>-taggen, till exempel nordöstlig mandarin, sichuandialekt, henandialekt eller kantonesiska. Valfritt."
+      },
+      "mimo-tts-seed-text": {
+        "description": "Starttext",
+        "hint": "Skickas som ett valfritt användarmeddelande för att styra ton och talstil. Läggs inte till i måltexten för syntes."
+      },
+      "fishaudio-tts-character": {
+        "description": "Karaktär",
+        "hint": "Karaktär för Fishaudio TTS. Standard är Klee. Fler roller: https://fish.audio/zh-CN/discovery"
+      },
+      "fishaudio-tts-reference-id": {
+        "description": "Referens-ID",
+        "hint": "Referensmodell-ID för Fishaudio TTS (valfritt). Om det anges används modell-ID:t direkt i stället för att söka efter rollnamn. Exempel: 626bb6d3f3364c9cbc3aa6a67300a664. Fler modeller: https://fish.audio/zh-CN/discovery; öppna en modells detaljsida för att kopiera dess modell-ID."
+      },
+      "fishaudio-tts-format": {
+        "description": "Ljudformat",
+        "hint": "Ljudformat som returneras av FishAudio TTS. Standard är wav för bakåtkompatibilitet; mp3 rekommenderas för längre tal för att avsevärt minska filstorlek och överföringstid."
+      },
+      "fishaudio-tts-mp3-bitrate": {
+        "description": "MP3-bithastighet (kbps)",
+        "hint": "Gäller endast när ljudformatet är inställt på mp3. Stöder 64, 128 eller 192 kbps (standard: 128)."
+      },
+      "whisper_hint": {
+        "description": "Anteckningar för lokal Whisper-driftsättning",
+        "hint": "Installera biblioteket openai-whisper före aktivering (NVIDIA-användare laddar ner ca 2 GB, främst för torch och cuda; CPU-användare laddar ner ca 1 GB), samt installera ffmpeg. Annars fungerar inte STT."
+      },
+      "whisper_device": {
+        "description": "Inferensenhet",
+        "hint": "Inferensenhet för Whisper. Apple Silicon kan använda mps; övriga miljöer bör använda cpu. Om mps väljs men inte är tillgängligt faller AstrBot tillbaka på cpu."
+      },
+      "id": {
+        "description": "ID"
+      },
+      "type": {
+        "description": "Leverantörskategori"
+      },
+      "provider_type": {
+        "description": "Funktionstyp för leverantör"
+      },
+      "enable": {
+        "description": "Aktivera"
+      },
+      "key": {
+        "description": "API-nyckel"
+      },
+      "api_base": {
+        "description": "Bas-URL för API"
+      },
+      "total_timeout": {
+        "description": "Total tidsgräns",
+        "hint": "Total tidsgräns i sekunder för en beslutsbegäran, inklusive väntan på samtidighetsplats, återförsök och backoff; standard 5 sekunder."
+      },
+      "max_concurrency": {
+        "description": "Maximal samtidighet",
+        "hint": "Maximalt antal samtidiga beslutsbegäranden för den här leverantören; standard 4."
+      },
+      "proxy": {
+        "description": "Proxyadress",
+        "hint": "HTTP/HTTPS-proxy-URL, t.ex. http://127.0.0.1:7890. Gäller endast API-begäranden för den här leverantören och påverkar inte internt nätverk i Docker."
+      },
+      "model": {
+        "description": "Modell-ID",
+        "hint": "Modellnamn, t.ex. gpt-4o-mini, deepseek-chat."
+      },
+      "max_context_tokens": {
+        "description": "Storlek på modellens kontextfönster",
+        "hint": "Maximalt antal tillåtna kontext-tokens. Får inte överstiga modellens maximala kontextlängd."
+      },
+      "dify_api_key": {
+        "description": "API-nyckel",
+        "hint": "Dify API-nyckel. Det här fältet är obligatoriskt."
+      },
+      "dify_api_base": {
+        "description": "Bas-URL för API",
+        "hint": "Bas-URL för Dify API. Standard: https://api.dify.ai/v1"
+      },
+      "dify_api_type": {
+        "description": "Dify-apptyp",
+        "hint": "Dify API-typ. Enligt dokumentationen för Dify stöds typerna chat, chatflow, agent och workflow."
+      },
+      "dify_workflow_output_key": {
+        "description": "Utdatavariabel för Dify-arbetsflöde",
+        "hint": "Namn på utdatavariabel för Dify-arbetsflöde. Används endast när apptypen är workflow. Standard: astrbot_wf_output."
+      },
+      "dify_query_input_key": {
+        "description": "Indatavariabel för prompt",
+        "hint": "Namn på indatavariabel för meddelandetexten. Standard: astrbot_text_query."
+      },
+      "coze_api_key": {
+        "description": "Coze API-nyckel",
+        "hint": "Coze API-nyckel för åtkomst till tjänster i Coze."
+      },
+      "bot_id": {
+        "description": "Bot-ID",
+        "hint": "Coze bot-ID som du får efter att ha skapat en bot på Coze-plattformen."
+      },
+      "coze_api_base": {
+        "description": "Bas-URL för API",
+        "hint": "Bas-URL för Coze API. Standard: https://api.coze.cn"
+      },
+      "deerflow_api_base": {
+        "description": "Bas-URL för API",
+        "hint": "API-gateway-URL för DeerFlow. Standard: http://127.0.0.1:2026"
+      },
+      "deerflow_api_key": {
+        "description": "DeerFlow API-nyckel",
+        "hint": "Valfritt. Fyll i detta om din DeerFlow-gateway skyddas med Bearer-autentisering."
+      },
+      "deerflow_auth_header": {
+        "description": "Authorization-huvud",
+        "hint": "Valfritt. Anpassat värde för Authorization-huvud; har företräde framför DeerFlow API-nyckel."
+      },
+      "deerflow_assistant_id": {
+        "description": "Assistent-ID",
+        "hint": "LangGraph assistant_id, standard är lead_agent."
+      },
+      "deerflow_model_name": {
+        "description": "Åsidosättning av modellnamn",
+        "hint": "Valfritt. Åsidosätter standardmodellen i DeerFlow (mappas mot runtime-kontexten model_name)."
+      },
+      "deerflow_thinking_enabled": {
+        "description": "Aktivera resonemangsläge"
+      },
+      "deerflow_plan_mode": {
+        "description": "Aktivera planeringsläge",
+        "hint": "Mappas mot is_plan_mode i DeerFlow."
+      },
+      "deerflow_subagent_enabled": {
+        "description": "Aktivera underagent",
+        "hint": "Mappas mot subagent_enabled i DeerFlow."
+      },
+      "deerflow_max_concurrent_subagents": {
+        "description": "Max antal samtidiga underagenter",
+        "hint": "Mappas mot max_concurrent_subagents i DeerFlow. Gäller endast när underagent är aktiverad. Standard: 3."
+      },
+      "deerflow_recursion_limit": {
+        "description": "Rekursionsgräns",
+        "hint": "Mappas mot recursion_limit i LangGraph."
+      },
+      "auto_save_history": {
+        "description": "Konversationshistorik hanteras av Coze",
+        "hint": "När detta är aktiverat hanterar Coze konversationshistoriken. Den lokalt sparade kontexten i AstrBot får då ingen effekt (skrivskyddad) och åtgärder på kontexten i AstrBot tillämpas inte. Om detta inaktiveras hanterar AstrBot kontexten."
+      }
+    }
+  },
+  "help": {
+    "documentation": "Officiell dokumentation",
+    "support": "Gå med i supportgruppen",
+    "helpText": "Förstår du inte konfigurationen? Se {documentation} eller {support}.",
+    "helpPrefix": "Förstår du inte konfigurationen? Se",
+    "helpMiddle": "eller",
+    "helpSuffix": "."
+  }
+}

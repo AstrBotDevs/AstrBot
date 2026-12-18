@@ -1,0 +1,212 @@
+{
+  "title": "Leverantörer",
+  "subtitle": "Chattmodeller kan konfigureras under \"Chattkomplettering\". Dessutom innehåller \"Agentkörare\" integrationer med tredjepartstjänster som Dify, Coze och Alibaba Bailian (DashScope).",
+  "providers": {
+    "title": "Tjänsteleverantörer",
+    "settings": "Inställningar",
+    "addProvider": "Lägg till leverantör",
+    "deleteProvider": "Ta bort leverantör",
+    "selectHint": "Välj en leverantör",
+    "providerType": "Leverantörstyp",
+    "tabs": {
+      "all": "Alla",
+      "chatCompletion": "Chattkomplettering",
+      "decision": "Beslut",
+      "speechToText": "Tal till text",
+      "textToSpeech": "Text till tal",
+      "embedding": "Inbäddning",
+      "rerank": "Omrankning"
+    },
+    "empty": {
+      "all": "Inga tjänsteleverantörer tillgängliga, klicka på Lägg till leverantör för att lägga till en",
+      "typed": "Inga tillgängliga tjänsteleverantörer av typen {type}, klicka på Lägg till leverantör för att lägga till en"
+    },
+    "description": {
+      "openai": "Stöder alla leverantörer med OpenAI-kompatibelt API.",
+      "kimi_code": "Dedikerad integration för Kimi CodingPlan / Kimi Code med en anpassad adapter för Anthropic API.",
+      "opencode_go": "Prenumerationsintegration för OpenCode Go. Modeller hämtas dynamiskt från Go API och textbegäranden använder slutpunkten OpenAI Chat Completions.",
+      "vllm_rerank": "Stöder även Jina AI, Cohere, PPIO och andra leverantörer.",
+      "default": ""
+    },
+    "decisionHints": {
+      "apiBase": "Slutpunkt för System One. /systemone läggs till på bas-URL:er; avsluta URL:en med / för att använda den exakt som angiven.",
+      "model": "Modell-ID för System One, till exempel jev-latest, jev-preview eller leverantörens modellnamn.",
+      "customHeaders": "HTTP-huvuden som AstrBot lägger till i beslutsbegäranden."
+    },
+    "openaiDecisionHints": {
+      "apiBase": "API-bas-URL för OpenAI, som standard https://api.openai.com/v1. /decisions läggs till om URL:en inte redan slutar med det.",
+      "model": "OpenAI Decisions stöder för närvarande gpt-6-luna."
+    },
+    "deepseekTtsHints": {
+      "apiBase": "API-bas-URL för DeepSeek TTS, som standard https://api.deepseek.com/v1. /tools/tts läggs till automatiskt; lägg inte till ytterligare ett /v1."
+    },
+    "deepseekSttHints": {
+      "apiBase": "API-bas-URL för DeepSeek STT, som standard https://api.deepseek.com/v1. /tools/asr läggs till automatiskt; lägg inte till ytterligare ett /v1."
+    },
+    "stepfunTtsHints": {
+      "model": "Modell-ID för StepFun TTS. Standard är stepaudio-3-tts.",
+      "apiBase": "Använd https://api.stepfun.com/v1 för Kina-API:t (standard) eller https://api.stepfun.ai/v1 för det internationella API:t. För Step Plan använder du https://api.stepfun.com/step_plan/v1 i Kina eller https://api.stepfun.ai/step_plan/v1 internationellt. AstrBot lägger till /audio/speech."
+    }
+  },
+  "availability": {
+    "title": "Leverantörstillgänglighet",
+    "subtitle": "Avgörs genom att testa modellens konversationstillgänglighet, vilket kan medföra API-kostnader",
+    "refresh": "Uppdatera status",
+    "noData": "Klicka på \"Uppdatera status\" för att kontrollera leverantörernas tillgänglighet",
+    "available": "Tillgänglig",
+    "unavailable": "Otillgänglig",
+    "pending": "Väntar...",
+    "errorMessage": "Felmeddelande",
+    "test": "Testa"
+  },
+  "logs": {
+    "title": "Tjänsteloggar",
+    "expand": "Expandera",
+    "collapse": "Fäll ihop"
+  },
+  "dialogs": {
+    "addProvider": {
+      "title": "Tjänsteleverantör",
+      "tabs": {
+        "basic": "Grundläggande",
+        "decision": "Beslut",
+        "speechToText": "Tal till text",
+        "textToSpeech": "Text till tal",
+        "embedding": "Inbäddning",
+        "rerank": "Omrankning"
+      },
+      "noTemplates": "Inga leverantörsmallar av den här typen är tillgängliga"
+    },
+    "config": {
+      "addTitle": "Lägg till",
+      "editTitle": "Redigera",
+      "provider": "Tjänsteleverantör",
+      "cancel": "Avbryt",
+      "save": "Spara"
+    },
+    "settings": {
+      "title": "Inställningar för tjänsteleverantörer",
+      "sessionSeparation": {
+        "title": "Aktivera sessionsisolering för leverantörer",
+        "description": "Olika sessioner kan oberoende av varandra välja leverantörer för textgenerering, TTS, STT och andra tjänster."
+      },
+      "close": "Stäng"
+    }
+  },
+  "messages": {
+    "success": {
+      "update": "Uppdaterades!",
+      "add": "Lades till!",
+      "delete": "Togs bort!",
+      "statusUpdate": "Statusen uppdaterades!",
+      "sessionSeparation": "Inställningarna för sessionsisolering uppdaterades"
+    },
+    "error": {
+      "sessionSeparation": "Det gick inte att hämta konfigurationen för sessionsisolering",
+      "fetchStatus": "Det gick inte att hämta status för tjänsteleverantörerna",
+      "testError": "Test misslyckades för {id}: {error}"
+    },
+    "confirm": {
+      "delete": "Vill du ta bort tjänsteleverantören {id}?"
+    }
+  },
+  "providerTypes": {
+    "title": "Leverantörstyper"
+  },
+  "providerSources": {
+    "website": "Webbplats",
+    "setupGuide": "Installationsguide",
+    "selector": {
+      "title": "Ny modelleverantör",
+      "sponsors": "Sponsorer",
+      "sponsorInfoTitle": "Sponsorer för AstrBot",
+      "sponsorInfoBody": "AstrBot är ett fritt open source-projekt som stöds av sponsorer. Vi kan få en mindre intäkt när du använder modellresurser via våra sponsorer. Du är varmt välkommen att stödja oss genom att använda dessa tjänster.",
+      "providers": "Leverantörer",
+      "search": "Sök",
+      "clearSearch": "Rensa sökning",
+      "noResults": "Inga matchande leverantörer"
+    },
+    "title": "Leverantörskällor",
+    "add": "Lägg till",
+    "delete": "Ta bort leverantörskälla",
+    "empty": "Inga leverantörskällor",
+    "selectHint": "Välj en leverantörskälla",
+    "selectCreated": "Välj skapad leverantörskälla",
+    "save": "Spara konfiguration",
+    "saveAndFetchModels": "Spara och hämta modeller",
+    "fetchModels": "Hämta modellista",
+    "getApiKey": "Hämta API-nyckel",
+    "saveSuccess": "Leverantörskällan sparades",
+    "saveError": "Det gick inte att spara leverantörskällan",
+    "deleteConfirm": "Vill du ta bort leverantörskällan {id}? Alla tillhörande modellkonfigurationer tas också bort.",
+    "deleteSuccess": "Leverantörskällan togs bort",
+    "deleteError": "Det gick inte att ta bort leverantörskällan",
+    "enabled": "Aktiverad",
+    "disabled": "Inaktiverad",
+    "advancedConfig": "Avancerad konfiguration...",
+    "fields": {
+      "name": "Namn",
+      "apiKey": "API-nyckel",
+      "baseUrl": "Bas-URL"
+    },
+    "hints": {
+      "id": "ID för leverantörskälla (inte leverantörs-ID)",
+      "key": "API-nyckel för autentisering",
+      "apiBase": "Anpassad API-slutpunkts-URL",
+      "proxy": "HTTP/HTTPS-proxyadress, t.ex. http://127.0.0.1:7890. Påverkar bara API-begäranden från den här leverantören och stör inte det interna nätverket i Docker."
+    },
+    "labels": {
+      "proxy": "Proxy"
+    }
+  },
+  "models": {
+    "reasoningEffort": {
+      "none": "Av",
+      "auto": "Automatisk",
+      "minimal": "Minimal",
+      "low": "Låg",
+      "medium": "Medel",
+      "high": "Hög",
+      "xhigh": "Extra hög",
+      "max": "Max",
+      "ultra": "Ultra"
+    },
+    "title": "Modeller",
+    "available": "Tillgängliga modeller",
+    "configured": "Konfigurerade modeller",
+    "empty": "Inga konfigurerade modeller än. Klicka på \"Hämta modellista\" ovan för att lägga till.",
+    "noModelsFound": "Inga tillgängliga modeller hittades",
+    "fetchError": "Det gick inte att hämta modeller",
+    "addSuccess": "Modellen {model} lades till",
+    "deleteConfirm": "Vill du ta bort modellen {id}?",
+    "deleteSuccess": "Modellen togs bort",
+    "deleteError": "Det gick inte att ta bort modellen",
+    "testSuccess": "Test av modellen {id} godkändes",
+    "testSuccessWithLatency": "Test av modellen {id} godkändes, svarstid {latency} ms",
+    "testError": "Modelltestet misslyckades",
+    "searchPlaceholder": "Sök modeller eller ID",
+    "manualAddButton": "Anpassad modell",
+    "manualDialogTitle": "Lägg till anpassad modell",
+    "manualDialogModelLabel": "Modell-ID (t.ex. gpt-4.1-mini)",
+    "manualDialogPreviewLabel": "Visnings-ID (genereras automatiskt)",
+    "manualDialogPreviewHint": "Genereras som sourceId/modelId",
+    "manualModelRequired": "Ange ett modell-ID",
+    "manualModelExists": "Modellen finns redan",
+    "configure": "Konfigurera",
+    "testButton": "Testa modell",
+    "metadata": {
+      "image": "Bildindata",
+      "audio": "Ljudindata",
+      "toolUse": "Verktygsanvändning",
+      "reasoning": "Resonemang",
+      "context": "{tokens} kontextfönster",
+      "available": "Modellens metadata stöder {capability}",
+      "enabled": "{capability} aktiverat",
+      "supportedDisabled": "Modellens metadata stöder {capability}, men det är inte aktiverat i den här leverantörens modaliteter."
+    },
+    "tooltips": {
+      "providerId": "Leverantörs-ID",
+      "modelId": "Modell-ID"
+    }
+  }
+}

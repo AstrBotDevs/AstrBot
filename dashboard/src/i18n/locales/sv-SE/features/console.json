@@ -1,0 +1,71 @@
+{
+  "title": "Konsol",
+  "hideUserChat": {
+    "label": "Dölj användarchatt",
+    "enabled": "Användarchatt dold",
+    "disabled": "Dölj användarchatt"
+  },
+  "search": {
+    "label": "Sök i loggar",
+    "placeholder": "Filtrera loggar med nyckelord"
+  },
+  "fontSize": {
+    "label": "Teckenstorlek i loggar",
+    "decrease": "Minska teckenstorlek",
+    "increase": "Öka teckenstorlek"
+  },
+  "filters": {
+    "title": "Filter",
+    "button": "Filter",
+    "reset": "Återställ",
+    "level": "Loggnivå",
+    "source": "Källa",
+    "allSources": "Alla källor",
+    "core": "Kärna",
+    "plugins": "Plugins",
+    "plugin": "Plugin",
+    "pluginsInLogs": "Plugins i aktuella loggar",
+    "pluginsInLogsHint": "Listan hämtas från aktuella loggar, inte från installerade plugins",
+    "platform": "Botplattform",
+    "allPlatforms": "Alla plattformar",
+    "unscopedPlatform": "System / Oavgränsat"
+  },
+  "pipInstall": {
+    "button": "Installera pip-paket",
+    "dialogTitle": "Installera pip-paket",
+    "packageLabel": "*Paketnamn, t.ex. llmtuner",
+    "mirrorLabel": "Tvinga PyPI-arkivets URL (valfritt)",
+    "mirrorHint": "Tvinga PyPI-arkivets URL > Konfigurationsobjektet `URL till PyPI-arkiv`",
+    "cancelButton": "Avbryt",
+    "installButton": "Installera",
+    "installSuccess": "Installationen lyckades.",
+    "installFailed": "Installationen misslyckades.",
+    "requestFailed": "Begäran misslyckades."
+  },
+  "exportLogs": {
+    "button": "Exportera diagnostik",
+    "hint": "Exportera loggar, spårningar, konfiguration, pluginstatus och miljöinformation.",
+    "failed": "Det gick inte att exportera diagnostik. Försök igen.",
+    "contents": "Innehåller tillgängliga disk- och roterade loggar, upp till 500 cachade händelser, tillgänglig spårningshistorik, konfiguration för AstrBot, pluginstatus och miljöinformation. Konsolfilter påverkar inte exporten. Befintliga data kan exporteras även om filloggning eller spårning är inaktiverat.",
+    "privacy": "Identifierade lösenord, nycklar och tokens maskeras, och publika IP-adresser får konsekventa alias i hela paketet. Lokala och andra icke-publika adresser behålls. Loggar, spårningar och inställningar kan fortfarande innehålla konversationer, kontoidentifierare eller andra personuppgifter. Granska paketet innan du delar det. Paketet laddas ner lokalt.",
+    "cancel": "Avbryt",
+    "redact": "Maskera autentiseringsuppgifter (rekommenderas)",
+    "rawPrivacy": "Maskering är avstängd: paketet behåller ursprungliga lösenord, nycklar, tokens, publika IP-adresser och annan känslig information. Använd bara för privat felsökning med någon du litar på – ladda inte upp det i publika ärenden eller gruppchattar.",
+    "download": "Ladda ner paket",
+    "startTime": "Starttid",
+    "endTime": "Sluttid",
+    "timeRangeHint": "Välj start- och sluttid i webbläsarens lokala tid.",
+    "invalidTimeRange": "Välj giltiga tider. Starttiden får inte vara efter sluttiden.",
+    "timeRange": "Tidsintervall för loggar",
+    "lastHour": "Senaste timmen",
+    "last12Hours": "Senaste 12 timmarna",
+    "lastDay": "Senaste dygnet",
+    "last3Days": "Senaste 3 dagarna",
+    "customRange": "Anpassat",
+    "stillExporting": "Export pågår fortfarande.",
+    "largeExport": "Det finns en stor mängd loggdata. Exporten pågår fortfarande, vänta en stund."
+  },
+  "debugHint": {
+    "text": "Felsökningsloggar kan aktiveras under \"Konfigurationsfil → System → Loggnivå i konsolen\""
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "hero": {
+    "title": "AstrBot",
+    "subtitle": "Ett projekt skapat av intresse och engagemang ❤️",
+    "starButton": "Stjärnmarkera projektet! 🌟",
+    "issueButton": "Rapportera ärende"
+  },
+  "contributors": {
+    "title": "Bidragsgivare",
+    "description": "Det här projektet underhålls av många medlemmar i öppen källkodsgemenskapen. Tack till varje bidragsgivare för ert engagemang!",
+    "viewLink": "Visa bidragsgivare till AstrBot"
+  },
+  "stats": {
+    "title": "Global driftsättning",
+    "license": "AstrBot är öppen källkod under licensen AGPL v3"
+  }
+}

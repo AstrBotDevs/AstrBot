@@ -1,0 +1,39 @@
+{
+  "network": {
+    "timeout": "Nätverksbegäran överskred tidsgränsen, försök igen senare",
+    "connection": "Nätverksanslutningen misslyckades, kontrollera din anslutning",
+    "server": "Serverfel, kontakta teknisk support",
+    "unavailable": "Tjänsten är tillfälligt otillgänglig",
+    "forbidden": "Åtkomst nekad"
+  },
+  "validation": {
+    "required": "Det här fältet är obligatoriskt",
+    "invalid": "Ogiltigt inmatningsformat",
+    "tooLong": "Inmatningen är för lång",
+    "tooShort": "Inmatningen är för kort",
+    "email": "Ange en giltig e-postadress",
+    "url": "Ange en giltig URL",
+    "number": "Ange ett giltigt tal"
+  },
+  "auth": {
+    "unauthorized": "Obehörig åtkomst, logga in igen",
+    "forbidden": "Otillräckliga behörigheter för att utföra åtgärden",
+    "tokenExpired": "Inloggningen har gått ut, logga in igen",
+    "invalidCredentials": "Ogiltigt användarnamn eller lösenord"
+  },
+  "file": {
+    "uploadFailed": "Det gick inte att ladda upp filen",
+    "invalidFormat": "Filformatet stöds inte",
+    "tooLarge": "Filstorleken överskrider gränsen",
+    "notFound": "Filen hittades inte"
+  },
+  "operation": {
+    "failed": "Åtgärden misslyckades",
+    "cancelled": "Åtgärden avbröts",
+    "notSupported": "Åtgärden stöds inte",
+    "conflict": "Åtgärdskonflikt, försök igen senare"
+  },
+  "browser": {
+    "audioNotSupported": "Din webbläsare stöder inte ljuduppspelning."
+  }
+}

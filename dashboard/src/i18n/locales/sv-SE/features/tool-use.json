@@ -1,0 +1,220 @@
+{
+  "title": "Hantering av funktionsverktyg",
+  "subtitle": "Hantera MCP-servrar och visa tillgängliga funktionsverktyg",
+  "tooltip": {
+    "info": "Vad är funktionsanrop och MCP?",
+    "marketplace": "Bläddra bland och installera MCP-servrar från communityn",
+    "serverConfig": "Konfiguration av MCP-server (stdio) stöder följande fält:\ncommand: Kommandonamn (t.ex. python eller uv)\nargs: Lista med kommandoargument (t.ex. [\"run\", \"server.py\"])\nenv: Objekt med miljövariabler (t.ex. {\"api_key\": \"abc\"})\ncwd: Sökväg till arbetskatalog (t.ex. /path/to/server)\nencoding: Teckenkodning för utdata (standard utf-8)\nencoding_error_handler: Felhanterare för textkodning. Standard är strict.\nFör övriga fält hänvisas till dokumentationen för MCP\n⚠️ Om du kör AstrBot med Docker måste du installera MCP-servrar i den datakatalog som monteras av AstrBot"
+  },
+  "tabs": {
+    "local": "Lokala servrar",
+    "marketplace": "MCP-marknad"
+  },
+  "mcpServers": {
+    "title": "MCP-servrar",
+    "description": "Hantera MCP-servrar",
+    "buttons": {
+      "refresh": "Uppdatera",
+      "add": "Lägg till server",
+      "connect": "Anslut",
+      "disconnect": "Koppla från",
+      "useTemplateStdio": "Stdio-mall",
+      "useTemplateStreamableHttp": "Streamable HTTP-mall",
+      "useTemplateSse": "SSE-mall",
+      "sync": "Synkronisera MCP-servrar"
+    },
+    "empty": "Inga MCP-servrar tillgängliga, klicka på Lägg till server för att lägga till en",
+    "searchPlaceholder": "Sök MCP-servrar...",
+    "noSearchResult": "Inga matchande MCP-servrar hittades",
+    "select": "Välj",
+    "selectServer": "Välj servern {name}",
+    "selectAll": "Markera alla",
+    "clearSelection": "Rensa urval",
+    "deleteSelected": "Ta bort valda ({count})",
+    "cancel": "Avbryt",
+    "batchDeleteTitle": "Ta bort MCP-servrar",
+    "batchDeleteMessage": "Vill du ta bort markerade MCP-servrar ({count} st)? Den här åtgärden kan inte ångras.",
+    "batchDeleteConfirm": "Ta bort ({count})",
+    "batchDeleteSuccess": "Tog bort markerade MCP-servrar ({count} st)",
+    "batchDeletePartial": "{succeeded} togs bort; {failed} misslyckades",
+    "status": {
+      "installed": "Installerad",
+      "noTools": "Inga tillgängliga verktyg",
+      "availableTools": "Tillgängliga verktyg",
+      "connected": "Ansluten",
+      "disconnected": "Frånkopplad",
+      "configSummary": "Konfiguration: {keys}",
+      "noConfig": "Ingen konfiguration angiven"
+    }
+  },
+  "functionTools": {
+    "title": "Funktionsverktyg",
+    "confirmDeleteSavedSettings": "Ta bort sparad global behörighet och inaktiverad status för {name}?",
+    "buttons": {
+      "view": "Visa verktyg"
+    },
+    "search": "Sök funktionsverktyg",
+    "empty": "Inga funktionsverktyg tillgängliga",
+    "description": "Funktionsbeskrivning",
+    "parameters": "Parameterlista",
+    "noParameters": "Det här verktyget har inga parametrar",
+    "table": {
+      "paramName": "Parameternamn",
+      "type": "Typ",
+      "description": "Beskrivning",
+      "required": "Obligatorisk",
+      "originName": "Ursprungsnamn",
+      "permission": "Behörighet",
+      "permissionAdmin": "Admin",
+      "permissionMember": "Alla användare",
+      "permissionEveryone": "Alla användare",
+      "unregistered": "Oregistrerad",
+      "savedInactive": "Sparad som inaktiverad",
+      "deleteSavedSettings": "Ta bort sparade inställningar för {name}",
+      "actions": "Åtgärder"
+    },
+    "summary": {
+      "total": "Registrerade",
+      "active": "Aktiva",
+      "inactive": "Inaktiva"
+    }
+  },
+  "marketplace": {
+    "title": "Marknad för MCP-servrar",
+    "search": "Sök servrar",
+    "buttons": {
+      "refresh": "Uppdatera",
+      "detail": "Detaljer",
+      "import": "Importera"
+    },
+    "loading": "Läser in marknaden för MCP-servrar...",
+    "empty": "Inga MCP-servrar tillgängliga",
+    "status": {
+      "availableTools": "Tillgängliga verktyg ({count})",
+      "noToolsInfo": "Ingen verktygsinformation tillgänglig"
+    }
+  },
+  "dialogs": {
+    "addServer": {
+      "title": "Lägg till MCP-server",
+      "editTitle": "Redigera MCP-server",
+      "fields": {
+        "transport": "Transport",
+        "command": "Kommando",
+        "args": "Argument",
+        "argument": "Argument {index}",
+        "env": "Miljövariabler",
+        "cwd": "Arbetskatalog",
+        "url": "Server-URL",
+        "authentication": "Autentisering",
+        "authNone": "Ingen",
+        "bearerToken": "Bearer-token",
+        "advanced": "Avancerade inställningar",
+        "headers": "Ytterligare HTTP-huvuden",
+        "timeout": "Tidsgräns för anslutning (sekunder)",
+        "readTimeout": "Lästidsgräns för SSE (sekunder)",
+        "commandRequired": "Kommando är obligatoriskt",
+        "urlRequired": "URL är obligatorisk",
+        "tokenRequired": "Bearer-token är obligatorisk",
+        "name": "Servernamn",
+        "nameRequired": "Namn är obligatoriskt",
+        "enable": "Anslut efter sparning",
+        "config": "Serverkonfiguration"
+      },
+      "errors": {
+        "keyValue": "Ange ett nyckel=värde-par per rad.",
+        "url": "Ange en giltig HTTP- eller HTTPS-URL.",
+        "timeout": "Ange en tidsgräns som är större än noll.",
+        "configEmpty": "Konfigurationen får inte vara tom",
+        "jsonFormat": "JSON-formatfel: {error}",
+        "jsonParse": "JSON-tolkningsfel: {error}"
+      },
+      "buttons": {
+        "addArgument": "Lägg till argument",
+        "removeArgument": "Ta bort argument",
+        "importJson": "Importera JSON",
+        "cancel": "Avbryt",
+        "save": "Spara",
+        "testConnection": "Testa anslutning",
+        "sync": "Synkronisera"
+      },
+      "tips": {
+        "nameLockedAfterSave": "Du kan inte ändra servernamnet här efter att du har sparat.",
+        "keyValue": "Ange ett nyckel=värde-par per rad.",
+        "timeoutConfig": "Konfigurera tidsgränsen för verktygsanrop separat på konfigurationssidan",
+        "connectionRisk": "Att ansluta till externa MCP-servrar kan innebära säkerhetsrisker. Anslut bara till MCP-servrar du litar på."
+      }
+    },
+    "serverDetail": {
+      "title": "Serverdetaljer",
+      "installConfig": "Installationskonfiguration",
+      "availableTools": "Tillgängliga verktyg",
+      "buttons": {
+        "close": "Stäng",
+        "importConfig": "Importera konfiguration"
+      }
+    },
+    "confirmDelete": "Vill du ta bort servern {name}?"
+  },
+  "syncProvider": {
+    "title": "Synkronisera MCP-servrar",
+    "subtitle": "Synkronisera konfigurationer av MCP-servrar från en leverantör till lokal miljö",
+    "steps": {
+      "selectProvider": "Steg 1: Välj leverantör",
+      "configureAuth": "Steg 2: Konfigurera autentisering",
+      "syncServers": "Steg 3: Synkronisera servrar"
+    },
+    "providers": {
+      "modelscope": "ModelScope",
+      "description": "ModelScope är en öppen modellcommunity som erbjuder MCP-servrar för olika maskininlärnings- och AI-tjänster"
+    },
+    "fields": {
+      "provider": "Välj leverantör",
+      "accessToken": "Åtkomsttoken",
+      "tokenHint": "Ange din åtkomsttoken för ModelScope",
+      "tokenRequired": "Åtkomsttoken är obligatorisk"
+    },
+    "buttons": {
+      "cancel": "Avbryt",
+      "previous": "Föregående",
+      "next": "Nästa",
+      "getToken": "Hämta token",
+      "sync": "Starta synkronisering"
+    },
+    "status": {
+      "selectProvider": "Välj en leverantör av MCP-servrar för att fortsätta",
+      "enterToken": "Ange din åtkomsttoken för att fortsätta",
+      "readyToSync": "Redo att synkronisera serverkonfigurationen"
+    },
+    "messages": {
+      "syncSuccess": "MCP-servrarna synkroniserades!",
+      "syncError": "Synkroniseringen misslyckades: {error}",
+      "tokenHelp": "Hur får jag en åtkomsttoken för ModelScope? Klicka på knappen till höger för instruktioner"
+    }
+  },
+  "messages": {
+    "getServersError": "Det gick inte att hämta listan med MCP-servrar: {error}",
+    "getToolsError": "Det gick inte att hämta listan med funktionsverktyg: {error}",
+    "saveSuccess": "Sparat!",
+    "saveError": "Det gick inte att spara: {error}",
+    "deleteSuccess": "Borttaget!",
+    "deleteError": "Det gick inte att ta bort: {error}",
+    "updateSuccess": "Uppdaterat!",
+    "updateError": "Det gick inte att uppdatera: {error}",
+    "getMarketError": "Det gick inte att hämta serverlistan från MCP-marknaden: {error}",
+    "importError": {
+      "noConfig": "Den här servern har ingen tillgänglig konfiguration",
+      "invalidFormat": "Formatet på serverkonfigurationen är felaktigt",
+      "failed": "Det gick inte att importera konfigurationen: {error}"
+    },
+    "configParseError": "Fel vid tolkning av konfigurationen: {error}",
+    "noAvailableConfig": "Ingen tillgänglig konfiguration",
+    "toggleToolSuccess": "Verktygsstatus ändrades!",
+    "toggleToolError": "Det gick inte att ändra verktygsstatus: {error}",
+    "updateToolPermissionSuccess": "Behörigheten för {name} uppdaterades",
+    "updateToolPermissionFailed": "Det gick inte att uppdatera behörigheten för verktyget",
+    "deleteSavedToolSettingsSuccess": "Sparade verktygsinställningar togs bort",
+    "deleteSavedToolSettingsError": "Det gick inte att ta bort sparade verktygsinställningar",
+    "testError": "Anslutningstestet misslyckades: {error}"
+  }
+}

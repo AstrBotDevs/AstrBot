@@ -1,0 +1,359 @@
+{
+  "title": "Konfiguration",
+  "subtitle": "Hantera systemkonfiguration och inställningar",
+  "editor": {
+    "visual": "Visuell redigerare",
+    "code": "Kodredigerare",
+    "revertCode": "Återgå till föregående kod",
+    "applyConfig": "Verkställ denna konfiguration",
+    "applyTip": "`Verkställ denna konfiguration` förbereder och tillämpar konfigurationen i den visuella redigeraren. För att spara måste du klicka på sparaknappen längst ner till höger."
+  },
+  "actions": {
+    "save": "Spara konfiguration",
+    "delete": "Ta bort det här objektet",
+    "add": "Lägg till",
+    "reset": "Återställ till standard",
+    "export": "Exportera konfiguration",
+    "import": "Importera konfiguration",
+    "validate": "Validera konfiguration"
+  },
+  "help": {
+    "documentation": "Officiell dokumentation",
+    "support": "Gå med i gruppen för hjälp",
+    "helpText": "Förstår du inte konfigurationen? Se {documentation} eller {support}.",
+    "helpPrefix": "Förstår du inte konfigurationen? Se",
+    "helpMiddle": "eller",
+    "helpSuffix": "."
+  },
+  "messages": {
+    "configApplied": "Konfigurationen har tillämpats. För att spara måste du klicka på sparaknappen längst ner till höger.",
+    "configApplyError": "Konfigurationen kunde inte tillämpas, fel i JSON-formatet.",
+    "unsavedChangesNotice": "Osparad. Klicka på knappen längst ner till höger för att spara.",
+    "saveSuccess": "Konfigurationen har sparats",
+    "saveError": "Det gick inte att spara konfigurationen",
+    "loadError": "Det gick inte att läsa in konfigurationen",
+    "deleteSuccess": "Borttagningen lyckades",
+    "deleteError": "Borttagningen misslyckades",
+    "updateSuccess": "Uppdateringen lyckades",
+    "updateError": "Uppdateringen misslyckades"
+  },
+  "sections": {
+    "general": "Allmänna inställningar",
+    "advanced": "Avancerade inställningar",
+    "security": "Säkerhetsinställningar",
+    "appearance": "Utseendeinställningar",
+    "notification": "Aviseringsinställningar",
+    "moreConfig": "Fler inställningar"
+  },
+  "aiSettings": {
+    "title": "AI",
+    "enable": "Aktivera AI",
+    "more": "Fler åtgärder",
+    "changeRunner": "Byt agentkörningsmiljö",
+    "localSettingsTitle": "Inbyggd AI i AstrBot",
+    "settingsSuffix": "Inställningar",
+    "tabs": {
+      "model": "Modell",
+      "persona": "Persona",
+      "capabilities": "Funktioner",
+      "advanced": "Avancerat"
+    },
+    "groups": {
+      "model": "Modell",
+      "modelHint": "Välj chattmodeller och återförsöksprincip för den inbyggda AI:n.",
+      "execution": "Körning",
+      "executionHint": "Konfigurera verktygsanropsloopen och körningsprocessen.",
+      "media": "Bild och röst",
+      "mediaHint": "Konfigurera bildförståelse, tal-till-text och text-till-tal.",
+      "behavior": "Meddelandehantering",
+      "behaviorHint": "De här inställningarna gäller för alla körningslägen i den här profilen."
+    },
+    "common": {
+      "title": "Gemensamma inställningar",
+      "subtitle": "De här inställningarna förblir oförändrade när körningsläget ändras."
+    },
+    "disabled": {
+      "title": "AI är inaktiverat",
+      "subtitle": "Aktivera AI för att bearbeta meddelanden som kräver en modell."
+    },
+    "runnerDialog": {
+      "title": "Byt körningsläge",
+      "subtitle": "Ändra bara detta när du ansluter en extern AI-applikation. Inbyggd AI passar för de flesta användare.",
+      "warningPrefix": "Vid byte används standardkonfigurationen för det nya körningsläget. Konfigurationen för det nuvarande körningsläget ",
+      "warningEmphasis": "behålls inte",
+      "warningSuffix": ".",
+      "confirm": "Använd detta läge"
+    },
+    "runners": {
+      "astrbot": {
+        "title": "Inbyggd AI",
+        "summary": "Konfigurera AI-funktionerna i AstrBot, inklusive modeller, personor, kunskapsbaser och verktyg.",
+        "description": "Använd den inbyggda AI:n i AstrBot med modeller, personor, kunskapsbaser och verktyg."
+      },
+      "dify": {
+        "title": "Dify",
+        "summary": "AI-konversationer hanteras för närvarande av en Dify-applikation.",
+        "description": "Anslut en Dify-applikation och konfigurera dess åtkomstparametrar."
+      },
+      "coze": {
+        "title": "Coze",
+        "summary": "AI-konversationer hanteras för närvarande av en Coze-bot.",
+        "description": "Anslut en Coze-bot och konfigurera dess åtkomstparametrar."
+      },
+      "dashscope": {
+        "title": "Alibaba Cloud Model Studio",
+        "summary": "AI-konversationer hanteras för närvarande av en Model Studio-applikation.",
+        "description": "Anslut en Alibaba Cloud Model Studio-applikation och konfigurera dess åtkomstparametrar."
+      },
+      "deerflow": {
+        "title": "DeerFlow",
+        "summary": "AI-konversationer hanteras för närvarande av DeerFlow.",
+        "description": "Anslut DeerFlow och konfigurera dess körningsparametrar."
+      }
+    }
+  },
+  "general": {
+    "botName": "Botnamn",
+    "language": "Gränssnittsspråk",
+    "timezone": "Tidszon",
+    "autoSave": "Spara automatiskt",
+    "debugMode": "Felsökningsläge"
+  },
+  "advanced": {
+    "logLevel": "Loggnivå",
+    "maxConnections": "Max antal anslutningar",
+    "timeout": "Tidsgräns",
+    "retryAttempts": "Antal återförsök",
+    "cacheSize": "Cachestorlek"
+  },
+  "security": {
+    "apiKey": "API-nyckel",
+    "allowedHosts": "Tillåtna värdar",
+    "rateLimit": "Anropsgräns",
+    "encryption": "Krypteringsinställningar"
+  },
+  "configSelection": {
+    "selectConfig": "Välj konfiguration",
+    "defaultConfig": "Standardkonfiguration",
+    "search": "Sök konfigurationer",
+    "noResults": "Inga matchande konfigurationer",
+    "normalConfig": "Grundläggande",
+    "systemConfig": "System"
+  },
+  "search": {
+    "placeholder": "Sök konfigurationsposter (nyckel/beskrivning/tips)",
+    "noResult": "Inga matchande konfigurationsposter hittades"
+  },
+  "configManagement": {
+    "title": "Konfigurationshantering",
+    "description": "AstrBot stöder separata konfigurationsfiler för olika botar. Standardkonfigurationen används när ingen anges.",
+    "newConfig": "Ny konfiguration",
+    "copyConfig": "Kopiera konfiguration",
+    "editConfig": "Redigera konfiguration",
+    "manageConfigs": "Hantera konfigurationer...",
+    "configName": "Namn",
+    "fillConfigName": "Ange konfigurationsnamn",
+    "confirmDelete": "Vill du ta bort konfigurationen \"{name}\"? Den här åtgärden kan inte ångras.",
+    "pleaseEnterName": "Ange ett konfigurationsnamn",
+    "nameExists": "Konfigurationsnamnet finns redan. Välj ett annat namn.",
+    "createFailed": "Det gick inte att skapa ny konfiguration",
+    "copyFailed": "Det gick inte att kopiera konfigurationen",
+    "deleteFailed": "Det gick inte att ta bort konfigurationen",
+    "updateFailed": "Det gick inte att uppdatera konfigurationen"
+  },
+  "buttons": {
+    "cancel": "Avbryt",
+    "create": "Skapa",
+    "update": "Uppdatera"
+  },
+  "codeEditor": {
+    "title": "Redigera konfigurationsfil"
+  },
+  "fileUpload": {
+    "button": "Hantera filer",
+    "dialogTitle": "Uppladdade filer",
+    "dropzone": "Ladda upp ny fil",
+    "allowedTypes": "Tillåtna typer: {types}",
+    "empty": "Inga filer uppladdade",
+    "statusMissing": "Saknad fil",
+    "statusUnconfigured": "Inte i konfigurationen",
+    "uploadSuccess": "Uppladdade filer: {count}",
+    "uploadFailed": "Uppladdningen misslyckades",
+    "loadFailed": "Det gick inte att läsa in fillistan",
+    "fileTooLarge": "Filen är för stor (max {max} MB): {name}",
+    "deleteSuccess": "Filen togs bort",
+    "deleteFailed": "Borttagningen misslyckades",
+    "addToConfig": "Tillagd i konfigurationen",
+    "fileCount": "Filer: {count}",
+    "done": "Klar"
+  },
+  "unsavedChangesWarning": {
+    "dialogTitle": "Osparade ändringar",
+    "leavePage": "Du har osparade ändringar. Vill du spara innan du lämnar sidan?",
+    "switchConfig": "Att byta konfiguration förkastar osparade ändringar. Vill du spara först?",
+    "options": {
+      "save": "Spara",
+      "saveAndSwitch": "Spara och byt",
+      "discardAndSwitch": "Förkasta ändringar och byt",
+      "closeCard": "Stäng popup-fönstret",
+      "confirm": "Bekräfta",
+      "cancel": "Avbryt"
+    }
+  },
+  "mappings": {
+    "source": "Session / rutt",
+    "perPage": "Rader per sida",
+    "pageText": "{start}–{end} av {total}",
+    "title": "Hantera sessionsmappningar",
+    "add": "Lägg till mappning",
+    "back": "Tillbaka",
+    "close": "Stäng",
+    "search": "Sök sessioner, regler eller profiler",
+    "groups": "Hantera grupper",
+    "empty": "Inga konfigurationsmappningar",
+    "target": "Session / grupp",
+    "profile": "Konfigurationsprofil",
+    "overrides": "Åsidosättningar",
+    "routeOrder": "Dirigeringsregel · #{order}",
+    "follows": "Följ dirigering · {name}",
+    "overrideCount": "Åsidosättningar: {count}",
+    "addOverride": "Lägg till åsidosättningar",
+    "remove": "Ta bort mappning för {name}",
+    "session": "Session",
+    "group": "Befintlig grupp",
+    "chooseSession": "Välj en session",
+    "chooseGroup": "Välj en grupp",
+    "groupHint": "Tillämpa mappningen på gruppens aktuella medlemmar ({count}).",
+    "destination": "Mappningsmål",
+    "next": "Nästa",
+    "groupTargets": "{name} · Sessioner: {count}",
+    "followRouting": "Följ konfigurationsdirigering",
+    "profileHint": "Befintliga fältåsidosättningar behålls när du väljer en profil.",
+    "batchHint": "Tillämpa endast de här ändringarna på valda sessioner ({count}) och behåll övriga inställningar.",
+    "save": "Spara mappning",
+    "discard": "Förkasta osparade ändringar?",
+    "removeConfirm": "Ta bort mappningen för \"{name}\"? Sessioner använder då återstående dirigeringsregler.",
+    "error": "Åtgärden misslyckades. Försök igen.",
+    "selectedCount": "Valda sessioner: {count}",
+    "selectTargetsHint": "Välj sessioner eller grupper till vänster",
+    "addTargets": "Lägg till sessioner eller grupper",
+    "groupCount": "Grupp · Sessioner: {count}",
+    "removeTarget": "Ta bort {name}",
+    "description": "Välj profiler för enskilda sessioner, eller anpassa inställningar som modeller, personor och sessionsstatus. Sessionsåsidosättningar har prioritet över profilen. Detta ersätter den tidigare sidan Anpassade regler."
+  },
+  "overrides": {
+    "baseProfile": "Baskonfiguration",
+    "followsRouting": "Följ dirigering · {name}",
+    "moreActions": "Fler åtgärder",
+    "valueCustom": "{value} · Sessionsåsidosättning",
+    "valueFollowing": "Följ profil · {value}",
+    "setForSession": "Ange för den här sessionen",
+    "workspaceHint": "Ange delade standardvärden och gör sedan undantag för enskilda sessioner.",
+    "profiles": "Profiler",
+    "sessionScope": "Sessionsåsidosättningar",
+    "sessions": "Sessioner",
+    "refresh": "Uppdatera",
+    "intro": "Ändra bara det som den här sessionen behöver. Allt annat följer dess profil.",
+    "chooseSession": "Välj en session",
+    "search": "Sök session eller alias",
+    "groups": "Sessionsgrupper",
+    "allOverrides": "Konfigurerade sessioner",
+    "count": "Åsidosättningar: {count}",
+    "noSessions": "Inga matchande åsidosättningar. Välj en session för att skapa en.",
+    "commandsHint": "Modell- och personaändringar som görs i chatten använder samma åsidosättningar.",
+    "alias": "Redigera alias",
+    "inherits": "Ärver från {name}",
+    "inheritanceHint": "Uttryckliga värden gäller endast för den här sessionen. Profiländringar slår igenom på alla ärvda fält.",
+    "ai": "AI och chatt",
+    "plugins": "Plugins",
+    "access": "Åtkomst",
+    "onlyOverrides": "Endast åsidosatta",
+    "inheritedValue": "Profil",
+    "custom": "Åsidosatt",
+    "follow": "Följ profil",
+    "following": "Följer profil",
+    "customize": "Ändra",
+    "listHint": "Den här listan ersätter profillistan. En tom lista rensar den; använd Följ profil för att ärva.",
+    "noOverridesHere": "Inga åsidosatta inställningar.",
+    "unsaved": "Osparade ändringar",
+    "saved": "Uppdaterad",
+    "saveHint": "Ändringar gäller för nya meddelanden efter att du sparat.",
+    "resetAll": "Återställ allt arv",
+    "applyGroup": "Tillämpa ändringar på gruppen ({count})",
+    "save": "Spara ändringar",
+    "emptyTitle": "En annan konfiguration för en enskild session",
+    "emptyHint": "Välj en chatt för att anpassa dess modell, persona eller plugins. Övriga inställningar följer dess konfigurationsprofil.",
+    "aliasHint": "Det här aliaset delas i hela AstrBot. Spara ändringar i redigeraren för att verkställa det.",
+    "done": "Klar",
+    "groupHint": "Grupper organiserar sessioner för filtrering och massuppdateringar. Medlemskap skapar inte konfigurationsarv.",
+    "members": "Sessioner: {count}",
+    "edit": "Redigera",
+    "delete": "Ta bort",
+    "groupName": "Gruppnamn",
+    "newGroup": "Ny grupp",
+    "cancel": "Avbryt",
+    "saveSuccess": "Ändringarna har sparats",
+    "on": "På",
+    "off": "Av",
+    "emptyValue": "Ej angivet",
+    "allPlugins": "Alla tillgängliga plugins",
+    "discardConfirm": "Förkasta osparade ändringar?",
+    "resetConfirm": "Återställa alla fält till profilen? Detta träder i kraft när du sparar.",
+    "groupConfirm": "Tillämpa endast de ändrade fälten på valda sessioner ({count})? Övriga åsidosättningar och alias behålls.",
+    "deleteGroupConfirm": "Ta bort gruppen ”{name}”? Sessioner och deras åsidosättningar behålls.",
+    "error": "Kunde inte slutföra begäran.",
+    "disabledPluginsHint": "Uteslut de här pluginerna från den tillåtna uppsättningen. En tom lista lägger inte till några begränsningar.",
+    "fields": {
+      "aiEnabled": "AI-svar",
+      "chatModel": "Chattmodell",
+      "persona": "Persona",
+      "sttEnabled": "Taligenkänning",
+      "sttModel": "Modell för taligenkänning",
+      "ttsEnabled": "Talutdata",
+      "ttsModel": "Talsyntesmodell",
+      "knowledgeBases": "Kunskapsbaser",
+      "retrievalCount": "Hämtade resultat",
+      "allowedPlugins": "Tillåtna plugins",
+      "disabledPlugins": "Inaktiverade plugins",
+      "sessionStatus": "Sessionsstatus",
+      "wakePrefix": "Aktiveringsprefix"
+    },
+    "followShort": "Ärv",
+    "otherSession": "Välj en annan session",
+    "showAll": "Visa alla inställningar",
+    "sections": {
+      "conversation": {
+        "title": "Konversation",
+        "hint": "Modell och persona"
+      },
+      "voice": {
+        "title": "Röst",
+        "hint": "Igenkänning och syntes"
+      },
+      "knowledge": {
+        "title": "Kunskap",
+        "hint": "Källor och hämtning"
+      },
+      "plugins": {
+        "title": "Plugins",
+        "hint": "Tillgänglighet och undantag"
+      },
+      "access": {
+        "title": "Åtkomst",
+        "hint": "Styr sessionssvar"
+      }
+    },
+    "batchUnchanged": "Behåll varje sessions nuvarande inställning",
+    "sessionEnabled": "Aktiverad",
+    "sessionStopped": "Stoppad",
+    "sessionStatusHint": "Att stoppa hindrar boten från att bearbeta meddelanden i de valda sessionerna, inklusive AI-svar och plugins. Aktivering respekterar fortfarande övriga åtkomstregler.",
+    "fieldGroups": {
+      "session": "Session",
+      "ai": "AI och konversation",
+      "voice": "Röst",
+      "knowledge": "Kunskapsbaser",
+      "plugins": "Plugins"
+    },
+    "wakePrefixHint": "Ange meddelandeprefix som väcker boten i den här sessionen, till exempel / eller hej bot. Den här listan ersätter profilens prefix. En tom lista inaktiverar prefixbaserad aktivering; omnämnanden och andra utlösare fungerar fortfarande. Profilen styr fortfarande om privatchattar kräver ett prefix."
+  }
+}

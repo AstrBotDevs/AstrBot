@@ -1,0 +1,102 @@
+{
+  "title": "Kommandohantering",
+  "summary": {
+    "total": "Visade kommandon",
+    "disabled": "Inaktiverade",
+    "conflicts": "Konflikter"
+  },
+  "conflictAlert": {
+    "title": "Kommandokonflikter upptäcktes",
+    "description": "Antal motstridiga kommandon: {count}. Motstridiga kommandon utlöser flera plugins samtidigt, vilket kan orsaka oväntat beteende.",
+    "hint": "Klicka på knappen \"Byt namn\" för att byta namn på motstridiga kommandon och lösa konflikterna."
+  },
+  "table": {
+    "headers": {
+      "command": "Kommando",
+      "type": "Typ",
+      "plugin": "Plugin",
+      "description": "Beskrivning",
+      "permission": "Behörighet",
+      "status": "Status",
+      "actions": "Åtgärder"
+    }
+  },
+  "type": {
+    "command": "Kommando",
+    "group": "Grupp",
+    "subCommand": "Underkommando"
+  },
+  "status": {
+    "enabled": "Aktiverat",
+    "disabled": "Inaktiverat",
+    "pluginDisabled": "Plugin avstängd",
+    "conflict": "Konflikt"
+  },
+  "permission": {
+    "groupAdmin": "Endast administratörer i gruppchattar",
+    "groupAdminHint": "Alla kan använda det här kommandot i privatchattar; endast administratörer i AstrBot kan använda det i grupper.",
+    "followIsolation": "Följ konversationsisolering",
+    "followIsolationHint": "Alla kan använda det här kommandot i isolerade gruppkonversationer och privatchattar; delade gruppkonversationer kräver administratörsbehörighet i AstrBot.",
+    "everyone": "Alla",
+    "admin": "Endast administratörer",
+    "adminHint": "Endast administratörer i AstrBot kan använda det här kommandot i både privat- och gruppchattar, oavsett konversationsisolering."
+  },
+  "tooltips": {
+    "enable": "Aktivera kommando",
+    "disable": "Inaktivera kommando",
+    "rename": "Byt namn på kommando",
+    "viewDetails": "Visa detaljer",
+    "pluginInactive": "Aktivera pluginen först"
+  },
+  "dialogs": {
+    "rename": {
+      "title": "Byt namn på kommando",
+      "newName": "Nytt kommandonamn",
+      "aliases": "Hantera alias",
+      "addAlias": "Lägg till alias",
+      "cancel": "Avbryt",
+      "confirm": "Bekräfta"
+    },
+    "details": {
+      "title": "Kommandodetaljer",
+      "type": "Kommandotyp",
+      "handler": "Hanterare",
+      "module": "Modulsökväg",
+      "originalCommand": "Ursprungligt kommando",
+      "effectiveCommand": "Gällande kommando",
+      "parentGroup": "Överordnad grupp",
+      "subCommands": "Underkommandon",
+      "aliases": "Alias",
+      "permission": "Behörighet",
+      "conflictStatus": "Konfliktstatus"
+    }
+  },
+  "messages": {
+    "toggleSuccess": "Kommandostatus har uppdaterats",
+    "toggleFailed": "Det gick inte att uppdatera kommandostatus",
+    "renameSuccess": "Kommandot har bytt namn",
+    "renameFailed": "Det gick inte att byta namn",
+    "loadFailed": "Det gick inte att läsa in kommandon",
+    "updateSuccess": "Uppdateringen lyckades",
+    "updateFailed": "Uppdateringen misslyckades"
+  },
+  "search": {
+    "placeholder": "Sök kommandon..."
+  },
+  "empty": {
+    "noCommands": "Inga kommandon",
+    "noCommandsDesc": "Inga kommandon hittades"
+  },
+  "filters": {
+    "all": "Alla",
+    "enabled": "Aktiverade",
+    "disabled": "Inaktiverade",
+    "conflict": "Konflikt",
+    "byPlugin": "Filtrera efter plugin",
+    "byType": "Filtrera efter typ",
+    "byPermission": "Filtrera efter behörighet",
+    "byStatus": "Filtrera efter status",
+    "showSystemPlugins": "Visa kommandon för systemplugins",
+    "systemPluginConflictHint": "Konflikter i systemplugins upptäcktes. Lös konflikterna för att dölja."
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "header": {
+    "eyebrow": "Kontrollpanel",
+    "title": "Systemstatistik",
+    "subtitle": "En samlad vy över plattformar, meddelanden och modellanrop.",
+    "notUpdated": "Inte uppdaterad än"
+  },
+  "ranges": {
+    "oneDay": "1 dag",
+    "threeDays": "3 dagar",
+    "oneWeek": "1 vecka"
+  },
+  "rangeLabels": {
+    "oneDay": "senaste dygnet",
+    "threeDays": "senaste 3 dagarna",
+    "oneWeek": "senaste veckan"
+  },
+  "overviewCards": {
+    "platformCount": {
+      "label": "Plattformsinstanser",
+      "note": "Konfigurerade och aktiva plattformsinstanser"
+    },
+    "messageCount": {
+      "label": "Meddelanden",
+      "note": "Totalt ackumulerade meddelanden"
+    },
+    "todayModelCalls": {
+      "label": "Dagens modellanrop",
+      "note": "Tokens"
+    },
+    "cpu": {
+      "label": "CPU",
+      "note": "CPU-användning för AstrBot"
+    },
+    "memory": {
+      "label": "Processminne",
+      "note": "Systemminne {systemMemory}"
+    },
+    "uptime": {
+      "label": "Drifttid",
+      "note": "Startad {startTime}"
+    }
+  },
+  "messageOverview": {
+    "title": "Meddelanden"
+  },
+  "messageTrend": {
+    "title": "Meddelandetrend",
+    "totalMessages": "Totalt antal meddelanden"
+  },
+  "platformRanking": {
+    "title": "Topplista – meddelanden per plattform"
+  },
+  "modelCalls": {
+    "title": "AI-modeller"
+  },
+  "modelTrend": {
+    "title": "Trend för modellanrop"
+  },
+  "modelTotal": {
+    "title": "Totalt antal modellanrop ({range})",
+    "callCount": "{count} anrop",
+    "avgTtft": "Genomsnittlig TTFT",
+    "avgDuration": "Genomsnittlig svarstid",
+    "avgTpm": "Genomsnittlig utdata-TPM",
+    "successRate": "Andel lyckade",
+    "avgCacheHitRate": "Genomsnittlig cacheträffgrad"
+  },
+  "modelRanking": {
+    "title": "Topplista – modellanvändning"
+  },
+  "sessionRanking": {
+    "title": "Topp 10 sessioner efter modellanvändning ({range})",
+    "openConversation": "Visa konversation"
+  },
+  "empty": {
+    "platformStats": "Ingen meddelandestatistik för plattformar tillgänglig.",
+    "modelCalls": "Inga data om modellanrop för {range}.",
+    "sessionCalls": "Inga data om sessionsanrop för {range}."
+  },
+  "chart": {
+    "messages": "Meddelanden",
+    "others": "Övriga"
+  },
+  "units": {
+    "tokens": "Tokens",
+    "tpm": "TPM",
+    "gb": "GB",
+    "mb": "MB",
+    "ms": "ms",
+    "hoursShort": "h",
+    "minutesShort": "m",
+    "secondsShort": "s"
+  },
+  "errors": {
+    "loadFailed": "Det gick inte att läsa in statistiken. Försök igen senare.",
+    "rangeFailed": "Det gick inte att byta tidsintervall för statistiken. Försök igen senare."
+  }
+}

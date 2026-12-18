@@ -1,0 +1,173 @@
+{
+  "header": {
+    "eyebrow": "Automatisering",
+    "live": "Realtidssynk"
+  },
+  "page": {
+    "title": "Hantering av schemalagda uppgifter",
+    "beta": "Experimentell",
+    "subtitle": "AstrBot vaknar vid den schemalagda tidpunkten, slutför uppgiften och skickar tillbaka resultatet till målkonversationen.",
+    "proactive": {
+      "link": "Plattformar som stöds",
+      "supported": "Proaktiv leverans är bara tillgänglig på de konfigurerade plattformarna nedan",
+      "unsupported": "Inga meddelandeplattformar med proaktiv leverans är aktiverade. Aktivera dem under plattformsinställningarna."
+    }
+  },
+  "actions": {
+    "create": "Ny uppgift",
+    "edit": "Redigera",
+    "refresh": "Uppdatera",
+    "delete": "Ta bort",
+    "cancel": "Avbryt",
+    "close": "Stäng",
+    "more": "Fler åtgärder",
+    "runNow": "Kör nu",
+    "save": "Spara",
+    "submit": "Skapa"
+  },
+  "platformDialog": {
+    "title": "Plattformar som stöds",
+    "description": "Endast följande plattformar stöder proaktiv meddelandeleverans. AstrBot kan bara skicka tillbaka resultat från schemalagda uppgifter till målkonversationer på dessa plattformar."
+  },
+  "card": {
+    "onceAt": "Engångs · {time}",
+    "runAt": "Körs: {time}",
+    "nextRun": "Nästa körning: {time}",
+    "dailyAt": "Dagligen kl. {time}",
+    "weeklyAt": "Varje {day} kl. {time}",
+    "monthlyAt": "Varje månad dag {day} kl. {time}",
+    "everyMinutes": "Varje {count} min",
+    "everyHours": "Varje {count} tim",
+    "everyDays": "Varje {count} dygn",
+    "customCron": "Anpassat · {cron}",
+    "noDeliveryTarget": "Inget leveransmål"
+  },
+  "filters": {
+    "search": "Sök efter titel och innehåll",
+    "umo": "Filtrera efter leveransmål",
+    "noUmos": "Inga UMO:er",
+    "noDeliveryTarget": "Inget leveransmål",
+    "noMatches": "Inga matchande schemalagda uppgifter."
+  },
+  "overview": {
+    "totalTasks": "Totalt antal uppgifter",
+    "totalTasksNote": "Registrerade schemalagda uppgifter",
+    "enabledTasks": "Aktiverade uppgifter",
+    "enabledTasksNote": "Uppgifter redo att vakna och köras",
+    "oneOffTasks": "Engångsuppgifter",
+    "recurringTasksNote": "Återkommande uppgifter: {count}",
+    "proactivePlatforms": "Proaktiva plattformar",
+    "proactivePlatformsNote": "Plattformar som kan leverera resultat proaktivt"
+  },
+  "section": {
+    "registered": {
+      "title": "Uppgiftslista",
+      "subtitle": "Granska registrerade uppgifter, körningstider och aktuell status"
+    },
+    "delivery": {
+      "title": "Leveransstatus",
+      "subtitle": "När en uppgift har körts skickas resultatet proaktivt tillbaka via plattformar som stöds",
+      "support": "Proaktiv leverans",
+      "available": "Tillgänglig",
+      "unavailable": "Otillgänglig",
+      "enabledPlatforms": "Aktiverade plattformar"
+    },
+    "quickCreate": {
+      "title": "Snabbskapa",
+      "runMode": "Uppgiftsläge",
+      "target": "Mål"
+    },
+    "platforms": {
+      "title": "Plattformar som stöds"
+    }
+  },
+  "table": {
+    "title": "Registrerade uppgifter",
+    "subtitle": "Följ Cron-konfiguration, sessionsmål, senaste körningshistorik och aktiveringsstatus",
+    "empty": "Inga uppgifter än.",
+    "headers": {
+      "name": "Namn",
+      "type": "Typ",
+      "cron": "Cron",
+      "session": "Sessions-ID",
+      "nextRun": "Nästa körning",
+      "lastRun": "Senaste körning",
+      "note": "Anteckning",
+      "actions": "Åtgärder"
+    },
+    "type": {
+      "once": "Engångs",
+      "recurring": "Återkommande",
+      "activeAgent": "Aktiv agent",
+      "workflow": "Arbetsflöde",
+      "unknown": "{type}"
+    },
+    "timezoneLocal": "lokal",
+    "notAvailable": "—"
+  },
+  "form": {
+    "title": "Ny uppgift",
+    "editTitle": "Redigera uppgift",
+    "chatHint": "Du kan be AstrBot i chatten att skapa schemalagda uppgifter i stället för att lägga till dem här.",
+    "runOnce": "Engångsuppgift",
+    "name": "Uppgiftsnamn *",
+    "note": "Uppgiftskrav *",
+    "scheduleMode": "Körningstid *",
+    "scheduleModes": {
+      "once": "Engångs",
+      "interval": "Intervall",
+      "daily": "Dagligen",
+      "weekly": "Veckovis",
+      "monthly": "Månadsvis",
+      "cron": "Anpassat Cron"
+    },
+    "intervalEvery": "Varje *",
+    "intervalUnit": "Enhet *",
+    "intervalUnits": {
+      "minutes": "Minuter",
+      "hours": "Timmar",
+      "days": "Dagar"
+    },
+    "dailyTime": "Tid *",
+    "weeklyDay": "Veckodag *",
+    "weeklyTime": "Tid *",
+    "monthlyDay": "Dag *",
+    "monthlyTime": "Tid *",
+    "weekdays": {
+      "sunday": "Söndag",
+      "monday": "Måndag",
+      "tuesday": "Tisdag",
+      "wednesday": "Onsdag",
+      "thursday": "Torsdag",
+      "friday": "Fredag",
+      "saturday": "Lördag"
+    },
+    "cron": "Cron-uttryck *",
+    "cronPlaceholder": "0 9 * * *",
+    "runAt": "Kör vid *",
+    "session": "Leverera till",
+    "noUmos": "Inga sessioner tillgängliga",
+    "timezone": "Tidszon (valfritt, t.ex. Europe/Stockholm)",
+    "enabled": "Aktiverad"
+  },
+  "messages": {
+    "loadFailed": "Det gick inte att läsa in uppgifter",
+    "updateSuccess": "Uppdaterades",
+    "updateFailed": "Det gick inte att uppdatera",
+    "deleteSuccess": "Borttagen",
+    "deleteFailed": "Det gick inte att ta bort",
+    "nameRequired": "Uppgiftsnamn är obligatoriskt",
+    "sessionRequired": "Leveransmål är obligatoriskt",
+    "noteRequired": "Uppgiftskrav är obligatoriskt",
+    "cronRequired": "Cron-uttryck är obligatoriskt",
+    "runAtRequired": "Välj körningstid",
+    "intervalRequired": "Ange ett giltigt intervall",
+    "dailyTimeRequired": "Välj daglig körningstid",
+    "weeklyTimeRequired": "Välj veckodag och tid",
+    "monthlyTimeRequired": "Välj dag i månaden och tid",
+    "createSuccess": "Skapades",
+    "createFailed": "Det gick inte att skapa",
+    "runStarted": "Startad",
+    "runFailed": "Kunde inte köra"
+  }
+}

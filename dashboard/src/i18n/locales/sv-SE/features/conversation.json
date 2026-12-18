@@ -1,0 +1,176 @@
+{
+  "title": "Hantering av konversationer",
+  "subtitle": "Hantera och visa användares konversationshistorik",
+  "filters": {
+    "title": "Filtervillkor",
+    "platform": "Plattform",
+    "type": "Typ",
+    "search": "Sökord",
+    "reset": "Återställ"
+  },
+  "history": {
+    "title": "Konversationshistorik",
+    "refresh": "Uppdatera"
+  },
+  "batch": {
+    "deleteSelected": "Ta bort valda ({count})",
+    "exportSelected": "Exportera valda ({count})"
+  },
+  "pagination": {
+    "itemsPerPage": "Objekt per sida",
+    "showingItems": "Visar {start}–{end} av {total} objekt"
+  },
+  "table": {
+    "headers": {
+      "title": "Konversationstitel",
+      "platform": "Plattform",
+      "type": "Typ",
+      "cid": "Konversations-ID",
+      "umo": "Meddelandeursprung (UMO)",
+      "sessionId": "Sessions-ID",
+      "createdAt": "Skapad",
+      "updatedAt": "Uppdaterad",
+      "actions": "Åtgärder"
+    },
+    "umoDisplay": {
+      "parsed": "Tolkat",
+      "raw": "UMO"
+    }
+  },
+  "actions": {
+    "view": "Visa",
+    "edit": "Redigera",
+    "delete": "Ta bort"
+  },
+  "messageTypes": {
+    "group": "Gruppchatt",
+    "friend": "Privat chatt",
+    "unknown": "Okänd"
+  },
+  "status": {
+    "noTitle": "Namnlös konversation",
+    "unknown": "Okänd",
+    "noData": "Inga konversationsposter",
+    "emptyContent": "Konversationsinnehållet är tomt",
+    "audioNotSupported": "Din webbläsare stöder inte ljuduppspelning."
+  },
+  "dialogs": {
+    "view": {
+      "title": "Konversationsdetaljer",
+      "editMode": "Redigera konversation",
+      "previewMode": "Förhandsgranskningsläge",
+      "saveChanges": "Spara ändringar",
+      "close": "Stäng",
+      "confirmClose": "Du har osparade ändringar. Vill du stänga ändå?"
+    },
+    "edit": {
+      "title": "Redigera konversationsinformation",
+      "titleLabel": "Konversationstitel",
+      "titlePlaceholder": "Ange konversationstitel",
+      "cancel": "Avbryt",
+      "save": "Spara"
+    },
+    "delete": {
+      "title": "Bekräfta borttagning",
+      "message": "Vill du ta bort konversationen {title}? Den här åtgärden kan inte ångras.",
+      "cancel": "Avbryt",
+      "confirm": "Ta bort"
+    },
+    "batchDelete": {
+      "title": "Bekräfta massborttagning",
+      "message": "Vill du ta bort markerade konversationer ({count} st)? Den här åtgärden kan inte ångras – fortsätt med försiktighet!",
+      "andMore": "och {count} till",
+      "cancel": "Avbryt",
+      "confirm": "Ta bort markerade",
+      "warning": "Varning: Den här åtgärden kan inte ångras!"
+    }
+  },
+  "messages": {
+    "fetchError": "Det gick inte att hämta konversationslistan",
+    "saveSuccess": "Sparat",
+    "saveError": "Det gick inte att spara",
+    "deleteSuccess": "Borttaget",
+    "deleteError": "Det gick inte att ta bort",
+    "historyError": "Det gick inte att hämta konversationshistoriken",
+    "historySaveSuccess": "Konversationshistoriken sparades",
+    "historySaveError": "Det gick inte att spara konversationshistoriken",
+    "invalidJson": "Ogiltigt JSON-format",
+    "noItemSelected": "Välj först konversationer att ta bort",
+    "batchDeleteSuccess": "Tog bort markerade konversationer ({count} st)",
+    "batchDeleteError": "Massborttagningen misslyckades",
+    "batchDeletePartial": "Borttagning slutförd: {deleted} lyckades, {failed} misslyckades",
+    "exportSuccess": "Exporten lyckades",
+    "exportError": "Exporten misslyckades",
+    "noItemSelectedForExport": "Välj först konversationer att exportera",
+    "copySuccess": "Kopierat",
+    "copyError": "Det gick inte att kopiera"
+  },
+  "workspace": {
+    "legacy": "Tillbaka till äldre vy",
+    "newVersion": "Använd ny version",
+    "filters": {
+      "title": "Filter",
+      "keyword": "Sök",
+      "keywordPlaceholder": "Sök i titlar eller meddelandeinnehåll",
+      "robots": "Bot-ID",
+      "robotEmpty": "Inga konfigurerade botar har konversationer",
+      "types": "Konversationstyp",
+      "umo": "UMO",
+      "umoPlaceholder": "Ange fullständigt eller delvist UMO",
+      "sort": "Sortera",
+      "reset": "Rensa filter",
+      "close": "Stäng filter",
+      "done": "Klar",
+      "updatedDesc": "Senast uppdaterade",
+      "createdDesc": "Senast skapade",
+      "updatedAsc": "Äldst uppdaterade",
+      "createdAsc": "Äldst skapade"
+    },
+    "list": {
+      "title": "Konversationer",
+      "total": "{count} totalt",
+      "sessionTotal": "Sessioner: {count}",
+      "selected": "Valda: {count}",
+      "groupBySession": "Gruppera efter session",
+      "conversationCount": "Konversationer: {count}",
+      "selectPage": "Markera den här sidan",
+      "empty": "Inga konversationer än",
+      "filteredEmpty": "Inga konversationer matchar dessa filter",
+      "previous": "Föregående",
+      "next": "Nästa",
+      "page": "Sida {page} av {total}"
+    },
+    "preview": {
+      "title": "Förhandsgranskning av konversation",
+      "close": "Stäng förhandsgranskning",
+      "loading": "Läser in konversation",
+      "empty": "Den här konversationen har inga meddelanden",
+      "copyUmo": "Kopiera UMO",
+      "rawData": "Rådata",
+      "copyRawData": "Kopiera rådata",
+      "messageCount": "Meddelanden: {count}",
+      "markdown": "Rendera Markdown",
+      "fontSize": "Textstorlek",
+      "smallerText": "Minska textstorlek",
+      "largerText": "Öka textstorlek",
+      "structuredData": "Strukturerat innehåll",
+      "toolCall": "Verktygsanrop",
+      "reasoning": "Resonemang",
+      "image": "Meddelandebild",
+      "roles": {
+        "user": "Användare",
+        "assistant": "Assistent",
+        "system": "System",
+        "developer": "Utvecklare",
+        "tool": "Verktygsresultat",
+        "function": "Funktionsresultat"
+      }
+    },
+    "actions": {
+      "editTitle": "Redigera titel",
+      "export": "Exportera",
+      "delete": "Ta bort",
+      "refresh": "Uppdatera"
+    }
+  }
+}

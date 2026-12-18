@@ -1,0 +1,74 @@
+{
+  "title": "Hantering av kunskapsbaser",
+  "subtitle": "Hantera och sök i innehållet i kunskapsbaser",
+  "list": {
+    "title": "Kunskapsbaser",
+    "subtitle": "Hantera alla dina kunskapsbassamlingar",
+    "create": "Skapa kunskapsbas",
+    "refresh": "Uppdatera lista",
+    "empty": "Inga kunskapsbaser",
+    "loading": "Laddar...",
+    "documents": "Dokument",
+    "chunks": "Segment",
+    "sessionConfig": "Sessionskonfiguration",
+    "initError": "Initieringen misslyckades",
+    "retry": "Försök igen",
+    "noDescription": "Ingen beskrivning",
+    "switchLegacy": "Byt till äldre kunskapsbas"
+  },
+  "card": {
+    "edit": "Redigera",
+    "delete": "Ta bort",
+    "open": "Öppna",
+    "docCount": "{count} dokument",
+    "chunkCount": "{count} segment"
+  },
+  "create": {
+    "title": "Skapa kunskapsbas",
+    "nameLabel": "Namn",
+    "namePlaceholder": "Ange namn på kunskapsbasen",
+    "descriptionLabel": "Beskrivning",
+    "descriptionPlaceholder": "Beskriv syftet med den här kunskapsbasen...",
+    "emojiLabel": "Ikon",
+    "embeddingModelLabel": "Inbäddningsmodell",
+    "rerankModelLabel": "Omrankningsmodell (valfritt)",
+    "providerInfo": "Leverantör: {id} | Dimensioner: {dimensions}",
+    "rerankProviderInfo": "Leverantör: {id}",
+    "cancel": "Avbryt",
+    "submit": "Skapa",
+    "nameRequired": "Ange ett namn på kunskapsbasen",
+    "embeddingModelRequired": "Välj en inbäddningsmodell",
+    "nameChangeHint": "Om du ändrar kunskapsbasens namn senare behöver du även uppdatera det i konfigurationsfilen.",
+    "embeddingLockedHint": "Inbäddningsmodellen kan inte ändras efter att den valts. Skapa en ny kunskapsbas för att använda en annan modell."
+  },
+  "edit": {
+    "title": "Redigera kunskapsbas",
+    "submit": "Spara"
+  },
+  "delete": {
+    "title": "Ta bort kunskapsbas",
+    "confirmText": "Vill du ta bort kunskapsbasen '{name}'?",
+    "warning": "Den här åtgärden kan inte ångras. Alla dokument, segment och tillhörande konfigurationer tas bort permanent.",
+    "cancel": "Avbryt",
+    "confirm": "Ta bort"
+  },
+  "emoji": {
+    "title": "Välj ikon",
+    "close": "Stäng",
+    "categories": {
+      "books": "Böcker och dokument",
+      "emotions": "Känslor och ansikten",
+      "objects": "Objekt och verktyg",
+      "symbols": "Symboler och tecken"
+    }
+  },
+  "messages": {
+    "createSuccess": "Kunskapsbasen skapades",
+    "createFailed": "Kunde inte skapa",
+    "updateSuccess": "Kunskapsbasen uppdaterades",
+    "updateFailed": "Kunde inte uppdatera",
+    "deleteSuccess": "Kunskapsbasen togs bort",
+    "deleteFailed": "Kunde inte ta bort",
+    "loadError": "Det gick inte att läsa in listan över kunskapsbaser"
+  }
+}

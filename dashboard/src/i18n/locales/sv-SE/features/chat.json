@@ -1,0 +1,323 @@
+{
+  "title": "Låt oss chatta!",
+  "subtitle": "Chatta med AI-assistenten",
+  "settings": {
+    "general": "Allmänt",
+    "chat": "Chatt",
+    "appearance": "Utseende",
+    "light": "Ljust",
+    "dark": "Mörkt",
+    "system": "System",
+    "streaming": "Strömmande utdata",
+    "streamingHint": "Visa svar efter hand som de genereras. Gäller endast ChatUI.",
+    "reasoning": "Visa resonemang",
+    "reasoningHint": "Visa resonemang som returneras av modellen. Gäller endast ChatUI."
+  },
+  "input": {
+    "placeholder": "Fråga vad som helst...",
+    "projectPlaceholder": "Vad ska vi arbeta med härnäst?",
+    "send": "Skicka",
+    "clear": "Rensa",
+    "upload": "Ladda upp fil",
+    "voice": "Röstinmatning",
+    "recordingPrompt": "Spelar in, tala nu...",
+    "chatPrompt": "Låt oss chatta!",
+    "dropToUpload": "Släpp filer för att ladda upp",
+    "stopGenerating": "Stoppa generering"
+  },
+  "message": {
+    "user": "Användare",
+    "assistant": "Assistent",
+    "system": "System",
+    "error": "Felmeddelande",
+    "loading": "Tänker...",
+    "loadingVariants": [
+      "(｡•̀ᴗ-)✧ Tänker...",
+      "(・_・ヾ Funderar...",
+      "(๑•̀ㅂ•́)و Samlar tankarna...",
+      "(｡･ω･｡) Söker inspiration...",
+      "( •̀ ω •́ )✧ Tänker igenom det...",
+      "(つ•̀ω•́)つ Letar efter rätt ord...",
+      "(・・。)ゞ Lägger ihop pusselbitarna...",
+      "(ง •_•)ง Klurar på svaret...",
+      "( ˘ω˘ ) Utforskar möjligheter...",
+      "(ﾉ◕ヮ◕)ﾉ Brygger ihop ett svar..."
+    ]
+  },
+  "voice": {
+    "transcribing": "Dikterar…",
+    "transcribe": "Diktera text",
+    "sendAudio": "Spela in och skicka ljud",
+    "cancel": "Avbryt inspelning",
+    "finishTranscription": "Slutför och transkribera",
+    "sttModel": "Transkriberingsmodell",
+    "configure": "Konfigurera",
+    "noSttProvider": "Konfigurera en tillgänglig tal-till-text-modell först",
+    "transcriptionFailed": "Transkriberingen misslyckades. Försök igen.",
+    "start": "Starta inspelning",
+    "stop": "Stoppa inspelning",
+    "recording": "Ny inspelning",
+    "processing": "Bearbetar...",
+    "error": "Inspelningen misslyckades",
+    "listening": "Lyssnar...",
+    "speaking": "Talar",
+    "startRecording": "Starta röstinmatning",
+    "liveMode": "Direktläge"
+  },
+  "welcome": {
+    "title": "Vad har du på hjärtat idag?",
+    "subtitle": "Din intelligenta chattassistent",
+    "quickActions": "Snabbåtgärder",
+    "examples": "Exempelfrågor"
+  },
+  "actions": {
+    "scrollToBottom": "Skrolla längst ner",
+    "resizeSidebar": "Ändra storlek på sidofältet",
+    "copy": "Kopiera",
+    "regenerate": "Generera igen",
+    "retry": "Försök igen",
+    "retryWithModel": "Använd en annan modell",
+    "noAvailableModels": "Inga tillgängliga modeller",
+    "like": "Gilla",
+    "dislike": "Ogilla",
+    "share": "Dela",
+    "newChat": "Ny chatt",
+    "deleteChat": "Ta bort den här konversationen",
+    "editTitle": "Redigera titel",
+    "fullscreen": "Helskärmsläge",
+    "exitFullscreen": "Avsluta helskärm",
+    "reply": "Svara",
+    "providerConfig": "Modellkonfiguration",
+    "toolsUsed": "Använt verktyg",
+    "toolCallUsed": "Använde verktyget {name}",
+    "pythonCodeAnalysis": "Python-kodanalys användes"
+  },
+  "ipython": {
+    "output": "Utdata"
+  },
+  "toolStatus": {
+    "interrupted": "Avbrutet, okänt resultat",
+    "interruptedDetail": "Körningen avbröts (stoppades, tidsgränsen överskreds eller misslyckades) innan ett resultat kom in. Åtgärden kan ha trätt i kraft – kontrollera innan du försöker igen.",
+    "done": "Klar",
+    "running": "Körs"
+  },
+  "thread": {
+    "title": "Tråd",
+    "askInThread": "Fråga i tråd",
+    "count": "Trådar: {count}",
+    "createFailed": "Det gick inte att skapa tråd",
+    "delete": "Ta bort tråd",
+    "confirmDelete": "Ta bort den här tråden? Åtgärden kan inte ångras.",
+    "placeholder": "Fråga om det här utdraget..."
+  },
+  "conversation": {
+    "loading": "Läser in konversationer",
+    "loadFailed": "Kunde inte läsa in konversationer",
+    "title": "Konversationer",
+    "newConversation": "Ny konversation",
+    "noHistory": "Ingen konversationshistorik",
+    "systemStatus": "Systemstatus",
+    "llmService": "LLM-tjänst",
+    "speechToText": "Tal-till-text",
+    "editDisplayName": "Redigera sessionsnamn",
+    "renameTitleHint": "Dubbelklicka eller tryck Enter för att byta namn",
+    "displayName": "Sessionsnamn",
+    "displayNameUpdated": "Sessionsnamnet har uppdaterats",
+    "displayNameUpdateFailed": "Det gick inte att uppdatera sessionsnamnet",
+    "confirmDelete": "Vill du ta bort \"{name}\"? Den här åtgärden kan inte ångras."
+  },
+  "modes": {
+    "darkMode": "Byt till mörkt läge",
+    "lightMode": "Byt till ljust läge"
+  },
+  "shortcuts": {
+    "help": "Få hjälp",
+    "voiceRecord": "Spela in röst",
+    "pasteImage": "Klistra in bild",
+    "sendKey": {
+      "title": "Skicka-kortkommando",
+      "enterToSend": "Enter för att skicka",
+      "shiftEnterToSend": "Skift+Enter för att skicka"
+    }
+  },
+  "streaming": {
+    "enabled": "Strömning aktiverad",
+    "disabled": "Strömning inaktiverad",
+    "on": "Strömma",
+    "off": "Normal"
+  },
+  "transport": {
+    "title": "Transportläge",
+    "sse": "SSE",
+    "websocket": "WebSocket"
+  },
+  "config": {
+    "title": "Konfiguration"
+  },
+  "reasoning": {
+    "worked": "Kördes i {duration}",
+    "working": "Körs ({duration})",
+    "workCompleted": "Körningsdetaljer",
+    "durationHours": "{hours} tim {minutes} min {seconds} s",
+    "durationMinutes": "{minutes} min {seconds} s",
+    "durationSeconds": "{seconds} s",
+    "enabled": "Resonemang aktiverat",
+    "disabled": "Resonemang inaktiverat",
+    "thinking": "Tankegång",
+    "summarySeparator": ", ",
+    "thinkSummary": "Tänkte i {count} steg",
+    "toolSummary": "använde {count} verktyg",
+    "think": "Tänker",
+    "toolUsed": "Använder verktyg"
+  },
+  "history": {
+    "edit": "Redigera meddelande",
+    "context_pruned": "Historisk kontext har rensats. Det går inte att fortsätta från den här punkten.",
+    "context_unavailable": "Historisk kontext är inte tillgänglig vid den här punkten.",
+    "inactive_message": "Det här meddelandet tillhör en ersatt konversationsversion.",
+    "run_active": "Stoppa pågående generering först.",
+    "unsupported_message": "Den här åtgärden stöds inte för det här meddelandet.",
+    "loadFailed": "Kunde inte läsa in meddelanden",
+    "loadEarlierFailed": "Kunde inte läsa in tidigare meddelanden",
+    "loading": "Läser in tidigare meddelanden"
+  },
+  "reply": {
+    "replyTo": "Svara på",
+    "notFound": "Meddelandet hittades inte"
+  },
+  "project": {
+    "title": "Projekt",
+    "create": "Skapa projekt",
+    "edit": "Redigera projekt",
+    "name": "Projektnamn",
+    "emoji": "Ikon (emoji)",
+    "description": "Beskrivning (valfritt)",
+    "moreSettings": "Fler inställningar",
+    "workspace": {
+      "type": "Arbetsyta",
+      "session": "Arbetsyta per session",
+      "project": "Delad projektarbetsyta",
+      "custom": "Anpassad sökväg",
+      "path": "Sökväg för arbetsyta",
+      "selectPath": "Välj mapp"
+    },
+    "loadingSessions": "Läser in konversationer...",
+    "noSessions": "Inga konversationer i det här projektet",
+    "noProjects": "Inga projekt",
+    "confirmDelete": "Vill du ta bort projektet \"{title}\"? Konversationer i projektet tas inte bort."
+  },
+  "workspaceFiles": {
+    "title": "Arbetsytefiler",
+    "open": "Öppna arbetsytefiler",
+    "close": "Stäng arbetsytefiler",
+    "refresh": "Uppdatera filträd",
+    "filter": "Filtrera filer...",
+    "clearFilter": "Rensa filfilter",
+    "selectSession": "Välj en konversation för att bläddra bland dess arbetsytefiler",
+    "empty": "Den här arbetsytan är tom",
+    "noMatches": "Inga matchande filer",
+    "loadFailed": "Det gick inte att läsa in arbetsytefiler",
+    "previewFailed": "Det gick inte att läsa den här filen",
+    "tooLarge": "Filen är för stor för att förhandsgranskas",
+    "download": "Ladda ner fil",
+    "downloadFailed": "Det gick inte att ladda ner den här filen",
+    "dialogPreview": "Öppna större förhandsgranskning",
+    "closePreview": "Stäng filförhandsgranskning",
+    "closeDialogPreview": "Stäng större förhandsgranskning"
+  },
+  "time": {
+    "today": "Idag",
+    "yesterday": "Igår"
+  },
+  "stats": {
+    "tokens": "Tokens",
+    "inputTokens": "Indata (övrigt)",
+    "outputTokens": "Utdata-tokens",
+    "cachedTokens": "Indata (cachade)",
+    "duration": "Varaktighet",
+    "ttft": "Tid till första token"
+  },
+  "tokenUsage": {
+    "tooltip": "{used} / {limit} tokens ({percent}%)"
+  },
+  "refs": {
+    "title": "Referenser",
+    "sources": "Källor"
+  },
+  "connection": {
+    "title": "Meddelande om anslutningsstatus",
+    "message": "Systemet upptäckte att chattanslutningen måste återupprättas.",
+    "reasons": "Detta kan bero på:",
+    "reasonWindowResize": "Ändring av chattfönstrets storlek (normalt beteende)",
+    "reasonMultipleTabs": "Att chattsidor öppnats i andra flikar",
+    "reasonNetworkIssue": "Tillfälligt nätverksavbrott",
+    "notice": "Obs: För att säkerställa korrekt meddelandeleverans tillåter systemet endast en aktiv chattanslutning åt gången. Om du använder chatten i flera flikar, ha bara en sida öppen.",
+    "understand": "Jag förstår",
+    "status": {
+      "reconnecting": "Återansluter...",
+      "reconnected": "Chattanslutningen har återupprättats",
+      "failed": "Anslutningen misslyckades, ladda om sidan"
+    }
+  },
+  "commandSuggestion": {
+    "navigate": "Navigera",
+    "select": "Välj",
+    "close": "Stäng"
+  },
+  "errors": {
+    "sendMessageFailed": "Det gick inte att skicka meddelandet, försök igen",
+    "createSessionFailed": "Det gick inte att skapa sessionen, ladda om sidan"
+  },
+  "batch": {
+    "selected": "Valda: {count}",
+    "confirmDelete": "Vill du ta bort {count} konversation(er)? Den här åtgärden kan inte ångras.",
+    "selectAll": "Markera alla",
+    "deselectAll": "Avmarkera alla",
+    "delete": "Ta bort",
+    "exit": "Avsluta",
+    "partialFailure": "{failed} av {total} konversationer kunde inte tas bort",
+    "requestFailed": "Det gick inte att ta bort konversationerna. Försök igen."
+  },
+  "pluginView": {
+    "loading": "Läser in vy…",
+    "unavailable": "Den här vyn är inte tillgänglig. Textresultatet visas i stället."
+  },
+  "workbench": {
+    "newTab": "Ny arbetsbänk",
+    "chooseView": "Välj en pluginvy",
+    "empty": "Inga arbetsbänksvyer är registrerade. Aktivera en plugin som tillhandahåller en.",
+    "loadError": "Kunde inte läsa in arbetsbänksvyer.",
+    "retry": "Försök igen",
+    "title": "Arbetsbänk",
+    "openView": "Öppna i arbetsbänk",
+    "hide": "Dölj arbetsbänk",
+    "expand": "Expandera arbetsbänk",
+    "restore": "Återställ panelstorlek",
+    "resize": "Ändra storlek på arbetsbänk",
+    "closeTab": "Stäng {title}"
+  },
+  "executionError": {
+    "noModel": {
+      "title": "Ingen chattmodell tillgänglig",
+      "description": "Konfigurera och aktivera en modell för att börja chatta."
+    },
+    "modelConfiguration": {
+      "title": "Den här modellen är inte tillgänglig",
+      "description": "Kontrollera modellkonfigurationen eller välj en annan tillgänglig chattmodell."
+    },
+    "connection": {
+      "title": "Anslutningsproblem",
+      "description": "Kontrollera din nätverksanslutning och försök igen om en stund."
+    },
+    "ffmpegNotFound": {
+      "title": "FFmpeg är inte tillgängligt",
+      "description": "Installera FFmpeg i körningsmiljön för AstrBot och se till att det finns i PATH, och försök sedan igen."
+    },
+    "generic": {
+      "title": "Det här svaret kunde inte slutföras",
+      "description": "Försök igen senare eller öppna detaljerna för att läsa mer."
+    },
+    "configureModels": "Konfigurera modeller",
+    "details": "Visa detaljer"
+  }
+}

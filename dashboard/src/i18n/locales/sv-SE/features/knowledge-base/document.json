@@ -1,0 +1,60 @@
+{
+  "title": "Dokumentdetaljer",
+  "backToKB": "Tillbaka till kunskapsbasen",
+  "states": {
+    "loadError": "Det gick inte att läsa in dokumentdetaljer",
+    "chunksLoadError": "Det gick inte att läsa in segment",
+    "retry": "Försök igen"
+  },
+  "info": {
+    "title": "Dokumentinformation",
+    "name": "Dokumentnamn",
+    "type": "Filtyp",
+    "size": "Filstorlek",
+    "chunkCount": "Antal segment",
+    "createdAt": "Uppladdad"
+  },
+  "chunks": {
+    "title": "Segment",
+    "empty": "Inga segment",
+    "index": "Index",
+    "content": "Innehåll",
+    "charCount": "Tecken",
+    "actions": "Åtgärder",
+    "view": "Visa",
+    "edit": "Redigera",
+    "delete": "Ta bort",
+    "preview": "Förhandsgranska",
+    "search": "Sök i segment",
+    "searchPlaceholder": "Ange nyckelord för att söka i segment...",
+    "showing": "Visar",
+    "deleteConfirm": "Vill du ta bort det här segmentet?",
+    "deleteSuccess": "Segmentet togs bort",
+    "deleteFailed": "Det gick inte att ta bort segmentet"
+  },
+  "edit": {
+    "title": "Redigera segment",
+    "content": "Segmentinnehåll",
+    "cancel": "Avbryt",
+    "save": "Spara",
+    "saveSuccess": "Segmentet sparades",
+    "saveFailed": "Det gick inte att spara segmentet"
+  },
+  "delete": {
+    "title": "Ta bort segment",
+    "confirmText": "Vill du ta bort det här segmentet?",
+    "warning": "Den här åtgärden kan inte ångras och kan påverka kunskapsbasens sökresultat.",
+    "cancel": "Avbryt",
+    "confirm": "Ta bort",
+    "deleteSuccess": "Segmentet togs bort",
+    "deleteFailed": "Det gick inte att ta bort segmentet"
+  },
+  "view": {
+    "title": "Segmentdetaljer",
+    "index": "Index",
+    "content": "Innehåll",
+    "charCount": "Tecken",
+    "vecDocId": "Vektor-ID",
+    "close": "Stäng"
+  }
+}

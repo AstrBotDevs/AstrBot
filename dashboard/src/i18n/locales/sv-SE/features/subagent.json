@@ -1,0 +1,117 @@
+{
+  "header": {
+    "eyebrow": "Orkestrering"
+  },
+  "page": {
+    "title": "Hantering av underagenter",
+    "beta": "Experimentell",
+    "subtitle": "Skapa återanvändbara agenter och välj deras körningsmiljöer. Välj tillgängliga agenter i respektive konfigurationsprofil."
+  },
+  "actions": {
+    "refresh": "Uppdatera",
+    "save": "Spara",
+    "add": "Lägg till underagent",
+    "expand": "Expandera",
+    "collapse": "Fäll ihop",
+    "delete": "Ta bort",
+    "close": "Stäng",
+    "create": "Skapa agent",
+    "cancel": "Avbryt",
+    "more": "Mer",
+    "edit": "Redigera agent",
+    "remove": "Ta bort agent"
+  },
+  "overview": {
+    "totalAgents": "Totalt antal underagenter",
+    "totalAgentsNote": "Konfigurerade delegeringsagenter",
+    "enabledAgents": "Aktiverade agenter",
+    "enabledAgentsNote": "Agenter tillgängliga för överlämning",
+    "mainOrchestration": "Huvudorkestrering",
+    "boundPersonas": "Kopplade personor",
+    "boundPersonasNote": "Agenter med en ansluten persona"
+  },
+  "switches": {
+    "enable": "Aktivera orkestrering av underagenter",
+    "enableHint": "Aktivera funktionalitet för underagenter"
+  },
+  "description": {
+    "disabled": "Inaktiverad. Huvudagenten slutför uppgifter med sina egna verktyg.",
+    "enabled": "Aktiverad. Huvudagenten behåller sina verktyg och startar bakgrundsarbetare via spawn_agent."
+  },
+  "section": {
+    "title": "Underagenter",
+    "subtitle": "Konfigurera delegeringsagenter, personor och beskrivningar för huvudmodellen",
+    "globalSettings": "Globala inställningar",
+    "agentSetup": "Agentkonfiguration",
+    "empty": "Skapa en agent för att komma igång.",
+    "noDescription": "Ingen beskrivning"
+  },
+  "cards": {
+    "statusEnabled": "Aktiverad",
+    "statusDisabled": "Inaktiverad",
+    "unnamed": "Namnlös underagent",
+    "transferPrefix": "transfer_to_{name}",
+    "switchLabel": "Aktivera",
+    "previewTitle": "Förhandsgranskning: överlämningsverktyg som visas för huvudmodellen",
+    "personaChip": "Persona: {id}",
+    "personaPreview": "Förhandsgranska persona",
+    "noDescription": "Ingen beskrivning än",
+    "previewHint": "Granska den valda personan för att verifiera överlämningsmålet."
+  },
+  "form": {
+    "nameLabel": "Namn",
+    "nameHint": "Använd små bokstäver + understreck; måste vara globalt unikt.",
+    "providerLabel": "Chattmodell",
+    "providerHint": "Lämna tomt för att följa den globala standardleverantören.",
+    "personaLabel": "Persona",
+    "personaHint": "Välj en persona eller konfigurera en anpassad prompt och verktyg.",
+    "personaPreview": "Förhandsgranska persona",
+    "descriptionLabel": "Beskrivning",
+    "descriptionHint": "Beskriv när huvudagenten bör delegera till den här agenten.",
+    "customPersona": "Använd anpassad prompt och egna verktyg",
+    "runtime": "Körningsmiljö för agent",
+    "runtimeConfig": "Körningskonfiguration (JSON)",
+    "followProvider": "Följ konversationsmodellen",
+    "externalRuntime": "Extern körningskonfiguration",
+    "inheritPersona": "Lämna tomt för att använda huvudagentens persona",
+    "inheritProvider": "Lämna tomt för att använda huvudagentens chattmodell",
+    "inheritSettings": "Övriga körningsinställningar följer huvudagenten.",
+    "followPersona": "Använder huvudagentens persona"
+  },
+  "messages": {
+    "loadConfigFailed": "Det gick inte att läsa in konfigurationen",
+    "loadPersonaFailed": "Det gick inte att läsa in listan med personor",
+    "unsavedChangesNotice": "Du har osparade ändringar på den här sidan. Spara innan du lämnar den.",
+    "unsavedChangesLeaveConfirm": "Du har osparade ändringar. Om du lämnar sidan går de förlorade. Vill du fortsätta?",
+    "unsavedChangesReloadConfirm": "Du har osparade ändringar. Om du laddar om sidan går de förlorade. Vill du fortsätta?",
+    "nameMissing": "En underagent saknar namn",
+    "nameInvalid": "Ogiltigt namn på underagent: endast små bokstäver, siffror och understreck, och måste börja med en bokstav",
+    "nameDuplicate": "Duplicerat namn på underagent: {name}",
+    "personaMissing": "Underagenten {name} saknar vald persona",
+    "saveSuccess": "Sparades",
+    "saveFailed": "Det gick inte att spara",
+    "nameRequired": "Namn är obligatoriskt",
+    "namePattern": "Endast små bokstäver, siffror och understreck",
+    "deleteConfirm": "Ta bort {name}? Befintliga sessioner behåller sin konfiguration och historik.",
+    "jsonObject": "Ange ett giltigt JSON-objekt."
+  },
+  "empty": {
+    "title": "Inga agenter konfigurerade",
+    "subtitle": "Lägg till en ny underagent för att komma igång",
+    "action": "Skapa första agenten"
+  },
+  "limits": {
+    "concurrency": "Samtidiga arbetare per session",
+    "timeout": "Tidsgräns för uppgift (sekunder, inklusive kötid)",
+    "steps": "Max antal steg per omgång"
+  },
+  "status": {
+    "disabled": "Inaktiverad",
+    "unavailable": "Körningsmiljön är otillgänglig",
+    "missing": "Konfiguration saknas"
+  },
+  "selection": {
+    "label": "Konfigurationer för specialiserade agenter",
+    "manage": "Konfigurera specialiserade agenter"
+  }
+}

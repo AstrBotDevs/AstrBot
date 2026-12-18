@@ -9,7 +9,8 @@ export const SPONSOR_LOCALES = {
   'zh-CN': '简体中文',
   'en-US': 'English',
   'ja-JP': '日本語',
-  'ru-RU': 'Русский'
+  'ru-RU': 'Русский',
+  'sv-SE': 'Svenska'
 }
 
 /**

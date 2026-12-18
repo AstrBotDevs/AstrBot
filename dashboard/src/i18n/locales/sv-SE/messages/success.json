@@ -1,0 +1,23 @@
+{
+  "operation": {
+    "saved": "Sparat",
+    "created": "Skapat",
+    "updated": "Uppdaterat",
+    "deleted": "Borttaget",
+    "uploaded": "Uppladdat",
+    "downloaded": "Nedladdat",
+    "imported": "Importerat",
+    "exported": "Exporterat",
+    "copied": "Kopierat",
+    "sent": "Skickat"
+  },
+  "connection": {
+    "connected": "Anslutningen lyckades",
+    "authenticated": "Inloggningen lyckades",
+    "synchronized": "Synkroniseringen lyckades"
+  },
+  "validation": {
+    "valid": "Valideringen godkänd",
+    "completed": "Åtgärden slutförd"
+  }
+}

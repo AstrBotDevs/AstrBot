@@ -1,0 +1,155 @@
+{
+  "title": "Kunskapsbas",
+  "subtitle": "Hantera och sök i kunskapsbasens innehåll",
+  "documents": {
+    "title": "Dokumentlista",
+    "name": "Dokumentnamn",
+    "size": "Storlek",
+    "uploadTime": "Uppladdningstid",
+    "status": "Status",
+    "actions": "Åtgärder"
+  },
+  "management": {
+    "delete": "Ta bort",
+    "preview": "Förhandsgranska",
+    "download": "Ladda ner",
+    "reindex": "Omindexera"
+  },
+  "notInstalled": {
+    "title": "Kunskapsbaspluginen är inte installerad ännu",
+    "install": "Installera nu"
+  },
+  "empty": {
+    "title": "Ingen kunskapsbas ännu – skapa en nu! 🙂",
+    "create": "Skapa kunskapsbas"
+  },
+  "list": {
+    "title": "Kunskapsbaser",
+    "create": "Skapa kunskapsbas",
+    "config": "Konfigurera",
+    "checkUpdate": "Sök efter pluginuppdatering",
+    "updatePlugin": "Uppdatera plugin till {version}",
+    "knowledgeCount": "kunskapsobjekt",
+    "tips": "Tips: Lär dig hur du använder funktionen med kommandot /kb på chattsidan!"
+  },
+  "createDialog": {
+    "title": "Skapa ny kunskapsbas",
+    "nameLabel": "Namn på kunskapsbas",
+    "descriptionLabel": "Beskrivning",
+    "descriptionPlaceholder": "Kort beskrivning av kunskapsbasen...",
+    "embeddingModelLabel": "Inbäddningsmodell",
+    "rerankModelLabel": "Omrankningsmodell",
+    "providerInfo": "Leverantörs-ID: {id} | Dimensioner för inbäddningsmodell: {dimensions}",
+    "rerankProviderInfo": "Leverantörs-ID: {id}",
+    "tips": "Tips: När du har valt en inbäddningsmodell för en kunskapsbas bör du inte ändra leverantörens modell eller vektordimensioner, eftersom det allvarligt kan försämra sökprecisionen i kunskapsbasen eller orsaka fel.",
+    "cancel": "Avbryt",
+    "create": "Skapa"
+  },
+  "emojiPicker": {
+    "title": "Välj emoji",
+    "close": "Stäng",
+    "categories": {
+      "emotions": "Smileys och känslor",
+      "animals": "Djur och natur",
+      "food": "Mat och dryck",
+      "activities": "Aktiviteter och föremål",
+      "travel": "Resor och platser",
+      "symbols": "Symboler och flaggor"
+    }
+  },
+  "contentDialog": {
+    "title": "Hantera kunskapsbas",
+    "embeddingModel": "Inbäddningsmodell",
+    "vectorDimension": "Vektordimension",
+    "usage": "Användning: Skriv \"/kb use {name}\" på chattsidan",
+    "tabs": {
+      "upload": "Ladda upp filer",
+      "search": "Sök innehåll",
+      "fromURL": "Från URL"
+    }
+  },
+  "upload": {
+    "title": "Ladda upp filer till kunskapsbas",
+    "subtitle": "Stöder txt, pdf, epub, word, excel och andra format",
+    "dropzone": "Dra och släpp filer här eller klicka för att ladda upp",
+    "chunkSettings": {
+      "title": "Segmentinställningar",
+      "tooltip": "Segmentstorleken avgör storleken på varje textblock och överlappningslängden avgör överlappningen mellan intilliggande textblock.\nMindre segment är mer exakta men ökar antalet, medan lämplig överlappning kan förbättra träffsäkerheten.",
+      "chunkSizeLabel": "Segmentstorlek",
+      "chunkSizeHint": "Styr storleken på varje textblock, lämna tomt för standardvärde",
+      "overlapLabel": "Överlappningslängd",
+      "overlapHint": "Styr överlappningen mellan intilliggande textblock, lämna tomt för standardvärde"
+    },
+    "upload": "Ladda upp fil",
+    "uploading": "Laddar upp..."
+  },
+  "search": {
+    "queryLabel": "Sök i kunskapsbasens innehåll",
+    "queryPlaceholder": "Ange sökord för att söka i kunskapsbasen...",
+    "resultCountLabel": "Antal resultat",
+    "searching": "Söker...",
+    "resultsTitle": "Sökresultat",
+    "relevance": "Relevans",
+    "noResults": "Inget matchande innehåll hittades"
+  },
+  "deleteDialog": {
+    "title": "Bekräfta borttagning",
+    "confirmText": "Vill du ta bort kunskapsbasen {name}?",
+    "warning": "Den här åtgärden kan inte ångras och allt innehåll i kunskapsbasen tas bort permanent.",
+    "cancel": "Avbryt",
+    "delete": "Ta bort"
+  },
+  "messages": {
+    "pluginNotAvailable": "Pluginen är inte installerad eller inte tillgänglig",
+    "pluginNotActivated": "Pluginen astrbot_plugin_knowledge_base är inte aktiverad. Aktivera den på sidan för pluginhantering och starta om AstrBot",
+    "checkPluginFailed": "Det gick inte att kontrollera pluginen",
+    "installFailed": "Installationen misslyckades",
+    "installPluginFailed": "Det gick inte att installera pluginen",
+    "getKnowledgeBaseListFailed": "Det gick inte att hämta listan över kunskapsbaser",
+    "knowledgeBaseCreated": "Kunskapsbasen har skapats",
+    "createFailed": "Kunde inte skapa",
+    "createKnowledgeBaseFailed": "Det gick inte att skapa kunskapsbasen",
+    "pleaseEnterKnowledgeBaseName": "Ange ett namn för kunskapsbasen",
+    "pleaseSelectFile": "Välj en fil först",
+    "operationSuccess": "Åtgärden lyckades: {message}",
+    "uploadFailed": "Uppladdningen misslyckades",
+    "fileUploadFailed": "Filuppladdningen misslyckades",
+    "pleaseEnterSearchContent": "Ange sökord",
+    "noMatchingContent": "Inget matchande innehåll hittades",
+    "searchFailed": "Sökningen misslyckades",
+    "searchKnowledgeBaseFailed": "Det gick inte att söka i kunskapsbasen",
+    "deleteTargetNotExists": "Objektet som ska tas bort finns inte",
+    "knowledgeBaseDeleted": "Kunskapsbasen har tagits bort",
+    "deleteFailed": "Borttagningen misslyckades",
+    "deleteKnowledgeBaseFailed": "Det gick inte att ta bort kunskapsbasen",
+    "getEmbeddingModelListFailed": "Det gick inte att hämta listan över inbäddningsmodeller",
+    "updateAvailable": "Ny version tillgänglig: {current} -> {latest}",
+    "pluginUpToDate": "Pluginen är uppdaterad",
+    "pluginNotFoundInMarket": "Pluginen hittades inte på pluginmarknaden",
+    "checkUpdateFailed": "Det gick inte att söka efter uppdateringar",
+    "updateSuccess": "Pluginen har uppdaterats",
+    "updateFailed": "Uppdateringen misslyckades",
+    "updatePluginFailed": "Det gick inte att uppdatera pluginen"
+  },
+  "importFromUrl": {
+    "title": "Importera från URL",
+    "urlLabel": "Webbsidans URL",
+    "urlPlaceholder": "Ange URL:en till webbsidan du vill hämta kunskap från",
+    "optionsTitle": "Importalternativ",
+    "tooltip": "De här alternativen styr hur text extraheras och bearbetas från webbadressen.\nLämna tomt för att använda standardinställningarna för pluginen.\nAtt aktivera LLM-textreparation och sammanfattning kan ta lång tid.",
+    "useLlmRepairLabel": "Aktivera LLM-textreparation",
+    "useClusteringSummaryLabel": "Aktivera klustersammanfattning",
+    "repairLlmProviderIdLabel": "Modell för textreparation",
+    "summarizeLlmProviderIdLabel": "Modell för sammanfattning",
+    "embeddingProviderIdLabel": "Inbäddningsmodell",
+    "chunkSizeLabel": "Segmentstorlek",
+    "chunkOverlapLabel": "Segmentöverlappning",
+    "startImport": "Starta import",
+    "importing": "Importerar...",
+    "importSuccess": "Importen lyckades",
+    "importFailed": "Importen misslyckades",
+    "uploadingChunks": "Innehållet har extraherats, laddar upp segment...",
+    "preRequisite": "Tips: Gå till pluginmarknaden för att installera astrbot_plugin_url_2_knowledge_base och följ instruktionerna i pluginens dokumentation för att slutföra installationen av playwright innan du använder den här funktionen.",
+    "allChunksUploaded": "Alla segment har laddats upp"
+  }
+}

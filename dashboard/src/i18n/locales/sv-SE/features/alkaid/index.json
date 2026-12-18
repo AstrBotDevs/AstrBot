@@ -1,0 +1,44 @@
+{
+  "title": "Alkaid-labb",
+  "subtitle": "Utforska avancerade AI-funktioner",
+  "comingSoon": "Världen framför oss – låt oss utforska den senare!",
+  "page": {
+    "title": "Projektet Alkaid.",
+    "subtitle": "Alfaprojekt för AstrBot",
+    "navigation": {
+      "knowledgeBase": "Kunskapsbas (plugin)",
+      "longTermMemory": "Långtidsminne",
+      "other": "..."
+    }
+  },
+  "features": {
+    "knowledgeBase": "Kunskapsbas",
+    "longTermMemory": "Långtidsminne",
+    "advancedChat": "Avancerad chatt",
+    "multiModal": "Multimodal interaktion"
+  },
+  "status": {
+    "experimental": "Experimentell",
+    "beta": "Beta",
+    "stable": "Stabil",
+    "deprecated": "Utfasad"
+  },
+  "sigma": {
+    "subtitle": "Experimentellt projekt för AstrBot",
+    "visualization": "Visualisering",
+    "filterUserId": "Filtrera användar-ID",
+    "filter": "Filtrera",
+    "resetFilter": "Återställ filter",
+    "refreshGraph": "Uppdatera graf",
+    "nodeDetails": "Noddetaljer",
+    "id": "ID",
+    "type": "Typ",
+    "name": "Namn",
+    "userId": "Användar-ID",
+    "timestamp": "Tidsstämpel",
+    "graphStats": "Grafstatistik",
+    "nodeCount": "Antal noder",
+    "edgeCount": "Antal kanter",
+    "inDevelopment": "Under utveckling"
+  }
+}

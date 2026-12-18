@@ -1,0 +1,69 @@
+{
+  "welcome": "Översikt",
+  "dashboard": "Kontrollpanel",
+  "platforms": "Plattformar",
+  "providers": "Leverantörer",
+  "commands": "Kommandon",
+  "persona": "Persona",
+  "data": "Data och loggar",
+  "dataTabs": {
+    "statistics": "Statistik",
+    "conversations": "Konversationer",
+    "logs": "Loggar",
+    "trace": "Spårning"
+  },
+  "subagent": "Underagenter",
+  "toolUse": "MCP-verktyg",
+  "config": "Konfiguration",
+  "chat": "Chatt",
+  "backToNavigation": "Tillbaka till navigering",
+  "botMode": "Bot",
+  "options": "Alternativ",
+  "cron": "Schemalagda uppgifter",
+  "extension": "Tillägg",
+  "extensionTabs": {
+    "installed": "Plugins",
+    "market": "Pluginmarknad",
+    "mcp": "MCP-servrar",
+    "skills": "Färdigheter",
+    "components": "Hanterare"
+  },
+  "conversation": "Konversationer",
+  "sessionManagement": "Anpassade regler",
+  "console": "Konsol",
+  "trace": "Spårning",
+  "alkaid": "Alkaid-labb",
+  "knowledgeBase": "Kunskapsbas",
+  "about": "Om",
+  "settings": "Systeminställningar",
+  "pin": "Fäst överst",
+  "unpin": "Lossa",
+  "groupByPlugin": "Gruppera efter plugin",
+  "ungroupByPlugin": "Avgruppera pluginvyer",
+  "expandSidebar": "Expandera sidofältet",
+  "collapseSidebar": "Fäll ihop sidofältet",
+  "changelog": "Ändringslogg",
+  "documentation": "Dokumentation",
+  "faq": "Vanliga frågor",
+  "github": "GitHub",
+  "drag": "Dra",
+  "groups": {
+    "more": "Fler funktioner",
+    "system": "System",
+    "extension": "Tillägg"
+  },
+  "changelogDialog": {
+    "title": "Ändringslogg",
+    "loading": "Laddar...",
+    "error": "Kunde inte läsa in",
+    "notFound": "Ändringslogg för den här versionen hittades inte",
+    "selectVersion": "Välj version",
+    "current": "Aktuell"
+  },
+  "configTabs": {
+    "normal": "Standardkonfiguration",
+    "system": "Systemkonfiguration"
+  },
+  "pluginView": "Pluginvyer",
+  "pluginViewType": "Pluginvy"
+}

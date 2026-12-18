@@ -1,0 +1,22 @@
+{
+  "loading": "Laddar",
+  "success": "Klart",
+  "error": "Fel",
+  "warning": "Varning",
+  "info": "Information",
+  "pending": "Väntar",
+  "processing": "Bearbetar",
+  "completed": "Slutfört",
+  "failed": "Misslyckades",
+  "cancelled": "Avbrutet",
+  "timeout": "Tidsgräns överskriden",
+  "connecting": "Ansluter",
+  "connected": "Ansluten",
+  "disconnected": "Frånkopplad",
+  "online": "Online",
+  "offline": "Offline",
+  "active": "Aktiv",
+  "inactive": "Inaktiv",
+  "ready": "Klar",
+  "busy": "Upptagen"
+}
