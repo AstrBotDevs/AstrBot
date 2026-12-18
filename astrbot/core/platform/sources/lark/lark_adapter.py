@@ -280,7 +280,7 @@ class LarkPlatformAdapter(Platform):
 
         if message_type == "text":
             message_str_raw = str(content.get("text", ""))
-            at_pattern = r"(@_user_\d+|@_all)"
+            at_pattern = r"(@_user_\d+|@_all(?![A-Za-z0-9_]))"
             parts = re.split(at_pattern, message_str_raw)
             for part in parts:
                 segment = part.strip()
@@ -288,6 +288,8 @@ class LarkPlatformAdapter(Platform):
                     continue
                 if segment in at_map:
                     components.append(at_map[segment])
+                elif segment == "@_all":
+                    components.append(Comp.AtAll())
                 else:
                     components.append(Comp.Plain(segment))
             return components

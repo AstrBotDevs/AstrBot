@@ -299,13 +299,21 @@ async def test_lark_commands_match_complete_message(
 
 
 @pytest.mark.asyncio
-async def test_lark_convert_msg_at_all_maps_to_at_all(lark_message, monkeypatch):
+@pytest.mark.parametrize(
+    "mentions",
+    [
+        [SimpleNamespace(key="@_all", id=None, name="所有人")],
+        None,
+        [],
+    ],
+)
+async def test_lark_convert_msg_at_all_maps_to_at_all(
+    lark_message, monkeypatch, mentions
+):
     adapter, event, _parent = lark_message
     event.event.message.message_type = "text"
     event.event.message.content = json.dumps({"text": "@_all hello"})
-    event.event.message.mentions = [
-        SimpleNamespace(key="@_all", id=None, name="所有人")
-    ]
+    event.event.message.mentions = mentions
     handled = []
 
     async def handle_msg(abm, **kwargs):
@@ -316,6 +324,8 @@ async def test_lark_convert_msg_at_all_maps_to_at_all(lark_message, monkeypatch)
     await adapter.convert_msg(event)
 
     assert isinstance(handled[0].message[0], AtAll)
+    assert "@_all" not in handled[0].message_str
+    assert "hello" in handled[0].message_str
     assert all("@_all" not in getattr(part, "text", "") for part in handled[0].message)
 
 

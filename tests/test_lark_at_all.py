@@ -28,3 +28,32 @@ async def test_lark_text_at_all_becomes_at_all_component():
     assert isinstance(components[0], AtAll)
     assert components[1] == Plain("hello")
     assert all("@_all" not in getattr(component, "text", "") for component in components)
+
+
+@pytest.mark.asyncio
+async def test_lark_text_at_all_works_without_a_mention_entry():
+    adapter = LarkPlatformAdapter.__new__(LarkPlatformAdapter)
+
+    components = await adapter._parse_message_components(
+        message_id="message-1",
+        message_type="text",
+        content={"text": "@_all hello"},
+        at_map={},
+    )
+
+    assert isinstance(components[0], AtAll)
+    assert components[1] == Plain("hello")
+
+
+@pytest.mark.asyncio
+async def test_lark_text_does_not_split_at_all_prefixed_identifier():
+    adapter = LarkPlatformAdapter.__new__(LarkPlatformAdapter)
+
+    components = await adapter._parse_message_components(
+        message_id="message-1",
+        message_type="text",
+        content={"text": "@_all_employees hello"},
+        at_map={},
+    )
+
+    assert components == [Plain("@_all_employees hello")]
