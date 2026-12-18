@@ -39,9 +39,7 @@ const {
   pluginMarketData,
   curr_namespace,
   updatingAll,
-  readmeDialog,
   updateAllConfirmDialog,
-  changelogDialog,
   pluginSearch,
   currentPage,
   dangerConfirmDialog,
@@ -101,8 +99,6 @@ const {
   updateConfig,
   showPluginInfo,
   reloadPlugin,
-  viewReadme,
-  viewChangelog,
   openInstallDialog,
   handleInstallPlugin,
   confirmDangerInstall,
@@ -367,8 +363,6 @@ const togglePinnedExtension = (extension) => {
             <ExtensionCard
               :extension="extension"
               :is-pinned="isPinnedExtension(extension)"
-              class="rounded-lg"
-              style="background-color: rgb(var(--v-theme-mcpCardBg))"
               @click="openPluginDetail(extension)"
               @toggle-pin="togglePinnedExtension(extension)"
               @configure="openExtensionConfig(extension.name)"
@@ -389,8 +383,6 @@ const togglePinnedExtension = (extension) => {
                 extension.activated ? pluginOff(extension) : pluginOn(extension)
               "
               @view-handlers="showPluginInfo(extension)"
-              @view-readme="viewReadme(extension)"
-              @view-changelog="viewChangelog(extension)"
               @open-view="openPluginView(extension)"
               @change-source="openPluginSourceBindingDialog(extension)"
             >

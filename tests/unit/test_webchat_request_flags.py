@@ -372,10 +372,13 @@ async def test_tool_loop_agent_runner_multi_turn_fallback_never_reinjects_effort
     from astrbot.core.provider.entities import LLMResponse
 
     primary = SimpleNamespace(provider_config={"id": "primary-deepseek"})
-    fallback = SimpleNamespace(provider_config={"id": "fallback-xiaomi"})
+    fallback = SimpleNamespace(
+        provider_config={"id": "fallback-xiaomi"}, get_model=lambda: "mimo"
+    )
     runner = ToolLoopAgentRunner()
-    runner.provider = primary
+    runner.provider = runner._primary_provider = primary
     runner.fallback_providers = [fallback]
+    runner._fallback_context_limits = {}
     runner.req = ProviderRequest(
         prompt="hi",
         session_id="s1",
@@ -421,7 +424,7 @@ async def test_tool_loop_agent_runner_multi_turn_fallback_never_reinjects_effort
     assert "model" not in captured_calls[1][1]
     assert "extra_body" not in captured_calls[1][1]
     assert captured_calls[2][0] == "fallback-xiaomi"
-    assert captured_calls[2][1]["model"] is None
+    assert "model" not in captured_calls[2][1]
     assert "extra_body" not in captured_calls[2][1]
 
 
@@ -451,6 +454,7 @@ async def test_tool_loop_agent_runner_skills_like_forwards_extra_body():
         func_tool=tool_set,
         reasoning_effort="low",
     )
+    runner.provider = runner._primary_provider = SimpleNamespace()
     runner._tool_schema_param_set = tool_set
     runner._abort_signal = None
     runner.request_max_retries = 1

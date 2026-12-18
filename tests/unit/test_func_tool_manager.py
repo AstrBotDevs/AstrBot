@@ -191,15 +191,23 @@ async def test_local_execute_shell_manages_running_and_closed_results(
             command="echo done",
         )
 
+        expected_notice = (
+            f"\n{shell_tools.LOCAL_NETWORK_POLICY_NOTICE}"
+            if not allow_network and exit_code != 0
+            else ""
+        )
         assert result == (
             f"Command completed with exit code {exit_code} "
-            f"(wall time: {wall_time}s).\nOutput:\ndone\n"
+            f"(wall time: {wall_time}s).{expected_notice}\nOutput:\ndone\n"
         )
 
     monkeypatch.setattr(shell_tools, "monotonic", lambda: 0)
     shell.exec_managed.side_effect = RuntimeError("execution failed")
     result = await LocalExecuteShellTool().call(FakeWrapper(), command="echo done")
-    assert result == "Error executing command: execution failed"
+    expected_err_suffix = (
+        f"\n{shell_tools.LOCAL_NETWORK_POLICY_NOTICE}" if not allow_network else ""
+    )
+    assert result == f"Error executing command: execution failed{expected_err_suffix}"
 
 
 @pytest.mark.asyncio
@@ -530,7 +538,9 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
         max_output_chars=42,
     )
 
-    assert json.loads(result)["session_id"] == "sh_test"
+    payload = json.loads(result)
+    assert payload["session_id"] == "sh_test"
+    assert "policy_notice" not in payload
     assert operation.await_args.kwargs["owner_id"] == "group-umo"
     assert operation.await_args.kwargs["requester_id"] == "member-user"
     assert operation.await_args.kwargs["requester_is_admin"] is False
@@ -549,6 +559,10 @@ async def test_shell_session_tool_passes_member_identity_to_session_actions(
             yield_time_ms=yield_time_ms,
             max_output_chars=42,
         )
+    if component_action == "poll" and yield_time_ms == 0:
+        shell.poll_session.return_value = {"session_id": "sh_test", "status": "failed", "exit_code": 1}
+        failed = await ShellSessionTool().call(FakeWrapper(), action="poll", session_id="sh_test", yield_time_ms=0)
+        assert json.loads(failed)["policy_notice"] == shell_tools.LOCAL_NETWORK_POLICY_NOTICE
 
     if component_action == "write":
         operation.reset_mock()
