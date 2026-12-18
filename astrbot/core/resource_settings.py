@@ -170,7 +170,16 @@ def resolve_tools(selection: PersonaSelection, tools) -> list:
 
 
 def filter_builtin_tools_for_persona(selection: PersonaSelection, tools) -> list:
-    """Filter AstrBot builtin tools only when the persona explicitly configures them."""
+    """Filter AstrBot builtin tools only when the persona explicitly configures them.
+
+    Args:
+        selection: Saved persona tool selection (legacy names and/or source groups).
+        tools: Candidate tools assembled for the current agent request.
+
+    Returns:
+        Filtered tool list preserving all non-builtin tools and keeping all
+        builtins when no explicit ``astrbot`` tool group is configured.
+    """
     candidates = list(tools)
     if not isinstance(selection, list):
         return candidates

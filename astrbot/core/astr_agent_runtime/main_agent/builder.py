@@ -181,15 +181,15 @@ async def build_main_agent(
         for tool_type in runtime_tool_types:
             req.func_tool.add_tool(tool_type())
 
+    if not await subagent.apply_subagents(req, plugin_context, event, runtime=runtime):
+        return None
+
     if req.func_tool is not None:
         req.func_tool = ToolSet(
             tools=filter_builtin_tools_for_persona(
                 persona_tool_selection, req.func_tool.tools
             )
         )
-
-    if not await subagent.apply_subagents(req, plugin_context, event, runtime=runtime):
-        return None
 
     # Final instructions describe the assembled capabilities and output mode.
     if (
