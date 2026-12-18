@@ -29,6 +29,8 @@ class _FakeResponse:
 
     async def iter_chunked(self, _size: int):
         for chunk in self._chunks:
+            if isinstance(chunk, BaseException):
+                raise chunk
             yield chunk
 
     async def __aenter__(self):
@@ -97,6 +99,9 @@ def _patch_session(monkeypatch, response: _FakeResponse) -> dict:
         ("./report.txt", "report.txt"),
         ("report.txt", "report.txt"),
         ("/home/ship_x/workspace/skills/skills.zip", "skills/skills.zip"),
+        (" report.txt ", " report.txt "),
+        ("/workspace/ report.txt ", " report.txt "),
+        ("/workspace/trailing.txt ", "trailing.txt "),
     ],
 )
 def test_sandbox_relative_path_accepts_workspace_paths(raw_path, expected):
@@ -211,6 +216,29 @@ async def test_boxlite_download_raises_on_http_error_and_transport_error(
 
 
 @pytest.mark.asyncio
+async def test_boxlite_download_failure_preserves_existing_file(
+    monkeypatch, tmp_path: Path
+):
+    client = boxlite_booter.MockShipyardSandboxClient(
+        sb_url="http://127.0.0.1:23456", session_id="session-1"
+    )
+    local_file = tmp_path / "out.txt"
+    local_file.write_bytes(b"old")
+    _patch_session(
+        monkeypatch,
+        _FakeResponse(
+            200, chunks=[b"new", aiohttp.ClientPayloadError("stream interrupted")]
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="stream interrupted"):
+        await client.download_file("out.txt", str(local_file))
+
+    assert local_file.read_bytes() == b"old"
+    assert list(tmp_path.glob(".out.txt.*.part")) == []
+
+
+@pytest.mark.asyncio
 async def test_boxlite_available_checks_vm_and_health(monkeypatch):
     booter = boxlite_booter.BoxliteBooter()
     booter.box = SimpleNamespace(info=AsyncMock(return_value={"status": "running"}))
@@ -232,15 +260,33 @@ async def test_boxlite_available_checks_vm_and_health(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_boxlite_download_file_delegates_to_client():
+async def test_boxlite_available_propagates_transient_probe_errors(monkeypatch):
     booter = boxlite_booter.BoxliteBooter()
-    booter.mocked = SimpleNamespace(download_file=AsyncMock())
-
-    await booter.download_file("/workspace/out.txt", "/tmp/out.txt")
-
-    booter.mocked.download_file.assert_awaited_once_with(
-        "/workspace/out.txt", "/tmp/out.txt"
+    booter.box = SimpleNamespace(
+        info=AsyncMock(side_effect=RuntimeError("vm probe timeout"))
     )
+    booter.mocked = SimpleNamespace(sb_url="http://127.0.0.1:23456")
+    with pytest.raises(RuntimeError, match="vm probe timeout"):
+        await booter.available()
+
+    booter.box.info = AsyncMock(return_value={"status": "running"})
+
+    class _BrokenHealthSession:
+        def __init__(self, timeout=None):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def get(self, *args, **kwargs):
+            raise aiohttp.ClientConnectionError("health timeout")
+
+    monkeypatch.setattr(boxlite_booter.aiohttp, "ClientSession", _BrokenHealthSession)
+    with pytest.raises(aiohttp.ClientConnectionError, match="health timeout"):
+        await booter.available()
 
 
 @pytest.mark.asyncio

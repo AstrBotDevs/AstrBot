@@ -1,5 +1,7 @@
 import asyncio
+import os
 import random
+import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -18,10 +20,10 @@ from .shipyard import ShipyardFileSystemWrapper, ShipyardShellWrapper
 
 def _sandbox_relative_path(path: str) -> str:
     """Convert a sandbox path to the workspace-relative form the API expects."""
-    cleaned = path.strip().replace("\\", "/")
-    if not cleaned:
+    normalized = path.replace("\\", "/")
+    if not normalized.strip():
         raise ValueError("path must not be empty")
-    posix_path = PurePosixPath(cleaned)
+    posix_path = PurePosixPath(normalized)
     parts = list(posix_path.parts)
     if posix_path.is_absolute():
         parts = parts[1:]
@@ -149,13 +151,24 @@ class MockShipyardSandboxClient:
             }
 
     async def download_file(self, remote_path: str, local_path: str) -> None:
-        """Download a file from the sandbox workspace."""
+        """Download a file from the sandbox workspace.
+
+        Args:
+            remote_path: Sandbox path inside the workspace.
+            local_path: Destination path on the host.
+
+        Raises:
+            RuntimeError: The sandbox returned a non-200 response or the transfer
+                failed. The destination is replaced atomically only after the
+                complete body has been written.
+        """
         rel_path = _sandbox_relative_path(remote_path)
         target = Path(local_path)
         target.parent.mkdir(parents=True, exist_ok=True)
         url = f"{self.sb_url}/download"
         headers = {"X-SESSION-ID": self.session_id}
         timeout = aiohttp.ClientTimeout(total=300)
+        temp_path: Path | None = None
 
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -168,13 +181,28 @@ class MockShipyardSandboxClient:
                             f"Failed to download {remote_path}: "
                             f"HTTP {response.status} {detail}"
                         )
-                    with target.open("wb") as f:
+                    with tempfile.NamedTemporaryFile(
+                        mode="wb",
+                        dir=target.parent,
+                        prefix=f".{target.name}.",
+                        suffix=".part",
+                        delete=False,
+                    ) as f:
+                        temp_path = Path(f.name)
                         async for chunk in response.content.iter_chunked(65536):
                             f.write(chunk)
+            os.replace(temp_path, target)
+            temp_path = None
         except aiohttp.ClientError as exc:
             raise RuntimeError(f"Failed to download {remote_path}: {exc}") from exc
         except TimeoutError as exc:
             raise RuntimeError(f"Download timed out for {remote_path}") from exc
+        finally:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
 
     async def wait_healthy(self, ship_id: str, session_id: str) -> None:
         """Mock wait healthy"""
@@ -253,34 +281,35 @@ class BoxliteBooter(ComputerBooter):
         logger.info(f"Boxlite booter for ship: {self.box.id} stopped")
 
     async def available(self) -> bool:
-        """Check whether the Boxlite VM and its sandbox HTTP service are alive."""
+        """Check whether the Boxlite VM and its sandbox HTTP service are alive.
+
+        Returns:
+            True only when the VM reports running and /health returns 200.
+            Transient probe errors propagate so get_booter does not tear down a
+            live ephemeral workspace for a momentary health hiccup.
+
+        Raises:
+            Exception: The VM info probe or the HTTP health request failed
+                before confirming the VM's state.
+        """
         if getattr(self, "_closed", False):
             return False
         box = getattr(self, "box", None)
         mocked = getattr(self, "mocked", None)
         if box is None or mocked is None:
             return False
-        try:
-            info = await box.info()
-        except Exception:
-            return False
+        info = await box.info()
         if isinstance(info, dict):
             status = str(info.get("status", "running")).lower()
             if status not in {"running", "started"} or not info.get("running", True):
                 return False
-        try:
-            async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=5)
-            ) as session:
-                async with session.get(f"{mocked.sb_url}/health") as response:
-                    healthy = response.status == 200
-        except Exception:
-            return False
-        return (
-            healthy
-            and not getattr(self, "_closed", False)
-            and getattr(self, "box", None) is box
-        )
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=5)
+        ) as session:
+            async with session.get(f"{mocked.sb_url}/health") as response:
+                if response.status != 200:
+                    return False
+        return not getattr(self, "_closed", False) and getattr(self, "box", None) is box
 
     @property
     def fs(self) -> FileSystemComponent:
@@ -299,5 +328,10 @@ class BoxliteBooter(ComputerBooter):
         return await self.mocked.upload_file(path, file_name)
 
     async def download_file(self, remote_path: str, local_path: str) -> None:
-        """Download a file from the sandbox workspace."""
+        """Download a file from the sandbox workspace.
+
+        Args:
+            remote_path: Sandbox path inside the workspace.
+            local_path: Destination path on the host.
+        """
         await self.mocked.download_file(remote_path, local_path)
