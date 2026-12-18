@@ -915,6 +915,14 @@ class PluginService:
         function tool manager, so they are absent from the handler registry.
         Decorator-registered tools are already reported by
         ``get_plugin_handler_components`` and are skipped here.
+
+        Args:
+            plugin: Plugin metadata whose LLM tools are collected.
+
+        Returns:
+            Component dictionaries for plugin-owned tools that are not reported
+            from the handler registry. Duplicate names are resolved per tool
+            scope in the same order as runtime selection.
         """
         module_path = getattr(plugin, "module_path", None)
         if not module_path:
