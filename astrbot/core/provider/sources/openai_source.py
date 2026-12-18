@@ -74,6 +74,9 @@ class ProviderOpenAIOfficial(Provider):
 
         Returns:
             Copied declarations if any constants were converted, otherwise None.
+            If an enum excludes its const value, the intersection is empty.
+            The original declarations are sent unchanged and the gateway can
+            still reject the unsupported const in this case.
         """
         normalized_tools = copy.deepcopy(source_tools)
         schemas = []
