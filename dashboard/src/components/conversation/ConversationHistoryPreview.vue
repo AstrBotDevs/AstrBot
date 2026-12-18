@@ -166,10 +166,6 @@ const records = computed(() =>
       };
     }),
 );
-
-function showEarlier() {
-  visibleLimit.value += PREVIEW_MESSAGE_PAGE_SIZE;
-}
 </script>
 
 <template>
@@ -239,7 +235,7 @@ function showEarlier() {
         v-if="windowState.hasEarlier"
         type="button"
         class="show-earlier"
-        @click="showEarlier"
+        @click="visibleLimit += PREVIEW_MESSAGE_PAGE_SIZE"
       >
         {{ tm("workspace.preview.showEarlier", { count: earlierCount }) }}
       </button>
