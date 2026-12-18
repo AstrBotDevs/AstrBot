@@ -13,7 +13,7 @@ from astrbot.builtin_stars.astrbot.i18n import MESSAGES
 from astrbot.builtin_stars.astrbot.main import Main
 from astrbot.core.config.default import DEFAULT_CONFIG
 from astrbot.core.event_bus import EventBus
-from astrbot.core.message.components import At, Image, Plain
+from astrbot.core.message.components import At, Image, Plain, Reply
 from astrbot.core.pipeline.process_stage import stage as processing
 from astrbot.core.pipeline.respond.stage import RespondStage
 from astrbot.core.pipeline.scheduler import PipelineScheduler
@@ -472,3 +472,56 @@ async def test_old_waiter_close_keeps_new_registration(empty_mention):
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
     assert not waiting.USER_SESSIONS and not waiting.FILTERS
+
+
+@pytest.mark.asyncio
+async def test_empty_mention_waiter_accepts_transcribed_reply_text(empty_mention):
+    """A reply-only voice turn transcribed into Reply.chain must reach the agent."""
+    main, _, queue = empty_mention
+    mention = make_group_event(At(qq="bot"))
+    follow_up = make_group_event(
+        Reply(
+            id="quoted",
+            chain=[Plain("voice transcript")],
+            sender_id="other",
+            sender_nickname="Other",
+        )
+    )
+
+    async with aclosing(main.handle_empty_mention(mention)) as handler:
+        greeting = await anext(handler)
+        assert isinstance(greeting, ProviderRequest)
+        await SessionWaiter.trigger(mention.unified_msg_origin, follow_up)
+        assert await anext(handler, None) is None
+
+    replay = queue.get_nowait()
+    assert isinstance(replay.get_messages()[0], At)
+    # Keep the rendered quote out of message_str so agent input renders it once.
+    assert replay.message_str == ""
+    quoted = replay.get_messages()[1]
+    assert isinstance(quoted, Reply)
+    assert quoted.chain == [Plain("voice transcript")]
+    assert follow_up.is_stopped()
+
+
+@pytest.mark.asyncio
+async def test_empty_mention_waiter_ignores_placeholder_only_reply(empty_mention):
+    """A quote with no plain text is not follow-up content; keep waiting."""
+    main, _, queue = empty_mention
+    mention = make_group_event(At(qq="bot"))
+    placeholder_reply = make_group_event(
+        Reply(id="quoted", chain=[Image(file="test.png")], sender_id="other")
+    )
+    typed_follow_up = make_group_event(Plain("follow-up"), text="follow-up")
+
+    async with aclosing(main.handle_empty_mention(mention)) as handler:
+        greeting = await anext(handler)
+        assert isinstance(greeting, ProviderRequest)
+        await SessionWaiter.trigger(mention.unified_msg_origin, placeholder_reply)
+        assert queue.empty()
+        assert not placeholder_reply.is_stopped()
+        await SessionWaiter.trigger(mention.unified_msg_origin, typed_follow_up)
+        assert await anext(handler, None) is None
+
+    replay = queue.get_nowait()
+    assert replay.message_str == "follow-up"

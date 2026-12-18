@@ -81,6 +81,13 @@ class PlatformMessageHistoryManager:
                     }
                 )
             elif component.type == ComponentType.Reply:
+                reply_text = str(getattr(component, "message_str", "") or "")
+                if not reply_text:
+                    reply_text = "".join(
+                        str(getattr(part, "text", "") or "")
+                        for part in (getattr(component, "chain", None) or [])
+                        if getattr(part, "type", None) == ComponentType.Plain
+                    )
                 parts.append(
                     {
                         "type": "reply",
@@ -88,7 +95,7 @@ class PlatformMessageHistoryManager:
                         "sender_name": str(
                             getattr(component, "sender_nickname", "") or ""
                         ),
-                        "text": str(getattr(component, "message_str", "") or ""),
+                        "text": reply_text,
                     }
                 )
             else:
