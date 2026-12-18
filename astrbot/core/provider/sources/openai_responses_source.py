@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import inspect
 import json
 from collections.abc import AsyncGenerator
@@ -302,6 +303,38 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
 
         return payloads, context_query
 
+    def _ensure_prompt_cache_key(
+        self,
+        payloads: dict[str, Any],
+        extra_body: dict[str, Any],
+        conversation_id: str | None,
+    ) -> None:
+        """Keep stateless retries and tool turns on a stable cache routing key."""
+        if "prompt_cache_key" in payloads or "prompt_cache_key" in extra_body:
+            return
+
+        seed = (conversation_id or "").strip()
+        if not seed:
+            # Plugin calls may lack a conversation ID. Do not key on user input.
+            provider = self.provider_config.get("id") or self.get_model()
+            prefix = payloads.get("instructions") or extra_body.get("instructions")
+            items = payloads.get("input")
+            if not prefix and isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and item.get("role") in {
+                        "system",
+                        "developer",
+                    }:
+                        prefix = item.get("content")
+                        break
+            seed = f"{provider}:{prefix}" if prefix else provider
+
+        # Older SDKs do not expose prompt_cache_key as a named argument.
+        body = payloads if "prompt_cache_key" in self.default_params else extra_body
+        body["prompt_cache_key"] = hashlib.sha256(
+            f"astrbot-responses:{seed}".encode()
+        ).hexdigest()[:32]
+
     async def _query(
         self,
         payloads: dict,
@@ -350,6 +383,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        self._ensure_prompt_cache_key(payloads, extra_body, conversation_id)
 
         async with chat_request(
             self,
@@ -425,6 +459,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
+        self._ensure_prompt_cache_key(payloads, extra_body, conversation_id)
 
         async with chat_request(
             self,

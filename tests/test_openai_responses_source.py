@@ -214,6 +214,7 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
         {
             "custom_extra_body": {
                 "reasoning_effort": "low",
+                "prompt_cache_key": "configured",
                 "previous_response_id": "resp_previous",
                 "conversation": "conv_1",
                 "store": True,
@@ -280,7 +281,11 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
             },
         }
     ]
-    assert captured["extra_body"] == {"reasoning": {"effort": "low"}}
+    assert "prompt_cache_key" not in captured
+    assert captured["extra_body"] == {
+        "reasoning": {"effort": "low"},
+        "prompt_cache_key": "configured",
+    }
     assert result.role == "tool"
     assert result.tools_call_name == ["weather"]
     assert result.tools_call_args == [{"city": "SZ"}]
@@ -330,6 +335,47 @@ async def test_parse_response_extracts_text_reasoning_usage_and_replay_state():
 
 
 @pytest.mark.asyncio
+async def test_stateless_responses_cache_routing(monkeypatch):
+    provider = _make_provider()
+    keys = []
+
+    async def fake_create(**kwargs):
+        body = {**kwargs, **kwargs["extra_body"]}
+        keys.append(body["prompt_cache_key"])
+        return _make_response(
+            [
+                {
+                    "type": "message",
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {"type": "output_text", "text": "ok", "annotations": []}
+                    ],
+                }
+            ]
+        )
+
+    monkeypatch.setattr(provider.client.responses, "create", fake_create)
+    for conversation, text in [
+        ("first", "a"),
+        ("first", "b"),
+        ("second", "a"),
+        (None, "a"),
+        (None, "b"),
+    ]:
+        await provider._query(
+            {"model": "gpt-test", "input": text, "instructions": "same prefix"},
+            tools=None,
+            conversation_id=conversation,
+        )
+
+    assert keys[0] == keys[1] != keys[2]
+    assert keys[0] != "first"
+    assert keys[3] == keys[4]
+
+
+@pytest.mark.asyncio
 async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatch):
     provider = _make_provider()
     final_response = _make_response(
@@ -370,6 +416,9 @@ async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatc
         )
     ]
 
+    assert captured.get("prompt_cache_key") or captured["extra_body"].get(
+        "prompt_cache_key"
+    )
     assert captured["stream"] is True
     assert captured["store"] is False
     assert len(results) == 3
