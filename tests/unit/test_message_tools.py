@@ -244,6 +244,11 @@ async def test_send_message_skips_duplicate_plain_text_in_same_turn():
     assert "Duplicate plain text message already sent" in second
     assert "Message sent to session" in different
     assert ctx.context.context.send_message.await_count == 2
+    sent_texts = [
+        call.args[1].get_plain_text().strip()
+        for call in ctx.context.context.send_message.await_args_list
+    ]
+    assert sent_texts == ["hello", "world"]
 
 
 @pytest.mark.asyncio

@@ -347,24 +347,18 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
 
         message_chain = MessageChain(chain=components)
         is_current_session = str(target_session) == current_session
-        is_plain_only = all(
-            comp.type
-            in {
-                Comp.ComponentType.Plain,
-                Comp.ComponentType.Reply,
-                Comp.ComponentType.At,
-            }
-            for comp in message_chain.chain
+        is_plain_only = bool(message_chain.chain) and all(
+            comp.type == Comp.ComponentType.Plain for comp in message_chain.chain
         )
         sent_plain_text = message_chain.get_plain_text().strip()
         if is_current_session and is_plain_only and sent_plain_text:
-            existing_plain_texts = context.context.event.get_extra(
-                "_send_message_to_user_current_session_plain_texts",
+            existing_plain_only_texts = context.context.event.get_extra(
+                "_send_message_to_user_current_session_plain_only_texts",
                 [],
             )
             if (
-                isinstance(existing_plain_texts, list)
-                and sent_plain_text in existing_plain_texts
+                isinstance(existing_plain_only_texts, list)
+                and sent_plain_text in existing_plain_only_texts
             ):
                 return (
                     f"Duplicate plain text message already sent to session {target_session} "
@@ -405,6 +399,18 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                     "_send_message_to_user_current_session_plain_texts",
                     sent_plain_texts,
                 )
+                if is_plain_only:
+                    plain_only_texts = context.context.event.get_extra(
+                        "_send_message_to_user_current_session_plain_only_texts",
+                        [],
+                    )
+                    if not isinstance(plain_only_texts, list):
+                        plain_only_texts = []
+                    plain_only_texts.append(sent_plain_text)
+                    context.context.event.set_extra(
+                        "_send_message_to_user_current_session_plain_only_texts",
+                        plain_only_texts,
+                    )
         return f"Message sent to session {target_session}"
 
 
