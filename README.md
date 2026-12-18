@@ -199,7 +199,7 @@ pre-commit install
 
 ### QQ Groups
 
-We have 15+ chat groups, please see: [Community](https://docs.astrbot.app/community.html) for details.
+We have 18+ chat groups, please see: [Community](https://docs.astrbot.app/community.html) for details.
 
 ### Discord Server
 
