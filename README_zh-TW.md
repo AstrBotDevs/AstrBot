@@ -195,7 +195,7 @@ pre-commit install
 
 ### QQ 群組
 
-我們有 15 個以上的交流群，詳情請參閱[社群](https://docs.astrbot.app/community.html)。
+我們有 18 個以上的交流群，詳情請參閱[社群](https://docs.astrbot.app/community.html)。
 
 ### Discord 群組
 
