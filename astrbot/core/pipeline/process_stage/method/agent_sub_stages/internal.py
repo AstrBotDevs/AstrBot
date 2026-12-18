@@ -41,7 +41,7 @@ from ...follow_up import (
     try_capture_follow_up,
 )
 
-_MAX_PENDING_QUEUE_TURNS = 8
+_MAX_PENDING_QUEUE_TURNS = 32
 
 
 class InternalAgentSubStage(Stage):
