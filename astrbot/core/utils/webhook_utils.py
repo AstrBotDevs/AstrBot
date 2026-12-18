@@ -1,16 +1,37 @@
 import os
 import uuid
+from collections.abc import Mapping
+from typing import Any
 
 from astrbot.core import astrbot_config, logger
 from astrbot.core.config.default import WEBHOOK_SUPPORTED_PLATFORMS
 
 
-def _get_callback_api_base() -> str:
+def get_callback_api_base(config: Mapping[str, Any] | None = None) -> str:
+    """Return the configured callback API base URL, normalized or empty.
+
+    Args:
+        config: Configuration mapping to read; defaults to the global configuration.
+
+    Returns:
+        The configured string without surrounding whitespace, trailing slashes,
+        or upper-case URL scheme, or an empty string when unset or not a string.
+    """
     try:
-        return astrbot_config.get("callback_api_base", "").rstrip("/")
+        configured = (astrbot_config if config is None else config).get(
+            "callback_api_base"
+        )
     except Exception as e:
         logger.error(f"获取 callback_api_base 失败: {e!s}")
         return ""
+    if not isinstance(configured, str):
+        return ""
+    base = configured.strip().rstrip("/")
+    lower = base.lower()
+    for scheme in ("http(s)://", "https://", "http://"):
+        if lower.startswith(scheme):
+            return f"{scheme}{base[len(scheme) :]}"
+    return base
 
 
 def _get_dashboard_port() -> int:
@@ -43,15 +64,14 @@ def log_webhook_info(platform_name: str, webhook_uuid: str) -> None:
         webhook_uuid: webhook 的 UUID
     """
 
-    callback_base = _get_callback_api_base()
+    callback_base = get_callback_api_base()
 
     if not callback_base:
         callback_base = "http(s)://<your-astrbot-domain>"
 
-    if not callback_base.startswith("http"):
+    if not callback_base.lower().startswith(("http://", "https://", "http(s)://")):
         callback_base = f"http(s)://{callback_base}"
 
-    callback_base = callback_base.rstrip("/")
     webhook_url = f"{callback_base}/api/platform/webhook/{webhook_uuid}"
     scheme = "https" if _is_dashboard_ssl_enabled() else "http"
 
