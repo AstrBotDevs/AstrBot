@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import os
@@ -783,6 +784,7 @@ class PluginService:
             *await self.get_plugin_page_components(plugin, serialize_pages),
             *self.get_plugin_skill_components(plugin),
             *await self.get_plugin_handler_components(plugin.star_handler_full_names),
+            *self.get_plugin_llm_tool_components(plugin),
         ]
         return sorted(
             components,
@@ -904,6 +906,67 @@ class PluginService:
             components.append(component)
 
         return self._merge_command_components(components)
+
+    def get_plugin_llm_tool_components(self, plugin: StarMetadata) -> list[dict]:
+        """Return plugin-owned LLM tools that have no handler component.
+
+        Tools registered through ``Context.add_llm_tools()`` live only in the
+        function tool manager, so they are absent from the handler registry.
+        Decorator-registered tools are already reported by
+        ``get_plugin_handler_components`` and are skipped here.
+        """
+        module_path = getattr(plugin, "module_path", None)
+        if not module_path:
+            return []
+        tool_manager = getattr(
+            getattr(self.core_lifecycle, "provider_manager", None),
+            "llm_tools",
+            None,
+        )
+        if tool_manager is None:
+            return []
+
+        handler_backed_ids: set[int] = set()
+        for handler_full_name in getattr(plugin, "star_handler_full_names", None) or []:
+            handler = star_handlers_registry.star_handlers_map.get(handler_full_name)
+            if (
+                handler is None
+                or handler.event_type != EventType.OnCallingFuncToolEvent
+            ):
+                continue
+            raw_handler = (
+                handler.handler.func
+                if isinstance(handler.handler, functools.partial)
+                else handler.handler
+            )
+            if raw_handler is not None:
+                handler_backed_ids.add(id(raw_handler))
+
+        components = []
+        seen_names: set[str] = set()
+        for func_tool in tool_manager.func_list:
+            for tool in PluginManager._iter_concrete_llm_tools(func_tool):
+                if not PluginManager._is_plugin_llm_tool(tool, module_path):
+                    continue
+                tool_handler = getattr(tool, "handler", None)
+                raw_handler = (
+                    tool_handler.func
+                    if isinstance(tool_handler, functools.partial)
+                    else tool_handler
+                )
+                if raw_handler is not None and id(raw_handler) in handler_backed_ids:
+                    continue
+                if tool.name in seen_names:
+                    continue
+                seen_names.add(tool.name)
+                components.append(
+                    {
+                        "type": "llm_tool",
+                        "name": tool.name,
+                        "description": tool.description or "无描述",
+                    }
+                )
+        return components
 
     def get_plugin_skill_components(self, plugin: StarMetadata) -> list[dict]:
         plugin_names = {

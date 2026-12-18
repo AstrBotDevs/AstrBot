@@ -1,14 +1,16 @@
+import functools
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.pipeline import context_utils
 from astrbot.core.pipeline.process_stage.method import star_request
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 from astrbot.core.star.filter.regex import RegexFilter
-from astrbot.core.star.star_handler import EventType
+from astrbot.core.star.star_handler import EventType, star_handlers_registry
 from astrbot.dashboard.services.plugin_service import PluginService
 
 
@@ -144,3 +146,73 @@ async def test_nested_command_details_preserve_handler_identity(monkeypatch):
     for command, child in zip(("first", "second"), group_component["subcommands"]):
         assert child["handler_full_name"] == f"test_plugin.handle_{command}"
         assert child["description"] == f"Description for {command}"
+
+
+@pytest.mark.asyncio
+async def test_plugin_components_include_tools_registered_via_add_llm_tools(
+    monkeypatch,
+):
+    module_path = "data.plugins.demo_plugin.main"
+
+    async def decorated_handler(event, **kwargs):
+        return None
+
+    handler_full_name = f"{module_path}_decorated_handler"
+    handler = SimpleNamespace(
+        event_type=EventType.OnCallingFuncToolEvent,
+        handler_full_name=handler_full_name,
+        handler_name="decorated_handler",
+        desc="Decorator-registered tool",
+        handler=functools.partial(decorated_handler, object()),
+    )
+    monkeypatch.setattr(
+        star_handlers_registry,
+        "star_handlers_map",
+        {handler_full_name: handler},
+    )
+
+    decorator_tool = FunctionTool(
+        name="decorator_alias",
+        description="Decorator-registered tool",
+        parameters={"type": "object", "properties": {}},
+        handler=functools.partial(decorated_handler, object()),
+        handler_module_path=module_path,
+    )
+    manual_tool = FunctionTool(
+        name="manual_tool",
+        description="Registered with add_llm_tools",
+        parameters={"type": "object", "properties": {}},
+        handler_module_path=module_path,
+    )
+    other_plugin_tool = FunctionTool(
+        name="other_plugin_tool",
+        description="Owned by another plugin",
+        parameters={"type": "object", "properties": {}},
+        handler_module_path="data.plugins.other_plugin.main",
+    )
+    service = PluginService(
+        SimpleNamespace(
+            provider_manager=SimpleNamespace(
+                llm_tools=SimpleNamespace(
+                    func_list=[decorator_tool, manual_tool, other_plugin_tool]
+                )
+            )
+        ),
+        MagicMock(),
+    )
+    monkeypatch.setattr(service, "get_plugin_skill_components", lambda _plugin: [])
+    plugin = SimpleNamespace(
+        module_path=module_path,
+        star_handler_full_names=[handler_full_name],
+    )
+
+    components = await service.get_plugin_components_info(
+        plugin,
+        AsyncMock(return_value=[]),
+    )
+
+    llm_tools = [c for c in components if c["type"] == "llm_tool"]
+    assert [(c["name"], c["description"]) for c in llm_tools] == [
+        ("decorated_handler", "Decorator-registered tool"),
+        ("manual_tool", "Registered with add_llm_tools"),
+    ]
