@@ -30,7 +30,7 @@ const GEMINI_4_REASONING_LEVELS = {
 
 function geminiReasoningLevels(modelName: string) {
   const isGemini4 = modelName.startsWith('gemini-4')
-  if (!isGemini4 && !modelName.startsWith('gemini-3') && !modelName.startsWith('gemini-3.')) return
+  if (!isGemini4 && !/^gemini-3(?:[.-]|$)/.test(modelName)) return
 
   const modelLevels = isGemini4 ? GEMINI_4_REASONING_LEVELS : GEMINI_3_REASONING_LEVELS
   return Object.entries(modelLevels).find(([modelId]) =>

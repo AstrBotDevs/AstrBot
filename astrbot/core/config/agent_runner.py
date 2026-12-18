@@ -19,9 +19,6 @@ AGENT_RUNNER_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
             "safety_mode_strategy": "system_prompt",
         },
         "compression": {
-            "max_turns": -1,
-            "trim_turns": 1,
-            "overflow_strategy": "llm_compress",
             "instruction": "",
             "keep_recent_ratio": 0.15,
             "provider_id": "",
@@ -32,6 +29,7 @@ AGENT_RUNNER_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
             "tool_schema_mode": "full",
             "tool_call_timeout": 120,
             "sanitize_context_by_modalities": False,
+            "follow_up_mode": "steer",
         },
     },
     "dify": {
@@ -105,29 +103,19 @@ def resolve_context_compression_config(
     """Map session compression settings to main agent build arguments.
 
     Args:
-        compression_config: The ``agent_runner.config.compression`` section.
+        compression_config: The ``agent.config.compression`` section.
             An empty mapping preserves the ordinary chat parser's defaults.
 
     Returns:
         Build arguments shared by chat, Cron and background-result wakeups.
         The input mapping is not modified.
     """
-    max_turns = compression_config.get("max_turns", -1)
-    trim_turns = compression_config.get("trim_turns", 1)
-    dequeue_turns = min(
-        max(1, trim_turns), max_turns - 1 if max_turns > 0 else trim_turns
-    )
     return {
-        "context_limit_reached_strategy": compression_config.get(
-            "overflow_strategy", "truncate_by_turns"
-        ),
         "llm_compress_instruction": compression_config.get("instruction", ""),
         "llm_compress_keep_recent_ratio": compression_config.get(
             "keep_recent_ratio", 0.15
         ),
         "llm_compress_provider_id": compression_config.get("provider_id", ""),
-        "max_context_length": max_turns,
-        "dequeue_context_length": max(1, dequeue_turns),
         "fallback_max_context_tokens": compression_config.get(
             "fallback_max_tokens", 128000
         ),
@@ -196,6 +184,6 @@ def normalize_agent_runner(agent_runner: object) -> dict[str, Any]:
             normalized["model"]["request_max_retries"] = 1
         if normalized["misc"]["max_steps"] < 1:
             normalized["misc"]["max_steps"] = 1
-        if normalized["compression"]["trim_turns"] < 1:
-            normalized["compression"]["trim_turns"] = 1
+        if normalized["misc"]["follow_up_mode"] not in ("steer", "queue"):
+            normalized["misc"]["follow_up_mode"] = "steer"
     return {"runner_type": runner_type, "config": normalized}

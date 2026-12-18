@@ -14,6 +14,10 @@ class HtmlRenderer:
     async def initialize(self) -> None:
         await self.network_strategy.initialize()
 
+    async def close(self) -> None:
+        """Close underlying network rendering resources."""
+        await self.network_strategy.close()
+
     async def render_custom_template(
         self,
         tmpl_str: str,
