@@ -2015,21 +2015,45 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             if k in expected_params
                         }
 
-                    # Validate dynamic keys in a killable child: schema regexes can
-                    # otherwise block the event loop indefinitely.
-                    validation_error = False
-                    if set(func_tool_args) - set(valid_params) and getattr(
-                        sys, "frozen", False
-                    ):
-                        validation_error = True
-                    elif set(func_tool_args) - set(valid_params):
+                    dynamic = set(func_tool_args) - valid_params.keys()
+                    signature_unavailable = False
+                    if dynamic:
+                        try:
+                            params = inspect.signature(real_handler).parameters
+                        except (TypeError, ValueError):
+                            signature_unavailable = True
+                        else:
+                            if not any(
+                                p.kind is inspect.Parameter.VAR_KEYWORD
+                                for p in params.values()
+                            ):
+                                accepted = {
+                                    p.name
+                                    for p in params.values()
+                                    if p.kind
+                                    in (
+                                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                                        inspect.Parameter.KEYWORD_ONLY,
+                                    )
+                                }
+                                if not set(func_tool_args) <= accepted:
+                                    dynamic = set()
+
+                    # Keep schema evaluation off the event loop and bound its runtime.
+                    validation_error = signature_unavailable or bool(
+                        dynamic and getattr(sys, "frozen", False)
+                    )
+                    if dynamic and not validation_error:
                         process = None
                         try:
                             source = (
-                                "import json,sys; from jsonschema import Draft202012Validator; "
+                                "import json,sys; from jsonschema.validators import validator_for; "
+                                "from jsonschema import Draft202012Validator; "
                                 "from referencing import Registry; "
                                 "s,a=json.load(sys.stdin); "
-                                "sys.exit(0 if Draft202012Validator(s, registry=Registry()).is_valid(a) else 1)"
+                                'v=validator_for(s, default=None) if "$schema" in s else Draft202012Validator; '
+                                "sys.exit(3) if v is None else v.check_schema(s); "
+                                "sys.exit(0 if v(s, registry=Registry()).is_valid(a) else 2)"
                             )
                             process = await asyncio.create_subprocess_exec(
                                 sys.executable,
@@ -2051,23 +2075,13 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 timeout=5,
                             )
                             if process.returncode == 0:
-                                signature = inspect.signature(real_handler)
-                                accepts_extra = any(
-                                    param.kind == inspect.Parameter.VAR_KEYWORD
-                                    for param in signature.parameters.values()
+                                valid_params = func_tool_args
+                            elif process.returncode != 2:
+                                logger.warning(
+                                    "Schema validator for tool %s exited with status %s",
+                                    func_tool_name,
+                                    process.returncode,
                                 )
-                                accepted = {
-                                    name
-                                    for name, param in signature.parameters.items()
-                                    if param.kind
-                                    in (
-                                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                                        inspect.Parameter.KEYWORD_ONLY,
-                                    )
-                                }
-                                if accepts_extra or set(func_tool_args) <= accepted:
-                                    valid_params = func_tool_args
-                            elif process.returncode != 1:
                                 validation_error = True
                         except Exception as exc:
                             logger.warning(f"Could not validate tool arguments: {exc}")

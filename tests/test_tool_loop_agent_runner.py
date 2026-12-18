@@ -3747,6 +3747,21 @@ async def test_permission_guarded_tool_args_filtered_by_wrapped_handler(
         ),
         ({"type": "object", "additionalProperties": {}}, {"paper": 12}, {"paper": 12}),
         (
+            {
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "$ref": "#/definitions/order",
+                "additionalProperties": False,
+                "definitions": {
+                    "order": {
+                        "type": "object",
+                        "additionalProperties": {"type": "integer"},
+                    },
+                },
+            },
+            {"paper": 12},
+            {"paper": 12},
+        ),
+        (
             {"type": "object", "additionalProperties": True},
             {"paper": 12},
             {"paper": 12},
@@ -3923,8 +3938,9 @@ async def test_cancelling_dynamic_schema_validation_stops_child(
 
 
 @pytest.mark.asyncio
-async def test_frozen_runtime_rejects_unvalidated_dynamic_arguments(
-    runner, mock_hooks, monkeypatch
+@pytest.mark.parametrize("validation_unavailable", ["frozen", "process_failed"])
+async def test_unavailable_validation_rejects_dynamic_arguments(
+    runner, mock_hooks, monkeypatch, validation_unavailable
 ):
     tool = FunctionTool(
         name="quote",
@@ -3932,6 +3948,13 @@ async def test_frozen_runtime_rejects_unvalidated_dynamic_arguments(
         parameters={"type": "object", "additionalProperties": {"type": "integer"}},
         handler=AsyncMock(),
     )
+    if validation_unavailable == "process_failed":
+        child = MagicMock(
+            returncode=1, communicate=AsyncMock(return_value=(None, None))
+        )
+        monkeypatch.setattr(
+            asyncio, "create_subprocess_exec", AsyncMock(return_value=child)
+        )
     provider = SingleToolThenFinalProvider(tool.name, {"paper": 12})
     request = ProviderRequest(
         prompt="quote", func_tool=ToolSet(tools=[tool]), contexts=[]
@@ -3944,7 +3967,8 @@ async def test_frozen_runtime_rejects_unvalidated_dynamic_arguments(
         agent_hooks=mock_hooks,
         streaming=False,
     )
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    if validation_unavailable == "frozen":
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
     async for _ in runner.step_until_done(3):
         pass
     assert not mock_hooks.tool_start_called

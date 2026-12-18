@@ -1,11 +1,13 @@
 import asyncio
+import inspect
 import json
 import typing as T
 import uuid
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from copy import copy
+from functools import wraps
 
 import mcp
 
@@ -245,6 +247,8 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                     yield result
             return
 
+        # Keep background dispatch in sync with execute(), including its permission
+        # and cancellation checks. Pass the tool arguments as a separate mapping.
         if tool.is_background_task and getattr(
             run_context.context, "send_to_user", True
         ):
@@ -747,9 +751,23 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
                 # Allow the requested wait plus time to write input and collect output.
                 effective_timeout = max(effective_timeout, yield_time_ms / 1000 + 5)
 
+        @wraps(awaitable)
+        def invoke(*args):
+            return awaitable(*args, **tool_args)
+
+        # Error messages show the real parameters without exposing plugin defaults.
+        with suppress(TypeError, ValueError):
+            signature = inspect.signature(awaitable)
+            invoke.__signature__ = signature.replace(
+                parameters=[
+                    param.replace(default=inspect.Parameter.empty)
+                    for param in signature.parameters.values()
+                ]
+            )
+
         wrapper = call_local_llm_tool(
             context=run_context,
-            handler=lambda *args, **kwargs: awaitable(*args, **tool_args),
+            handler=invoke,
             method_name=method_name,
         )
         plugin_id = plugin_id_for_callback(awaitable, tool.handler_module_path)
