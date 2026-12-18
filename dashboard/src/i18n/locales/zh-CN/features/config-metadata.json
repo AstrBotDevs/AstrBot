@@ -2037,6 +2037,10 @@
         "description": "代理地址",
         "hint": "HTTP/HTTPS 代理地址，格式如 http://127.0.0.1:7890。仅对该提供商的 API 请求生效，不影响 Docker 内网通信。"
       },
+      "streaming_request": {
+        "description": "流式请求",
+        "hint": "启用后始终以流式接口请求供应商，再由 AstrBot 按输出设置推送或聚合；关闭后改用非流式请求，适用于不支持流式或 SSE 工具调用异常的中转。"
+      },
       "model": {
         "description": "模型 ID",
         "hint": "模型名称，如 gpt-4o-mini, deepseek-chat。"

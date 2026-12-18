@@ -2013,6 +2013,10 @@
         "description": "Proxy address",
         "hint": "HTTP/HTTPS proxy URL, e.g. http://127.0.0.1:7890. Applies only to this provider's API requests and does not affect Docker internal networking."
       },
+      "streaming_request": {
+        "description": "Streaming request",
+        "hint": "When enabled, always call the provider through the streaming API and let AstrBot deliver or aggregate the output according to output settings. Disable it to use non-streaming requests for relays that reject streaming or return broken SSE tool calls."
+      },
       "model": {
         "description": "Model ID",
         "hint": "Model name, e.g., gpt-4o-mini, deepseek-chat."
