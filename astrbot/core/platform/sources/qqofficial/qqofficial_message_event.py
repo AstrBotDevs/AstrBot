@@ -127,6 +127,25 @@ class QQOfficialGroupMemberEvent:
     union_group_openid: str = ""
     raw_data: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def notice_type(self) -> str:
+        """Return the OneBot-compatible notice type for shared plugin handlers."""
+        return (
+            "group_increase"
+            if self.event_type == "group_member_add"
+            else "group_decrease"
+        )
+
+    @property
+    def group_id(self) -> str:
+        """Return the OneBot-compatible group identifier."""
+        return self.group_openid
+
+    @property
+    def user_id(self) -> str:
+        """Return the OneBot-compatible member identifier."""
+        return self.member_openid
+
 
 class QQOfficialMessageEvent(AstrMessageEvent):
     MARKDOWN_NOT_ALLOWED_ERROR = "不允许发送原生 markdown"

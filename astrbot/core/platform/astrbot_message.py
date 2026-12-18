@@ -1,6 +1,5 @@
 import time
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 
 from astrbot.core.message.components import BaseMessageComponent
 
@@ -51,24 +50,6 @@ class Group:
         )
 
 
-@dataclass
-class PlatformNotice:
-    """Normalized non-chat platform notice attached to an event."""
-
-    kind: str
-    """Notice kind, such as group_member_add or group_member_remove."""
-    group_id: str = ""
-    """Platform-scoped group identifier associated with the notice."""
-    user_id: str = ""
-    """Platform-scoped member identifier associated with the notice."""
-    timestamp: int = 0
-    """Event timestamp in Unix seconds."""
-    raw: object = None
-    """Original raw payload for platform-specific fields."""
-    extra: dict[str, Any] = field(default_factory=dict)
-    """Additional normalized fields that are not present on every platform."""
-
-
 class AstrBotMessage:
     """AstrBot 的消息对象"""
 
@@ -82,8 +63,6 @@ class AstrBotMessage:
     message_str: str  # 最直观的纯文本消息字符串
     raw_message: object
     timestamp: int  # 消息时间戳
-    notice: PlatformNotice | None = None
-    """Normalized notice when the event is not a regular chat message."""
 
     def __init__(self) -> None:
         self.timestamp = int(time.time())

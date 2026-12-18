@@ -12,7 +12,6 @@ from astrbot.api.platform import (
     AstrBotMessage,
     MessageType,
     PlatformMetadata,
-    PlatformNotice,
 )
 from astrbot.core.platform.sources.qqofficial.qqofficial_message_event import (
     QQOfficialGroupMemberEvent,
@@ -103,7 +102,7 @@ async def test_group_member_parsers_are_scoped_to_ws_connection():
 
 
 @pytest.mark.parametrize("event_type", ["group_member_add", "group_member_remove"])
-def test_parse_group_member_event_builds_group_message_with_notice(event_type):
+def test_parse_group_member_event_builds_onebot_compatible_notice(event_type):
     event = QQOfficialGroupMemberEvent(
         event_id="event-1",
         event_type=event_type,
@@ -128,19 +127,17 @@ def test_parse_group_member_event_builds_group_message_with_notice(event_type):
     assert abm.message_id == "event-1"
     assert abm.timestamp == 1784276757
     assert abm.raw_message is event
-    assert isinstance(abm.notice, PlatformNotice)
-    assert abm.notice.kind == event_type
-    assert abm.notice.group_id == "group-1"
-    assert abm.notice.user_id == "member-1"
-    assert abm.notice.timestamp == 1784276757
-    assert abm.notice.raw == {"group_openid": "group-1"}
-    assert abm.notice.extra["event_id"] == "event-1"
-    assert abm.notice.extra["event_type"] == event_type
-    assert abm.notice.extra["union_group_openid"] == "union-group-1"
-    if event_type == "group_member_remove":
-        assert abm.notice.extra["user_openid"] == "user-1"
-    else:
-        assert "user_openid" not in abm.notice.extra
+    assert abm.raw_message.notice_type == (
+        "group_increase" if event_type == "group_member_add" else "group_decrease"
+    )
+    assert abm.raw_message.group_id == "group-1"
+    assert abm.raw_message.user_id == "member-1"
+    assert abm.raw_message.event_id == "event-1"
+    assert abm.raw_message.event_type == event_type
+    assert abm.raw_message.union_group_openid == "union-group-1"
+    assert abm.raw_message.user_openid == (
+        "user-1" if event_type == "group_member_remove" else ""
+    )
 
 
 @pytest.mark.parametrize(
@@ -193,7 +190,9 @@ async def test_ws_bot_client_commits_group_member_event(event_type):
         platform.remember_session_message_id.assert_not_called()
         committed = platform.commit_event.call_args.args[0]
         assert isinstance(committed, AstrBotMessage)
-        assert committed.notice.kind == event_type
+        assert committed.raw_message.notice_type == (
+            "group_increase" if event_type == "group_member_add" else "group_decrease"
+        )
     finally:
         await client.close()
 

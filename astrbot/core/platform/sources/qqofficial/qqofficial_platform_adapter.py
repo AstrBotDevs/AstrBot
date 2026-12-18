@@ -38,7 +38,6 @@ from astrbot.api.platform import (
     MessageType,
     Platform,
     PlatformMetadata,
-    PlatformNotice,
 )
 from astrbot.core.message.components import BaseMessageComponent
 from astrbot.core.platform.astr_message_event import MessageSesion
@@ -792,8 +791,8 @@ class QQOfficialPlatformAdapter(Platform):
             event: Parsed QQ group member event.
 
         Returns:
-            AstrBot message carrying a normalized notice, or None when the
-            group or member identifier is missing.
+            AstrBot message carrying the raw group member notice, or None when
+            the group or member identifier is missing.
         """
         if not event.group_openid or not event.member_openid:
             logger.warning(
@@ -813,21 +812,6 @@ class QQOfficialPlatformAdapter(Platform):
         abm.sender = MessageMember(user_id=event.member_openid)
         abm.message = []
         abm.message_str = ""
-        extra: dict[str, Any] = {
-            "event_id": event.event_id,
-            "event_type": event.event_type,
-            "union_group_openid": event.union_group_openid,
-        }
-        if event.user_openid:
-            extra["user_openid"] = event.user_openid
-        abm.notice = PlatformNotice(
-            kind=event.event_type,
-            group_id=event.group_openid,
-            user_id=event.member_openid,
-            timestamp=abm.timestamp,
-            raw=event.raw_data,
-            extra=extra,
-        )
         return abm
 
     @staticmethod
