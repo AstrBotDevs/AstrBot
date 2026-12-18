@@ -5,9 +5,11 @@ import pytest
 from openai.types.responses import Response
 
 from astrbot.core.config.default import CONFIG_METADATA_2
+from astrbot.core.provider.sources import openai_source
 from astrbot.core.provider.sources.openai_responses_source import (
     ProviderOpenAIResponses,
 )
+from astrbot.core.utils.media_utils import ResolvedMediaData
 
 
 def _make_provider(overrides: dict | None = None) -> ProviderOpenAIResponses:
@@ -455,3 +457,176 @@ async def test_prepare_payload_sanitizes_legacy_tool_call_history():
     assert [item["output"] for item in function_outputs] == ["first", "second"]
     # Caller-owned context list must remain untouched.
     assert contexts[3]["tool_calls"][2]["id"] == "search"
+
+
+@pytest.mark.asyncio
+async def test_prepare_payload_sends_responses_audio_url(monkeypatch):
+    provider = _make_provider()
+    resolved_refs: list[str] = []
+
+    async def resolve_audio(audio_ref, *, media_type, strict=False):
+        assert media_type == "audio"
+        resolved_refs.append(audio_ref)
+        payload = "b2xk" if "older" in audio_ref else "bmV3"
+        return ResolvedMediaData(
+            base64_data=payload,
+            mime_type="audio/wav",
+            format="wav",
+        )
+
+    monkeypatch.setattr(
+        openai_source,
+        "resolve_media_ref_to_base64_data",
+        resolve_audio,
+    )
+
+    payloads, context = await provider._prepare_chat_payload(
+        prompt="listen",
+        audio_urls=["file:///tmp/voice.wav"],
+        contexts=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "audio_url",
+                        "audio_url": {"url": "file:///tmp/older.wav"},
+                    }
+                ],
+            }
+        ],
+    )
+
+    assert set(resolved_refs) == {"file:///tmp/older.wav", "file:///tmp/voice.wav"}
+    assert payloads["input"] == [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_audio",
+                    "audio_url": "data:audio/wav;base64,b2xk",
+                }
+            ],
+        },
+        {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "listen"},
+                {
+                    "type": "input_audio",
+                    "audio_url": "data:audio/wav;base64,bmV3",
+                },
+            ],
+        },
+    ]
+    # Replayable context stays in Chat Completions shape so switching back to
+    # a Chat Completions provider later does not see a Responses-only part.
+    assert context[0]["content"] == [
+        {
+            "type": "input_audio",
+            "input_audio": {"data": "b2xk", "format": "wav"},
+        }
+    ]
+    assert context[1]["content"][0] == {"type": "text", "text": "listen"}
+    assert context[1]["content"][1] == {
+        "type": "input_audio",
+        "input_audio": {"data": "bmV3", "format": "wav"},
+    }
+
+
+def test_convert_chat_history_audio_parts():
+    provider = _make_provider()
+
+    response_input = provider._convert_chat_messages_to_response_input(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": "UklGRg==", "format": "wav"},
+                    },
+                    {
+                        "type": "audio_url",
+                        "audio_url": {"url": "data:audio/mpeg;base64,AAAA"},
+                    },
+                    {
+                        "type": "input_audio",
+                        "audio_url": "data:audio/wav;base64,BBBB",
+                    },
+                    {"type": "input_audio", "file_id": "file-123"},
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": "", "format": "wav"},
+                    },
+                    {
+                        "type": "input_audio",
+                        "audio_url": "data:audio/wav;base64,not base64",
+                    },
+                    {
+                        "type": "audio_url",
+                        "audio_url": {"url": "data:audio/wav;base64,"},
+                    },
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": "AAAA", "format": "ogg"},
+                    },
+                ],
+            },
+            {
+                "role": "system",
+                "content": [
+                    {
+                        "type": "input_audio",
+                        "audio_url": "data:audio/wav;base64,CCCC",
+                    }
+                ],
+            },
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "audio_url",
+                        "audio_url": {"url": "data:audio/wav;base64,DDDD"},
+                    }
+                ],
+            },
+        ]
+    )
+
+    assert response_input == [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_audio",
+                    "audio_url": "data:audio/wav;base64,UklGRg==",
+                },
+                {
+                    "type": "input_audio",
+                    "audio_url": "data:audio/mpeg;base64,AAAA",
+                },
+                {
+                    "type": "input_audio",
+                    "audio_url": "data:audio/wav;base64,BBBB",
+                },
+                {"type": "input_audio", "file_id": "file-123"},
+                {"type": "input_text", "text": "[Audio]"},
+                {"type": "input_text", "text": "[Audio]"},
+                {"type": "input_text", "text": "[Audio]"},
+                {"type": "input_text", "text": "[Audio]"},
+            ],
+        },
+        {
+            "type": "message",
+            "role": "system",
+            "content": [{"type": "input_text", "text": "[Audio]"}],
+        },
+        {
+            "type": "message",
+            "role": "assistant",
+            "content": "[Audio]",
+        },
+    ]
