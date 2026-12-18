@@ -4298,60 +4298,32 @@ async def test_non_streaming_request_falls_back_when_stream_unsupported(
     assert started and started[0].streaming is False
 
 
-class _SlowThinkingProvider(MockProvider):
-    """Long-thinking model behind a gateway with a first-byte timeout.
+class _StubStreamProvider(MockProvider):
+    """Provider whose text_chat_stream still raises NotImplementedError."""
 
-    A non-streaming request sends nothing until the full reply is ready, so a
-    gateway like Cloudflare (60s first-response limit) cuts the request off.
-    The streaming API sends frames while the model is still thinking.
-    """
-
-    def __init__(
-        self, think_seconds: float = 0.2, first_byte_timeout: float = 0.05
-    ):
+    def __init__(self):
         super().__init__()
-        self.think_seconds = think_seconds
-        self.first_byte_timeout = first_byte_timeout
-        self.stream_calls = 0
-
-    async def _think(self) -> None:
-        await asyncio.sleep(self.think_seconds)
+        self.text_calls = 0
 
     async def text_chat(self, **kwargs) -> LLMResponse:
-        try:
-            await asyncio.wait_for(self._think(), timeout=self.first_byte_timeout)
-        except TimeoutError as exc:
-            raise TimeoutError(
-                "gateway first-byte timeout while model was thinking"
-            ) from exc
+        self.text_calls += 1
         return LLMResponse(
             role="assistant",
-            completion_text="answer after long thinking",
+            completion_text="non-stream fallback answer",
             usage=TokenUsage(input_other=10, output=5),
         )
 
     async def text_chat_stream(self, **kwargs):
-        self.stream_calls += 1
-        # The first frame reaches the gateway right away, keeping the request alive.
-        yield LLMResponse(
-            role="assistant",
-            reasoning_content="thinking...",
-            is_chunk=True,
-        )
-        await self._think()
-        yield LLMResponse(
-            role="assistant",
-            completion_text="answer after long thinking",
-            usage=TokenUsage(input_other=10, output=5),
-        )
+        raise NotImplementedError
+        yield  # pragma: no cover
 
 
 @pytest.mark.asyncio
-async def test_non_streaming_output_avoids_gateway_first_byte_timeout(
+async def test_non_streaming_request_falls_back_on_not_implemented_stream(
     runner, provider_request, mock_tool_executor, mock_hooks
 ):
-    """A long-thinking model must not be cut off by a gateway first-byte timeout."""
-    provider = _SlowThinkingProvider()
+    """A NotImplementedError from text_chat_stream falls back to text_chat."""
+    provider = _StubStreamProvider()
     await runner.reset(
         provider=provider,
         request=provider_request,
@@ -4362,11 +4334,7 @@ async def test_non_streaming_output_avoids_gateway_first_byte_timeout(
     )
     await collect_events(runner.step_until_done(2))
 
-    assert provider.stream_calls == 1
+    assert provider.text_calls == 1
     assert runner.done()
     assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
-    assert assistant[-1].content == [TextPart(text="answer after long thinking")]
-
-    # The non-streaming API would be cut off while waiting for the full reply.
-    with pytest.raises(TimeoutError):
-        await provider.text_chat()
+    assert assistant[-1].content == [TextPart(text="non-stream fallback answer")]

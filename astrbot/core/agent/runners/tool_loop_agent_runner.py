@@ -694,8 +694,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             # the stream is drained and only the final response is yielded.
             # Providers that do not implement text_chat_stream (the base class
             # raises NotImplementedError) keep using the non-streaming API.
+            stream_method = getattr(self.provider, "text_chat_stream", None)
             supports_streaming = (
-                type(self.provider).text_chat_stream is not Provider.text_chat_stream
+                stream_method is not None
+                and (
+                    inspect.ismethod(stream_method) or inspect.isfunction(stream_method)
+                )
+                and getattr(stream_method, "__func__", stream_method)
+                is not Provider.text_chat_stream
             )
             if self._events.active:
                 await self._events.emit(
@@ -721,6 +727,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             )
                         except StopAsyncIteration:
                             break
+                        except NotImplementedError:
+                            # Provider delegates text_chat_stream to the base stub.
+                            supports_streaming = False
+                            break
                         if response is None:
                             status = TurnStatus.CANCELLED
                             break
@@ -738,7 +748,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             yield response
                 finally:
                     await self._close_executor(stream)
-            else:
+            if not supports_streaming:
                 response = await self._await_or_stop(
                     self.provider.text_chat(**payload), interrupt_for_steering=True
                 )
