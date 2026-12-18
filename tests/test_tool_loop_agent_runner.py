@@ -3702,3 +3702,29 @@ async def test_non_streaming_request_falls_back_on_not_implemented_stream(
     assert runner.done()
     assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
     assert assistant[-1].content == [TextPart(text="non-stream fallback answer")]
+
+
+@pytest.mark.asyncio
+async def test_provider_streaming_request_switch_disables_stream(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    """A provider can opt out of streaming from its advanced settings."""
+    provider = _StreamingOnlyProvider()
+    provider.provider_config["streaming_request"] = False
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=True,
+    )
+    responses = await collect_events(runner.step_until_done(2))
+
+    assert provider.stream_calls == 0
+    assert provider.text_calls == 1
+    assert runner.done()
+    assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
+    assert assistant[-1].content == [TextPart(text="non-stream")]
+    started = [r for r in responses if r.type == "request.started"]
+    assert started and started[0].streaming is False

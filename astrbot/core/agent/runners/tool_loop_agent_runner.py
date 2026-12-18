@@ -711,9 +711,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             # the stream is drained and only the final response is yielded.
             # Providers that do not implement text_chat_stream (the base class
             # raises NotImplementedError) keep using the non-streaming API.
+            provider_config = getattr(self.provider, "provider_config", None) or {}
+            streaming_requested = provider_config.get("streaming_request", True)
             stream_method = getattr(self.provider, "text_chat_stream", None)
             supports_streaming = (
-                stream_method is not None
+                bool(streaming_requested)
+                and stream_method is not None
                 and (
                     inspect.ismethod(stream_method) or inspect.isfunction(stream_method)
                 )
