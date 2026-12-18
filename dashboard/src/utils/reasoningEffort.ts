@@ -6,18 +6,16 @@ export function geminiReasoningLevels(
   surface: "chat" | "config",
 ): string[] {
   const model = modelId.slice(modelId.lastIndexOf("/") + 1).trim().toLowerCase();
-  const family = Object.entries(geminiThinkingLevels).find(([prefix]) =>
-    model.startsWith(prefix),
-  );
-  if (!family) return [];
+  const isGemini4 = model.startsWith("gemini-4") || model === "gemini-helium";
+  if (!isGemini4 && !/^gemini-3(?:[.-]|$)/.test(model)) return [];
 
-  const [prefix, { models, fallback }] = family;
+  const { models, fallback } = geminiThinkingLevels[isGemini4 ? "gemini-4" : "gemini-3"];
   const match = Object.entries(models).find(
     ([id]) => model === id || model.startsWith(`${id}-`),
   );
   if (match) return match[1];
   // Chat offers xhigh only for Gemini 4 models known to support it.
-  return surface === "chat" && prefix === "gemini-4"
+  return surface === "chat" && isGemini4
     ? fallback.filter(level => level !== "xhigh")
     : fallback;
 }

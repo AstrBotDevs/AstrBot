@@ -29,6 +29,8 @@ test("shows the selectable levels for each Gemini model", () => {
     ["models/gemini-4-argon-preview", standard],
     ["gemini-4-neon", extended],
     ["gemini-4-hydrogen-001", extended],
+    ["models/gemini-helium", ["minimal", ...extended]],
+    ["gemini-4-helium", ["minimal", ...extended]],
     ["gemini-4-preview", standard],
     ["gemini-2.5-pro", []],
   ]) {

@@ -31,7 +31,10 @@ def provider() -> ProviderGoogleGenAI:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model", ["gemini-3", "models/gemini-3.5-flash-lite"])
+@pytest.mark.parametrize(
+    "model",
+    ["gemini-3", "models/gemini-3.5-flash-lite", "gemini-helium", "gemini-4-helium"],
+)
 async def test_gemini_thinking_level_is_serialized_on_every_request(provider, model):
     provider.model_name = model
     provider.provider_config = {
