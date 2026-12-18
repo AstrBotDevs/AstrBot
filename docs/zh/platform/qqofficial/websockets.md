@@ -104,6 +104,7 @@
 - appid: QQ 官方机器人中获取的 appid。
 - secret: QQ 官方机器人中获取的 secret。
 - 启用消息列表单聊(enable_group_c2c): 如果需要通过 QQ 消息列表私聊机器人，保持开启。
+- 启用群成员事件(enable_group_member_event): 如果需要接收群成员加入和退出事件，勾选此项；需要先在 QQ 开放平台开通 `GROUP_MEMBER_EVENT` 权限。
 - 启用频道私聊(enable_guild_direct_message): 如果需要频道私聊，保持开启。
 
 点击 `保存`。

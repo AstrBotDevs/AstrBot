@@ -710,6 +710,10 @@
         "description": "Enable Message List Private Chat",
         "hint": "When enabled, the bot can receive private chats from QQ message list. You may need to add the bot as a friend by scanning a QR code in the QQ bot platform. See docs."
       },
+      "enable_group_member_event": {
+        "description": "Enable Group Member Events",
+        "hint": "When enabled, the WebSocket adapter subscribes to QQ group member join and leave events (GROUP_MEMBER_EVENT). This event permission must be enabled on the QQ Open Platform."
+      },
       "enable_guild_direct_message": {
         "description": "Enable Guild Direct Messages",
         "hint": "When enabled, the bot can receive guild direct messages."

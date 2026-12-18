@@ -731,6 +731,10 @@
         "description": "启用消息列表单聊",
         "hint": "启用后，机器人可以接收到 QQ 消息列表中的私聊消息。你可能需要在 QQ 机器人平台上通过扫描二维码的方式添加机器人为你的好友。详见文档。"
       },
+      "enable_group_member_event": {
+        "description": "启用群成员事件",
+        "hint": "启用后，WebSocket 适配器会订阅 QQ 群成员加入和退出事件（GROUP_MEMBER_EVENT），需要在 QQ 开放平台开通对应权限。"
+      },
       "enable_guild_direct_message": {
         "description": "启用频道私聊",
         "hint": "启用后，机器人可以接收到频道的私聊消息。"

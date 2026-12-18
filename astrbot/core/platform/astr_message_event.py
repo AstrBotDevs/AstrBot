@@ -34,7 +34,7 @@ from astrbot.core.utils.active_event_registry import active_event_registry
 from astrbot.core.utils.metrics import Metric
 from astrbot.core.utils.trace import TraceSpan
 
-from .astrbot_message import AstrBotMessage, Group
+from .astrbot_message import AstrBotMessage, Group, PlatformNotice
 from .message_session import MessageSesion, MessageSession  # noqa
 from .platform_metadata import PlatformMetadata
 
@@ -311,6 +311,10 @@ class AstrMessageEvent(abc.ABC):
         if isinstance(message_type, MessageType):
             return message_type
         return self.session.message_type
+
+    def get_notice(self) -> PlatformNotice | None:
+        """Return the normalized platform notice attached to this event, if any."""
+        return getattr(self.message_obj, "notice", None)
 
     def get_session_id(self) -> str:
         """获取会话id。"""

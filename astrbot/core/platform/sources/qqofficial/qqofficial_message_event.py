@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
@@ -111,6 +112,20 @@ _QQOFFICIAL_SEND_API_ERRORS = (
 class _UserInfoRoute(Route):
     # Scope the current production API domain to the new user lookup.
     DOMAIN = "api.bot.qq.com"
+
+
+@dataclass
+class QQOfficialGroupMemberEvent:
+    """Parsed QQ Official group member add/remove event."""
+
+    event_id: str
+    event_type: str
+    group_openid: str
+    member_openid: str
+    timestamp: int
+    user_openid: str = ""
+    union_group_openid: str = ""
+    raw_data: dict[str, Any] = field(default_factory=dict)
 
 
 class QQOfficialMessageEvent(AstrMessageEvent):
@@ -519,7 +534,8 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             | botpy.message.GroupMessage
             | botpy.message.DirectMessage
             | botpy.message.C2CMessage
-            | Interaction,
+            | Interaction
+            | QQOfficialGroupMemberEvent,
         ):
             raise ValueError(
                 f"[QQOfficial] Cannot send reply: unsupported raw_message type {type(source).__name__}"
@@ -604,7 +620,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         if isinstance(source, Interaction):
             if source.event_id:
                 payload["event_id"] = source.event_id
-        else:
+        elif not isinstance(source, QQOfficialGroupMemberEvent):
             payload["msg_id"] = self.message_obj.message_id
         if keyboard:
             payload["keyboard"] = keyboard
@@ -642,7 +658,11 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         ret = None
 
         match source:
-            case botpy.message.GroupMessage() | Interaction(scene="group"):
+            case (
+                botpy.message.GroupMessage()
+                | Interaction(scene="group")
+                | QQOfficialGroupMemberEvent()
+            ):
                 if not source.group_openid:
                     raise ValueError("[QQOfficial] Group reply has no group_openid.")
 
