@@ -13,6 +13,7 @@ from astrbot.core.agent.message import ContentPart, Message
 from astrbot.core.agent.tool import ToolSet
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.message.message_event_result import MessageChain
+from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsResult
 
 from ..headers import build_conversation_headers
@@ -41,6 +42,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         self.default_params = inspect.signature(
             self.client.responses.create,
         ).parameters.keys()
+        self._prompt_cache_key_supported: bool | None = None
 
     @staticmethod
     def _field(value: Any, name: str, default: Any = None) -> Any:
@@ -308,12 +310,16 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads: dict[str, Any],
         extra_body: dict[str, Any],
         conversation_id: str | None,
-    ) -> None:
-        """Keep stateless retries and tool turns on a stable cache routing key."""
+    ) -> bool:
+        """Add a stable cache key; return whether this method generated it."""
         if "prompt_cache_key" in payloads or "prompt_cache_key" in extra_body:
-            return
+            return False
+        if self._prompt_cache_key_supported is False:
+            return False
 
-        seed = (conversation_id or "").strip()
+        event = current_message_event.get()
+        session_id = getattr(getattr(event, "agent_session", None), "session_id", None)
+        seed = (conversation_id or session_id or "").strip()
         if not seed:
             # Plugin calls may lack a conversation ID. Do not key on user input.
             provider = self.provider_config.get("id") or self.get_model()
@@ -334,6 +340,48 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         body["prompt_cache_key"] = hashlib.sha256(
             f"astrbot-responses:{seed}".encode()
         ).hexdigest()[:32]
+        return True
+
+    async def _create_with_cache_fallback(
+        self, *, generated_cache_key: bool, **kwargs: Any
+    ) -> Any:
+        try:
+            response = self.client.responses.create(**kwargs)
+            if hasattr(response, "__await__"):
+                return await response
+            return response
+        except Exception as exc:
+            message = str(exc).lower()
+            if (
+                not generated_cache_key
+                or getattr(exc, "status_code", None) != 400
+                or (
+                    "prompt_cache_key" not in message
+                    or not any(
+                        word in message
+                        for word in ("unsupported", "unknown", "unrecognized", "extra")
+                    )
+                )
+            ):
+                raise
+
+            self._prompt_cache_key_supported = False
+            fallback_kwargs = dict(kwargs)
+            fallback_kwargs.pop("prompt_cache_key", None)
+            extra_body = fallback_kwargs.get("extra_body")
+            if isinstance(extra_body, dict) and "prompt_cache_key" in extra_body:
+                fallback_kwargs["extra_body"] = {
+                    key: value
+                    for key, value in extra_body.items()
+                    if key != "prompt_cache_key"
+                }
+            logger.warning(
+                "Responses endpoint rejected prompt_cache_key; retrying without cache routing"
+            )
+            response = self.client.responses.create(**fallback_kwargs)
+            if hasattr(response, "__await__"):
+                return await response
+            return response
 
     async def _query(
         self,
@@ -383,13 +431,16 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
-        self._ensure_prompt_cache_key(payloads, extra_body, conversation_id)
+        generated_cache_key = self._ensure_prompt_cache_key(
+            payloads, extra_body, conversation_id
+        )
 
         async with chat_request(
             self,
             "OpenAI Responses",
             extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.responses.create(
+            lambda: self._create_with_cache_fallback(
+                generated_cache_key=generated_cache_key,
                 **payloads,
                 stream=False,
                 extra_body=extra_body,
@@ -459,13 +510,16 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         payloads.pop("previous_response_id", None)
         payloads.pop("conversation", None)
         payloads["store"] = False
-        self._ensure_prompt_cache_key(payloads, extra_body, conversation_id)
+        generated_cache_key = self._ensure_prompt_cache_key(
+            payloads, extra_body, conversation_id
+        )
 
         async with chat_request(
             self,
             "OpenAI Responses",
             extra_body.get("model") or payloads.get("model") or self.get_model(),
-            lambda: self.client.responses.create(
+            lambda: self._create_with_cache_fallback(
+                generated_cache_key=generated_cache_key,
                 **payloads,
                 stream=True,
                 extra_body=extra_body,
