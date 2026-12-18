@@ -260,8 +260,11 @@ async def test_resolve_image_ref_to_base64_data_decodes_data_uri(tmp_path, monke
     )
 
     assert resolved is not None
+    assert resolved.to_data_url() is image_ref
     assert resolved.base64_data == image_base64
     assert resolved.mime_type == "image/png"
+    assert resolved.to_bytes() == image_buffer.getvalue()
+    assert resolved.to_data_url() == image_ref
     assert not list(tmp_path.iterdir())
 
 

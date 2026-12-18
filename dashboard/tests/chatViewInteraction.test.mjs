@@ -237,7 +237,7 @@ test("thread view callbacks keep the original message idle and do not scroll for
   assert.equal(original.content.agentStats.duration, 3);
 });
 
-test("views remain outside collapsed work before and after restoring tool history", () => {
+test("views and images stay visible in order across tool calls and history reloads", () => {
   const source = readFileSync(
     new URL(
       "../src/components/chat/message_list_comps/MessageWork.vue",
@@ -263,6 +263,8 @@ test("views remain outside collapsed work before and after restoring tool histor
       ),
   );
   const view = { type: "view", id: "reading" };
+  const first = { type: "image", filename: "first.png" };
+  const second = { type: "image", filename: "second.png" };
   const thinking = {
     kind: "thinking",
     parts: [{ type: "think", think: "Open a list" }],
@@ -273,7 +275,7 @@ test("views remain outside collapsed work before and after restoring tool histor
   };
   const props = reactive({
     isUser: false,
-    blocks: [thinking, { kind: "content", parts: [view] }],
+    blocks: [thinking, { kind: "content", parts: [view, first] }],
   });
   const context = vm.createContext({ props, computed, exports: {} });
   vm.runInContext(
@@ -291,21 +293,23 @@ test("views remain outside collapsed work before and after restoring tool histor
   assert.equal(context.exports.process.value[0].parts.length, 2);
   assert.equal(context.exports.final.value[0].parts[0].id, "reading");
   assert.equal(JSON.stringify(props.blocks), original);
-  props.blocks.push({
-    kind: "content",
-    parts: [{ type: "plain", text: "Your list is ready." }],
-  });
-  assert.deepEqual(JSON.parse(JSON.stringify(context.exports.final.value)), [
-    {
-      kind: "content",
-      parts: [view, { type: "plain", text: "Your list is ready." }],
-    },
-  ]);
+  const reply = { type: "plain", text: "Your list is ready." };
+  props.blocks.push({ kind: "content", parts: [second, reply] });
+  const expected = [{ kind: "content", parts: [view, first, second, reply] }];
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(context.exports.final.value)),
+    expected,
+  );
   props.blocks = JSON.parse(JSON.stringify(props.blocks));
-  assert.equal(context.exports.final.value[0].parts[0].id, "reading");
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(context.exports.final.value)),
+    expected,
+  );
   assert.ok(
     context.exports.process.value.every((block) =>
-      block.parts.every((part) => part.type !== "view"),
+      block.parts.every(
+        (part) => part.type !== "view" && part.type !== "image",
+      ),
     ),
   );
   props.isUser = true;
