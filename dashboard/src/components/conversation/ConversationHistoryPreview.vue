@@ -3,31 +3,28 @@ import { computed, ref, watch } from "vue";
 import { ChevronRight, Minus, Plus } from "@lucide/vue";
 import MarkdownContent from "@/components/shared/MarkdownContent.vue";
 import { useModuleI18n } from "@/i18n/composables";
-import {
-  PREVIEW_INITIAL_MESSAGES,
-  PREVIEW_MESSAGE_PAGE_SIZE,
-  previewWindow,
-} from "@/utils/conversationPreviewWindow";
+
+const PREVIEW_PAGE_SIZE = 30;
 
 const props = defineProps<{ messages: unknown[] }>();
 const { tm } = useModuleI18n("features/conversation");
 const markdownEnabled = ref(true);
 const fontSize = ref(13);
-const visibleLimit = ref(PREVIEW_INITIAL_MESSAGES);
+const visibleLimit = ref(PREVIEW_PAGE_SIZE);
 const settingsKey = "conversation.preview.reading";
 
-const windowState = computed(() =>
-  previewWindow(props.messages.length, visibleLimit.value),
+const windowStart = computed(() =>
+  Math.max(0, props.messages.length - visibleLimit.value),
 );
 const visibleMessages = computed(() =>
-  props.messages.slice(windowState.value.start),
+  props.messages.slice(windowStart.value),
 );
 const earlierCount = computed(() =>
-  Math.min(windowState.value.start, PREVIEW_MESSAGE_PAGE_SIZE),
+  Math.min(windowStart.value, PREVIEW_PAGE_SIZE),
 );
 
 watch([() => props.messages, () => props.messages.length], () => {
-  visibleLimit.value = PREVIEW_INITIAL_MESSAGES;
+  visibleLimit.value = PREVIEW_PAGE_SIZE;
 });
 
 try {
@@ -232,22 +229,22 @@ const records = computed(() =>
         {{ tm("workspace.preview.empty") }}
       </div>
       <button
-        v-if="windowState.hasEarlier"
+        v-if="windowStart > 0"
         type="button"
         class="show-earlier"
-        @click="visibleLimit += PREVIEW_MESSAGE_PAGE_SIZE"
+        @click="visibleLimit += PREVIEW_PAGE_SIZE"
       >
         {{ tm("workspace.preview.showEarlier", { count: earlierCount }) }}
       </button>
       <article
         v-for="(record, index) in records"
-        :key="windowState.start + index"
+        :key="windowStart + index"
         class="history-record"
         :class="{ 'history-record--user': record.role === 'user' }"
       >
         <header class="record-header">
           <span class="record-index">{{
-            String(windowState.start + index + 1).padStart(2, "0")
+            String(windowStart + index + 1).padStart(2, "0")
           }}</span>
           <span
             class="record-role"
