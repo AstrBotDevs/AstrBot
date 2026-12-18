@@ -37,7 +37,10 @@ from astrbot.core.utils.plugin_scope import plugin_scope
 from ....context import PipelineContext
 from ...follow_up import (
     finalize_follow_up_capture,
+    finalize_follow_up_order,
     prepare_follow_up_capture,
+    prepare_follow_up_order,
+    reserve_follow_up_order,
     try_capture_follow_up,
 )
 
@@ -75,6 +78,7 @@ class InternalAgentSubStage(Stage):
             Pipeline progress after setting a result for platform delivery.
         """
         capture = None
+        order_reservation = None
         consumed = activated = typing = False
         turn = None
         is_wakeup = isinstance(event, AgentWakeupEvent)
@@ -131,12 +135,21 @@ class InternalAgentSubStage(Stage):
                         follow_up["_target_turn_id"] = target.get_extra("turn_id")
                     event.set_extra("_follow_up_captured", follow_up)
                     return
+            if (
+                capture is None
+                and not is_wakeup
+                and follow_up_mode != "queue"
+                and not event.get_extra("agent_stop_requested")
+            ):
+                order_reservation = reserve_follow_up_order(event.unified_msg_origin)
             if not is_wakeup:
                 try:
                     typing = True
                     await event.send_typing()
                 except Exception:
                     logger.warning("send_typing failed", exc_info=True)
+            if order_reservation is not None:
+                await prepare_follow_up_order(order_reservation)
             streaming = self.streaming_response
             if event.get_extra("enable_streaming") is not None:
                 streaming = bool(event.get_extra("enable_streaming"))
@@ -299,3 +312,5 @@ class InternalAgentSubStage(Stage):
                 await finalize_follow_up_capture(
                     capture, activated=activated, consumed_marked=consumed
                 )
+            if order_reservation is not None:
+                await finalize_follow_up_order(order_reservation)
