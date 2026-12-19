@@ -498,6 +498,7 @@ class CuaFileSystemComponent(FileSystemComponent):
         glob: str | None = None,
         after_context: int | None = None,
         before_context: int | None = None,
+        result_limit: int | None = None,
     ) -> dict[str, Any]:
         return await self._fallback.search_files(
             pattern=pattern,
@@ -505,6 +506,7 @@ class CuaFileSystemComponent(FileSystemComponent):
             glob=glob,
             after_context=after_context,
             before_context=before_context,
+            result_limit=result_limit,
         )
 
     async def edit_file(

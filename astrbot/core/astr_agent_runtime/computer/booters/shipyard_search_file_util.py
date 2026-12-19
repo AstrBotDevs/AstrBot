@@ -34,6 +34,7 @@ def _build_rg_command(
     glob: str | None,
     after_context: int | None,
     before_context: int | None,
+    result_limit: int | None = None,
 ) -> list[str]:
     command = [
         "rg",
@@ -50,6 +51,8 @@ def _build_rg_command(
         command.extend(["-A", str(after_context)])
     if before_context is not None:
         command.extend(["-B", str(before_context)])
+    if result_limit is not None:
+        command.extend(["-m", str(result_limit)])
     command.extend(["--", path])
     return command
 
@@ -61,6 +64,7 @@ def _build_grep_command(
     glob: str | None,
     after_context: int | None,
     before_context: int | None,
+    result_limit: int | None = None,
 ) -> list[str]:
     command = ["grep", "-R", "-H", "-n", "-e", pattern]
     if glob:
@@ -69,6 +73,8 @@ def _build_grep_command(
         command.extend(["-A", str(after_context)])
     if before_context is not None:
         command.extend(["-B", str(before_context)])
+    if result_limit is not None:
+        command.append(f"--max-count={result_limit}")
     command.extend(["--", path])
     return command
 
@@ -84,6 +90,7 @@ def build_search_command(
     glob: str | None,
     after_context: int | None,
     before_context: int | None,
+    result_limit: int | None = None,
 ) -> str:
     rg_command = _quote_command(
         _build_rg_command(
@@ -92,6 +99,7 @@ def build_search_command(
             glob=glob,
             after_context=after_context,
             before_context=before_context,
+            result_limit=result_limit,
         )
     )
     grep_command = _quote_command(
@@ -101,6 +109,7 @@ def build_search_command(
             glob=glob,
             after_context=after_context,
             before_context=before_context,
+            result_limit=result_limit,
         )
     )
     return (

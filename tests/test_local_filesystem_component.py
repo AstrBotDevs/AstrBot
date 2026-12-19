@@ -99,6 +99,9 @@ def test_local_file_system_component_searches_with_rg_glob_and_context(monkeypat
                 r"C:\tools\rg.exe",
                 "--color=never",
                 "-n",
+                "--max-columns",
+                "1000",
+                "--max-columns-preview",
                 "-e",
                 "needle",
                 "-g",
@@ -289,6 +292,7 @@ def test_local_file_system_component_runs_restricted_search_in_read_only_sandbox
         "",
         "",
         "",
+        "",
     ]
     assert result == {"success": True, "content": "target.txt:1:needle\n"}
     assert sandbox_calls == [
@@ -318,3 +322,37 @@ def test_local_file_system_component_handles_search_timeout(monkeypatch):
         "content": "",
         "error": "File search timed out after 30 seconds.",
     }
+
+
+def test_local_file_system_component_bounds_search_before_joining(monkeypatch):
+    """A broad pattern must not pull every match into memory first.
+
+    The regression is about work done before `result_limit` applies, so the
+    assertion is on what reaches the backend and on the joined payload size,
+    not on the number of returned groups.
+    """
+    calls = []
+
+    def fake_search(**kwargs):
+        calls.append(kwargs)
+        # Simulate 50 matched files; only a bounded prefix may reach the caller.
+        return [f"file-{index}.py:1:needle\n" for index in range(50)]
+
+    monkeypatch.setattr(local_booter.sys, "version_info", (3, 13))
+    monkeypatch.setattr(local_booter, "search", fake_search)
+    monkeypatch.setattr(
+        local_booter.subprocess,
+        "run",
+        lambda *_args, **_kwargs: pytest.fail("subprocess should not be used"),
+    )
+
+    result = asyncio.run(
+        LocalFileSystemComponent().search_files("needle", result_limit=3)
+    )
+
+    assert result["success"] is True
+    # -m was pushed down into ripgrep instead of filtering afterwards.
+    assert calls[0]["max_count"] == 12
+    # The payload stops at result_limit groups rather than all 50 files.
+    assert result["content"].count("needle") == 3
+    assert result.get("truncated") is True
