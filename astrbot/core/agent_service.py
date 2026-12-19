@@ -310,6 +310,7 @@ class AgentService:
             prompt=format_input_content(content),
             source="plugin",
             role=permissions.role.value,
+            source_event=source_event,
         )
         if source_event is not None:
             event.message_obj.sender.user_id = source_event.get_sender_id()
