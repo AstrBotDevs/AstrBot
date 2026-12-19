@@ -26,6 +26,7 @@ from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.star_handler import EventType
 from astrbot.core.utils import session_waiter as waiting
+from astrbot.core.utils.plugin_scope import current_plugin_id, plugin_scope
 from astrbot.core.utils.session_waiter import (
     USER_SESSIONS,
     DefaultSessionFilter,
@@ -33,6 +34,26 @@ from astrbot.core.utils.session_waiter import (
     SessionFilter,
     SessionWaiter,
 )
+
+
+@pytest.mark.asyncio
+async def test_session_waiter_restores_registering_plugin_scope(mock_event):
+    waiter = SessionWaiter(DefaultSessionFilter(), "storage-owner", False)
+    owners = []
+
+    async def reply(controller, event):
+        owners.append(current_plugin_id.get())
+        controller.stop()
+
+    try:
+        with plugin_scope("alice/first"):
+            waiter.start_wait(reply)
+        with plugin_scope("bob/second"):
+            await SessionWaiter.trigger(waiter.session_id, mock_event)
+            assert current_plugin_id.get() == "bob/second"
+        assert owners == ["alice/first"]
+    finally:
+        waiter.close()
 
 
 @pytest.mark.asyncio
@@ -226,6 +247,45 @@ async def test_empty_mention_classification(empty_mention, tail, should_wait):
         assert bool(waiting.USER_SESSIONS) is should_wait
         assert event.get_messages() is chain and chain == original
     assert not waiting.USER_SESSIONS and not waiting.FILTERS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_prefix", "trigger", "should_greet"),
+    [
+        ("chat", At(qq="bot"), False),
+        ("/chat", At(qq="bot"), False),
+        ("chat", Plain("/"), False),
+        ("", At(qq="bot"), True),
+        ("/", At(qq="bot"), True),
+    ],
+)
+async def test_empty_mention_reply_respects_provider_wake_prefix(
+    empty_mention, provider_prefix, trigger, should_greet
+):
+    main, config, queue = empty_mention
+    config["wake_prefix"] = ["/"]
+    config["provider_settings"]["wake_prefix"] = provider_prefix
+    config["provider_ltm_settings"]["group_icl_enable"] = True
+    mention = make_group_event(
+        trigger, text=trigger.text if isinstance(trigger, Plain) else ""
+    )
+    follow_up = make_group_event(Plain("follow-up"), text="follow-up")
+
+    # The follow-up arrives as soon as the handler yields control to the loop.
+    async with asyncio.timeout(1), asyncio.TaskGroup() as tasks:
+        tasks.create_task(SessionWaiter.trigger(mention.unified_msg_origin, follow_up))
+        replies = [reply async for reply in main.handle_empty_mention(mention)]
+
+    if should_greet:
+        (greeting,) = replies
+        assert isinstance(greeting, ProviderRequest)
+        main.context.conversation_manager.get_curr_conversation_id.assert_awaited_once()
+    else:
+        assert replies == []
+        main.context.conversation_manager.get_curr_conversation_id.assert_not_awaited()
+    assert queue.get_nowait().message_str == "follow-up"
+    assert queue.empty()
 
 
 @pytest.mark.asyncio

@@ -316,7 +316,6 @@
 
       <section v-else-if="isOnboardingWorkspace" class="onboarding-workspace-shell">
         <OnboardingSetup
-          :key="onboardingMountKey"
           @model-saved="handleOnboardingModelSaved"
           @session-created="handleOnboardingSessionCreated"
         />
@@ -772,13 +771,11 @@ import {
 } from "@/utils/providerMetadata";
 import { useToast } from "@/utils/toast";
 import { readChatDraft, writeChatDraft } from "@/utils/chatDraftStorage";
+import { resolveModeRoute } from "@/router/chatNavigation";
 
 const props = withDefaults(
-  defineProps<{ chatboxMode?: boolean; active?: boolean }>(),
-  {
-    chatboxMode: false,
-    active: true,
-  },
+  defineProps<{ active?: boolean }>(),
+  { active: true },
 );
 
 const route = useRoute();
@@ -797,7 +794,7 @@ watch(
 );
 onUnmounted(() => headerContext.SET_COMPONENT(null));
 const customizer = useCustomizerStore();
-const sidebarNavigation = computed(() => customizer.chatNavigationInSidebar && !props.chatboxMode);
+const sidebarNavigation = computed(() => customizer.chatNavigationInSidebar);
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
 const { tm: welcomeTm } = useModuleI18n("features/welcome");
@@ -812,7 +809,7 @@ const {
   newChat,
   deleteSession,
   updateSessionTitle,
-} = useSessions(props.chatboxMode);
+} = useSessions();
 const {
   projects,
   selectedProjectId,
@@ -849,21 +846,15 @@ const { isDragging, dragEvents } = useDragUpload((files) => {
   handleFilesSelected(files);
 });
 
-type WorkspaceView = "chat" | "providers" | "onboarding";
-
 interface TokenProviderConfig extends ProviderMetadataSource {
   id: string;
   enable?: boolean;
 }
 
-const activeWorkspace = ref<WorkspaceView>(
-  getRouteSessionId() === "models"
-    ? "providers"
-    : getRouteSessionId() === "onboarding"
-      ? "onboarding"
-      : "chat",
+const activeWorkspace = computed(() => route.meta.chatWorkspace ?? "chat");
+const routeSessionId = computed(() =>
+  typeof route.params.conversationId === "string" ? route.params.conversationId : "",
 );
-const onboardingMountKey = ref(0);
 const projectDialogOpen = ref(false);
 const editingProject = ref<Project | null>(null);
 const projectDialogError = ref("");
@@ -994,8 +985,7 @@ const providerWorkspaceType = computed(() =>
 );
 
 async function backToNavigation() {
-  const previousRoute = sessionStorage.getItem("astrbot:last_bot_route") || "/";
-  await router.push(previousRoute.startsWith("/chat") ? "/" : previousRoute);
+  await router.push(resolveModeRoute(router, "bot"));
   if (isMobile.value) mobileDrawer.SET(true);
 }
 
@@ -1463,15 +1453,9 @@ onMounted(async () => {
   loadingSessions.value = true;
   try {
     await Promise.all([getSessions(), getProjects(), loadTokenProviders()]);
-    const routeSessionId = getRouteSessionId();
-    if (routeSessionId === "models") {
-      activeWorkspace.value = "providers";
-    } else if (routeSessionId === "onboarding") {
-      if (activeWorkspace.value !== "onboarding") {
-        enterOnboardingWorkspace();
-      }
-    } else if (routeSessionId) {
-      await selectSession(routeSessionId, false);
+    const sessionId = routeSessionId.value;
+    if (sessionId && sessionId !== currSessionId.value) {
+      await selectSession(sessionId, false);
     }
   } finally {
     loadingSessions.value = false;
@@ -1528,28 +1512,20 @@ watch(
 );
 
 watch(
-  () => route.params.conversationId,
-  async () => {
-    const routeSessionId = getRouteSessionId();
-    if (routeSessionId === "models") {
-      activeWorkspace.value = "providers";
-      return;
-    }
-    if (routeSessionId === "onboarding") {
-      enterOnboardingWorkspace();
-      return;
-    }
-    if (routeSessionId && routeSessionId !== currSessionId.value) {
-      showChatWorkspace();
+  [activeWorkspace, routeSessionId],
+  async ([workspace, sessionId]) => {
+    if (workspace === "onboarding") {
+      closeSecondaryPanels();
       selectedProjectId.value = null;
-      await selectSession(routeSessionId, false);
-    } else if (
-      !routeSessionId &&
-      (currSessionId.value ||
-        (route.path === basePath() && activeWorkspace.value !== "chat"))
-    ) {
-      showChatWorkspace();
       currSessionId.value = "";
+      replyTarget.value = null;
+      return;
+    }
+    if (workspace !== "chat") return;
+    if (!sessionId) {
+      currSessionId.value = "";
+    } else if (sessionId !== currSessionId.value) {
+      await selectSession(sessionId, false);
     }
   },
 );
@@ -1560,15 +1536,6 @@ watch(activeMessages, () => {
   }
 });
 
-function getRouteSessionId() {
-  const raw = route.params.conversationId;
-  return Array.isArray(raw) ? raw[0] : raw || "";
-}
-
-function basePath() {
-  return props.chatboxMode ? "/chatbox" : "/chat";
-}
-
 function closeSecondaryPanels() {
   threadSelection.visible = false;
   threadPanelOpen.value = false;
@@ -1576,19 +1543,6 @@ function closeSecondaryPanels() {
   refsSidebarOpen.value = false;
   selectedRefs.value = null;
   chatHeader.SET_WORKSPACE_FILES_OPEN(false);
-}
-
-function showChatWorkspace() {
-  activeWorkspace.value = "chat";
-}
-
-function enterOnboardingWorkspace() {
-  closeSecondaryPanels();
-  selectedProjectId.value = null;
-  currSessionId.value = "";
-  replyTarget.value = null;
-  activeWorkspace.value = "onboarding";
-  onboardingMountKey.value += 1;
 }
 
 function handleOnboardingModelSaved(payload: {
@@ -1608,8 +1562,7 @@ function handleOnboardingSessionCreated() {
 async function openProviderWorkspace(type = "chat_completion") {
   closeSecondaryPanels();
   settingsOpen.value = false;
-  activeWorkspace.value = "providers";
-  await router.push({ path: `${basePath()}/models`, query: { type } });
+  await router.push({ path: "/chat/models", query: { type } });
 }
 
 function sessionTitle(session: Session) {
@@ -1651,10 +1604,9 @@ function formatUsagePercent(value: number) {
 }
 
 async function startNewChat() {
-  showChatWorkspace();
   selectedProjectId.value = null;
   replyTarget.value = null;
-  newChat();
+  await newChat();
   await focusChatInput();
 }
 
@@ -1671,11 +1623,10 @@ function openEditProjectDialog(project: Project) {
 }
 
 async function selectProject(projectId: string) {
-  showChatWorkspace();
   selectedProjectId.value = projectId;
   currSessionId.value = "";
   replyTarget.value = null;
-  await router.push(basePath());
+  await router.push("/chat");
   await loadProjectSessions(projectId);
   await focusChatInput();
 }
@@ -1789,7 +1740,7 @@ async function deleteSidebarSession(session: Session) {
   await deleteSession(session.session_id);
   if (wasCurrent) {
     selectedProjectId.value = null;
-    await router.push(basePath());
+    await router.push("/chat");
   }
 }
 
@@ -1854,7 +1805,6 @@ watch(projectDialogOpen, (open) => {
 });
 
 async function selectSession(sessionId: string, pushRoute = true) {
-  showChatWorkspace();
   selectedProjectId.value = null;
   currSessionId.value = sessionId;
   replyTarget.value = null;
@@ -1862,8 +1812,8 @@ async function selectSession(sessionId: string, pushRoute = true) {
   const messagesReady = loadedSessions[sessionId]
     ? Promise.resolve()
     : loadSessionMessages(sessionId);
-  if (pushRoute && route.path !== `${basePath()}/${sessionId}`) {
-    await router.push(`${basePath()}/${sessionId}`);
+  if (pushRoute && route.path !== `/chat/${sessionId}`) {
+    await router.push(`/chat/${sessionId}`);
     if (currSessionId.value !== sessionId) return;
   }
   await messagesReady;

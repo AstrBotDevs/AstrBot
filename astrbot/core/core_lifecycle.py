@@ -49,10 +49,13 @@ from astrbot.core.utils.event_loop_diagnostics import (
 )
 from astrbot.core.utils.llm_metadata import update_llm_metadata
 from astrbot.core.utils.migra_helper import migra
+from astrbot.core.utils.plugin_scope import plugin_scope
 from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
 
 from . import astrbot_config, html_renderer
 from .event_bus import EventBus
+
+PLATFORM_RESTART_TIMEOUT = 10
 
 
 class AstrBotCoreLifecycle:
@@ -378,10 +381,15 @@ class AstrBotCoreLifecycle:
         )
         for handler in handlers:
             try:
+                plugin = star_map[handler.handler_module_path]
                 logger.info(
-                    f"hook(on_astrbot_loaded) -> {star_map[handler.handler_module_path].name} - {handler.handler_name}",
+                    f"hook(on_astrbot_loaded) -> {plugin.name} - {handler.handler_name}",
                 )
-                await handler.handler()
+                with (
+                    plugin_scope(plugin.plugin_id),
+                    self.star_context.service._lifecycle(),
+                ):
+                    await handler.handler()
             except asyncio.CancelledError:
                 raise
             except BaseException:
@@ -420,6 +428,9 @@ class AstrBotCoreLifecycle:
                     f"插件 {plugin.name} 未被正常终止 {e!s}, 可能会导致资源泄露等问题。",
                 )
 
+        if isinstance(context, Context):
+            await context.service._drain_components()
+
         await self.provider_manager.terminate()
         await self.platform_manager.terminate()
         await self.kb_manager.terminate()
@@ -435,6 +446,11 @@ class AstrBotCoreLifecycle:
                 pass
             except Exception as e:
                 logger.error(f"任务 {task.get_name()} 发生错误: {e}")
+
+        try:
+            await html_renderer.close()
+        except Exception as e:
+            logger.warning(f"Failed to close html_renderer cleanly: {e}")
 
         # 释放数据库引擎连接池
         from astrbot.core.utils.trace_store import close_trace_store
@@ -456,7 +472,25 @@ class AstrBotCoreLifecycle:
         if self.subagents is not None:
             await self.subagents.close()
         await self.provider_manager.terminate()
-        await self.platform_manager.terminate()
+        # An adapter can block in server.wait_closed() even after cancellation.
+        # Bound only process restarts, where a new process will own the sockets.
+        shutdown = asyncio.create_task(self.platform_manager.terminate(concurrent=True))
+        try:
+            done, _ = await asyncio.wait({shutdown}, timeout=PLATFORM_RESTART_TIMEOUT)
+            if done:
+                shutdown.result()
+            else:
+                logger.warning(
+                    "Platform shutdown timed out after %s seconds. Continuing restart.",
+                    PLATFORM_RESTART_TIMEOUT,
+                )
+        finally:
+            if not shutdown.done():
+                shutdown.cancel()
+                # Observe late failures without waiting for cancellation to finish.
+                shutdown.add_done_callback(
+                    lambda task: None if task.cancelled() else task.exception()
+                )
         await self.kb_manager.terminate()
         from astrbot.core.utils.trace_store import close_trace_store
 
