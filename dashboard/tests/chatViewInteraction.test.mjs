@@ -186,6 +186,7 @@ test("work-detail sidebar keeps one selected message and closes the active one",
   const names = new Set([
     "workDetailsMessageId",
     "setSelectedWorkDetails",
+    "closeSelectedWorkDetails",
     "toggleWorkDetails",
     "closeWorkDetails",
   ]);
@@ -194,8 +195,25 @@ test("work-detail sidebar keeps one selected message and closes the active one",
       ts.isFunctionDeclaration(node) && names.has(node.name?.text || ""),
   );
   const events = [];
+  let openerFocusRestored = false;
+  let closeControlFocused = false;
+  const opener = {
+    isConnected: true,
+    focus() {
+      openerFocusRestored = true;
+    },
+  };
   const context = vm.createContext({
     selectedWorkDetailsId: ref(null),
+    selectedWorkDetailsOpener: ref(null),
+    workDetailsSidebar: ref({
+      querySelector: () => ({
+        focus() {
+          closeControlFocused = true;
+        },
+      }),
+    }),
+    nextTick: (callback) => callback(),
     emit: (...event) => events.push(event),
   });
   vm.runInContext(
@@ -208,13 +226,15 @@ test("work-detail sidebar keeps one selected message and closes the active one",
     context.workDetailsMessageId({ created_at: "2026-12-18" }, 3),
     "3-2026-12-18",
   );
-  context.toggleWorkDetails("first");
-  context.toggleWorkDetails("second");
+  context.toggleWorkDetails("first", { currentTarget: opener });
+  assert.equal(closeControlFocused, true);
+  context.toggleWorkDetails("second", { currentTarget: opener });
   assert.equal(context.selectedWorkDetailsId.value, "second");
   context.closeWorkDetails("first");
   assert.equal(context.selectedWorkDetailsId.value, "second");
   context.closeWorkDetails("second");
   assert.equal(context.selectedWorkDetailsId.value, null);
+  assert.equal(openerFocusRestored, true);
   assert.equal(
     JSON.stringify(events),
     JSON.stringify([
@@ -255,12 +275,12 @@ test("work-detail toggle selects a sidebar item and expands the inline item", ()
   });
   vm.runInContext(ts.transpile(toggle.getText(ast)), context);
 
-  context.toggleDetails();
+  context.toggleDetails({ currentTarget: {} });
   assert.equal(context.visited.value, true);
   assert.equal(context.expanded.value, false);
   assert.deepEqual(events, ["toggleDetails"]);
   context.layout.value = "inline";
-  context.toggleDetails();
+  context.toggleDetails({ currentTarget: {} });
   assert.equal(context.expanded.value, true);
   assert.equal(events.length, 1);
 });

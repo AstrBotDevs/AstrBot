@@ -10,10 +10,12 @@
     <aside
       v-if="workDetailsLayout === 'sidebar'"
       v-show="hasOpenWorkDetails"
+      ref="workDetailsSidebar"
       class="work-details-sidebar"
       :aria-hidden="!hasOpenWorkDetails"
       :aria-label="tm('settings.workDetailsLayout')"
-      @keydown.esc.prevent.stop="setSelectedWorkDetails(null)"
+      tabindex="-1"
+      @keydown.esc.prevent.stop="closeSelectedWorkDetails"
     >
       <div :id="workDetailsTargetId" class="work-details-target" />
     </aside>
@@ -166,14 +168,22 @@
                 :is-user="isUserMessage(msg)"
                 :is-streaming="isMessageStreaming(msg, msgIndex)"
                 :layout="workDetailsLayout"
-                :is-details-open="selectedWorkDetailsId === workDetailsMessageId(msg, msgIndex)"
+                :is-details-open="
+                  selectedWorkDetailsId === workDetailsMessageId(msg, msgIndex)
+                "
                 :details-target="`#${workDetailsTargetId}`"
                 :stats="messageContent(msg).agentStats"
                 :created-at="msg.created_at"
-                @toggle-details="toggleWorkDetails(workDetailsMessageId(msg, msgIndex))"
-                @select-details="selectWorkDetails(workDetailsMessageId(msg, msgIndex))"
-                @close-details="closeWorkDetails(workDetailsMessageId(msg, msgIndex))"
-                v-slot="{ blocks, offset }"
+                @toggle-details="
+                  toggleWorkDetails(workDetailsMessageId(msg, msgIndex), $event)
+                "
+                @select-details="
+                  selectWorkDetails(workDetailsMessageId(msg, msgIndex))
+                "
+                @close-details="
+                  closeWorkDetails(workDetailsMessageId(msg, msgIndex))
+                "
+                v-slot="{ blocks, offset, detailsLayout }"
               >
                 <template
                   v-for="(block, blockIndex) in blocks"
@@ -183,7 +193,7 @@
                     v-if="block.kind === 'thinking'"
                     :parts="block.parts"
                     :is-dark="isDark"
-                    :initial-expanded="false"
+                    :initial-expanded="detailsLayout === 'sidebar'"
                     :is-streaming="isMessageStreaming(msg, msgIndex)"
                     :has-non-reasoning-content="
                       hasFollowingContentBlock(msg, blockIndex + offset)
@@ -660,6 +670,8 @@ const refsSidebarOpen = ref(false);
 const selectedRefs = ref<Record<string, unknown> | null>(null);
 const listRoot = ref<HTMLElement | null>(null);
 const selectedWorkDetailsId = ref<string | null>(null);
+const selectedWorkDetailsOpener = ref<HTMLButtonElement | null>(null);
+const workDetailsSidebar = ref<HTMLElement | null>(null);
 const workDetailsTargetId = `chat-work-details-${++chatMessageListInstanceId}`;
 const avatarSize = computed(() => (props.variant === "thread" ? 36 : 56));
 const hasOpenWorkDetails = computed(
@@ -677,10 +689,30 @@ function setSelectedWorkDetails(messageId: string | null) {
   emit("workDetailsOpen", messageId !== null);
 }
 
-function toggleWorkDetails(messageId: string) {
-  setSelectedWorkDetails(
-    selectedWorkDetailsId.value === messageId ? null : messageId,
-  );
+function closeSelectedWorkDetails() {
+  if (selectedWorkDetailsId.value === null) return;
+  const opener = selectedWorkDetailsOpener.value;
+  setSelectedWorkDetails(null);
+  nextTick(() => {
+    if (opener?.isConnected) opener.focus();
+    if (selectedWorkDetailsOpener.value === opener) {
+      selectedWorkDetailsOpener.value = null;
+    }
+  });
+}
+
+function toggleWorkDetails(messageId: string, event: MouseEvent) {
+  if (selectedWorkDetailsId.value === messageId) {
+    closeSelectedWorkDetails();
+    return;
+  }
+  setSelectedWorkDetails(messageId);
+  selectedWorkDetailsOpener.value = event.currentTarget as HTMLButtonElement;
+  nextTick(() => {
+    workDetailsSidebar.value
+      ?.querySelector<HTMLButtonElement>(".work-details-panel-close")
+      ?.focus();
+  });
 }
 
 function selectWorkDetails(messageId: string) {
@@ -688,13 +720,16 @@ function selectWorkDetails(messageId: string) {
 }
 
 function closeWorkDetails(messageId: string) {
-  if (selectedWorkDetailsId.value === messageId) setSelectedWorkDetails(null);
+  if (selectedWorkDetailsId.value === messageId) closeSelectedWorkDetails();
 }
 
 watch(
   () => props.workDetailsLayout,
   (layout) => {
-    if (layout !== "sidebar") setSelectedWorkDetails(null);
+    if (layout !== "sidebar") {
+      setSelectedWorkDetails(null);
+      selectedWorkDetailsOpener.value = null;
+    }
   },
 );
 onBeforeUnmount(() => emit("workDetailsOpen", false));
@@ -709,7 +744,10 @@ watch(
         ),
     ),
   (messageWasRemoved) => {
-    if (messageWasRemoved) setSelectedWorkDetails(null);
+    if (messageWasRemoved) {
+      setSelectedWorkDetails(null);
+      selectedWorkDetailsOpener.value = null;
+    }
   },
 );
 

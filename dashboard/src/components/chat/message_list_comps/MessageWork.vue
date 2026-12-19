@@ -26,7 +26,7 @@
     >
       <div class="process-collapse-inner">
         <div v-if="visited" class="message-work-content">
-          <slot :blocks="processBlocks" :offset="0" />
+          <slot :blocks="processBlocks" :offset="0" :details-layout="layout" />
         </div>
       </div>
     </div>
@@ -48,13 +48,21 @@
         </header>
         <div class="work-details-panel-body">
           <div class="message-work-content">
-            <slot :blocks="processBlocks" :offset="0" />
+            <slot
+              :blocks="processBlocks"
+              :offset="0"
+              :details-layout="layout"
+            />
           </div>
         </div>
       </div>
     </Teleport>
   </div>
-  <slot :blocks="finalBlocks" :offset="processBlocks.length" />
+  <slot
+    :blocks="finalBlocks"
+    :offset="processBlocks.length"
+    :details-layout="layout"
+  />
 </template>
 
 <script setup lang="ts">
@@ -76,7 +84,7 @@ const props = defineProps<{
   createdAt?: string;
 }>();
 const emit = defineEmits<{
-  toggleDetails: [];
+  toggleDetails: [event: MouseEvent];
   selectDetails: [];
   closeDetails: [];
 }>();
@@ -122,9 +130,9 @@ const detailsOpen = computed(() =>
   layout.value === "sidebar" ? props.isDetailsOpen === true : expanded.value,
 );
 
-function toggleDetails() {
+function toggleDetails(event: MouseEvent) {
   visited.value = true;
-  if (layout.value === "sidebar") emit("toggleDetails");
+  if (layout.value === "sidebar") emit("toggleDetails", event);
   else expanded.value = !expanded.value;
 }
 
@@ -246,10 +254,14 @@ const title = computed(() => {
 .work-details-panel-content {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 .work-details-panel-header {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -278,6 +290,7 @@ const title = computed(() => {
   flex: 1 1 auto;
   min-height: 0;
   padding: 12px 14px;
+  overscroll-behavior: contain;
   overflow: auto;
 }
 </style>
