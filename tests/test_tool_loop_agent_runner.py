@@ -3874,7 +3874,7 @@ async def test_stop_bypasses_the_steering_quiet_wait(
 async def test_second_steering_window_honors_deadline_and_keeps_overflow_ordered(
     runner, provider_request, mock_tool_executor, mock_hooks, monkeypatch
 ):
-    monkeypatch.setattr(ToolLoopAgentRunner, "STEERING_QUIET_S", 0.12)
+    monkeypatch.setattr(ToolLoopAgentRunner, "STEERING_QUIET_S", 0.32)
     monkeypatch.setattr(ToolLoopAgentRunner, "STEERING_MAX_WAIT_S", 0.5)
     tool_response = LLMResponse(
         role="assistant",
@@ -3887,9 +3887,8 @@ async def test_second_steering_window_honors_deadline_and_keeps_overflow_ordered
             None,
             None,
             tool_response,
-            LLMResponse(role="assistant", completion_text="Done"),
         ],
-        blocked_calls={1, 2, 3, 4},
+        blocked_calls={1, 2, 3},
     )
     await runner.reset(
         provider=provider,
@@ -3925,9 +3924,10 @@ async def test_second_steering_window_honors_deadline_and_keeps_overflow_ordered
 
         await asyncio.wait_for(provider.request_cancelled(2).wait(), 2)
         await asyncio.wait_for(provider.request_started(3).wait(), 2)
-        await asyncio.wait_for(all_arrived.wait(), 2)
         elapsed = loop.time() - window_started
-        assert elapsed >= ToolLoopAgentRunner.STEERING_MAX_WAIT_S * 0.9
+        # Quiet-only completion would be at 0.42 + 0.32 = 0.74 s.
+        assert 0.45 <= elapsed < 0.65
+        await asyncio.wait_for(all_arrived.wait(), 2)
         assert all(ticket is not None for ticket in arrivals)
         accepted = [ticket for ticket in arrivals if ticket is not None]
         assert all(ticket.consumed and ticket.resolved.is_set() for ticket in accepted)
@@ -3945,34 +3945,133 @@ async def test_second_steering_window_honors_deadline_and_keeps_overflow_ordered
         )
 
         provider.release_request(3).set()
-        await asyncio.wait_for(provider.request_started(4).wait(), 2)
-        after_boundary = runner.follow_up(message_text="after overflow boundary")
-        assert after_boundary is not None
-        assert after_boundary.resolved.is_set() and not after_boundary.consumed
-        provider.release_request(4).set()
         events = await asyncio.wait_for(turn, 2)
     finally:
         provider.release_request(3).set()
-        provider.release_request(4).set()
         if not turn.done():
             turn.cancel()
             await asyncio.gather(turn, return_exceptions=True)
 
-    assert len(provider.requests) == 4
+    assert len(provider.requests) == 3
     window_context = str(provider.requests[2])
     positions = [window_context.index(f"window {index}") for index in range(1, 7)]
     assert positions == sorted(positions)
     assert "overflow one" not in str(provider.requests[2])
-    assert "overflow two" not in str(provider.requests[3])
-    assert after_boundary is not None
-    assert after_boundary.resolved.is_set() and not after_boundary.consumed
-    assert len([event for event in events if event.type == "tool.started"]) == 1
-    completed_tools = [
-        event
-        for event in events
-        if event.type == "tool.finished" and event.status == "completed"
+    assert "overflow two" not in window_context
+    assert not any(event.type == "tool.started" for event in events)
+    assert not any(message.role == "tool" for message in runner.run_context.messages)
+    assert runner.get_final_llm_resp() is None
+
+
+@pytest.mark.asyncio
+async def test_follow_ups_interrupting_empty_output_backoff_share_one_retry(
+    runner, provider_request, mock_tool_executor, mock_hooks, monkeypatch
+):
+    provider = MockEmptyOutputThenSuccessProvider()
+    monkeypatch.setattr(runner, "EMPTY_OUTPUT_RETRY_WAIT_MIN_S", 5)
+    monkeypatch.setattr(runner, "EMPTY_OUTPUT_RETRY_WAIT_MAX_S", 5)
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    waiting = asyncio.Event()
+    sleep = asyncio.sleep
+
+    async def observe_sleep(delay, result=None):
+        if delay == 5:
+            waiting.set()
+        return await sleep(delay, result)
+
+    monkeypatch.setattr(asyncio, "sleep", observe_sleep)
+    async with asyncio.TaskGroup() as tasks:
+        turn = tasks.create_task(collect_events(runner.step_until_done(1)))
+        await asyncio.wait_for(waiting.wait(), 2)
+        first = runner.follow_up(message_text="first clarification")
+        await sleep(0.05)
+        second = runner.follow_up(message_text="second clarification")
+        await asyncio.wait_for(turn, 2)
+    assert provider.call_count == 2
+    assert first is not None and first.consumed
+    assert second is not None and second.consumed
+    assert runner.run_context.messages[-2].content[:2] == [
+        TextPart(text="first clarification"),
+        TextPart(text="\nsecond clarification"),
     ]
-    assert len(completed_tools) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boundary", ["input", "decision", "hook"])
+async def test_overflow_before_dispatch_never_runs_a_stale_tool(
+    runner, provider_request, mock_tool_executor, mock_hooks, monkeypatch, boundary
+):
+    monkeypatch.setattr(runner, "STEERING_QUIET_S", 0.005)
+    provider = LocalSteeringProvider(
+        [
+            None,
+            None,
+            LLMResponse(
+                role="assistant",
+                tools_call_name=["test_tool"],
+                tools_call_args=[{"query": "old"}],
+                tools_call_ids=["old_call"],
+            ),
+        ],
+        blocked_calls={1, 2},
+    )
+    overflow = []
+    executed = []
+    original_execute = mock_tool_executor.execute
+
+    def execute(**kwargs):
+        executed.append(kwargs)
+        return original_execute(**kwargs)
+
+    async def persist(event):
+        if event.type != "context.appended":
+            return
+        role = event.data["messages"][0]["role"]
+        if (boundary == "input" and role == "user" and len(provider.requests) == 2) or (
+            boundary == "decision" and role == "assistant"
+        ):
+            overflow.append(runner.follow_up(message_text="change the plan"))
+
+    async def before_tool(*args):
+        overflow.append(runner.follow_up(message_text="change the plan"))
+
+    if boundary == "hook":
+        monkeypatch.setattr(mock_hooks, "on_tool_start", before_tool)
+    monkeypatch.setattr(mock_tool_executor, "execute", execute)
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        conversation_event_sink=persist,
+    )
+    async with asyncio.TaskGroup() as tasks:
+        turn = tasks.create_task(collect_events(runner.step_until_done(2)))
+        for number in (1, 2):
+            await asyncio.wait_for(provider.request_started(number).wait(), 2)
+            ticket = runner.follow_up(message_text=f"change {number}")
+            assert ticket is not None
+            await asyncio.wait_for(ticket.resolved.wait(), 2)
+            assert ticket.consumed
+        await asyncio.wait_for(turn, 2)
+    assert not executed
+    assert len(provider.requests) == 3
+    assert (
+        len(overflow) == 1
+        and overflow[0].resolved.is_set()
+        and not overflow[0].consumed
+    )
+    assert "change the plan" not in str(provider.requests[2])
+    results = [m.tool_call_id for m in runner.run_context.messages if m.role == "tool"]
+    assert results == ([] if boundary == "input" else ["old_call"])
 
 
 @pytest.mark.asyncio

@@ -36,10 +36,10 @@ from astrbot.core.utils.plugin_scope import plugin_scope
 
 from ....context import PipelineContext
 from ...follow_up import (
+    activate_and_wait_follow_up_turn,
     finalize_follow_up_capture,
-    finalize_follow_up_order,
+    finish_follow_up_turn,
     prepare_follow_up_capture,
-    prepare_follow_up_order,
     reserve_follow_up_order,
     try_capture_follow_up,
 )
@@ -149,7 +149,9 @@ class InternalAgentSubStage(Stage):
                 except Exception:
                     logger.warning("send_typing failed", exc_info=True)
             if order_reservation is not None:
-                await prepare_follow_up_order(order_reservation)
+                await activate_and_wait_follow_up_turn(
+                    order_reservation.umo, order_reservation.order_seq
+                )
             streaming = self.streaming_response
             if event.get_extra("enable_streaming") is not None:
                 streaming = bool(event.get_extra("enable_streaming"))
@@ -313,4 +315,6 @@ class InternalAgentSubStage(Stage):
                     capture, activated=activated, consumed_marked=consumed
                 )
             if order_reservation is not None:
-                await finalize_follow_up_order(order_reservation)
+                await finish_follow_up_turn(
+                    order_reservation.umo, order_reservation.order_seq
+                )

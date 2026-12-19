@@ -499,7 +499,7 @@ async def test_inactive_later_input_waits_for_overflow_fallback(runtime, monkeyp
     release_overflow_fallback = asyncio.Event()
     later_order_reserved = asyncio.Event()
     original_capture = internal.try_capture_follow_up
-    original_prepare_order = internal.prepare_follow_up_order
+    original_prepare_order = internal.activate_and_wait_follow_up_turn
 
     def observe_capture(event, turn=None):
         capture = original_capture(event, turn)
@@ -507,16 +507,18 @@ async def test_inactive_later_input_waits_for_overflow_fallback(runtime, monkeyp
             overflow_captured.set()
         return capture
 
-    async def observe_order_wait(reservation):
+    async def observe_order_wait(umo, seq):
         later_order_reserved.set()
-        await original_prepare_order(reservation)
+        await original_prepare_order(umo, seq)
 
     async def hold_overflow_fallback():
         overflow_fallback_started.set()
         await release_overflow_fallback.wait()
 
     monkeypatch.setattr(internal, "try_capture_follow_up", observe_capture)
-    monkeypatch.setattr(internal, "prepare_follow_up_order", observe_order_wait)
+    monkeypatch.setattr(
+        internal, "activate_and_wait_follow_up_turn", observe_order_wait
+    )
 
     try:
         await runtime.context.get_event_queue().put(first)
