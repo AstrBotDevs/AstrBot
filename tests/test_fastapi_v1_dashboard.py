@@ -918,6 +918,9 @@ async def test_version_routes_return_startup_runtime_snapshot(
         lambda *args, **kwargs: "stored-hash",
     )
     monkeypatch.setattr(
+        stat_service, "is_password_change_required", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(
         stat_service.StatService, "is_default_cred", AsyncMock(return_value=False)
     )
     app = create_dashboard_asgi_app(
