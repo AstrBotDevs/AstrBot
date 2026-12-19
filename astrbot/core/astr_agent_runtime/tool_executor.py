@@ -323,7 +323,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
         handoff_names = {
             tool.name for tool in tool_mgr.func_list if isinstance(tool, HandoffTool)
         }
-        for registered_tool in tool_mgr.get_full_tool_set():
+        for registered_tool in tool_mgr.get_full_tool_set(mcp_settings=cfg.get("mcp")):
             if registered_tool.name not in handoff_names and registered_tool.active:
                 toolset.add_tool(registered_tool)
         for runtime_tool in runtime_computer_tools.values():

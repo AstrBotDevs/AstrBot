@@ -24,6 +24,7 @@ from tenacity import (
 
 from astrbot import logger
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.mcp_selection import current_mcp_access, selected_mcp_servers
 from astrbot.core.utils.log_pipe import LogPipe
 
 from .run_context import TContext
@@ -448,6 +449,17 @@ def _normalize_mcp_input_schema(schema: dict[str, Any]) -> dict[str, Any]:
     return _normalize(copy.deepcopy(schema))
 
 
+def _profile_denied() -> mcp.types.CallToolResult:
+    return mcp.types.CallToolResult(
+        isError=True,
+        content=[
+            mcp.types.TextContent(
+                type="text", text="MCP tool unavailable for this profile."
+            )
+        ],
+    )
+
+
 class MCPClient:
     def __init__(self) -> None:
         self.session: mcp.ClientSession | None = None
@@ -864,12 +876,19 @@ class MCPClient:
             ValueError: MCP session is not available
             anyio.ClosedResourceError: raised after reconnection failure
         """
+        # Keep the check local to this call. A long-lived connection task
+        # started by a reconnect must not inherit the caller's profile.
+        allowed = current_mcp_access.get()
+        if allowed is not None:
+            current_mcp_access.set(None)
         last_reconnectable: BaseException | None = None
 
         async def _reconnect_before_retry(retry_state: RetryCallState) -> None:
             # Log, then reconnect outside the retry predicate so that a failing
             # reconnect never masquerades as a retryable tool error.
             before_sleep_log(logger, logging.WARNING)(retry_state)
+            if allowed is not None and not allowed():
+                return
             try:
                 await self._reconnect()
             except Exception:
@@ -893,6 +912,8 @@ class MCPClient:
                     raise last_reconnectable
                 raise ValueError("MCP session is not available for MCP function tools.")
 
+            if allowed is not None and not allowed():
+                return _profile_denied()
             try:
                 return await self.session.call_tool(
                     name=tool_name,
@@ -907,6 +928,8 @@ class MCPClient:
         if not self.session:
             # A previous call may have exhausted its retry after clearing the
             # session. Try one reconnect before rejecting the next tool call.
+            if allowed is not None and not allowed():
+                return _profile_denied()
             try:
                 await self._reconnect()
             except Exception:
@@ -988,8 +1011,36 @@ class MCPTool(FunctionTool, Generic[TContext]):
     async def call(
         self, context: ContextWrapper[TContext], **kwargs
     ) -> mcp.types.CallToolResult:
-        return await self.mcp_client.call_tool_with_reconnect(
+        # Retained SDK tools must still be allowed by the current profile.
+        # A missing host or session cannot establish permission to inherit.
+        agent = getattr(context, "context", None)
+        host = getattr(agent, "context", None)
+        umo = getattr(getattr(agent, "event", None), "unified_msg_origin", None)
+        if not umo or host is None or not self.active:
+            return _profile_denied()
+        servers = selected_mcp_servers(host.get_config(umo=umo).get("mcp"))
+        if servers is not None and self.mcp_server_name not in servers:
+            return _profile_denied()
+
+        def allowed() -> bool:
+            # The message snapshot limits this turn. It cannot grant access
+            # revoked in the meantime, including during a reconnect or backoff.
+            manager = getattr(host, "astrbot_config_mgr", None)
+            live = (
+                manager.get_routed_conf(umo)
+                if manager is not None
+                else host.get_config(umo=umo)
+            )
+            current = selected_mcp_servers(live.get("mcp"))
+            return self.active and (current is None or self.mcp_server_name in current)
+
+        request = self.mcp_client.call_tool_with_reconnect(
             tool_name=self.mcp_tool.name,
             arguments=kwargs,
             read_timeout_seconds=timedelta(seconds=context.tool_call_timeout),
         )
+        token = current_mcp_access.set(allowed)
+        try:
+            return await request
+        finally:
+            current_mcp_access.reset(token)

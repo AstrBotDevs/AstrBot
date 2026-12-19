@@ -11,6 +11,10 @@
     "marketplace": "MCP Marketplace"
   },
   "mcpServers": {
+    "profile": {
+      "empty": "No servers yet. Check “Select all” to include servers you add later.",
+      "missing": "Server removed"
+    },
     "title": "MCP Servers",
     "description": "Manage MCP servers",
     "buttons": {

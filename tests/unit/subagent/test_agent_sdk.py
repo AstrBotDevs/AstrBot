@@ -16,8 +16,9 @@ from astrbot.api.agents import (
     SessionState,
     TurnStatus,
 )
+from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.agent.tool import FunctionTool
+from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime import session as native_session
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
@@ -826,6 +827,80 @@ async def test_message_pipeline_accepts_a_core_only_runtime(
     if not targeted_wakeup:
         assert event.message_str == "ask   External platform input  \n"
     sdk.provider.text_chat.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_profile_switch_keeps_persona_mcp_selection(sdk):
+    """Intersect one shared persona with each profile's actual servers."""
+    sdk.manager.func_list = [
+        MCPTool(
+            SimpleNamespace(name=name, description=server, inputSchema={}),
+            SimpleNamespace(),
+            server,
+        )
+        for server in ("work", "personal")
+        for name in ("search", "write")
+    ]
+    selection = [
+        {"kind": "tool", "source": "mcp", "source_id": server, "items": ["search"]}
+        for server in ("work", "personal")
+    ]
+    sdk.context.persona_manager.resolve_selected_persona.return_value = (
+        "assistant",
+        {"prompt": "Help", "tools": selection},
+        False,
+    )
+    for server in ("work", "personal"):
+        sdk.config["mcp"] = {"mode": "selected", "servers": [server]}
+        run = await sdk.context.agent.run_turn(
+            umo=sdk.event.unified_msg_origin,
+            input_message=[PlainInput(text="Search")],
+            send_to_user=False,
+        )
+        assert (await run.result()).status == TurnStatus.COMPLETED
+        tools = sdk.provider.text_chat.await_args.kwargs["func_tool"]
+        assert [
+            (tool.name, tool.description)
+            for tool in tools
+            if tool.name.startswith("mcp__")
+        ] == [(f"mcp__{server}__search", server)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["request_hook", "tool_loop_agent"])
+async def test_disabled_profile_filters_caller_supplied_mcp_tools(
+    sdk, monkeypatch, entry
+):
+    """Caller-owned tool sets must not reintroduce a disabled MCP connection."""
+    from astrbot.core.astr_agent_runtime.main_agent import builder
+
+    tool = MCPTool(
+        SimpleNamespace(name="search", description="Search", inputSchema={}),
+        SimpleNamespace(),
+        "private",
+    )
+    sdk.manager.func_list = [tool]
+    sdk.config["mcp"] = {"mode": "disabled"}
+    local = FunctionTool(name="local", description="Local", parameters={})
+    supplied = ToolSet([tool, local])
+    if entry == "request_hook":
+
+        async def inject(event, kind, request, **kwargs):
+            request.func_tool = supplied
+
+        monkeypatch.setattr(builder, "call_event_hook", inject)
+        run = await sdk.context.agent.run_turn(
+            umo=sdk.event.unified_msg_origin,
+            input_message=[PlainInput(text="Search")],
+            send_to_user=False,
+        )
+        assert (await run.result()).status == TurnStatus.COMPLETED
+    else:
+        await sdk.context.tool_loop_agent(
+            event=sdk.event, chat_provider_id="model", prompt="Search", tools=supplied
+        )
+    assert sdk.provider.text_chat.await_args.kwargs["func_tool"].names() == ["local"]
+    assert supplied.names() == [tool.name, "local"]
 
 
 @pytest.mark.asyncio

@@ -11,6 +11,10 @@
     "marketplace": "MCP マーケット"
   },
   "mcpServers": {
+    "profile": {
+      "empty": "サーバーはまだありません。「すべて選択」にチェックを入れると、今後追加するサーバーも対象になります。",
+      "missing": "削除済み"
+    },
     "title": "MCP サーバー",
     "description": "MCP サーバーを管理します",
     "buttons": {

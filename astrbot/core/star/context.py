@@ -303,6 +303,7 @@ class Context:
             AstrAgentContext,
         )
         from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+        from astrbot.core.mcp_selection import filter_mcp_tools
 
         prov = await self.provider_manager.get_provider_by_id(chat_provider_id)
         if not prov or not isinstance(prov, Provider):
@@ -344,6 +345,9 @@ class Context:
             or run_context.context.event is not event
         ):
             raise ValueError("run_context must belong to this Context and event")
+        request.func_tool = filter_mcp_tools(
+            request.func_tool, run_context.context.context, run_context.context.event
+        )
         agent_runner = ToolLoopAgentRunner()
         tool_executor = FunctionToolExecutor()
 

@@ -18,6 +18,7 @@ from astrbot import logger
 from astrbot.core import sp
 from astrbot.core.agent.mcp_client import MCPClient, MCPTool
 from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.mcp_selection import selected_mcp_servers
 from astrbot.core.resource_settings import (
     SETTINGS_SCOPE,
     global_settings,
@@ -152,7 +153,7 @@ def _prepare_config(config: dict) -> dict:
     """准备配置，处理嵌套格式"""
     if config.get("mcpServers"):
         first_key = next(iter(config["mcpServers"]))
-        config = config["mcpServers"][first_key]
+        config = config["mcpServers"][first_key].copy()
     config.pop("active", None)
     return config
 
@@ -447,6 +448,12 @@ class FunctionToolManager:
         effective = defaults.get(tool_name)
         if resource_key:
             settings = await sp.get_async(SETTINGS_SCOPE, "global", resource_key, {})
+            # A retained MCP tool may have been disabled since discovery.
+            if (
+                resource_key.startswith("mcp_servers/")
+                and settings.get("enabled") is False
+            ):
+                return f"error: MCP tool '{tool_name}' is disabled."
             effective = settings.get("permission", effective)
         if effective is None:
             effective = self._default_permission(tool_name)
@@ -469,21 +476,40 @@ class FunctionToolManager:
             )
         return None
 
-    def get_full_tool_set(self) -> ToolSet:
+    def get_full_tool_set(self, *, mcp_settings: dict | None = None) -> ToolSet:
         """Return the registered plugin and MCP tools with permission checks.
+
+        Args:
+            mcp_settings: The effective profile's MCP section, if available.
 
         Returns:
             A tool set that prefers active tools and uses the latest registration
             when tools with the same name have the same active state.
         """
         tool_set = ToolSet()
-        for tool in self.func_list:
-            tool_set.add_tool(_PermissionGuardedTool(tool, self))
+        for tool in self.get_registered_tools(mcp_settings=mcp_settings):
+            tool_set.add_tool(tool)
         return tool_set
 
-    def get_registered_tools(self) -> list[FunctionTool]:
-        """Return permission-guarded tools before model names are deduplicated."""
-        return [_PermissionGuardedTool(tool, self) for tool in self.func_list]
+    def get_registered_tools(
+        self, *, mcp_settings: dict | None = None
+    ) -> list[FunctionTool]:
+        """Return permission-guarded tools before model names are deduplicated.
+
+        Args:
+            mcp_settings: The effective profile's MCP section, if available.
+
+        Returns:
+            Request-local wrappers for plugin tools and allowed MCP servers.
+        """
+        servers = selected_mcp_servers(mcp_settings)
+        return [
+            _PermissionGuardedTool(tool, self)
+            for tool in self.func_list
+            if servers is None
+            or not isinstance(tool, MCPTool)
+            or tool.mcp_server_name in servers
+        ]
 
     @staticmethod
     def _log_safe_mcp_debug_config(cfg: dict) -> None:
@@ -627,6 +653,11 @@ class FunctionToolManager:
         This method is idempotent. If the server is already running, the existing
         runtime is kept and the new config is ignored.
         """
+        servers = cfg.get("mcpServers", {})
+        if not isinstance(servers, dict):
+            raise MCPInitError("mcpServers must be an object")
+        if not isinstance(next(iter(servers.values()), {}), dict):
+            raise MCPInitError("MCP server configuration must be an object")
         async with self._runtime_lock:
             if name in self._mcp_server_runtime or name in self._mcp_starting:
                 logger.warning(
@@ -840,6 +871,10 @@ class FunctionToolManager:
         """关闭并清理MCP客户端"""
         async with self._runtime_lock:
             runtime = self._mcp_server_runtime.get(name)
+        # Revoke retained references before cleanup can yield or reconnect.
+        for tool in self.func_list:
+            if isinstance(tool, MCPTool) and tool.mcp_server_name == name:
+                tool.active = False
         if runtime:
             client = runtime.client
             # 关闭MCP连接

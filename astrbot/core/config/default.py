@@ -315,6 +315,7 @@ DEFAULT_CONFIG = {
     "default_kb_collection": "",  # 默认知识库名称, 已经过时
     "disabled_plugins": [],
     "plugin_set": ["*"],  # "*" 表示使用所有可用的插件, 空列表表示不使用任何插件
+    "mcp": {"mode": "inherit", "servers": []},
     "kb_names": [],  # 默认知识库名称列表
     "kb_fusion_top_k": 20,  # 知识库检索融合阶段返回结果数量
     "kb_dense_weight": 0.9,  # 知识库检索稠密权重, 稀疏权重为 1 - 该值
@@ -3297,6 +3298,13 @@ CONFIG_METADATA_2 = {
                     "config": {"type": "dict"},
                 },
             },
+            "mcp": {
+                "type": "object",
+                "items": {
+                    "mode": {"type": "string"},
+                    "servers": {"type": "list"},
+                },
+            },
             "provider_stt_settings": {
                 "type": "object",
                 "items": {
@@ -4823,6 +4831,19 @@ CONFIG_METADATA_3 = {
                         "type": "bool",
                         "hint": "默认启用全部未被禁用的插件。若插件在插件页面被禁用，则此处的选择不会生效。",
                         "_special": "select_plugin_set",
+                    },
+                },
+            },
+            "mcp": {
+                "description": "MCP 服务器",
+                "type": "object",
+                "items": {
+                    "mcp.servers": {
+                        "description": "可用服务器",
+                        "type": "list",
+                        "items": {"type": "string"},
+                        "options": [],
+                        "hint": "默认或全选时自动包含以后新增的服务器。只勾选部分时仅允许所选服务器。取消所有勾选即禁用 MCP。",
                     },
                 },
             },

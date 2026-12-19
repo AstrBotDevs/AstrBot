@@ -26,6 +26,7 @@ from astrbot.core.config.default import (
 from astrbot.core.config.i18n_utils import ConfigMetadataI18n
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
+from astrbot.core.mcp_selection import validate_mcp_settings
 from astrbot.core.platform.register import platform_cls_map, platform_registry
 from astrbot.core.provider.register import provider_registry
 from astrbot.core.star.star import star_registry
@@ -582,11 +583,49 @@ class ConfigProfileService:
         self.db = db
         self.runtime = runtime
 
+    def _mcp_server_options(self) -> list[str]:
+        """List saved server names, including offline servers."""
+        providers = getattr(self.core_lifecycle, "provider_manager", None)
+        tools = getattr(providers, "llm_tools", None)
+        if tools is None:
+            return []
+        registry = tools.load_mcp_config()
+        servers = registry.get("mcpServers") if isinstance(registry, dict) else None
+        if not isinstance(servers, dict):
+            return []
+        names = []
+        for name, config in servers.items():
+            if not isinstance(config, dict):
+                continue
+            # Skip malformed wrappers the MCP runtime cannot load.
+            nested = config.get("mcpServers", {})
+            if isinstance(nested, dict) and isinstance(
+                next(iter(nested.values()), {}), dict
+            ):
+                names.append(name)
+        return names
+
+    def _validate_profile_mcp(
+        self, config: dict, current: dict, allow_mcp_change: bool
+    ) -> None:
+        if "mcp" not in config:
+            return
+        changed = config["mcp"] != current.get("mcp", DEFAULT_CONFIG["mcp"])
+        if changed and not allow_mcp_change:
+            raise ApiError(
+                "mcp scope is required to change MCP settings", status_code=403
+            )
+        selected = validate_mcp_settings(config["mcp"])
+        # A removed server must not block an unrelated profile update.
+        if changed and selected and not selected.issubset(self._mcp_server_options()):
+            raise ValueError("Select only saved MCP servers")
+
     def get_profile_schema(self) -> dict:
-        return {
-            "config": DEFAULT_CONFIG,
-            "metadata": ConfigMetadataI18n.convert_to_i18n_keys(CONFIG_METADATA_3),
-        }
+        """Include saved MCP server names without disclosing connection details."""
+        metadata = ConfigMetadataI18n.convert_to_i18n_keys(CONFIG_METADATA_3)
+        items = metadata["plugin_group"]["metadata"]["mcp"]["items"]
+        items["mcp.servers"]["options"] = self._mcp_server_options()
+        return {"config": DEFAULT_CONFIG, "metadata": metadata}
 
     def get_system_schema(self) -> dict:
         return {
@@ -629,19 +668,21 @@ class ConfigProfileService:
         config: dict | None,
         *,
         allow_admin_id_change: bool = True,
+        allow_mcp_change: bool = True,
     ) -> dict:
-        """Create a config profile with explicit admin-ID permission.
+        """Create a config profile with explicit permissions for sensitive settings.
 
         Args:
             name: Display name for the new profile.
             config: Optional initial config content.
             allow_admin_id_change: Whether caller may define non-default admin IDs.
+            allow_mcp_change: Whether caller may set non-default MCP access.
 
         Returns:
             Identifier of the created config profile.
 
         Raises:
-            ApiError: If caller attempts to define administrator IDs without scope.
+            ApiError: If a required scope is missing.
             ValueError: If configuration validation fails.
         """
         if (
@@ -655,6 +696,7 @@ class ConfigProfileService:
                 status_code=403,
             )
         profile_config = copy.deepcopy(config or DEFAULT_CONFIG)
+        self._validate_profile_mcp(profile_config, DEFAULT_CONFIG, allow_mcp_change)
         if "agent" in profile_config:
             profile_config["agent"] = normalize_agent(profile_config["agent"])
         errors, profile_config = validate_config(
@@ -686,10 +728,7 @@ class ConfigProfileService:
     def get_profile(self, config_id: str) -> dict:
         if config_id not in self.acm.confs:
             raise ValueError(f"Config file {config_id} does not exist")
-        return {
-            "config": self.acm.confs[config_id],
-            "metadata": ConfigMetadataI18n.convert_to_i18n_keys(CONFIG_METADATA_3),
-        }
+        return {**self.get_profile_schema(), "config": self.acm.confs[config_id]}
 
     def get_profile_from_dashboard_query(
         self,
@@ -719,20 +758,22 @@ class ConfigProfileService:
         *,
         two_factor_code: str | None = None,
         allow_admin_id_change: bool = True,
+        allow_mcp_change: bool = True,
     ) -> str | None:
-        """Update a config profile with explicit admin-ID permission.
+        """Update a config profile with explicit permissions for sensitive settings.
 
         Args:
             config_id: Identifier of the profile to update.
             config: Complete replacement config content.
             two_factor_code: Optional TOTP code for protected dashboard changes.
             allow_admin_id_change: Whether caller may change administrator IDs.
+            allow_mcp_change: Whether caller may change MCP access.
 
         Returns:
             Success message, optionally including a connectivity warning.
 
         Raises:
-            ApiError: If admin IDs change without permission or TOTP is invalid.
+            ApiError: If a required scope is missing or TOTP is invalid.
             ValueError: If the profile does not exist or validation fails.
         """
         if config_id not in self.acm.confs:
@@ -778,9 +819,14 @@ class ConfigProfileService:
                 config["agent"] = await AgentConfigService(
                     host.agent_configs, host.agent_runtimes, self.acm
                 ).validate(config["agent"])
-            save_config(
-                config, self.acm.confs[config_id], is_core=True, runtime=self.runtime
-            )
+            # Preserve and authorize against the same profile we are about to save.
+            current_config = self.acm.confs.get(config_id)
+            if current_config is None:
+                raise ValueError(f"Config file {config_id} does not exist")
+            if "mcp" not in config and "mcp" in current_config:
+                config["mcp"] = copy.deepcopy(current_config["mcp"])
+            self._validate_profile_mcp(config, current_config, allow_mcp_change)
+            save_config(config, current_config, is_core=True, runtime=self.runtime)
         booter = computer_client.local_booter
         if booter is not None and isinstance(booter.shell, LocalShellComponent):
             await booter.shell.shutdown_sessions(invalid_only=True)
