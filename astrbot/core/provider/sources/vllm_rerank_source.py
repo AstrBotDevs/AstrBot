@@ -1,5 +1,7 @@
 import aiohttp
 
+from astrbot.core.utils.http_ssl import build_tls_connector
+
 from ..entities import ProviderType, RerankResult
 from ..provider import RerankProvider
 from ..register import register_provider_adapter
@@ -32,6 +34,8 @@ class VLLMRerankProvider(RerankProvider):
         self.client = aiohttp.ClientSession(
             headers=h,
             timeout=aiohttp.ClientTimeout(total=self.timeout),
+            connector=build_tls_connector(),
+            trust_env=True,
         )
 
     async def rerank(
@@ -83,7 +87,8 @@ class VLLMRerankProvider(RerankProvider):
                 raise ValueError("Rerank API returned invalid result data") from exc
 
     async def terminate(self) -> None:
-        """关闭客户端会话"""
+        """Close the HTTP client session."""
         if self.client:
-            await self.client.close()
+            if not self.client.closed:
+                await self.client.close()
             self.client = None
