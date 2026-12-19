@@ -83,6 +83,8 @@ Chunking splits a long document into passages suitable for retrieval.
 | Concurrent Tasks Limit | Limits concurrent processing tasks | Start with 3; lower it if the service rate-limits requests |
 | Max Retries | Retries failed tasks | Keep the default 3 |
 
+Under `Settings` → `Basic Settings`, choose `Maximum Markdown Heading Depth` (1–6, default 4) and click `Save Settings`. Set it to 6 to split at H5 and H6 as well. Deeper headings stay in the parent section when they exceed the selected level.
+
 Changing a knowledge base's default chunk settings affects later uploads. It does not automatically split existing documents again. Re-upload documents when you need to change their chunking.
 
 ### Import from a web URL

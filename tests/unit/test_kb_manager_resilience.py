@@ -128,6 +128,7 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
         result = await kb_mgr.update_kb(
             kb_id=mock_knowledge_base.kb_id,
             kb_name="updated_kb",
+            max_heading_depth=6,
             embedding_provider_id="new-embedding-provider",
         )
 
@@ -143,6 +144,7 @@ async def test_update_kb_preserves_old_instance_when_reinit_fails(
         # Verify: failure does not replace the existing helper state
         assert result.init_error is None
         assert result.kb.kb_name == "test_kb"
+        assert result.kb.max_heading_depth == 4
         assert result.kb.embedding_provider_id == "test-embedding-provider"
 
 

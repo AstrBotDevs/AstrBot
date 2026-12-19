@@ -81,6 +81,16 @@ class KBSQLiteDatabase:
             # 创建所有知识库相关表
             await conn.run_sync(BaseKBModel.metadata.create_all)
 
+            # create_all does not add columns to existing tables.
+            columns = await conn.execute(text("PRAGMA table_info(knowledge_bases)"))
+            if "max_heading_depth" not in columns.scalars(1).all():
+                await conn.execute(
+                    text(
+                        "ALTER TABLE knowledge_bases "
+                        "ADD COLUMN max_heading_depth INTEGER NOT NULL DEFAULT 4"
+                    )
+                )
+
             # 配置 SQLite 性能优化参数
             await conn.execute(text("PRAGMA journal_mode=WAL"))
             await conn.execute(text("PRAGMA optimize"))

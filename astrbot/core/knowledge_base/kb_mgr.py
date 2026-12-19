@@ -97,6 +97,7 @@ class KnowledgeBaseManager:
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        max_heading_depth: int = 4,
     ) -> KBHelper:
         """创建新的知识库实例"""
         if embedding_provider_id is None:
@@ -114,6 +115,7 @@ class KnowledgeBaseManager:
             rerank_provider_id=rerank_provider_id,
             chunk_size=chunk_size if chunk_size is not None else 512,
             chunk_overlap=chunk_overlap if chunk_overlap is not None else 50,
+            max_heading_depth=max_heading_depth,
             top_k_dense=top_k_dense if top_k_dense is not None else 50,
             top_k_sparse=top_k_sparse if top_k_sparse is not None else 50,
             top_m_final=top_m_final if top_m_final is not None else 5,
@@ -198,6 +200,7 @@ class KnowledgeBaseManager:
         top_k_dense: int | None = None,
         top_k_sparse: int | None = None,
         top_m_final: int | None = None,
+        max_heading_depth: int | None = None,
     ) -> KBHelper | None:
         """更新知识库实例"""
         kb_helper = await self.get_kb(kb_id)
@@ -213,6 +216,7 @@ class KnowledgeBaseManager:
             "rerank_provider_id": kb.rerank_provider_id,
             "chunk_size": kb.chunk_size,
             "chunk_overlap": kb.chunk_overlap,
+            "max_heading_depth": kb.max_heading_depth,
             "top_k_dense": kb.top_k_dense,
             "top_k_sparse": kb.top_k_sparse,
             "top_m_final": kb.top_m_final,
@@ -232,6 +236,8 @@ class KnowledgeBaseManager:
             kb.chunk_size = chunk_size
         if chunk_overlap is not None:
             kb.chunk_overlap = chunk_overlap
+        if max_heading_depth is not None:
+            kb.max_heading_depth = max_heading_depth
         if top_k_dense is not None:
             kb.top_k_dense = top_k_dense
         if top_k_sparse is not None:
@@ -259,6 +265,7 @@ class KnowledgeBaseManager:
             kb.rerank_provider_id = previous_state["rerank_provider_id"]
             kb.chunk_size = previous_state["chunk_size"]
             kb.chunk_overlap = previous_state["chunk_overlap"]
+            kb.max_heading_depth = previous_state["max_heading_depth"]
             kb.top_k_dense = previous_state["top_k_dense"]
             kb.top_k_sparse = previous_state["top_k_sparse"]
             kb.top_m_final = previous_state["top_m_final"]
