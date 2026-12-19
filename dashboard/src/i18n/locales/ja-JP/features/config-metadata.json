@@ -1831,6 +1831,34 @@
         "description": "音量設定",
         "hint": "音量を 0.0～2.0 の範囲で設定します。デフォルトは 1.0 です。"
       },
+      "volcengine_seed_tts_voice_id": {
+        "description": "ボイス ID",
+        "hint": "Seed TTS 3.0 のボイス ID（3.0 ボイスのみ対応、2.0/1.0 は非対応）。既定値は multi_female_tuanzi_v3_uranus_bigtts です。"
+      },
+      "volcengine_seed_tts_language_code": {
+        "description": "言語コード",
+        "hint": "言語または方言コード。既定値は auto（例: zh、en、zh-CN-x-sichuan）。"
+      },
+      "volcengine_seed_tts_speed": {
+        "description": "話速倍率",
+        "hint": "話速倍率を 0.5～2.0 の範囲で設定します。既定値は 1.0 です。"
+      },
+      "volcengine_seed_tts_volume": {
+        "description": "音量倍率",
+        "hint": "音量倍率を 0.5～2.0 の範囲で設定します。既定値は 1.0 です。"
+      },
+      "volcengine_seed_tts_pitch": {
+        "description": "ピッチ調整",
+        "hint": "ピッチオフセット（整数 -12～12）。既定値は 0 です。"
+      },
+      "volcengine_seed_tts_instruction": {
+        "description": "表現指示",
+        "hint": "任意の表現指示（空欄の場合は送信されません）。テキスト内の [happy] などのインライン感情タグにも対応しています。"
+      },
+      "volcengine_seed_tts_enable_markdown_filter": {
+        "description": "Markdown フィルターを有効化",
+        "hint": "有効にすると入力テキストの Markdown 記法を解析します（LaTeX を読み上げる場合も有効化が必要です）。既定は無効です。"
+      },
       "azure_tts_voice": {
         "description": "ボイス設定",
         "hint": "API のボイス名"
