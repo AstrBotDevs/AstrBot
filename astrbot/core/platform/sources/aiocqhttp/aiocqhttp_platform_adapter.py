@@ -287,7 +287,9 @@ class AiocqhttpAdapter(Platform):
                             # no `file_id` key in its file segments.
                             file_id = m["data"].get("file_id") or m["data"].get("path")
                             if not file_id:
-                                logger.error("获取文件失败: 文件消息缺少 file_id，此消息段将被忽略。")
+                                logger.error(
+                                    "获取文件失败: 文件消息缺少 file_id，此消息段将被忽略。"
+                                )
                                 continue
                             ret = None
                             if abm.type == MessageType.GROUP_MESSAGE:
