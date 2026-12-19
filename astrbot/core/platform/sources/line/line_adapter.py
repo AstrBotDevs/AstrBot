@@ -516,7 +516,7 @@ class LinePlatformAdapter(Platform):
         return " ".join(i for i in parts if i).strip()
 
     def _clean_expired_events(self) -> None:
-        current = time.time()
+        current = time.monotonic()
         expired = [
             event_id
             for event_id, ts in self._event_id_timestamps.items()
@@ -529,7 +529,7 @@ class LinePlatformAdapter(Platform):
         self._clean_expired_events()
         if event_id in self._event_id_timestamps:
             return True
-        self._event_id_timestamps[event_id] = time.time()
+        self._event_id_timestamps[event_id] = time.monotonic()
         return False
 
     def create_event(self, message: AstrBotMessage) -> LineMessageEvent:
