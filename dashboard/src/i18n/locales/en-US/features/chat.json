@@ -11,7 +11,11 @@
     "streaming": "Streaming output",
     "streamingHint": "Show responses as they are generated. Applies only to ChatUI.",
     "reasoning": "Show reasoning",
-    "reasoningHint": "Display reasoning returned by the model. Applies only to ChatUI."
+    "reasoningHint": "Display reasoning returned by the model. Applies only to ChatUI.",
+    "workDetailsLayout": "Tool details",
+    "workDetailsLayoutHint": "Choose where tool run details in the main conversation appear.",
+    "workDetailsInline": "In chat",
+    "workDetailsSidebar": "Right sidebar"
   },
   "input": {
     "placeholder": "Ask anything...",
