@@ -387,18 +387,17 @@ class ProviderRequest:
         if self.audio_urls:
             for audio_url in self.audio_urls:
                 try:
+                    audio_data = None
                     if preserve_mp3 and (
                         original := self._original_mp3s.get(audio_url)
                     ):
-                        audio_url = await asyncio.to_thread(original.select, audio_url)
-                    audio_data = await MediaResolver(
-                        audio_url,
-                        media_type="audio",
-                        default_suffix=".wav",
-                    ).to_base64_data(
-                        strict=True,
-                        preserve_mp3=preserve_mp3,
-                    )
+                        audio_data = await asyncio.to_thread(
+                            original.resolve, audio_url
+                        )
+                    if audio_data is None:
+                        audio_data = await MediaResolver(
+                            audio_url, media_type="audio", default_suffix=".wav"
+                        ).to_base64_data(strict=True, preserve_mp3=preserve_mp3)
                 except Exception as exc:
                     logger.warning("音频预处理失败，将忽略。错误: %s", exc)
                     continue

@@ -79,6 +79,9 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
 
     const extraBody = schema.provider.items.custom_extra_body
     const adapterType = selectedProviderSource.value?.type || providerEditData.value?.type
+    if (adapterType !== 'openai_chat_completion') {
+      hiddenKeys.push('preserve_mp3')
+    }
     if (extraBody?.template_schema) {
       extraBody.render_type = 'inline'
       extraBody.inline_advanced_title = 'features.provider.providerSources.advancedConfig'
@@ -135,8 +138,11 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
     if (providerType === 'chat_completion') {
       editableProvider.custom_extra_body ??= {}
     }
+    if ((selectedProviderSource.value?.type || editableProvider.type) === 'openai_chat_completion') {
+      editableProvider.preserve_mp3 ??= false
+    }
     // Keep model fields together without introducing fields on other provider types.
-    for (const key of ['modalities', 'max_context_tokens', 'custom_extra_body']) {
+    for (const key of ['modalities', 'preserve_mp3', 'max_context_tokens', 'custom_extra_body']) {
       if (key in editableProvider) {
         const value = editableProvider[key]
         delete editableProvider[key]
@@ -166,7 +172,10 @@ export function useProviderModelConfigDialog(options: UseProviderModelConfigDial
     const newProviderConfig = buildModelProviderConfig?.(modelId)
     if (!newProviderConfig) return
 
-    for (const key of ['modalities', 'max_context_tokens', 'custom_extra_body']) {
+    if (selectedProviderSource.value.type === 'openai_chat_completion') {
+      newProviderConfig.preserve_mp3 ??= false
+    }
+    for (const key of ['modalities', 'preserve_mp3', 'max_context_tokens', 'custom_extra_body']) {
       if (key in newProviderConfig) {
         const value = newProviderConfig[key]
         delete newProviderConfig[key]

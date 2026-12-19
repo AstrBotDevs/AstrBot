@@ -1,6 +1,8 @@
 import asyncio
 import importlib
+import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -1077,13 +1079,72 @@ async def test_telegram_mp3_survives_wav_preprocessing(tmp_path, monkeypatch):
         )
         assert base64.b64decode(uri.partition(",")[2]) == expected
 
-    # A plugin has edited the WAV in place. Do not silently send the original instead.
-    wav.write_bytes(wav.read_bytes() + bytes(128))
+    source = next(path for path in tmp_path.iterdir() if path != wav)
+    # Also cover the original disappearing after request collection.
+    source.unlink()
     ctx = await req.assemble_context(preserve_mp3=True)
     uri = next(
         p["audio_url"]["url"] for p in ctx["content"] if p["type"] == "audio_url"
     )
     assert base64.b64decode(uri.partition(",")[2]) == wav.read_bytes()
+    source.write_bytes(mp3)
+    # Same-length edits with a restored timestamp must still take precedence.
+    before = wav.stat()
+    wav.write_bytes(wav.read_bytes()[:-1] + b"x")
+    os.utime(wav, ns=(before.st_atime_ns, before.st_mtime_ns))
+    ctx = await req.assemble_context(preserve_mp3=True)
+    uri = next(
+        p["audio_url"]["url"] for p in ctx["content"] if p["type"] == "audio_url"
+    )
+    assert base64.b64decode(uri.partition(",")[2]) == wav.read_bytes()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["enqueue", "cancel", "album", "success"])
+async def test_telegram_audio_ownership_across_dispatch(tmp_path, monkeypatch, failure):
+    from astrbot.core.utils import media_utils
+
+    queue = asyncio.Queue(maxsize=1)
+    adapter = _load_telegram_adapter()(make_platform_config("telegram"), {}, queue)
+    update = create_mock_update(
+        message_text=None, audio=create_mock_file("https://example.org/song.mp3")
+    )
+    update.message.media_group_id = None
+    ctx = _build_context()
+    wav = tmp_path / "decoded.wav"
+
+    async def download(url, path):
+        Path(path).write_bytes(b"ID3" + bytes(64))
+        if wav.exists():
+            raise OSError("second download failed")
+
+    async def decode(path):
+        wav.write_bytes(b"RIFF" + bytes(4) + b"WAVE" + bytes(32))
+        return str(wav)
+
+    globals_ = adapter.convert_message.__func__.__globals__
+    monkeypatch.setitem(globals_, "download_file", download)
+    monkeypatch.setitem(globals_, "get_astrbot_temp_path", lambda: str(tmp_path))
+    monkeypatch.setattr(media_utils, "ensure_wav", decode)
+    if failure == "album":
+        adapter.media_group_cache["album"] = {"items": [(update, ctx), (update, ctx)]}
+        await adapter.process_media_group("album")
+        assert queue.empty()
+    elif failure == "cancel":
+        monkeypatch.setattr(
+            adapter, "handle_msg", AsyncMock(side_effect=asyncio.CancelledError)
+        )
+        with pytest.raises(asyncio.CancelledError):
+            await adapter.message_handler(update, ctx)
+    elif failure == "enqueue":
+        queue.put_nowait(None)
+        with pytest.raises(asyncio.QueueFull):
+            await adapter.message_handler(update, ctx)
+    else:
+        await adapter.message_handler(update, ctx)
+        assert len(list(tmp_path.iterdir())) == 2
+        queue.get_nowait().cleanup_temporary_local_files()
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.asyncio
