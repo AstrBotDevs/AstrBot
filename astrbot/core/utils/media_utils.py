@@ -790,6 +790,50 @@ async def _materialize_media_ref(
     return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
 
 
+@dataclass(frozen=True, slots=True)
+class OriginalMP3:
+    """Ephemeral link between an original download and its compatibility WAV."""
+
+    source: Path
+    wav: Path
+    source_stat: os.stat_result
+    wav_stat: os.stat_result
+
+    @classmethod
+    def capture(cls, source: Path, wav: Path) -> "OriginalMP3 | None":
+        """Keep a reference only when normalization decoded an MP3."""
+        try:
+            if (
+                source != wav
+                and source.is_file()
+                and _get_audio_magic_type(str(source)) == "mp3"
+            ):
+                return cls(source, wav, source.stat(), wav.stat())
+        except OSError:
+            pass  # A missing original must not invalidate a usable WAV.
+        return None
+
+    def select(self, current: str) -> str:
+        """Prefer the original only while both local files remain unchanged."""
+        if Path(current) != self.wav:
+            return current
+        try:
+            for path, saved in (
+                (self.source, self.source_stat),
+                (self.wav, self.wav_stat),
+            ):
+                now = path.stat()
+                if (now.st_ino, now.st_size, now.st_mtime_ns) != (
+                    saved.st_ino,
+                    saved.st_size,
+                    saved.st_mtime_ns,
+                ):
+                    return current
+        except OSError:
+            return current
+        return str(self.source)
+
+
 class MediaResolver:
     """Resolve, convert, and export media references.
 
@@ -1520,6 +1564,7 @@ async def resolve_media_ref_to_base64_data(
     *,
     media_type: str,
     strict: bool = False,
+    preserve_mp3: bool = False,
 ) -> ResolvedMediaData | None:
     """Resolve a media reference to base64 data through one shared entrypoint.
 
@@ -1530,7 +1575,9 @@ async def resolve_media_ref_to_base64_data(
     if media_type == "image":
         return await resolve_image_ref_to_base64_data(media_ref, strict=strict)
     if media_type == "audio":
-        return await resolve_audio_ref_to_base64_data(media_ref)
+        return await resolve_audio_ref_to_base64_data(
+            media_ref, preserve_mp3=preserve_mp3
+        )
 
     return await MediaResolver(
         media_ref,

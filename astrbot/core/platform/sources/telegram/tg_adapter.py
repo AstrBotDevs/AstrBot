@@ -4,6 +4,7 @@ import re
 import uuid
 from collections.abc import Sequence
 from contextlib import suppress
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import httpx
@@ -46,7 +47,7 @@ from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.io import download_file
-from astrbot.core.utils.media_utils import MediaResolver
+from astrbot.core.utils.media_utils import MediaResolver, OriginalMP3
 
 from .tg_event import TelegramPlatformEvent
 
@@ -901,18 +902,29 @@ class TelegramPlatformAdapter(Platform):
         elif update.message.audio:
             # Audio files use their own Bot API field and do not fall back to document.
             file = await update.message.audio.get_file()
-
-            file_basename = os.path.basename(cast(str, file.file_path))
-            temp_dir = get_astrbot_temp_path()
-            temp_path = os.path.join(temp_dir, file_basename)
-            await download_file(cast(str, file.file_path), path=temp_path)
-            path_wav = await MediaResolver(
-                temp_path,
-                media_type="audio",
-                default_suffix=".wav",
-            ).to_path(target_format="wav")
-
-            record = Comp.Record(file=path_wav, url=path_wav)
+            url = cast(str, file.file_path)
+            # An attachment can occur in multiple events with different lifetimes.
+            suffix = Path(url).suffix
+            source = (
+                Path(get_astrbot_temp_path()) / f"{uuid.uuid4().hex}{suffix}"
+            ).resolve()
+            keep_source = False
+            try:
+                await download_file(url, path=str(source))
+                path_wav = await MediaResolver(
+                    str(source), media_type="audio", default_suffix=".wav"
+                ).to_path(target_format="wav")
+                record = Comp.Record(file=path_wav, url=path_wav)
+                record._original_mp3 = await asyncio.to_thread(
+                    OriginalMP3.capture, source, Path(path_wav)
+                )
+                keep_source = (
+                    source == Path(path_wav) or record._original_mp3 is not None
+                )
+            finally:
+                if not keep_source:
+                    with suppress(OSError):
+                        source.unlink(missing_ok=True)
             record.path = path_wav
             message.message.append(record)
             _apply_caption()

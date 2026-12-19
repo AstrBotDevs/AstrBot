@@ -1022,6 +1022,71 @@ async def test_telegram_audio_caption_populates_message_text_and_plain(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_telegram_mp3_survives_wav_preprocessing(tmp_path, monkeypatch):
+    import base64
+
+    from astrbot.core.astr_agent_runtime.main_agent.request import (
+        collect_initial_request,
+    )
+    from astrbot.core.pipeline.preprocess_stage import stage as preprocess
+    from astrbot.core.utils import media_utils
+    from tests.test_preprocess_stage import FakeEvent
+
+    adapter = _load_telegram_adapter()(
+        make_platform_config("telegram"), {}, asyncio.Queue()
+    )
+    mp3 = (bytes.fromhex("fffb9000") + bytes(413)) * 5
+    wav = tmp_path / "compat.wav"
+    wav.write_bytes(b"RIFF" + bytes(4) + b"WAVE" + bytes(32))
+
+    async def download(url, path):
+        with open(path, "wb") as f:
+            f.write(mp3)
+
+    update = create_mock_update(
+        message_text=None, audio=create_mock_file("https://example.org/song.mp3")
+    )
+    globals_ = adapter.convert_message.__func__.__globals__
+    monkeypatch.setitem(globals_, "download_file", download)
+    monkeypatch.setitem(globals_, "get_astrbot_temp_path", lambda: str(tmp_path))
+    monkeypatch.setattr(preprocess, "get_astrbot_temp_path", lambda: str(tmp_path))
+    monkeypatch.setattr(media_utils, "ensure_wav", AsyncMock(return_value=str(wav)))
+    received = await adapter.convert_message(update, _build_context())
+    assert received is not None
+    event = FakeEvent(received.message)
+    event.get_extra = lambda key: None
+    event.set_extra = lambda key, value: None
+    config = SimpleNamespace(provider_wake_prefix="", provider_settings={})
+    stage = preprocess.PreProcessStage()
+    await stage.initialize(
+        SimpleNamespace(
+            astrbot_config={},
+            plugin_manager=SimpleNamespace(
+                context=SimpleNamespace(get_config=lambda **_: {})
+            ),
+        )
+    )
+    await stage.process(event)
+    req, _ = await collect_initial_request(event, None, config)
+    assert req is not None and req.audio_urls == [str(wav)]
+    assert len(set(event.temporary_local_files)) == 2
+    for enabled, expected in ((False, wav.read_bytes()), (True, mp3)):
+        ctx = await req.assemble_context(preserve_mp3=enabled)
+        uri = next(
+            p["audio_url"]["url"] for p in ctx["content"] if p["type"] == "audio_url"
+        )
+        assert base64.b64decode(uri.partition(",")[2]) == expected
+
+    # A plugin has edited the WAV in place. Do not silently send the original instead.
+    wav.write_bytes(wav.read_bytes() + bytes(128))
+    ctx = await req.assemble_context(preserve_mp3=True)
+    uri = next(
+        p["audio_url"]["url"] for p in ctx["content"] if p["type"] == "audio_url"
+    )
+    assert base64.b64decode(uri.partition(",")[2]) == wav.read_bytes()
+
+
+@pytest.mark.asyncio
 async def test_telegram_renders_common_buttons_as_inline_keyboard():
     TelegramPlatformEvent = _load_telegram_platform_event()
     client = MockTelegramBuilder.create_bot()

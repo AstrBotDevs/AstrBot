@@ -148,6 +148,8 @@ async def collect_initial_request(
                         )
                         continue
                     req.audio_urls.append(audio_path)
+                    if comp._original_mp3:
+                        req._original_mp3s[audio_path] = comp._original_mp3
                     media.append_audio_attachment(req, audio_path)
                 elif isinstance(comp, File):
                     file_path = await comp.get_file()
@@ -215,6 +217,10 @@ async def collect_initial_request(
                                 )
                                 continue
                             req.audio_urls.append(audio_path)
+                            if reply_comp._original_mp3:
+                                req._original_mp3s[audio_path] = (
+                                    reply_comp._original_mp3
+                                )
                             media.append_quoted_audio_attachment(req, audio_path)
                         elif isinstance(reply_comp, File):
                             file_path = await reply_comp.get_file()
