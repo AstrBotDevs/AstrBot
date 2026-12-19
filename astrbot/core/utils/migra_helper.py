@@ -176,6 +176,7 @@ def _migrate_agent_runner_config(
     }
     historical_default = copy.deepcopy(default_local_agent_runner)
     historical_default["config"]["misc"].pop("follow_up_mode", None)
+    historical_default["config"]["misc"].pop("tool_approval", None)
     historical_default["config"]["compression"].update(
         max_turns=-1, trim_turns=1, overflow_strategy="llm_compress"
     )
