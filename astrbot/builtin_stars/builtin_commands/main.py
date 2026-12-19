@@ -8,6 +8,7 @@ from .commands import (
     HelpCommand,
     NameCommand,
     ProviderCommands,
+    SandboxCommand,
     SetUnsetCommands,
     SIDCommand,
 )
@@ -22,6 +23,7 @@ class Main(star.Star):
         self.help_c = HelpCommand(self.context)
         self.name_c = NameCommand(self.context)
         self.provider_c = ProviderCommands(self.context)
+        self.sandbox_c = SandboxCommand(self.context)
         self.setunset_c = SetUnsetCommands(self.context)
         self.sid_c = SIDCommand(self.context)
 
@@ -89,3 +91,8 @@ class Main(star.Star):
     async def unset_variable(self, event: AstrMessageEvent, key: str) -> None:
         """Unset session variable"""
         await self.setunset_c.unset_variable(event, key)
+
+    @filter.command("sandbox")
+    async def sandbox(self, event: AstrMessageEvent, action: GreedyStr) -> None:
+        """Inspect or reset the current session's sandbox workspace"""
+        await self.sandbox_c.sandbox(event, action)

@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from functools import cmp_to_key
 from html.parser import HTMLParser
 from pathlib import Path
@@ -263,8 +263,8 @@ class StatService:
             ):
                 end = start + timedelta(days=1)
                 # Platform counters use local timestamps; provider records use UTC.
-                start_utc = start.astimezone(timezone.utc).replace(tzinfo=None)
-                end_utc = end.astimezone(timezone.utc).replace(tzinfo=None)
+                start_utc = start.astimezone(UTC).replace(tzinfo=None)
+                end_utc = end.astimezone(UTC).replace(tzinfo=None)
                 messages = (
                     await session.execute(
                         select(func.coalesce(func.sum(PlatformStat.count), 0)).where(
@@ -343,12 +343,16 @@ class StatService:
                     platform_result = await session.execute(
                         select(PlatformStat)
                         .where(PlatformStat.timestamp >= window_start)
-                        .order_by(col(PlatformStat.timestamp)),
+                        .order_by(col(PlatformStat.timestamp), col(PlatformStat.id)),
                     )
-                    # Convert to (epoch_seconds, count, platform_id) tuples once.
                     rows = [
-                        (int(r.timestamp.timestamp()), r.count, r.platform_id)
-                        for r in platform_result.scalars().all()
+                        (
+                            int(row.timestamp.timestamp()),
+                            row.count,
+                            row.platform_id,
+                            row.platform_type,
+                        )
+                        for row in platform_result.scalars().all()
                     ]
                     total_messages = (
                         await session.execute(
@@ -367,8 +371,11 @@ class StatService:
                     message_time_based_stats.append([bucket_end, cnt])
 
                 per_platform: dict[str, int] = defaultdict(int)
-                for _, count, platform_id in rows:
+                platform_type_by_id: dict[str, str] = {}
+                for _, count, platform_id, platform_type in rows:
                     per_platform[platform_id] += count
+                    # The last row for an instance supplies its most recent type.
+                    platform_type_by_id[platform_id] = platform_type
                 result.update(
                     {
                         "message_count": total_messages,
@@ -376,6 +383,7 @@ class StatService:
                         "platform": [
                             {
                                 "name": platform_id,
+                                "platform_type": platform_type_by_id[platform_id],
                                 "count": count,
                                 "timestamp": int(window_start.timestamp()),
                             }
@@ -462,15 +470,15 @@ class StatService:
     @staticmethod
     def _ensure_aware_utc(value: datetime) -> datetime:
         if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
     async def get_provider_token_stats(self, days: int) -> dict:
         try:
             if days not in (1, 3, 7):
                 days = 1
 
-            local_tz = datetime.now().astimezone().tzinfo or timezone.utc
+            local_tz = datetime.now().astimezone().tzinfo or UTC
             now_local = datetime.now(local_tz)
             range_start_local = (now_local - timedelta(days=days)).replace(
                 minute=0, second=0, microsecond=0
@@ -479,7 +487,7 @@ class StatService:
                 hour=0, minute=0, second=0, microsecond=0
             )
             query_start_local = min(range_start_local, today_start_local)
-            query_start_utc = query_start_local.astimezone(timezone.utc)
+            query_start_utc = query_start_local.astimezone(UTC)
 
             async with self.db_helper.get_db() as session:
                 result = await session.execute(

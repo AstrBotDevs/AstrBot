@@ -4,7 +4,7 @@ import sqlite3
 import threading
 import typing as T
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from deprecated import deprecated
@@ -15,7 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
 from astrbot.core.db import BaseDatabase
-from astrbot.core.db.conversation import main_conversation_filter
+from astrbot.core.db.conversation import (
+    conversation_revision_columns,
+    main_conversation_filter,
+)
 from astrbot.core.db.migration.migra_conversation_events import migrate_conversations
 from astrbot.core.db.po import (
     ApiKey,
@@ -174,12 +177,19 @@ class SQLiteDatabase(BaseDatabase):
             )
             await conn.execute(text("PRAGMA journal_mode=WAL"))
             await conn.execute(text("PRAGMA optimize"))
-            # 确保 personas 表有 folder_id、sort_order、skills 列（前向兼容）
-            await self._ensure_persona_folder_columns(conn)
-            await self._ensure_persona_skills_column(conn)
-            await self._ensure_persona_custom_error_message_column(conn)
+            await self._ensure_persona_columns(conn)
             await self._ensure_platform_message_history_event_columns(conn)
             await self._ensure_chatui_project_workspace_columns(conn)
+            result = await conn.execute(text("PRAGMA table_info(cron_jobs)"))
+            cron_columns = {row[1] for row in result.fetchall()}
+            for column, sql_type in (
+                ("interval_seconds", "INTEGER"),
+                ("interval_anchor_at", "DATETIME"),
+            ):
+                if column not in cron_columns:
+                    await conn.execute(
+                        text(f"ALTER TABLE cron_jobs ADD COLUMN {column} {sql_type}")
+                    )
             # The table-level unique constraint already provides an index for UMO
             # lookups. Older schemas also created this redundant explicit index.
             await conn.execute(text("DROP INDEX IF EXISTS ix_umo_aliases_umo"))
@@ -187,47 +197,25 @@ class SQLiteDatabase(BaseDatabase):
         await migrate_conversations(self.conversation_store)
         self.inited = True
 
-    async def _ensure_persona_folder_columns(self, conn) -> None:
-        """确保 personas 表有 folder_id 和 sort_order 列。
+    async def _ensure_persona_columns(self, conn) -> None:
+        """Ensure legacy personas tables have all expected forward-compatible columns.
 
-        这是为了支持旧版数据库的平滑升级。新版数据库通过 SQLModel
-        的 metadata.create_all 自动创建这些列。
+        Args:
+            conn: Initialization transaction.
         """
         result = await conn.execute(text("PRAGMA table_info(personas)"))
         columns = {row[1] for row in result.fetchall()}
 
-        if "folder_id" not in columns:
-            await conn.execute(
-                text(
-                    "ALTER TABLE personas ADD COLUMN folder_id VARCHAR(36) DEFAULT NULL"
+        for column, ddl in (
+            ("folder_id", "VARCHAR(36) DEFAULT NULL"),
+            ("sort_order", "INTEGER DEFAULT 0"),
+            ("skills", "JSON"),
+            ("custom_error_message", "TEXT"),
+        ):
+            if column not in columns:
+                await conn.execute(
+                    text(f"ALTER TABLE personas ADD COLUMN {column} {ddl}")
                 )
-            )
-        if "sort_order" not in columns:
-            await conn.execute(
-                text("ALTER TABLE personas ADD COLUMN sort_order INTEGER DEFAULT 0")
-            )
-
-    async def _ensure_persona_skills_column(self, conn) -> None:
-        """确保 personas 表有 skills 列。
-
-        这是为了支持旧版数据库的平滑升级。新版数据库通过 SQLModel
-        的 metadata.create_all 自动创建这些列。
-        """
-        result = await conn.execute(text("PRAGMA table_info(personas)"))
-        columns = {row[1] for row in result.fetchall()}
-
-        if "skills" not in columns:
-            await conn.execute(text("ALTER TABLE personas ADD COLUMN skills JSON"))
-
-    async def _ensure_persona_custom_error_message_column(self, conn) -> None:
-        """确保 personas 表有 custom_error_message 列。"""
-        result = await conn.execute(text("PRAGMA table_info(personas)"))
-        columns = {row[1] for row in result.fetchall()}
-
-        if "custom_error_message" not in columns:
-            await conn.execute(
-                text("ALTER TABLE personas ADD COLUMN custom_error_message TEXT")
-            )
 
     async def _ensure_platform_message_history_event_columns(self, conn) -> None:
         """Migrate WebChat associations from legacy markers to event identities.
@@ -235,6 +223,7 @@ class SQLiteDatabase(BaseDatabase):
         Args:
             conn: Initialization transaction.
         """
+        table_columns: dict[str, set[str]] = {}
         for table, old, new in (
             ("platform_message_history", "llm_checkpoint_id", "turn_id"),
             ("webchat_threads", "base_checkpoint_id", "base_event_id"),
@@ -245,6 +234,7 @@ class SQLiteDatabase(BaseDatabase):
                     await conn.execute(text(f"PRAGMA table_info({table})"))
                 ).all()
             }
+            table_columns[table] = columns
             if old in columns and new not in columns:
                 await conn.execute(
                     text(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
@@ -253,19 +243,14 @@ class SQLiteDatabase(BaseDatabase):
                 await conn.execute(
                     text(f"ALTER TABLE {table} ADD COLUMN {new} VARCHAR")
                 )
-        columns = {
-            row[1]
-            for row in (
-                await conn.execute(text("PRAGMA table_info(platform_message_history)"))
-            ).all()
-        }
-        if "is_active" not in columns:
+        pmh_columns = table_columns["platform_message_history"]
+        if "is_active" not in pmh_columns:
             await conn.execute(
                 text(
                     "ALTER TABLE platform_message_history ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"
                 )
             )
-        if "context_event_id" not in columns:
+        if "context_event_id" not in pmh_columns:
             await conn.execute(
                 text(
                     "ALTER TABLE platform_message_history ADD COLUMN context_event_id VARCHAR"
@@ -753,9 +738,18 @@ class SQLiteDatabase(BaseDatabase):
     async def update_conversation(
         self, cid, title=None, persona_id=None, content=None, token_usage=None
     ):
-        current = await self.get_conversation_by_id(cid)
-        if current is None:
+        async with self.get_db() as session:
+            row = (
+                await session.execute(
+                    select(ConversationV3.id, conversation_revision_columns()[1]).where(
+                        ConversationV3.conversation_id == cid,
+                        main_conversation_filter(),
+                    )
+                )
+            ).one_or_none()
+        if row is None:
             return None
+        _, leaf_event_id = row
         changes = {}
         if title is not None:
             changes["title"] = title
@@ -771,8 +765,7 @@ class SQLiteDatabase(BaseDatabase):
             cid,
             drafts,
             history=content,
-            expected_head=current.revision.head_seq,
-            expected_leaf=current.revision.leaf_event_id,
+            expected_leaf=leaf_event_id if content else NOT_GIVEN,
         )
         return await self.get_conversation_by_id(cid)
 
@@ -1089,7 +1082,7 @@ class SQLiteDatabase(BaseDatabase):
             session: AsyncSession
             async with session.begin():
                 # created_at stores UTC wall-clock values, so compare in UTC.
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 cutoff_time = now - timedelta(seconds=offset_sec)
                 await session.execute(
                     delete(PlatformMessageHistory).where(
@@ -1404,7 +1397,7 @@ class SQLiteDatabase(BaseDatabase):
         """Get an active API key by hash (not revoked, not expired)."""
         async with self.get_db() as session:
             session: AsyncSession
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             query = select(ApiKey).where(
                 ApiKey.key_hash == key_hash,
                 col(ApiKey.revoked_at).is_(None),
@@ -1421,7 +1414,7 @@ class SQLiteDatabase(BaseDatabase):
                 await session.execute(
                     update(ApiKey)
                     .where(col(ApiKey.key_id) == key_id)
-                    .values(last_used_at=datetime.now(timezone.utc)),
+                    .values(last_used_at=datetime.now(UTC)),
                 )
 
     async def revoke_api_key(self, key_id: str) -> bool:
@@ -1432,7 +1425,7 @@ class SQLiteDatabase(BaseDatabase):
                 query = (
                     update(ApiKey)
                     .where(col(ApiKey.key_id) == key_id)
-                    .values(revoked_at=datetime.now(timezone.utc))
+                    .values(revoked_at=datetime.now(UTC))
                 )
                 result = T.cast(CursorResult, await session.execute(query))
                 return result.rowcount > 0
@@ -2426,7 +2419,7 @@ class SQLiteDatabase(BaseDatabase):
         async with self.get_db() as session:
             session: AsyncSession
             async with session.begin():
-                values: dict[str, T.Any] = {"updated_at": datetime.now(timezone.utc)}
+                values: dict[str, T.Any] = {"updated_at": datetime.now(UTC)}
                 if display_name is not None:
                     values["display_name"] = display_name
 
@@ -2469,7 +2462,7 @@ class SQLiteDatabase(BaseDatabase):
         Returns:
             Persisted UMO alias record.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         statement = sqlite_insert(UmoAlias).values(
             umo=umo,
             creator_sender_id=creator_sender_id,
@@ -2509,7 +2502,7 @@ class SQLiteDatabase(BaseDatabase):
             creator_sender_id: Sender that first caused the UMO to be recorded.
             auto_name: Name discovered from the inbound platform message.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         statement = sqlite_insert(UmoAlias).values(
             umo=umo,
             creator_sender_id=creator_sender_id,
@@ -2571,7 +2564,7 @@ class SQLiteDatabase(BaseDatabase):
         """
         if not sender_id:
             return
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         statement = sqlite_insert(UmoSender).values(
             umo=umo,
             sender_id=sender_id,
@@ -2735,7 +2728,7 @@ class SQLiteDatabase(BaseDatabase):
         async with self.get_db() as session:
             session: AsyncSession
             async with session.begin():
-                values: dict[str, T.Any] = {"updated_at": datetime.now(timezone.utc)}
+                values: dict[str, T.Any] = {"updated_at": datetime.now(UTC)}
                 if title is not None:
                     values["title"] = title
                 if emoji is not None:
@@ -2860,6 +2853,8 @@ class SQLiteDatabase(BaseDatabase):
         job_type: str,
         cron_expression: str | None,
         *,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,
@@ -2876,6 +2871,8 @@ class SQLiteDatabase(BaseDatabase):
                     name=name,
                     job_type=job_type,
                     cron_expression=cron_expression,
+                    interval_seconds=interval_seconds,
+                    interval_anchor_at=interval_anchor_at,
                     timezone=timezone,
                     payload=payload or {},
                     description=description,
@@ -2897,6 +2894,8 @@ class SQLiteDatabase(BaseDatabase):
         *,
         name: str | None | object = CRON_FIELD_NOT_SET,
         cron_expression: str | None | object = CRON_FIELD_NOT_SET,
+        interval_seconds: int | None | object = CRON_FIELD_NOT_SET,
+        interval_anchor_at: datetime | None | object = CRON_FIELD_NOT_SET,
         timezone: str | None | object = CRON_FIELD_NOT_SET,
         payload: dict | None | object = CRON_FIELD_NOT_SET,
         description: str | None | object = CRON_FIELD_NOT_SET,
@@ -2915,6 +2914,8 @@ class SQLiteDatabase(BaseDatabase):
                 for key, val in {
                     "name": name,
                     "cron_expression": cron_expression,
+                    "interval_seconds": interval_seconds,
+                    "interval_anchor_at": interval_anchor_at,
                     "timezone": timezone,
                     "payload": payload,
                     "description": description,
