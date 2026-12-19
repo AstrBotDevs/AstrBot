@@ -42,6 +42,7 @@ class AstrAgentRuntime(AgentRuntime):
         self.subagents = subagents
         self._sessions: dict[tuple[str, str], AgentSession] = {}
         self._opening = asyncio.Lock()
+        self._pending_creations: set[asyncio.Future[None]] = set()
         self._active_main: dict[str, AgentTurn] = {}
         self._closed = False
 
@@ -222,28 +223,24 @@ class AstrAgentRuntime(AgentRuntime):
                 select_current = False
         if select_current:
             session_id = await manager.get_curr_conversation_id(umo)
-        if conversation is None and session_id is not None:
+        if session_id is not None:
             conversation = await manager.db.conversation_store.get_metadata(session_id)
         if conversation is None and select_current:
-            # Only first creation needs serialization; recheck after acquiring the
-            # lock so concurrent first messages cannot create competing sessions.
-            async with self._opening:
-                if self._closed:
-                    raise ValueError("AstrBot agent runtime is closed")
-                session_id = await manager.get_curr_conversation_id(umo)
-                conversation = (
-                    await manager.db.conversation_store.get_metadata(session_id)
-                    if session_id is not None
-                    else None
+            if self._closed:
+                raise ValueError("AstrBot agent runtime is closed")
+            pending = asyncio.get_running_loop().create_future()
+            self._pending_creations.add(pending)
+            try:
+                session_id = await manager.get_or_create_current_conversation_id(
+                    umo,
+                    platform_id=input.event.get_platform_id() if input else None,
                 )
-                if conversation is None:
-                    session_id = await manager.new_conversation(
-                        umo,
-                        platform_id=input.event.get_platform_id() if input else None,
-                    )
-                    conversation = await manager.db.conversation_store.get_metadata(
-                        session_id
-                    )
+                conversation = await manager.db.conversation_store.get_metadata(
+                    session_id
+                )
+            finally:
+                self._pending_creations.remove(pending)
+                pending.set_result(None)
         if (
             session_id is None
             or conversation is None
@@ -285,6 +282,8 @@ class AstrAgentRuntime(AgentRuntime):
         from .computer.computer_client import shutdown_local_booter
 
         self._closed = True
+        if self._pending_creations:
+            await asyncio.wait(self._pending_creations)
         async with self._opening:
             sessions = list(self._sessions.values())
         try:

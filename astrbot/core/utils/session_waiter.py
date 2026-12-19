@@ -181,11 +181,26 @@ class SessionWaiter:
         if not future.cancelled():
             future.exception()
 
+    @staticmethod
+    def get_active(session_id: str) -> "SessionWaiter | None":
+        """查找尚未完成的等待器。
+
+        Args:
+            session_id: 会话过滤器生成的标识。
+
+        Returns:
+            仍在等待输入的实例，未注册或已结束时返回 None。
+        """
+        session = USER_SESSIONS.get(session_id)
+        if session is None or session.session_controller.future.done():
+            return None
+        return session
+
     @classmethod
     async def trigger(cls, session_id: str, event: AstrMessageEvent) -> None:
         """外部输入触发会话处理"""
-        session = USER_SESSIONS.get(session_id)
-        if not session or session.session_controller.future.done():
+        session = cls.get_active(session_id)
+        if session is None:
             return
 
         async with session._lock:

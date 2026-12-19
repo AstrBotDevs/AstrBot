@@ -40,7 +40,7 @@ class SessionStatusCheckStage(Stage):
                 event.unified_msg_origin,
             )
             if not conv_id:
-                await self.conv_mgr.new_conversation(
+                await self.conv_mgr.get_or_create_current_conversation_id(
                     event.unified_msg_origin,
                     platform_id=event.get_platform_id(),
                 )

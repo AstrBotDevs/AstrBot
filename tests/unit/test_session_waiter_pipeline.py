@@ -206,6 +206,9 @@ def empty_mention(monkeypatch):
         conversation_manager=SimpleNamespace(
             get_curr_conversation_id=AsyncMock(return_value="conversation"),
             get_conversation=AsyncMock(return_value=None),
+            get_or_create_current_conversation_id=AsyncMock(
+                return_value="conversation"
+            ),
         ),
     )
     main.group_chat_context = GroupChatContext(None, main.context)
@@ -360,7 +363,6 @@ async def test_empty_mention_burst_sends_one_follow_up(
     config["platform_settings"]["enable_id_white_list"] = False
     for stage_module in (waking, processing):
         monkeypatch.setattr(stage_module, "FILTERS", waiting.FILTERS)
-        monkeypatch.setattr(stage_module, "USER_SESSIONS", waiting.USER_SESSIONS)
 
     # Expose the real handler but stub plugin discovery and the model itself.
     handler = SimpleNamespace(
@@ -441,6 +443,43 @@ async def test_empty_mention_burst_sends_one_follow_up(
         await asyncio.gather(dispatch, return_exceptions=True)
         await bus.close()
     assert not waiting.USER_SESSIONS and not waiting.FILTERS and queue.empty()
+
+
+@pytest.mark.asyncio
+async def test_overlapping_empty_mentions_share_one_greeting(
+    empty_mention, conversation_manager, monkeypatch
+):
+    main, _, _ = empty_mention
+    main.context.conversation_manager = conversation_manager
+    first = make_group_event(At(qq="bot"))
+    second = make_group_event(At(qq="bot"))
+    umo = first.unified_msg_origin
+    read = conversation_manager.get_curr_conversation_id
+
+    async def select_during_lookup(origin):
+        current = await read(origin)
+        if current is None:
+            await conversation_manager.new_conversation(origin)
+        return current
+
+    monkeypatch.setattr(
+        conversation_manager, "get_curr_conversation_id", select_during_lookup
+    )
+    async with (
+        asyncio.timeout(5),
+        aclosing(main.handle_empty_mention(first)) as one,
+        aclosing(main.handle_empty_mention(second)) as two,
+    ):
+        replies = await asyncio.gather(anext(one, None), anext(two, None))
+        assert replies.count(None) == 1
+        greeting = next(reply for reply in replies if reply is not None)
+        assert isinstance(greeting, ProviderRequest)
+        assert first.is_stopped() != second.is_stopped()
+        assert len(waiting.USER_SESSIONS) == len(waiting.FILTERS) == 1
+        rows = await conversation_manager.db.get_conversations(user_id=umo)
+        assert len(rows) == 1
+        assert greeting.session_id == rows[0].conversation_id == await read(umo)
+    assert not waiting.USER_SESSIONS and not waiting.FILTERS
 
 
 @pytest.mark.asyncio

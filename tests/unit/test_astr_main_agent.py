@@ -185,7 +185,7 @@ def _new_mock_conversation(cid: str = "conv-id") -> MagicMock:
 
 def _setup_conversation_for_build(conv_mgr, cid: str = "conv-id") -> MagicMock:
     conv_mgr.get_curr_conversation_id = AsyncMock(return_value=None)
-    conv_mgr.new_conversation = AsyncMock(return_value=cid)
+    conv_mgr.get_or_create_current_conversation_id = AsyncMock(return_value=cid)
     conversation = _new_mock_conversation(cid=cid)
     conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=conversation)
     return conversation
@@ -457,6 +457,49 @@ class TestGetSessionConv:
     """Tests for _get_session_conv function."""
 
     @pytest.mark.asyncio
+    async def test_first_request_and_status_share_selection(
+        self, mock_event, mock_context, conversation_manager, monkeypatch
+    ):
+        from astrbot.core.pipeline.session_status_check.stage import (
+            SessionStatusCheckStage,
+        )
+
+        umo = mock_event.unified_msg_origin
+        mock_context.conversation_manager = conversation_manager
+        mock_context.get_config.return_value = {
+            "platform_settings": {"id_blacklist": [umo]}
+        }
+        stage = SessionStatusCheckStage()
+        await stage.initialize(
+            SimpleNamespace(plugin_manager=SimpleNamespace(context=mock_context))
+        )
+        read = conversation_manager.get_curr_conversation_id
+        gate = asyncio.Barrier(2)
+
+        async def read_together(origin):
+            current = await read(origin)
+            if current is None:
+                await gate.wait()
+            return current
+
+        monkeypatch.setattr(
+            conversation_manager, "get_curr_conversation_id", read_together
+        )
+        async with asyncio.timeout(5):
+            conversation, _ = await asyncio.gather(
+                request_build._get_session_conv(mock_event, mock_context),
+                stage.process(mock_event),
+            )
+        mock_event.stop_event.assert_called_once()
+        db = conversation_manager.db
+        rows = await db.get_conversations(user_id=umo)
+        assert len(rows) == 1
+        cid = conversation.conversation_id
+        assert rows[0].conversation_id == cid == await read(umo)
+        saved = await db.get_preference("umo", umo, "sel_conv_id")
+        assert saved.value["val"] == cid
+
+    @pytest.mark.asyncio
     async def test_get_session_conv_existing(
         self, mock_event, mock_context, mock_conversation
     ):
@@ -480,7 +523,9 @@ class TestGetSessionConv:
         """Test creating new conversation when none exists."""
         conv_mgr = mock_context.conversation_manager
         conv_mgr.get_curr_conversation_id = AsyncMock(return_value=None)
-        conv_mgr.new_conversation = AsyncMock(return_value="new-conv-id")
+        conv_mgr.get_or_create_current_conversation_id = AsyncMock(
+            return_value="new-conv-id"
+        )
         mock_conversation = MagicMock(spec=Conversation)
         mock_conversation.cid = "new-conv-id"
         mock_conversation.persona_id = None
@@ -490,7 +535,7 @@ class TestGetSessionConv:
         result = await request_build._get_session_conv(mock_event, mock_context)
 
         assert result == mock_conversation
-        conv_mgr.new_conversation.assert_called_once_with(
+        conv_mgr.get_or_create_current_conversation_id.assert_awaited_once_with(
             mock_event.unified_msg_origin, mock_event.get_platform_id()
         )
 
@@ -500,7 +545,9 @@ class TestGetSessionConv:
         conv_mgr = mock_context.conversation_manager
         conv_mgr.get_curr_conversation_id = AsyncMock(return_value="conv-id")
         conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=None)
-        conv_mgr.new_conversation = AsyncMock(return_value="retry-conv-id")
+        conv_mgr.get_or_create_current_conversation_id = AsyncMock(
+            return_value="retry-conv-id"
+        )
         mock_conversation = MagicMock(spec=Conversation)
         mock_conversation.cid = "retry-conv-id"
         mock_conversation.persona_id = None
@@ -510,7 +557,9 @@ class TestGetSessionConv:
         result = await request_build._get_session_conv(mock_event, mock_context)
 
         assert result == mock_conversation
-        assert conv_mgr.new_conversation.call_count == 1
+        conv_mgr.get_or_create_current_conversation_id.assert_awaited_once_with(
+            mock_event.unified_msg_origin, mock_event.get_platform_id()
+        )
         assert conv_mgr.db.get_conversation_by_id.call_count == 2
 
     @pytest.mark.asyncio
@@ -518,7 +567,9 @@ class TestGetSessionConv:
         """Test RuntimeError when conversation creation fails."""
         conv_mgr = mock_context.conversation_manager
         conv_mgr.get_curr_conversation_id = AsyncMock(return_value=None)
-        conv_mgr.new_conversation = AsyncMock(return_value="new-conv-id")
+        conv_mgr.get_or_create_current_conversation_id = AsyncMock(
+            return_value="new-conv-id"
+        )
         conv_mgr.db.get_conversation_by_id = AsyncMock(return_value=None)
 
         with pytest.raises(RuntimeError, match="无法创建新的对话。"):
