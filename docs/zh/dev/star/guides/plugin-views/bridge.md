@@ -8,6 +8,7 @@
 | --- | --- | --- | --- |
 | `ready`、`getContext`、`onContext` | 支持 | 支持 | 支持 |
 | 主题 CSS tokens、国际化 | 支持 | 支持 | 支持 |
+| `navigate` | 支持 | — | — |
 | `view.subscribe`、`view.action` | — | 支持 | — |
 | `apiGet`、`apiPost`、上传下载、SSE | 支持 | — | 支持 |
 | `chat.fill`、`chat.send` | — | — | 支持 |
@@ -101,6 +102,25 @@ render();
 const off = bridge.onContext(render);
 window.addEventListener("beforeunload", off);
 ```
+
+## 页面跳转 {#page-navigation}
+
+独立页面可以用 `bridge.navigate(pageName)` 打开同一插件的另一个视图，把插件的多个视图做成页面内的切换，不必让用户回到侧栏。
+
+```js
+await bridge.ready();
+
+document.querySelector("#open-settings").addEventListener("click", () => {
+  bridge.navigate("settings");
+});
+```
+
+- `pageName` 是 `views/` 下的目录名，与侧栏入口一致。非字符串、空白、`.`、`..` 或包含 `/`、`\` 的名称会抛出 `TypeError`。
+- 在 `ready()` 之前调用会抛出 `BRIDGE_NOT_READY`。
+- 插件名由宿主填入，页面只能跳到同一插件的视图，不能指定其他插件。
+- 跳转会替换整个视图，当前文档随之销毁。`navigate()` 返回 `undefined`，也不会回报跳转结果，保存草稿、取消订阅等收尾工作要在调用前完成。
+- 目标视图不存在时，宿主显示“未找到该插件可视化视图”的错误页，不会回退到其他视图。
+- 消息组件、消息创建的工作台和常驻工作台不支持跳转，调用会同步抛出 `UNSUPPORTED_CAPABILITY`。
 
 ## 插件 Web API
 
