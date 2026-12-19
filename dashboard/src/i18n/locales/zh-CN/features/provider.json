@@ -37,6 +37,14 @@
       "apiBase": "OpenAI API 基础地址，默认 https://api.openai.com/v1；自动补全 /decisions，已以 /decisions 结尾则按原样请求。",
       "model": "OpenAI Decisions 当前支持 gpt-6-luna。"
     },
+    "openaiTtsHints": {
+      "apiBase": "兼容 OpenAI Speech API（/v1/audio/speech）的基础地址。兼容中转/自建网关可继续使用；OpenAI 官方 API 请改用 OpenAI Realtime TTS(API)。",
+      "model": "语音模型 ID（如 tts-1）。OpenAI 将于 2027-01-06 下线 tts-1、tts-1-hd 和 gpt-4o-mini-tts；OpenAI 官方 API 请改用 OpenAI Realtime TTS(API)（默认 gpt-realtime-2.1-mini）。"
+    },
+    "openaiRealtimeTtsHints": {
+      "apiBase": "OpenAI API 基础地址，默认 https://api.openai.com/v1（远程地址需使用 https:// 或 wss://，仅本地回环地址允许 http:// 或 ws://）；自动补全 /realtime，已以 /realtime 结尾则按原样请求。",
+      "model": "OpenAI Realtime 模型 ID，默认为 gpt-realtime-2.1-mini。"
+    },
     "deepseekTtsHints": {
       "apiBase": "DeepSeek TTS API 基础地址，默认 https://api.deepseek.com/v1；自动补全 /tools/tts，请勿重复添加 /v1。"
     },

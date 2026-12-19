@@ -417,10 +417,18 @@ const decisionHintKeys = {
 }
 
 const speechHintKeys = {
+  openai_tts_api: 'openaiTtsHints',
+  openai_realtime_tts_api: 'openaiRealtimeTtsHints',
   deepseek_tts_api: 'deepseekTtsHints',
   deepseek_stt_api: 'deepseekSttHints',
   stepfun_tts_api: 'stepfunTtsHints'
 }
+
+const speechModelHintTypes = new Set([
+  'openai_tts_api',
+  'openai_realtime_tts_api',
+  'stepfun_tts_api'
+])
 
 const legacyConfigSchema = computed(() => {
   const schema = JSON.parse(JSON.stringify(configSchema.value || {}))
@@ -460,8 +468,8 @@ const legacyConfigSchema = computed(() => {
   if (speechHintKey && items.api_base) {
     items.api_base.hint = tm(`providers.${speechHintKey}.apiBase`)
   }
-  if (providerType === 'stepfun_tts_api' && items.model) {
-    items.model.hint = tm('providers.stepfunTtsHints.model')
+  if (speechHintKey && speechModelHintTypes.has(providerType) && items.model) {
+    items.model.hint = tm(`providers.${speechHintKey}.model`)
   }
   return schema
 })

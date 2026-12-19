@@ -37,6 +37,14 @@
       "apiBase": "OpenAI API base URL, https://api.openai.com/v1 by default. /decisions is appended unless the URL already ends with it.",
       "model": "OpenAI Decisions currently supports gpt-6-luna."
     },
+    "openaiTtsHints": {
+      "apiBase": "OpenAI-compatible Speech API base URL (/v1/audio/speech). Keep this for compatible gateways; for OpenAI's official API, use OpenAI Realtime TTS(API).",
+      "model": "Speech model ID (e.g. tts-1). OpenAI is shutting down tts-1, tts-1-hd, and gpt-4o-mini-tts on 2027-01-06; use OpenAI Realtime TTS(API) with gpt-realtime-2.1-mini for OpenAI's official API."
+    },
+    "openaiRealtimeTtsHints": {
+      "apiBase": "OpenAI API base URL, https://api.openai.com/v1 by default (https:// or wss:// required for remote hosts; http:// and ws:// are only allowed for loopback addresses). /realtime is appended unless the URL already ends with it.",
+      "model": "OpenAI Realtime model ID. Defaults to gpt-realtime-2.1-mini."
+    },
     "deepseekTtsHints": {
       "apiBase": "DeepSeek TTS API base URL, https://api.deepseek.com/v1 by default. /tools/tts is appended automatically; do not add another /v1."
     },
