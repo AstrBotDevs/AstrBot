@@ -164,6 +164,8 @@ class PreProcessStage(Stage):
         message_chain = event.get_messages()
         for idx, component in enumerate(message_chain):
             if isinstance(component, Record):
+                if component._original_mp3:
+                    self._track_temp_media(event, str(component._original_mp3.source))
                 try:
                     original_path = await component.convert_to_file_path()
                     self._track_temp_media(event, original_path)
@@ -191,6 +193,10 @@ class PreProcessStage(Stage):
             if isinstance(component, Reply) and component.chain:
                 for idx, reply_comp in enumerate(component.chain):
                     if isinstance(reply_comp, Record):
+                        if reply_comp._original_mp3:
+                            self._track_temp_media(
+                                event, str(reply_comp._original_mp3.source)
+                            )
                         try:
                             original_path = await reply_comp.convert_to_file_path()
                             self._track_temp_media(event, original_path)

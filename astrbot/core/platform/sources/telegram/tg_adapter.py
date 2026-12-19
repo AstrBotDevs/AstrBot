@@ -4,6 +4,7 @@ import re
 import uuid
 from collections.abc import Sequence
 from contextlib import suppress
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import httpx
@@ -46,7 +47,7 @@ from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.io import download_file
-from astrbot.core.utils.media_utils import MediaResolver
+from astrbot.core.utils.media_utils import MediaResolver, OriginalMP3
 
 from .tg_event import TelegramPlatformEvent
 
@@ -521,9 +522,13 @@ class TelegramPlatformAdapter(Platform):
             return
 
         # Handle regular messages
-        abm = await self.convert_message(update, context)
-        if abm:
-            await self.handle_msg(abm)
+        audio_paths: set[Path] = set()
+        try:
+            abm = await self.convert_message(update, context, audio_paths=audio_paths)
+            if abm:
+                await self.handle_msg(abm, audio_paths=audio_paths)
+        finally:
+            _discard_pending_audio(audio_paths)
 
     async def callback_query_handler(
         self,
@@ -669,12 +674,19 @@ class TelegramPlatformAdapter(Platform):
         update: Update,
         context: ContextTypes.DEFAULT_TYPE,
         get_reply=True,
+        *,
+        audio_paths: set[Path] | None = None,
     ) -> AstrBotMessage | None:
-        """转换 Telegram 的消息对象为 AstrBotMessage 对象。
+        """Build the platform message and collect provisional audio paths.
 
-        @param update: Telegram 的 Update 对象。
-        @param context: Telegram 的 Context 对象。
-        @param get_reply: 是否获取回复消息。这个参数是为了防止多个回复嵌套。
+        Args:
+            update: Incoming Telegram update.
+            context: Telegram handler context.
+            get_reply: Include at most one level of quoted content.
+            audio_paths: Paths owned by the caller until event dispatch.
+
+        Returns:
+            The converted message, or None for an ignored update.
         """
         if not update.message:
             logger.warning("Received an update without a message.")
@@ -784,7 +796,9 @@ class TelegramPlatformAdapter(Platform):
                 update_id=1,
                 message=update.message.reply_to_message,
             )
-            reply_abm = await self.convert_message(reply_update, context, False)
+            reply_abm = await self.convert_message(
+                reply_update, context, False, audio_paths=audio_paths
+            )
 
             if reply_abm:
                 quote_text = update.message.quote.text if update.message.quote else None
@@ -901,21 +915,35 @@ class TelegramPlatformAdapter(Platform):
         elif update.message.audio:
             # Audio files use their own Bot API field and do not fall back to document.
             file = await update.message.audio.get_file()
-
-            file_basename = os.path.basename(cast(str, file.file_path))
-            temp_dir = get_astrbot_temp_path()
-            temp_path = os.path.join(temp_dir, file_basename)
-            await download_file(cast(str, file.file_path), path=temp_path)
-            path_wav = await MediaResolver(
-                temp_path,
-                media_type="audio",
-                default_suffix=".wav",
-            ).to_path(target_format="wav")
-
-            record = Comp.Record(file=path_wav, url=path_wav)
-            record.path = path_wav
-            message.message.append(record)
-            _apply_caption()
+            url = cast(str, file.file_path)
+            # An attachment can occur in multiple events with different lifetimes.
+            suffix = Path(url).suffix
+            source = (
+                Path(get_astrbot_temp_path()) / f"{uuid.uuid4().hex}{suffix}"
+            ).resolve()
+            pending = audio_paths if audio_paths is not None else set()
+            pending.add(source)
+            try:
+                await download_file(url, path=str(source))
+                path_wav = await MediaResolver(
+                    str(source), media_type="audio", default_suffix=".wav"
+                ).to_path(target_format="wav")
+                wav = Path(path_wav)
+                pending.add(wav)
+                record = Comp.Record(file=path_wav, url=path_wav)
+                record._original_mp3 = await asyncio.to_thread(
+                    OriginalMP3.capture, source, wav
+                )
+                if source != wav and record._original_mp3 is None:
+                    with suppress(OSError):
+                        source.unlink(missing_ok=True)
+                        pending.discard(source)
+                record.path = path_wav
+                message.message.append(record)
+                _apply_caption()
+            except BaseException:
+                _discard_pending_audio(pending)
+                raise
 
         elif update.message.photo:
             photo = update.message.photo[-1]  # get the largest photo
@@ -1060,10 +1088,13 @@ class TelegramPlatformAdapter(Platform):
             f"Processing media group {media_group_id}, total {len(updates_and_contexts)} items"
         )
 
+        audio_paths: set[Path] = set()
         try:
             # Use the first update to create the base message (with reply, caption, etc.)
             first_update, first_context = updates_and_contexts[0]
-            abm = await self.convert_message(first_update, first_context)
+            abm = await self.convert_message(
+                first_update, first_context, audio_paths=audio_paths
+            )
 
             if not abm:
                 logger.warning(
@@ -1074,7 +1105,9 @@ class TelegramPlatformAdapter(Platform):
             # Add additional media from remaining updates by reusing convert_message
             for update, context in updates_and_contexts[1:]:
                 # Convert the message but skip reply chains (get_reply=False)
-                extra = await self.convert_message(update, context, get_reply=False)
+                extra = await self.convert_message(
+                    update, context, get_reply=False, audio_paths=audio_paths
+                )
                 if not extra:
                     continue
 
@@ -1085,11 +1118,13 @@ class TelegramPlatformAdapter(Platform):
                 )
 
             # Process the merged message
-            await self.handle_msg(abm)
+            await self.handle_msg(abm, audio_paths=audio_paths)
         except Exception:
             logger.error(
                 f"Failed to process media group {media_group_id}", exc_info=True
             )
+        finally:
+            _discard_pending_audio(audio_paths)
 
     def create_event(self, message: AstrBotMessage) -> TelegramPlatformEvent:
         """Creates a Telegram message event.
@@ -1108,8 +1143,23 @@ class TelegramPlatformAdapter(Platform):
             client=self.client,
         )
 
-    async def handle_msg(self, message: AstrBotMessage) -> None:
-        self.commit_event(self.create_event(message))
+    async def handle_msg(
+        self, message: AstrBotMessage, *, audio_paths: set[Path] | None = None
+    ) -> None:
+        """Queue an event and transfer ownership of its temporary audio files.
+
+        Args:
+            message: Converted Telegram message.
+            audio_paths: Caller-owned paths, cleared only on successful enqueue.
+        """
+        event = self.create_event(message)
+        if audio_paths:
+            for path in audio_paths:
+                event.track_temporary_local_file(str(path))
+        self.commit_event(event)
+        if audio_paths is not None:
+            # Only transfer ownership after the queue accepts the event.
+            audio_paths.clear()
 
     def get_client(self) -> ExtBot:
         return self.client
@@ -1125,3 +1175,12 @@ class TelegramPlatformAdapter(Platform):
             logger.info("Telegram adapter has been closed.")
         except Exception as e:
             logger.error(f"Error occurred while closing Telegram adapter: {e}")
+
+
+def _discard_pending_audio(paths: set[Path]) -> None:
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Failed to clean up Telegram audio: %s", type(exc).__name__)
+    paths.clear()
