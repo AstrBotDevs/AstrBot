@@ -11,7 +11,10 @@
     "streaming": "Streaming output",
     "streamingHint": "Show responses as they are generated. Applies only to ChatUI.",
     "reasoning": "Show reasoning",
-    "reasoningHint": "Display reasoning returned by the model. Applies only to ChatUI."
+    "reasoningHint": "Display reasoning returned by the model. Applies only to ChatUI.",
+    "subagents": "Subagents",
+    "subagentsHint": "Saved in the configuration this conversation uses.",
+    "subagentsUnavailable": "This configuration doesn't use AstrBot's built-in AI, so subagents aren't available."
   },
   "input": {
     "placeholder": "Ask anything...",
