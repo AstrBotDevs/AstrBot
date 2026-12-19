@@ -18,7 +18,7 @@ In group chats, the bot responds to messages that @ mention it, @ all members (u
 
 Proactive message push: Supported.
 
-Streaming output: Supported. You must enable the `Create and update cards (cardkit:card:write)` permission for your app in the Lark Developer Console.
+Streaming output: Supported. You must enable the `Create and update cards (cardkit:card:write)` permission for your app in the Lark Developer Console. Streaming replies use CardKit streaming cards for text segments; when a reply contains non-text components (such as images, files, audio, or video), AstrBot closes the current text card before sending each non-text component separately. If streaming card creation or sending fails, it automatically falls back to plain messages.
 
 The Lark client version must be >= 7.20. Lower versions only display the title and an upgrade prompt.
 
