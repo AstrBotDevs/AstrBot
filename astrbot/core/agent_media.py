@@ -144,7 +144,17 @@ async def append_video_attachment(
     video: Video,
     *,
     quoted: bool = False,
-) -> None:
+) -> str | None:
+    """Append a video description and report the file used in the request.
+
+    Args:
+        req: Request receiving the attachment.
+        video: Main or quoted video segment.
+        quoted: Whether the video came from a quoted message.
+
+    Returns:
+        The local path to preserve on success, or None for unresolved videos.
+    """
     try:
         video_path = await video.convert_to_file_path()
     except Exception as exc:  # noqa: BLE001
@@ -165,7 +175,7 @@ async def append_video_attachment(
             )
         else:
             logger.error("Error processing video attachment: %s", exc)
-        return
+        return None
 
     video_name = Path(video_path).name
     if quoted:
@@ -177,6 +187,7 @@ async def append_video_attachment(
         text = f"[Video Attachment: name {video_name}, path {video_path}]"
 
     req.extra_user_content_parts.append(TextPart(text=text))
+    return video_path
 
 
 def get_quoted_message_settings(
