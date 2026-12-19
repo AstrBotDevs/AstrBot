@@ -15,6 +15,10 @@ import pytest
 import astrbot.core.utils.media_utils as media_utils
 from astrbot.core.file_token_service import FileTokenService
 from astrbot.core.message.components import File, Image, Record, Video
+from astrbot.core.platform.astr_message_event import AstrMessageEvent, event_context
+from astrbot.core.platform.astrbot_message import AstrBotMessage
+from astrbot.core.platform.message_type import MessageType
+from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.utils.path_util import path_Mapping
 from astrbot.core.utils.tencent_record_helper import wav_to_tencent_silk
@@ -55,6 +59,35 @@ async def test_media_resolver_context_cleans_materialized_audio(tmp_path, monkey
 
     assert not resolved_path.exists()
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("header", [b"OggS", b"ID3"])
+async def test_event_reuses_wav_without_replacing_original_mp3(
+    tmp_path, monkeypatch, header
+):
+    source = tmp_path / "voice.bin"
+    source.write_bytes(header + bytes(32))
+    record = Record.fromFileSystem(source)
+    message = AstrBotMessage()
+    message.type = MessageType.FRIEND_MESSAGE
+    message.message = [record]
+    event = AstrMessageEvent("", message, PlatformMetadata("test", "", "test"), "audio")
+    wav = tmp_path / "converted.wav"
+    wav.write_bytes(b"RIFF" + bytes(4) + b"WAVE")
+    convert = AsyncMock(return_value=str(wav))
+    monkeypatch.setattr(media_utils, "ensure_wav", convert)
+
+    with event_context(event):
+        media_utils.EventMedia.register(event, record.file)
+        assert await record.convert_to_file_path() == str(wav.resolve())
+        resolver = media_utils.MediaResolver(str(source.resolve()), media_type="audio")
+        assert await resolver.to_path() == str(wav.resolve())
+        expected = source if header == b"ID3" else wav
+        assert base64.b64decode(await record.convert_to_base64()) == expected.read_bytes()
+        convert.assert_awaited_once()
+
+    assert source.is_file() and not wav.exists()
 
 
 @pytest.mark.asyncio
