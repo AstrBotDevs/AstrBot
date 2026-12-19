@@ -44,29 +44,41 @@ if TYPE_CHECKING:
 
 
 async def native_user_message(
-    caller: AgentCaller, content: list[InputComponent]
+    caller: AgentCaller, content: list[InputComponent], *, follow_up: bool
 ) -> Message:
     """Convert explicit input once into a portable native model message.
 
     Args:
         caller: Current owner and workspace permissions.
         content: Validated message components.
+        follow_up: Preserve attachment labels and report missing images on later turns.
 
     Returns:
         One user message, preserving component order and capturing image bytes.
     """
 
+    if follow_up and not any(isinstance(item, ImageInput) for item in content):
+        return Message(role="user", content=format_input_content(content))
+
     parts: list[ContentPart] = []
     for item in content:
         if isinstance(item, ImageInput):
+            if follow_up and item.text:
+                parts.append(TextPart(text=item.text))
             reference = item.source
             if item.path is not None:
                 resolver = SendMessageToUserTool()
-                reference, _ = await resolver._resolve_path_from_sandbox(
-                    ContextWrapper(context=caller.agent_context),
-                    item.path,
-                    component_type="image",
-                )
+                try:
+                    reference, _ = await resolver._resolve_path_from_sandbox(
+                        ContextWrapper(context=caller.agent_context),
+                        item.path,
+                        component_type="image",
+                    )
+                except FileNotFoundError:
+                    if not follow_up:
+                        raise
+                    parts.append(TextPart(text="[Image unavailable]"))
+                    continue
             parts.append(ImageURLPart(image_url=ImageURLPart.ImageURL(url=reference)))
         else:
             parts.append(TextPart(text=format_input_content([item])))
@@ -288,10 +300,8 @@ class DelegatedAgentSession(NativeAgentSession):
         caller = request.caller
 
         conversation = self.conversation
-        user_message = (
-            await native_user_message(caller, request.content)
-            if request.sequence == 1
-            else Message(role="user", content=format_input_content(request.content))
+        user_message = await native_user_message(
+            caller, request.content, follow_up=request.sequence > 1
         )
         prior_history = conversation.messages or conversation.initial_dialogs
 
