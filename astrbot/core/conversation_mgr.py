@@ -268,7 +268,9 @@ class ConversationManager:
             platform_id=record.platform_id,
             user_id=record.user_id,
             cid=record.conversation_id,
-            history=json.dumps(record.content or []) if include_history else "[]",
+            history=json.dumps(record.content or [], ensure_ascii=False)
+            if include_history
+            else "[]",
             title=record.title,
             persona_id=record.persona_id,
             created_at=created_at,
