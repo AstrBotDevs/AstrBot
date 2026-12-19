@@ -19,6 +19,9 @@ from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent_wakeup import wake_main_agent
 from astrbot.core.astr_agent_runtime import execution as native_execution
 from astrbot.core.astr_agent_runtime import main_agent as ama
+from astrbot.core.astr_agent_runtime.computer_access import (
+    LOCAL_NETWORK_POLICY_NOTICE,
+)
 from astrbot.core.astr_agent_runtime.main_agent import builder as builder_build
 from astrbot.core.astr_agent_runtime.main_agent import (
     computer_use as computer_use_build,
@@ -30,10 +33,6 @@ from astrbot.core.astr_agent_runtime.main_agent import persona as persona_build
 from astrbot.core.astr_agent_runtime.main_agent import providers as providers_build
 from astrbot.core.astr_agent_runtime.main_agent import request as request_build
 from astrbot.core.astr_agent_runtime.main_agent import web_search as web_search_build
-from astrbot.core.astr_agent_runtime.main_agent import workspace as workspace_build
-from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-    LOCAL_NETWORK_POLICY_NOTICE,
-)
 from astrbot.core.config.agent_runner import resolve_context_compression_config
 from astrbot.core.conversation_mgr import Conversation
 from astrbot.core.message.components import File, Image, Plain, Record, Reply, Video
@@ -50,6 +49,7 @@ from astrbot.core.star import agent_capabilities as plugins_build
 from astrbot.core.star.context import Context
 from astrbot.core.star.star import StarMetadata
 from astrbot.core.utils.active_event_registry import active_event_registry
+from astrbot.core.workspace import resolver as workspace_build
 
 
 async def _apply_persona_capabilities(req, cfg, context, event):
@@ -200,7 +200,7 @@ def test_append_system_reminders_includes_weekday(mock_event):
         8,
         12,
         34,
-        tzinfo=datetime.timezone.utc,
+        tzinfo=datetime.UTC,
     )
 
     class FixedDateTime(datetime.datetime):
@@ -1567,7 +1567,7 @@ class TestEnsurePersonaAndSkills:
         isolation_status,
     ):
         monkeypatch.setattr(
-            "astrbot.core.astr_agent_runtime.tools.computer_tools.util.get_process_sandbox_status",
+            "astrbot.core.astr_agent_runtime.computer_access.get_process_sandbox_status",
             lambda: {"status": isolation_status},
         )
         persona = {"name": "locked", "prompt": "No tools.", "tools": []}

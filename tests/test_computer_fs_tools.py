@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import builtins
 import io
@@ -15,10 +16,11 @@ from mcp.types import CallToolResult, ImageContent
 from PIL import Image
 
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.astr_agent_runtime.computer import file_read_utils
-from astrbot.core.astr_agent_runtime.computer.booters.local import LocalBooter
+from astrbot.core.astr_agent_runtime import computer_access as computer_util
+from astrbot.core.astr_agent_runtime.tools.computer_tools import file_read_utils
 from astrbot.core.astr_agent_runtime.tools.computer_tools import fs as fs_tools
-from astrbot.core.astr_agent_runtime.tools.computer_tools import util as computer_util
+from astrbot.core.computer.providers.local import LocalFileSystemComponent
+from astrbot.core.workspace import normalize_umo_for_workspace, storage
 
 
 def _make_context(
@@ -63,12 +65,70 @@ def _make_sandbox_context(
     event = SimpleNamespace(
         role=role,
         unified_msg_origin=umo,
+        get_sender_id=lambda: "user-1",
         send=AsyncMock(),
     )
     astr_ctx = SimpleNamespace(
         context=config_holder, event=event, send_to_user=True, _output_turn=None
     )
     return ContextWrapper(context=astr_ctx)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_workspace_write_keeps_checked_handle_until_worker_finishes(
+    tmp_path,
+):
+    """Cancellation must never close or recycle a file handle under an active write."""
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    class PausedFileSystem(LocalFileSystemComponent):
+        async def write_file(self, **kwargs):
+            started.set()
+            await finish.wait()
+            return await super().write_file(**kwargs)
+
+    files = storage.LocalWorkspaceStorage(tmp_path, component=PausedFileSystem())
+    task = asyncio.create_task(files.write("state.txt", "first"))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0)
+        assert not task.done()
+        assert storage.workspace_write_lock(tmp_path).locked()
+    finally:
+        finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await files.read("state.txt") == "first"
+    assert not storage.workspace_write_lock(tmp_path).locked()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("role", "capabilities"),
+    [("admin", ("filesystem",)), ("member", ("filesystem", "python"))],
+)
+async def test_remote_file_read_without_python_uses_provider_path_and_line_window(
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    capabilities: tuple[str, ...],
+):
+    """Reading text works even if Python is unavailable or not authorized."""
+    path = r"C:\workspace\report.txt"
+    read = AsyncMock(return_value={"success": True, "content": "line 2\n"})
+    booter = SimpleNamespace(
+        capabilities=capabilities,
+        fs=SimpleNamespace(read_file=read),
+    )
+    monkeypatch.setattr(computer_util, "get_booter", AsyncMock(return_value=booter))
+
+    content = await fs_tools.FileReadTool().call(
+        _make_sandbox_context(role=role), path=path, offset=1, limit=1
+    )
+
+    assert content == "line 2\n"
+    read.assert_awaited_once_with(path=path, offset=1, limit=1)
 
 
 @pytest.mark.asyncio
@@ -95,7 +155,7 @@ async def test_sandbox_file_download_handles_windows_remote_filename(
     async def _fake_get_booter(_ctx, _umo):
         return booter
 
-    monkeypatch.setattr(fs_tools, "get_booter", _fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", _fake_get_booter)
 
     context = _make_sandbox_context()
     result = await fs_tools.FileDownloadTool().call(
@@ -129,7 +189,7 @@ async def test_sandbox_file_download_strips_trailing_remote_slash(
     async def _fake_get_booter(_ctx, _umo):
         return booter
 
-    monkeypatch.setattr(fs_tools, "get_booter", _fake_get_booter)
+    monkeypatch.setattr(computer_util, "get_booter", _fake_get_booter)
 
     context = _make_sandbox_context()
     result = await fs_tools.FileDownloadTool().call(
@@ -162,27 +222,26 @@ def _setup_local_fs_tools(
     temp_root.mkdir()
 
     monkeypatch.setattr(
-        computer_util,
-        "get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(workspaces_root),
     )
     monkeypatch.setattr(
-        fs_tools,
+        storage,
         "get_astrbot_skills_path",
         lambda: str(skills_root),
     )
     monkeypatch.setattr(
-        fs_tools,
+        storage,
         "get_astrbot_plugin_path",
         lambda: str(plugins_root),
     )
     monkeypatch.setattr(
-        fs_tools,
+        storage,
         "get_astrbot_builtin_plugin_path",
         lambda: str(builtin_plugins_root),
     )
     monkeypatch.setattr(
-        fs_tools,
+        storage,
         "get_astrbot_temp_path",
         lambda: str(temp_root),
     )
@@ -192,14 +251,15 @@ def _setup_local_fs_tools(
         lambda: str(temp_root),
     )
 
-    booter = LocalBooter()
+    monkeypatch.setattr(
+        computer_util,
+        "get_booter",
+        AsyncMock(
+            side_effect=AssertionError("Local file access must not start a Computer")
+        ),
+    )
 
-    async def _fake_get_booter(_ctx, _umo):
-        return booter
-
-    monkeypatch.setattr(fs_tools, "get_booter", _fake_get_booter)
-
-    normalized_umo = computer_util.normalize_umo_for_workspace(umo)
+    normalized_umo = normalize_umo_for_workspace(umo)
     workspace = workspaces_root / normalized_umo
     workspace.mkdir(parents=True, exist_ok=True)
     return workspace
@@ -590,12 +650,21 @@ async def test_isolation_failure_does_not_expand_workspace_file_access(
 ):
     """Keep both roles inside their saved file scope after execution is disabled."""
     _setup_local_fs_tools(monkeypatch, tmp_path)
-    monkeypatch.setattr(computer_util, "get_process_sandbox_status", lambda: {"status": status})
+    monkeypatch.setattr(
+        computer_util, "get_process_sandbox_status", lambda: {"status": status}
+    )
     outside = tmp_path / "outside.txt"
     outside.write_text("original secret", encoding="utf-8")
-    context = _make_context(role=role, local_permissions={role: {
-        "filesystem_scope": "workspace", "allow_execution": True, "allow_network": True,
-    }})
+    context = _make_context(
+        role=role,
+        local_permissions={
+            role: {
+                "filesystem_scope": "workspace",
+                "allow_execution": True,
+                "allow_network": True,
+            }
+        },
+    )
 
     result = await tool_type().call(context, path=str(outside), **arguments)
 
@@ -629,15 +698,18 @@ async def test_restricted_file_access_preserves_files_when_native_open_fails(
     workspace = _setup_local_fs_tools(monkeypatch, tmp_path)
     existing_file = workspace / "existing.txt"
     existing_file.write_text("original secret\n", encoding="utf-8")
+
     def unavailable_open(*args, **kwargs):
         raise PermissionError("Native workspace open denied")
 
-    monkeypatch.setattr(fs_tools, "open_file_in_allowed_roots", unavailable_open)
+    monkeypatch.setattr(storage, "open_file_in_allowed_roots", unavailable_open)
 
     result = await tool_type().call(
         _make_context(
             role=role,
-            local_permissions={role: {"filesystem_scope": "workspace", "allow_execution": False}},
+            local_permissions={
+                role: {"filesystem_scope": "workspace", "allow_execution": False}
+            },
         ),
         **arguments,
     )
@@ -703,20 +775,14 @@ async def test_restricted_local_write_keeps_checked_file_after_ancestor_swap(
     outside_file = outside_dir / "target.txt"
     outside_file.write_text("host-old\n", encoding="utf-8")
     moved_dir = workspace / "checked-original"
-    original_write = LocalBooter().fs.write_file
+    original_write = LocalFileSystemComponent.write_file
 
     async def _swap_then_write(*args, **kwargs):
         checked_dir.rename(moved_dir)
         checked_dir.symlink_to(outside_dir, target_is_directory=True)
         return await original_write(*args, **kwargs)
 
-    booter = LocalBooter()
-    monkeypatch.setattr(booter.fs, "write_file", _swap_then_write)
-
-    async def _fake_get_booter(_ctx, _umo):
-        return booter
-
-    monkeypatch.setattr(fs_tools, "get_booter", _fake_get_booter)
+    monkeypatch.setattr(LocalFileSystemComponent, "write_file", _swap_then_write)
 
     result = await fs_tools.FileWriteTool().call(
         _make_context(role="member"),
@@ -780,33 +846,31 @@ async def test_restricted_local_edit_reuses_first_opened_file(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["target.txt", None])
-@pytest.mark.parametrize("status", ["detected", "missing", "unavailable", "unsupported"])
+@pytest.mark.parametrize(
+    "status", ["detected", "missing", "unavailable", "unsupported"]
+)
 async def test_restricted_local_grep_uses_isolation_only_when_available(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
     path,
     status,
 ):
-    monkeypatch.setattr(computer_util, "get_process_sandbox_status", lambda: {"status": status})
+    monkeypatch.setattr(
+        storage, "get_process_sandbox_status", lambda: {"status": status}
+    )
     workspace = _setup_local_fs_tools(monkeypatch, tmp_path)
     (workspace / "target.txt").write_text("needle\n", encoding="utf-8")
     missing_root = tmp_path / "missing-temp"
     monkeypatch.setattr(
-        fs_tools, "_read_allowed_roots", lambda *args: (workspace, missing_root)
+        storage, "read_allowed_roots", lambda *args: (workspace, missing_root)
     )
     calls = []
 
-    class _RecordingFileSystem:
-        async def search_files(self, **kwargs):
-            calls.append(kwargs)
-            return {"success": True, "content": "target.txt:1:needle\n"}
+    async def record_search(self, **kwargs):
+        calls.append(kwargs)
+        return {"success": True, "content": "target.txt:1:needle\n"}
 
-    booter = SimpleNamespace(fs=_RecordingFileSystem())
-
-    async def _fake_get_booter(_ctx, _umo):
-        return booter
-
-    monkeypatch.setattr(fs_tools, "get_booter", _fake_get_booter)
+    monkeypatch.setattr(LocalFileSystemComponent, "search_files", record_search)
 
     result = await fs_tools.GrepTool().call(
         _make_context(

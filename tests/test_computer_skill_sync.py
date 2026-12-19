@@ -9,8 +9,8 @@ from typing import cast
 
 import pytest
 
-from astrbot.core.astr_agent_runtime.computer import computer_client
-from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
+from astrbot.core.computer import computer_client
+from astrbot.core.computer.base import ComputerBooter
 
 
 def _extract_embedded_python(command: str) -> str:
@@ -78,7 +78,7 @@ def test_sync_skills_keeps_builtin_skills_when_local_is_empty(
         captured["skills"] = skills
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
+        "astrbot.core.computer.computer_client.get_astrbot_skills_path",
         lambda: str(skills_root),
     )
     monkeypatch.setattr(
@@ -86,11 +86,11 @@ def test_sync_skills_keeps_builtin_skills_when_local_is_empty(
         lambda: str(plugins_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
+        "astrbot.core.computer.computer_client.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.SkillManager.set_sandbox_skills_cache",
+        "astrbot.core.computer.computer_client.SkillManager.set_sandbox_skills_cache",
         _fake_set_cache,
     )
 
@@ -127,15 +127,15 @@ def test_sync_skills_uses_managed_strategy_instead_of_wiping_all(
         captured["skills"] = skills
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
+        "astrbot.core.computer.computer_client.get_astrbot_skills_path",
         lambda: str(skills_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
+        "astrbot.core.computer.computer_client.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.SkillManager.set_sandbox_skills_cache",
+        "astrbot.core.computer.computer_client.SkillManager.set_sandbox_skills_cache",
         _fake_set_cache,
     )
 
@@ -303,7 +303,7 @@ def test_sync_skills_skips_inactive_plugin_provided_skills(
     plugin_skill_dir.joinpath("SKILL.md").write_text("# demo", encoding="utf-8")
 
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_skills_path",
+        "astrbot.core.computer.computer_client.get_astrbot_skills_path",
         lambda: str(skills_root),
     )
     monkeypatch.setattr(
@@ -311,7 +311,7 @@ def test_sync_skills_skips_inactive_plugin_provided_skills(
         lambda: str(plugins_root),
     )
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.computer.computer_client.get_astrbot_temp_path",
+        "astrbot.core.computer.computer_client.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
     monkeypatch.setattr(

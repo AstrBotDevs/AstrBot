@@ -16,7 +16,7 @@ import win32process
 import win32security
 from win32com.shell import shell, shellcon
 
-from astrbot.api import logger
+from astrbot.core import logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.runtime_env import resolve_windows_shell
 

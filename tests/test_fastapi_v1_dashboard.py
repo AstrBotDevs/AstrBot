@@ -888,7 +888,7 @@ async def test_version_routes_return_startup_runtime_snapshot(
     platform = SimpleNamespace(
         system=Mock(return_value="Linux"), machine=Mock(return_value="aarch64")
     )
-    from astrbot.core.astr_agent_runtime.computer import process_sandbox
+    from astrbot.core.computer import process_sandbox
 
     process_sandbox.get_process_sandbox_status.cache_clear()
     monkeypatch.setattr(process_sandbox, "platform", platform)
@@ -1751,14 +1751,15 @@ async def test_config_update_revokes_only_affected_shell_sessions(
     asgi_app, fake_core_lifecycle, monkeypatch, tmp_path, change
 ):
     from astrbot.core.agent.run_context import ContextWrapper
-    from astrbot.core.astr_agent_runtime.computer import computer_client
-    from astrbot.core.astr_agent_runtime.computer.booters.local import (
-        LocalBooter,
-        LocalShellComponent,
-    )
+    from astrbot.core.astr_agent_runtime import computer_access as computer_util
     from astrbot.core.astr_agent_runtime.context import AstrAgentContext
     from astrbot.core.astr_agent_runtime.tools.computer_tools import (
         shell as shell_tools,
+    )
+    from astrbot.core.computer import computer_client
+    from astrbot.core.computer.providers.local import (
+        LocalBooter,
+        LocalShellComponent,
     )
 
     config = fake_core_lifecycle.astrbot_config
@@ -1779,7 +1780,7 @@ async def test_config_update_revokes_only_affected_shell_sessions(
     booter = LocalBooter()
     monkeypatch.setattr(computer_client, "local_booter", booter)
     monkeypatch.setattr(
-        shell_tools, "workspace_root_for_context", AsyncMock(return_value=tmp_path)
+        computer_util, "workspace_root_for_context", AsyncMock(return_value=tmp_path)
     )
     shell = booter.shell
     assert isinstance(shell, LocalShellComponent)

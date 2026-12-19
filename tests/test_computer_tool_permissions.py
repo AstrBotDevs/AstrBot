@@ -5,19 +5,20 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.astr_agent_runtime.computer import process_sandbox
-from astrbot.core.astr_agent_runtime.computer.booters import local
-from astrbot.core.astr_agent_runtime.tools.computer_tools import fs, python, shell, util
+from astrbot.core.astr_agent_runtime import computer_access as util
+from astrbot.core.astr_agent_runtime.computer_access import (
+    check_local_execution_permission,
+    get_local_permission_policy,
+)
+from astrbot.core.astr_agent_runtime.tools.computer_tools import fs, python, shell
 from astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.browser import (
     BrowserExecTool,
 )
 from astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.neo_skills import (
     GetExecutionHistoryTool,
 )
-from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-    check_local_execution_permission,
-    get_local_permission_policy,
-)
+from astrbot.core.computer import process_sandbox
+from astrbot.core.computer.providers import local
 from astrbot.core.config import default as config_defaults
 
 
@@ -199,12 +200,9 @@ async def test_none_scope_denies_all_local_tools_before_accessing_resources(
         side_effect=AssertionError("Denied tools must not get a local booter")
     )
     sandbox = Mock(side_effect=AssertionError("Denied tools must not create a sandbox"))
-    monkeypatch.setattr(fs, "get_booter", booter)
-    monkeypatch.setattr(shell, "get_booter", booter)
-    monkeypatch.setattr(python, "get_local_booter", local_booter)
-    monkeypatch.setattr(fs, "workspace_root_for_context", workspace)
-    monkeypatch.setattr(shell, "workspace_root_for_context", workspace)
-    monkeypatch.setattr(python, "workspace_root_for_context", workspace)
+    monkeypatch.setattr(util, "get_booter", booter)
+    monkeypatch.setattr(shell, "get_local_booter", local_booter)
+    monkeypatch.setattr(util, "workspace_root_for_context", workspace)
     monkeypatch.setattr(util, "get_process_sandbox_status", sandbox)
     context = _make_local_run_context(
         role,
@@ -432,9 +430,8 @@ async def test_isolation_failure_is_explained_to_llm_before_starting_tools(
     """Reject restricted execution with its actual cause for both roles."""
     monkeypatch.setattr(util, "get_process_sandbox_status", lambda: status)
     booter = Mock(side_effect=AssertionError("Denied execution must not get a booter"))
-    monkeypatch.setattr(shell, "get_booter", booter)
+    monkeypatch.setattr(util, "get_booter", booter)
     monkeypatch.setattr(shell, "get_local_booter", booter)
-    monkeypatch.setattr(python, "get_local_booter", booter)
     context = _make_local_run_context(role, {
         role: {"allow_execution": True, "allow_network": network, "filesystem_scope": scope},
     })
@@ -488,11 +485,9 @@ async def test_sandbox_launch_failure_never_retries_without_isolation(
     settings = context.context.context.get_config("test")
     settings["admins_id"] = ["user-1"]
     context.context.context.get_config = lambda umo: settings
-    booter = SimpleNamespace(shell=local.LocalShellComponent(), python=local.LocalPythonComponent())
-    monkeypatch.setattr(shell, "get_booter", AsyncMock(return_value=booter))
-    monkeypatch.setattr(python, "get_local_booter", lambda: booter)
-    monkeypatch.setattr(shell, "workspace_root_for_context", AsyncMock(return_value=tmp_path))
-    monkeypatch.setattr(python, "workspace_root_for_context", AsyncMock(return_value=tmp_path))
+    booter = local.LocalBooter()
+    monkeypatch.setattr(util, "get_booter", AsyncMock(return_value=booter))
+    monkeypatch.setattr(util, "workspace_root_for_context", AsyncMock(return_value=tmp_path))
 
     if tool_name == "shell":
         result = await shell.LocalExecuteShellTool().call(context, command="echo forbidden")
@@ -524,13 +519,11 @@ async def test_default_execution_does_not_require_isolation(
     context.context.event.get_sender_id = lambda: "user-1"
     context.context.event.get_platform_name = lambda: "test"
     context.tool_call_timeout = 30
-    booter = SimpleNamespace(shell=local.LocalShellComponent(), python=local.LocalPythonComponent())
+    booter = local.LocalBooter()
     get_booter = AsyncMock(return_value=booter)
-    monkeypatch.setattr(shell, "get_booter", get_booter)
-    monkeypatch.setattr(python, "get_local_booter", lambda: booter)
+    monkeypatch.setattr(util, "get_booter", get_booter)
     workspace = AsyncMock(return_value=tmp_path)
-    monkeypatch.setattr(shell, "workspace_root_for_context", workspace)
-    monkeypatch.setattr(python, "workspace_root_for_context", workspace)
+    monkeypatch.setattr(util, "workspace_root_for_context", workspace)
     try:
         if tool_name == "shell":
             result = await shell.LocalExecuteShellTool().call(context, command="echo legacy-fallback")
@@ -555,10 +548,7 @@ async def test_browser_tool_allows_non_admin_when_admin_requirement_disabled(
     async def _fake_get_booter(_ctx, _session_id):
         return SimpleNamespace(browser=_FakeBrowser())
 
-    monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.shipyard_neo.browser.get_booter",
-        _fake_get_booter,
-    )
+    monkeypatch.setattr(util, "get_booter", _fake_get_booter)
 
     result = await BrowserExecTool().call(
         _make_run_context(require_admin=False),
@@ -603,3 +593,26 @@ async def test_browser_tool_still_denies_non_admin_when_admin_requirement_enable
     assert "Permission denied" in result
     assert "Using browser tools is only allowed for admin users" in result
     assert "User's ID is: user-1" in result
+
+
+@pytest.mark.asyncio
+async def test_computer_browser_open_keeps_one_url_and_rechecks_permissions(monkeypatch):
+    import shlex
+
+    context = _make_run_context(require_admin=False)
+    provider = SimpleNamespace(browser=_FakeBrowser(), capabilities=("browser",))
+    boot = AsyncMock(return_value=provider)
+    monkeypatch.setattr(util, "get_booter", boot)
+
+    browser = util.computer_for_context(context).browser
+    boot.assert_not_awaited()
+    url = "https://example.com/search?q=one+two&name=O'Neil"
+    result = await browser.open(url)
+    assert shlex.split(result["cmd"]) == ["open", url]
+
+    context.context.context.get_config = lambda umo: {
+        "provider_settings": {"computer_use_require_admin": True}
+    }
+    with pytest.raises(PermissionError, match="Using browser tools"):
+        await browser.open(url)
+    boot.assert_awaited_once()

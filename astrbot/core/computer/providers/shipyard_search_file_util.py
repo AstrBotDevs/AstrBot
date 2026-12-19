@@ -3,7 +3,7 @@ from __future__ import annotations
 import shlex
 from typing import Any
 
-from ..olayer import ShellComponent
+from ..components import ShellComponent
 
 _MAX_SEARCH_LINE_COLUMNS = 1000
 
