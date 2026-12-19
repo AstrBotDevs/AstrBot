@@ -113,6 +113,7 @@ async def call_event_hook(
     handlers = star_handlers_registry.get_handlers_by_event_type(
         hook_type,
         plugins_name=event.plugins_name,
+        priority_overrides=getattr(event, "handler_priority_overrides", None),
     )
     if handlers and context_observer is not None:
         context_observer("unknown")

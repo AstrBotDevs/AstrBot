@@ -11,6 +11,72 @@ from .star import star_map
 T = TypeVar("T", bound="StarHandlerMetadata")
 
 
+def _parse_int_field(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    return None
+
+
+def sort_handlers_with_overrides(
+    handlers: list[StarHandlerMetadata],
+    priority_overrides: dict[str, Any] | None,
+) -> list[StarHandlerMetadata]:
+    """Sort handlers stably using per-profile sparse priority overrides.
+
+    Only non-reserved handlers explicitly present in ``priority_overrides`` have
+    their priority or same-tier ``sub_order`` overridden. Returns ``handlers``
+    unchanged when no overrides match.
+
+    Args:
+        handlers: Candidate handlers already ordered by default priority.
+        priority_overrides: Sparse mapping of ``handler_full_name`` to
+            ``{"priority": int, "sub_order": int}`` override entries.
+
+    Returns:
+        Handlers sorted by ``(-effective_priority, -sub_order, base_idx)``.
+    """
+    if not priority_overrides or not isinstance(priority_overrides, dict):
+        return handlers
+    if len(handlers) <= 1:
+        return handlers
+
+    has_match = False
+    for handler in handlers:
+        if handler.handler_full_name in priority_overrides:
+            has_match = True
+            break
+    if not has_match:
+        return handlers
+
+    indexed: list[tuple[tuple[int, int, int], StarHandlerMetadata]] = []
+    for base_idx, handler in enumerate(handlers):
+        default_priority = _parse_int_field(handler.extras_configs.get("priority", 0))
+        if default_priority is None:
+            default_priority = 0
+
+        effective_priority = default_priority
+        sub_order = 0
+
+        plugin = star_map.get(handler.handler_module_path)
+        is_reserved = bool(plugin and plugin.reserved)
+        if not is_reserved:
+            raw_override = priority_overrides.get(handler.handler_full_name)
+            if isinstance(raw_override, dict):
+                override_priority = _parse_int_field(raw_override.get("priority"))
+                if override_priority is not None:
+                    effective_priority = override_priority
+                override_sub_order = _parse_int_field(raw_override.get("sub_order"))
+                if override_sub_order is not None:
+                    sub_order = override_sub_order
+
+        indexed.append(((-effective_priority, -sub_order, base_idx), handler))
+
+    indexed.sort(key=lambda item: item[0])
+    return [handler for _, handler in indexed]
+
+
 class StarHandlerRegistry(Generic[T]):
     def __init__(self) -> None:
         self.star_handlers_map: dict[str, StarHandlerMetadata] = {}
@@ -35,6 +101,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnAstrBotLoadedEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -43,6 +110,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnPlatformLoadedEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -51,6 +119,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.AdapterMessageEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[
         StarHandlerMetadata[Callable[..., Awaitable[Any] | AsyncGenerator[Any]]]
     ]: ...
@@ -61,6 +130,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnLLMRequestEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -69,6 +139,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnLLMResponseEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -77,6 +148,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnAgentBeginEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -85,6 +157,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnAgentDoneEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -93,6 +166,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnDecoratingResultEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -101,6 +175,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnCallingFuncToolEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[
         StarHandlerMetadata[Callable[..., Awaitable[Any] | AsyncGenerator[Any]]]
     ]: ...
@@ -111,6 +186,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnAfterMessageSentEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -119,6 +195,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnPluginErrorEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -127,6 +204,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnPluginLoadedEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -135,6 +213,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: Literal[EventType.OnPluginUnloadedEvent],
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata[Callable[..., Awaitable[Any]]]]: ...
 
     @overload
@@ -143,6 +222,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: EventType,
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[
         StarHandlerMetadata[Callable[..., Awaitable[Any] | AsyncGenerator[Any]]]
     ]: ...
@@ -152,6 +232,7 @@ class StarHandlerRegistry(Generic[T]):
         event_type: EventType,
         only_activated=True,
         plugins_name: list[str] | None = None,
+        priority_overrides: dict[str, Any] | None = None,
     ) -> list[StarHandlerMetadata]:
         handlers = []
         for handler in self._handlers:
@@ -183,7 +264,7 @@ class StarHandlerRegistry(Generic[T]):
                 ):
                     continue
             handlers.append(handler)
-        return handlers
+        return sort_handlers_with_overrides(handlers, priority_overrides)
 
     def get_handler_by_full_name(self, full_name: str) -> StarHandlerMetadata | None:
         return self.star_handlers_map.get(full_name, None)

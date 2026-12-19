@@ -167,6 +167,8 @@ class AstrMessageEvent(abc.ABC):
 
         self.plugins_name: list[str] | None = None
         """该事件启用的插件名称列表。None 表示所有插件都启用。空列表表示没有启用任何插件。"""
+        self.handler_priority_overrides: dict[str, dict[str, int]] | None = None
+        """当前配置生效的插件 Handler 稀疏优先级覆盖表。"""
 
         # back_compability
         self.platform = platform_meta
