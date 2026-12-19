@@ -652,6 +652,59 @@ class FunctionToolManager:
         connect_done = asyncio.Event()
         connect_error: BaseException | None = None
 
+        async def register_tools(tools) -> None:
+            # Validate the whole catalog before replacing this server's tools.
+            registered_tools = [
+                MCPTool(
+                    mcp_tool=tool,
+                    mcp_client=mcp_client,
+                    mcp_server_name=name,
+                )
+                for tool in tools
+            ]
+            inactive_names = (
+                await legacy_setting("inactivated_llm_tools", [])
+                if registered_tools
+                else []
+            )
+            settings = await global_settings() if registered_tools else {}
+            for tool in registered_tools:
+                tool.active = settings.get(tool_ref(tool).key, {}).get(
+                    "enabled", tool.name not in inactive_names
+                )
+            if (
+                shutdown_event.is_set()
+                or self.mcp_client_dict.get(name) is not mcp_client
+            ):
+                return
+            existing = []
+            previous = {}
+            for tool in self.func_list:
+                if isinstance(tool, MCPTool) and tool.mcp_server_name == name:
+                    if tool.mcp_client is mcp_client:
+                        previous[tool.mcp_tool.name] = tool
+                else:
+                    existing.append(tool)
+            used_names = {tool.name for tool in existing}
+            for tool in registered_tools:
+                if tool.name in used_names:
+                    raise MCPInitError(
+                        f"MCP server {name!r} has a duplicate tool name {tool.name!r}."
+                    )
+                used_names.add(tool.name)
+            # A dashboard toggle may still be persisting a change to an existing
+            # tool. Keep its identity and active state across catalog refreshes.
+            for tool in registered_tools:
+                current = previous.get(tool.mcp_tool.name)
+                if current is not None:
+                    current.mcp_tool = tool.mcp_tool
+                    current.description = tool.description
+                    current.parameters = tool.parameters
+                existing.append(current if current is not None else tool)
+            self.func_list = existing
+
+        mcp_client.on_tools_changed = register_tools
+
         async def connect_and_lifecycle() -> None:
             # Single task that handles connect, lifecycle, and cleanup.
 
@@ -659,41 +712,6 @@ class FunctionToolManager:
             try:
                 await mcp_client.connect_to_server(cfg, name)
                 await mcp_client.list_tools_and_save()
-                # Register tools. Build every tool before touching func_list so
-                # a rejected tool schema leaves the previous registration
-                # intact. Failures are routed through connect_error instead of
-                # letting this task die silently and hitting the timeout.
-                registered_tools = [
-                    MCPTool(
-                        mcp_tool=tool,
-                        mcp_client=mcp_client,
-                        mcp_server_name=name,
-                    )
-                    for tool in mcp_client.tools
-                ]
-                inactive_names = (
-                    await legacy_setting("inactivated_llm_tools", [])
-                    if registered_tools
-                    else []
-                )
-                settings = await global_settings() if registered_tools else {}
-                for tool in registered_tools:
-                    tool.active = settings.get(tool_ref(tool).key, {}).get(
-                        "enabled", tool.name not in inactive_names
-                    )
-                existing = [
-                    tool
-                    for tool in self.func_list
-                    if not (isinstance(tool, MCPTool) and tool.mcp_server_name == name)
-                ]
-                used_names = {tool.name for tool in existing}
-                for tool in registered_tools:
-                    if tool.name in used_names:
-                        raise MCPInitError(
-                            f"MCP server {name!r} has a duplicate tool name {tool.name!r}."
-                        )
-                    used_names.add(tool.name)
-                self.func_list = [*existing, *registered_tools]
             except asyncio.CancelledError:
                 # cleanup on cancellation
                 try:
