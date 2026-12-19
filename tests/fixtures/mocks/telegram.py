@@ -13,6 +13,10 @@ class MockTelegramNetworkError(Exception):
     """Mock telegram.error.NetworkError used in tests."""
 
 
+class MockTelegramTimedOut(MockTelegramNetworkError):
+    """Mock telegram.error.TimedOut used in tests."""
+
+
 class MockTelegramForbidden(Exception):
     """Mock telegram.error.Forbidden used in tests."""
 
@@ -45,6 +49,7 @@ def create_mock_telegram_modules():
     mock_telegram.error.Forbidden = MockTelegramForbidden
     mock_telegram.error.InvalidToken = MockTelegramInvalidToken
     mock_telegram.error.NetworkError = MockTelegramNetworkError
+    mock_telegram.error.TimedOut = MockTelegramTimedOut
     mock_telegram.ReactionTypeCustomEmoji = MagicMock
     mock_telegram.ReactionTypeEmoji = MagicMock
 
