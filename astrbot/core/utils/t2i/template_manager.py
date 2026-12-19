@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_path
@@ -136,7 +137,13 @@ class TemplateManager:
 
             content_hash = hashlib.sha256(content.encode()).hexdigest()
             if content_hash in legacy_hashes:
-                shutil.copyfile(src, dst)
+                with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as tmp:
+                    temp_path = Path(tmp.name)
+                try:
+                    shutil.copyfile(src, temp_path)
+                    os.replace(temp_path, dst)
+                finally:
+                    temp_path.unlink(missing_ok=True)
                 logger.info("Updated unmodified core T2I template: %s", filename)
 
     def _get_user_template_path(self, name: str) -> str:
