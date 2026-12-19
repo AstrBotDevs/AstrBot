@@ -486,7 +486,6 @@ async def test_upload_document_skips_rollback_after_metadata_commit(
     helper.vec_db.delete_documents = AsyncMock()
     helper.kb_db.update_kb_stats = AsyncMock(side_effect=RuntimeError("stats fail"))
     helper.refresh_kb = AsyncMock()
-    helper.refresh_document = AsyncMock()
 
     session = _session_with_begin()
     helper.kb_db.get_db = _successful_get_db(session)
