@@ -11,6 +11,7 @@ import pytest_asyncio
 from mcp import Tool
 from mcp.server import NotificationOptions, Server
 from mcp.shared.memory import create_client_server_memory_streams
+from mcp.types import TextContent
 
 from astrbot.core.agent import mcp_client
 from astrbot.core.astr_agent_runtime.computer.booters.local import LocalShellComponent
@@ -956,8 +957,15 @@ async def mcp_runtime(monkeypatch):
     server = Server("demo")
     remote = SimpleNamespace(
         tools=[Tool(name="search", inputSchema={})],
+        calls=[],
         config={"url": "https://example.com/mcp", "transport": "streamable_http"},
     )
+
+    @server.call_tool()
+    async def call_tool(name, arguments):
+        # A server may still accept names it no longer advertises.
+        remote.calls.append(name)
+        return [TextContent(type="text", text=name)]
 
     @server.list_tools()
     async def list_tools():
@@ -992,9 +1000,24 @@ async def mcp_runtime(monkeypatch):
         await manager.disable_mcp_server(timeout=5)
 
 
+@pytest.fixture
+def mcp_call_context(monkeypatch):
+    monkeypatch.setattr(ftm.sp, "get_async", AsyncMock(return_value={}))
+    return SimpleNamespace(
+        context=SimpleNamespace(
+            event=SimpleNamespace(unified_msg_origin="test:GroupMessage:room"),
+            context=SimpleNamespace(get_config=lambda umo: {}),
+        ),
+        tool_call_timeout=5,
+    )
+
+
 @pytest.mark.asyncio
-async def test_mcp_reconnect_and_notifications_update_agent_tools(mcp_runtime):
+async def test_mcp_reconnect_and_notifications_update_agent_tools(
+    mcp_runtime, mcp_call_context
+):
     manager, remote = mcp_runtime
+    (search,) = manager.get_registered_tools()
     client = manager.mcp_client_dict["demo"]
     remote.tools.append(Tool(name="fetch", inputSchema={}))
     await client._reconnect()
@@ -1003,6 +1026,9 @@ async def test_mcp_reconnect_and_notifications_update_agent_tools(mcp_runtime):
         "mcp__demo__search",
         "mcp__demo__fetch",
     }
+    assert not (await search.call(mcp_call_context)).isError
+    previous_fetch = manager.get_func("mcp__demo__fetch")
+    assert previous_fetch is not None
 
     # Waiting for tools/list inside the SDK's receive loop would deadlock here.
     session = client.session
@@ -1016,6 +1042,51 @@ async def test_mcp_reconnect_and_notifications_update_agent_tools(mcp_runtime):
     (tool,) = manager.get_registered_tools()
     assert tool.name == "mcp__demo__fetch"
     assert tool.parameters == {"type": "object"}
+    assert (await search.call(mcp_call_context)).isError
+    assert (await previous_fetch.call(mcp_call_context)).isError
+    assert not (await tool.call(mcp_call_context)).isError
+    assert remote.calls == ["search", "fetch"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_retained_tools_follow_successful_refreshes(
+    mcp_runtime, mcp_call_context
+):
+    manager, remote = mcp_runtime
+    (old,) = manager.get_registered_tools()
+    original = remote.tools[0]
+    remote.tools = [original, original]
+    with pytest.raises(ftm.MCPInitError, match="duplicate"):
+        await manager.refresh_mcp_server("demo")
+    assert not (await old.call(mcp_call_context)).isError
+
+    remote.tools = []
+    await manager.refresh_mcp_server("demo")
+    assert (await old.call(mcp_call_context)).isError
+    remote.tools = [original]
+    await manager.refresh_mcp_server("demo")
+    assert (await old.call(mcp_call_context)).isError
+    (current,) = manager.get_registered_tools()
+    assert not (await current.call(mcp_call_context)).isError
+
+    await manager.disable_mcp_server("demo")
+    assert (await old.call(mcp_call_context)).isError
+    assert (await current.call(mcp_call_context)).isError
+    assert remote.calls == ["search", "search"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_retry_rechecks_tool_after_reconnect(
+    mcp_runtime, mcp_call_context, monkeypatch
+):
+    manager, remote = mcp_runtime
+    (search,) = manager.get_registered_tools()
+    client = manager.mcp_client_dict["demo"]
+    remote.tools = [Tool(name="fetch", inputSchema={})]
+    monkeypatch.setattr(client.session, "call_tool", AsyncMock(side_effect=TimeoutError))
+    assert (await search.call(mcp_call_context)).isError
+    assert client.tools == remote.tools
+    assert not remote.calls
 
 
 @pytest.mark.asyncio

@@ -700,9 +700,11 @@ class FunctionToolManager:
                 raise ValueError(f"MCP server {name!r} changed during tool discovery")
 
             existing = []
+            previous: dict[str, MCPTool] = {}
             position = None
             for tool in self.func_list:
                 if isinstance(tool, MCPTool) and tool.mcp_server_name == name:
+                    previous[tool.name] = tool
                     if position is None:
                         position = len(existing)
                 else:
@@ -717,6 +719,20 @@ class FunctionToolManager:
                 tool.active = settings.get(tool_ref(tool).key, {}).get(
                     "enabled", tool.name not in inactive_names
                 )
+
+            # Only retire old references once the entire replacement is valid.
+            # An unchanged tool must survive the reconnect that retries its call.
+            for index, tool in enumerate(registered_tools):
+                old = previous.get(tool.name)
+                if (
+                    old is not None
+                    and old.mcp_client is mcp_client
+                    and old.mcp_tool == tool.mcp_tool
+                ):
+                    old.active = tool.active
+                    registered_tools[index] = previous.pop(tool.name)
+            for old in previous.values():
+                old.retired = True
             if position is None:
                 position = len(existing)
             existing[position:position] = registered_tools

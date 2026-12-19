@@ -605,6 +605,7 @@ class MCPClient:
 
         self._mcp_server_config = mcp_server_config
         self._server_name = name
+        self.active = True
 
         max_attempts = 1 if self._reconnecting else 2
         for attempt in range(max_attempts):
@@ -845,6 +846,8 @@ class MCPClient:
             Exception: raised when reconnection fails
         """
         async with self._reconnect_lock:
+            if not self.active:
+                return
             if self._reconnecting:
                 logger.debug(
                     f"MCP Client {self._server_name} is already reconnecting, skipping"
@@ -889,6 +892,8 @@ class MCPClient:
         tool_name: str,
         arguments: dict,
         read_timeout_seconds: timedelta,
+        *,
+        tool: "MCPTool | None" = None,
     ) -> mcp.types.CallToolResult:
         """Call MCP tool with automatic reconnection on failure, max 2 retries.
 
@@ -896,6 +901,7 @@ class MCPClient:
             tool_name: tool name
             arguments: tool arguments
             read_timeout_seconds: read timeout
+            tool: Registration to recheck before dispatch and after reconnecting.
 
         Returns:
             MCP tool call result
@@ -906,7 +912,14 @@ class MCPClient:
         """
         last_reconnectable: BaseException | None = None
 
+        def unavailable() -> bool:
+            return not self.active or (
+                tool is not None and (tool.retired or not tool.active)
+            )
+
         async def _reconnect_before_retry(retry_state: RetryCallState) -> None:
+            if unavailable():
+                return
             # Log, then reconnect outside the retry predicate so that a failing
             # reconnect never masquerades as a retryable tool error.
             before_sleep_log(logger, logging.WARNING)(retry_state)
@@ -926,6 +939,13 @@ class MCPClient:
         )
         async def _call_with_retry():
             nonlocal last_reconnectable
+            if unavailable():
+                return mcp.types.CallToolResult(
+                    isError=True,
+                    content=[
+                        mcp.types.TextContent(type="text", text="MCP tool unavailable.")
+                    ],
+                )
             if not self.session:
                 # The session disappeared (e.g. a failed reconnect cleared it).
                 # Surface the original tool error instead of a bare ValueError.
@@ -944,7 +964,7 @@ class MCPClient:
                     last_reconnectable = exc
                 raise
 
-        if not self.session:
+        if not self.session and not unavailable():
             # A previous call may have exhausted its retry after clearing the
             # session. Try one reconnect before rejecting the next tool call.
             try:
@@ -959,6 +979,7 @@ class MCPClient:
     async def cleanup(self) -> None:
         """Clean up resources by cancelling the connection owner task."""
         # Invalidate in-flight discovery and retries held by old tool wrappers.
+        self.active = False
         self.session = None
         self._mcp_server_config = None
         self.on_tools_changed = None
@@ -1028,6 +1049,8 @@ class MCPTool(FunctionTool, Generic[TContext]):
         self.mcp_tool = mcp_tool
         self.mcp_client = mcp_client
         self.mcp_server_name = mcp_server_name
+        # Unlike the user-controlled active flag, retirement is permanent.
+        self.retired = False
 
     async def call(
         self, context: ContextWrapper[TContext], **kwargs
@@ -1036,4 +1059,5 @@ class MCPTool(FunctionTool, Generic[TContext]):
             tool_name=self.mcp_tool.name,
             arguments=kwargs,
             read_timeout_seconds=timedelta(seconds=context.tool_call_timeout),
+            tool=self,
         )
