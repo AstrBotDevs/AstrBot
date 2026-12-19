@@ -60,7 +60,6 @@ from astrbot.core import astrbot_config, file_token_service, logger
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.io import download_file
 from astrbot.core.utils.media_utils import (
-    EventMedia,
     MediaResolver,
     file_uri_to_path,
     is_file_uri,
@@ -1062,7 +1061,7 @@ class File(BaseMessageComponent):
         from astrbot.core.platform.astr_message_event import current_message_event
 
         event = current_message_event.get()
-        if (EventMedia, self.url) in getattr(event, "_temporary_resources", {}):
+        if event is not None and event._media.get(self.url) is not None:
             self.file_ = await MediaResolver(
                 self.url,
                 media_type="file",

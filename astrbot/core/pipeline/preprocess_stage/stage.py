@@ -12,7 +12,6 @@ from astrbot.core.platform.astr_message_event import (
 )
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from astrbot.core.utils.media_utils import (
-    EventMedia,
     describe_media_ref,
     detect_image_mime_type_async,
     file_uri_to_path,
@@ -20,7 +19,6 @@ from astrbot.core.utils.media_utils import (
 )
 
 from ..context import PipelineContext
-from ..context_utils import prepare_handler_media
 from ..stage import Stage, register_stage
 
 
@@ -64,8 +62,9 @@ class PreProcessStage(Stage):
         except OSError:
             return False
 
+    @classmethod
     async def _normalize_image_component(
-        self,
+        cls,
         event: AstrMessageEvent,
         component: Image,
     ) -> None:
@@ -76,11 +75,11 @@ class PreProcessStage(Stage):
         try:
             image_path = await component.convert_to_file_path()
             materialized = (
-                not self._is_existing_local_image_ref(media_ref)
+                not cls._is_existing_local_image_ref(media_ref)
                 and Path(image_path).is_file()
             )
             if materialized:
-                self._track_temp_media(event, image_path)
+                cls._track_temp_media(event, image_path)
                 detected_mime_type = await detect_image_mime_type_async(
                     image_path,
                     default_mime_type=None,
@@ -101,7 +100,8 @@ class PreProcessStage(Stage):
         if current_message_event.get() is not event:
             event.untrack_temporary_local_file(image_path)
 
-    async def _localize_for_handlers(self, event: AstrMessageEvent) -> None:
+    @classmethod
+    async def localize_for_handlers(cls, event: AstrMessageEvent) -> None:
         """Expose the same local media fields native plugins have always seen.
 
         Args:
@@ -116,13 +116,13 @@ class PreProcessStage(Stage):
                         path = await component.convert_to_file_path()
                         # Scoped resolution already tracks only the files it creates.
                         if current_message_event.get() is not event:
-                            self._track_temp_media(event, path)
+                            cls._track_temp_media(event, path)
                         component.file = component.path = path
                     except Exception as exc:
                         logger.warning("Voice processing failed: %s", exc)
                 elif isinstance(component, Image):
                     try:
-                        await self._normalize_image_component(event, component)
+                        await cls._normalize_image_component(event, component)
                     except Exception as exc:
                         logger.warning(
                             "Image processing failed for %s: %s",
@@ -211,18 +211,15 @@ class PreProcessStage(Stage):
                         continue
                     if source:
                         try:
-                            EventMedia.register(event, source)
+                            event._media.register(source)
                         except ValueError as exc:
                             logger.warning("Unable to register media: %s", exc)
                     needs_local_paths |= isinstance(component, Image | Record)
             if needs_local_paths:
-                event._temporary_resources[prepare_handler_media] = (
-                    asyncio.Lock(),
-                    self._localize_for_handlers,
-                )
+                event._media.pending_localization = asyncio.Lock()
         else:
             # Direct callers outside the pipeline do not have an event owner.
-            await self._localize_for_handlers(event)
+            await self.localize_for_handlers(event)
 
         # STT
         if (

@@ -8,6 +8,7 @@ from astrbot.core.message.message_event_result import CommandResult, MessageEven
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
+from astrbot.core.utils.media_utils import EventMediaStore
 from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
 
 
@@ -18,14 +19,18 @@ async def prepare_handler_media(event: AstrMessageEvent) -> None:
         event: Event with optional deferred preprocessing. Parallel tools may be
             the first consumers of the same event.
     """
-    resources = getattr(event, "_temporary_resources", None)
-    if not isinstance(resources, dict) or prepare_handler_media not in resources:
+    media = getattr(event, "_media", None)
+    if not isinstance(media, EventMediaStore) or media.pending_localization is None:
         return
-    lock, prepare = resources[prepare_handler_media]
+
+    # PipelineContext imports the handler utilities during stage registration.
+    from .preprocess_stage.stage import PreProcessStage
+
+    lock = media.pending_localization
     async with lock:
-        if prepare_handler_media in resources:
-            await prepare(event)
-            resources.pop(prepare_handler_media, None)
+        if media.pending_localization is lock:
+            await PreProcessStage.localize_for_handlers(event)
+            media.pending_localization = None
 
 
 async def call_handler(
