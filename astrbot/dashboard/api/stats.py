@@ -52,14 +52,21 @@ def _parse_int(value: object, default: int, name: str) -> int:
         raise ApiError(f"{name} must be an integer") from exc
 
 
+def _parse_optional_int(value: object, name: str) -> int | None:
+    if value is None or value == "":
+        return None
+    return _parse_int(value, 0, name)
+
+
 @router.get("/stats")
 async def get_stats(
     offset_sec: int = Query(default=86400),
     sections: str | None = Query(default=None),
+    end_ts: int | None = Query(default=None),
     _auth: AuthContext = Depends(require_system_scope),
     service: StatService = Depends(get_service),
 ):
-    return await _run(service.get_stat(offset_sec, sections=sections))
+    return await _run(service.get_stat(offset_sec, sections=sections, end_ts=end_ts))
 
 
 @router.get("/stats/provider-tokens")
@@ -189,11 +196,16 @@ async def restart_system(
 async def get_dashboard_stats(
     offset_sec: int | None = Query(default=86400),
     sections: str | None = Query(default=None),
+    end_ts: int | None = Query(default=None),
     _username: str = Depends(require_dashboard_user),
     service: StatService = Depends(get_service),
 ):
     return await _run(
-        service.get_stat(_parse_int(offset_sec, 86400, "offset_sec"), sections=sections)
+        service.get_stat(
+            _parse_int(offset_sec, 86400, "offset_sec"),
+            sections=sections,
+            end_ts=_parse_optional_int(end_ts, "end_ts"),
+        )
     )
 
 
