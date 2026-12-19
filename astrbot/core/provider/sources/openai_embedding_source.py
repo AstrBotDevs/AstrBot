@@ -35,7 +35,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             logger.info(f"[OpenAI Embedding] {provider_id} Using proxy: {proxy}")
             http_client = httpx.AsyncClient(proxy=proxy)
         api_base = _normalize_api_base(
-            provider_config.get("embedding_api_base", "https://api.openai.com/v1")
+            provider_config.get("embedding_api_base") or "https://api.openai.com/v1"
         )
         logger.info(f"[OpenAI Embedding] {provider_id} Using API Base: {api_base}")
         self.client = AsyncOpenAI(
@@ -45,7 +45,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             timeout=int(provider_config.get("timeout", 20)),
             http_client=http_client,
         )
-        self.model = provider_config.get("embedding_model", "text-embedding-3-small")
+        self.model = provider_config.get("embedding_model") or "text-embedding-3-small"
 
     async def get_embedding(self, text: str) -> list[float]:
         """获取文本的嵌入"""
