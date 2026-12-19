@@ -147,3 +147,42 @@ def test_initialize_user_templates_migrates_only_unmodified_defaults(
     template_manager.TemplateManager()
 
     assert (user_dir / "base.html").read_text(encoding="utf-8") == expected_content
+
+
+@pytest.mark.parametrize("failure", ["copy", "replace"])
+def test_interrupted_migration_keeps_legacy_template_for_retry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str
+) -> None:
+    manager = template_manager.TemplateManager.__new__(template_manager.TemplateManager)
+    builtin = tmp_path / "builtin"
+    builtin.mkdir()
+    manager.builtin_template_dir = str(builtin)
+    manager.user_template_dir = str(tmp_path)
+    dst = tmp_path / "base.html"
+    dst.write_bytes(LEGACY_TEMPLATE.encode())
+    (builtin / dst.name).write_bytes(CURRENT_TEMPLATE.encode())
+    legacy_hash = hashlib.sha256(LEGACY_TEMPLATE.encode()).hexdigest()
+    monkeypatch.setattr(
+        template_manager, "_LEGACY_CORE_TEMPLATE_HASHES", {dst.name: {legacy_hash}}
+    )
+
+    def interrupt(src: Path, target: Path) -> None:
+        if failure == "copy":
+            target.write_bytes(b"partial")
+        else:
+            assert src.parent == dst.parent
+            assert src.read_bytes() == CURRENT_TEMPLATE.encode()
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        if failure == "copy":
+            patch.setattr(template_manager.shutil, "copyfile", interrupt)
+        else:
+            patch.setattr(template_manager.os, "replace", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            manager._initialize_user_templates()
+
+    assert dst.read_bytes() == LEGACY_TEMPLATE.encode()
+    assert set(tmp_path.iterdir()) == {builtin, dst}
+    manager._initialize_user_templates()
+    assert dst.read_bytes() == CURRENT_TEMPLATE.encode()

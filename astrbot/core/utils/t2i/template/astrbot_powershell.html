@@ -183,6 +183,14 @@
       const contentElement = document.getElementById("content");
       const source = document.getElementById("markdown-source").value;
 
+      // Keep the reply readable when the Markdown parser CDN is unavailable.
+      if (typeof window.marked?.parse !== "function") {
+        contentElement.style.whiteSpace = "pre-wrap";
+        contentElement.style.overflowWrap = "anywhere";
+        contentElement.textContent = source;
+        return;
+      }
+
       marked.use({
         hooks: {
           emStrongMask(src) {
