@@ -1028,17 +1028,18 @@ async def test_mcp_notification_retries_transient_failure(mcp_runtime, monkeypat
     async def list_tools():
         nonlocal attempts
         attempts += 1
-        if attempts == 1:
+        if attempts <= 3:
             raise TimeoutError
         return await original()
 
+    monkeypatch.setattr(mcp_client, "_TOOL_REFRESH_INITIAL_DELAY", 0.01)
     monkeypatch.setattr(client.session, "list_tools", list_tools)
     remote.tools = [Tool(name="fetch", inputSchema={})]
     await remote.session.send_tool_list_changed()
     async with asyncio.timeout(4):
         while manager.get_func("mcp__demo__fetch") is None:
             await asyncio.sleep(0.01)
-    assert attempts == 2
+    assert attempts == 4
     assert client.tools == remote.tools
     assert manager.get_func("mcp__demo__search") is None
 

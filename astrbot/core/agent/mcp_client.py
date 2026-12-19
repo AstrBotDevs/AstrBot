@@ -98,6 +98,8 @@ _DENIED_DOCKER_ARGS = frozenset(
     }
 )
 _STDIO_ALLOWLIST_ENV = "ASTRBOT_MCP_STDIO_ALLOWED_COMMANDS"
+_TOOL_REFRESH_INITIAL_DELAY = 1.0
+_TOOL_REFRESH_MAX_DELAY = 60.0
 _MCP_RECONNECT_ERROR_MESSAGES = (
     "session terminated",
     "session was terminated",
@@ -516,22 +518,32 @@ class MCPClient:
             tools_changed.clear()
             while True:
                 await tools_changed.wait()
-                # A server may send only one notification. Retry briefly, allowing
-                # another notification to wake us early during backoff.
-                for delay in (0, 1, 2):
-                    if delay:
-                        with suppress(TimeoutError):
-                            await asyncio.wait_for(tools_changed.wait(), timeout=delay)
+                # The server may only notify once. Keep retrying until a valid
+                # list is published or the connection owner is cancelled.
+                delay = _TOOL_REFRESH_INITIAL_DELAY
+                while True:
                     tools_changed.clear()
                     try:
                         await self.refresh_tools()
                         break
                     except Exception as exc:
                         logger.warning(
-                            "Failed to refresh MCP tools for %s (%s). Keeping the previous list.",
+                            "Failed to refresh MCP tools for %s (%s). Retrying in %s s.",
                             name,
                             type(exc).__name__,
+                            delay,
                         )
+                    previous = self.tools
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(tools_changed.wait(), timeout=delay)
+                    # A manual refresh may have replaced the list during backoff.
+                    if self.tools is not previous:
+                        break
+                    delay = (
+                        _TOOL_REFRESH_INITIAL_DELAY
+                        if tools_changed.is_set()
+                        else min(_TOOL_REFRESH_MAX_DELAY, delay * 2)
+                    )
         finally:
             try:
                 await stack.aclose()
