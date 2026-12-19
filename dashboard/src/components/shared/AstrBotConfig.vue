@@ -355,6 +355,7 @@ function toggleSection() {
               <TemplateListEditor
                 v-model="iterable[key]"
                 :templates="metadata[metadataKey].items[key]?.templates || {}"
+                :readonly="Boolean(metadata[metadataKey].items[key]?.readonly)"
                 :plugin-name="pluginName"
                 :plugin-i18n="pluginI18n"
                 :config-path="getItemPath(key)"
@@ -479,6 +480,7 @@ function toggleSection() {
               v-if="metadata[metadataKey]?.type === 'template_list' && !metadata[metadataKey]?.invisible"
               v-model="iterable[metadataKey]"
               :templates="metadata[metadataKey]?.templates || {}"
+              :readonly="Boolean(metadata[metadataKey]?.readonly)"
               :plugin-name="pluginName"
               :plugin-i18n="pluginI18n"
               :config-path="getItemPath(metadataKey)"
