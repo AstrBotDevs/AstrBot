@@ -85,6 +85,9 @@ const {
   totalPages,
   paginatedPlugins,
   updatableExtensions,
+  savingUpdateReminders,
+  isSavingUpdateReminder,
+  toggleUpdateReminder,
   toast,
   getExtensions,
   reloadFailedPlugin,
@@ -165,7 +168,8 @@ const sortedInstalledPlugins = computed(() => {
 
   // Plugins with an available update lead the grid, then the user's pins.
   return [...filteredPlugins.value].sort((a, b) => {
-    const updateDiff = Number(!a?.has_update) - Number(!b?.has_update);
+    const updateDiff = Number(Boolean(b?.has_update && !b?.update_reminder_ignored)) -
+      Number(Boolean(a?.has_update && !a?.update_reminder_ignored));
     if (updateDiff !== 0) {
       return updateDiff;
     }
@@ -301,7 +305,7 @@ const togglePinnedExtension = (extension) => {
               </td>
               <td class="text-right">
                 <v-btn
-                  v-if="plugin.has_update"
+                  v-if="plugin.has_update && !plugin.update_reminder_ignored"
                   size="small"
                   variant="tonal"
                   color="primary"
@@ -310,6 +314,17 @@ const togglePinnedExtension = (extension) => {
                   @click="updateExtension(plugin.name, { failedDirName: plugin.root_dir_name })"
                 >
                   {{ tm("buttons.update") }}
+                </v-btn>
+                <v-btn
+                  v-if="plugin.update_reminder_ignored && !plugin.reserved"
+                  size="small"
+                  variant="tonal"
+                  class="mr-2"
+                  prepend-icon="mdi-bell-outline"
+                  :disabled="isSavingUpdateReminder(plugin) || updatingAll"
+                  @click="toggleUpdateReminder(plugin)"
+                >
+                  {{ tm("card.actions.restoreUpdateReminder") }}
                 </v-btn>
                 <v-btn
                   size="small"
@@ -363,6 +378,7 @@ const togglePinnedExtension = (extension) => {
             <ExtensionCard
               :extension="extension"
               :is-pinned="isPinnedExtension(extension)"
+              :saving-update-reminder="isSavingUpdateReminder(extension) || updatingAll"
               @click="openPluginDetail(extension)"
               @toggle-pin="togglePinnedExtension(extension)"
               @configure="openExtensionConfig(extension.name)"
@@ -379,6 +395,7 @@ const togglePinnedExtension = (extension) => {
                   ? reloadFailedPlugin(extension.root_dir_name)
                   : reloadPlugin(extension.name)
               "
+              @toggle-update-reminder="toggleUpdateReminder"
               @toggle-activation="
                 extension.activated ? pluginOff(extension) : pluginOn(extension)
               "
@@ -559,6 +576,7 @@ const togglePinnedExtension = (extension) => {
           size="x-large"
           variant="elevated"
           class="update-all-fab"
+          :disabled="savingUpdateReminders.size > 0"
           :loading="updatingAll"
           @click="showUpdateAllConfirm"
         />
