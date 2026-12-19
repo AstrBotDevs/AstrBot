@@ -7,7 +7,7 @@ import os
 import re
 import sys
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from datetime import timedelta
 from pathlib import Path, PureWindowsPath
 from typing import Any, Generic
@@ -516,19 +516,22 @@ class MCPClient:
             tools_changed.clear()
             while True:
                 await tools_changed.wait()
-                tools_changed.clear()
-                try:
-                    # In particular, stdio has no default session deadline.
-                    async with asyncio.timeout(
-                        mcp_server_config.get("session_read_timeout", 60)
-                    ):
-                        await self.list_tools_and_save()
-                except Exception as exc:
-                    logger.warning(
-                        "Failed to refresh MCP tools for %s (%s). Keeping the previous list.",
-                        name,
-                        type(exc).__name__,
-                    )
+                # A server may send only one notification. Retry briefly, allowing
+                # another notification to wake us early during backoff.
+                for delay in (0, 1, 2):
+                    if delay:
+                        with suppress(TimeoutError):
+                            await asyncio.wait_for(tools_changed.wait(), timeout=delay)
+                    tools_changed.clear()
+                    try:
+                        await self.refresh_tools()
+                        break
+                    except Exception as exc:
+                        logger.warning(
+                            "Failed to refresh MCP tools for %s (%s). Keeping the previous list.",
+                            name,
+                            type(exc).__name__,
+                        )
         finally:
             try:
                 await stack.aclose()
@@ -650,11 +653,16 @@ class MCPClient:
             ):
                 tools_changed.set()
 
+        def record_log(line: str) -> None:
+            # Stdio servers can be very chatty. Bound the dashboard history.
+            self.server_errlogs.append(line[:4096])
+            del self.server_errlogs[:-100]
+
         async def logging_callback(
             params: mcp.types.LoggingMessageNotificationParams,
         ) -> None:
             if params.level in ("warning", "error", "critical", "alert", "emergency"):
-                self.server_errlogs.append(f"[{params.level.upper()}] {params.data}")
+                record_log(f"[{params.level.upper()}] {params.data}")
 
         read_timeout = None
         if "url" in cfg:
@@ -749,6 +757,7 @@ class MCPClient:
                 level=logging.INFO,
                 logger=logger,
                 identifier=f"MCPServer-{name}",
+                callback=record_log,
             )
             self.exit_stack.callback(errlog.close)
             read_s, write_s = await self.exit_stack.enter_async_context(
@@ -770,6 +779,12 @@ class MCPClient:
         # Manual refresh must not issue tools/list before the handshake completes.
         await session.initialize()
         self.session = session
+
+    async def refresh_tools(self) -> None:
+        """Apply the session read deadline to refreshes, including stdio."""
+        cfg = _prepare_config(self._mcp_server_config or {})
+        async with asyncio.timeout(cfg.get("session_read_timeout", 60)):
+            await self.list_tools_and_save()
 
     async def list_tools_and_save(self) -> mcp.ListToolsResult:
         """Refresh the cached list only after registration succeeds.
@@ -844,7 +859,7 @@ class MCPClient:
 
                 # Reconnect — this creates a new _connection_task.
                 await self.connect_to_server(self._mcp_server_config, self._server_name)
-                await self.list_tools_and_save()
+                await self.refresh_tools()
 
                 logger.info(
                     f"Successfully reconnected to MCP server {self._server_name}"

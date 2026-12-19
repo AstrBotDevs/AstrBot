@@ -315,6 +315,7 @@ class FunctionToolManager:
         self._timeout_mismatch_warned = False
         self._timeout_warn_lock = threading.Lock()
         self._runtime_lock = asyncio.Lock()
+        self._sync_mcp_settings_revision = 0
         self._mcp_starting: set[str] = set()
         self._init_timeout_default = _resolve_timeout(
             timeout=None,
@@ -629,7 +630,7 @@ class FunctionToolManager:
         runtime = self._mcp_server_runtime.get(name)
         if runtime is None or runtime.shutdown_event.is_set():
             raise ValueError(f"MCP server {name!r} is not connected")
-        await runtime.client.list_tools_and_save()
+        await runtime.client.refresh_tools()
 
     async def _start_mcp_server(
         self,
@@ -678,7 +679,14 @@ class FunctionToolManager:
                 if registered_tools
                 else []
             )
-            settings = await global_settings() if registered_tools else {}
+            settings = {}
+            # Async writes share the settings lock with global_settings(). A
+            # legacy sync write can bypass it while the snapshot is in flight.
+            while registered_tools:
+                revision = self._sync_mcp_settings_revision
+                settings = await global_settings()
+                if revision == self._sync_mcp_settings_revision:
+                    break
 
             # Discovery and settings reads can outlive a disconnect or reconnect.
             # From here through the client cache update there must be no await.
@@ -1016,6 +1024,19 @@ class FunctionToolManager:
         toolset = ToolSet(tools)
         return toolset.google_schema()
 
+    def _set_tool_enabled_sync(self, tool: FunctionTool, enabled: bool) -> None:
+        ref = tool_ref(tool)
+        settings = sp.get(ref.key, {}, scope=SETTINGS_SCOPE, scope_id="global")
+        sp.put(
+            ref.key,
+            {**settings, "enabled": enabled},
+            scope=SETTINGS_SCOPE,
+            scope_id="global",
+        )
+        tool.active = enabled
+        if isinstance(tool, MCPTool):
+            self._sync_mcp_settings_revision += 1
+
     @deprecated(reason="Use deactivate_llm_tool_async() instead.")
     def deactivate_llm_tool(self, name: str) -> bool:
         """停用一个已经注册的函数调用工具。
@@ -1026,17 +1047,7 @@ class FunctionToolManager:
         """
         func_tool = self.get_func(name)
         if func_tool is not None:
-            func_tool.active = False
-
-            ref = tool_ref(func_tool)
-            settings = sp.get(ref.key, {}, scope=SETTINGS_SCOPE, scope_id="global")
-            sp.put(
-                ref.key,
-                {**settings, "enabled": False},
-                scope=SETTINGS_SCOPE,
-                scope_id="global",
-            )
-
+            self._set_tool_enabled_sync(func_tool, False)
             return True
         return False
 
@@ -1067,17 +1078,7 @@ class FunctionToolManager:
                         f"此函数调用工具所属的插件 {star_map[func_tool.handler_module_path].name} 已被禁用，请先在管理面板启用再激活此工具。",
                     )
 
-            func_tool.active = True
-
-            ref = tool_ref(func_tool)
-            settings = sp.get(ref.key, {}, scope=SETTINGS_SCOPE, scope_id="global")
-            sp.put(
-                ref.key,
-                {**settings, "enabled": True},
-                scope=SETTINGS_SCOPE,
-                scope_id="global",
-            )
-
+            self._set_tool_enabled_sync(func_tool, True)
             return True
         return False
 

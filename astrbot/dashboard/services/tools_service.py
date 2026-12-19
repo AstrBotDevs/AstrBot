@@ -286,7 +286,7 @@ class ToolsService:
         if name not in self.tool_mgr.mcp_server_runtime_view:
             raise ToolsServiceError("MCP server is not connected")
         try:
-            await asyncio.wait_for(self.tool_mgr.refresh_mcp_server(name), timeout=30)
+            await self.tool_mgr.refresh_mcp_server(name)
         except TimeoutError as exc:
             raise ToolsServiceError("Timed out refreshing MCP tools") from exc
         except Exception as exc:

@@ -4295,11 +4295,22 @@ async def test_v1_mcp_refresh_requires_scope_and_preserves_server_config(
     tools.refresh_mcp_server.assert_not_awaited()
 
     tools.mcp_server_runtime_view["modelscope/demo"] = SimpleNamespace()
+    invalid = await asgi_client.post(
+        path, json={**body, "config": {"url": "https://example.test"}}, headers=headers
+    )
+    assert invalid.status_code == 422
+    tools.refresh_mcp_server.assert_not_awaited()
+
     response = await asgi_client.post(path, json=body, headers=headers)
     assert response.status_code == 200
     tools.refresh_mcp_server.assert_awaited_once_with("modelscope/demo")
     assert tools.config == original
     assert not tools.enabled_servers and not tools.disabled_servers
+
+    tools.refresh_mcp_server.side_effect = TimeoutError("private endpoint")
+    timed_out = await asgi_client.post(path, json=body, headers=headers)
+    assert timed_out.status_code == 400
+    assert timed_out.json()["message"] == "Timed out refreshing MCP tools"
 
     tools.refresh_mcp_server.side_effect = RuntimeError("private transport details")
     failed = await asgi_client.post(path, json=body, headers=headers)

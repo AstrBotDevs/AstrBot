@@ -1209,7 +1209,8 @@ export const mcpApi = {
     return typed<OpenConfig>(
       openApiV1.refreshMcpServerTools({
         body: { server_name: serverName },
-        timeout: 35000,
+        // The server enforces the MCP session's configured read timeout.
+        timeout: 0,
       }),
     );
   },

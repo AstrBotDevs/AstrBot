@@ -1019,6 +1019,50 @@ async def test_mcp_reconnect_and_notifications_update_agent_tools(mcp_runtime):
 
 
 @pytest.mark.asyncio
+async def test_mcp_notification_retries_transient_failure(mcp_runtime, monkeypatch):
+    manager, remote = mcp_runtime
+    client = manager.mcp_client_dict["demo"]
+    original = client.session.list_tools
+    attempts = 0
+
+    async def list_tools():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TimeoutError
+        return await original()
+
+    monkeypatch.setattr(client.session, "list_tools", list_tools)
+    remote.tools = [Tool(name="fetch", inputSchema={})]
+    await remote.session.send_tool_list_changed()
+    async with asyncio.timeout(4):
+        while manager.get_func("mcp__demo__fetch") is None:
+            await asyncio.sleep(0.01)
+    assert attempts == 2
+    assert client.tools == remote.tools
+    assert manager.get_func("mcp__demo__search") is None
+
+
+@pytest.mark.asyncio
+async def test_mcp_manual_refresh_respects_session_timeout(mcp_runtime, monkeypatch):
+    manager, remote = mcp_runtime
+    config = {**remote.config, "session_read_timeout": 0.1}
+    await manager.enable_mcp_server("slow", config, timeout=5)
+    client = manager.mcp_client_dict["slow"]
+    previous = manager.get_func("mcp__slow__search")
+    with monkeypatch.context() as patch:
+        patch.setattr(client.session, "list_tools", asyncio.Event().wait)
+        async with asyncio.timeout(3):
+            with pytest.raises(TimeoutError):
+                await manager.refresh_mcp_server("slow")
+    assert manager.get_func("mcp__slow__search") is previous
+    assert client.tools == remote.tools
+    remote.tools = []
+    await manager.refresh_mcp_server("slow")
+    assert manager.get_func("mcp__slow__search") is None
+
+
+@pytest.mark.asyncio
 async def test_mcp_manual_refresh_is_atomic_and_scoped(mcp_runtime, monkeypatch):
     manager, remote = mcp_runtime
     await manager.enable_mcp_server("other", remote.config, timeout=5)
@@ -1068,6 +1112,43 @@ async def test_mcp_disable_applies_to_tool_replaced_during_write(
     (tool,) = manager.get_registered_tools()
     assert tool.parameters == {"type": "object"}
     assert not tool.active
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_mcp_sync_toggle_during_settings_read(mcp_runtime, monkeypatch, enabled):
+    manager, _ = mcp_runtime
+    name = "mcp__demo__search"
+    manager.get_func(name).active = not enabled
+    settings = {"mcp_servers/demo/tools/search": {"enabled": not enabled}}
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def read_settings():
+        snapshot = settings.copy()
+        started.set()
+        await resume.wait()
+        return snapshot
+
+    monkeypatch.setattr(ftm, "global_settings", read_settings)
+    monkeypatch.setattr(
+        ftm.sp, "get", lambda key, default, **kw: settings.get(key, default)
+    )
+    monkeypatch.setattr(
+        ftm.sp, "put", lambda key, value, **kw: settings.update({key: value})
+    )
+    refresh = asyncio.create_task(manager.refresh_mcp_server("demo"))
+    await started.wait()
+    try:
+        if enabled:
+            assert manager.activate_llm_tool(name, {})
+        else:
+            with pytest.warns(DeprecationWarning):
+                assert manager.deactivate_llm_tool(name)
+    finally:
+        resume.set()
+        await refresh
+    assert manager.get_func(name).active is enabled
 
 
 @pytest.mark.asyncio

@@ -1,5 +1,6 @@
 import copy
 import importlib.metadata
+import os
 import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -211,6 +212,7 @@ async def test_stdio_connect_closes_log_pipe_on_teardown(monkeypatch):
     @asynccontextmanager
     async def fake_stdio(_params, errlog=None):
         pipes.append(errlog)
+        os.write(errlog.fileno(), b"stdio diagnostic\n")
         raise RuntimeError("boom")
         yield
 
@@ -222,3 +224,4 @@ async def test_stdio_connect_closes_log_pipe_on_teardown(monkeypatch):
     assert pipes and all(
         (p.join(timeout=2) or not p.is_alive()) and p.fd_write is None for p in pipes
     )
+    assert client.server_errlogs == ["stdio diagnostic"] * len(pipes)
