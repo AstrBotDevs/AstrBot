@@ -834,3 +834,166 @@ class TestEventFiltering:
             assert "some-conf" in mock_logger.error.call_args[0][0]
 
         assert not event_bus._pending_tasks
+
+
+def test_star_handler_registry_event_index_priority_and_plugin_filter(monkeypatch):
+    from astrbot.core.star import star_handler as sh
+    from astrbot.core.star.star import StarMetadata
+
+    local_map = {
+        "mod.active": StarMetadata(
+            name="active_plugin",
+            author="a",
+            desc="d",
+            version="1.0",
+            module_path="mod.active",
+            activated=True,
+        ),
+        "mod.reserved": StarMetadata(
+            name="reserved_plugin",
+            author="a",
+            desc="d",
+            version="1.0",
+            module_path="mod.reserved",
+            activated=True,
+            reserved=True,
+        ),
+        "mod.inactive": StarMetadata(
+            name="inactive_plugin",
+            author="a",
+            desc="d",
+            version="1.0",
+            module_path="mod.inactive",
+            activated=False,
+        ),
+    }
+    monkeypatch.setattr(sh, "star_map", local_map)
+
+    reg = sh.StarHandlerRegistry()
+
+    def noop(*_args, **_kwargs):
+        return None
+
+    h_low = sh.StarHandlerMetadata(
+        event_type=sh.EventType.AdapterMessageEvent,
+        handler_full_name="mod.active.low",
+        handler_name="low",
+        handler_module_path="mod.active",
+        handler=noop,
+        event_filters=[],
+        extras_configs={"priority": 1},
+    )
+    h_high_1 = sh.StarHandlerMetadata(
+        event_type=sh.EventType.AdapterMessageEvent,
+        handler_full_name="mod.active.high1",
+        handler_name="high1",
+        handler_module_path="mod.active",
+        handler=noop,
+        event_filters=[],
+        extras_configs={"priority": 5},
+    )
+    h_high_2 = sh.StarHandlerMetadata(
+        event_type=sh.EventType.AdapterMessageEvent,
+        handler_full_name="mod.reserved.high2",
+        handler_name="high2",
+        handler_module_path="mod.reserved",
+        handler=noop,
+        event_filters=[],
+        extras_configs={"priority": 5},
+    )
+    h_inactive = sh.StarHandlerMetadata(
+        event_type=sh.EventType.AdapterMessageEvent,
+        handler_full_name="mod.inactive.h",
+        handler_name="h",
+        handler_module_path="mod.inactive",
+        handler=noop,
+        event_filters=[],
+        extras_configs={"priority": 10},
+    )
+    h_lifecycle = sh.StarHandlerMetadata(
+        event_type=sh.EventType.OnAstrBotLoadedEvent,
+        handler_full_name="mod.active.loaded",
+        handler_name="loaded",
+        handler_module_path="mod.active",
+        handler=noop,
+        event_filters=[],
+    )
+    h_missing_lifecycle = sh.StarHandlerMetadata(
+        event_type=sh.EventType.OnAstrBotLoadedEvent,
+        handler_full_name="mod.missing.loaded",
+        handler_name="loaded",
+        handler_module_path="mod.missing",
+        handler=noop,
+        event_filters=[],
+    )
+    for h in (h_low, h_high_1, h_high_2, h_inactive, h_lifecycle, h_missing_lifecycle):
+        reg.append(h)
+
+    # Descending priority with FIFO tie-breaking (both per-event bucket and global list).
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(sh.EventType.AdapterMessageEvent)
+    ] == ["mod.active.high1", "mod.reserved.high2", "mod.active.low"]
+    assert [h.handler_full_name for h in reg] == [
+        "mod.inactive.h",
+        "mod.active.high1",
+        "mod.reserved.high2",
+        "mod.active.low",
+        "mod.active.loaded",
+        "mod.missing.loaded",
+    ]
+
+    # Whitelist keeps listed and reserved plugins; ["*"] keeps all activated.
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(
+            sh.EventType.AdapterMessageEvent, plugins_name=[]
+        )
+    ] == ["mod.reserved.high2"]
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(
+            sh.EventType.AdapterMessageEvent, plugins_name=["active_plugin"]
+        )
+    ] == ["mod.active.high1", "mod.reserved.high2", "mod.active.low"]
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(
+            sh.EventType.AdapterMessageEvent, plugins_name=["other_plugin"]
+        )
+    ] == ["mod.reserved.high2"]
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(
+            sh.EventType.AdapterMessageEvent, plugins_name=["*"]
+        )
+    ] == ["mod.active.high1", "mod.reserved.high2", "mod.active.low"]
+
+    # Lifecycle events bypass plugin name filtering but still require star_map presence.
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(
+            sh.EventType.OnAstrBotLoadedEvent, only_activated=False, plugins_name=[]
+        )
+    ] == ["mod.active.loaded"]
+
+    # remove() and clear() keep global list and per-event index synchronized.
+    reg.remove(h_high_1)
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(sh.EventType.AdapterMessageEvent)
+    ] == ["mod.reserved.high2", "mod.active.low"]
+    assert h_high_1 not in list(reg)
+
+    # remove() still cleans up the original bucket if event_type was mutated in place.
+    h_high_2.event_type = sh.EventType.OnLLMRequestEvent
+    reg.remove(h_high_2)
+    assert [
+        h.handler_full_name
+        for h in reg.get_handlers_by_event_type(sh.EventType.AdapterMessageEvent)
+    ] == ["mod.active.low"]
+    assert h_high_2 not in list(reg)
+
+    reg.clear()
+    assert len(reg) == 0
+    assert reg.get_handlers_by_event_type(sh.EventType.AdapterMessageEvent) == []
