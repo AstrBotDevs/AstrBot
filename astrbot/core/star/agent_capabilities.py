@@ -2,6 +2,7 @@
 
 from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.agent.tool import ToolSet
+from astrbot.core.config.skill_selection import validate_skill_set
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.skills.skill_manager import SkillInfo
 from astrbot.core.star.star import star_registry
@@ -12,15 +13,20 @@ def filter_skills(
     skills: list[SkillInfo],
     cfg: dict,
 ) -> list[SkillInfo]:
-    """Keep skills belonging to active plugins enabled by this session.
+    """Restrict configurable skills to the session's skill and plugin selections.
 
     Args:
         skills: Skills available in the selected runtime.
-        cfg: Session provider settings, including the enabled plugin list.
+        cfg: Effective profile settings for the session.
 
     Returns:
-        Local skills and skills from available plugins.
+        Allowed local and plugin skills, plus runtime-managed skills.
     """
+    try:
+        allowed_skills = validate_skill_set(cfg.get("skill_set", ["*"]))
+    except ValueError:
+        # Invalid hand-edited profiles must not expand the available skills.
+        allowed_skills = set()
     plugin_set = cfg.get("plugin_set", ["*"])
     allowed_plugins = (
         None
@@ -34,6 +40,14 @@ def filter_skills(
     }
     filtered: list[SkillInfo] = []
     for skill in skills:
+        if not skill.active:
+            continue
+        if (
+            allowed_skills is not None
+            and skill.source_type not in {"workspace", "sandbox_only"}
+            and skill.resource_ref.key not in allowed_skills
+        ):
+            continue
         if skill.source_type != "plugin":
             filtered.append(skill)
             continue

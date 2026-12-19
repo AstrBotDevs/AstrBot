@@ -18,6 +18,7 @@ These paths use the current default sidebar with a fixed menu order. Extension i
 | Logs / Console | Data & Logs → Logs |
 | Trace | Data & Logs → Trace |
 | Config → Normal Config | Config → Select a profile |
+| Config → Plugin (plugin selection) | Config → Plugin → AstrBot Plugins |
 | Config → System Config | System Settings → General, Appearance, Network, or Security, depending on the setting |
 | Gear and update icons on plugin cards | Installed → **Configure** or **Update to** at the bottom of the card |
 | Book icon on installed plugin cards or the Documentation section | Click the card → **Overview** (when documentation is available) |
@@ -169,6 +170,8 @@ Backups under `Maintenance` include session aliases, model usage statistics, Ope
 ## Plugins
 
 Select `Extensions` in the sidebar. The top tabs are `Plugins`, `Skills`, `MCP Servers`, and `Handlers`. Within `Plugins`, switch between `Installed` and `AstrBot Plugin Market` to view local and market plugins.
+
+Use `Extensions → Skills` to install or disable Skills globally. To limit the Skills available to one profile, open `Config`, select the profile, [choose local and plugin Skills](./skills.md#profile-skills) under `Plugin → Skills`, and click **Save Configuration**.
 
 In **Installed**, use the pin and switch at the top right of each card to pin or toggle the plugin. The installed version appears at the bottom. Click the card and select **Info** to see the category, tags, supported platforms, and AstrBot version requirements supplied by the plugin.
 

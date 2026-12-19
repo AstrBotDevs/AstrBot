@@ -857,7 +857,12 @@ async def test_queued_foreign_input_refreshes_plugin_tools_and_skills(sdk, monke
         plugin_name="allowed",
         plugin_id=plugin.plugin_id,
     )
-    monkeypatch.setattr(SkillManager, "list_skills", lambda *args, **kwargs: [skill])
+    excluded = copy.copy(skill)
+    excluded.name = "excluded_skill"
+    sdk.config["skill_set"] = [skill.resource_ref.key]
+    monkeypatch.setattr(
+        SkillManager, "list_skills", lambda *args, **kwargs: [skill, excluded]
+    )
     sdk.memory.release = asyncio.Event()
     first = await sdk.context.agent.run_turn(
         umo=sdk.event.unified_msg_origin,

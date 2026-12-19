@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -133,11 +134,23 @@ async def test_temporary_persona_dialogue_is_used_once_but_not_saved_as_history(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("selection", [None, [], ["authorized_skill"]])
+@pytest.mark.parametrize(
+    ("selection", "profile", "authorize_plugins", "expected"),
+    [
+        (None, {}, True, {"runtime_skill", "authorized_skill"}),
+        (None, {}, False, {"runtime_skill"}),
+        ([], {}, True, set()),
+        (["authorized_skill"], {}, True, {"authorized_skill"}),
+        (None, {"skill_set": []}, True, set()),
+        (["authorized_skill"], {"skill_set": ["skills/runtime_skill"]}, True, set()),
+    ],
+)
 async def test_native_skills_combine_runtime_and_authorized_plugin_selection(
-    environment, monkeypatch, selection
+    environment, monkeypatch, selection, profile, authorize_plugins, expected
 ):
     env = environment
+    config = {**env.context.get_config(), **profile}
+    monkeypatch.setattr(env.context, "get_config", lambda **kwargs: config)
     local = SkillInfo("runtime_skill", "Runtime skill", "runtime/SKILL.md", True)
     authorized = SkillInfo(
         "authorized_skill",
@@ -155,24 +168,35 @@ async def test_native_skills_combine_runtime_and_authorized_plugin_selection(
         source_type="plugin",
         plugin_name="test_plugin",
     )
+    # The plugin remains enabled while its skill inventory changes.
+    current = replace(authorized, path="updated/SKILL.md")
+    revoked = replace(authorized, name="revoked_skill")
+    removed = replace(authorized, name="removed_skill")
+    other = replace(authorized, plugin_name="other_plugin", path="other/SKILL.md")
+    live = [local, current, other, excluded, replace(revoked, active=False)]
+
+    def list_skills(*, active_only, **kwargs):
+        return [skill for skill in live if skill.active or not active_only]
+
     monkeypatch.setattr(
         persona_build,
         "SkillManager",
-        lambda: SimpleNamespace(list_skills=lambda **_: [local, excluded]),
+        lambda: SimpleNamespace(list_skills=list_skills),
     )
     monkeypatch.setattr(
         persona_build.plugins,
         "star_registry",
         [
             SimpleNamespace(
-                root_dir_name="test_plugin",
-                name="test-plugin",
+                root_dir_name=name,
+                name=name,
                 activated=True,
                 reserved=False,
             )
+            for name in ("test_plugin", "other_plugin")
         ],
     )
-    env.root.plugin_skills = [authorized]
+    env.root.plugin_skills = [authorized, revoked, removed] if authorize_plugins else []
     env.context.persona_manager.get_persona_v3_by_id.return_value = {
         "prompt": "Expert instructions",
         "tools": [],
@@ -184,6 +208,8 @@ async def test_native_skills_combine_runtime_and_authorized_plugin_selection(
     )
     await env.service.wait(env.root, [agent["agent_id"]], 2000, "all")
     prompt = str(env.provider.text_chat.call_args.kwargs["contexts"])
-    assert ("authorized_skill" in prompt) == (selection != [])
-    assert ("runtime_skill" in prompt) == (selection is None)
-    assert "excluded_skill" not in prompt
+    for skill in (local, authorized, revoked, removed, excluded):
+        assert (skill.name in prompt) == (skill.name in expected)
+    assert (current.path in prompt) == (authorized.name in expected)
+    assert authorized.path not in prompt
+    assert other.path not in prompt

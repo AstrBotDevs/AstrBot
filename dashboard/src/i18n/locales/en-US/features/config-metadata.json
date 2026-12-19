@@ -1191,6 +1191,13 @@
   },
   "plugin_group": {
     "name": "Plugin",
+    "skills": {
+      "description": "Skills",
+      "skill_set": {
+        "description": "Available Skills",
+        "hint": "The default and Select all include future skills. Clear all to disable local and plugin skills. Global switches, plugin settings and persona restrictions still apply."
+      }
+    },
     "plugin": {
       "description": "Plugins",
       "plugin_set": {

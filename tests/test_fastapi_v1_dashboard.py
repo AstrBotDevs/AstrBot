@@ -1746,6 +1746,63 @@ async def test_v1_system_config_update_preserves_independent_bot_provider_sectio
 
 
 @pytest.mark.asyncio
+async def test_profile_skill_set_survives_legacy_system_config_saves(
+    asgi_client: httpx.AsyncClient,
+):
+    """Older clients omitting skill_set must preserve even an empty selection."""
+    path = "/api/v1/config-profiles/default"
+    headers = _jwt_headers()
+    legacy = {"agent": {"runtime": "astrbot"}}
+    for selection in (
+        ["skills/report", "plugin/author%2Fdemo/skills/report"],
+        [],
+        ["*"],
+    ):
+        saved = await asgi_client.put(
+            path, headers=headers, json={**legacy, "skill_set": selection}
+        )
+        assert saved.status_code == 200, saved.text
+        profile = await asgi_client.get(path, headers=headers)
+        legacy = profile.json()["data"]["config"]
+        assert legacy.pop("skill_set") == selection
+        updated = await asgi_client.put(
+            "/api/v1/system-config", headers=headers, json=legacy
+        )
+        assert updated.status_code == 200, updated.text
+        current = await asgi_client.get(path, headers=headers)
+        assert current.json()["data"]["config"]["skill_set"] == selection
+
+
+@pytest.mark.asyncio
+async def test_profile_rejects_invalid_skill_set_before_saving(
+    asgi_client: httpx.AsyncClient, fake_core_lifecycle
+):
+    """Invalid selections cannot overwrite or reload a restricted profile."""
+    fake_core_lifecycle.astrbot_config["skill_set"] = []
+    headers = _jwt_headers()
+    path = "/api/v1/config-profiles"
+    for selection in (
+        None,
+        ["*", "skills/report"],
+        ["skills/report", "skills/report"],
+        ["plugin/author/demo/skills/report"],
+    ):
+        payload = {"agent": {"runtime": "astrbot"}, "skill_set": selection}
+        response = await asgi_client.put(
+            f"{path}/default", headers=headers, json=payload
+        )
+        assert response.status_code == 400, response.text
+    clone = await asgi_client.post(
+        path,
+        headers=headers,
+        json={"name": "Clone", "config": {"skill_set": ["plugin/demo/tools/report"]}},
+    )
+    assert clone.status_code == 400, clone.text
+    assert fake_core_lifecycle.astrbot_config["skill_set"] == []
+    assert fake_core_lifecycle.reloaded_config_ids == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["member_execution", "admin_removal"])
 async def test_config_update_revokes_only_affected_shell_sessions(
     asgi_app, fake_core_lifecycle, monkeypatch, tmp_path, change

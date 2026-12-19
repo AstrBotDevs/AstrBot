@@ -18,6 +18,10 @@
     "documentCount": "{count} 个文档",
     "chunkCount": "{count} 个块"
   },
+  "skillSetSelector": {
+    "inactive": "未生效",
+    "missing": "未找到"
+  },
   "pluginSetSelector": {
     "title": "插件",
     "subtitle": "选择当前配置文件可以使用的插件。",
