@@ -7,7 +7,7 @@ import pytest_asyncio
 
 from astrbot.core.agent_media import append_quoted_content
 from astrbot.core.astr_agent_runtime.main_agent.request import collect_initial_request
-from astrbot.core.message.components import Reply
+from astrbot.core.message.components import AtAll, Reply
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import third_party
 from astrbot.core.pipeline.waking_check import stage as waking
 from astrbot.core.platform.sources.lark.lark_adapter import LarkPlatformAdapter
@@ -296,6 +296,37 @@ async def test_lark_commands_match_complete_message(
         CommandGroupFilter("help").filter(parsed_event, waking_stage.ctx.astrbot_config)
         is matches
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mentions",
+    [
+        [SimpleNamespace(key="@_all", id=None, name="所有人")],
+        None,
+        [],
+    ],
+)
+async def test_lark_convert_msg_at_all_maps_to_at_all(
+    lark_message, monkeypatch, mentions
+):
+    adapter, event, _parent = lark_message
+    event.event.message.message_type = "text"
+    event.event.message.content = json.dumps({"text": "@_all hello"})
+    event.event.message.mentions = mentions
+    handled = []
+
+    async def handle_msg(abm, **kwargs):
+        handled.append(abm)
+
+    monkeypatch.setattr(adapter, "handle_msg", handle_msg)
+
+    await adapter.convert_msg(event)
+
+    assert isinstance(handled[0].message[0], AtAll)
+    assert "@_all" not in handled[0].message_str
+    assert "hello" in handled[0].message_str
+    assert all("@_all" not in getattr(part, "text", "") for part in handled[0].message)
 
 
 @pytest.mark.asyncio
