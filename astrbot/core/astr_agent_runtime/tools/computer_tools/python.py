@@ -61,11 +61,16 @@ async def handle_result(
         Model-visible execution output and any caller-owned delivery notice.
     """
     event = agent_context.event
-    data = result.get("data", {})
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    if not data and ("output" in result or "error" in result):
+        # Boxlite's /ipython/exec returns output/error at the top level.
+        data = result
     output = data.get("output", {})
-    error = data.get("error", "")
-    images: list[dict] = output.get("images", [])
-    text: str = output.get("text", "")
+    if isinstance(output, str):
+        output = {"text": output, "images": []}
+    error = data.get("error") or result.get("error") or ""
+    images: list[dict] = output.get("images", []) if isinstance(output, dict) else []
+    text: str = output.get("text", "") if isinstance(output, dict) else str(output)
 
     resp = mcp.types.CallToolResult(content=[])
 
