@@ -49,6 +49,14 @@ Enabling **Allow network during execution** permits network access during Shell/
 
 AstrBot provides `astrbot_file_read_tool`, `astrbot_file_write_tool`, `astrbot_file_edit_tool`, and `astrbot_grep_tool` for file reading, writing, editing, and content searching, respectively. When restricted code execution is enabled, the isolation backend also exposes the system tools, libraries, and Python runtime needed to execute code.
 
+> [!IMPORTANT]
+> **File access scope** only constrains the built-in local file and code-execution tools listed above. It does **not** restrict file reads or writes performed by MCP servers or by plugins' own code:
+>
+> - MCP servers run as separate child processes, and their tool arguments are not checked against a member's file access scope.
+> - Tools a plugin registers with `@filter.llm_tool` call their own handler after the per-tool permission check, which does not apply the member's file access scope either.
+>
+> To govern these tools, set permissions per tool under **Extensions → Handlers** and disable tools that do not need outside access. Use a third-party sandbox environment when you need real process-level isolation.
+
 New installations use the same default permissions on Windows, Linux, and macOS:
 
 | Role | Execute code | Network during execution | File access |

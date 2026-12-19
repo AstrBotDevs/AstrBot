@@ -395,6 +395,8 @@
         "isolationUnavailableNetworkHint": "Network access cannot be disabled during code execution while local isolation is unavailable. Enable local isolation to control networking in Workspace scope.",
         "runtimeUnknown": "Runtime information is unavailable.",
         "memberWarning": "Members have network access or file access across the entire environment.",
+        "mcpPluginScopeNotice": "\"File access scope\" only applies to AstrBot's built-in local file and code-execution tools. It does not restrict file reads or writes performed by MCP servers or by plugins' own code.",
+        "mcpPluginScopeNoticeAction": "To govern MCP and plugin tools, configure permissions per tool under Extensions → Handlers, and disable tools that do not need outside access.",
         "executionInactive": "Inactive",
         "executionInactiveHelp": "Why execution is inactive",
         "executionBlocked": "Code execution is enabled for {role}, but the configured isolation requirements cannot currently be met. {reason}",

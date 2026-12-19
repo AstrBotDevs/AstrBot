@@ -487,6 +487,8 @@
         "isolationUnavailableNetworkHint": "ローカル隔離が利用できない場合、コード実行時の通信だけを無効にはできません。ローカル隔離を有効にすると「ワークスペース」で制御できます。",
         "runtimeUnknown": "実行環境の情報を取得できません。",
         "memberWarning": "一般メンバーにネットワーク接続または環境全体へのアクセスが許可されています。",
+        "mcpPluginScopeNotice": "「ファイルアクセス範囲」は AstrBot 内蔵のローカルファイルツールとコード実行ツールにのみ適用されます。MCP サーバーやプラグイン自身が実装するファイルの読み書きは制限されません。",
+        "mcpPluginScopeNoticeAction": "MCP とプラグインのツールを制御するには、「プラグイン → ハンドラー管理」でツールごとに権限を設定し、外部アクセスが不要なツールは無効にしてください。",
         "executionInactive": "未適用",
         "executionInactiveHelp": "コード実行が適用されない理由",
         "executionBlocked": "{role}のコード実行は有効ですが、設定された隔離要件を現在満たせません。理由：{reason}",
