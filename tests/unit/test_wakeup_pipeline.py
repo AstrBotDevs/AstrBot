@@ -61,6 +61,7 @@ def isolate_star_handlers():
     try:
         yield
     finally:
+        star_handlers_registry.clear()
         for handler in handlers:
             star_handlers_registry.append(handler)
 
@@ -287,6 +288,55 @@ async def test_wakeup_output_policy_preserves_explicit_sends_and_history(runtime
     assert event.trace._summary["state"] == "completed"
     assert not event.trace._summary["has_errors"]
     assert current_message_event.get() is None and _log_context.get() is None
+
+
+@pytest.mark.asyncio
+async def test_wakeup_skips_adapter_message_event_handlers(runtime, monkeypatch):
+    """Keep runtime wakeups out of ordinary user-message plugin listeners.
+
+    Args:
+        runtime: Real pipeline and offline model host.
+        monkeypatch: Fixture restoring the temporary plugin registry entry.
+    """
+    from astrbot.core.star.filter.event_message_type import (
+        EventMessageType,
+        EventMessageTypeFilter,
+    )
+    from astrbot.core.star.star import StarMetadata, star_map
+    from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
+
+    module_path = "tests.unit.test_wakeup_pipeline_handler"
+    called = []
+
+    async def handler(event):
+        called.append(event)
+
+    monkeypatch.setitem(
+        star_map,
+        module_path,
+        StarMetadata(name="wakeup_probe", module_path=module_path, activated=True),
+    )
+    star_handlers_registry.append(
+        StarHandlerMetadata(
+            event_type=EventType.AdapterMessageEvent,
+            handler_full_name=f"{module_path}_wakeup_adapter_handler",
+            handler_name="wakeup_adapter_handler",
+            handler_module_path=module_path,
+            handler=handler,
+            event_filters=[EventMessageTypeFilter(EventMessageType.ALL)],
+        )
+    )
+    await wake_main_agent(
+        runtime.context,
+        umo="target:FriendMessage:user",
+        user_prompt="Continue",
+        source="plugin",
+    )
+    await asyncio.wait_for(runtime.drain(), 1)
+
+    assert called == []
+    assert runtime.events[0].get_extra("activated_handlers") == []
+    assert len(runtime.requests) == 1
 
 
 @pytest.mark.asyncio
