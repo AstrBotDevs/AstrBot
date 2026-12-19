@@ -96,7 +96,10 @@ class PreProcessStage(Stage):
         component.path = image_path
         # Image.convert_to_file_path() prefers url, so keep it aligned.
         component.url = image_path
-        event.untrack_temporary_local_file(image_path)
+        # Inside the pipeline only a successful Agent handoff adopts a
+        # newly generated file. A native callback only borrows it.
+        if current_message_event.get() is not event:
+            event.untrack_temporary_local_file(image_path)
 
     async def _localize_for_handlers(self, event: AstrMessageEvent) -> None:
         """Expose the same local media fields native plugins have always seen.

@@ -305,9 +305,9 @@ async def process_event(harness, event, *, preprocess_first=False, stage=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize(("native", "agent"), [(False, True), (True, True), (True, False)])
 async def test_deferred_media_is_shared_by_agent_and_native_handlers(
-    harness, tmp_path, monkeypatch, native
+    harness, tmp_path, monkeypatch, native, agent
 ):
     original = source_image(tmp_path, "PNG").read_bytes()
     url = "https://example.org/photo"
@@ -335,13 +335,16 @@ async def test_deferred_media_is_shared_by_agent_and_native_handlers(
             async for _ in context_utils.call_handler(event, in_process):
                 pass
             assert downloads == [url]
-        await process_event(harness, event)
-        assert len(harness.captured) == 1
+        if agent:
+            await process_event(harness, event)
+            assert len(harness.captured) == 1
         assert downloads == [url]
         path = Path(await image.convert_to_file_path())
         assert path == Path(await quoted.convert_to_file_path())
-    # The Agent's successful input collection preserved the original for history.
-    assert path.read_bytes() == original
+    if agent:
+        assert path.read_bytes() == original
+    else:
+        assert not path.exists()
 
 
 @pytest.mark.asyncio
