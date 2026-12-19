@@ -1,6 +1,7 @@
 import copy
 import inspect
 import json
+import re
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -18,6 +19,8 @@ from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .chat_request import chat_request
 from .openai_source import ProviderOpenAIOfficial
+
+_BASE64_PAYLOAD_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 
 
 @register_provider_adapter(
@@ -56,6 +59,68 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         if isinstance(value, dict):
             return value.get(name, default)
         return getattr(value, name, default)
+
+    @staticmethod
+    def _valid_base64_payload(payload: str) -> bool:
+        """Return whether a string is a non-empty, well-formed standard base64 payload."""
+        return (
+            bool(payload)
+            and len(payload) % 4 == 0
+            and _BASE64_PAYLOAD_RE.fullmatch(payload) is not None
+        )
+
+    @classmethod
+    def _valid_audio_data_url(cls, value: object) -> bool:
+        if not isinstance(value, str) or not value.startswith("data:audio/"):
+            return False
+        header, separator, payload = value.partition(",")
+        return (
+            bool(separator)
+            and ";base64" in header.lower()
+            and cls._valid_base64_payload(payload)
+        )
+
+    @classmethod
+    def _response_audio_part(cls, part: dict) -> dict | None:
+        """Convert an internal audio content part to the Responses API shape.
+
+        Args:
+            part: Chat-format ``audio_url`` or ``input_audio`` content part.
+
+        Returns:
+            A Responses ``input_audio`` part, or None when the part has no
+            supported base64 audio source.
+        """
+        audio_url = part.get("audio_url")
+        if isinstance(audio_url, dict):
+            audio_url = audio_url.get("url")
+        if cls._valid_audio_data_url(audio_url):
+            converted = {"type": "input_audio", "audio_url": audio_url}
+            if isinstance(part.get("format"), dict):
+                converted["format"] = part["format"]
+            return converted
+
+        file_id = part.get("file_id")
+        if isinstance(file_id, str) and file_id.strip():
+            converted = {"type": "input_audio", "file_id": file_id.strip()}
+            if isinstance(part.get("format"), dict):
+                converted["format"] = part["format"]
+            return converted
+
+        legacy = part.get("input_audio")
+        if isinstance(legacy, dict):
+            data = legacy.get("data")
+            audio_format = legacy.get("format")
+            mime_type = {
+                "mp3": "audio/mpeg",
+                "wav": "audio/wav",
+            }.get(audio_format)
+            if isinstance(data, str) and mime_type and cls._valid_base64_payload(data):
+                return {
+                    "type": "input_audio",
+                    "audio_url": f"data:{mime_type};base64,{data}",
+                }
+        return None
 
     def _convert_chat_messages_to_response_input(
         self,
@@ -185,10 +250,13 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                     if part_type in {"audio_url", "input_audio"}:
                         if role == "assistant":
                             assistant_text.append("[Audio]")
-                        else:
-                            content_parts.append(
-                                {"type": "input_text", "text": "[Audio]"}
-                            )
+                            continue
+                        audio_part = (
+                            self._response_audio_part(part) if role == "user" else None
+                        )
+                        content_parts.append(
+                            audio_part or {"type": "input_text", "text": "[Audio]"}
+                        )
 
                 if role == "assistant":
                     converted_content = "".join(assistant_text)
