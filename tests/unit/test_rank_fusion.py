@@ -283,3 +283,46 @@ async def test_rank_fusion_dense_weight_override_and_validation():
             await fusion.fuse(
                 dense_results=dense, sparse_results=sparse, dense_weight=invalid
             )
+
+    for invalid in (-0.1, 1.1, True, "0.5", None):
+        with pytest.raises(ValueError, match="kb_weights"):
+            await fusion.fuse(dense, sparse, kb_weights={"kb": invalid})
+
+
+@pytest.mark.asyncio
+async def test_rank_fusion_weights_each_chunk_by_its_knowledge_base():
+    dense = [
+        make_dense_result("a-dense", 1.0, "a"),
+        make_dense_result("b-dense", 1.0, "b"),
+        make_dense_result("c-only", 1.0, "c"),
+        make_dense_result("a-sparse", 0.5, "a"),
+        make_dense_result("b-sparse", 0.5, "b"),
+    ]
+    sparse = [
+        make_sparse_result("a-sparse", "a", 10, 1),
+        make_sparse_result("a-dense", "a", 9, 2),
+        make_sparse_result("b-sparse", "b", 2, 1),
+        make_sparse_result("b-dense", "b", 1, 2),
+        make_sparse_result("d-only", "d", 1, 1),
+    ]
+    fusion = RankFusion(kb_db=None)
+    results = await fusion.fuse(
+        dense, sparse, dense_weight=0.6, kb_weights={"a": 0.8, "b": 0.0, "d": 1.0}
+    )
+
+    assert [r.chunk_id for r in results[:4]] == [
+        "b-sparse",
+        "a-dense",
+        "c-only",
+        "a-sparse",
+    ]
+    assert {r.chunk_id: r.score for r in results} == pytest.approx(
+        {
+            "a-dense": 0.8,
+            "a-sparse": 0.2,
+            "b-dense": 0.0,
+            "b-sparse": 1.0,
+            "c-only": 0.6,
+            "d-only": 0.0,
+        }
+    )

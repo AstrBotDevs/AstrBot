@@ -380,6 +380,24 @@ export type KnowledgeBaseCreateRequest = KnowledgeBaseRequest & {
     embedding_provider_id: string;
 };
 
+export type KnowledgeBaseInfo = {
+    kb_id: string;
+    kb_name: string;
+    /**
+     * Null means this knowledge base inherits the default weight.
+     */
+    dense_weight: (number) | null;
+    /**
+     * Present only when the stored override is invalid. The response uses null for dense_weight without rewriting the stored value.
+     */
+    readonly dense_weight_invalid?: true;
+    /**
+     * Initialization error, when present in a list item.
+     */
+    readonly init_error?: string;
+    [key: string]: unknown | string | number | true;
+};
+
 export type KnowledgeBaseRequest = {
     kb_name?: string;
     description?: string;
@@ -391,6 +409,10 @@ export type KnowledgeBaseRequest = {
     top_k_dense?: number;
     top_k_sparse?: number;
     top_m_final?: number;
+    /**
+     * Dense retrieval weight. Set to null to inherit the global weight. Omit on update to keep the current setting.
+     */
+    dense_weight?: (number) | null;
 };
 
 export type KnowledgeDocumentImportRequest = {
@@ -3087,7 +3109,14 @@ export type ListKnowledgeBasesData = {
     };
 };
 
-export type ListKnowledgeBasesResponse = (SuccessEnvelope);
+export type ListKnowledgeBasesResponse = ((SuccessEnvelope & {
+    data: {
+        items: Array<KnowledgeBaseInfo>;
+        page: number;
+        page_size: number;
+        total: number;
+    };
+}));
 
 export type ListKnowledgeBasesError = unknown;
 
@@ -3095,7 +3124,9 @@ export type CreateKnowledgeBaseData = {
     body: KnowledgeBaseCreateRequest;
 };
 
-export type CreateKnowledgeBaseResponse = (SuccessEnvelope);
+export type CreateKnowledgeBaseResponse = ((SuccessEnvelope & {
+    data: KnowledgeBaseInfo;
+}));
 
 export type CreateKnowledgeBaseError = unknown;
 
@@ -3105,7 +3136,9 @@ export type GetKnowledgeBaseData = {
     };
 };
 
-export type GetKnowledgeBaseResponse = (SuccessEnvelope);
+export type GetKnowledgeBaseResponse = ((SuccessEnvelope & {
+    data: KnowledgeBaseInfo;
+}));
 
 export type GetKnowledgeBaseError = unknown;
 
@@ -3116,7 +3149,9 @@ export type UpdateKnowledgeBaseData = {
     };
 };
 
-export type UpdateKnowledgeBaseResponse = (SuccessEnvelope);
+export type UpdateKnowledgeBaseResponse = ((SuccessEnvelope & {
+    data: KnowledgeBaseInfo;
+}));
 
 export type UpdateKnowledgeBaseError = unknown;
 

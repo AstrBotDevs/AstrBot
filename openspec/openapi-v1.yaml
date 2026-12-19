@@ -3838,7 +3838,7 @@ paths:
             type: boolean
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/KnowledgeBaseListOk"
     post:
       tags: [Knowledge Base]
       summary: Create a knowledge base
@@ -3852,7 +3852,7 @@ paths:
               $ref: "#/components/schemas/KnowledgeBaseCreateRequest"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/KnowledgeBaseOk"
 
   /api/v1/knowledge-bases/{kb_id}:
     get:
@@ -3864,10 +3864,16 @@ paths:
         - $ref: "#/components/parameters/KbId"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/KnowledgeBaseOk"
     put:
       tags: [Knowledge Base]
       summary: Update a knowledge base
+      description: >-
+        Send at least one setting. Omitted fields keep their current values.
+        A null embedding_provider_id keeps the current embedding provider ID
+        and can be sent on its own to refresh the binding. Creation requires
+        a non-null embedding provider ID. A null rerank_provider_id clears the
+        reranker. A null dense_weight restores inheritance.
       operationId: updateKnowledgeBase
       x-astrbot-scope: kb
       parameters:
@@ -3880,7 +3886,7 @@ paths:
               $ref: "#/components/schemas/KnowledgeBaseRequest"
       responses:
         "200":
-          $ref: "#/components/responses/Ok"
+          $ref: "#/components/responses/KnowledgeBaseOk"
     delete:
       tags: [Knowledge Base]
       summary: Delete a knowledge base
@@ -5775,6 +5781,42 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/SuccessEnvelope"
+    KnowledgeBaseOk:
+      description: Knowledge base settings
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/KnowledgeBaseInfo"
+    KnowledgeBaseListOk:
+      description: Paginated knowledge bases
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [items, page, page_size, total]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/KnowledgeBaseInfo"
+                      page:
+                        type: integer
+                      page_size:
+                        type: integer
+                      total:
+                        type: integer
     Error:
       description: Standard AstrBot error response
       content:
@@ -6871,6 +6913,32 @@ components:
           type: string
       additionalProperties: true
 
+    KnowledgeBaseInfo:
+      type: object
+      required: [kb_id, kb_name, dense_weight]
+      properties:
+        kb_id:
+          type: string
+        kb_name:
+          type: string
+        dense_weight:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: Null means this knowledge base inherits the default weight.
+        dense_weight_invalid:
+          type: boolean
+          const: true
+          readOnly: true
+          description: >-
+            Present only when the stored override is invalid. The response uses
+            null for dense_weight without rewriting the stored value.
+        init_error:
+          type: string
+          readOnly: true
+          description: Initialization error, when present in a list item.
+      additionalProperties: true
+
     KnowledgeBaseRequest:
       type: object
       properties:
@@ -6894,6 +6962,13 @@ components:
           type: integer
         top_m_final:
           type: integer
+        dense_weight:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+          description: >-
+            Dense retrieval weight. Set to null to inherit the global weight.
+            Omit on update to keep the current setting.
       additionalProperties: false
 
     KnowledgeBaseCreateRequest:
