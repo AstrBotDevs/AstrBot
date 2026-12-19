@@ -169,6 +169,25 @@ class TestChatChunkedUpload:
             == inner.last_activity
         )
 
+    def test_wall_clock_jump_does_not_expire_a_session(self, service, monkeypatch):
+        elapsed = [0.0]
+        wall_clock = [0.0]
+        monkeypatch.setattr(
+            "astrbot.dashboard.services.chunked_upload_service.time",
+            SimpleNamespace(monotonic=lambda: elapsed[0], time=lambda: wall_clock[0]),
+        )
+        session = service.upload_init(
+            {"filename": "a.txt", "total_size": CHUNK_SIZE}, owner="alice"
+        )
+        upload_id = session["upload_id"]
+
+        wall_clock[0] = 10**6  # the system clock jumps an hour ahead
+        assert service.chunked_uploads.get_session(upload_id, owner="alice")
+
+        elapsed[0] = 3601  # the idle timeout really passed
+        with pytest.raises(Exception, match="not found or expired"):
+            service.chunked_uploads.get_session(upload_id, owner="alice")
+
     @pytest.mark.asyncio
     async def test_complete_rejects_missing_chunks(self, service):
         session = service.upload_init(
