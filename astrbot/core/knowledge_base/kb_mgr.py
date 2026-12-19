@@ -288,6 +288,7 @@ class KnowledgeBaseManager:
         top_m_final: int = 5,
         errors: list[str] | None = None,
         locale: str | None = None,
+        dense_weight: float | None = None,
     ) -> dict | None:
         """从指定知识库中检索相关内容
 
@@ -338,6 +339,7 @@ class KnowledgeBaseManager:
             top_k_fusion=top_k_fusion,
             top_m_final=top_m_final,
             errors=errors,
+            dense_weight=dense_weight,
         )
         if not results:
             return None

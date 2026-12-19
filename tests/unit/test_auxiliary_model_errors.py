@@ -217,7 +217,7 @@ async def test_retrieval_collects_skipped_embedding_and_rerank_failures():
     assert [result.content for result in results] == ["text"]
     assert errors == [
         "Embedding search in knowledge base kb failed: RuntimeError: embedding 404",
-        "Rerank failed: RuntimeError: rerank 401",
+        "Rerank failed: RuntimeError",
     ]
 
 

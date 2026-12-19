@@ -21,22 +21,26 @@ class HelpCommand:
                     timeout=2,
                 ) as resp:
                     return (await resp.json())["notice"]
-        except BaseException:
+        except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError):
             return ""
 
-    async def _build_reserved_command_lines(self, locale: str = "zh-CN") -> list[str]:
+    async def _build_reserved_command_lines(self, locale: str, umo: str) -> list[str]:
         """Build localized help from the active command configuration.
 
         Args:
             locale: System language for built-in command descriptions.
+            umo: Session identifier used to hide runtime-gated commands.
 
         Returns:
             Help lines preserving command renames and enabled states.
         """
-        try:
-            commands = await command_management.list_commands()
-        except BaseException:
-            return []
+        commands = await command_management.list_commands()
+
+        cfg = self.context.get_config(umo=umo)
+        sandbox_enabled = (
+            cfg.get("provider_settings", {}).get("computer_use_runtime", "none")
+            == "sandbox"
+        )
 
         lines: list[str] = []
 
@@ -62,6 +66,13 @@ class HelpCommand:
                     "dashboard_update",
                 ]:
                     continue
+                if (
+                    item.get("handler_name") == "sandbox"
+                    and item.get("module_path")
+                    == "astrbot.builtin_stars.builtin_commands.main"
+                    and not sandbox_enabled
+                ):
+                    continue
 
                 description = item.get("description") or ""
                 description_key = f"command.{item.get('handler_name')}"
@@ -80,15 +91,12 @@ class HelpCommand:
 
     async def help(self, event: AstrMessageEvent) -> None:
         """查看帮助"""
-        notice = ""
-        try:
-            notice = await self._query_astrbot_notice()
-        except BaseException:
-            pass
+        notice = await self._query_astrbot_notice()
 
         dashboard_version = await get_dashboard_version()
-        locale = await self.context.get_locale(event.unified_msg_origin)
-        command_lines = await self._build_reserved_command_lines(locale)
+        umo = event.unified_msg_origin
+        locale = await self.context.get_locale(umo)
+        command_lines = await self._build_reserved_command_lines(locale, umo)
         commands_section = (
             "\n".join(command_lines)
             if command_lines
