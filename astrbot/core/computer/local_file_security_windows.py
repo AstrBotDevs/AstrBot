@@ -53,6 +53,7 @@ def open_windows_file(
     *,
     access: Literal["read", "write", "edit"],
     create_parents: bool,
+    exclusive: bool = False,
 ) -> int:
     """Open a checked workspace file through stable, non-reparse handles.
 
@@ -65,6 +66,7 @@ def open_windows_file(
         parts: Validated path components relative to the trusted directory.
         access: Whether the descriptor is used for reading, writing, or editing.
         create_parents: Whether to create missing directories and the final file.
+        exclusive: Fail if the final file already exists.
 
     Returns:
         A non-inheritable binary file descriptor owned by the caller.
@@ -162,6 +164,9 @@ def open_windows_file(
                     desired_access |= 0x40000000  # GENERIC_WRITE
             handle = ctypes.c_void_p()
             io_status = _IoStatusBlock()
+            disposition = 3 if create_parents and index > len(root_parts) else 1
+            if terminal and exclusive:
+                disposition = 2  # FILE_CREATE
             status = create_file(
                 ctypes.byref(handle),
                 desired_access,
@@ -170,13 +175,15 @@ def open_windows_file(
                 None,
                 0x80,  # FILE_ATTRIBUTE_NORMAL
                 0x3,  # Share read/write, but keep opened objects from being renamed.
-                3 if create_parents and index > len(root_parts) else 1,
+                disposition,
                 0x200020 | (0x40 if terminal else 0x1),
                 # OPEN_REPARSE_POINT | SYNCHRONOUS_IO_NONALERT | NON_DIRECTORY/DIRECTORY
                 None,
                 0,
             )
             if status < 0:
+                if terminal and exclusive and status & 0xFFFFFFFF == 0xC0000035:
+                    raise FileExistsError(str(root.joinpath(*parts)))
                 if status & 0xFFFFFFFF == 0xC000050B:
                     raise PermissionError(
                         "Access denied: restricted path contains a reparse point."

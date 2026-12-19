@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from astrbot.core.astr_agent_runtime.computer import process_sandbox
-from astrbot.core.astr_agent_runtime.computer.booters import local as local_booter
-from astrbot.core.astr_agent_runtime.computer.booters.local import (
+from astrbot.core.computer import process_sandbox
+from astrbot.core.computer.providers import local as local_booter
+from astrbot.core.computer.providers.local import (
     LocalFileSystemComponent,
 )
 

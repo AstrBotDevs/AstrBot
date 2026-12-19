@@ -8,10 +8,10 @@ from shipyard import FileSystemComponent as ShipyardFileSystemComponent
 from shipyard.python import PythonComponent as ShipyardPythonComponent
 from shipyard.shell import ShellComponent as ShipyardShellComponent
 
-from astrbot.api import logger
+from astrbot.core import logger
 
-from ..olayer import FileSystemComponent, PythonComponent, ShellComponent
-from .base import ComputerBooter
+from ..base import ComputerBooter
+from ..components import FileSystemComponent, PythonComponent, ShellComponent
 from .shipyard import ShipyardFileSystemWrapper, ShipyardShellWrapper
 
 
@@ -130,6 +130,8 @@ class MockShipyardSandboxClient:
 
 
 class BoxliteBooter(ComputerBooter):
+    provider_name = "boxlite"
+
     async def boot(self, session_id: str) -> None:
         logger.info(
             f"Booting(Boxlite) for session: {session_id}, this may take a while..."

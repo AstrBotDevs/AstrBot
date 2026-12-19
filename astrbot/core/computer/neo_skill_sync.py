@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from astrbot.core.astr_agent_runtime.computer.computer_client import (
+from astrbot.core.computer.computer_client import (
     sync_skills_to_active_sandboxes,
 )
 from astrbot.core.skills.skill_manager import SkillManager

@@ -16,7 +16,7 @@ class TestShipyardNeoBooterCapabilities:
     """Test capabilities property on ShipyardNeoBooter."""
 
     def _make_booter(self, sandbox_caps: list[str] | None = None):
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        from astrbot.core.computer.providers.shipyard_neo import (
             ShipyardNeoBooter,
         )
 
@@ -81,7 +81,7 @@ class TestApplySandboxToolsConditional:
         req = _make_req()
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            "astrbot.core.computer.computer_client.session_booter",
             {},
         ):
             fn(config, req, "session-1")
@@ -101,7 +101,7 @@ class TestApplySandboxToolsConditional:
         )
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            "astrbot.core.computer.computer_client.session_booter",
             {"session-1": fake_booter},
         ):
             fn(config, req, "session-1")
@@ -117,7 +117,7 @@ class TestApplySandboxToolsConditional:
         fake_booter = SimpleNamespace(capabilities=["python", "shell", "filesystem"])
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            "astrbot.core.computer.computer_client.session_booter",
             {"session-1": fake_booter},
         ):
             fn(config, req, "session-1")
@@ -137,7 +137,7 @@ class TestApplySandboxToolsConditional:
         fake_booter = SimpleNamespace(capabilities=["python"])
 
         with patch(
-            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            "astrbot.core.computer.computer_client.session_booter",
             {"session-1": fake_booter},
         ):
             fn(config, req, "session-1")
@@ -156,7 +156,7 @@ class TestResolveProfile:
     """Test smart profile selection logic."""
 
     def _make_booter(self, profile: str = ""):
-        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        from astrbot.core.computer.providers.shipyard_neo import (
             ShipyardNeoBooter,
         )
 
@@ -264,13 +264,13 @@ class TestBaseComputerBooter:
     """Verify base class defaults."""
 
     def test_capabilities_default_none(self):
-        from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
+        from astrbot.core.computer.base import ComputerBooter
 
         booter = ComputerBooter()
         assert booter.capabilities is None
 
     def test_browser_default_none(self):
-        from astrbot.core.astr_agent_runtime.computer.booters.base import ComputerBooter
+        from astrbot.core.computer.base import ComputerBooter
 
         booter = ComputerBooter()
         assert booter.browser is None

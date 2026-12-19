@@ -5,21 +5,20 @@ import shlex
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
-from astrbot.api import logger
-from astrbot.core import sp
+from astrbot.core import logger, sp
 
-from ..olayer import (
+from ..base import ComputerBooter
+from ..components import (
     BrowserComponent,
     FileSystemComponent,
     PythonComponent,
     ShellComponent,
 )
-from .base import ComputerBooter
 from .shell_background import build_detached_shell_command
 from .shipyard_search_file_util import search_files_via_shell
 
 try:
-    from shipyard_neo import BayClient
+    from shipyard_neo import BayClient, CargoFileNotFoundError
     from shipyard_neo.sandbox import Sandbox
 except ImportError:
     logger.warning(
@@ -283,7 +282,10 @@ class NeoFileSystemComponent(FileSystemComponent):
 
     async def delete_file(self, path: str) -> dict[str, Any]:
         rel_path = _normalize_neo_path(path)
-        await self._sandbox.filesystem.delete(rel_path)
+        try:
+            await self._sandbox.filesystem.delete(rel_path)
+        except CargoFileNotFoundError as exc:
+            raise FileNotFoundError(rel_path) from exc
         return {"success": True, "path": rel_path}
 
     async def list_dir(
@@ -374,6 +376,8 @@ class ShipyardNeoBooter(ComputerBooter):
     Ship containers).
     """
 
+    supports_workspace_transfer = True
+    provider_name = "shipyard_neo"
     AUTO_SENTINEL = "__auto__"
     DEFAULT_PROFILE = "python-default"
 

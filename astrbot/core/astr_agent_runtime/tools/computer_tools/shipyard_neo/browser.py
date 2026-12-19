@@ -5,29 +5,15 @@ from typing import Any
 from astrbot.api import FunctionTool
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import ToolExecResult
-from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
-from astrbot.core.astr_agent_runtime.context import AstrAgentContext
-from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
+from astrbot.core.astr_agent_runtime.computer_access import (
     check_admin_permission,
+    computer_for_context,
 )
+from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 
 
 def _to_json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, default=str)
-
-
-async def _get_browser_component(context: ContextWrapper[AstrAgentContext]) -> Any:
-    booter = await get_booter(
-        context.context.context,
-        context.context.event.unified_msg_origin,
-    )
-    browser = getattr(booter, "browser", None)
-    if browser is None:
-        raise RuntimeError(
-            "Current sandbox booter does not support browser capability. "
-            "Please switch to shipyard_neo."
-        )
-    return browser
 
 
 @dataclass
@@ -73,7 +59,7 @@ class BrowserExecTool(FunctionTool):
         if err := check_admin_permission(context, "Using browser tools"):
             return err
         try:
-            browser = await _get_browser_component(context)
+            browser = computer_for_context(context).browser
             result = await browser.exec(
                 cmd=cmd,
                 timeout=timeout,
@@ -136,7 +122,7 @@ class BrowserBatchExecTool(FunctionTool):
         if err := check_admin_permission(context, "Using browser tools"):
             return err
         try:
-            browser = await _get_browser_component(context)
+            browser = computer_for_context(context).browser
             result = await browser.exec_batch(
                 commands=commands,
                 timeout=timeout,
@@ -183,7 +169,7 @@ class RunBrowserSkillTool(FunctionTool):
         if err := check_admin_permission(context, "Using browser tools"):
             return err
         try:
-            browser = await _get_browser_component(context)
+            browser = computer_for_context(context).browser
             result = await browser.run_skill(
                 skill_key=skill_key,
                 timeout=timeout,

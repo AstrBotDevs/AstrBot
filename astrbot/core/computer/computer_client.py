@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import os
@@ -8,15 +10,15 @@ import uuid
 import weakref
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
-from astrbot.api import logger
+from astrbot.core import logger
 from astrbot.core.skills.skill_manager import (
     SANDBOX_PLUGIN_SKILLS_DIR,
     SANDBOX_SKILLS_ROOT,
     SkillManager,
     sandbox_skill_directory,
 )
-from astrbot.core.star.context import Context
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_path,
     get_astrbot_skills_path,
@@ -24,8 +26,11 @@ from astrbot.core.utils.astrbot_path import (
 )
 from astrbot.core.utils.runtime_env import resolve_windows_shell
 
-from .booters.base import ComputerBooter
-from .booters.local import LocalBooter
+from .base import ComputerBooter
+from .providers.local import LocalBooter
+
+if TYPE_CHECKING:
+    from astrbot.core.star.context import Context
 
 session_booter: dict[str, ComputerBooter] = {}
 _session_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
@@ -42,6 +47,37 @@ class _CUAIdleState:
 
 
 cua_idle_state: dict[str, _CUAIdleState] = {}
+
+
+def get_cached_booter(session_id: str, provider: str) -> ComputerBooter | None:
+    """Look up a session without starting it or extending its lifetime.
+
+    Args:
+        session_id: Unified message origin used to acquire the sandbox.
+        provider: Configured sandbox provider.
+
+    Returns:
+        The cached computer, or None if the session is absent or belongs
+        to a different provider.
+    """
+    booter = session_booter.get(session_id)
+    name = getattr(booter, "provider_name", None)
+    if isinstance(name, str) and name != provider:
+        return None
+    return booter
+
+
+def get_cached_capabilities(session_id: str, provider: str) -> tuple[str, ...] | None:
+    """Read sandbox capabilities without starting or refreshing a session.
+
+    Args:
+        session_id: Unified message origin used to acquire the sandbox.
+        provider: Configured sandbox provider.
+
+    Returns:
+        Capabilities of a matching sandbox, or None if unknown or switched.
+    """
+    return getattr(get_cached_booter(session_id, provider), "capabilities", None)
 
 
 def _get_cua_idle_timeout(config: dict) -> float:
@@ -78,7 +114,7 @@ def _schedule_cua_idle_cleanup(session_id: str, timeout: float) -> None:
                 if state is None or state.expires_at != expires_at:
                     return
 
-                booter = session_booter.get(session_id)
+                booter = get_cached_booter(session_id, "cua")
                 if booter is not None:
                     try:
                         await booter.shutdown()
@@ -580,7 +616,7 @@ def create_session_booter(
     """Instantiate the configured sandbox booter without starting it."""
     booter_type = sandbox_cfg.get("booter", "shipyard_neo")
     if booter_type == "shipyard":
-        from .booters.shipyard import ShipyardBooter
+        from .providers.shipyard import ShipyardBooter
 
         return ShipyardBooter(
             endpoint_url=sandbox_cfg.get("shipyard_endpoint", ""),
@@ -589,7 +625,7 @@ def create_session_booter(
             session_num=sandbox_cfg.get("shipyard_max_sessions", 10),
         )
     if booter_type == "shipyard_neo":
-        from .booters.shipyard_neo import ShipyardNeoBooter
+        from .providers.shipyard_neo import ShipyardNeoBooter
 
         ep = sandbox_cfg.get("shipyard_neo_endpoint", "")
         token = sandbox_cfg.get(
@@ -608,7 +644,7 @@ def create_session_booter(
             workspace_key=session_id,
         )
     if booter_type == "cua":
-        from .booters.cua import CuaBooter, build_cua_booter_kwargs
+        from .providers.cua import CuaBooter, build_cua_booter_kwargs
 
         cua_kwargs = build_cua_booter_kwargs(sandbox_cfg)
         logger.info(
@@ -617,7 +653,7 @@ def create_session_booter(
         )
         return CuaBooter(**cua_kwargs)
     if booter_type == "boxlite":
-        from .booters.boxlite import BoxliteBooter
+        from .providers.boxlite import BoxliteBooter
 
         return BoxliteBooter()
     raise ValueError(f"Unknown booter type: {booter_type}")
@@ -643,21 +679,24 @@ async def get_booter(
     async with lock:
         if session_id in session_booter:
             booter = session_booter[session_id]
+            same_provider = get_cached_booter(session_id, booter_type) is not None
             auth_expired = False
             try:
-                is_available = await booter.available()
+                is_available = same_provider and await booter.available()
             except Exception as avail_err:
                 if getattr(avail_err, "status_code", None) not in {401, 403}:
                     raise
                 auth_expired = True
                 is_available = False
             if not is_available:
-                # Clean up old booter before rebuilding so sandbox resources
-                # on Bay (containers, volumes, networks) are not leaked.
-                # On auth errors (401/403), close the local client without
-                # deleting the remote sandbox so a rotated token can reconnect.
+                # Only reclaim a stale Neo sandbox on the same provider.
+                # Switching providers or rotating credentials must preserve it.
                 try:
-                    if booter_type == "shipyard_neo" and not auth_expired:
+                    if (
+                        same_provider
+                        and booter_type == "shipyard_neo"
+                        and not auth_expired
+                    ):
                         await booter.shutdown(delete_sandbox=True)
                     else:
                         await booter.shutdown()
@@ -708,7 +747,7 @@ async def reset_session_sandbox(
     context: Context,
     session_id: str,
 ) -> tuple[bool, str | None]:
-    """Stop the active sandbox and clear persisted workspace data for *session_id*.
+    """Reset only the configured provider's sandbox and persisted workspace.
 
     Returns ``(had_active_or_workspace, deleted_workspace_id)``.
     """
@@ -723,21 +762,18 @@ async def reset_session_sandbox(
         configured = create_session_booter(sandbox_cfg, session_id)
         workspace_id = await configured.reset_workspace(session_id)
 
-        booter = session_booter.get(session_id)
-        if booter is not None:
-            if type(booter) is not type(configured):
-                workspace_id = await booter.reset_workspace(session_id) or workspace_id
-            _clear_cua_idle_state(session_id)
-            if (
-                booter.__class__.__name__ == "ShipyardNeoBooter"
-                and workspace_id is None
-            ):
-                await booter.shutdown(delete_sandbox=True)
-            else:
-                await booter.shutdown()
-            session_booter.pop(session_id, None)
+        provider = sandbox_cfg.get("booter", "shipyard_neo")
+        booter = get_cached_booter(session_id, provider)
+        if booter is None or type(booter) is not type(configured):
+            return workspace_id is not None, workspace_id
 
-        return (booter is not None or workspace_id is not None), workspace_id
+        _clear_cua_idle_state(session_id)
+        if provider == "shipyard_neo" and workspace_id is None:
+            await booter.shutdown(delete_sandbox=True)
+        else:
+            await booter.shutdown()
+        session_booter.pop(session_id, None)
+        return True, workspace_id
 
 
 async def sync_skills_to_active_sandboxes() -> None:

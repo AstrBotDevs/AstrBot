@@ -12,10 +12,14 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.runtime import AgentPermissions, AgentRole
 from astrbot.core.agent.tool import FunctionTool
+from astrbot.core.astr_agent_runtime.main_agent.computer_use import apply_computer_use
+from astrbot.core.astr_agent_runtime.main_agent.config import MainAgentBuildConfig
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
 from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import ShellSessionTool
+from astrbot.core.computer.computer_client import session_booter
 from astrbot.core.message.components import Image
 from astrbot.core.platform.platform_metadata import PlatformMetadata
+from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.provider.func_tool_manager import (
     FunctionToolManager,
     _PermissionGuardedTool,
@@ -262,6 +266,43 @@ def test_build_handoff_toolset_keeps_permission_guards_for_default_tools(runtime
     assert (toolset.get_tool("astrbot_execute_shell") is not None) == (
         runtime in {"local", "sandbox"}
     )
+
+
+@pytest.mark.asyncio
+async def test_main_agent_and_handoff_honor_workspace_capabilities(monkeypatch):
+    """File access must survive on profiles without Shell or Python."""
+    run_context = _build_run_context()
+    agent = run_context.context
+    config = MainAgentBuildConfig(
+        tool_call_timeout=60,
+        computer_use_runtime="sandbox",
+        sandbox_cfg={"booter": "shipyard_neo"},
+    )
+    agent.context.get_config = lambda **kwargs: {
+        "provider_settings": {
+            "computer_use_runtime": "sandbox",
+            "sandbox": config.sandbox_cfg,
+        },
+    }
+    agent.context.get_llm_tool_manager = FunctionToolManager
+    monkeypatch.setitem(
+        session_booter,
+        agent.event.unified_msg_origin,
+        SimpleNamespace(capabilities=("filesystem", "browser")),
+    )
+    request = ProviderRequest(session_id="other-request-id")
+    await apply_computer_use(request, agent.context, config, agent)
+    handoff = FunctionToolExecutor._build_handoff_toolset(run_context, tools=None)
+
+    for tools in (request.func_tool, handoff):
+        names = set(tools.names())
+        assert {"astrbot_file_read_tool", "astrbot_file_write_tool"} <= names
+        assert names.isdisjoint(
+            {"astrbot_execute_shell", "astrbot_execute_ipython", "astrbot_grep_tool"}
+        )
+    assert "astrbot_execute_browser" in request.func_tool.names()
+    assert "astrbot_execute_browser" not in handoff.names()
+    assert "astrbot_create_skill_candidate" not in handoff.names()
 
 
 @pytest.mark.asyncio

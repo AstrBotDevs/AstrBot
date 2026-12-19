@@ -4,13 +4,13 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.astr_agent_runtime.computer_access import (
+    LOCAL_NETWORK_POLICY_NOTICE,
+)
 from astrbot.core.astr_agent_runtime.tools.computer_tools.python import LocalPythonTool
 from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import (
     LocalExecuteShellTool,
     ShellSessionTool,
-)
-from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
-    LOCAL_NETWORK_POLICY_NOTICE,
 )
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
 from astrbot.core.provider.provider import Provider
@@ -21,7 +21,7 @@ from astrbot.core.star.star import StarMetadata, star_registry
 @pytest.mark.asyncio
 async def test_tool_loop_agent_keeps_system_prompt_free_of_network_policy(monkeypatch):
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.util.get_process_sandbox_status",
+        "astrbot.core.astr_agent_runtime.computer_access.get_process_sandbox_status",
         lambda: {"status": "detected"},
     )
 

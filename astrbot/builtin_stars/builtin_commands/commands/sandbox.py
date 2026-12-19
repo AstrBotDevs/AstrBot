@@ -2,10 +2,10 @@
 
 from astrbot.api import logger, star
 from astrbot.api.event import AstrMessageEvent, MessageEventResult
-from astrbot.core.astr_agent_runtime.computer.computer_client import (
+from astrbot.core.computer.computer_client import (
     create_session_booter,
+    get_cached_booter,
     reset_session_sandbox,
-    session_booter,
 )
 
 from ..i18n import translate
@@ -30,14 +30,15 @@ class SandboxCommand:
             msg = translate("sandbox_admin_required", locale)
         elif normalized in {"", "status"}:
             sandbox_cfg = ps.get("sandbox", {})
-            active_booter = session_booter.get(umo)
+            provider = sandbox_cfg.get("booter", "shipyard_neo")
+            active_booter = get_cached_booter(umo, provider)
             booter = active_booter or create_session_booter(sandbox_cfg, umo)
             meta = await booter.get_workspace_status(umo)
             empty = translate("empty", locale)
             msg = translate(
                 "sandbox_status",
                 locale,
-                booter=sandbox_cfg.get("booter", "shipyard_neo"),
+                booter=provider,
                 profile=meta.get("profile") or empty,
                 state=translate(
                     "sandbox_state_active" if active_booter else "sandbox_state_idle",

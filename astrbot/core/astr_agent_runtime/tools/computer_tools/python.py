@@ -5,24 +5,16 @@ import mcp
 
 from astrbot.api import FunctionTool
 from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.agent.runtime import get_agent_permissions
 from astrbot.core.agent.tool import ToolExecResult
-from astrbot.core.astr_agent_runtime.computer.booters.local import LocalPythonComponent
-from astrbot.core.astr_agent_runtime.computer.computer_client import (
-    get_booter,
-    get_local_booter,
+from astrbot.core.astr_agent_runtime.computer_access import (
+    LOCAL_NETWORK_POLICY_NOTICE,
+    check_admin_permission,
+    check_local_execution_permission,
+    computer_for_context,
 )
 from astrbot.core.astr_agent_runtime.context import AstrAgentContext
 from astrbot.core.astr_agent_runtime.tools.output import prepare_tool_output
 from astrbot.core.message.message_event_result import MessageChain
-
-from .fs import _read_allowed_roots, _write_allowed_roots
-from .util import (
-    LOCAL_NETWORK_POLICY_NOTICE,
-    check_admin_permission,
-    check_local_execution_permission,
-    workspace_root_for_context,
-)
 
 _OS_NAME = platform.system()
 
@@ -115,17 +107,14 @@ class PythonTool(FunctionTool):
     ) -> ToolExecResult:
         if permission_error := check_admin_permission(context, "Python execution"):
             return permission_error
-        sb = await get_booter(
-            context.context.context,
-            context.context.event.unified_msg_origin,
-        )
         effective_timeout = (
             min(timeout, context.tool_call_timeout)
             if timeout > 0
             else context.tool_call_timeout
         )
         try:
-            result = await sb.python.exec(
+            computer = computer_for_context(context)
+            result = await computer.python(
                 code,
                 timeout=effective_timeout,
                 silent=silent,
@@ -161,41 +150,17 @@ class LocalPythonTool(FunctionTool):
             return permission_error
         if local_policy is None:
             return "Error executing code: only local runtime is supported."
-        sandboxed = local_policy.requires_sandbox
-        sb = get_local_booter()
-        if not isinstance(sb.python, LocalPythonComponent):
-            return "Error executing code: local Python component is unavailable."
         effective_timeout = (
             min(timeout, context.tool_call_timeout)
             if timeout > 0
             else context.tool_call_timeout
         )
-        if sandboxed:
-            effective_timeout = min(effective_timeout, 300)
         try:
-            current_workspace_root = await workspace_root_for_context(context)
-            current_workspace_root.mkdir(parents=True, exist_ok=True)
-            sandbox_roots = {}
-            if sandboxed and local_policy.filesystem_scope == "workspace":
-                umo = context.context.event.unified_msg_origin
-                sandbox_roots = {
-                    "readable_roots": _read_allowed_roots(umo, current_workspace_root),
-                    "writable_roots": _write_allowed_roots(
-                        umo,
-                        current_workspace_root,
-                        include_installed_skills=get_agent_permissions(context).role
-                        == "admin",
-                    ),
-                }
-            result = await sb.python.exec(
+            computer = computer_for_context(context)
+            result = await computer.python(
                 code,
                 timeout=effective_timeout,
                 silent=silent,
-                cwd=str(current_workspace_root),
-                sandboxed=sandboxed,
-                allow_network=local_policy.allow_network,
-                filesystem_scope=local_policy.filesystem_scope,
-                **sandbox_roots,
             )
             response = await handle_result(result, context.context)
             if not local_policy.allow_network and result.get("data", {}).get("error"):

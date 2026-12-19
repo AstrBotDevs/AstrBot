@@ -215,3 +215,22 @@ async def resolve_workspace_root_for_umo(
     if not project:
         return default_workspace_root(umo)
     return resolve_project_workspace_root(project, fallback_umo=umo)
+
+
+async def resolve_session_root(umo: str, db: BaseDatabase | None) -> Path:
+    """Resolve tool and instruction paths with the same legacy fallback.
+
+    Args:
+        umo: Unified message origin.
+        db: Database of the calling Core, if available.
+
+    Returns:
+        Project directory or the session directory when lookup is unavailable.
+    """
+    if isinstance(db, BaseDatabase):
+        try:
+            return await resolve_workspace_root_for_umo(umo, db)
+        except Exception:
+            # A failed lookup must never grant access to another project's root.
+            pass
+    return default_workspace_root(umo)

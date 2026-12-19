@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.astr_agent_runtime import computer_access as util
 from astrbot.core.astr_agent_runtime.tools.computer_tools import cua, fs, python
 from astrbot.core.utils.media_utils import file_uri_to_path
 
@@ -32,8 +33,7 @@ async def test_builtin_media_is_prepared_without_sending(kind, monkeypatch, tmp_
         )
     )
 
-    async def screenshot(path):
-        Path(path).write_bytes(b"png")
+    async def screenshot():
         return {"base64": "cG5n", "mime_type": "image/png"}
 
     async def download(remote_path, local_path):
@@ -48,9 +48,9 @@ async def test_builtin_media_is_prepared_without_sending(kind, monkeypatch, tmp_
             )
         ),
     )
-    module = {"screenshot": cua, "download": fs, "python": python}[kind]
-    monkeypatch.setattr(module, "get_booter", AsyncMock(return_value=booter))
+    monkeypatch.setattr(util, "get_booter", AsyncMock(return_value=booter))
     if kind != "python":
+        module = cua if kind == "screenshot" else fs
         monkeypatch.setattr(module, "get_astrbot_temp_path", lambda: str(tmp_path))
 
     if kind == "screenshot":

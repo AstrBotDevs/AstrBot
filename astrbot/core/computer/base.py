@@ -1,6 +1,6 @@
-from typing import Any
+from typing import Any, ClassVar
 
-from ..olayer import (
+from .components import (
     BrowserComponent,
     FileSystemComponent,
     GUIComponent,
@@ -10,6 +10,11 @@ from ..olayer import (
 
 
 class ComputerBooter:
+    provider_name: ClassVar[str]
+
+    # Requires relative cwd, nested uploads and recursive task-directory cleanup.
+    supports_workspace_transfer = False
+
     @property
     def fs(self) -> FileSystemComponent: ...
 

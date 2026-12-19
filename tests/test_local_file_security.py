@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from astrbot.core.astr_agent_runtime.computer.local_file_security import (
+from astrbot.core.computer.local_file_security import (
     open_file_in_allowed_roots,
 )
 

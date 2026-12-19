@@ -449,7 +449,7 @@ async def test_non_admin_can_send_workspace_file(tmp_path, monkeypatch, scope):
     workspace_file.parent.mkdir(parents=True)
     workspace_file.write_text("result", encoding="utf-8")
     monkeypatch.setattr(
-        "astrbot.core.astr_agent_runtime.tools.computer_tools.util.get_astrbot_workspaces_path",
+        "astrbot.core.workspace.resolver.get_astrbot_workspaces_path",
         lambda: str(workspace_root),
     )
 
