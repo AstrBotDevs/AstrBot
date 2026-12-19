@@ -16,6 +16,8 @@ MESSAGES = {
         "reset": "✅ 当前对话上下文已清空。",
         "stopping": "✅ 已请求停止 {count} 个运行中的任务。",
         "no_tasks": "✅ 当前会话没有运行中的任务。",
+        "mcptask_usage": "用 /mcptask 列出任务，/mcptask get <编号> 查询，/mcptask cancel <编号> 请求取消，/mcptask update <编号> <JSON> 补充输入。",
+        "mcptask_invalid_json": "请提供非空 JSON 对象，以待回复的请求 ID 为键。用 /mcptask get <编号> 查看请求。",
         "new_conversation": "✅ 已切换到新对话: {cid}。",
         "no_conversation": "❌ 当前没有对话。请使用 /new 创建。",
         "no_stats": "📊 当前对话暂无统计数据。",
@@ -54,6 +56,7 @@ MESSAGES = {
         "command.set_variable": "设置会话变量",
         "command.unset_variable": "移除会话变量",
         "command.sandbox": "查看或重置当前会话的沙盒工作区",
+        "command.mcptask": "列出、查询、补充输入或取消你在当前会话中发起的 MCP 任务",
     },
     "en-US": {
         "no_commands": "No enabled built-in commands.",
@@ -70,6 +73,8 @@ MESSAGES = {
         "reset": "✅ The current conversation context has been cleared.",
         "stopping": "✅ Requested to stop {count} running tasks.",
         "no_tasks": "✅ No running tasks in the current session.",
+        "mcptask_usage": "Use /mcptask to list tasks, /mcptask get <handle> to check progress, /mcptask cancel <handle> to request cancellation, or /mcptask update <handle> <JSON> to provide input.",
+        "mcptask_invalid_json": "Provide a nonempty JSON object keyed by pending request IDs. Use /mcptask get <handle> to view the requests.",
         "new_conversation": "✅ Switched to new conversation: {cid}.",
         "no_conversation": "❌ You are not in a conversation. Use /new to create one.",
         "no_stats": "📊 No stats available for this conversation yet.",
@@ -108,6 +113,7 @@ MESSAGES = {
         "command.set_variable": "Set session variable",
         "command.unset_variable": "Unset session variable",
         "command.sandbox": "Inspect or reset the current session's sandbox workspace",
+        "command.mcptask": "List, check, update or cancel your MCP tasks in this chat",
     },
 }
 

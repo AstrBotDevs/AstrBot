@@ -157,61 +157,6 @@ def _prepare_config(config: dict) -> dict:
     return config
 
 
-async def _quick_test_mcp_connection(config: dict) -> tuple[bool, str]:
-    """快速测试 MCP 服务器可达性"""
-    import aiohttp
-
-    cfg = _prepare_config(config.copy())
-
-    url = cfg["url"]
-    headers = cfg.get("headers", {})
-    timeout = cfg.get("timeout", 10)
-
-    try:
-        async with aiohttp.ClientSession() as session:
-            if (cfg.get("transport") or cfg.get("type")) == "streamable_http":
-                test_payload = {
-                    "jsonrpc": "2.0",
-                    "method": "initialize",
-                    "id": 0,
-                    "params": {
-                        "protocolVersion": "2024-11-05",
-                        "capabilities": {},
-                        "clientInfo": {"name": "test-client", "version": "1.2.3"},
-                    },
-                }
-                async with session.post(
-                    url,
-                    headers={
-                        **headers,
-                        "Content-Type": "application/json",
-                        "Accept": "application/json, text/event-stream",
-                    },
-                    json=test_payload,
-                    timeout=aiohttp.ClientTimeout(total=timeout),
-                ) as response:
-                    if response.status == 200:
-                        return True, ""
-                    return False, f"HTTP {response.status}: {response.reason}"
-            else:
-                async with session.get(
-                    url,
-                    headers={
-                        **headers,
-                        "Accept": "application/json, text/event-stream",
-                    },
-                    timeout=aiohttp.ClientTimeout(total=timeout),
-                ) as response:
-                    if response.status == 200:
-                        return True, ""
-                    return False, f"HTTP {response.status}: {response.reason}"
-
-    except TimeoutError:
-        return False, f"连接超时: {timeout}秒"
-    except Exception as e:
-        return False, f"{e!s}"
-
-
 class _PermissionGuardedTool(FunctionTool):
     """Transparent proxy that checks per-tool permissions before delegating.
 
@@ -867,15 +812,12 @@ class FunctionToolManager:
 
     @staticmethod
     async def test_mcp_server_connection(config: dict) -> list[str]:
-        if "url" in config and (config.get("transport") or config.get("type")):
-            success, error_msg = await _quick_test_mcp_connection(config)
-            if not success:
-                raise Exception(error_msg)
-
         mcp_client = MCPClient()
         try:
             logger.debug("Testing MCP server connection.")
-            await mcp_client.connect_to_server(config, "test")
+            # Use the same handshake as runtime, including modern discovery.
+            cfg = _prepare_config(copy.deepcopy(config))
+            await mcp_client.connect_to_server(cfg, "test")
             tools_res = await mcp_client.list_tools_and_save()
             tool_names = [tool.name for tool in tools_res.tools]
         finally:

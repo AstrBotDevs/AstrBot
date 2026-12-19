@@ -143,6 +143,21 @@ Open **Extensions → Manage Handlers → Function Tools** to manage the enabled
 
 **Connected means the service is reachable; it does not guarantee the model will call a tool.** Tool use depends on the model, persona, task, and tool descriptions. External tools such as MCP searches do not require Computer Use. Configure an [execution environment and permissions](./astrbot-agent-sandbox.md) only when AstrBot itself needs to execute code or access files.
 
+## Manage long-running MCP tasks {#mcp-tasks}
+
+Ask the Agent to use a tool as usual. If the server starts a task, you can keep chatting while AstrBot checks its progress. Run `/mcptask` in the original chat to find your task's local handle. Use that handle in place of `abc123` below.
+
+| Command | What it does |
+| --- | --- |
+| `/mcptask` or `/mcptask list` | List your tasks in this chat. |
+| `/mcptask get abc123` | Check progress, view a pending input request, or read the result or error. |
+| `/mcptask update abc123 {"req1":{"action":"accept","content":{"name":"Luca"}}}` | Reply to a pending request. Replace `req1` and `name` with the request ID and field from the server. |
+| `/mcptask cancel abc123` | Ask the server to stop the task. The server may finish before cancellation takes effect. |
+
+Only the user who started the task can manage it in the original chat. AstrBot sends the result there if the platform supports proactive messages. In a group, others can see your input and the result. Use a private chat for sensitive work. Handles expire with the task or the MCP connection. Reconnecting the server or restarting AstrBot stops polling but may leave the remote task running.
+
+Over Streamable HTTP with the [2026-07-28 Tasks extension](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks), the server chooses between returning a result immediately and starting a task. AstrBot also supports [2025-11-25 tools requiring task execution](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks#tool-level-negotiation). These older tasks require a compatible MCP SDK and do not support `/mcptask update`.
+
 ## Manage and Sync Servers
 
 - **View tools:** click the available-tool count to see the server's tool names.

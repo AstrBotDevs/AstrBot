@@ -28,6 +28,7 @@ dependencies = [
   "filelock>=3.18.0",
   "google-genai>=1.56.0", # bump to >=3.4.0 at some point
   "httpx[socks]>=0.28.1",
+  "httpx-sse>=0.4",
   "lark-oapi>=1.4.15",
   "mcp>=1.8.0,<2",
   "openai>=1.78.0",

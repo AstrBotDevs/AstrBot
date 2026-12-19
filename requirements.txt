@@ -17,6 +17,7 @@ fastapi>=0.124.0
 filelock>=3.18.0
 google-genai>=1.56.0
 httpx[socks]>=0.28.1
+httpx-sse>=0.4
 lark-oapi>=1.4.15
 mcp>=1.8.0,<2
 openai>=1.78.0
