@@ -1614,3 +1614,71 @@ async def test_adapter_rebuilds_pool_and_receives_update(monkeypatch):
         await asyncio.wait_for(task, timeout=5)
     assert len(polling_requests) == 2
     assert all(client.is_closed for client in clients)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True], ids=["plain", "streaming-edit"])
+async def test_existing_event_replies_after_client_rebuild(monkeypatch, streaming):
+    replies = []
+    results = {
+        "getMe": {
+            "id": 123,
+            "is_bot": True,
+            "first_name": "Bot",
+            "username": "test_bot",
+        },
+        "sendChatAction": True,
+        "sendMessage": {
+            "message_id": 17,
+            "date": 0,
+            "chat": {"id": -123, "type": "group"},
+        },
+        "editMessageText": True,
+    }
+
+    def respond(request):
+        method = request.url.path.rsplit("/", 1)[-1]
+        if method in ("sendMessage", "editMessageText"):
+            params = httpx.QueryParams(request.content)
+            replies.append((method, params["text"].strip(), params.get("message_id")))
+        return httpx.Response(200, json={"ok": True, "result": results[method]})
+
+    monkeypatch.setattr(
+        HTTPXRequest,
+        "_build_client",
+        lambda self: httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    monkeypatch.setattr("astrbot.core.utils.metrics.Metric.upload", AsyncMock())
+    queue = asyncio.Queue()
+    adapter = RealTelegramPlatformAdapter(
+        make_platform_config(
+            "telegram", telegram_token="123:TEST", telegram_command_register=False
+        ),
+        {},
+        queue,
+    )
+    await adapter._start_application()
+    try:
+        update = create_mock_update(chat_type="group", chat_id=-123)
+        await adapter.message_handler(update, _build_context())
+        event = queue.get_nowait()
+        if streaming:
+
+            async def chunks():
+                yield MessageChain([Comp.Plain("first")])
+                await adapter._recreate_application()
+                await adapter._start_application()
+                yield MessageChain([Comp.Plain(" second")])
+
+            await event.send_streaming(chunks())
+            assert replies == [
+                ("sendMessage", "first", None),
+                ("editMessageText", "first second", "17"),
+            ]
+        else:
+            await adapter._recreate_application()
+            await adapter._start_application()
+            await event.send(MessageChain([Comp.Plain("reply")]))
+            assert replies == [("sendMessage", "reply", None)]
+    finally:
+        await adapter.terminate()
