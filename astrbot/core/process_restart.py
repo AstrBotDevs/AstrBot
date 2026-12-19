@@ -114,10 +114,17 @@ def _exec_restart(executable: str, argv: list[str]) -> None:
         os.execl(executable, quoted_executable, *quoted_args)
         return
     if os.name == "nt":
-        subprocess.Popen(
-            [executable, *argv[1:]],
-            creationflags=subprocess.CREATE_NEW_CONSOLE,
-        )
+        popen_kwargs: dict[str, object] = {
+            "creationflags": subprocess.CREATE_NEW_CONSOLE
+        }
+        if os.environ.get("ASTRBOT_LAUNCHER", "").lower() in ("1", "true"):
+            # The launcher starts this core without a console. Keep its output
+            # pipes attached so the replacement's logs remain observable.
+            popen_kwargs = {
+                "creationflags": subprocess.CREATE_NO_WINDOW,
+                "stdin": subprocess.DEVNULL,
+            }
+        subprocess.Popen([executable, *argv[1:]], **popen_kwargs)
         os._exit(0)
     os.execv(executable, argv)
 
