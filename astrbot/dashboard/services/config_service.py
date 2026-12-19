@@ -967,6 +967,15 @@ class ConfigDisplayService:
                     platform_i18n_translations,
                 )
 
+        metadata["platform_group"]["metadata"]["platform"]["display_names"] = {
+            platform.name: {
+                "display_name": platform.adapter_display_name or "",
+                "i18n": dict(platform.i18n_display_names or {}),
+            }
+            for platform in platform_registry
+            if platform.adapter_display_name or platform.i18n_display_names
+        }
+
         metadata["platform_group"]["metadata"]["platform"][
             "logo_tokens"
         ] = await self.get_platform_logo_tokens()

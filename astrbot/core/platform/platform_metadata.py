@@ -38,3 +38,6 @@ class PlatformMetadata:
 
     support_ui_interaction: bool = False
     """Whether the adapter supports UI views and their interaction callbacks."""
+
+    i18n_display_names: dict[str, str] | None = None
+    """按语言区分的平台显示名称，如 {"zh-CN": "微信个人号"}，优先于 adapter_display_name"""
