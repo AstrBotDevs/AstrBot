@@ -5,6 +5,7 @@ import pytest
 from openai.types.responses import Response
 
 from astrbot.core.config.default import CONFIG_METADATA_2
+from astrbot.core.provider.sources import openai_source
 from astrbot.core.provider.sources.openai_responses_source import (
     ProviderOpenAIResponses,
 )
@@ -62,6 +63,93 @@ def test_responses_provider_templates_are_independent_and_stateless():
     assert templates["xAI"]["type"] == "openai_responses"
     assert templates["xAI"]["api_base"] == "https://api.x.ai/v1"
     assert "xai_native_search" not in templates["xAI"]
+
+
+def test_system_audio_is_replaced_with_a_placeholder():
+    provider = _make_provider()
+
+    response_input = provider._convert_chat_messages_to_response_input(
+        [
+            {
+                "role": "system",
+                "content": [
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": "UklGRg==", "format": "wav"},
+                    }
+                ],
+            }
+        ]
+    )
+
+    assert response_input == [
+        {
+            "type": "message",
+            "role": "system",
+            "content": [{"type": "input_text", "text": "[Audio]"}],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_media_fallback_removes_materialized_audio():
+    provider = _make_provider()
+    contexts = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_audio",
+                    "input_audio": {"data": "UklGRg==", "format": "wav"},
+                }
+            ],
+        }
+    ]
+
+    result = await provider._remove_image_from_context(contexts)
+
+    assert result[0]["content"] == [{"type": "text", "text": "[音频]"}]
+
+
+@pytest.mark.asyncio
+async def test_convert_chat_history_keeps_materialized_audio(monkeypatch):
+    provider = _make_provider()
+
+    async def resolve_audio(ref, **kwargs):
+        return SimpleNamespace(base64_data="UklGRg==", format="wav")
+
+    monkeypatch.setattr(
+        openai_source, "resolve_media_ref_to_base64_data", resolve_audio
+    )
+    context = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "listen"},
+                {
+                    "type": "audio_url",
+                    "audio_url": {"url": "file:///tmp/voice.wav"},
+                },
+            ],
+        }
+    ]
+
+    materialized = await provider._materialize_context_image_parts(context)
+    response_input = provider._convert_chat_messages_to_response_input(materialized)
+
+    assert response_input == [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "listen"},
+                {
+                    "type": "input_audio",
+                    "input_audio": {"data": "UklGRg==", "format": "wav"},
+                },
+            ],
+        }
+    ]
 
 
 def test_convert_chat_history_preserves_response_items_and_function_calls():
