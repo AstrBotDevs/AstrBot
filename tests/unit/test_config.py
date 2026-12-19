@@ -1070,6 +1070,42 @@ class TestConfigSchemaToDefault:
         with pytest.raises(TypeError, match="不受支持的配置类型"):
             AstrBotConfig(config_path=temp_config_path, schema=schema)
 
+    @pytest.mark.parametrize(
+        ("field_type", "default"),
+        [
+            ("string", 1),
+            ("text", ["not a string"]),
+            ("int", "1"),
+            ("int", True),
+            ("float", "1.5"),
+            ("float", True),
+            ("bool", 1),
+            ("list", "not-a-list"),
+            ("file", "not-a-list"),
+            ("template_list", {}),
+            ("dict", []),
+        ],
+    )
+    def test_invalid_schema_default_type_raises_error(
+        self, temp_config_path, field_type, default
+    ):
+        """Explicit defaults must match their declared schema type."""
+        schema = {"field": {"type": field_type, "default": default}}
+
+        with pytest.raises(TypeError, match="does not match schema type"):
+            AstrBotConfig(config_path=temp_config_path, schema=schema)
+
+    def test_numeric_and_dict_defaults_accept_compatible_values(self, temp_config_path):
+        schema = {
+            "float_field": {"type": "float", "default": 1},
+            "dict_field": {"type": "dict", "default": {"key": "value"}},
+        }
+
+        config = AstrBotConfig(config_path=temp_config_path, schema=schema)
+
+        assert config.float_field == 1
+        assert config.dict_field == {"key": "value"}
+
     def test_template_list_type(self, temp_config_path):
         """Test template_list schema type."""
         schema = {
