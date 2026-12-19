@@ -12,7 +12,7 @@
   },
   "mcpServers": {
     "profile": {
-      "empty": "Add a server under Extensions → MCP Servers first.",
+      "empty": "No servers yet. Check “Select all” to include servers you add later.",
       "missing": "Server removed"
     },
     "title": "MCP Servers",

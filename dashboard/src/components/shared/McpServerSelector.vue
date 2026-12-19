@@ -1,5 +1,13 @@
 <template>
   <p class="text-body-2 text-medium-emphasis mb-4">{{ metadataTm(metadata.hint) }}</p>
+  <v-checkbox-btn
+    v-if="!items.length"
+    v-model="includeFutureServers"
+    :label="sharedTm('pluginSetSelector.selectAll')"
+    class="justify-end"
+    color="primary"
+    density="compact"
+  />
   <ProfileResourceList
     v-model="selected"
     :items="items"
@@ -21,19 +29,27 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 const { tm } = useModuleI18n('features/tooluse')
+const { tm: sharedTm } = useModuleI18n('core.shared')
 const { tm: metadataTm } = useModuleI18n('features/config-metadata')
+
+// With no rows, both the default and disabled modes have an empty selection.
+const includeFutureServers = computed({
+  get: () => !props.modelValue || props.modelValue.mode === 'inherit',
+  set: enabled => emit('update:modelValue', { mode: enabled ? 'inherit' : 'disabled', servers: [] })
+})
 
 const selected = computed({
   get() {
     const config = props.modelValue
-    if (!config || config.mode === 'inherit') return props.metadata.options
+    if (includeFutureServers.value) return props.metadata.options
     return config.mode === 'selected' && Array.isArray(config.servers) ? config.servers : []
   },
   set(servers) {
-    const all = servers.length > 0 && servers.length === items.value.length
-    emit('update:modelValue', all
-      ? { mode: 'inherit', servers: [] }
-      : { mode: servers.length ? 'selected' : 'disabled', servers })
+    if (!servers.length || servers.length === items.value.length) {
+      includeFutureServers.value = servers.length > 0
+    } else {
+      emit('update:modelValue', { mode: 'selected', servers })
+    }
   }
 })
 

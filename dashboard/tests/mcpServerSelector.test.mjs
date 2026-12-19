@@ -13,8 +13,8 @@ test('selecting all servers includes future additions while saved lists stay exp
     modelValue: { mode: 'selected', servers: ['team'] },
     metadata: { options: ['team'] },
   });
-  const { selected, items } = vm.runInNewContext(
-    `${script}\n;({ selected, items })`,
+  const { selected, items, includeFutureServers } = vm.runInNewContext(
+    `${script}\n;({ selected, items, includeFutureServers })`,
     {
       computed,
       defineProps: () => props,
@@ -41,4 +41,17 @@ test('selecting all servers includes future additions while saved lists stay exp
   props.metadata = { options: ['only'] };
   selected.value = ['only'];
   assert.deepEqual(structuredClone(props.modelValue), { mode: 'inherit', servers: [] });
+
+  props.metadata = { options: [] };
+  assert.equal(includeFutureServers.value, true);
+  includeFutureServers.value = false;
+  assert.deepEqual(structuredClone(props.modelValue), { mode: 'disabled', servers: [] });
+  props.metadata = { options: ['first'] };
+  assert.deepEqual([...selected.value], []);
+  props.metadata = { options: [] };
+  assert.equal(includeFutureServers.value, false);
+  includeFutureServers.value = true;
+  assert.deepEqual(structuredClone(props.modelValue), { mode: 'inherit', servers: [] });
+  props.metadata = { options: ['first'] };
+  assert.deepEqual(selected.value, ['first']);
 });

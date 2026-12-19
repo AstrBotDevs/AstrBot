@@ -193,6 +193,17 @@ class AstrBotConfigManager:
         ):
             return scope.config
 
+        return self.get_routed_conf(umo)
+
+    def get_routed_conf(self, umo: str) -> AstrBotConfig:
+        """Resolve live access even when a message has a configuration snapshot.
+
+        Args:
+            umo: Unified message origin of the session.
+
+        Returns:
+            The currently routed profile with session overrides applied.
+        """
         self._get_abconf_data()
         binding = self.sp.get(BINDING_KEY, {}, scope="umo", scope_id=umo) or {}
         conf_id = self._load_conf_mapping(umo, binding=binding)["id"]

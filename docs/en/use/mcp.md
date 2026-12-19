@@ -127,7 +127,7 @@ Manage connections and credentials under **Extensions → MCP Servers**. Open **
 
 - By default, the profile includes current and future servers. Click **Select all** or check the last remaining server to restore this behavior.
 - Select only some servers to keep a fixed list. Existing lists stay fixed until you change the selection, even if they cover all current servers.
-- Clear all checkboxes to disable MCP for this profile.
+- Clear all checkboxes to disable MCP for this profile. Even before adding the first server, you can clear **Select all** and save to keep future servers unavailable to this profile.
 
 Checking a server leaves its global connection state and tool permissions unchanged. Before renaming a server through the API, remove it from any explicit profile lists and save.
 
@@ -139,7 +139,7 @@ If you check the only server in the list, the profile will also include the next
 2. Select only `team` in the work profile and only `personal` in the personal profile. Save both profiles and map each session to the appropriate profile.
 3. If the shared persona filters tools, allow `search` from both servers. The work session can use `mcp__team__search` and the personal session can use `mcp__personal__search`.
 
-A tool must pass both the profile and persona filters. Profiles selecting the same server share its credentials and session.
+A tool must pass both the profile and persona filters. Profiles selecting the same server share its credentials and session. If you switch profiles while a connection is recovering, AstrBot retries only if the new profile still allows the original server. It never redirects a pending call to another account.
 
 ## Let the Agent Use MCP Tools
 

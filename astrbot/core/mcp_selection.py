@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from astrbot.core.agent.tool import ToolSet
     from astrbot.core.platform.astr_message_event import AstrMessageEvent
     from astrbot.core.star.context import Context
+
+
+# Concurrent calls share one MCP client, but never share a caller's access check.
+current_mcp_access: ContextVar[Callable[[], bool] | None] = ContextVar(
+    "current_mcp_access", default=None
+)
 
 
 def validate_mcp_settings(settings: object) -> set[str] | None:
