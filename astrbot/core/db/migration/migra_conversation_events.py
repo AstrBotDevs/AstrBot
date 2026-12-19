@@ -248,13 +248,42 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
             ON conversation_events(conversation_ref,seq)
             WHERE type IN ('message.appended', 'context.rebased')""")
         )
-        # Partial indexes contain only live plugin baselines and lifecycle
+        # Partial indexes contain only live baselines and lifecycle
         # references, so cleanup need not inspect historical event payloads.
+        upgrading_from_plugin_index = (
+            await session.execute(
+                text(
+                    "SELECT 1 FROM sqlite_master WHERE type='index' AND name='ix_context_plugin_live'"
+                )
+            )
+        ).first() is not None
+        if upgrading_from_plugin_index:
+            # Older rewind_webchat/select_branch only relinked the previous tip, leaving
+            # the snapshot target's display link on an earlier non-user baseline. Repair
+            # those links once on upgrade before pruning superseded non-user rebases.
+            await session.execute(
+                text("""UPDATE platform_message_history
+                SET context_event_id = snap.event_id
+                FROM conversation_events AS snap
+                JOIN conversation_events AS src
+                  ON src.conversation_ref = snap.conversation_ref
+                 AND src.event_id = json_extract(snap.payload, '$.source_event_id')
+                WHERE snap.type = 'context.rebased'
+                  AND snap.payload IS NOT NULL
+                  AND json_extract(snap.payload, '$.origin') = 'user'
+                  AND json_extract(snap.payload, '$.reason') = 'snapshot'
+                  AND NOT (
+                      src.type = 'context.rebased'
+                      AND json_extract(src.payload, '$.origin') = 'user'
+                  )
+                  AND platform_message_history.context_event_id = src.event_id""")
+            )
+        await session.execute(text("DROP INDEX IF EXISTS ix_context_plugin_live"))
         await session.execute(
-            text("""CREATE INDEX IF NOT EXISTS ix_context_plugin_live
+            text("""CREATE INDEX IF NOT EXISTS ix_context_rebased_live
             ON conversation_events(conversation_ref,seq)
-            WHERE type='context.rebased' AND json_extract(payload,'$.origin')='plugin'
-                AND payload IS NOT NULL""")
+            WHERE type='context.rebased' AND payload IS NOT NULL
+              AND json_extract(payload,'$.origin') IS NOT 'user'""")
         )
         await session.execute(
             text("""CREATE INDEX IF NOT EXISTS ix_context_snapshot_source
@@ -274,6 +303,8 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
                 ON conversation_events(conversation_ref,json_extract(payload,'$.{field_name}'))
                 WHERE type='{kind}'""")
             )
+        if not owns_transaction:
+            await store.prune_superseded_context(session)
         exists = (
             await session.execute(
                 text(
@@ -284,6 +315,8 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
         if not exists:
             if owns_transaction:
                 await session.commit()
+                await session.close()
+                await _prune_superseded_in_batches(store)
             return
         columns = {
             r[1]
@@ -468,3 +501,24 @@ async def migrate_conversations(store: ConversationStore, *, session=None) -> No
         await session.execute(text("DROP TABLE conversations"))
         if owns_transaction:
             await session.commit()
+            await session.close()
+            await _prune_superseded_in_batches(store)
+
+
+async def _prune_superseded_in_batches(store: ConversationStore) -> None:
+    """Reclaim pre-existing superseded rebases in resumable WAL-bounded batches."""
+    engine = store.db.engine.execution_options(isolation_level="AUTOCOMMIT")
+    while True:
+        async with store.db.AsyncSessionLocal() as s:
+            await s.execute(text("BEGIN IMMEDIATE"))
+            pruned = await store.prune_superseded_context(s, limit=64)
+            await s.commit()
+        if not pruned:
+            return
+        async with engine.connect() as conn:
+            await conn.exec_driver_sql("PRAGMA busy_timeout=1000")
+            row = (
+                await conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+            ).fetchone()
+            if row and row[0]:
+                return
