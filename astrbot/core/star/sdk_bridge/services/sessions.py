@@ -3,11 +3,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from sys import maxsize
 from typing import TYPE_CHECKING, Any
 
-from astrbot_sdk.errors import Conflict, InvalidRequest, NotFound
+from astrbot_sdk.errors import Conflict, InvalidRequest, NotFound, RemotePluginError
 from astrbot_sdk.events import UMO
 
 from astrbot.core import logger
@@ -40,13 +40,15 @@ class _WaitEntry:
     owner: SessionWaitService
     timeout: float
     media_source_token: str | None
+    match: str | None
+    sender_id: str | None
+    delivery: asyncio.Lock = field(default_factory=asyncio.Lock)
     deadline: asyncio.Task[None] | None = None
 
 
 # Global session-key registry shared by all plugins. Waiters are scarce, so
 # linear scans over values are fine and keep claiming order deterministic.
 _REGISTRY: dict[str, _WaitEntry] = {}
-_CLAIM_LOCK = asyncio.Lock()
 
 
 def ensure_interceptor_registered() -> None:
@@ -96,63 +98,66 @@ async def _session_wait_interceptor(event: AstrMessageEvent, **_kwargs: Any) -> 
     if not _REGISTRY:
         return
     umo = event.unified_msg_origin
-    async with _CLAIM_LOCK:
-        candidates = [
-            entry
-            for entry in _REGISTRY.values()
-            if not entry.umo_scoped or entry.umo_str == umo
-        ]
-        if not candidates:
-            return
-        # Predicates can inspect segment types without reading the bytes.
-        # Only a winning wait inherits references from the follow-up event.
-        matched: dict[tuple[SessionWaitService, str, str], MessageEvent] = {}
-        for owner in dict.fromkeys(entry.owner for entry in candidates):
-            try:
-                sdk_event = to_sdk_event(event, asset_store=owner.assets)
-                client = owner.client()
-                result = await client.session_consider(
-                    sdk_event,
-                    timeout=_CONSIDER_TIMEOUT,
-                )
-            except Exception:
-                # A Runner that cannot answer consider is gone or stuck; its
-                # waiters can never be delivered, so drop them loudly.
-                logger.warning(
-                    "session consider failed for SDK plugin %s; purging its waits",
-                    owner.plugin_id,
-                    exc_info=True,
-                )
-                owner.close()
-                continue
-            for item in result.get("matches", []):
-                matched[owner, str(item.get("waiter_id")), str(item.get("key"))] = (
-                    sdk_event
-                )
-        for entry in candidates:
+    # A message may match several waiters. Try them in registration order,
+    # serializing only messages competing for the same waiter.
+    considered: dict[SessionWaitService, tuple[MessageEvent, set[tuple[str, str]]]] = {}
+    for entry in tuple(_REGISTRY.values()):
+        if entry.umo_scoped and entry.umo_str != umo:
+            continue
+        if entry.match == "sender" and entry.sender_id != event.get_sender_id():
+            continue
+        async with entry.delivery:
             if _REGISTRY.get(entry.key) is not entry:
-                continue  # expired or evicted while considers were in flight
-            # A callback can finish during consideration. Discard stale claims
-            # before choosing the first live match.
+                continue
+            owner = entry.owner
+            snapshot = None
+            if entry.match is None:
+                # Custom filters and older Runners need one decision per owner.
+                if owner not in considered:
+                    try:
+                        snapshot = to_sdk_event(event, asset_store=owner.assets)
+                        result = await owner.client().session_consider(
+                            snapshot, timeout=_CONSIDER_TIMEOUT
+                        )
+                        matches = {
+                            (str(item.get("waiter_id")), str(item.get("key")))
+                            for item in result.get("matches", [])
+                        }
+                    except Exception:
+                        logger.warning(
+                            "Session consider failed for SDK plugin %s; purging its waits",
+                            owner.plugin_id,
+                            exc_info=True,
+                        )
+                        owner.close()
+                        continue
+                    considered[owner] = (snapshot, matches)
+                snapshot, matches = considered[owner]
+                if (entry.waiter_id, entry.key) not in matches:
+                    continue
+                if _REGISTRY.get(entry.key) is not entry:
+                    continue  # Expired or replaced during the remote decision.
+
             if (
                 entry.media_source_token is not None
-                and entry.media_source_token not in entry.owner.sources
+                and entry.media_source_token not in owner.sources
             ):
                 _remove(entry)
                 continue
-            snapshot = matched.get((entry.owner, entry.waiter_id, entry.key))
-            if snapshot is not None:
-                await _claim(entry, event, snapshot)
-                return
+            await _claim(entry, event, snapshot)
+            return
 
 
 async def _claim(
     entry: _WaitEntry,
     event: AstrMessageEvent,
-    sdk_event: Any,
+    sdk_event: MessageEvent | None,
 ) -> None:
-    """Deliver one inbound event to its session wait and stop propagation."""
+    """Stop propagation only after the Runner has accepted the reply."""
+    deadline = entry.deadline
     try:
+        if sdk_event is None:
+            sdk_event = to_sdk_event(event, asset_store=entry.owner.assets)
         if entry.media_source_token is not None:
             parent = entry.owner.sources[entry.media_source_token]
             entry.owner.assets.share_wait_media(event, parent, sdk_event)
@@ -160,16 +165,19 @@ async def _claim(
             entry.waiter_id,
             sdk_event,
         )
-    except Exception:
-        # Failed delivery must leave propagation to normal handlers intact.
-        logger.warning(
-            "session delivery failed for SDK plugin %s; dropping the wait",
-            entry.owner.plugin_id,
-            exc_info=True,
-        )
+    except Exception as exc:
+        # Cancellation or timeout can win the race with delivery.
+        if not (isinstance(exc, RemotePluginError) and exc.code == NotFound.code):
+            logger.warning(
+                "Session delivery failed for SDK plugin %s; dropping the wait",
+                entry.owner.plugin_id,
+                exc_info=True,
+            )
         _remove(entry)
         return
-    _cancel_deadline(entry)
+    # The Runner can call next() again before acknowledging this delivery.
+    if entry.deadline is deadline:
+        _cancel_deadline(entry)
     event.stop_event()
 
 
@@ -299,6 +307,14 @@ class SessionWaitService:
             raise InvalidRequest("session register requires waiter_id, key and umo")
         if not isinstance(timeout, int | float) or timeout <= 0:
             raise InvalidRequest("session register requires a positive timeout")
+        match = payload.get("match")
+        sender_id = payload.get("sender_id")
+        if match is not None and (
+            match not in ("umo", "sender")
+            or payload.get("umo_scoped") is not True
+            or (match == "sender" and not isinstance(sender_id, str))
+        ):
+            raise InvalidRequest("invalid session match rule")
         token = payload.get("media_source_token")
         if token is not None and (
             not isinstance(token, str) or token not in self.sources
@@ -323,6 +339,8 @@ class SessionWaitService:
             owner=self,
             timeout=float(timeout),
             media_source_token=token,
+            match=match,
+            sender_id=sender_id,
         )
         entry.deadline = asyncio.create_task(_expire(key, entry, entry.timeout))
         _REGISTRY[key] = entry

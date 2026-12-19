@@ -32,6 +32,9 @@ PAYLOAD = {
 @pytest.fixture
 def waiter(tmp_path):
     client = AsyncMock()
+    client.session_consider.return_value = {
+        "matches": [{"waiter_id": "w1", "key": KEY}]
+    }
     service = SessionWaitService("a", lambda: client, AssetStore(tmp_path, "a"), {})
     yield service, client
     service.close()
@@ -70,9 +73,6 @@ async def test_rearmed_deadline_notifies_runner_and_releases_key(waiter):
 @pytest.mark.asyncio
 async def test_interceptor_stops_only_matching_session(waiter):
     service, client = waiter
-    client.session_consider.return_value = {
-        "matches": [{"waiter_id": "w1", "key": KEY}]
-    }
     await service.handle("register", PAYLOAD)
     other = core_event()
     other.unified_msg_origin = "webchat:GroupMessage:group-9"
@@ -83,6 +83,61 @@ async def test_interceptor_stops_only_matching_session(waiter):
     await _session_wait_interceptor(event)
     assert event.is_stopped()
     assert client.session_matched.await_args.args[0] == "w1"
+
+
+@pytest.mark.asyncio
+async def test_slow_delivery_does_not_block_other_sessions(waiter):
+    service, client = waiter
+    await service.handle("register", {**PAYLOAD, "match": "umo"})
+    await service.handle(
+        "register",
+        {
+            **PAYLOAD,
+            "waiter_id": "w2",
+            "key": "group:sender",
+            "umo": UMO("webchat", MessageType.GROUP, "group"),
+            "match": "sender",
+            "sender_id": "sender",
+        },
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def deliver(waiter_id, event):
+        if waiter_id == "w1":
+            entered.set()
+            await release.wait()
+
+    client.session_matched.side_effect = deliver
+    first = asyncio.create_task(_session_wait_interceptor(core_event()))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        second = core_event()
+        second.unified_msg_origin = "webchat:GroupMessage:group"
+        await asyncio.wait_for(_session_wait_interceptor(second), 1)
+        assert not second.is_stopped()
+        second.message_obj.sender.user_id = "sender"
+        await asyncio.wait_for(_session_wait_interceptor(second), 1)
+        assert second.is_stopped()
+        assert client.session_matched.await_args.args[0] == "w2"
+        client.session_consider.assert_not_awaited()
+    finally:
+        release.set()
+        await first
+
+
+@pytest.mark.asyncio
+async def test_delivery_preserves_next_turn_deadline(waiter):
+    service, client = waiter
+    expired = asyncio.Event()
+
+    async def next_turn(waiter_id, event):
+        await service.handle("rearm", {"waiter_id": waiter_id, "timeout": 0.01})
+
+    client.session_matched.side_effect = next_turn
+    client.session_timeout.side_effect = lambda _: expired.set()
+    await service.handle("register", PAYLOAD)
+    await _session_wait_interceptor(core_event())
+    await asyncio.wait_for(expired.wait(), 1)
 
 
 @pytest.mark.asyncio
@@ -117,7 +172,10 @@ async def test_only_matched_media_outlives_follow_up_until_parent_finishes(tmp_p
                 await _session_wait_interceptor(follow_up)
                 assert follow_up.is_stopped()
             asset = client.session_matched.await_args.args[1].message.chain[0].source
-            assert asset == client.session_consider.await_args.args[0].message.chain[0].source
+            assert (
+                asset
+                == client.session_consider.await_args.args[0].message.chain[0].source
+            )
             payload = {"asset_id": asset.id, "offset": 0, "length": 3}
             assert (await transfer.handle("read", payload))["data"] == "YWJj"
         assert not image.exists()
