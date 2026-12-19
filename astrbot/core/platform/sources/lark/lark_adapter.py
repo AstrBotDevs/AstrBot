@@ -531,7 +531,7 @@ class LarkPlatformAdapter(Platform):
 
     def _clean_expired_events(self) -> None:
         """清理超过 30 分钟的事件记录"""
-        current_time = time.time()
+        current_time = time.monotonic()
         expired_keys = [
             event_id
             for event_id, timestamp in self.event_id_timestamps.items()
@@ -552,7 +552,7 @@ class LarkPlatformAdapter(Platform):
         self._clean_expired_events()
         if event_id in self.event_id_timestamps:
             return True
-        self.event_id_timestamps[event_id] = time.time()
+        self.event_id_timestamps[event_id] = time.monotonic()
         return False
 
     async def send_by_session(
@@ -695,7 +695,7 @@ class LarkPlatformAdapter(Platform):
         sender_name = sender_open_id[:8]
         if getattr(event.event.sender, "sender_type", "user") == "user":
             cached_name = self._user_name_cache.get(sender_open_id)
-            if cached_name and time.time() <= cached_name[1]:
+            if cached_name and time.monotonic() <= cached_name[1]:
                 sender_name = cached_name[0]
             else:
                 self._user_name_cache.pop(sender_open_id, None)
@@ -733,7 +733,7 @@ class LarkPlatformAdapter(Platform):
                 sender_name = sender_name or sender_open_id[:8]
                 self._user_name_cache[sender_open_id] = (
                     sender_name,
-                    time.time() + name_cache_ttl,
+                    time.monotonic() + name_cache_ttl,
                 )
                 if len(self._user_name_cache) > USER_NAME_CACHE_MAX_SIZE:
                     self._user_name_cache.pop(next(iter(self._user_name_cache)))
