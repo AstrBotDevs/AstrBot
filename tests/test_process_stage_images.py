@@ -103,8 +103,11 @@ def source_image(tmp_path, fmt="GIF"):
 async def test_event_media_shares_concurrent_readers_and_cleans_only_its_files(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(media, "get_astrbot_temp_path", lambda: str(tmp_path))
-    original = tmp_path / "original.png"
+    # Non-canonical temp roots must match the paths consumers adopt.
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setattr(media, "get_astrbot_temp_path", lambda: str(work / ".." / "work"))
+    original = work / "original.png"
     PILImage.new("RGB", (2, 2)).save(original)
     url = "https://example.org/photo.png"
     attempts = 0
@@ -131,7 +134,7 @@ async def test_event_media_shares_concurrent_readers_and_cleans_only_its_files(
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
             await pending
-        assert list(tmp_path.iterdir()) == [original]
+        assert list(work.iterdir()) == [original]
 
         paths = await asyncio.gather(
             *(Image.fromURL(url).convert_to_file_path() for _ in range(8))
@@ -140,7 +143,8 @@ async def test_event_media_shares_concurrent_readers_and_cleans_only_its_files(
         path = Path(paths[0])
         assert await remote.convert_to_base64() == await local.convert_to_base64()
         assert path.is_file() and path != original
-    assert list(tmp_path.iterdir()) == [original]
+        assert event._temporary_local_files == [str(path)]
+    assert list(work.iterdir()) == [original]
     other = make_event([remote])
     with event_context(other):
         media.EventMedia.register(other, url)

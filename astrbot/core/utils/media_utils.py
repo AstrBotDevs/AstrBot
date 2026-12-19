@@ -923,8 +923,8 @@ class MediaResolver:
                     _cleanup_paths(local_file.cleanup_paths)
                     raise ValueError("Media event has expired")
                 for path in local_file.cleanup_paths:
-                    event.track_temporary_local_file(str(path))
-                entry.bind(event, local_file.path, local_file.mime_type)
+                    event.track_temporary_local_file(str(path.resolve()))
+                entry.bind(event, local_file.path.resolve(), local_file.mime_type)
 
             # The converter may dispose of intermediate files. It borrows the
             # original so cancellation or a second format cannot delete it.
@@ -938,7 +938,8 @@ class MediaResolver:
                 resolved.cleanup()
                 raise ValueError("Media event has expired")
             for path in resolved.cleanup_paths:
-                event.track_temporary_local_file(str(path))
+                event.track_temporary_local_file(str(path.resolve()))
+            resolved.path = resolved.path.resolve()
             resolved.detach()
             # Adapters can announce a file before it exists. Allow later retries.
             if resolved.path.is_file():
