@@ -559,3 +559,30 @@ async def test_query_concatenates_multiple_text_blocks():
     response = await provider._query({"model": "claude-test", "messages": []}, None)
 
     assert response.completion_text == "Let me search. The answer is 42."
+
+
+@pytest.mark.parametrize(
+    ("choice", "thinking"),
+    [
+        ("required", {"budget": 2048}),
+        ({"type": "tool", "name": "lookup"}, {"type": "adaptive", "effort": "high"}),
+    ],
+)
+def test_forced_tool_choice_skips_thinking_only_for_that_request(choice, thinking):
+    provider = _provider()
+    provider.thinking_config = thinking
+    forced = {"tool_choice": provider._normalize_tool_choice(choice)}
+    provider._apply_thinking_config(forced)
+    assert forced["tool_choice"] == (
+        {"type": "any"} if choice == "required" else {"type": "tool", "name": "lookup"}
+    )
+    assert "thinking" not in forced
+    assert "output_config" not in forced
+
+    auto = {"tool_choice": {"type": "auto"}}
+    provider._apply_thinking_config(auto)
+    if choice == "required":
+        assert auto["thinking"] == {"type": "enabled", "budget_tokens": 2048}
+    else:
+        assert auto["thinking"] == {"type": "adaptive"}
+        assert auto["output_config"] == {"effort": "high"}

@@ -172,6 +172,11 @@ class ProviderAnthropic(Provider):
         )
 
     def _apply_thinking_config(self, payloads: dict) -> None:
+        # Forced calls cannot be combined with extended thinking. Limit the override
+        # to this payload, leaving the provider's effort and automatic turns intact.
+        choice = payloads.get("tool_choice")
+        if isinstance(choice, dict) and choice.get("type") in ("any", "tool"):
+            return
         thinking_type = self.thinking_config.get("type", "")
         if thinking_type == "adaptive":
             payloads["thinking"] = {"type": "adaptive"}
@@ -901,7 +906,8 @@ class ProviderAnthropic(Provider):
         tool_calls_result=None,
         model=None,
         extra_user_content_parts=None,
-        tool_choice: Literal["auto", "any", "tool", "none"] | dict[str, str] = "auto",
+        tool_choice: Literal["auto", "required", "any", "tool", "none"]
+        | dict[str, str] = "auto",
         request_max_retries: int | None = None,
         **kwargs,
     ) -> LLMResponse:
@@ -979,7 +985,8 @@ class ProviderAnthropic(Provider):
         tool_calls_result=None,
         model=None,
         extra_user_content_parts=None,
-        tool_choice: Literal["auto", "any", "tool", "none"] | dict[str, str] = "auto",
+        tool_choice: Literal["auto", "required", "any", "tool", "none"]
+        | dict[str, str] = "auto",
         request_max_retries: int | None = None,
         **kwargs,
     ):
