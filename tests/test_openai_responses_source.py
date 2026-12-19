@@ -214,6 +214,7 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
         {
             "custom_extra_body": {
                 "reasoning_effort": "low",
+                "prompt_cache_key": "configured",
                 "previous_response_id": "resp_previous",
                 "conversation": "conv_1",
                 "store": True,
@@ -280,7 +281,11 @@ async def test_query_flattens_tools_and_enforces_stateless_body(monkeypatch):
             },
         }
     ]
-    assert captured["extra_body"] == {"reasoning": {"effort": "low"}}
+    assert "prompt_cache_key" not in captured
+    assert captured["extra_body"] == {
+        "reasoning": {"effort": "low"},
+        "prompt_cache_key": "configured",
+    }
     assert result.role == "tool"
     assert result.tools_call_name == ["weather"]
     assert result.tools_call_args == [{"city": "SZ"}]
@@ -330,6 +335,92 @@ async def test_parse_response_extracts_text_reasoning_usage_and_replay_state():
 
 
 @pytest.mark.asyncio
+async def test_stateless_responses_cache_routing(monkeypatch):
+    provider = _make_provider()
+    keys = []
+
+    async def fake_create(**kwargs):
+        body = {**kwargs, **kwargs["extra_body"]}
+        keys.append(body["prompt_cache_key"])
+        return _make_response(
+            [
+                {
+                    "type": "message",
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {"type": "output_text", "text": "ok", "annotations": []}
+                    ],
+                }
+            ]
+        )
+
+    monkeypatch.setattr(provider.client.responses, "create", fake_create)
+    for conversation, text in [
+        ("first", "a"),
+        ("first", "b"),
+        ("second", "a"),
+        (None, "a"),
+        (None, "b"),
+    ]:
+        await provider._query(
+            {"model": "gpt-test", "input": text, "instructions": "same prefix"},
+            tools=None,
+            conversation_id=conversation,
+        )
+
+    assert keys[0] == keys[1] != keys[2]
+    assert keys[0] != "first"
+    assert keys[3] == keys[4]
+
+    from astrbot.core.platform.astr_message_event import current_message_event
+
+    token = current_message_event.set(
+        SimpleNamespace(agent_session=SimpleNamespace(session_id="event-session"))
+    )
+    try:
+        payloads, extra_body = {}, {}
+        assert provider._ensure_prompt_cache_key(payloads, extra_body, None)
+        event_key = payloads["prompt_cache_key"]
+        other_payloads, other_extra_body = {}, {}
+        assert provider._ensure_prompt_cache_key(
+            other_payloads, other_extra_body, "event-session"
+        )
+        assert other_payloads["prompt_cache_key"] == event_key
+        assert event_key != keys[0]
+    finally:
+        current_message_event.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_generated_cache_key_falls_back_for_unsupported_endpoint(monkeypatch):
+    provider = _make_provider()
+    calls = []
+
+    class UnsupportedParameterError(Exception):
+        status_code = 400
+
+    async def fake_create(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise UnsupportedParameterError("unsupported parameter: prompt_cache_key")
+        return "ok"
+
+    monkeypatch.setattr(provider.client.responses, "create", fake_create)
+    result = await provider._create_with_cache_fallback(
+        generated_cache_key=True,
+        model="gpt-test",
+        prompt_cache_key="generated",
+        extra_body={"reasoning": {"effort": "low"}},
+    )
+    assert result == "ok"
+    assert calls[0]["prompt_cache_key"] == "generated"
+    assert "prompt_cache_key" not in calls[1]
+    assert provider._prompt_cache_key_supported is False
+
+
+@pytest.mark.asyncio
 async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatch):
     provider = _make_provider()
     final_response = _make_response(
@@ -356,8 +447,14 @@ async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatc
         yield SimpleNamespace(type="response.output_text.delta", delta="hello")
         yield SimpleNamespace(type="response.completed", response=final_response)
 
+    stream_keys = []
+
     async def fake_create(**kwargs):
         captured.update(kwargs)
+        stream_keys.append(
+            kwargs.get("prompt_cache_key")
+            or kwargs["extra_body"].get("prompt_cache_key")
+        )
         return fake_stream()
 
     monkeypatch.setattr(provider.client.responses, "create", fake_create)
@@ -367,9 +464,17 @@ async def test_query_stream_yields_semantic_deltas_and_final_response(monkeypatc
         async for result in provider._query_stream(
             {"model": "gpt-test", "input": "hi", "store": False},
             tools=None,
+            conversation_id="stable-stream-session",
         )
     ]
+    async for _ in provider._query_stream(
+        {"model": "gpt-test", "input": "changed", "store": False},
+        tools=None,
+        conversation_id="stable-stream-session",
+    ):
+        pass
 
+    assert stream_keys[0] == stream_keys[1]
     assert captured["stream"] is True
     assert captured["store"] is False
     assert len(results) == 3
