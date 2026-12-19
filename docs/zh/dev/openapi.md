@@ -98,25 +98,48 @@ X-API-Key: abk_xxx
 }
 ```
 
-支持的 `type`：
+支持的 `type`（`POST /api/v1/chat` 与 `POST /api/v1/im/messages` 均适用）：
 
 | type | 必填字段 | 可选字段 | 说明 |
 | --- | --- | --- | --- |
 | `plain` | `text` | - | 文本段 |
-| `reply` | `message_id` | `selected_text` | 引用回复某条消息 |
-| `image` | `attachment_id` | - | 图片附件段 |
-| `record` | `attachment_id` | - | 音频附件段 |
-| `file` | `attachment_id` | - | 通用文件段 |
-| `video` | `attachment_id` | - | 视频附件段 |
+| `reply` | `message_id` | `selected_text`、`sender_id`、`sender_nickname` | 引用回复某条消息 |
+| `image` | `attachment_id` | `filename` | 图片段 |
+| `record` | `attachment_id` | `filename` | 音频段 |
+| `file` | `attachment_id` | `filename` | 通用文件段 |
+| `video` | `attachment_id` | `filename` | 视频段 |
+| `button_interaction` | `callback_data` | `source_message_id`、`interaction_id` | 按钮回调事件 |
 
-* reply 消息段目前仅适配 `/api/v1/chat`，不适用于 `POST /api/v1/im/message`。
+`POST /api/v1/chat` 仅支持上表中的 `attachment_id` 形式。`POST /api/v1/im/messages`（以及别名 `POST /api/v1/im/message`）还支持：
 
+- `plain` 的别名 `text`，以及 `record` 的别名 `audio`；
+- 消息段包装写法（组件 `toDict()` 的 `data` 字段），以及以下完整消息段（目标适配器不支持某类消息段时会由适配器处理或返回对应错误；平台原生消息段请通过插件发送，接口会在错误中提示目标平台名称）：
+
+| type | 必填字段 | 说明 |
+| --- | --- | --- |
+| `at` | `qq`（可选 `name`） | @提及 |
+| `at_all` | - | @全体成员 |
+| `face` | `id` | QQ 表情 |
+| `poke` | 可选 `id`/`qq`、`poke_type` | 戳一戳 |
+| `json` | `data` | JSON 卡片 |
+| `share` | `url`、`title` | 链接分享 |
+| `location` | `lat`、`lon` | 位置 |
+| `music` | - | 音乐分享，可传 `url`、`audio`、`title` 等字段 |
+| `contact` | - | 名片分享，可传 `id` 等字段 |
+| `actionrow` | `buttons` | 按钮行，可传 `fallback_text`、`action_timeout` |
+| `button` | 同 `Button` 字段 | 单个按钮，自动包装为 `actionrow` |
+| `node` | `content` | 合并转发节点，`content` 可继续嵌套消息段 |
+| `nodes` | `nodes` | 合并转发消息列表 |
+| `forward` | `id` | 转发消息引用 |
+| `rps` / `dice` / `shake` | - | 猜拳 / 骰子 / 窗口抖动 |
 
 说明：
 
-- `attachment_id` 来自已存在的附件记录，或使用 `file` scope 调用 `POST /api/v1/file` 上传附件后的返回值。
+- `attachment_id` 来自已存在的附件记录，或使用 `file` scope 调用 `POST /api/v1/file` 上传附件后的返回值；媒体段不支持直接传入外部 URL。
+- 消息段支持扁平写法（字段与 `type` 同级）；IM 接口还支持组件 `toDict()` 的包装写法（字段放在 `data` 中）。
+- `at`、`node` 中的 `qq`、`name`、`uin` 等字段会校验并拒绝引号、尖括号、`&` 等可能破坏适配器标记的字符。
 - `reply` 不能单独作为唯一内容，至少需要一个有实际内容的段（如 `plain/image/file/...`）。
-- 仅 `reply` 或空内容会返回错误。
+- 仅 `reply` 或空内容会返回错误；未知的消息段类型或缺失必填字段会返回明确的参数错误。
 
 ### Chat API 的 `message` 用法
 
@@ -138,13 +161,14 @@ X-API-Key: abk_xxx
 
 ### IM Message API 的 `message` 用法
 
-`POST /api/v1/im/message` 需要 `umo` + `message`。
+`POST /api/v1/im/messages`（别名 `POST /api/v1/im/message`）需要 `umo` + `message`，支持上表中的全部消息段类型。
 
 ```json
 {
   "umo": "webchat:FriendMessage:openapi_probe",
   "message": [
-    { "type": "plain", "text": "这是主动消息" },
+    { "type": "at", "qq": "123456" },
+    { "type": "plain", "text": " 这是主动消息" },
     { "type": "image", "attachment_id": "9a2f8c72-e7af-4c0e-b352-222222222222" }
   ]
 }

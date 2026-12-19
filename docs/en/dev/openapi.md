@@ -98,24 +98,48 @@ The `message` field in `POST /api/v1/chat` and `POST /api/v1/im/message` support
 }
 ```
 
-Supported `type` values:
+Supported `type` values (for both `POST /api/v1/chat` and `POST /api/v1/im/messages`):
 
 | type | Required Fields | Optional Fields | Description |
 | --- | --- | --- | --- |
 | `plain` | `text` | - | Text segment |
-| `reply` | `message_id` | `selected_text` | Quote-reply a message |
-| `image` | `attachment_id` | - | Image attachment segment |
-| `record` | `attachment_id` | - | Audio attachment segment |
-| `file` | `attachment_id` | - | Generic file segment |
-| `video` | `attachment_id` | - | Video attachment segment |
+| `reply` | `message_id` | `selected_text`, `sender_id`, `sender_nickname` | Quote-reply a message |
+| `image` | `attachment_id` | `filename` | Image segment |
+| `record` | `attachment_id` | `filename` | Audio segment |
+| `file` | `attachment_id` | `filename` | Generic file segment |
+| `video` | `attachment_id` | `filename` | Video segment |
+| `button_interaction` | `callback_data` | `source_message_id`, `interaction_id` | Button callback event |
 
-* The `reply` segment is currently only supported for `/api/v1/chat`, not for `POST /api/v1/im/message`.
+`POST /api/v1/chat` only supports the `attachment_id` form above. `POST /api/v1/im/messages` (and its alias `POST /api/v1/im/message`) additionally supports:
+
+- `text` as an alias of `plain`, and `audio` as an alias of `record`;
+- the component `toDict()` wrapped shape (`data` field), and the following outbound components (if the target adapter does not support a component, the adapter handles it or returns the corresponding error; platform-native segments must be sent through plugins, and the error includes the target platform name):
+
+| type | Required Fields | Description |
+| --- | --- | --- |
+| `at` | `qq` (optional `name`) | Mention a user |
+| `at_all` | - | Mention everyone |
+| `face` | `id` | QQ face |
+| `poke` | optional `id`/`qq`, `poke_type` | Poke |
+| `json` | `data` | JSON card |
+| `share` | `url`, `title` | Link share |
+| `location` | `lat`, `lon` | Location |
+| `music` | - | Music share; accepts `url`, `audio`, `title`, etc. |
+| `contact` | - | Contact card; accepts `id`, etc. |
+| `actionrow` | `buttons` | Button row; accepts `fallback_text`, `action_timeout` |
+| `button` | same fields as `Button` | Standalone button, automatically wrapped in an `actionrow` |
+| `node` | `content` | Forward node; `content` can contain nested message parts |
+| `nodes` | `nodes` | List of forward nodes |
+| `forward` | `id` | Forward message reference |
+| `rps` / `dice` / `shake` | - | Rock-paper-scissors / dice / window shake |
 
 Notes:
 
-- `attachment_id` comes from an existing attachment record, or from `POST /api/v1/file` after uploading an attachment with the `file` scope.
+- `attachment_id` comes from an existing attachment record, or from `POST /api/v1/file` after uploading an attachment with the `file` scope. Media parts do not accept external URLs.
+- Message parts use the flat shape (fields next to `type`). The IM endpoint also accepts the component `toDict()` wrapped shape (fields under `data`).
+- `qq`, `name`, and `uin` fields in `at` and `node` parts are validated and reject quotes, angle brackets, `&`, and control characters that could break adapter markup.
 - `reply` cannot be the only segment; at least one content segment (e.g. `plain/image/file/...`) is required.
-- A request with only `reply` or empty content will return an error.
+- A request with only `reply` or empty content returns an error. Unknown part types or missing required fields return a clear validation error.
 
 ### `message` Usage in Chat API
 
@@ -137,13 +161,14 @@ Notes:
 
 ### `message` Usage in IM Message API
 
-`POST /api/v1/im/message` requires `umo` + `message`.
+`POST /api/v1/im/messages` (alias `POST /api/v1/im/message`) requires `umo` + `message` and accepts every part type listed above.
 
 ```json
 {
   "umo": "webchat:FriendMessage:openapi_probe",
   "message": [
-    { "type": "plain", "text": "This is a proactive message" },
+    { "type": "at", "qq": "123456" },
+    { "type": "plain", "text": " This is a proactive message" },
     { "type": "image", "attachment_id": "9a2f8c72-e7af-4c0e-b352-222222222222" }
   ]
 }
