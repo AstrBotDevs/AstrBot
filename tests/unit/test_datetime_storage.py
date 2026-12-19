@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import Column, DateTime, MetaData, create_engine, literal, select
-from sqlmodel import SQLModel
+from sqlmodel import Session, SQLModel
 
 import astrbot.core.db.sqlite as sqlite_module
+import astrbot.core.knowledge_base.models as kb_models_module
 from astrbot.core.db.po import (
     ConversationV2,
     PlatformMessageHistory,
@@ -15,7 +16,7 @@ from astrbot.core.db.po import (
 )
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.db.vec_db.faiss_impl.document_storage import BaseDocModel, Document
-from astrbot.core.knowledge_base.models import BaseKBModel, KnowledgeBase
+from astrbot.core.knowledge_base.models import BaseKBModel, KBDocument, KnowledgeBase
 
 
 @pytest.mark.parametrize(
@@ -148,3 +149,59 @@ async def test_delete_platform_message_offset_compares_in_utc(
         assert [row.created_at for row in rows] == [outside_window]
     finally:
         await db.engine.dispose()
+
+
+def test_kb_models_evaluate_updated_at_on_each_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """KnowledgeBase and KBDocument onupdate timestamps must advance on update.
+
+    Args:
+        tmp_path: Temporary directory for the isolated SQLite database.
+        monkeypatch: Fixture used to supply a deterministic advancing UTC clock.
+    """
+    base_time = datetime.now(timezone.utc)
+    ticks = iter([base_time + timedelta(minutes=minute) for minute in range(1, 10)])
+
+    class AdvancingDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return next(ticks)
+
+    monkeypatch.setattr(kb_models_module, "datetime", AdvancingDateTime)
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'kb.db'}")
+    try:
+        BaseKBModel.metadata.create_all(engine)
+        with Session(engine) as session:
+            kb = KnowledgeBase(kb_name="demo")
+            session.add(kb)
+            session.commit()
+            session.refresh(kb)
+            kb_initial_updated_at = kb.updated_at
+
+            kb.doc_count = 1
+            session.commit()
+            session.refresh(kb)
+            assert kb.updated_at > kb_initial_updated_at
+            assert kb.updated_at >= kb.created_at
+
+            doc = KBDocument(
+                kb_id=kb.kb_id,
+                doc_name="guide.md",
+                file_type="md",
+                file_size=42,
+                file_path=str(tmp_path / "guide.md"),
+            )
+            session.add(doc)
+            session.commit()
+            session.refresh(doc)
+            doc_initial_updated_at = doc.updated_at
+
+            doc.chunk_count = 3
+            session.commit()
+            session.refresh(doc)
+            assert doc.updated_at > doc_initial_updated_at
+            assert doc.updated_at >= doc.created_at
+    finally:
+        engine.dispose()
