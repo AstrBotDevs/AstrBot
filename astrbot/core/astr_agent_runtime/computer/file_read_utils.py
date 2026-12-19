@@ -177,9 +177,15 @@ def detect_text_encoding(sample: bytes) -> str | None:
         even_bytes = sample[0::2]
         odd_zero_ratio = odd_bytes.count(0) / max(len(odd_bytes), 1)
         even_zero_ratio = even_bytes.count(0) / max(len(even_bytes), 1)
-        if odd_zero_ratio < 0.8 and even_zero_ratio < 0.8:
+        # BMP text in UTF-32 can have equally many NULs at both parities.
+        # Check the high half of each code unit before the UTF-16 heuristic.
+        if len(sample) >= 4 and not any(sample[2::4]) and not any(sample[3::4]):
+            encodings = ("utf-32-le",)
+        elif len(sample) >= 4 and not any(sample[::4]) and not any(sample[1::4]):
+            encodings = ("utf-32-be",)
+        elif odd_zero_ratio < 0.8 and even_zero_ratio < 0.8:
             return None
-        if even_zero_ratio > odd_zero_ratio:
+        elif even_zero_ratio > odd_zero_ratio:
             encodings = ("utf-16-be", "utf-32-be")
         else:
             encodings = ("utf-16-le", "utf-32-le")

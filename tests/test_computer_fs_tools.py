@@ -833,13 +833,22 @@ def test_detect_text_encoding_allows_utf8_probe_cut_mid_character():
 
 
 @pytest.mark.parametrize(
-    "encoding", ["utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be", "utf-16", "utf-32"]
+    ("encoding", "text"),
+    [
+        ("utf-16-le", "Hello world"),
+        ("utf-16-be", "Hello world"),
+        ("utf-32-le", "Hello world"),
+        ("utf-32-be", "Hello world"),
+        ("utf-16", "Hello world"),
+        ("utf-32", "Hello world"),
+        ("utf-32-le", "中文"),
+        ("utf-32-be", "中文"),
+    ],
 )
 def test_detected_unicode_encoding_reads_text_stream(
-    tmp_path: Path, encoding: str
+    tmp_path: Path, encoding: str, text: str
 ) -> None:
     path = tmp_path / "sample.txt"
-    text = "Hello world"
     path.write_bytes(text.encode(encoding))
 
     detected = file_read_utils.detect_text_encoding(path.read_bytes())
