@@ -91,6 +91,7 @@ async def test_text_model_routes_to_text_embedding(monkeypatch):
         {
             "embedding_api_base": "https://custom.example.com/api/v1",
             "embedding_dimensions": 1024,
+            "timeout": 5,
         }
     )
     captured: dict = {}
@@ -124,6 +125,9 @@ async def test_text_model_routes_to_text_embedding(monkeypatch):
     assert captured["kwargs"]["dimension"] == 1024
     # base_address is passed per-call instead of mutating the module global.
     assert captured["kwargs"]["base_address"] == "https://custom.example.com/api/v1"
+    # The configured timeout must reach the SDK; without it the SDK default
+    # of 300 seconds applies.
+    assert captured["kwargs"]["request_timeout"] == 5
 
 
 # ---------------------------------------------------------------------------

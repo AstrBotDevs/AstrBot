@@ -40,6 +40,7 @@ class DashScopeEmbeddingProvider(EmbeddingProvider):
 
         self.base_url = provider_config.get("embedding_api_base", _DEFAULT_API_BASE)
         self.model = provider_config.get("embedding_model", _DEFAULT_MODEL)
+        self.timeout = int(provider_config.get("timeout", 60))
 
         provider_id = provider_config.get("id", "unknown_id")
         logger.info(
@@ -72,6 +73,9 @@ class DashScopeEmbeddingProvider(EmbeddingProvider):
         kwargs: dict = {
             "base_address": self.base_url,
             "headers": self.request_headers.copy(),
+            # The dashscope SDK reads the per-request timeout (seconds) from
+            # `request_timeout`; without it the SDK default of 300 applies.
+            "request_timeout": self.timeout,
         }
         if "embedding_dimensions" in self.provider_config:
             try:
