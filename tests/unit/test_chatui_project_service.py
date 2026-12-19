@@ -213,6 +213,7 @@ async def test_api_key_project_defaults_to_managed_project_workspace():
         creator="api_key:key-id",
         workspace_type="project",
         workspace_path=None,
+        pinned=False,
         created_at=now,
         updated_at=now,
     )

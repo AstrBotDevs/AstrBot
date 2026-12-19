@@ -83,6 +83,8 @@
     "share": "Share",
     "newChat": "New Chat",
     "deleteChat": "Delete this conversation",
+    "pin": "Pin",
+    "unpin": "Unpin",
     "editTitle": "Edit Title",
     "fullscreen": "Fullscreen Mode",
     "exitFullscreen": "Exit Fullscreen",
@@ -124,6 +126,8 @@
     "displayName": "Session Name",
     "displayNameUpdated": "Session name updated",
     "displayNameUpdateFailed": "Failed to update session name",
+    "pinned": "Pinned",
+    "pinFailed": "Failed to save the pin",
     "confirmDelete": "Are you sure you want to delete \"{name}\"? This action cannot be undone."
   },
   "modes": {
@@ -193,6 +197,7 @@
     "emoji": "Icon (Emoji)",
     "description": "Description (Optional)",
     "moreSettings": "More settings",
+    "delete": "Delete project",
     "workspace": {
       "type": "Workspace",
       "session": "Per-session workspace",

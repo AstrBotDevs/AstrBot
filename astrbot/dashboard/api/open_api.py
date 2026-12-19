@@ -205,6 +205,7 @@ async def chat_sessions(
                         page_raw=request.query_params.get("page", 1),
                         page_size_raw=request.query_params.get("page_size", 20),
                         platform_id=request.query_params.get("platform_id"),
+                        with_pins=True,
                     )
                 )
             return ok(
