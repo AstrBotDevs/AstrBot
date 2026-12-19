@@ -381,10 +381,13 @@ class AgentSession(ABC):
         if input.event.unified_msg_origin != self.umo:
             raise ValueError("Agent input belongs to another UMO")
         # Check and retain the turn without yielding to another admission.
-        if (
-            max_pending_turns is not None
-            and self.pending_turn_count >= max_pending_turns
-        ):
+        pending_turns = self.pending_turn_count
+        if self.active_turn is None and pending_turns:
+            # The oldest accepted turn is next in line for the idle execution
+            # slot. Do not charge it against the waiting limit, or a burst
+            # admitted before its task starts can reject a valid turn.
+            pending_turns -= 1
+        if max_pending_turns is not None and pending_turns >= max_pending_turns:
             raise asyncio.QueueFull
         turn = AgentTurn(self, input)
         self._turns.add(turn)

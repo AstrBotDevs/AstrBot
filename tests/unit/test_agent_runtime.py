@@ -109,6 +109,26 @@ async def test_bounded_turn_admission_keeps_order_and_reuses_cancelled_slot():
 
 
 @pytest.mark.asyncio
+async def test_idle_session_does_not_count_first_turn_as_pending_wait():
+    session = RecordingSession()
+    try:
+        first = await session.run_turn(make_input("first"), max_pending_turns=1)
+        second = await session.run_turn(make_input("second"), max_pending_turns=1)
+        with pytest.raises(asyncio.QueueFull):
+            await session.run_turn(make_input("overflow"), max_pending_turns=1)
+        assert session.pending_turn_count == 2
+        assert session.active_turn is None
+        assert await asyncio.wait_for(session.entered.get(), 1) is first
+        assert session.pending_turn_count == 1
+        session.release.set()
+        assert (await first.result()).text == "first"
+        assert (await second.result()).text == "second"
+        assert session.saved == [first.id, second.id]
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
 async def test_close_cancels_active_and_queued_turns_without_deleting_history():
     session = RecordingSession()
     first = await session.run_turn(make_input())
