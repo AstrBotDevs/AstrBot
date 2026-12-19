@@ -103,6 +103,7 @@ ChatUI supports these common workflows:
 - Select the config profile, model provider, and model on the chat page; if Provider session separation is enabled, you can also choose a model for the current session only.
 - Send text, images, files, and voice input; uploaded attachments show previews and use file signature checks to help identify file types.
 - View model thinking, tool-call status, knowledge-base or web-search references, and per-message token and latency statistics.
+- Choose whether tool run details appear in the chat or the right sidebar under **Settings → Chat → Tool details**. The chat layout is the default. With the sidebar selected, click a message's run-details row to open it; close the panel to return to the conversation.
 - Copy or regenerate existing replies, including regenerating with another model.
 - Edit a user message and continue generation from that point, or start a thread from a specific excerpt.
 - Switch between streaming/normal response modes and SSE/WebSocket transport modes.
@@ -309,4 +310,4 @@ The workbench remembers open tabs, the active tab, visibility, and width. Closed
 
 ![Compact workbench entries (sample files, Chinese interface)](images/chat-workbench-entry.jpg)
 
-ChatUI uses one `astrbot.chat.preferences` localStorage record, containing global and per-session preferences for each account. Model selections, configuration, speech recognition, expanded projects, drafts, and workbench layouts share this record. Existing scattered keys migrate automatically and are removed only after a successful write. Preferences apply to the current browser.
+ChatUI uses one `astrbot.chat.preferences` localStorage record, containing global and per-session preferences for each account. Model selections, configuration, speech recognition, tool-detail layout, expanded projects, drafts, and workbench layouts share this record. Existing scattered keys migrate automatically and are removed only after a successful write. Preferences apply to the current browser.
