@@ -293,10 +293,14 @@ class AiocqhttpAdapter(Platform):
                                 continue
                             ret = None
                             if abm.type == MessageType.GROUP_MESSAGE:
+                                extra = {}
+                                if m["data"].get("busid") is not None:
+                                    extra["busid"] = m["data"]["busid"]
                                 ret = await self.bot.call_action(
                                     action="get_group_file_url",
                                     file_id=file_id,
                                     group_id=event.group_id,
+                                    **extra,
                                     **routing_params,
                                 )
                             elif abm.type == MessageType.FRIEND_MESSAGE:

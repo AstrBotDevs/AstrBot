@@ -175,6 +175,7 @@ async def test_gocqhttp_group_file_segment_uses_path_as_file_id():
         action="get_group_file_url",
         file_id="/26f56ede-8f39-4ada-bd4d-6ce449a65b9b",
         group_id=789,
+        busid="102",
         self_id=123,
     )
     files = [part for part in result.message if isinstance(part, File)]
