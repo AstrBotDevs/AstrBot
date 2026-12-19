@@ -111,8 +111,8 @@ def _is_mcp_reconnect_error(exc: BaseException) -> bool:
     A broken stdio pipe surfaces as ``anyio.ClosedResourceError``; a
     streamable-HTTP server may report the same condition as a generic error
     whose message mentions the terminated session; and a wedged server makes
-    the call hit its read deadline (``TimeoutError`` or an ``McpError`` whose
-    code is ``httpx.codes.REQUEST_TIMEOUT``). Anything else (business errors,
+    the call hit its read deadline (a timeout from asyncio, HTTPX or an
+    MCP error with code 408). Anything else (business errors,
     upstream 5xx) must not trigger a reconnect.
 
     Args:
@@ -124,7 +124,7 @@ def _is_mcp_reconnect_error(exc: BaseException) -> bool:
     """
     if "anyio" in globals() and isinstance(exc, anyio.ClosedResourceError):
         return True
-    if isinstance(exc, TimeoutError):
+    if isinstance(exc, (TimeoutError, httpx.ReadTimeout)):
         return True
     if McpError is not None and isinstance(exc, McpError):
         error = getattr(exc, "error", None)
@@ -956,6 +956,23 @@ class MCPClient:
 class MCPTool(FunctionTool, Generic[TContext]):
     """A function tool that calls an MCP service."""
 
+    @property
+    def unavailable_reason(self) -> str | None:
+        """Why the current connection cannot run this tool, if applicable."""
+        _, reason = mcp_tasks.legacy_task_support(
+            self.mcp_tool, getattr(self.mcp_client, "session", None)
+        )
+        return reason
+
+    @property
+    def active(self) -> bool:
+        """Require both the configured switch and current session capabilities."""
+        return self._enabled and self.unavailable_reason is None
+
+    @active.setter
+    def active(self, enabled: bool) -> None:
+        self._enabled = enabled
+
     @staticmethod
     def server_namespace(server_name: str) -> str:
         """Build the server segment of an MCP function name.
@@ -1002,6 +1019,9 @@ class MCPTool(FunctionTool, Generic[TContext]):
         )
         self.mcp_tool = mcp_tool
         self.mcp_client = mcp_client
+        self._enabled = True
+        if reason := self.unavailable_reason:
+            logger.warning("MCP tool %s unavailable: %s", self.name, reason)
         self.mcp_server_name = mcp_server_name
 
     @mcp_tasks.bind_caller

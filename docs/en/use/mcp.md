@@ -156,7 +156,9 @@ Ask the Agent to use a tool as usual. If the server starts a task, you can keep 
 
 Only the user who started the task can manage it in the original chat. AstrBot sends the result there if the platform supports proactive messages. In a group, others can see your input and the result. Use a private chat for sensitive work. Handles expire with the task or the MCP connection. Reconnecting the server or restarting AstrBot stops polling but may leave the remote task running.
 
-Over Streamable HTTP with the [2026-07-28 Tasks extension](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks), the server chooses between returning a result immediately and starting a task. AstrBot also supports [2025-11-25 tools requiring task execution](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks#tool-level-negotiation). These older tasks require a compatible MCP SDK and do not support `/mcptask update`.
+If a reply times out, check `/mcptask get abc123` before sending it again. Only retry if the server still requests that input. You can also use `get` to read a result when the platform could not deliver the notification.
+
+Over Streamable HTTP with the [2026-07-28 Tasks extension](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks), the server chooses between returning a result immediately and starting a task. AstrBot also supports [2025-11-25 tools requiring task execution](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks#tool-level-negotiation). These older tasks do not support `/mcptask update`. If the SDK or server lacks the required task capability, AstrBot excludes the tool from the Agent's choices and logs the reason.
 
 ## Manage and Sync Servers
 

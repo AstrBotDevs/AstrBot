@@ -158,3 +158,72 @@ async def test_modern_http_does_not_resubmit_an_ambiguous_call(monkeypatch):
                 "tools/call", {"name": "job"}, timedelta(milliseconds=50), tasks=False
             )
     assert calls == ["server/discover", "tools/call"]
+
+
+@pytest.mark.asyncio
+async def test_discovery_pins_final_url_without_replaying_tool_calls(monkeypatch):
+    """Only discovery may follow redirects, and subsequent calls use the final URL."""
+    calls = []
+
+    def handle(request):
+        rpc = json.loads(request.content)
+        calls.append((request.url.path, rpc["method"]))
+        assert request.method == "POST" and request.headers["X-Token"] == "test"
+        if request.url.path == "/mcp":
+            return httpx.Response(307, headers={"Location": "/mcp/"})
+        if request.url.path == "/mcp/":
+            return httpx.Response(308, headers={"Location": "v2"})
+        if rpc["method"] == "server/discover":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": rpc["id"],
+                    "result": {"capabilities": {"tools": {}}},
+                },
+            )
+        return httpx.Response(307, headers={"Location": "/other"})
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        partial(httpx.AsyncClient, transport=httpx.MockTransport(handle)),
+    )
+    async with AsyncExitStack() as stack:
+        client = await discover_http(
+            stack, {"url": "https://example.org/mcp", "headers": {"X-Token": "test"}}
+        )
+        assert client is not None
+        with pytest.raises(httpx.HTTPStatusError, match="307"):
+            await client.request("tools/call", {"name": "job"})
+    assert calls == [
+        ("/mcp", "server/discover"),
+        ("/mcp/", "server/discover"),
+        ("/mcp/v2", "server/discover"),
+        ("/mcp/v2", "tools/call"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_discovery_rejects_cross_origin_redirects_and_loops(monkeypatch):
+    """Do not forward configured credentials or fall back to legacy on invalid redirects."""
+    location = "https://other.example.org/mcp"
+    calls = []
+
+    def handle(request):
+        calls.append(request.url)
+        return httpx.Response(307, headers={"Location": location})
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        partial(httpx.AsyncClient, transport=httpx.MockTransport(handle)),
+    )
+    config = {"url": "https://example.org/mcp", "headers": {"X-Token": "test"}}
+    async with AsyncExitStack() as stack:
+        with pytest.raises(httpx.HTTPError):
+            await discover_http(stack, config)
+        assert calls == [httpx.URL(config["url"])]
+        location = "/mcp"
+        with pytest.raises(httpx.TooManyRedirects):
+            await discover_http(stack, config)

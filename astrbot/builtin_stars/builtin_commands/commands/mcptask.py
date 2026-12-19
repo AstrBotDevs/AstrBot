@@ -10,6 +10,11 @@ from ..i18n import translate
 
 class MCPTaskCommand:
     def __init__(self, context: star.Context) -> None:
+        """Initialize the chat command.
+
+        Args:
+            context: AstrBot services for task lookup and localized replies.
+        """
         self.context = context
 
     async def mcptask(self, event: AstrMessageEvent, args: str) -> None:

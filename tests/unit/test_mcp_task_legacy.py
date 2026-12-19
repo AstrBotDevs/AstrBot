@@ -9,10 +9,12 @@ from mcp.shared.message import SessionMessage
 
 from astrbot.core.agent.mcp_client import MCPClient, MCPTool
 from astrbot.core.agent.mcp_tasks import manage_tasks
+from astrbot.core.provider.func_tool_manager import FunctionToolManager
+from astrbot.core.resource_settings import resolve_tools
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["get", "cancel"])
+@pytest.mark.parametrize("action", ["get", "cancel", "unsupported"])
 async def test_legacy_task_requests_preserve_params_and_cache_terminal_status(action):
     """Inspect serialized SDK requests to catch silently dropped task parameters."""
     client = MCPClient()
@@ -57,6 +59,9 @@ async def test_legacy_task_requests_preserve_params_and_cache_terminal_status(ac
         "tasks/cancel": {**remote, "status": "cancelled"},
     }
 
+    if action == "unsupported":
+        del results["initialize"]["capabilities"]["tasks"]
+
     async def serve(reader, writer):
         async for message in reader:
             request = message.message.root
@@ -86,14 +91,23 @@ async def test_legacy_task_requests_preserve_params_and_cache_terminal_status(ac
             await client.list_tools_and_save()
             echo, job = (MCPTool(tool, client, "demo") for tool in client.tools)
             manager.get_func = {job.name: job}.get
+            registry = FunctionToolManager()
+            registry.func_list = [echo, job]
+            # A saved "enabled" preference cannot add missing protocol support.
+            job.active = True
+            names = [
+                t.name for t in resolve_tools(None, registry.get_registered_tools())
+            ]
             assert (await echo.call(context)).content[0].text == "sync"
             receipt = await job.call(context, doc="test")
             expected = [("tools/call", {"name": "echo", "arguments": {}})]
-            if "execution" not in mcp.Tool.model_fields:
-                # An SDK predating Tasks must not submit required work synchronously.
+            if "execution" not in mcp.Tool.model_fields or action == "unsupported":
+                assert names == [echo.name]
+                assert job.unavailable_reason
                 assert receipt.isError
                 assert calls == expected
                 return
+            assert names == [echo.name, job.name]
             assert not receipt.isError
             (handle,) = client.tasks.entries
             assert handle in receipt.content[0].text

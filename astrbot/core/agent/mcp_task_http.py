@@ -98,6 +98,44 @@ class ModernHTTP:
             raise ValueError("tools/list requires an immediate result")
         return mcp.ListToolsResult.model_validate(result)
 
+    async def _post(self, headers: dict, body: dict) -> tuple[httpx.Response, dict]:
+        """Follow same-origin discovery redirects without replaying any operation."""
+        redirects = 0
+        while True:
+            async with self._client.stream(
+                "POST", self._url, headers=headers, json=body, follow_redirects=False
+            ) as response:
+                if (
+                    body["method"] == "server/discover"
+                    and response.next_request is not None
+                    and response.status_code != 303
+                ):
+                    # Reissue discovery as POST even when HTTPX suggests GET.
+                    # Headers may contain credentials beyond Authorization.
+                    source, target = response.url, response.next_request.url
+                    if (
+                        source.scheme != target.scheme
+                        or source.netloc != target.netloc
+                        or source.userinfo != target.userinfo
+                    ):
+                        raise httpx.RemoteProtocolError(
+                            "Cross-origin MCP discovery redirect"
+                        )
+                    if redirects >= 5:
+                        raise httpx.TooManyRedirects("Too many MCP discovery redirects")
+                    redirects += 1
+                    self._url = str(target)
+                    continue
+                if not response.is_success and response.status_code not in (400, 404):
+                    # HTTPX's default error includes the endpoint URL, which
+                    # may contain an account key in the path or query.
+                    raise httpx.HTTPStatusError(
+                        f"MCP endpoint returned HTTP {response.status_code}",
+                        request=response.request,
+                        response=response,
+                    )
+                return response, await _read_reply(response)
+
     async def request(
         self,
         method: str,
@@ -146,21 +184,8 @@ class ModernHTTP:
 
         deadline = timeout.total_seconds() if timeout is not None else self._timeout
         try:
-            async with (
-                asyncio.timeout(deadline),
-                self._client.stream(
-                    "POST", self._url, headers=headers, json=body
-                ) as response,
-            ):
-                if not response.is_success and response.status_code not in (400, 404):
-                    # HTTPX's default error includes the endpoint URL, which
-                    # may contain an account key in the path or query.
-                    raise httpx.HTTPStatusError(
-                        f"MCP endpoint returned HTTP {response.status_code}",
-                        request=response.request,
-                        response=response,
-                    )
-                message = await _read_reply(response)
+            async with asyncio.timeout(deadline):
+                response, message = await self._post(headers, body)
         except TimeoutError as exc:
             raise httpx.ReadTimeout("MCP request deadline expired") from exc
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -208,7 +233,7 @@ async def discover_http(stack: AsyncExitStack, cfg: dict) -> ModernHTTP | None:
                 raise
             return None
         except httpx.HTTPStatusError as exc:
-            if not exc.response.is_redirect and exc.response.status_code not in (
+            if exc.response.status_code not in (
                 400,
                 404,
                 405,

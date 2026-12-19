@@ -93,6 +93,36 @@ async def _legacy_request(
     return result.model_dump(by_alias=True, exclude_none=True)
 
 
+def legacy_task_support(
+    tool: mcp.Tool | None, session: mcp.ClientSession | ModernHTTP | None
+) -> tuple[bool, str | None]:
+    """Check required task support at discovery and dispatch.
+
+    Args:
+        tool: Tool advertised by the server, if known.
+        session: Current connection, which can change on reconnect.
+
+    Returns:
+        Whether legacy task execution is mandatory and any reason it is unavailable.
+    """
+    execution = getattr(tool, "execution", None)
+    # SDKs predating Tasks keep execution as an untyped extra field.
+    support = (
+        execution.get("taskSupport")
+        if isinstance(execution, dict)
+        else getattr(execution, "taskSupport", None)
+    )
+    if support != "required" or isinstance(session, ModernHTTP):
+        return False, None
+    if not hasattr(session, "get_server_capabilities"):
+        return True, "This tool requires an MCP SDK with task support."
+    tasks = getattr(session.get_server_capabilities(), "tasks", None)
+    tools = getattr(getattr(tasks, "requests", None), "tools", None)
+    if getattr(tools, "call", None) is None:
+        return True, "This server does not advertise required MCP tasks."
+    return True, None
+
+
 async def call_tool(
     client: MCPClient, name: str, arguments: dict, read_timeout_seconds: timedelta
 ) -> mcp.types.CallToolResult:
@@ -118,28 +148,14 @@ async def call_tool(
     modern = isinstance(session, ModernHTTP)
     if not modern:
         tool = next((tool for tool in client.tools if tool.name == name), None)
-        execution = getattr(tool, "execution", None)
-        support = (
-            execution.get("taskSupport")
-            if isinstance(execution, dict)
-            else getattr(execution, "taskSupport", None)
-        )
-        if support != "required":
+        required, reason = legacy_task_support(tool, session)
+        if reason:
+            return _reply(reason, error=True)
+        if not required:
             return await session.call_tool(
                 name=name,
                 arguments=arguments,
                 read_timeout_seconds=read_timeout_seconds,
-            )
-        if not hasattr(session, "get_server_capabilities"):
-            return _reply(
-                "This tool requires an MCP SDK with task support.", error=True
-            )
-        capabilities = session.get_server_capabilities()
-        tasks = getattr(capabilities, "tasks", None)
-        tools = getattr(getattr(tasks, "requests", None), "tools", None)
-        if getattr(tools, "call", None) is None:
-            return _reply(
-                "This server does not advertise required MCP tasks.", error=True
             )
         if caller is None:
             return _reply("This MCP task requires a user and chat session.", error=True)
@@ -169,6 +185,9 @@ async def call_tool(
             raise ValueError("MCP connection changed during submission")
         return registry.register(caller, session, task)
     except Exception as exc:
+        if not enabled:
+            # Ordinary calls retain the client's normal reconnect and error handling.
+            raise
         # A timeout after acceptance must never submit the same job twice.
         logger.warning("MCP task-capable call failed (%s)", type(exc).__name__)
         return _reply(
@@ -189,6 +208,7 @@ class _Task:
     detail: str = ""
     inputs: dict = field(default_factory=dict)
     answered: set[str] = field(default_factory=set)
+    unconfirmed: set[str] = field(default_factory=set)
     interval: float = 2
     started: float = field(default_factory=monotonic)
     expires: float = float("inf")
@@ -254,7 +274,7 @@ class _Task:
         if permissions.is_admin and str(owner.sender) not in live.get("admins_id", []):
             return False
         # A command must satisfy both its message snapshot and the live route.
-        # Reuse the registry's profile filter whenever MCP selection is configured.
+        # Check one server directly. Older tool registries take no profile argument.
         selections = [live.get("mcp")]
         if event is not None:
             snapshot = owner.host.get_config(umo=owner.origin).get("mcp")
@@ -263,10 +283,20 @@ class _Task:
         for selection in selections:
             if selection is None:
                 continue
-            filters = {"mcp_settings": selection}
-            if not any(
-                t.active and t.resource_ref == resource
-                for t in manager.get_registered_tools(**filters)
+            if not isinstance(selection, dict) or selection.keys() - {
+                "mode",
+                "servers",
+            }:
+                return False
+            servers = selection.get("servers", [])
+            if selection.get("mode") == "inherit" and servers == []:
+                continue
+            if (
+                selection.get("mode") != "selected"
+                or not isinstance(servers, list)
+                or not all(isinstance(name, str) and name.strip() for name in servers)
+                or len(servers) != len(set(servers))
+                or tool.mcp_server_name not in servers
             ):
                 return False
         return True
@@ -346,6 +376,10 @@ class _Task:
                         detail = ", ".join(block.type for block in result.content)
                 if result.isError:
                     detail = f"Tool error: {detail}"
+        # A lost update reply leaves acceptance unknown. A fresh tasks/get lists
+        # all outstanding requests, including any that still need a response.
+        self.answered.update(self.unconfirmed - pending.keys())
+        self.unconfirmed.clear()
         self.status, self.detail, self.inputs = status, detail, pending
 
     def _valid_responses(self, responses: dict) -> bool:
@@ -374,13 +408,27 @@ class _Task:
     ) -> str:
         """Operate under the same lock as polling so terminal data is fetched once."""
         if self.status in _TERMINAL:
+            if self.worker and action == "get":
+                self.worker.cancel()
             return self.summary(locale)
         if action == "get":
             await self.refresh(event)
         elif action == "update":
+            if self.unconfirmed:
+                return translate("mcptask_check_update", locale, handle=self.handle)
             if not responses or not self._valid_responses(responses):
                 return translate("mcptask_invalid_input", locale)
-            await self._request("tasks/update", inputResponses=responses)
+            self.unconfirmed.update(responses)
+            try:
+                await self._request("tasks/update", inputResponses=responses)
+            except McpError:
+                # An explicit JSON-RPC rejection permits a corrected response.
+                self.unconfirmed.clear()
+                raise
+            except Exception as exc:
+                logger.warning("MCP task update unconfirmed (%s)", type(exc).__name__)
+                return translate("mcptask_check_update", locale, handle=self.handle)
+            self.unconfirmed.clear()
             self.answered.update(responses)
             for key in responses:
                 del self.inputs[key]
@@ -413,33 +461,37 @@ class _Task:
         return self.summary(locale)
 
     async def poll(self) -> None:
-        """Deliver an outstanding input prompt or terminal result at most once."""
+        """Retry failed notices without refetching a terminal result."""
         previous = {}
         errors = 0
-        while self.status not in _TERMINAL:
+        while True:
             await asyncio.sleep(
                 min(self.interval * 2**errors, self.expires - monotonic())
             )
             async with self.lock:
-                if self.status in _TERMINAL:
-                    return
                 try:
                     if not await self.allowed():
                         return
-                    await self.refresh()
-                    errors = 0
-                    if self.status not in _TERMINAL and self.inputs == previous:
-                        continue
-                    previous = self.inputs.copy()
-                    if not self.inputs and self.status not in _TERMINAL:
-                        continue
-                    if not await self.allowed():
-                        return
+                    if self.status not in _TERMINAL:
+                        await self.refresh()
+                        if self.status not in _TERMINAL and (
+                            not self.inputs or self.inputs == previous
+                        ):
+                            errors = 0
+                            continue
+                        if not await self.allowed():
+                            return
                     host = self.caller.host
                     locale = get_config_locale(host.get_config(umo=self.caller.origin))
-                    await host.send_message(
+                    sent = await host.send_message(
                         self.caller.origin, MessageChain().message(self.summary(locale))
                     )
+                    if sent is False:
+                        raise RuntimeError("No platform accepted the task notice")
+                    if self.status in _TERMINAL:
+                        return
+                    previous = self.inputs.copy()
+                    errors = 0
                 except PermissionError:
                     return
                 except Exception as exc:
@@ -453,6 +505,7 @@ class TaskRegistry:
     """Bound the set of task handles to one MCP client lifetime."""
 
     def __init__(self) -> None:
+        """Initialize the local handles and submission count for one connection."""
         self.entries: dict[str, _Task] = {}
         self.closed = False
         self.submitting = 0
@@ -490,8 +543,11 @@ class TaskRegistry:
             raise ValueError("Invalid MCP task handle")
         if any(t.task_id == task_id for t in self.entries.values()):
             raise ValueError("Duplicate MCP task ID")
+        # Chat commands search all connected servers. Allocate and insert
+        # without yielding so concurrent submissions cannot claim the same ID.
+        clients = caller.host.get_llm_tool_manager().mcp_client_dict
         handle = secrets.token_hex(6)
-        while handle in self.entries:
+        while any(handle in client.tasks.entries for client in clients.values()):
             handle = secrets.token_hex(6)
         task = _Task(handle, caller, session, task_id)
         task._check_state(state)

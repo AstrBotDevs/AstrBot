@@ -156,7 +156,9 @@ AstrBot 将工具注册为 `mcp__<server>__<tool>`，例如 `mcp__github__list_i
 
 只有发起人能在原会话管理任务。如果平台支持主动发消息，AstrBot 会将结果发回原会话。在群聊中，其他成员也能看到你补充的内容和任务结果，涉及敏感信息时请使用私聊。任务过期或 MCP 连接断开后，本地编号失效。重连服务器或重启 AstrBot 会停止查询进度，远端任务可能仍在运行。
 
-通过 Streamable HTTP 使用 [2026-07-28 版 Tasks 扩展](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks)时，服务器决定直接返回结果还是创建任务。AstrBot 也支持 [2025-11-25 版协议中要求以任务模式执行的工具](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks#tool-level-negotiation)。这些旧版任务需要兼容的 MCP SDK，不支持 `/mcptask update`。
+如果补充输入时超时，请先用 `/mcptask get abc123` 查询。只有服务器仍在请求同一项输入时才重新提交。平台未能送达通知时，也可以用 `get` 查看结果。
+
+通过 Streamable HTTP 使用 [2026-07-28 版 Tasks 扩展](https://tasks.extensions.modelcontextprotocol.io/specification/2026-07-28/tasks)时，服务器决定直接返回结果还是创建任务。AstrBot 也支持 [2025-11-25 版协议中要求以任务模式执行的工具](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks#tool-level-negotiation)。这些旧版任务不支持 `/mcptask update`。如果 SDK 或服务器缺少必需的任务能力，AstrBot 会将该工具从 Agent 候选列表中排除，并在日志中说明原因。
 
 ## 管理和同步服务器
 

@@ -67,11 +67,18 @@ async def job(monkeypatch):
             elif method == "tasks/cancel":
                 state["status"] = "cancelled"
             elif method == "tasks/update":
+                drop = state.pop("drop", None)
+                if drop == "request":
+                    raise httpx.ReadTimeout("Server did not receive input")
                 state.update(
                     status="completed",
                     result={"content": [{"type": "text", "text": "private answer"}]},
                 )
                 state.pop("inputRequests")
+                if drop == "reply":
+                    raise httpx.ReadTimeout(
+                        "Reply lost after the server accepted input"
+                    )
             else:
                 pytest.fail(f"Unexpected RPC: {method}")
         return httpx.Response(
@@ -99,7 +106,7 @@ async def job(monkeypatch):
     )
     command = MCPTaskCommand(host)
 
-    async def submit(role="member"):
+    async def submit(role="member", tool=tool):
         event = _event()
         event.role = role
         ctx = ContextWrapper(context=SimpleNamespace(event=event, context=host))
@@ -118,6 +125,7 @@ async def job(monkeypatch):
     try:
         yield SimpleNamespace(
             state=state,
+            host=host,
             calls=calls,
             messages=messages,
             manager=manager,
@@ -148,8 +156,8 @@ async def test_only_owner_can_answer_pending_input_and_receive_result_once(job):
     await job.run(f"update {handle} []")
     unknown = f'update {handle} {{"other": {{"action": "decline"}}}}'
     assert await job.run(unknown) == translate("mcptask_invalid_input")
-    await job.run(update, user="bob")
-    await job.run(update, room="two")
+    for identity in ({"user": "bob"}, {"room": "two"}):
+        assert await job.run(update, **identity) == translate("mcptask_unavailable")
     assert all(method == "tasks/get" for method, _ in job.calls)
     await asyncio.gather(job.run(update), job.run(update))
     assert [p["inputResponses"] for m, p in job.calls if m == "tasks/update"] == [
@@ -240,3 +248,91 @@ async def test_server_discard_stops_queries_without_exposing_remote_id(job):
     assert "failed" in result and job.state["taskId"] not in result
     assert await job.run(f"get {handle}") == result
     assert len(job.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_profile_selection_is_checked_even_without_a_profile_aware_registry(job):
+    handle = await job.submit()
+    job.config["mcp"] = {"mode": "selected", "servers": ["tasks"]}
+    assert handle in await job.run(f"get {handle}")
+    for selection in (
+        {"mode": "selected", "servers": ["other"]},
+        {"mode": "disabled"},
+        {"mode": "selected", "servers": "tasks"},
+    ):
+        job.config["mcp"] = selection
+        assert await job.run(f"cancel {handle}") == translate("mcptask_unavailable")
+    job.config["mcp"] = {"mode": "inherit"}
+    assert handle in await job.run()
+    assert [m for m, _ in job.calls] == ["tasks/get"]
+
+
+@pytest.mark.asyncio
+async def test_failed_delivery_retries_prompt_and_cached_result(job):
+    sent = job.host.send_message
+    attempts = []
+
+    async def flaky(origin, message):
+        attempts.append(message.get_plain_text())
+        if len(attempts) == 1:
+            return False
+        if len(attempts) == 3:
+            raise RuntimeError("Adapter unavailable")
+        return await sent(origin, message)
+
+    job.host.send_message = flaky
+    job.state["pollIntervalMs"] = 100
+    handle = await job.submit()
+    job.state.update(
+        status="input_required",
+        inputRequests={
+            "req": {"method": "elicitation/create", "params": {"mode": "form"}}
+        },
+    )
+    _, prompt = await asyncio.wait_for(job.messages.get(), 5)
+    assert "req" in prompt
+    await job.run(f'update {handle} {{"req": {{"action": "decline"}}}}')
+    _, result = await asyncio.wait_for(job.messages.get(), 5)
+    assert "private answer" in result
+    assert attempts == [prompt, prompt, result, result]
+    methods = [m for m, _ in job.calls]
+    assert methods[methods.index("tasks/update") :] == ["tasks/update", "tasks/get"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("drop", ["request", "reply"])
+async def test_uncertain_update_requires_fresh_status_before_resubmission(job, drop):
+    handle = await job.submit()
+    job.state.update(
+        status="input_required",
+        drop=drop,
+        inputRequests={
+            "req": {"method": "elicitation/create", "params": {"mode": "form"}}
+        },
+    )
+    await job.run(f"get {handle}")
+    update = f'update {handle} {{"req": {{"action": "decline"}}}}'
+    for _ in range(2):
+        assert await job.run(update) == translate("mcptask_check_update", handle=handle)
+    status = await job.run(f"get {handle}")
+    assert [m for m, _ in job.calls] == ["tasks/get", "tasks/update", "tasks/get"]
+    if drop == "request":
+        assert "input_required" in status
+        assert await job.run(update) == translate("mcptask_updated")
+        status = await job.run(f"get {handle}")
+    assert "private answer" in status
+
+
+@pytest.mark.asyncio
+async def test_handles_do_not_collide_across_servers(job, monkeypatch):
+    await job.manager.enable_mcp_server("second", {"url": "https://example.org/other"})
+    second = job.manager.get_func("mcp__second__job")
+    handles = iter(["aaa", "aaa", "bbb"])
+    monkeypatch.setattr(
+        "astrbot.core.agent.mcp_tasks.secrets.token_hex", lambda n: next(handles)
+    )
+    first_handle = await job.submit()
+    other_handle = await job.submit(tool=second)
+    assert first_handle != other_handle
+    assert second.name in await job.run(f"get {other_handle}")
+    assert job.tool.name in await job.run(f"get {first_handle}")
