@@ -165,8 +165,6 @@ class AstrMessageEvent(abc.ABC):
         """是否在此消息事件中禁止默认的 LLM 请求"""
         self._temporary_local_files: list[str] = []
         """Temporary local files created during this event and safe to delete when it finishes."""
-        self._temporary_resources: dict[object, Any] = {}
-        """In-memory resources that share the lifetime of the event's temporary files."""
         self._media = EventMediaStore()
 
         self.plugins_name: list[str] | None = None
@@ -372,7 +370,6 @@ class AstrMessageEvent(abc.ABC):
             self._temporary_local_files.remove(path)
 
     def cleanup_temporary_local_files(self) -> None:
-        getattr(self, "_temporary_resources", {}).clear()
         if media := getattr(self, "_media", None):
             media.clear()
         paths = list(self._temporary_local_files)

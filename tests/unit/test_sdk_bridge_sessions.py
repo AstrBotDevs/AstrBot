@@ -2,9 +2,15 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
-from astrbot_sdk.errors import Conflict
+from astrbot_sdk.errors import CapabilityDenied, Conflict
 from astrbot_sdk.events import UMO, MessageType
 
+from astrbot.core.message.components import Image
+from astrbot.core.platform.astr_message_event import event_context
+from astrbot.core.star.sdk_bridge.services.assets import (
+    AssetStore,
+    AssetTransferService,
+)
 from astrbot.core.star.sdk_bridge.services.sessions import (
     SessionWaitService,
     _session_wait_interceptor,
@@ -24,17 +30,17 @@ PAYLOAD = {
 
 
 @pytest.fixture
-def waiter():
+def waiter(tmp_path):
     client = AsyncMock()
-    service = SessionWaitService("a", lambda: client)
+    service = SessionWaitService("a", lambda: client, AssetStore(tmp_path, "a"), {})
     yield service, client
     service.close()
 
 
 @pytest.mark.asyncio
-async def test_only_owner_can_replace_or_rearm(waiter):
+async def test_only_owner_can_replace_or_rearm(waiter, tmp_path):
     service, client = waiter
-    other = SessionWaitService("b", AsyncMock)
+    other = SessionWaitService("b", AsyncMock, AssetStore(tmp_path, "b"), {})
     await service.handle("register", PAYLOAD)
     with pytest.raises(Conflict):
         await other.handle("register", {**PAYLOAD, "waiter_id": "w2"})
@@ -77,3 +83,45 @@ async def test_interceptor_stops_only_matching_session(waiter):
     await _session_wait_interceptor(event)
     assert event.is_stopped()
     assert client.session_matched.await_args.args[0] == "w1"
+
+
+@pytest.mark.asyncio
+async def test_only_matched_media_outlives_follow_up_until_parent_finishes(tmp_path):
+    client = AsyncMock()
+    assets = AssetStore(tmp_path / "assets", "a")
+    parent = core_event()
+    sources = {"live": parent}
+    service = SessionWaitService("a", lambda: client, assets, sources)
+    transfer = AssetTransferService(assets, sources)
+    image = tmp_path / "photo.png"
+    image.write_bytes(b"abc")
+    try:
+        with event_context(parent):
+            await service.handle("register", {**PAYLOAD, "media_source_token": "live"})
+            client.session_consider.return_value = {"matches": []}
+            ignored = core_event("", Image.fromFileSystem(image))
+            with event_context(ignored):
+                await _session_wait_interceptor(ignored)
+                assert not ignored.is_stopped()
+                assert not ignored._temporary_local_files
+                ref = client.session_consider.await_args.args[0].message.chain[0].source
+                with assets.call_scope(parent), pytest.raises(CapabilityDenied):
+                    assets.resolve(ref)
+            client.session_matched.assert_not_awaited()
+            client.session_consider.return_value = {
+                "matches": [{"waiter_id": "w1", "key": KEY}]
+            }
+            follow_up = core_event("", Image.fromFileSystem(image))
+            follow_up.track_temporary_local_file(str(image))
+            with event_context(follow_up):
+                await _session_wait_interceptor(follow_up)
+                assert follow_up.is_stopped()
+            asset = client.session_matched.await_args.args[1].message.chain[0].source
+            assert asset == client.session_consider.await_args.args[0].message.chain[0].source
+            payload = {"asset_id": asset.id, "offset": 0, "length": 3}
+            assert (await transfer.handle("read", payload))["data"] == "YWJj"
+        assert not image.exists()
+        with pytest.raises(CapabilityDenied):
+            await transfer.handle("read", payload)
+    finally:
+        service.close()

@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-import base64
-import mimetypes
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -145,37 +142,6 @@ def _http_source(component: Any) -> str | None:
     return None
 
 
-def _local_media_payload(component: Any) -> tuple[bytes, str | None] | None:
-    """Read a local media component's bytes for asset registration.
-
-    Args:
-        component: Core media component (Image/Record/Video/File).
-
-    Returns:
-        ``(data, filename)`` when the component points at a readable local
-        file or carries ``base64://`` content, else None.
-    """
-    candidates = (
-        getattr(component, "file", None),
-        getattr(component, "url", None),
-        getattr(component, "path", None),
-    )
-    for candidate in candidates:
-        if isinstance(candidate, str) and candidate.startswith("base64://"):
-            try:
-                return base64.b64decode(candidate[len("base64://") :]), None
-            except Exception:
-                continue
-        if isinstance(candidate, str | Path) and candidate:
-            path = Path(candidate)
-            if path.is_file():
-                try:
-                    return path.read_bytes(), path.name
-                except OSError:
-                    continue
-    return None
-
-
 def to_sdk_chain(
     components: list,
     *,
@@ -187,9 +153,8 @@ def to_sdk_chain(
 
     Args:
         components: Core message components.
-        asset_store: Optional AssetStore; local media is registered into it
-            and surfaces as an AssetRef the plugin can echo back or download.
-        media_event: Event that owns deferred request-hook media, if any.
+        asset_store: Optional store for event-scoped media references.
+        media_event: Event that owns deferred input and result media.
         _ancestors: Object identities on the current path through quoted and
             forwarded messages, allowing repeated siblings but stopping cycles.
 
@@ -275,6 +240,13 @@ def to_sdk_chain(
             source: Any = _http_source(component)
             if media_event is not None and asset_store is not None:
                 is_file = isinstance(component, core_comp.File)
+                # Preprocessing leaves the original URL on a normalized recording.
+                # Reuse its WAV before falling back to the remote source.
+                if (
+                    isinstance(component, core_comp.Record)
+                    and component.path == component.file
+                ):
+                    source = None
                 for ref in (
                     source,
                     component.file_ if is_file else component.file,
@@ -293,27 +265,12 @@ def to_sdk_chain(
                         break
                     except (InvalidRequest, OSError, ValueError):
                         source = None
-            elif source is None and asset_store is not None:
-                payload = _local_media_payload(component)
-                if payload is not None:
-                    data, filename = payload
-                    if isinstance(component, core_comp.File) and component.name:
-                        filename = component.name
-                    media_type = mimetypes.guess_type(filename)[0] if filename else None
-                    try:
-                        source = asset_store.put(
-                            data,
-                            filename=filename,
-                            media_type=media_type,
-                        )
-                    except Exception:
-                        source = None
             if source is None:
                 # Unreadable local media: keep the segment visible but inert.
                 segments.append(
                     UnknownSegment(
                         segment_type=component.type.name,
-                        data={"reason": "local media is not supported yet"},
+                        data={"reason": "media is unavailable"},
                     ),
                 )
                 continue
@@ -407,7 +364,6 @@ def to_sdk_event(
     command_path: str | None = None,
     arguments: dict[str, Any] | None = None,
     asset_store: Any = None,
-    lazy_media: bool = False,
 ) -> MessageEvent:
     """Convert a core message event into the immutable SDK event DTO."""
     platform_id, message_type_value, session_id = event.unified_msg_origin.split(
@@ -446,7 +402,7 @@ def to_sdk_event(
             chain=to_sdk_chain(
                 event.get_messages(),
                 asset_store=asset_store,
-                media_event=event if lazy_media else None,
+                media_event=event,
             ),
             sender=Sender(id=event.get_sender_id(), name=event.get_sender_name()),
             timestamp=timestamp,
@@ -464,9 +420,7 @@ def to_sdk_event(
             "agent_metadata": event.get_extra("agent_metadata", {}) or {},
             **event.get_extra(SDK_EVENT_EXTRA_KEY, {}),
         },
-        _message_str=request_text(event.get_message_str())
-        if lazy_media
-        else event.get_message_str(),
+        _message_str=request_text(event.get_message_str()),
     )
 
 

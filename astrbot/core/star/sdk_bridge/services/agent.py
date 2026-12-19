@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Any
 from astrbot_sdk.errors import InvalidRequest, NotFound
 from astrbot_sdk.llm import AgentResponse, ProviderKind
 
+from astrbot.core.platform.astr_message_event import event_context
+
 from .llm import _resolve_provider
 
 if TYPE_CHECKING:
@@ -140,17 +142,18 @@ class AgentRunService:
         )
         run_context = AgentContextWrapper(context=agent_context)
         runner = ToolLoopAgentRunner()
-        await runner.reset(
-            provider=provider,
-            request=request,
-            run_context=run_context,
-            tool_executor=FunctionToolExecutor(),
-            agent_hooks=BaseAgentRunHooks(),
-            streaming=False,
-        )
-        max_steps = int(payload.get("max_steps") or 30)
-        async for _ in runner.step_until_done(max_steps):
-            pass
+        with event_context(agent_context.event):
+            await runner.reset(
+                provider=provider,
+                request=request,
+                run_context=run_context,
+                tool_executor=FunctionToolExecutor(),
+                agent_hooks=BaseAgentRunHooks(),
+                streaming=False,
+            )
+            max_steps = int(payload.get("max_steps") or 30)
+            async for _ in runner.step_until_done(max_steps):
+                pass
         response = runner.get_final_llm_resp()
         if response is None:
             raise InvalidRequest("agent did not produce a final response")

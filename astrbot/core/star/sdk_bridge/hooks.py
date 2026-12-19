@@ -109,7 +109,9 @@ def snapshot_stage(
     if stage == "message_result":
         result = event.get_result()
         return {
-            "chain": to_sdk_chain(result.chain if result else [], asset_store=store)
+            "chain": to_sdk_chain(
+                result.chain if result else [], asset_store=store, media_event=event
+            )
         }
     if stage == "plugin_error":
         plugin_name, handler_name, error, tb = args
@@ -136,7 +138,7 @@ def _tool_result_text(tool_result: Any) -> str:
     )
 
 
-def apply_hook_result(
+async def apply_hook_result(
     stage: str,
     event: Any,
     args: tuple,
@@ -166,10 +168,10 @@ def apply_hook_result(
         return
 
     for op in writes:
-        _apply_write(stage, event, args, op, store)
+        await _apply_write(stage, event, args, op, store)
 
 
-def _apply_write(
+async def _apply_write(
     stage: str,
     event: Any,
     args: tuple,
@@ -200,32 +202,37 @@ def _apply_write(
     elif stage == "message_result":
         result = event.get_result()
         if field == "chain" and result is not None:
-            chain = _ops_to_chain(result.chain, op, store)
+            chain = await _ops_to_chain(result.chain, op, store)
             result.chain = chain
 
 
-def _ops_to_chain(current: list, op: dict[str, Any], store: AssetStore | None) -> list:
-    """Apply one chain write op to a core result chain."""
+async def _ops_to_chain(
+    current: list, op: dict[str, Any], store: AssetStore | None
+) -> list:
+    """Apply one authorized message-chain edit.
+
+    Args:
+        current: Existing Core chain.
+        op: SDK edit in wire format.
+        store: Store used to resolve the explicitly supplied segments.
+
+    Returns:
+        Updated chain, preserving the original for unknown operations.
+    """
     from astrbot_sdk.protocol.codec import decode_value
 
     name = op["op"]
-    if name == "append":
-        chain = to_core_chain(
-            decode_value({"$type": "MessageChain", "value": [op["value"]]}),
-            resolve_asset=store.resolve if store else None,
-        )
-        return current + chain
-    if name == "extend":
-        chain = to_core_chain(
-            decode_value({"$type": "MessageChain", "value": op["value"]}),
-            resolve_asset=store.resolve if store else None,
-        )
-        return current + chain
     if name == "clear":
         return []
-    if name == "set":
-        return to_core_chain(
-            decode_value({"$type": "MessageChain", "value": op["value"]}),
-            resolve_asset=store.resolve if store else None,
-        )
-    return current
+    if name not in ("append", "extend", "set"):
+        return current
+    value = op["value"]
+    chain = decode_value(
+        {"$type": "MessageChain", "value": [value] if name == "append" else value}
+    )
+    if store is not None:
+        await store.prepare_references(chain)
+    converted = to_core_chain(
+        chain, resolve_asset=store.resolve_result if store else None
+    )
+    return converted if name == "set" else current + converted
