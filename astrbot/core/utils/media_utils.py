@@ -20,9 +20,9 @@ import subprocess
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 from urllib.parse import unquote, urlparse, urlsplit
 from urllib.request import url2pathname
 
@@ -38,6 +38,9 @@ from astrbot.core.utils.tencent_record_helper import (
     tencent_silk_to_wav,
     wav_to_tencent_silk,
 )
+
+if TYPE_CHECKING:
+    from astrbot.core.platform.astr_message_event import AstrMessageEvent
 
 IMAGE_COMPRESS_DEFAULT_MAX_SIZE = 1280
 IMAGE_COMPRESS_DEFAULT_QUALITY = 95
@@ -596,6 +599,24 @@ def _cleanup_paths(cleanup_paths: list[Path] | None) -> None:
             logger.warning("Failed to cleanup %s: %s", cleanup_path, exc)
 
 
+async def _write_inline_media(path: Path, data: bytes) -> None:
+    """Finish the pending file write before cleaning up on cancellation.
+
+    Args:
+        path: New resolver-owned temporary path.
+        data: Decoded media payload.
+    """
+    write = asyncio.create_task(asyncio.to_thread(path.write_bytes, data))
+    try:
+        await asyncio.shield(write)
+    except (Exception, asyncio.CancelledError):
+        try:
+            await write
+        finally:
+            _cleanup_paths([path])
+        raise
+
+
 async def _materialize_media_ref(
     media_ref: MediaRefStr,
     *,
@@ -639,23 +660,26 @@ async def _materialize_media_ref(
         cleanup_paths.append(target_path)
         try:
             await download_file(media_ref, str(target_path))
+            mime_type = _guess_mime_type(target_path)
+            if media_type == "image":
+                detected_mime_type = await detect_image_mime_type_async(
+                    target_path,
+                    default_mime_type=None,
+                )
+                if detected_mime_type:
+                    mime_type = detected_mime_type
+                    detected_suffix = _extension_from_mime_type(detected_mime_type)
+                    if (
+                        detected_suffix
+                        and target_path.suffix.lower() != detected_suffix
+                    ):
+                        detected_path = _temp_media_path("image", detected_suffix)
+                        target_path.rename(detected_path)
+                        cleanup_paths[-1] = detected_path
+                        target_path = detected_path
         except (Exception, asyncio.CancelledError):
             _cleanup_paths(cleanup_paths)
             raise
-        mime_type = _guess_mime_type(target_path)
-        if media_type == "image":
-            detected_mime_type = await detect_image_mime_type_async(
-                target_path,
-                default_mime_type=None,
-            )
-            if detected_mime_type:
-                mime_type = detected_mime_type
-                detected_suffix = _extension_from_mime_type(detected_mime_type)
-                if detected_suffix and target_path.suffix.lower() != detected_suffix:
-                    detected_path = _temp_media_path("image", detected_suffix)
-                    await asyncio.to_thread(target_path.rename, detected_path)
-                    cleanup_paths[-1] = detected_path
-                    target_path = detected_path
         return _LocalMediaFile(
             path=target_path,
             mime_type=mime_type,
@@ -693,11 +717,7 @@ async def _materialize_media_ref(
                 target_suffix = _extension_from_mime_type(detected_mime_type) or suffix
         target_path = _temp_media_path(media_type, target_suffix)
         cleanup_paths.append(target_path)
-        try:
-            await asyncio.to_thread(target_path.write_bytes, media_bytes)
-        except Exception:
-            _cleanup_paths(cleanup_paths)
-            raise
+        await _write_inline_media(target_path, media_bytes)
         return _LocalMediaFile(
             path=target_path,
             mime_type=mime_type,
@@ -719,11 +739,7 @@ async def _materialize_media_ref(
             target_suffix = _extension_from_mime_type(mime_type) or suffix
         target_path = _temp_media_path(media_type, target_suffix)
         cleanup_paths.append(target_path)
-        try:
-            await asyncio.to_thread(target_path.write_bytes, media_bytes)
-        except Exception:
-            _cleanup_paths(cleanup_paths)
-            raise
+        await _write_inline_media(target_path, media_bytes)
         return _LocalMediaFile(
             path=target_path,
             mime_type=mime_type,
@@ -763,11 +779,7 @@ async def _materialize_media_ref(
                 target_suffix = _extension_from_mime_type(mime_type) or suffix
             target_path = _temp_media_path(media_type, target_suffix)
             cleanup_paths.append(target_path)
-            try:
-                await asyncio.to_thread(target_path.write_bytes, media_bytes)
-            except Exception:
-                _cleanup_paths(cleanup_paths)
-                raise
+            await _write_inline_media(target_path, media_bytes)
             return _LocalMediaFile(
                 path=target_path,
                 mime_type=mime_type,
@@ -788,6 +800,48 @@ async def _materialize_media_ref(
         describe_media_ref(media_ref),
     )
     return _LocalMediaFile(path=path, mime_type=_guess_mime_type(path))
+
+
+@dataclass(slots=True, eq=False)
+class EventMedia:
+    """Share a single input and its conversions for the lifetime of one event."""
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    path: Path | None = None
+    mime_type: str | None = None
+    variants: dict[tuple[str, str | None, bool], ResolvedMediaFile] = field(
+        default_factory=dict
+    )
+
+    @classmethod
+    def register(cls, event: "AstrMessageEvent", source: str) -> "EventMedia":
+        """Remember an inbound source without reading it.
+
+        Args:
+            event: Owner of the source and any temporary derivatives.
+            source: Media reference from a message component.
+
+        Returns:
+            The shared entry, including for a previously resolved local path.
+        """
+        key = (cls, file_uri_to_path(source) if is_file_uri(source) else source)
+        if (entry := event._temporary_resources.get(key)) is None:
+            event._temporary_resources[key] = entry = cls()
+        return entry
+
+    def bind(
+        self, event: "AstrMessageEvent", path: Path, mime_type: str | None
+    ) -> None:
+        """Reuse an input after preprocessing replaces a source with its path.
+
+        Args:
+            event: Owner of this media entry.
+            path: Local input, possibly borrowed from a platform.
+            mime_type: Detected or declared content type.
+        """
+        self.path = path
+        self.mime_type = mime_type
+        event._temporary_resources[EventMedia, str(path)] = self
 
 
 class MediaResolver:
@@ -834,11 +888,76 @@ class MediaResolver:
         the file name (``base64://`` payloads and suffix-less CDN URLs carry no
         usable extension).
         """
-        local_file = await _materialize_media_ref(
-            self.media_ref,
-            media_type=self.media_type,
-            default_suffix=self.default_suffix,
-        )
+        from astrbot.core.platform.astr_message_event import current_message_event
+
+        event = current_message_event.get()
+        source = self.media_ref
+        if is_file_uri(source):
+            source = file_uri_to_path(source)
+        resources = getattr(event, "_temporary_resources", {})
+        entry: EventMedia | None = resources.get((EventMedia, source))
+        if event is None or entry is None:
+            local_file = await _materialize_media_ref(
+                self.media_ref,
+                media_type=self.media_type,
+                default_suffix=self.default_suffix,
+            )
+            return await self._convert_file(local_file, target_format, preserve_mp3)
+
+        # Only inbound sources opt in. Standalone resolves and outgoing files
+        # retain their caller-owned as_path()/to_path() lifetime.
+        key = (self.media_type, target_format, preserve_mp3)
+        async with entry.lock:
+            if resources.get((EventMedia, source)) is not entry:
+                raise ValueError("Media event has expired")
+            cached = entry.variants.get(key)
+            if cached is not None and cached.path.is_file():
+                return replace(cached, source_ref=self.media_ref, cleanup_paths=[])
+            if entry.path is None or not entry.path.is_file():
+                local_file = await _materialize_media_ref(
+                    self.media_ref,
+                    media_type=self.media_type,
+                    default_suffix=self.default_suffix,
+                )
+                if resources.get((EventMedia, source)) is not entry:
+                    _cleanup_paths(local_file.cleanup_paths)
+                    raise ValueError("Media event has expired")
+                for path in local_file.cleanup_paths:
+                    event.track_temporary_local_file(str(path))
+                entry.bind(event, local_file.path, local_file.mime_type)
+
+            # The converter may dispose of intermediate files. It borrows the
+            # original so cancellation or a second format cannot delete it.
+            assert entry.path is not None
+            resolved = await self._convert_file(
+                _LocalMediaFile(entry.path, entry.mime_type),
+                target_format,
+                preserve_mp3,
+            )
+            if resources.get((EventMedia, source)) is not entry:
+                resolved.cleanup()
+                raise ValueError("Media event has expired")
+            for path in resolved.cleanup_paths:
+                event.track_temporary_local_file(str(path))
+            resolved.detach()
+            # Adapters can announce a file before it exists. Allow later retries.
+            if resolved.path.is_file():
+                entry.variants[key] = replace(resolved, cleanup_paths=[])
+            return resolved
+
+    async def _convert_file(
+        self, local_file: _LocalMediaFile, target_format: str | None, preserve_mp3: bool
+    ) -> ResolvedMediaFile:
+        """Convert a resolved input while tracking only files owned by this call.
+
+        Args:
+            local_file: Source with its owned temporary paths.
+            target_format: Optional explicit audio format.
+            preserve_mp3: Keep MP3 input if no format was requested.
+
+        Returns:
+            The converted media and any files requiring cleanup.
+        """
         cleanup_paths = list(local_file.cleanup_paths)
         resolved_path = local_file.path
         mime_type = local_file.mime_type or _guess_mime_type(resolved_path)
@@ -873,7 +992,7 @@ class MediaResolver:
                             raise ValueError(
                                 "Tencent Silk conversion returned empty duration"
                             )
-                    except Exception:
+                    except (Exception, asyncio.CancelledError):
                         _cleanup_paths([*intermediate_cleanup_paths, silk_path])
                         raise
 
@@ -907,7 +1026,7 @@ class MediaResolver:
                     mime_type = AUDIO_FORMAT_MIME_TYPES.get(
                         resolved_format, "audio/wav"
                     )
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             _cleanup_paths(cleanup_paths)
             raise
 
