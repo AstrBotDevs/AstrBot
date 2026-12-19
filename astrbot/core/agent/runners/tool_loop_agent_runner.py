@@ -691,13 +691,36 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
 
         try:
+            # Request the provider in streaming mode even when the caller asked
+            # for a single non-streaming response. Long-thinking models can stay
+            # silent for well over a minute before the first byte; a
+            # non-streaming request sends nothing until the whole reply is
+            # ready, so gateways and proxies (e.g. Cloudflare's 60s
+            # first-response limit) cut it off. Streaming upstream keeps bytes
+            # flowing while the output layer stays exactly the same: chunks are
+            # only yielded when the caller wants incremental output, otherwise
+            # the stream is drained and only the final response is yielded.
+            # Providers that do not implement text_chat_stream (the base class
+            # raises NotImplementedError) keep using the non-streaming API.
+            provider_config = getattr(self.provider, "provider_config", None) or {}
+            streaming_requested = provider_config.get("streaming_request", True)
+            stream_method = getattr(self.provider, "text_chat_stream", None)
+            supports_streaming = (
+                bool(streaming_requested)
+                and stream_method is not None
+                and (
+                    inspect.ismethod(stream_method) or inspect.isfunction(stream_method)
+                )
+                and getattr(stream_method, "__func__", stream_method)
+                is not Provider.text_chat_stream
+            )
             if self._events.active:
                 await self._events.emit(
                     RequestStarted(
                         request_id=request_id,
                         provider_id=self.provider.provider_config.get("id"),
                         model=payload.get("model") or self.provider.get_model(),
-                        streaming=streaming,
+                        streaming=supports_streaming,
                     )
                 )
             if self._is_stop_requested():
@@ -705,7 +728,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 return
             if self._steering_signal.is_set():
                 raise _ModelInterruptedBySteering
-            if streaming:
+            if supports_streaming:
                 stream = iterate_in_task(self.provider.text_chat_stream(**payload))
                 try:
                     while True:
@@ -714,6 +737,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 anext(stream), interrupt_for_steering=True
                             )
                         except StopAsyncIteration:
+                            break
+                        except NotImplementedError:
+                            # Provider delegates text_chat_stream to the base stub.
+                            supports_streaming = False
                             break
                         if response is None:
                             status = TurnStatus.CANCELLED
@@ -728,10 +755,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 else TurnStatus.COMPLETED
                             )
                             await settle()
-                        yield response
+                        if streaming or not response.is_chunk:
+                            yield response
                 finally:
                     await self._close_executor(stream)
-            else:
+            if not supports_streaming:
                 response = await self._await_or_stop(
                     self.provider.text_chat(**payload), interrupt_for_steering=True
                 )

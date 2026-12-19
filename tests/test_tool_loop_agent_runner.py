@@ -3636,3 +3636,174 @@ async def test_append_tool_result_images_bounds_size_and_keeps_original(
         "original 2000x400" in t and "multiply coordinates by" in t for t in texts
     )
     assert any(bad.file_path in t and "omitted:" in t for t in texts)
+
+
+class _StreamingOnlyProvider(MockProvider):
+    """Provider that only answers through text_chat_stream."""
+
+    def __init__(self):
+        super().__init__()
+        self.stream_calls = 0
+        self.text_calls = 0
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.text_calls += 1
+        return LLMResponse(role="assistant", completion_text="non-stream")
+
+    async def text_chat_stream(self, **kwargs):
+        self.stream_calls += 1
+        yield LLMResponse(
+            role="assistant",
+            completion_text="partial chunk ",
+            is_chunk=True,
+        )
+        yield LLMResponse(
+            role="assistant",
+            completion_text="streamed final answer",
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+
+class _NoStreamProvider(Provider):
+    """Provider that does not implement text_chat_stream."""
+
+    def __init__(self):
+        super().__init__({}, {})
+        self.text_calls = 0
+
+    def get_current_key(self) -> str:
+        return "test_key"
+
+    def set_key(self, key: str):
+        pass
+
+    async def get_models(self) -> list[str]:
+        return ["test_model"]
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.text_calls += 1
+        return LLMResponse(
+            role="assistant",
+            completion_text="non-stream answer",
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+
+@pytest.mark.asyncio
+async def test_non_streaming_request_uses_provider_stream(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    """Even when the reply is not streamed to the user, the provider call streams."""
+    provider = _StreamingOnlyProvider()
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    responses = await collect_events(runner.step_until_done(2))
+
+    assert provider.stream_calls == 1
+    assert provider.text_calls == 0
+    assert runner.done()
+    assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
+    assert assistant[-1].content == [TextPart(text="streamed final answer")]
+    # Chunks are drained internally; the caller only sees the completed message.
+    assert not [r for r in responses if r.type == "text.delta"]
+    # Request telemetry reports the provider invocation that actually runs.
+    started = [r for r in responses if r.type == "request.started"]
+    assert started and started[0].streaming is True
+
+
+@pytest.mark.asyncio
+async def test_non_streaming_request_falls_back_when_stream_unsupported(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    """Providers without streaming support still use text_chat."""
+    provider = _NoStreamProvider()
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    responses = await collect_events(runner.step_until_done(2))
+
+    assert provider.text_calls == 1
+    assert runner.done()
+    assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
+    assert assistant[-1].content == [TextPart(text="non-stream answer")]
+    started = [r for r in responses if r.type == "request.started"]
+    assert started and started[0].streaming is False
+
+
+class _StubStreamProvider(MockProvider):
+    """Provider whose text_chat_stream still raises NotImplementedError."""
+
+    def __init__(self):
+        super().__init__()
+        self.text_calls = 0
+
+    async def text_chat(self, **kwargs) -> LLMResponse:
+        self.text_calls += 1
+        return LLMResponse(
+            role="assistant",
+            completion_text="non-stream fallback answer",
+            usage=TokenUsage(input_other=10, output=5),
+        )
+
+    async def text_chat_stream(self, **kwargs):
+        raise NotImplementedError
+        yield  # pragma: no cover
+
+
+@pytest.mark.asyncio
+async def test_non_streaming_request_falls_back_on_not_implemented_stream(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    """A NotImplementedError from text_chat_stream falls back to text_chat."""
+    provider = _StubStreamProvider()
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+    await collect_events(runner.step_until_done(2))
+
+    assert provider.text_calls == 1
+    assert runner.done()
+    assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
+    assert assistant[-1].content == [TextPart(text="non-stream fallback answer")]
+
+
+@pytest.mark.asyncio
+async def test_provider_streaming_request_switch_disables_stream(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    """A provider can opt out of streaming from its advanced settings."""
+    provider = _StreamingOnlyProvider()
+    provider.provider_config["streaming_request"] = False
+    await runner.reset(
+        provider=provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=True,
+    )
+    responses = await collect_events(runner.step_until_done(2))
+
+    assert provider.stream_calls == 0
+    assert provider.text_calls == 1
+    assert runner.done()
+    assistant = [m for m in runner.run_context.messages if m.role == "assistant"]
+    assert assistant[-1].content == [TextPart(text="non-stream")]
+    started = [r for r in responses if r.type == "request.started"]
+    assert started and started[0].streaming is False
