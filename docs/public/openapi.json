@@ -4860,6 +4860,41 @@
         "description": "**Required scope:** `mcp`"
       }
     },
+    "/api/v1/mcp/servers/refresh": {
+      "post": {
+        "tags": [
+          "MCP"
+        ],
+        "summary": "Refresh tools on a connected MCP server",
+        "operationId": "refreshMcpServerTools",
+        "x-astrbot-scope": "mcp",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "server_name"
+                ],
+                "properties": {
+                  "server_name": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          }
+        },
+        "description": "**Required scope:** `mcp`"
+      }
+    },
     "/api/v1/mcp/servers/{server_name}": {
       "put": {
         "tags": [
