@@ -315,6 +315,7 @@ class KookPlatformAdapter(Platform):
                                     name=role_mention_name,  # 保留角色名称
                                 )
                             )
+                            cursor = match.end()
                             continue
                 if not mention_target.isdigit() and role_id == 0:
                     continue
