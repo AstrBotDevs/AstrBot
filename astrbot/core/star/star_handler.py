@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import enum
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -17,13 +18,23 @@ class StarHandlerRegistry(Generic[T]):
         self._handlers: list[StarHandlerMetadata] = []
 
     def append(self, handler: StarHandlerMetadata) -> None:
-        """添加一个 Handler，并保持按优先级有序"""
-        if "priority" not in handler.extras_configs:
-            handler.extras_configs["priority"] = 0
+        """Register handlers in descending priority, preserving order for ties.
+
+        Args:
+            handler: Handler to register. Its priority defaults to zero.
+        """
+        priority = handler.extras_configs.setdefault("priority", 0)
 
         self.star_handlers_map[handler.handler_full_name] = handler
-        self._handlers.append(handler)
-        self._handlers.sort(key=lambda h: -h.extras_configs["priority"])
+        if (
+            not self._handlers
+            or self._handlers[-1].extras_configs["priority"] >= priority
+        ):
+            self._handlers.append(handler)
+        else:
+            bisect.insort_right(
+                self._handlers, handler, key=lambda h: -h.extras_configs["priority"]
+            )
 
     def _print_handlers(self) -> None:
         for handler in self._handlers:
@@ -153,6 +164,11 @@ class StarHandlerRegistry(Generic[T]):
         only_activated=True,
         plugins_name: list[str] | None = None,
     ) -> list[StarHandlerMetadata]:
+        allowed = (
+            set(plugins_name)
+            if plugins_name is not None and plugins_name != ["*"]
+            else None
+        )
         handlers = []
         for handler in self._handlers:
             # 过滤事件类型
@@ -166,12 +182,12 @@ class StarHandlerRegistry(Generic[T]):
                 if not (plugin and plugin.activated):
                     continue
             # 过滤插件白名单
-            if plugins_name is not None and plugins_name != ["*"]:
+            if allowed is not None:
                 plugin = star_map.get(handler.handler_module_path)
                 if not plugin:
                     continue
                 if (
-                    plugin.name not in plugins_name
+                    plugin.name not in allowed
                     and event_type
                     not in (
                         EventType.OnAstrBotLoadedEvent,
