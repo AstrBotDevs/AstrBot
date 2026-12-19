@@ -18,6 +18,10 @@
     "documentCount": "{count} document(s)",
     "chunkCount": "{count} chunk(s)"
   },
+  "skillSetSelector": {
+    "inactive": "Inactive",
+    "missing": "Unavailable"
+  },
   "pluginSetSelector": {
     "title": "Plugins",
     "subtitle": "Choose which plugins this profile can use.",

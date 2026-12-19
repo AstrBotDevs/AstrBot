@@ -18,6 +18,10 @@
         "documentCount": "Документов: {count}",
         "chunkCount": "Фрагментов: {count}"
     },
+    "skillSetSelector": {
+        "inactive": "Неактивен",
+        "missing": "Не найден"
+    },
     "pluginSetSelector": {
         "title": "Плагины",
         "subtitle": "Выберите плагины, доступные этому профилю.",

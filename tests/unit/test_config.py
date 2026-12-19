@@ -643,6 +643,22 @@ class TestAstrBotConfigLoad:
 class TestConfigValidation:
     """Tests for config validation and integrity checking."""
 
+    def test_only_missing_skill_set_inherits_on_load(self, temp_config_path):
+        """Repairing a malformed restriction must not enable all skills."""
+        path = Path(temp_config_path)
+        path.write_text("{}", encoding="utf-8")
+        config = AstrBotConfig(temp_config_path)
+        assert config["skill_set"] == ["*"]
+
+        selected = ["skills/report", "plugin/author%2Fdemo/skills/report"]
+        config.save_config({"skill_set": selected})
+        assert AstrBotConfig(temp_config_path)["skill_set"] == selected
+
+        for value in ([], None, ["*", "skills/report"]):
+            config.save_config({"skill_set": value})
+            assert AstrBotConfig(temp_config_path)["skill_set"] == []
+            assert json.loads(path.read_text(encoding="utf-8-sig"))["skill_set"] == []
+
     def test_insert_missing_config_items(
         self, temp_config_path, minimal_default_config
     ):

@@ -313,6 +313,7 @@ DEFAULT_CONFIG = {
     "timezone": "Asia/Shanghai",
     "callback_api_base": "",
     "default_kb_collection": "",  # 默认知识库名称, 已经过时
+    "skill_set": ["*"],
     "disabled_plugins": [],
     "plugin_set": ["*"],  # "*" 表示使用所有可用的插件, 空列表表示不使用任何插件
     "kb_names": [],  # 默认知识库名称列表
@@ -4807,6 +4808,18 @@ CONFIG_METADATA_3 = {
     "plugin_group": {
         "name": "插件",
         "metadata": {
+            "skills": {
+                "description": "技能",
+                "type": "object",
+                "items": {
+                    "skill_set": {
+                        "description": "可用技能",
+                        "type": "list",
+                        "items": {"type": "string"},
+                        "hint": "默认或全选时自动包含以后新增的技能。取消所有勾选即停用本地和插件技能。全局开关、所属插件和人格的限制仍然生效。",
+                    },
+                },
+            },
             "plugin": {
                 "description": "插件",
                 "type": "object",

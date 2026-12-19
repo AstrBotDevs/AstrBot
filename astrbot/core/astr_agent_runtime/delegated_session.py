@@ -373,7 +373,6 @@ class DelegatedAgentSession(NativeAgentSession):
             ):
                 continue
             tools.add_tool(tool)
-        config = caller.context.get_config(umo=caller.scope.umo)
         from astrbot.core.provider import Provider
 
         from .main_agent.persona import apply_safety_instructions
@@ -390,7 +389,7 @@ class DelegatedAgentSession(NativeAgentSession):
         )
         await apply_skills(
             instructions,
-            config.get("provider_settings", {}),
+            build_config.provider_settings,
             caller.context,
             caller.event,
             allowed_skills=conversation.skills,

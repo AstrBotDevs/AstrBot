@@ -68,7 +68,7 @@ description: Use when the user wants to turn scattered work notes into a weekly 
 
 Save it as `weekly-report/SKILL.md`, archive it as `weekly-report.zip`, and upload it. For a fuller format reference, see the [Agent Skills specification](https://agentskills.io/specification) and [Claude Skills documentation](https://code.claude.com/docs/en/skills).
 
-## Configure the Runtime and Persona {#using-skills-in-astrbot}
+## Configure the Runtime, Profile, and Persona {#using-skills-in-astrbot}
 
 ### Give the Agent Access to Skill Files
 
@@ -80,14 +80,36 @@ Open `Config → AI → Capabilities → Agent Computer Use`, choose a runtime, 
 
 See [Agent Sandbox](./astrbot-agent-sandbox.md) for file scopes, code execution, networking, and deployment. Skills do not bypass these restrictions or automatically grant regular members permission to execute code.
 
+### Select Skills for a Profile {#profile-skills}
+
+Two profiles can use the same persona and offer different Skills. For example, you can make `weekly-report` available in a work profile and leave it unchecked in a personal profile.
+
+1. Open **Config**, choose the profile at the top, and go to **Plugin → Skills**.
+2. Search for and check the local and plugin Skills to include. If two Skills share a name, check the source before selecting one. Clicking **Select all** or checking the last remaining Skill also includes future additions. A partial selection allows only the checked Skills. Clear all to disable local and plugin Skills.
+3. Click **Save Configuration** in the lower-right corner. Repeat for the other profile.
+
+If no local or plugin Skills are installed, you can still check **Select all** to include future Skills automatically. Leave it unchecked to keep new Skills disabled for this profile.
+
+![Selecting local and plugin Skills for a profile](./images/skills-profile-en.png)
+
+The profile stores your choices in `skill_set`.
+
+| Value | Effect on local and plugin Skills |
+| --- | --- |
+| `["*"]` (default or all selected) | Allow all available Skills, including future additions. |
+| `[]` | Exclude all local and plugin Skills. |
+| `["skills/weekly-report"]` | Include only the listed Skills, in this case the local copy of `weekly-report`. New Skills require an explicit selection. |
+
+Each entry in an explicit list is a source-specific `resource.key`. To include both copies of `weekly-report`, check both rows. A plugin copy has its own key, such as `plugin/author%2Fdemo/skills/weekly-report`.
+
+Checking a Skill cannot override its global switch in **Extensions → Skills**, enable its parent plugin, or override the persona's selection. The profile filters the Skill list AstrBot presents to the Agent. File access still depends on runtime permissions.
+
 ### Select Skills for the Current Persona
 
 1. Open **Personas** and edit the persona used by the conversation.
 2. Select local and plugin Skills under **Persona Capabilities**. Plugin Skills are grouped by plugin. Use the cog button to select individual Skills.
-3. Save the persona and ensure the conversation uses it. The default persona uses all available capabilities; use a custom persona to restrict the selection.
+3. Save the persona and ensure the conversation uses it. The default persona uses all available capabilities. A custom persona can further restrict the profile's selection.
 4. Ask, “Use the weekly-report Skill to organize these notes,” and supply the notes. You can also describe a matching task and let the Agent choose the Skill.
-
-A Skill may be unavailable because it is disabled, its plugin is disabled, or the persona has not selected it. Installation, global availability, persona selection, and runtime permissions are separate settings.
 
 ## Manage Installed Skills
 
@@ -114,9 +136,9 @@ AstrBot discovers Skills from these locations. Workspace Skills are available to
 
 A workspace path is usually `data/workspaces/<normalized_umo>/skills/<skill_name>/SKILL.md`. UMO identifies the session, and its directory name is normalized. Workspace Skills are not written to the global configuration or automatically synchronized to third-party sandboxes yet.
 
-For configurable Skills with duplicate names, the default request-time priority is **Workspace > Local > Plugin**. A workspace override applies only to the current request.
+When local and plugin Skills share a name, the Agent can receive both with source labels. By default, a workspace Skill takes precedence over matching names for the current request. A persona can explicitly select a particular source instead.
 
-A persona's Skill list filters local and plugin Skills. Workspace Skills are discovered per request in the local runtime and are excluded when the persona selects no Skills. Sandbox presets are provided automatically to sessions using that sandbox. Synchronized local Skills still follow the persona selection and use their sandbox paths during sandbox requests.
+Profile and persona selections apply to local and plugin Skills even after synchronization to a sandbox. The profile leaves workspace Skills and sandbox presets unchanged. Workspace Skills are discovered per request in the local runtime and are excluded when the persona selects no Skills. Sandbox presets are provided automatically to sessions using that sandbox.
 
 ### Shipyard Neo Skills
 
@@ -131,7 +153,7 @@ This manages reusable Skill versions accumulated in Neo. It is not required for 
 | Upload cannot find `SKILL.md` | A valid ZIP, with the file directly at the root or inside a Skill folder; remove any extra repository wrapper |
 | A Skill with that name already exists | Upload does not overwrite it; download a backup, then edit it or delete and upload again |
 | No description in the list | Ensure the opening YAML frontmatter contains a string `description` |
-| Agent does not use the Skill | Mention its name explicitly; check global status, current persona, and file-reading capability |
+| Agent does not use the Skill | Mention its name explicitly. Check global status, the conversation's profile and persona, and file-reading permission. |
 | Instructions load but scripts fail | Check runtime, the user's execution/network permissions, and dependencies; a Skill does not install dependencies or elevate permissions |
 | Plugin Skill is inactive or restricted | Check whether its plugin is enabled; plugin files are managed by that plugin |
 | Sandbox presets are missing | Start one sandbox session and refresh; presets come from the discovery cache |
