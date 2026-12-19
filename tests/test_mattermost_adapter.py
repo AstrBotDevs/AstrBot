@@ -124,6 +124,29 @@ async def test_mattermost_parse_post_attachments_maps_media_types(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("lookup_result", "expected_root_id"),
+    [
+        ({"id": "post-1", "root_id": ""}, "post-1"),
+        ({"id": "post-1", "root_id": "thread-root"}, "thread-root"),
+        (RuntimeError("Mattermost GET posts/post-1 failed: 404"), None),
+    ],
+)
+async def test_mattermost_reply_targets_thread_root(lookup_result, expected_root_id):
+    client = MattermostClient("https://chat.example.com", "test_token")
+    client.get_json = AsyncMock(side_effect=[lookup_result])
+    client.create_post = AsyncMock(return_value={"id": "post-2"})
+
+    await client.send_message_chain(
+        "channel-1",
+        MessageChain([Comp.Reply(id="post-1"), Comp.Plain("hello")]),
+    )
+
+    client.get_json.assert_awaited_once_with("posts/post-1")
+    assert client.create_post.await_args.kwargs["root_id"] == expected_root_id
+
+
+@pytest.mark.asyncio
 async def test_mattermost_send_message_chain_maps_portable_buttons():
     callback_url = "https://bot.example.com/api/platform/webhook/mattermost-callback"
     client = MattermostClient(
