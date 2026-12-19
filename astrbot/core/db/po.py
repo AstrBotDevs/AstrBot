@@ -1,7 +1,7 @@
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from deprecated import deprecated
 from sqlalchemy import BigInteger, CheckConstraint, Column, DateTime, Index, desc, text
@@ -312,6 +312,10 @@ class CronJob(TimestampMixin, SQLModel, table=True):
     description: str | None = Field(default=None, sa_type=Text)
     job_type: str = Field(max_length=32, nullable=False)  # basic | active_agent
     cron_expression: str | None = Field(default=None, max_length=255)
+    interval_seconds: int | None = Field(default=None)
+    interval_anchor_at: datetime | None = Field(
+        default=None, sa_type=DateTime(timezone=False)
+    )
     timezone: str | None = Field(default=None, max_length=64)
     payload: dict = Field(default_factory=dict, sa_type=JSON)
     enabled: bool = Field(default=True)
@@ -372,7 +376,9 @@ class PlatformMessageHistory(TimestampMixin, SQLModel, table=True):
     sender_name: str | None = Field(
         default=None,
     )  # Name of the sender in the platform
-    content: dict = Field(sa_type=JSON, nullable=False)  # a message chain list
+    content: list[dict[str, Any]] | dict[str, Any] = Field(
+        sa_type=JSON, nullable=False
+    )  # a message chain list
     turn_id: str | None = Field(default=None, index=True)
     context_event_id: str | None = Field(default=None, index=True)
     is_active: bool = Field(default=True)

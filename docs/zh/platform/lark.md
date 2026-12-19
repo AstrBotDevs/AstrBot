@@ -97,7 +97,7 @@
 ### `webhook` 将事件发送至开发者服务器方式
 
 > [!TIP]
-> 为了更好地使用这种方式，请先参考 [统一 Webhook 模式](/use/unified-webhook.html) 做好相关配置。
+> 为了更好地使用这种方式，请先参考 [统一 Webhook 模式](../use/unified-webhook.md) 做好相关配置。
 
 点击 `保存` 后，在 `机器人` 页选中刚创建的机器人，点击 `查看 Webhook 链接`，复制回调 URL。
 

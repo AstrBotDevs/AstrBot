@@ -34,15 +34,18 @@ def _run_code_in_fresh_interpreter(code: str, failure_message: str) -> None:
 
 def test_smoke_critical_imports_in_fresh_interpreter() -> None:
     code = (
-        "import importlib;"
+        "import importlib, sys;"
         "mods=["
         "'astrbot.core.core_lifecycle',"
         "'astrbot.core.astr_agent_runtime.main_agent',"
         "'astrbot.core.pipeline.scheduler',"
         "'astrbot.core.pipeline.process_stage.method.agent_sub_stages.internal',"
-        "'astrbot.core.pipeline.process_stage.method.agent_sub_stages.third_party'"
+        "'astrbot.core.pipeline.process_stage.method.agent_request'"
         "];"
-        "[importlib.import_module(m) for m in mods]"
+        "[importlib.import_module(m) for m in mods];"
+        "loaded = {'jieba', 'pypdf', 'openai', 'dashscope'} & sys.modules.keys();"
+        "assert not loaded, f'unexpected startup imports: {loaded}';"
+        "import astrbot.core.pipeline.process_stage.method.agent_sub_stages.third_party"
     )
     _run_code_in_fresh_interpreter(code, "Smoke import check failed.")
 

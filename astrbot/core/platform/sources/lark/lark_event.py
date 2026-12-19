@@ -46,7 +46,6 @@ from astrbot.core.utils.media_utils import (
     convert_video_format,
     get_media_duration,
 )
-from astrbot.core.utils.metrics import Metric
 
 from .lark_group_info import get_lark_group
 
@@ -841,14 +840,17 @@ class LarkMessageEvent(AstrMessageEvent):
                 fallback_chat_id,
             )
 
-    async def send(self, message: MessageChain) -> None:
-        """发送消息链到飞书，然后交给父类做框架级发送/记录"""
+    async def _send_reply(self, message: MessageChain) -> None:
         await LarkMessageEvent.send_message_chain(
             message,
             self.bot,
             reply_message_id=self.message_obj.message_id,
             message_type=self.message_obj.type.value,
         )
+
+    async def send(self, message: MessageChain) -> None:
+        """发送消息链到飞书，然后交给父类做框架级发送/记录"""
+        await self._send_reply(message)
         await super().send(message)
 
     @staticmethod
@@ -1235,24 +1237,6 @@ class LarkMessageEvent(AstrMessageEvent):
         else:
             logger.debug(f"[Lark] 流式模式已关闭: {card_id}")
 
-    async def _fallback_send_streaming(self, generator, use_fallback: bool = False):
-        """回退到非流式发送：缓冲全部文本后一次性发送，并保留父类副作用。"""
-        buffer = None
-        async for chain in generator:
-            if not buffer:
-                buffer = chain
-            else:
-                buffer.chain.extend(chain.chain)
-
-        if buffer:
-            buffer.squash_plain()
-            await self.send(buffer)
-
-        asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name)
-        )
-        self._has_send_oper = True
-
     async def send_streaming(self, generator, use_fallback: bool = False):
         """使用 CardKit 流式卡片实现打字机效果。
 
@@ -1261,135 +1245,71 @@ class LarkMessageEvent(AstrMessageEvent):
         使用解耦发送循环，LLM token 到达时只更新 buffer 并唤醒发送协程，
         发送频率由网络 RTT 自然限流。
         """
-        # Lazy-init: card & sender loop created on first text token
-        card_id = None
-        sequence = 0
         delta = ""
-        last_sent = ""
-        done = False
         text_changed = asyncio.Event()
+        segment_done = False
         sender_task = None
-        fallback_used = False  # 回退路径已处理 Metric，避免重复上报
+        fallback = False
 
-        async def _sender_loop() -> None:
-            """信号驱动的文本发送循环，有新内容就发，RTT 自然限流。"""
-            nonlocal sequence, last_sent
-            while not done:
+        async def _stream_text_card(card_id: str) -> None:
+            sequence = 0
+            last_sent = ""
+            while True:
                 await text_changed.wait()
                 text_changed.clear()
+                closing = segment_done
                 snapshot = delta
-                if snapshot and snapshot != last_sent and card_id:
+                if snapshot and snapshot != last_sent:
                     sequence += 1
-                    ok = await self._update_streaming_text(card_id, snapshot, sequence)
-                    if ok:
+                    if await self._update_streaming_text(card_id, snapshot, sequence):
                         last_sent = snapshot
-                    if delta != snapshot:
-                        text_changed.set()
+                if closing:
+                    break
+            await self._close_streaming_mode(card_id, sequence + 1)
 
-        async def _consume_rest_and_fallback(gen, initial_text: str) -> None:
-            """Card creation failed; consume remaining chunks and send non-streaming."""
-            nonlocal fallback_used
-            fallback_used = True
-            buffer = MessageChain().message(initial_text) if initial_text else None
-            async for chain in gen:
-                if not isinstance(chain, MessageChain):
-                    continue
-                if buffer is None:
-                    buffer = chain
-                else:
-                    buffer.chain.extend(chain.chain)
-            if buffer:
-                buffer.squash_plain()
-                await self.send(buffer)
-            asyncio.create_task(
-                Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name)
-            )
-            self._has_send_oper = True
-
-        async def _flush_and_close_card() -> None:
-            """补发最终文本并关闭当前卡片的流式模式。"""
-            if not card_id:
-                return
-            nonlocal sequence
-            if delta and delta != last_sent:
-                sequence += 1
-                await self._update_streaming_text(card_id, delta, sequence)
-            sequence += 1
-            await self._close_streaming_mode(card_id, sequence)
+        async def _finish_text_segment() -> None:
+            nonlocal delta, segment_done, sender_task
+            if sender_task is not None:
+                segment_done = True
+                text_changed.set()
+                await sender_task
+                sender_task = None
+                segment_done = False
+                delta = ""
+            elif fallback and delta:
+                text, delta = delta, ""
+                await self._send_reply(MessageChain([Plain(text)]))
 
         try:
             async for chain in generator:
                 if not isinstance(chain, MessageChain):
                     continue
-
                 if chain.type == "break":
-                    # Tool call boundary: close current card, next text
-                    # token will lazily create a new one below the tool
-                    # status message.
-                    if card_id and sender_task:
-                        done = True
-                        text_changed.set()
-                        await sender_task
-                        await _flush_and_close_card()
-                        # Reset for lazy new-card creation
-                        card_id = None
-                        sequence = 0
-                        delta = ""
-                        last_sent = ""
-                        done = False
-                        sender_task = None
+                    await _finish_text_segment()
                     continue
 
                 for comp in chain.chain:
-                    if isinstance(comp, Plain):
-                        delta += comp.text
+                    if not isinstance(comp, Plain):
+                        await _finish_text_segment()
+                        await self._send_reply(MessageChain([comp]))
+                        continue
 
-                        # Lazy card creation on first text token
-                        if card_id is None:
-                            card_id = await self._create_streaming_card()
-                            if not card_id:
-                                logger.warning(
-                                    "[Lark] 无法创建流式卡片，回退到非流式发送"
-                                )
-                                await _consume_rest_and_fallback(generator, delta)
-                                return
-
-                            sent = await self._send_card_message(
-                                card_id,
-                                reply_message_id=self.message_obj.message_id,
+                    delta += comp.text
+                    if fallback:
+                        continue
+                    if sender_task is None:
+                        card_id = await self._create_streaming_card()
+                        if not card_id or not await self._send_card_message(
+                            card_id, reply_message_id=self.message_obj.message_id
+                        ):
+                            logger.warning(
+                                "[Lark] Streaming card unavailable, sending plain messages"
                             )
-                            if not sent:
-                                logger.error(
-                                    "[Lark] 发送流式卡片消息失败，回退到非流式发送"
-                                )
-                                await _consume_rest_and_fallback(generator, delta)
-                                return
-
-                            logger.info("[Lark] 流式输出: 使用 CardKit 流式卡片")
-                            sender_task = asyncio.create_task(_sender_loop())
-
-                        text_changed.set()
+                            fallback = True
+                            continue
+                        sender_task = asyncio.create_task(_stream_text_card(card_id))
+                    text_changed.set()
         finally:
-            done = True
-            text_changed.set()
-            if sender_task:
-                await sender_task
+            await _finish_text_segment()
 
-        # If no text was produced at all, no card was created
-        if card_id is None:
-            if not fallback_used:
-                asyncio.create_task(
-                    Metric.upload(
-                        msg_event_tick=1, adapter_name=self.platform_meta.name
-                    )
-                )
-                self._has_send_oper = True
-            return
-
-        await _flush_and_close_card()
-
-        # 内联父类 send_streaming 的副作用
-        asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name)
-        )
-        self._has_send_oper = True
+        await super().send_streaming(generator, use_fallback)

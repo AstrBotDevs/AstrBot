@@ -1,0 +1,28 @@
+name: Pull request labeler
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-labeler-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    if: github.event.action != 'edited' || github.event.changes.base
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # sync-labels stays on, as issue #11700 specifies. Because labeler.yml
+      # derives bug/enhancement from the head branch, a label Dosu applied to a
+      # branch that does not match those patterns is removed on the next run.
+      # The issue accepts that and asks for Dosu to be retired instead of
+      # weakening the workflow.
+      - uses: actions/labeler@v7
+        with:
+          sync-labels: true

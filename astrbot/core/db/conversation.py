@@ -179,7 +179,6 @@ def reconcile_history(
     projected = []
     raw_history = []
     current_temporary = Counter()
-    raw_prefix_changed = False
     for message in history:
         effective = persistent_messages([message], detach=False)
         raw_history.append((message, effective[0] if effective else None, False))
@@ -193,19 +192,13 @@ def reconcile_history(
         if current_temporary[fingerprint] <= known_temporary[fingerprint]:
             continue
         if effective:
-            # A newly changed temporary part on an existing message requires a
-            # replacement, not an append that would duplicate its visible part.
-            raw_prefix_changed |= len(projected) <= len(entries)
+            # Temporary-only edits preserve the persistent prefix.
             continue
         raw_history[-1] = (message, None, True)
     # The projection can share data with the plugin until it is staged.
     previous_count = len(entries)
-    if (
-        not raw_prefix_changed
-        and len(projected) >= previous_count
-        and all(
-            entry["message"] == message for entry, message in zip(entries, projected)
-        )
+    if len(projected) >= previous_count and all(
+        entry["message"] == message for entry, message in zip(entries, projected)
     ):
         position = 0
         for original, message, new_temporary in raw_history:
@@ -230,20 +223,40 @@ def reconcile_history(
                 entries.append({"id": identity, "message": deepcopy(message)})
     else:
         identity = new_event_id()
+        preserved_prefix = 0
+        if reason == "compaction":
+            while (
+                preserved_prefix < len(entries)
+                and preserved_prefix < len(projected)
+                and entries[preserved_prefix]["message"] == projected[preserved_prefix]
+                and projected[preserved_prefix].get("role") == "system"
+            ):
+                preserved_prefix += 1
         retained_ids = defaultdict(deque)
-        for entry in entries:
+        for entry in entries[preserved_prefix:]:
             retained_ids[json.dumps(entry["message"], sort_keys=True)].append(
                 entry["id"]
             )
+        if reason == "compaction":
+            # Compaction keeps recent turns, so discard the oldest surplus IDs.
+            kept_counts = Counter(
+                json.dumps(message, sort_keys=True)
+                for message in projected[preserved_prefix:]
+            )
+            for body, ids in retained_ids.items():
+                for _ in range(len(ids) - kept_counts[body]):
+                    ids.popleft()
+        prefix_ids = deque(entry["id"] for entry in entries[:preserved_prefix])
         entries = []
         raw_entries = []
         for original, message, _ in raw_history:
-            matches = (
-                retained_ids[json.dumps(message, sort_keys=True)]
-                if message is not None
-                else None
-            )
-            message_id = matches.popleft() if matches else new_event_id()
+            if message is None:
+                message_id = new_event_id()
+            elif prefix_ids:
+                message_id = prefix_ids.popleft()
+            else:
+                matches = retained_ids[json.dumps(message, sort_keys=True)]
+                message_id = matches.popleft() if matches else new_event_id()
             raw_entries.append({"id": message_id, "message": deepcopy(original)})
             if message is not None:
                 entries.append({"id": message_id, "message": deepcopy(message)})

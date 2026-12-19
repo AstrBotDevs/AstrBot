@@ -25,6 +25,7 @@ The following commands are shipped with AstrBot and loaded by default:
 - `/dashboard_update`: Update AstrBot WebUI. This command requires admin permission.
 - `/set`: Set a session variable, commonly used for Agent Runner input variables such as Dify, Coze, or DashScope.
 - `/unset`: Remove a session variable.
+- `/sandbox`: Inspect or reset the current session's sandbox workspace. Available and shown in `/help` only when the third-party sandbox runtime is enabled for the current session.
 
 These commands are located in:
 
@@ -150,6 +151,24 @@ Use `/provider <index>` to switch the current session's LLM Provider to the Prov
 - `/provider stt <index>`: Switch to the STT Provider at the given index.
 
 This command requires admin permission.
+
+### `/sandbox`
+
+`/sandbox` inspects or resets the current session's third-party sandbox and persistent workspace.
+
+**Usage:**
+
+- `/sandbox` or `/sandbox status`: Show the current session's sandbox status, including driver (`booter`), profile, connection state (connected / not connected), sandbox ID, and persistent workspace ID.
+- `/sandbox reset`: Stop and reset the current session's sandbox and persistent workspace; a fresh workspace is created automatically on next use.
+
+**Runtime and driver support:**
+
+- Available only when the **Third-party sandbox** runtime is enabled for the current session. When disabled or using the local machine runtime, `/sandbox` is hidden from `/help` and replies that the sandbox runtime is not enabled.
+- `shipyard_neo`: Full support for status inspection (including profile, sandbox ID, and persistent workspace ID) and workspace reset (destroys the active sandbox and clears the persistent workspace).
+- `cua`, `boxlite`: Supports viewing driver type and connection state, and stopping the active session sandbox via `/sandbox reset` (no persistent workspace).
+- `shipyard` (legacy): Supports viewing driver type and connection state; `/sandbox reset` is not supported.
+
+By default, this command requires admin permission.
 
 ## Built-in Commands Extension
 

@@ -235,6 +235,7 @@ class _PermissionGuardedTool(FunctionTool):
             name=tool.name,
             description=tool.description,
             parameters=getattr(tool, "parameters", {}),
+            is_background_task=tool.is_background_task,
             execution_timeout=tool.execution_timeout,
         )
         self._wrapped = tool
@@ -244,12 +245,23 @@ class _PermissionGuardedTool(FunctionTool):
         self.handler_module_path = getattr(tool, "handler_module_path", None)
         self.resource_ref = tool_ref(tool)
 
+    async def check_permission(self, context: Any) -> str | None:
+        """Check per-tool permission for the caller context.
+
+        Args:
+            context: Active tool execution context wrapper.
+
+        Returns:
+            An error message when denied, or None when allowed.
+        """
+        return await self._mgr._check_tool_permission(
+            self.name, context, self.resource_ref.key
+        )
+
     async def call(self, context: Any, **kwargs: Any) -> Any:
         import inspect as _inspect
 
-        error = await self._mgr._check_tool_permission(
-            self.name, context, self.resource_ref.key
-        )
+        error = await self.check_permission(context)
         if error is not None:
             return error
 

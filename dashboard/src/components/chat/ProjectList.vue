@@ -43,7 +43,7 @@
           @keydown.space.self.prevent="handleProjectClick(project)"
           @contextmenu.prevent="openProjectMenu($event, project)"
         >
-          <span class="project-emoji">{{ project.emoji || "📁" }}</span>
+          <span class="project-emoji" aria-hidden="true">{{ project.emoji || "📁" }}</span>
           <span class="project-title-wrap">
             <span class="project-title">{{ project.title }}</span>
             <ChevronDown

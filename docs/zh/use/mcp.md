@@ -10,7 +10,7 @@ MCP（Model Context Protocol，模型上下文协议）是一种连接 AI 应用
 - 找到一个 MCP 服务器，并阅读它的说明，确认连接方式、配置内容、依赖和是否需要访问令牌。
 - 确认服务器提供的是你需要的**工具**。当前这套接入流程主要用于把 MCP tools 提供给 AstrBot Agent。
 
-MCP 与[插件](/use/plugin)和[技能 Skills](/use/skills)可以一起使用：插件扩展 AstrBot 的消息处理、指令等功能；MCP 接入独立服务的工具；Skills 为 Agent 提供可复用的任务流程。
+MCP 与[插件](./plugin.md)和[技能 Skills](./skills.md)可以一起使用：插件扩展 AstrBot 的消息处理、指令等功能；MCP 接入独立服务的工具；Skills 为 Agent 提供可复用的任务流程。
 
 ## 选择连接方式 {#初始状态配置}
 
@@ -141,7 +141,7 @@ AstrBot 将工具注册为 `mcp__<server>__<tool>`，例如 `mcp__github__list_i
 
 ![函数工具列表中的 MCP 工具和未注册记录](./images/mcp-saved-settings-zh.png)
 
-**已连接只代表服务可达，不代表模型一定会调用工具。** 是否调用取决于模型的工具调用能力、当前人格、用户任务和工具说明。MCP 查询等外部工具不要求你开启「使用电脑能力」；只有需要 AstrBot 自己执行代码或操作文件时，才需要配置[运行环境和权限](/use/astrbot-agent-sandbox)。
+**已连接只代表服务可达，不代表模型一定会调用工具。** 是否调用取决于模型的工具调用能力、当前人格、用户任务和工具说明。MCP 查询等外部工具不要求你开启「使用电脑能力」；只有需要 AstrBot 自己执行代码或操作文件时，才需要配置[运行环境和权限](./astrbot-agent-sandbox.md)。
 
 ## 管理和同步服务器
 
