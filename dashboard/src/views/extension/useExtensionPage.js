@@ -25,7 +25,7 @@ export const useExtensionPage = (initialTab = "installed") => {
   const commonStore = useCommonStore();
   const { t } = useI18n();
   const { tm } = useModuleI18n("features/extension");
-  const { categoryName } = usePluginI18n();
+  const pluginI18n = usePluginI18n();
   const router = useRouter();
   const route = useRoute();
 
@@ -206,7 +206,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     if (!query) return pluginMarketData.value;
 
     return pluginMarketData.value.filter((plugin) =>
-      matchesPluginSearch(plugin, query),
+      matchesPluginSearch(plugin, query, pluginI18n),
     );
   });
 
@@ -220,7 +220,7 @@ export const useExtensionPage = (initialTab = "installed") => {
       if (!item) {
         categories.set(category.id, {
           value: category.id,
-          label: categoryName(category),
+          label: pluginI18n.categoryName(category),
           order: category.order,
           count: 0,
         });
@@ -283,7 +283,7 @@ export const useExtensionPage = (initialTab = "installed") => {
     const query = buildSearchQuery(pluginSearch.value);
     const filtered = query
       ? filteredExtensions.value.filter((plugin) =>
-          matchesPluginSearch(plugin, query),
+          matchesPluginSearch(plugin, query, pluginI18n),
         )
       : filteredExtensions.value;
 
@@ -392,6 +392,13 @@ export const useExtensionPage = (initialTab = "installed") => {
 
   const totalPages = computed(() => {
     return Math.ceil(sortedPlugins.value.length / displayItemsPerPage);
+  });
+
+  watch(totalPages, (pageCount) => {
+    const lastPage = Math.max(1, pageCount);
+    if (currentPage.value > lastPage) {
+      currentPage.value = lastPage;
+    }
   });
 
   const paginatedPlugins = computed(() => {

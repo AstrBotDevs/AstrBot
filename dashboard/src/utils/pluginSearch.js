@@ -93,10 +93,16 @@ export const getPluginSearchFields = (plugin) => {
   ];
 };
 
-export const matchesPluginSearch = (plugin, query) => {
+export const matchesPluginSearch = (plugin, query, labels) => {
   if (!query) return true;
 
-  return getPluginSearchFields(plugin).some((candidate) =>
-    matchesText(candidate, query),
+  const matches = (value) => matchesText(value, query);
+  if (getPluginSearchFields(plugin).some(matches)) return true;
+  if (!labels || !plugin?.i18n?.[labels.locale.value]) return false;
+
+  return (
+    matches(labels.pluginName(plugin)) ||
+    matches(labels.pluginDesc(plugin)) ||
+    matches(labels.pluginShortDesc(plugin))
   );
 };
