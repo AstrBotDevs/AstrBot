@@ -45,11 +45,14 @@ GEMINI_3_THINKING_LEVELS = {
 
 GEMINI_4_FALLBACK_THINKING_LEVELS = ("LOW", "MEDIUM", "HIGH", "XHIGH")
 
+GEMINI_HELIUM_THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH")
 GEMINI_4_THINKING_LEVELS = {
     "gemini-4-carbon": ("LOW", "MEDIUM", "HIGH"),
     "gemini-4-argon": ("LOW", "MEDIUM", "HIGH"),
     "gemini-4-neon": ("LOW", "MEDIUM", "HIGH", "XHIGH"),
     "gemini-4-hydrogen": ("LOW", "MEDIUM", "HIGH", "XHIGH"),
+    "gemini-helium": GEMINI_HELIUM_THINKING_LEVELS,
+    "gemini-4-helium": GEMINI_HELIUM_THINKING_LEVELS,
 }
 
 _SERVER_SIDE_PART_ATTRS = (
@@ -244,7 +247,7 @@ class ProviderGoogleGenAI(Provider):
         model = cast(str, payloads.get("model", self.get_model()))
         model_name = _normalize_gemini_model_name(model)
         is_gemini_3 = re.match(r"gemini-3(?:[.-]|$)", model_name) is not None
-        is_gemini_4 = model_name.startswith("gemini-4")
+        is_gemini_4 = model_name.startswith("gemini-4") or model_name == "gemini-helium"
         if not modalities or is_gemini_4:
             modalities = ["TEXT"]
 
@@ -328,6 +331,12 @@ class ProviderGoogleGenAI(Provider):
                 ),
                 fallback_levels,
             )
+            request_level = (payloads.get("extra_body") or {}).get("reasoning_effort")
+            if (
+                isinstance(request_level, str)
+                and request_level.upper() in allowed_levels
+            ):
+                thinking_level = request_level
             if isinstance(thinking_level, str) and (
                 thinking_level := thinking_level.strip().upper()
             ) not in {"", "AUTO"}:
@@ -452,7 +461,9 @@ class ProviderGoogleGenAI(Provider):
 
         model = _normalize_gemini_model_name(payloads.get("model", ""))
         version = re.match(r"gemini-(\d+)(?:[.-]|$)", model)
-        native_tool_images = version is not None and int(version[1]) >= 3
+        native_tool_images = model == "gemini-helium" or (
+            version is not None and int(version[1]) >= 3
+        )
         # Parallel calls to the same tool may lack distinct call IDs. The runner
         # records the producing response's position when it reads each image.
         tool_responses: dict[int, types.FunctionResponse] = {}
@@ -1188,6 +1199,8 @@ class ProviderGoogleGenAI(Provider):
         model = model or self.get_model()
 
         payloads = {"messages": context_query, "model": model}
+        if isinstance(extra_body := kwargs.get("extra_body"), dict) and extra_body:
+            payloads["extra_body"] = dict(extra_body)
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
@@ -1266,6 +1279,8 @@ class ProviderGoogleGenAI(Provider):
         model = model or self.get_model()
 
         payloads = {"messages": context_query, "model": model}
+        if isinstance(extra_body := kwargs.get("extra_body"), dict) and extra_body:
+            payloads["extra_body"] = dict(extra_body)
         if func_tool and not func_tool.empty():
             payloads["tool_choice"] = tool_choice
 
